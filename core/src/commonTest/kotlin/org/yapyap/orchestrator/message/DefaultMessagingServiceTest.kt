@@ -1,5 +1,6 @@
 package org.yapyap.orchestrator.message
 
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -263,6 +264,63 @@ class DefaultMessagingServiceTest {
         assertEquals(
             setOf(localAccount, remoteAccount),
             outgoingAttachments.pushed.map { it.second }.toSet(),
+        )
+    }
+
+    @Test
+    fun sendMessage_withFiles_startsPushesAfterTheTextFanOut() = runTest(UnconfinedTestDispatcher()) {
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val order = mutableListOf<String>()
+        val outgoingAttachments = FakeOutgoingAttachments(
+            prepareResult = { files ->
+                PrepareResult.Ready(files.map { f ->
+                    DagPayload.Attachment(
+                        FileId("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+                        f.fileName, f.mimeType, 1024L,
+                    )
+                })
+            },
+            onStartPushes = { order += "push" },
+        )
+        router.onSendMessage = { order += "text" }
+        val service = newService(pipeline, outgoingAttachments = outgoingAttachments)
+        startStack(this, pipeline, service)
+
+        val result = service.sendMessage(
+            roomId,
+            Message(
+                content = "text first",
+                pickedFiles = listOf(
+                    PickedFile("a.bin", null, FileSource.LocalPath(Path("/tmp/a.bin")), keepCopy = true),
+                ),
+            ),
+        )
+
+        assertIs<SendMessageResult.Preparing>(result)
+        advanceUntilIdle()
+        val firstPush = order.indexOf("push")
+        assertTrue(firstPush > 0, "the pushes start after the text fan-out: $order")
+        assertEquals(
+            listOf("text", "text"),
+            order.subList(0, firstPush),
+            "every member got the text before any push started: $order",
+        )
+        assertEquals(1, order.count { it == "push" }, "startPushes runs once for the message: $order")
+    }
+
+    @Test
+    fun startAndStop_neverTouchOutgoingAttachments() = runTest(UnconfinedTestDispatcher()) {
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val outgoingAttachments = FakeOutgoingAttachments()
+        val service = newService(pipeline, outgoingAttachments = outgoingAttachments)
+
+        startStack(this, pipeline, service)
+        service.stop()
+        advanceUntilIdle()
+
+        assertTrue(
+            outgoingAttachments.calls.isEmpty(),
+            "the service owns neither the startup pass nor a tmp cleanup job: ${outgoingAttachments.calls}",
         )
     }
 
@@ -1560,19 +1618,30 @@ private class FakeOutgoingAttachments(
             )
         })
     },
+    /** Runs at the start of [startPushes], so a test can record the push's place in the send. */
+    var onStartPushes: (() -> Unit)? = null,
 ) : OutgoingAttachments {
     val pushed = mutableListOf<Pair<FileId, AccountId>>()
     val released = mutableListOf<List<DagPayload.Attachment>>()
+
+    /** Every interface call: the service owns neither the startup pass nor a tmp cleanup job. */
+    val calls = mutableListOf<String>()
+
+    override fun start(scope: CoroutineScope) {
+        calls += "start"
+    }
 
     override suspend fun prepare(
         files: List<PickedFile>,
         onProgress: (hashedBytes: Long, totalBytes: Long) -> Unit,
     ): PrepareResult {
+        calls += "prepare"
         onProgress(files.size.toLong(), files.size.toLong())
         return prepareResult(files)
     }
 
     override suspend fun release(attachments: List<DagPayload.Attachment>) {
+        calls += "release"
         released += attachments
     }
 
@@ -1580,6 +1649,8 @@ private class FakeOutgoingAttachments(
         attachments: List<DagPayload.Attachment>,
         members: Collection<AccountId>,
     ) {
+        calls += "startPushes"
+        onStartPushes?.invoke()
         // Like the real service, hand every attachment to the carrier; the router no-ops a
         // large file's push (pull-only) above the network's small-file limit.
         for ((fileId, _, _, _) in attachments) {
@@ -1587,9 +1658,9 @@ private class FakeOutgoingAttachments(
         }
     }
 
-    override suspend fun cleanTmp() = Unit
-
-    override suspend fun confirm(attachments: List<DagPayload.Attachment>) = Unit
+    override suspend fun confirm(attachments: List<DagPayload.Attachment>) {
+        calls += "confirm"
+    }
 }
 
 private class RecordingRouter {
@@ -1597,11 +1668,15 @@ private class RecordingRouter {
     private val _typingIndicators = MutableSharedFlow<TypingIndicatorEvent>(extraBufferCapacity = 64)
     val sentTargets = mutableListOf<AccountId>()
 
+    /** Runs on every text fan-out send, so a test can record the send's place in the sequence. */
+    var onSendMessage: ((AccountId) -> Unit)? = null
+
     val messages: MessageCarrier = object : NoopMessageCarrier() {
         override val incomingMessages: Flow<DagPayload> = _incomingMessages.asSharedFlow()
         override val typingIndicators: Flow<TypingIndicatorEvent> = _typingIndicators.asSharedFlow()
 
         override suspend fun sendMessage(target: AccountId, payload: DagPayload): AccountPushReport {
+            onSendMessage?.invoke(target)
             sentTargets.add(target)
             return super.sendMessage(target, payload)
         }

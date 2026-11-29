@@ -6,12 +6,13 @@ import org.yapyap.protocol.FileId
 
 /**
  * Files a send is still preparing or appending (design §10): pinned from import until the message
- * reaches the DAG or the send gives up. Quota never evicts a pinned file, and only the last unpin
- * of a file may delete a copy a send created, so two concurrent sends of the same file never pull
- * it from under each other. Counts are per file, in memory: a restart has no sends in flight.
+ * reaches the DAG or the send gives up. Private to [OutgoingAttachments]; only the last unpin may
+ * delete the descriptor when no message references it, so two concurrent sends of the same file
+ * never pull it from under each other. Counts are per file, in memory: a restart has no sends in
+ * flight.
  */
-//TODO [File cleanup] Goes with removing TTL cleanup
 internal class FilePins {
+    // One mutex for all files; onLast does a DB read and a file delete under it, so keep work short.
     private val mutex = Mutex()
     private val counts = mutableMapOf<FileId, Int>()
 
@@ -32,6 +33,4 @@ internal class FilePins {
             onLast()
         }
     }
-
-    suspend fun pinned(): Set<FileId> = mutex.withLock { counts.keys.toSet() }
 }

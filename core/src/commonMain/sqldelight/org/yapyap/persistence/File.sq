@@ -34,6 +34,9 @@ SELECT * FROM file_descriptors WHERE file_id = ?;
 selectDeletedFileDescriptors:
 SELECT * FROM file_descriptors WHERE status = ?;
 
+selectUnreferencedFileDescriptors:
+SELECT * FROM file_descriptors WHERE file_id NOT IN (SELECT file_id FROM message_attachments);
+
 deleteFileDescriptorById:
 DELETE FROM file_descriptors WHERE file_id = ?;
 

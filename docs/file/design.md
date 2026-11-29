@@ -1091,6 +1091,8 @@ references it or a send is preparing it, and otherwise until the user deletes it
   SOURCE_LOST and it is re-fetched normally.
 - The send side releases an attachment when its send fails or is cancelled: the last unpin deletes the descriptor and
   any copy, unless a message references it.
+- On startup the send path cleans its tmp files and drops descriptors no message references (a crash between import
+  and append); the first send waits for that pass.
 
 Other storage:
 

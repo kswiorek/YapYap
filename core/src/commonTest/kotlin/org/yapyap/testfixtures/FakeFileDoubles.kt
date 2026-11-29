@@ -74,6 +74,9 @@ internal class FakeDescriptors : FileDescriptorReader {
     val held = mutableSetOf<FileId>()
     val deleted = mutableSetOf<FileId>()
 
+    /** Descriptors no message references, as the startup pass reads them. */
+    val unreferenced = mutableSetOf<FileId>()
+
     override suspend fun findById(fileId: FileId): FileDescriptor? = when (fileId) {
         in held -> descriptor(fileId, FileDescriptorStatus.HELD)
         in deleted -> descriptor(fileId, FileDescriptorStatus.DELETED)
@@ -81,6 +84,9 @@ internal class FakeDescriptors : FileDescriptorReader {
     }
 
     override suspend fun deleted(): List<FileDescriptor> = deleted.map { descriptor(it, FileDescriptorStatus.DELETED) }
+
+    override suspend fun unreferenced(): List<FileDescriptor> =
+        unreferenced.map { descriptor(it, FileDescriptorStatus.HELD) }
 
     private fun descriptor(fileId: FileId, status: FileDescriptorStatus) = FileDescriptor(
         fileId = fileId,

@@ -116,7 +116,6 @@ internal class DefaultMessagingService(
     @Volatile
     private var serviceScope: CoroutineScope? = null
     private var subscriptionJob: Job? = null
-    private var tmpCleanup: Job? = null
     private var verificationStateSubscriptionJob: Job? = null
     private var typingSubscriptionJob: Job? = null
 
@@ -124,21 +123,6 @@ internal class DefaultMessagingService(
         check(subscriptionJob == null) { "MessagingService already started" }
         serviceScope = scope
         deliveryJobs = deliveryTracker.start(scope)
-        // Preparing sends wait for this, so it never deletes a tmp a new send is writing.
-        tmpCleanup = scope.launch {
-            try {
-                outgoingAttachments.cleanTmp()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                AppLog.error(
-                    component = LogComponent.FILE,
-                    event = LogEvent.FILE_TASK_FAILED,
-                    message = "Failed to clean partial copies on start",
-                    throwable = e,
-                )
-            }
-        }
         subscriptionJob = scope.launch {
             pipeline.ingestResults.collect { result ->
                 // A REJECTED message is never shown: skip both the window insert and any notification.
@@ -339,7 +323,6 @@ internal class DefaultMessagingService(
         _preparingSends.update { it + (sendId to PreparingSend(sendId, roomId, 0L, 0L)) }
         val job = scope.launch {
             try {
-                tmpCleanup?.join()
                 val refusal = prepareAndSend(sendId, roomId, message, localAccountId)
                 if (refusal != null) {
                     // Show the refusal on the preparing item for a moment, then drop it.
@@ -452,8 +435,6 @@ internal class DefaultMessagingService(
         val item = checkNotNull(payload.toDisplayItem()) { "Text draft appended as non-displayable payload" }
         notifyWindowsNewItem(IngestResult.Inserted(payload), item)
 
-        outgoingAttachments.startPushes(wireAttachments, members)
-
         if (members.isEmpty()) {
             AppLog.debug(
                 component = LogComponent.MESSAGING,
@@ -489,6 +470,9 @@ internal class DefaultMessagingService(
                 "memberCount" to members.size,
             ),
         )
+
+        // The text is on its way first; per-device sealing must not delay it.
+        outgoingAttachments.startPushes(wireAttachments, members)
 
         return SendMessageResult.Sent(
             aggregateFanout(reports.filter { it.first != localAccountId }.map { it.second }),

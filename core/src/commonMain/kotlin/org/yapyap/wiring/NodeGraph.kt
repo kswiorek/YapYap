@@ -32,7 +32,6 @@ import org.yapyap.orchestrator.file.DefaultFileRequestSource
 import org.yapyap.orchestrator.file.DefaultFileStore
 import org.yapyap.orchestrator.file.DefaultOutgoingAttachments
 import org.yapyap.orchestrator.file.DefaultPendingFilePullStore
-import org.yapyap.orchestrator.file.FilePins
 import org.yapyap.orchestrator.file.receive.ReceiveEngine
 import org.yapyap.orchestrator.file.receive.ReceivePaths
 import org.yapyap.orchestrator.fold.global.DefaultGlobalEventProjector
@@ -161,7 +160,6 @@ internal class NodeGraph(
         fileStore = fileStore,
         clock = clock,
     )
-    private val filePins = FilePins()
     private val fileRequestSource = DefaultFileRequestSource(
         messages = messageRepository,
         visibility = roomVisibility,
@@ -350,7 +348,6 @@ internal class NodeGraph(
     // Outgoing attachments: import + classification + pushes, owned by the file service.
     private val outgoingAttachments = DefaultOutgoingAttachments(
         fileStore = fileStore,
-        pins = filePins,
         descriptors = fileDescriptorStore,
         access = fileAccess,
         fileCarrier = router.files,
@@ -395,6 +392,7 @@ internal class NodeGraph(
         maintenance.start(scope)
         // The receive engine recovers before routing accepts FILE envelopes: ingest defers until done.
         fileReceiveEngine.start(scope)
+        outgoingAttachments.start(scope)
         router.start()
         AppLog.info(
             component = LogComponent.ORCHESTRATOR,

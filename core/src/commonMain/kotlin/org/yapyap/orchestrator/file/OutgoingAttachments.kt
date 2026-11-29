@@ -1,6 +1,10 @@
 package org.yapyap.orchestrator.file
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -12,7 +16,6 @@ import org.yapyap.orchestrator.runtime.message.PickedFile
 import org.yapyap.orchestrator.runtime.message.SendRefusal
 import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.protocol.AccountId
-import org.yapyap.protocol.FileId
 import org.yapyap.protocol.MAX_FILE_NAME_BYTES
 import org.yapyap.protocol.MAX_FILE_NAME_CHARS
 import org.yapyap.protocol.MAX_MIME_TYPE_BYTES
@@ -25,34 +28,33 @@ import org.yapyap.routing.file.port.FileCarrier
  * pushes (design §10, §12). `DefaultMessagingService` delegates to it instead of touching
  * `FileStore` or `FileCarrier`.
  *
- * Every imported file is pinned ([FilePins]) from import until [confirm] or [release], so a
- * concurrent send keeps it. Descriptors a prepare created stay releasable until [confirm]: a
- * refused, failed or cancelled prepare releases its own, and [release] drops them when the DAG
- * append fails. Only the last unpin of a file deletes it, so a concurrent send of the same file
- * keeps it.
+ * Every imported file is pinned ([FilePins]) from import until [confirm] or [release]. Only the
+ * last unpin of a file deletes its descriptor and bytes, and only when no message references it,
+ * so a concurrent send of the same file keeps it. [start] runs the one startup pass (tmp files and
+ * descriptors no message references); [prepare] waits on it internally.
  */
 internal interface OutgoingAttachments {
+    /** Starts the one startup pass; sends wait for it in [prepare]. */
+    fun start(scope: CoroutineScope)
+
     /**
      * Imports [files] and returns their attachments, or the refusal. Never throws for unreadable
      * input or a full disk. On a refusal, an exception or cancellation, the descriptors this call
-     * created are released before it returns.
+     * pinned are released before it returns.
      */
     suspend fun prepare(
         files: List<PickedFile>,
         onProgress: (hashedBytes: Long, totalBytes: Long) -> Unit,
     ): PrepareResult
 
-    /** The DAG append failed: delete the descriptors (and copies) [attachments]' prepare created. */
+    /** The DAG append failed: unpin the attachments and delete what no message references. */
     suspend fun release(attachments: List<DagPayload.Attachment>)
 
-    /** The DAG append succeeded: [attachments] are now referenced, not releasable. */
+    /** The DAG append succeeded: [attachments] are now referenced, so the unpin no longer deletes. */
     suspend fun confirm(attachments: List<DagPayload.Attachment>)
 
     /** Start per-device pushes of [attachments] to [members]; a large file just no-ops (pull-only). */
     suspend fun startPushes(attachments: List<DagPayload.Attachment>, members: Collection<AccountId>)
-
-    /** Delete partial copies left by sends a previous run killed mid-hash. */
-    suspend fun cleanTmp()
 }
 
 internal sealed interface PrepareResult {
@@ -62,20 +64,49 @@ internal sealed interface PrepareResult {
 
 internal class DefaultOutgoingAttachments(
     private val fileStore: FileStore,
-    private val pins: FilePins,
     private val descriptors: FileDescriptorReader,
     private val access: FileAccess,
     private val fileCarrier: FileCarrier,
     private val messages: MessageRepository,
 ) : OutgoingAttachments {
-    /** Descriptors a prepare created and no append has confirmed yet. */
-    private val releasable = mutableSetOf<FileId>()
-    private val releasableGuard = Mutex()
+    private val pins = FilePins()
+    private val startupGate = Mutex()
+    private val startup = CompletableDeferred<Unit>()
+
+    override fun start(scope: CoroutineScope) {
+        scope.launch { runStartupPass() }
+    }
+
+    /** One pass: tmp files and descriptors a crash left between import and append. */
+    private suspend fun runStartupPass() = startupGate.withLock {
+        if (startup.isCompleted) return@withLock
+        guarded(
+            LogComponent.FILE,
+            LogEvent.FILE_TASK_FAILED,
+            "Failed to clean partial copies on start",
+        ) { fileStore.cleanTmp() }
+        val unreferenced = guarded(
+            LogComponent.FILE,
+            LogEvent.FILE_TASK_FAILED,
+            "Failed to read unreferenced imported files",
+        ) { descriptors.unreferenced() }.orEmpty()
+        for (descriptor in unreferenced) {
+            guarded(
+                LogComponent.FILE,
+                LogEvent.FILE_TASK_FAILED,
+                "Failed to delete an unreferenced imported file",
+                mapOf("fileId" to descriptor.fileId),
+            ) { fileStore.delete(descriptor.fileId) }
+        }
+        // Only a completed pass closes the gate: cancellation leaves it for the next prepare.
+        startup.complete(Unit)
+    }
 
     override suspend fun prepare(
         files: List<PickedFile>,
         onProgress: (hashedBytes: Long, totalBytes: Long) -> Unit,
     ): PrepareResult {
+        runStartupPass()
         val sizes = files.map { access.size(it.source) ?: return PrepareResult.Refused(SendRefusal.FileUnreadable) }
         val totalBytes = sizes.sum()
         var hashedBytes = 0L
@@ -83,8 +114,9 @@ internal class DefaultOutgoingAttachments(
         var ready = false
         try {
             for (picked in files) { //TODO [File cleanup]: async loop? Breaks if one of multiple is refused, return those whih are fine, the rest can error out in gui
+                val base = hashedBytes
                 val descriptor = when (val pinned = importPinned(picked) { bytes ->
-                    hashedBytes += bytes
+                    hashedBytes = base + bytes
                     onProgress(hashedBytes, totalBytes)
                 }) {
                     is Pinned.Held -> pinned.descriptor
@@ -115,12 +147,16 @@ internal class DefaultOutgoingAttachments(
      */
     private suspend fun importPinned(picked: PickedFile, onBytes: (Long) -> Unit): Pinned {
         repeat(2) {
+            var attemptBytes = 0L
             val imported = fileStore.import(
                 source = picked.source,
                 fileName = displayFileName(picked.fileName),
                 mimeType = displayMimeType(picked.mimeType),
                 keepCopy = picked.keepCopy,
-                onBytes = onBytes,
+                onBytes = { bytes ->
+                    attemptBytes += bytes
+                    onBytes(attemptBytes)
+                },
             )
             val descriptor = when (imported) {
                 ImportResult.SourceUnreadable -> return Pinned.Refused(SendRefusal.FileUnreadable)
@@ -128,52 +164,56 @@ internal class DefaultOutgoingAttachments(
                 is ImportResult.Imported -> imported.descriptor
             }
             pins.pin(descriptor.fileId)
-            if (imported.created) {
-                releasableGuard.withLock { releasable.add(descriptor.fileId) }
-                return Pinned.Held(descriptor)
-            }
             if (descriptors.findById(descriptor.fileId) != null) return Pinned.Held(descriptor)
             pins.unpin(descriptor.fileId)
         }
-        return Pinned.Refused(SendRefusal.FileUnreadable)
+        return Pinned.Refused(SendRefusal.SendFailed)
     }
 
     override suspend fun release(attachments: List<DagPayload.Attachment>) {
         for (attachment in attachments) {
             pins.unpin(attachment.fileId) {
-                if (!releasableGuard.withLock { releasable.remove(attachment.fileId) }) return@unpin
                 // A message may already reference the same bytes (an earlier send of this file).
-                if (messages.findMessageIdsByFileId(attachment.fileId).isNotEmpty()) return@unpin
-                fileStore.delete(attachment.fileId)
+                guarded(
+                    LogComponent.FILE,
+                    LogEvent.FILE_TASK_FAILED,
+                    "Releasing a failed send's attachment failed",
+                    mapOf("fileId" to attachment.fileId),
+                ) {
+                    if (messages.findMessageIdsByFileId(attachment.fileId).isEmpty()) {
+                        fileStore.delete(attachment.fileId)
+                    }
+                }
             }
         }
     }
 
     override suspend fun confirm(attachments: List<DagPayload.Attachment>) {
-        for ((fileId) in attachments) {
-            releasableGuard.withLock { releasable.remove(fileId) }
-            pins.unpin(fileId)
-        }
+        for ((fileId) in attachments) pins.unpin(fileId)
     }
 
-    /** A push that fails to start is logged: the receiver's pull path still fetches the file. */
+    /**
+     * A push that fails to start is logged: the receiver's pull path still fetches the file.
+     * Each (file, member) pair is its own child; the text has already been fanned out by the caller.
+     */
+    //TODO [File cleanup]: consider a push-start concurrency cap for large rooms; §2.6 only requires per-pair children.
     override suspend fun startPushes(
         attachments: List<DagPayload.Attachment>,
         members: Collection<AccountId>,
-    ) {
-        for (attachment in attachments) { //TODO [File cleanup] Async loops
+    ) = coroutineScope {
+        for (attachment in attachments) {
             for (member in members) {
-                guarded(
-                    LogComponent.FILE,
-                    LogEvent.FILE_TASK_FAILED,
-                    "Failed to start push; the pull path covers it",
-                    mapOf("fileId" to attachment.fileId),
-                ) { fileCarrier.pushFile(attachment.fileId, member) }
+                launch {
+                    guarded(
+                        LogComponent.FILE,
+                        LogEvent.FILE_TASK_FAILED,
+                        "Failed to start push; the pull path covers it",
+                        mapOf("fileId" to attachment.fileId),
+                    ) { fileCarrier.pushFile(attachment.fileId, member) }
+                }
             }
         }
     }
-
-    override suspend fun cleanTmp() = fileStore.cleanTmp()
 
     internal companion object {
         /**

@@ -21,8 +21,7 @@ import kotlin.uuid.Uuid
 
 /** Outcome of [FileStore.import]. */
 internal sealed interface ImportResult {
-    /** [created] is true when this import made a new descriptor (the send may release it). */
-    data class Imported(val descriptor: FileDescriptor, val created: Boolean) : ImportResult
+    data class Imported(val descriptor: FileDescriptor) : ImportResult
 
     /** The source is missing, unreadable, or ended before its size. */
     data object SourceUnreadable : ImportResult
@@ -62,7 +61,8 @@ internal interface FileStore {
 
     /**
      * Removes [fileId]'s descriptor and, for a COPY, its bytes. A REFERENCE's original is never
-     * touched. The descriptor goes SOURCE_LOST first, so a failed delete leaves a retryable row.
+     * touched. The descriptor goes SOURCE_LOST first, so a failed delete leaves a row the send
+     * path's startup pass retries.
      */
     suspend fun delete(fileId: FileId)
 
@@ -113,16 +113,16 @@ internal class DefaultFileStore(
         return when {
             existing == null -> {
                 descriptors.upsert(reference)
-                ImportResult.Imported(reference, created = true)
+                ImportResult.Imported(reference)
             }
 
             existing.status == FileDescriptorStatus.SOURCE_LOST ||
                     existing.status == FileDescriptorStatus.DELETED -> {
                 descriptors.markHeld(reference)
-                ImportResult.Imported(reference, created = false)
+                ImportResult.Imported(reference)
             }
 
-            else -> ImportResult.Imported(existing, created = false)
+            else -> ImportResult.Imported(existing)
         }
     }
 
@@ -142,7 +142,7 @@ internal class DefaultFileStore(
             val now = clock.now()
             val existing = descriptors.findById(fileId)
             if (existing?.storage == FileStorage.COPY && existing.status == FileDescriptorStatus.HELD) {
-                return ImportResult.Imported(existing, created = false)
+                return ImportResult.Imported(existing)
             }
             val final = finalPath(fileId)
             files.move(tmp, final)
@@ -153,10 +153,10 @@ internal class DefaultFileStore(
             )
             if (existing == null) {
                 descriptors.upsert(copy)
-                return ImportResult.Imported(copy, created = true)
+                return ImportResult.Imported(copy)
             }
             descriptors.markHeld(copy)
-            return ImportResult.Imported(copy, created = false)
+            return ImportResult.Imported(copy)
         } finally {
             if (!moved) withContext(NonCancellable) { files.delete(tmp) }
         }
@@ -200,8 +200,6 @@ internal class DefaultFileStore(
         return true
     }
 
-    //TODO [File cleanup]: a failed send-release delete has no retrier until the OutgoingAttachments
-    // startup pass lands (Point 2.1.5); it leaves a SOURCE_LOST descriptor for that pass.
     override suspend fun delete(fileId: FileId) {
         val descriptor = descriptors.findById(fileId) ?: return
         // A user delete is undone only by [clearDeleted], never by a send release.

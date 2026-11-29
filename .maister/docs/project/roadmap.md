@@ -23,7 +23,7 @@
 - [ ] **Review & finalize the file branch** — routing side done (`docs/file/cleanup.md`, Nov 2026); remaining: review
   `orchestrator/file/*` (the coordinator's long functions and the umbrella renames deferred in cleanup.md §6); clean
   `[File cleanup]` TODOs (send-state timing dependency in
-  `DefaultMessagingService`, async-loop questions in `OutgoingAttachments`, send-side pin cleanup in `FilePins`);
+  `DefaultMessagingService`, async-loop questions in `OutgoingAttachments`);
   add the missing soak test matrix (`docs/file/design.md` was rewritten to the seals-and-hops model,
   Nov 2026)
 - [ ] **Wire the GUI file-transfer surface** — `FileTransferService` exposes download/cancel/delete but no screen calls

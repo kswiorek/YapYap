@@ -46,6 +46,9 @@ internal interface FileDescriptorReader {
 
     /** Every DELETED descriptor: the receive engine repairs their leftover rows and bytes. */
     suspend fun deleted(): List<FileDescriptor>
+
+    /** Descriptors no message references: a crash between import and append (startup pass). */
+    suspend fun unreferenced(): List<FileDescriptor>
 }
 
 /**
@@ -100,6 +103,10 @@ internal class DefaultFileDescriptorStore(
 
     override suspend fun markSourceLost(fileId: FileId): Unit = withContext(dbDispatcher) {
         queries.markFileDescriptorSourceLost(fileId)
+    }
+
+    override suspend fun unreferenced(): List<FileDescriptor> = withContext(dbDispatcher) {
+        queries.selectUnreferencedFileDescriptors().executeAsList().map { it.toDescriptor() }
     }
 
     override suspend fun markHeld(descriptor: FileDescriptor): Unit = withContext(dbDispatcher) {
