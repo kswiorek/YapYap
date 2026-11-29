@@ -1,11 +1,15 @@
 package org.yapyap.orchestrator.file.io
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.IOException
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemTemporaryDirectory
+import org.yapyap.orchestrator.file.FileSource
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 import kotlin.uuid.Uuid
 
 /**
@@ -18,6 +22,14 @@ class JvmFileAccessTest {
         val dir = Path(SystemTemporaryDirectory.toString(), "yapyap-file-io-${Uuid.random()}")
         access.createDirectories(dir)
         return Path(dir.toString(), name)
+    }
+
+    @Test
+    fun contentUri_sizeIsNull_andOpenReaderThrows() = runTest {
+        val source = FileSource.ContentUri("content://media/picker/0/com.android.providers.media.photopicker/media/42")
+
+        assertNull(access.size(source), "a content URI has no size on JVM")
+        assertFailsWith<IOException> { access.openReader(source) }
     }
 
     @Test

@@ -2,10 +2,12 @@ package org.yapyap.orchestrator.file.io
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.io.IOException
 import kotlinx.io.files.Path
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.orchestrator.file.FileSource
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
@@ -109,9 +111,15 @@ internal class JvmFileAccess : FileAccess {
             JvmPositionedHandle(channel, startOffset)
         }
 
-    override suspend fun contentSize(uri: String): Long? = null
+    override suspend fun size(source: FileSource): Long? = when (source) {
+        is FileSource.LocalPath -> fileSize(source.path)
+        is FileSource.ContentUri -> null
+    }
 
-    override suspend fun openContentPositionedReader(uri: String, startOffset: Long): PositionedHandle? = null
+    override suspend fun openReader(source: FileSource): PositionedHandle = when (source) {
+        is FileSource.LocalPath -> openPositionedReader(source.path)
+        is FileSource.ContentUri -> throw IOException("Content URIs are not supported on this platform")
+    }
 
     override suspend fun cleanTmpFiles(storeDir: Path, prefix: String): Unit = withContext(Dispatchers.IO) {
         val dir = Paths.get(storeDir.toString())
@@ -172,6 +180,20 @@ internal class JvmFileAccess : FileAccess {
                 val byteBuf = ByteBuffer.wrap(buf, bufOffset, length)
                 channel.read(byteBuf, startOffset + offset)
             }
+
+        override suspend fun readFully(offset: Long, buf: ByteArray, length: Int): Int {
+            require(offset >= 0) { "offset must be >= 0 but was $offset" }
+            require(length >= 0 && length <= buf.size) {
+                "length ($length) exceeds buffer size ${buf.size}"
+            }
+            var got = 0
+            while (got < length) {
+                val n = readAt(offset + got, buf, got, length - got)
+                if (n <= 0) break
+                got += n
+            }
+            return got
+        }
 
         override fun close() {
             runCatching { channel.close() }

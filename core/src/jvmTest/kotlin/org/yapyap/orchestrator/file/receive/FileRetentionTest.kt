@@ -13,10 +13,10 @@ import org.yapyap.orchestrator.file.DefaultFileReceiveStore
 import org.yapyap.orchestrator.file.DefaultFileStore
 import org.yapyap.orchestrator.file.FileDescriptor
 import org.yapyap.orchestrator.file.FileDescriptorStatus
-import org.yapyap.orchestrator.file.FilePathKind
 import org.yapyap.orchestrator.file.FilePins
 import org.yapyap.orchestrator.file.FileReceiveRow
 import org.yapyap.orchestrator.file.FileReceiveStatus
+import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.orchestrator.file.FileStorage
 import org.yapyap.orchestrator.file.io.JvmFileAccess
 import org.yapyap.orchestrator.store.DefaultMessageRepository
@@ -49,11 +49,12 @@ class FileRetentionTest {
         val descriptors = DefaultFileDescriptorStore(db)
         val work = Path(SystemTemporaryDirectory.toString(), "yapyap-ret-${MessageId(Uuid.random())}")
         files.createDirectories(work)
-        val paths = ReceivePaths(Path(work.toString(), "incoming"), Path(work.toString(), "store"))
+        val paths = ReceivePaths(Path(work.toString(), "incoming"))
+        val storeDir = Path(work.toString(), "store")
         files.createDirectories(paths.incomingDir)
-        files.createDirectories(paths.storeDir)
+        files.createDirectories(storeDir)
         val config = MutableStateFlow(OrchestratorConfig())
-        val store = DefaultFileStore(descriptors, crypto, files, paths.storeDir, clock)
+        val store = DefaultFileStore(descriptors, crypto, files, storeDir, clock)
         val engine = ReceiveEngine(receives, descriptors, crypto, files, paths, config, store, clock)
         val retention = FileRetention(
             receives,
@@ -61,8 +62,6 @@ class FileRetentionTest {
             DefaultMessageRepository(db),
             engine,
             store,
-            files,
-            paths,
             emptyFlow(),
             config,
             clock,
@@ -103,14 +102,15 @@ class FileRetentionTest {
         val messages = DefaultMessageRepository(db)
         val work = Path(SystemTemporaryDirectory.toString(), "yapyap-ret-${MessageId(Uuid.random())}")
         files.createDirectories(work)
-        val paths = ReceivePaths(Path(work.toString(), "incoming"), Path(work.toString(), "store"))
+        val paths = ReceivePaths(Path(work.toString(), "incoming"))
+        val storeDir = Path(work.toString(), "store")
         files.createDirectories(paths.incomingDir)
-        files.createDirectories(paths.storeDir)
+        files.createDirectories(storeDir)
         val config = MutableStateFlow(OrchestratorConfig())
-        val store = DefaultFileStore(descriptors, crypto, files, paths.storeDir, clock)
+        val store = DefaultFileStore(descriptors, crypto, files, storeDir, clock)
         val engine = ReceiveEngine(receives, descriptors, crypto, files, paths, config, store, clock)
         val retention =
-            FileRetention(receives, descriptors, messages, engine, store, files, paths, emptyFlow(), config, clock)
+            FileRetention(receives, descriptors, messages, engine, store, emptyFlow(), config, clock)
         // Seed a message referencing the file first so the sweep links the origin instead of deleting.
         val fileId = FileId("b".repeat(64))
         val roomId = RoomId(Uuid.random())
@@ -155,6 +155,7 @@ class FileRetentionTest {
         val receives: DefaultFileReceiveStore,
         val descriptors: DefaultFileDescriptorStore,
         val paths: ReceivePaths,
+        val storeDir: Path,
         val pins: FilePins,
         val retention: FileRetention,
     )
@@ -166,31 +167,32 @@ class FileRetentionTest {
         val descriptors = DefaultFileDescriptorStore(db)
         val work = Path(SystemTemporaryDirectory.toString(), "yapyap-ret-${MessageId(Uuid.random())}")
         files.createDirectories(work)
-        val paths = ReceivePaths(Path(work.toString(), "incoming"), Path(work.toString(), "store"))
+        val paths = ReceivePaths(Path(work.toString(), "incoming"))
+        val storeDir = Path(work.toString(), "store")
         files.createDirectories(paths.incomingDir)
-        files.createDirectories(paths.storeDir)
+        files.createDirectories(storeDir)
         val config = MutableStateFlow(
             OrchestratorConfig(storeQuotaBytes = quota, autoDownloadMaxBytes = 0L),
         )
-        val store = DefaultFileStore(descriptors, crypto, files, paths.storeDir, clock)
+        val store = DefaultFileStore(descriptors, crypto, files, storeDir, clock)
         val engine = ReceiveEngine(receives, descriptors, crypto, files, paths, config, store, clock)
         val pins = FilePins()
         val retention = FileRetention(
-            receives, descriptors, DefaultMessageRepository(db), engine, store, files, paths, emptyFlow(), config,
+            receives, descriptors, DefaultMessageRepository(db), engine, store, emptyFlow(), config,
             clock, pins,
         )
-        return Rig(clock, receives, descriptors, paths, pins, retention)
+        return Rig(clock, receives, descriptors, paths, storeDir, pins, retention)
     }
 
     /** A sent copy of [size] bytes in the store, last accessed at [accessedAt] seconds. */
     private suspend fun Rig.storedCopy(name: Char, size: Int, accessedAt: Long): FileId {
         val fileId = FileId(name.toString().repeat(64))
-        val path = paths.final(fileId)
+        val path = Path(storeDir.toString(), fileId.value)
         files.openAppendWriter(path, null).use { it.write(ByteArray(size)); it.flushAndSync() }
         descriptors.upsert(
             FileDescriptor(
                 fileId, "$name.bin", null, size.toLong(), 1024 * 1024, emptyList(), FileStorage.COPY,
-                path.toString(), FilePathKind.PATH, FileDescriptorStatus.HELD,
+                FileSource.LocalPath(path), FileDescriptorStatus.HELD,
                 epochSeconds(accessedAt), epochSeconds(accessedAt),
             )
         )
@@ -209,7 +211,7 @@ class FileRetentionTest {
         assertNull(r.descriptors.findById(oldest), "the unprotected copy goes")
         assertNotNull(r.descriptors.findById(pinned), "a send still preparing keeps its copy")
         assertNotNull(r.descriptors.findById(arrived), "the file that just arrived is never evicted on arrival")
-        assertNotNull(files.fileSize(r.paths.final(arrived)))
+        assertNotNull(files.fileSize(Path(r.storeDir.toString(), arrived.value)))
     }
 
     @Test

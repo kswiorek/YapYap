@@ -16,7 +16,6 @@ import org.yapyap.orchestrator.file.io.JvmFileAccess
 import org.yapyap.orchestrator.file.io.PositionedHandle
 import org.yapyap.orchestrator.file.receive.FileQuota
 import org.yapyap.orchestrator.runtime.message.PickedFile
-import org.yapyap.orchestrator.runtime.message.PickedFileSource
 import org.yapyap.orchestrator.runtime.message.SendRefusal
 import org.yapyap.orchestrator.store.DefaultMessageRepository
 import org.yapyap.persistence.YapYapDatabase
@@ -57,7 +56,7 @@ private class RecordingQuota(private val pins: FilePins) : FileQuota {
     }
 }
 
-class FileSendServiceTest {
+class OutgoingAttachmentsTest {
     private val crypto = DefaultCryptoProvider()
     private val files = JvmFileAccess()
 
@@ -67,7 +66,7 @@ class FileSendServiceTest {
         val work: Path,
         val descriptors: DefaultFileDescriptorStore,
         val quota: RecordingQuota,
-        val svc: DefaultFileSendService,
+        val svc: DefaultOutgoingAttachments,
     )
 
     private suspend fun rig(access: FileAccess = files): Rig {
@@ -79,13 +78,12 @@ class FileSendServiceTest {
         val store = DefaultFileStore(descriptors, crypto, access, storeDir)
         val pins = FilePins()
         val quota = RecordingQuota(pins)
-        val svc = DefaultFileSendService(
+        val svc = DefaultOutgoingAttachments(
             store,
             quota,
             pins,
             descriptors,
             access,
-            storeDir,
             NoopCarrier(),
             DefaultMessageRepository(db)
         )
@@ -102,7 +100,7 @@ class FileSendServiceTest {
     }
 
     private fun picked(path: Path, keepCopy: Boolean = true) =
-        PickedFile(path.name, null, PickedFileSource.FilePath(path.toString()), keepCopy)
+        PickedFile(path.name, null, FileSource.LocalPath(Path(path.toString())), keepCopy)
 
     private fun storeFileNames(storeDir: Path): List<String> =
         File(storeDir.toString()).list()?.sorted().orEmpty()
@@ -111,7 +109,7 @@ class FileSendServiceTest {
     fun unreadableSource_isFileUnreadableNotException() = runTest {
         val r = rig()
         val result = r.svc.prepare(
-            listOf(PickedFile("nope.bin", null, PickedFileSource.FilePath("/no/such/file.bin"), keepCopy = true)),
+            listOf(PickedFile("nope.bin", null, FileSource.LocalPath(Path("/no/such/file.bin")), keepCopy = true)),
             onProgress = { _, _ -> },
         )
         assertIs<SendRefusal.FileUnreadable>(assertIs<PrepareResult.Refused>(result).refusal)
@@ -122,9 +120,10 @@ class FileSendServiceTest {
         var vanishes: Path? = null
         // Sized at the start, deleted while the first file hashes: the second import finds it unreadable.
         val vanishing = object : FileAccess by files {
-            override suspend fun openPositionedReader(path: Path, startOffset: Long): PositionedHandle {
+            override suspend fun openReader(source: FileSource): PositionedHandle {
+                val path = (source as FileSource.LocalPath).path
                 if (path.name == "first.bin") vanishes?.let { files.delete(it) }
-                return files.openPositionedReader(path, startOffset)
+                return files.openReader(source)
             }
         }
         val r = rig(vanishing)
@@ -141,9 +140,9 @@ class FileSendServiceTest {
     fun cancelMidHash_leavesNoCopy_ofEitherFile() = runTest {
         val secondRead = CompletableDeferred<Unit>()
         val stalling = object : FileAccess by files {
-            override suspend fun openPositionedReader(path: Path, startOffset: Long): PositionedHandle {
-                val real = files.openPositionedReader(path, startOffset)
-                if (path.name != "second.bin") return real
+            override suspend fun openReader(source: FileSource): PositionedHandle {
+                val real = files.openReader(source)
+                if ((source as FileSource.LocalPath).path.name != "second.bin") return real
                 return object : PositionedHandle by real {
                     var reads = 0
                     override suspend fun readAt(offset: Long, buf: ByteArray, bufOffset: Int, length: Int): Int {
@@ -152,6 +151,16 @@ class FileSendServiceTest {
                             awaitCancellation()
                         }
                         return real.readAt(offset, buf, bufOffset, length)
+                    }
+
+                    override suspend fun readFully(offset: Long, buf: ByteArray, length: Int): Int {
+                        var total = 0
+                        while (total < length) {
+                            val n = readAt(offset + total, buf, total, length - total)
+                            if (n <= 0) break
+                            total += n
+                        }
+                        return total
                     }
                 }
             }
@@ -241,22 +250,22 @@ class FileSendServiceTest {
     @Test
     fun longNamesAndOddMimeTypes_areTrimmedBeforeImport_neverRefusedAfterHashing() {
         val long = "a".repeat(200) + ".jpeg"
-        val trimmed = DefaultFileSendService.displayFileName(long)
+        val trimmed = DefaultOutgoingAttachments.displayFileName(long)
         assertTrue(trimmed.length <= MAX_FILE_NAME_CHARS && trimmed.endsWith(".jpeg"), trimmed)
         // Multi-byte names are capped in bytes too, and never split a surrogate pair.
         val emoji = "😀".repeat(100) + ".png"
-        val trimmedEmoji = DefaultFileSendService.displayFileName(emoji)
+        val trimmedEmoji = DefaultOutgoingAttachments.displayFileName(emoji)
         assertTrue(trimmedEmoji.encodeToByteArray().size <= MAX_FILE_NAME_BYTES, trimmedEmoji)
         assertTrue(trimmedEmoji.endsWith(".png"))
         val lonePair = trimmedEmoji.indices.any { i ->
             trimmedEmoji[i].isHighSurrogate() && trimmedEmoji.getOrNull(i + 1)?.isLowSurrogate() != true
         }
         assertTrue(!lonePair, "no half surrogate pair left: $trimmedEmoji")
-        assertEquals("file", DefaultFileSendService.displayFileName("   "))
-        assertEquals("photo.jpg", DefaultFileSendService.displayFileName("photo.jpg"))
-        assertNull(DefaultFileSendService.displayMimeType(""))
-        assertNull(DefaultFileSendService.displayMimeType("x".repeat(200)))
-        assertEquals("image/png", DefaultFileSendService.displayMimeType("image/png"))
+        assertEquals("file", DefaultOutgoingAttachments.displayFileName("   "))
+        assertEquals("photo.jpg", DefaultOutgoingAttachments.displayFileName("photo.jpg"))
+        assertNull(DefaultOutgoingAttachments.displayMimeType(""))
+        assertNull(DefaultOutgoingAttachments.displayMimeType("x".repeat(200)))
+        assertEquals("image/png", DefaultOutgoingAttachments.displayMimeType("image/png"))
         // Whatever comes out is a valid attachment.
         DagPayload.Attachment(FileId("f".repeat(64)), trimmedEmoji, null, 1)
     }

@@ -6,6 +6,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
+import org.yapyap.logging.LogComponent
+import org.yapyap.logging.LogEvent
+import org.yapyap.logging.guarded
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TransferId
 import org.yapyap.protocol.envelopes.FileCancelReason
@@ -13,7 +16,6 @@ import org.yapyap.protocol.envelopes.FileHeader
 import org.yapyap.protocol.envelopes.PacketNackReason
 import org.yapyap.routing.file.FilePackets
 import org.yapyap.routing.file.TransferEvent
-import org.yapyap.routing.file.fileGuarded
 import org.yapyap.routing.outbound.OutboxProcessor
 import org.yapyap.routing.router.OutboxOutcome
 import org.yapyap.routing.router.RoutingContext
@@ -80,7 +82,14 @@ internal class OutgoingTransferSession(
     fun launch(scope: CoroutineScope, initialTick: Boolean) {
         if (started) return
         started = true
-        scope.launch { guarded("session") { run(initialTick) } }
+        scope.launch {
+            guarded(
+                LogComponent.FILE,
+                LogEvent.FILE_TASK_FAILED,
+                "File transfer session failed",
+                mapOf("transferId" to transferId),
+            ) { run(initialTick) }
+        }
     }
 
     /**
@@ -88,7 +97,12 @@ internal class OutgoingTransferSession(
      * transfer, before the loop starts, so [TransferEngine.start] returns with the OFFER queued.
      */
     suspend fun begin() {
-        guarded("offer") { sendOffer() }
+        guarded(
+            LogComponent.FILE,
+            LogEvent.FILE_TASK_FAILED,
+            "File transfer offer failed",
+            mapOf("transferId" to transferId),
+        ) { sendOffer() }
     }
 
     fun ack(from: PeerId, highestContiguousIndex: Int) {
@@ -120,14 +134,26 @@ internal class OutgoingTransferSession(
             }
         }
         try {
-            if (initialTick) guarded("recovery tick") { tick() }
+            if (initialTick) {
+                guarded(
+                    LogComponent.FILE,
+                    LogEvent.FILE_TASK_FAILED,
+                    "File transfer recovery tick failed",
+                    mapOf("transferId" to transferId),
+                ) { tick() }
+            }
             while (!ended) {
                 // The tick clause comes first: select prefers it whenever both are ready.
                 val message = select<SessionMsg> {
                     ticks.onReceive { it }
                     mailbox.onReceive { it }
                 }
-                guarded("message") { onMessage(message) }
+                guarded(
+                    LogComponent.FILE,
+                    LogEvent.FILE_TASK_FAILED,
+                    "File transfer message failed",
+                    mapOf("transferId" to transferId),
+                ) { onMessage(message) }
             }
         } finally {
             ticker.cancel()
@@ -307,10 +333,6 @@ internal class OutgoingTransferSession(
     }
 
     private fun tag() = OutboxTag.FileTransfer(transfer.transferId)
-
-    private inline fun guarded(what: String, block: () -> Unit) {
-        fileGuarded("File transfer $what failed", mapOf("transferId" to transferId), block = block)
-    }
 
     private companion object {
         /** Session ticks per file sweep interval: expiry, gone checks and OFFER re-arms run this often. */

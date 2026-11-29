@@ -1,13 +1,13 @@
 package org.yapyap.testfixtures
 
 import org.yapyap.orchestrator.file.FileDescriptor
-import org.yapyap.orchestrator.file.FileImportSource
+import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.orchestrator.file.FileStore
 import org.yapyap.orchestrator.file.ImportResult
 
 /** Imports and returns the descriptor, failing the test on a refusal. */
 internal suspend fun FileStore.importHeld(
-    source: FileImportSource,
+    source: FileSource,
     fileName: String,
     mimeType: String?,
     keepCopy: Boolean,

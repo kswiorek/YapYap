@@ -15,7 +15,7 @@ internal data class OrchestratorConfig(
     /** Delay before a freshly created pending sync is first attempted (lets in-flight messages land). */
     val syncGracePeriod: Duration = 60.seconds,
     /**
-     * How often the file request coordinator sweeps pending requests and stalled receives. This is
+     * How often the file pull coordinator sweeps pending pulls and stalled receives. This is
      * the trigger-state sweep; routing runs its own file sweeps on `RouterConfig.fileSweepInterval`.
      */
     val fileSweepInterval: Duration = 30.seconds,

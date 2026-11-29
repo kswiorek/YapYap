@@ -4,14 +4,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withTimeoutOrNull
+import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.logging.guarded
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.LargeFileAbortReason
 import org.yapyap.protocol.LargeFileFrame
 import org.yapyap.routing.file.HolderSession
 import org.yapyap.routing.file.LargeFileAdmission
 import org.yapyap.routing.file.LargeFileServeClaim
-import org.yapyap.routing.file.fileGuarded
 import org.yapyap.routing.file.port.FileEvent
 import org.yapyap.routing.file.port.FileManifest
 import org.yapyap.routing.file.port.FilePlaintextSource
@@ -53,10 +54,11 @@ internal class LargeFileHolder(
             LargeFileServeClaim.CLAIMED -> Unit
         }
         try {
-            fileGuarded(
+            guarded(
+                LogComponent.FILE,
+                LogEvent.LARGE_FILE_FAILED,
                 "Large file serve failed",
                 mapOf("fileId" to frame.fileId),
-                event = LogEvent.LARGE_FILE_FAILED
             ) {
                 serve(channel, frame)
             } ?: io.closeQuietly(channel)
@@ -97,7 +99,7 @@ internal class LargeFileHolder(
         if (!io.sendPullOk(channel, allowed.manifest)) return io.closeQuietly(channel)
         val session = HolderSession(channel, lastProgress = frame.fromOffset, lastProgressAt = clock.now())
         channels.registerHolder(session)
-        fileGuarded("Failed to emit the large-file serve event") {
+        guarded(LogComponent.FILE, LogEvent.FILE_TASK_FAILED, "Failed to emit the large-file serve event") {
             events.emit(FileEvent.ServeStarted(frame.fileId, allowed.account))
         }
         stream(session, allowed.manifest, frame.fromOffset)
@@ -137,10 +139,20 @@ internal class LargeFileHolder(
     }
 
     private suspend fun openSource(fileId: FileId, fromOffset: Long): PlaintextStream? =
-        fileGuarded("Large file serve open failed", mapOf("fileId" to fileId)) { plaintext.open(fileId, fromOffset) }
+        guarded(
+            LogComponent.FILE,
+            LogEvent.FILE_TASK_FAILED,
+            "Large file serve open failed",
+            mapOf("fileId" to fileId),
+        ) { plaintext.open(fileId, fromOffset) }
 
     private suspend fun read(stream: PlaintextStream, maxBytes: Int, fileId: FileId): PlaintextRead? =
-        fileGuarded("Large file serve read failed", mapOf("fileId" to fileId)) { stream.read(maxBytes) }
+        guarded(
+            LogComponent.FILE,
+            LogEvent.FILE_TASK_FAILED,
+            "Large file serve read failed",
+            mapOf("fileId" to fileId),
+        ) { stream.read(maxBytes) }
 
     /**
      * Waits until the next frame fits: within the window past the last PROGRESS, and below the
@@ -154,7 +166,11 @@ internal class LargeFileHolder(
             delay(config.largeFilePacingDelay)
         }
         if (idle(session)) return false
-        return fileGuarded("Large file backpressure wait failed; ending the serve") {
+        return guarded(
+            LogComponent.FILE,
+            LogEvent.FILE_TASK_FAILED,
+            "Large file backpressure wait failed; ending the serve",
+        ) {
             withTimeoutOrNull(idleTimeout()) {
                 transport.awaitBufferedBelow(session.channel, config.largeFileBufferedResumeBytes)
             } != null
@@ -162,10 +178,11 @@ internal class LargeFileHolder(
     }
 
     private suspend fun sendData(session: HolderSession, bytes: ByteArray, fileId: FileId): Boolean =
-        fileGuarded(
+        guarded(
+            LogComponent.FILE,
+            LogEvent.LARGE_FILE_FAILED,
             "Failed to send a large-file DATA frame; ending the serve",
             mapOf("fileId" to fileId),
-            event = LogEvent.LARGE_FILE_FAILED,
         ) { transport.sendFileFrame(session.channel, LargeFileFrame.Data(bytes).encode()) } != null
 
     /**

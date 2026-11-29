@@ -3,16 +3,13 @@ package org.yapyap.orchestrator.file
 import org.yapyap.protocol.FileId
 import kotlin.time.Instant
 
-/** Where the bytes live (design §10). Copies are quota-managed; references never are. */
+/**
+ * Where the bytes live (design §10). Copies are quota-managed and removed with their bytes;
+ * references are never deleted, only unindexed.
+ */
 public enum class FileStorage {
     COPY,
     REFERENCE,
-}
-
-/** Whether [FileDescriptor.path] is a filesystem path or an Android content URI (design §10). */
-public enum class FilePathKind {
-    PATH,
-    CONTENT_URI,
 }
 
 /** Holder-side liveness of a descriptor. A rotted reference stops being served. */
@@ -33,9 +30,8 @@ internal data class FileDescriptor(
     val blockSize: Int,
     val blockHashes: List<ByteArray>,
     val storage: FileStorage,
-    /** Store path for COPY; original path or content-URI string for REFERENCE. */
-    val path: String,
-    val pathKind: FilePathKind,
+    /** Store path for COPY; the original path or content URI for REFERENCE. */
+    val source: FileSource,
     val status: FileDescriptorStatus,
     val createdAt: Instant,
     val lastAccessAt: Instant,

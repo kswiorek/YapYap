@@ -57,10 +57,10 @@ import kotlin.time.TestTimeSource
 import kotlin.uuid.Uuid
 
 /**
- * Orchestrator side: the REQUEST trigger, the serve gate and candidate order,
+ * Orchestrator side: the pull trigger, the serve gate and candidate order,
  * re-requestable vs refused states, and accounting through [FileEvent]s.
  */
-class FileRequestCoordinatorTest {
+class FilePullCoordinatorTest {
 
     private val fileId = FileId("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
     private val senderAccount = AccountId("coordinator-sender")
@@ -71,14 +71,14 @@ class FileRequestCoordinatorTest {
     private val now = epochSeconds(10_000L)
 
     private class Harness(
-        val pending: PendingFileRequestStore,
+        val pending: PendingFilePullStore,
         val receives: FileReceiveStore,
         val descriptors: FileDescriptorStore,
         val messages: FakeMessageRepository,
         val rooms: FakeRoomRepository,
         val router: RecordingFileRouter,
         val pipeline: FakePipeline,
-        val coordinator: DefaultFileRequestCoordinator,
+        val coordinator: DefaultFilePullCoordinator,
         val receiveEvents: MutableSharedFlow<FileReceiveEvent>,
         val source: DefaultFileRequestSource,
         val timeSource: TestTimeSource,
@@ -111,7 +111,7 @@ class FileRequestCoordinatorTest {
             descriptors = descriptors,
             crypto = crypto,
             files = files,
-            paths = ReceivePaths(Path(work.toString(), "incoming"), Path(work.toString(), "store")),
+            paths = ReceivePaths(Path(work.toString(), "incoming")),
             config = config,
             fileStore = store,
             clock = clock,
@@ -126,8 +126,8 @@ class FileRequestCoordinatorTest {
         )
         val receiveEvents = MutableSharedFlow<FileReceiveEvent>(extraBufferCapacity = 16)
         // timeSource passed in
-        val coordinator = DefaultFileRequestCoordinator(
-            pending = DefaultPendingFileRequestStore(db, io),
+        val coordinator = DefaultFilePullCoordinator(
+            pending = DefaultPendingFilePullStore(db, io),
             receives = receives,
             descriptors = descriptors,
             control = engine,
@@ -140,7 +140,7 @@ class FileRequestCoordinatorTest {
             timeSource = timeSource,
         )
         return Harness(
-            DefaultPendingFileRequestStore(db, io), receives, descriptors,
+            DefaultPendingFilePullStore(db, io), receives, descriptors,
             messages, rooms, router, pipeline, coordinator, receiveEvents, source, timeSource,
         )
     }
@@ -180,7 +180,7 @@ class FileRequestCoordinatorTest {
 
         val pending = h.pending.find(fileId)
         assertNotNull(pending, "trigger opens a pending row")
-        assertEquals(PendingFileRequestStatus.PENDING, pending.status)
+        assertEquals(PendingFilePullStatus.PENDING, pending.status)
         assertEquals(1, h.router.startedFiles.size)
         assertEquals(fileId, h.router.startedFiles.single().first)
         assertEquals(false, h.router.startedFiles.single().second, "automatic trigger: routing waits the push window")
@@ -250,7 +250,7 @@ class FileRequestCoordinatorTest {
         h.pipeline.emit(IngestResult.Inserted(payload))
         advanceTimeBy(1.seconds)
         runCurrent()
-        assertNull(h.pending.find(fileId), "no request until the user accepts")
+        assertNull(h.pending.find(fileId), "no pull until the user downloads")
         assertTrue(h.router.startedFiles.isEmpty())
         assertEquals(FileReceiveStatus.DECLINED, h.receives.find(fileId)?.status)
         assertEquals(300L * 1024 * 1024, h.receives.find(fileId)?.totalBytes)
@@ -268,8 +268,8 @@ class FileRequestCoordinatorTest {
         h.pipeline.emit(IngestResult.Inserted(textMessage(mid, senderAccount)))
         runCurrent()
         // The gate is about the user's attention, not the router's small/large boundary:
-        // even a small file above it waits for the user's accept.
-        assertNull(h.pending.find(fileId), "no request until the user accepts")
+        // even a small file above it waits for the user's download.
+        assertNull(h.pending.find(fileId), "no pull until the user downloads")
         assertTrue(h.router.startedFiles.isEmpty())
         assertEquals(FileReceiveStatus.DECLINED, h.receives.find(fileId)?.status)
         h.coordinator.stop()
@@ -317,7 +317,7 @@ class FileRequestCoordinatorTest {
         h.router.events.emit(FileEvent.RequestUnavailable(fileId))
         advanceTimeBy(1.seconds)
         runCurrent()
-        assertEquals(PendingFileRequestStatus.UNAVAILABLE, h.pending.find(fileId)?.status)
+        assertEquals(PendingFilePullStatus.UNAVAILABLE, h.pending.find(fileId)?.status)
 
         // A new message referencing the file re-arms the trigger.
         val mid = MessageId(Uuid.random())
@@ -326,7 +326,7 @@ class FileRequestCoordinatorTest {
         h.pipeline.emit(IngestResult.Inserted(textMessage(mid, senderAccount)))
         advanceTimeBy(1.seconds)
         runCurrent()
-        assertEquals(PendingFileRequestStatus.PENDING, h.pending.find(fileId)?.status)
+        assertEquals(PendingFilePullStatus.PENDING, h.pending.find(fileId)?.status)
         assertTrue(h.router.startedFiles.isNotEmpty())
         h.coordinator.stop()
     }
@@ -387,7 +387,7 @@ class FileRequestCoordinatorTest {
         advanceTimeBy(61.seconds)
         runCurrent()
         val row = assertNotNull(h.pending.find(fileId), "stalled prefix re-opens the request")
-        assertEquals(PendingFileRequestStatus.PENDING, row.status)
+        assertEquals(PendingFilePullStatus.PENDING, row.status)
         assertTrue(h.router.startedFiles.any { it.first == fileId })
         val receive = assertNotNull(h.receives.find(fileId))
         assertEquals(FileReceiveStatus.STALLED, receive.status)
@@ -484,7 +484,7 @@ class FileRequestCoordinatorTest {
             advanceTimeBy(61.seconds)
             runCurrent()
         }
-        assertEquals(PendingFileRequestStatus.UNAVAILABLE, h.pending.find(fileId)?.status)
+        assertEquals(PendingFilePullStatus.UNAVAILABLE, h.pending.find(fileId)?.status)
         assertTrue(h.router.startedFiles.isEmpty(), "no request re-armed every sweep")
         h.coordinator.stop()
     }
@@ -510,7 +510,7 @@ class FileRequestCoordinatorTest {
         advanceTimeBy(61.seconds)
         runCurrent()
         assertEquals(FileReceiveStatus.STALLED, h.receives.find(fileId)?.status)
-        assertEquals(PendingFileRequestStatus.PENDING, h.pending.find(fileId)?.status, "a fresh stall asks again")
+        assertEquals(PendingFilePullStatus.PENDING, h.pending.find(fileId)?.status, "a fresh stall asks again")
         assertTrue(h.router.startedFiles.isNotEmpty())
         h.coordinator.stop()
     }
@@ -725,8 +725,7 @@ class FileRequestCoordinatorTest {
             FileDescriptor(
                 fileId = fileId, fileName = "img.jpg", mimeType = "image/jpeg",
                 totalBytes = totalBytes, blockSize = 1024 * 1024, blockHashes = emptyList(),
-                storage = FileStorage.COPY, path = "/tmp/img.jpg",
-                pathKind = FilePathKind.PATH,
+                storage = FileStorage.COPY, source = FileSource.LocalPath(Path("/tmp/img.jpg")),
                 status = FileDescriptorStatus.HELD, createdAt = now,
                 lastAccessAt = now,
             )

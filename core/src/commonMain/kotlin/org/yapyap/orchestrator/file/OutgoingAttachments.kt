@@ -1,18 +1,15 @@
 package org.yapyap.orchestrator.file
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.io.files.Path
-import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.logging.guarded
 import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.orchestrator.file.receive.FileQuota
 import org.yapyap.orchestrator.runtime.message.PickedFile
-import org.yapyap.orchestrator.runtime.message.PickedFileSource
 import org.yapyap.orchestrator.runtime.message.SendRefusal
 import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.protocol.AccountId
@@ -25,8 +22,9 @@ import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.routing.file.port.FileCarrier
 
 /**
- * Owns file-send import, classification and starting pushes (design §10, §12).
- * `DefaultMessagingService` delegates to it instead of touching `FileStore` or `FileCarrier`.
+ * Manages the lifecycle of an outgoing message's attachments: import, classification and starting
+ * pushes (design §10, §12). `DefaultMessagingService` delegates to it instead of touching
+ * `FileStore` or `FileCarrier`.
  *
  * Every imported file is pinned ([FilePins]) from import until [confirm] or [release], so quota
  * never evicts it meanwhile. Descriptors a prepare created stay releasable until [confirm]: a
@@ -34,8 +32,7 @@ import org.yapyap.routing.file.port.FileCarrier
  * append fails. Only the last unpin of a file deletes it, so a concurrent send of the same file
  * keeps it.
  */
-//TODO:[File cleanup]: rename, services are in runtime
-internal interface FileSendService {
+internal interface OutgoingAttachments {
     /**
      * Imports [files] and returns their attachments, or the refusal. Never throws for unreadable
      * input or a full disk. On a refusal, an exception or cancellation, the descriptors this call
@@ -64,25 +61,24 @@ internal sealed interface PrepareResult {
     data class Refused(val refusal: SendRefusal) : PrepareResult
 }
 
-internal class DefaultFileSendService(
+internal class DefaultOutgoingAttachments(
     private val fileStore: FileStore,
     private val quota: FileQuota,
     private val pins: FilePins,
     private val descriptors: FileDescriptorReader,
-    private val files: FileAccess,
-    private val storeDirectory: Path,
+    private val access: FileAccess,
     private val fileCarrier: FileCarrier,
     private val messages: MessageRepository,
-) : FileSendService {
-    /** Descriptors a prepare created and no append has confirmed yet, with their storage. */
-    private val releasable = mutableMapOf<FileId, FileStorage>()
+) : OutgoingAttachments {
+    /** Descriptors a prepare created and no append has confirmed yet. */
+    private val releasable = mutableSetOf<FileId>()
     private val releasableGuard = Mutex()
 
     override suspend fun prepare(
         files: List<PickedFile>,
         onProgress: (hashedBytes: Long, totalBytes: Long) -> Unit,
     ): PrepareResult {
-        val sizes = files.map { sourceSize(it) ?: return PrepareResult.Refused(SendRefusal.FileUnreadable) }
+        val sizes = files.map { access.size(it.source) ?: return PrepareResult.Refused(SendRefusal.FileUnreadable) }
         val totalBytes = sizes.sum()
         var hashedBytes = 0L
         val attachments = mutableListOf<DagPayload.Attachment>()
@@ -124,7 +120,7 @@ internal class DefaultFileSendService(
     private suspend fun importPinned(picked: PickedFile, onBytes: (Long) -> Unit): Pinned {
         repeat(2) {
             val imported = fileStore.import(
-                source = importSource(picked),
+                source = picked.source,
                 fileName = displayFileName(picked.fileName),
                 mimeType = displayMimeType(picked.mimeType),
                 keepCopy = picked.keepCopy,
@@ -137,7 +133,7 @@ internal class DefaultFileSendService(
             }
             pins.pin(descriptor.fileId)
             if (imported.created) {
-                releasableGuard.withLock { releasable[descriptor.fileId] = descriptor.storage }
+                releasableGuard.withLock { releasable.add(descriptor.fileId) }
                 return Pinned.Held(descriptor)
             }
             if (descriptors.findById(descriptor.fileId) != null) return Pinned.Held(descriptor)
@@ -149,11 +145,10 @@ internal class DefaultFileSendService(
     override suspend fun release(attachments: List<DagPayload.Attachment>) {
         for (attachment in attachments) {
             pins.unpin(attachment.fileId) {
-                val storage = releasableGuard.withLock { releasable.remove(attachment.fileId) } ?: return@unpin
+                if (!releasableGuard.withLock { releasable.remove(attachment.fileId) }) return@unpin
                 // A message may already reference the same bytes (an earlier send of this file).
                 if (messages.findMessageIdsByFileId(attachment.fileId).isNotEmpty()) return@unpin
-                fileStore.forget(attachment.fileId)
-                if (storage == FileStorage.COPY) files.delete(Path(storeDirectory.toString(), attachment.fileId.value))
+                fileStore.delete(attachment.fileId)
             }
         }
     }
@@ -172,29 +167,17 @@ internal class DefaultFileSendService(
     ) {
         for (attachment in attachments) { //TODO [File cleanup] Async loops
             for (member in members) {
-                try {
-                    fileCarrier.pushFile(attachment.fileId, member)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    AppLog.error(
-                        component = LogComponent.FILE,
-                        event = LogEvent.FILE_TASK_FAILED,
-                        message = "Failed to start push; the pull path covers it",
-                        throwable = e,
-                        fields = mapOf("fileId" to attachment.fileId),
-                    )
-                }
+                guarded(
+                    LogComponent.FILE,
+                    LogEvent.FILE_TASK_FAILED,
+                    "Failed to start push; the pull path covers it",
+                    mapOf("fileId" to attachment.fileId),
+                ) { fileCarrier.pushFile(attachment.fileId, member) }
             }
         }
     }
 
     override suspend fun cleanTmp() = fileStore.cleanTmp()
-
-    private suspend fun sourceSize(picked: PickedFile): Long? = when (val s = picked.source) {
-        is PickedFileSource.FilePath -> files.fileSize(Path(s.path))
-        is PickedFileSource.ContentUri -> files.contentSize(s.uri)
-    }
 
     internal companion object {
         /**
@@ -222,10 +205,5 @@ internal class DefaultFileSendService(
 
         private fun fits(value: String, maxChars: Int, maxBytes: Int): Boolean =
             value.length <= maxChars && value.encodeToByteArray().size <= maxBytes
-    }
-
-    private fun importSource(picked: PickedFile): FileImportSource = when (val s = picked.source) {
-        is PickedFileSource.FilePath -> FileImportSource.PathSource(Path(s.path))
-        is PickedFileSource.ContentUri -> FileImportSource.ContentUriSource(s.uri)
     }
 }

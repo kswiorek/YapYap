@@ -160,7 +160,7 @@ internal enum class FileRefusalReason {
     /** The block list does not hash to the fileId (the sender's copy is treated as bad). */
     INVALID_OFFER,
 
-    /** Terminal states (FAILED/DECLINED/CANCELLED/EVICTED) are never auto-resurrected. */
+    /** Terminal states (FAILED/DECLINED/EVICTED) are never auto-resurrected. */
     NOT_RETRYABLE,
 }
 

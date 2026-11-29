@@ -75,7 +75,7 @@ class ArchitectureTest {
         "fileIncomingQueries" to "routing.store",
         "fileSealQueries" to "routing.store",
         "fileTransferQueries" to "routing.store",
-        "pendingFileRequestQueries" to "orchestrator.file",
+        "pendingFilePullQueries" to "orchestrator.file",
         "filePullAttemptQueries" to "routing.store",
     )
 

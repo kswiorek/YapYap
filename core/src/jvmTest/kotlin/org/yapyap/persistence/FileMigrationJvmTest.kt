@@ -27,7 +27,7 @@ private val fileTables = listOf(
     "file_descriptors",
     "file_receive_chunks",
     "file_receives",
-    "pending_file_requests",
+    "pending_file_pulls",
     "file_relay_chunks",
     "file_relay_seals",
     "file_incoming_seals",

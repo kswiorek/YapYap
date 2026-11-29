@@ -28,9 +28,9 @@ import org.yapyap.orchestrator.file.DefaultFileDescriptorStore
 import org.yapyap.orchestrator.file.DefaultFilePlaintextSource
 import org.yapyap.orchestrator.file.DefaultFileReceiveStore
 import org.yapyap.orchestrator.file.DefaultFileStore
-import org.yapyap.orchestrator.file.FileImportSource
 import org.yapyap.orchestrator.file.FileReceiveStatus
-import org.yapyap.orchestrator.file.FileRequestControl
+import org.yapyap.orchestrator.file.FileSource
+import org.yapyap.orchestrator.file.FileUserControl
 import org.yapyap.orchestrator.file.io.JvmFileAccess
 import org.yapyap.orchestrator.file.receive.ReceiveEngine
 import org.yapyap.orchestrator.file.receive.ReceivePaths
@@ -219,7 +219,7 @@ class FileSmallPushLiveIntegrationTest {
             descriptors = bobDescriptors,
             crypto = crypto,
             files = files,
-            paths = ReceivePaths(bobIncomingDir, bobStoreDir),
+            paths = ReceivePaths(bobIncomingDir),
             config = fileConfig,
             fileStore = bobFileStore,
             clock = clock,
@@ -279,14 +279,14 @@ class FileSmallPushLiveIntegrationTest {
             DefaultFilePlaintextSource(bobDescriptors, bobFileStore, files, crypto),
             bobDb,
         )
-        // Bob only reads receive state here; accept and decline are not exercised.
+        // Bob only reads receive state here; download and cancel are not exercised.
         val bobFiles = DefaultFileTransferService(
             receives = bobReceives,
             descriptors = bobDescriptors,
             files = files,
-            requests = object : FileRequestControl {
-                override suspend fun acceptFile(fileId: FileId) = error("not used")
-                override suspend fun declineFile(fileId: FileId) = error("not used")
+            control = object : FileUserControl {
+                override suspend fun downloadFile(fileId: FileId) = error("not used")
+                override suspend fun cancelDownload(fileId: FileId) = error("not used")
             },
             store = bobFileStore,
         )
@@ -318,7 +318,7 @@ class FileSmallPushLiveIntegrationTest {
                     it.flushAndSync()
                 }
                 val descriptor = aliceFileStore.importHeld(
-                    source = FileImportSource.PathSource(sourcePath),
+                    source = FileSource.LocalPath(sourcePath),
                     fileName = "small.bin",
                     mimeType = "application/octet-stream",
                     keepCopy = true,
@@ -347,10 +347,10 @@ class FileSmallPushLiveIntegrationTest {
                 // New wiring (R1.4): no coordinator in this harness, answer authors directly.
                 bobRouter.files.endIncoming(fileId, FileReceiveEnd.Ready)
 
-                val finalPath = assertNotNull(
-                    bobFiles.localFilePath(fileId),
+                val finalPath = (assertNotNull(
+                    bobFiles.localFile(fileId),
                     "READY file must vend a local path",
-                )
+                ) as FileSource.LocalPath).path
                 val stored = files.openPositionedReader(finalPath).use { reader ->
                     val out = ByteArray(original.size)
                     var got = 0

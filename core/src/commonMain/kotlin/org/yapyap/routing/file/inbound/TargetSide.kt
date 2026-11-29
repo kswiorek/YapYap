@@ -8,6 +8,7 @@ import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.logging.LogLevel
+import org.yapyap.logging.guarded
 import org.yapyap.protection.ProtectionException
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.PeerId
@@ -16,7 +17,6 @@ import org.yapyap.protocol.envelopes.FileHeader
 import org.yapyap.protocol.envelopes.PacketNackReason
 import org.yapyap.routing.file.FilePackets
 import org.yapyap.routing.file.FilePullProcessor
-import org.yapyap.routing.file.fileGuarded
 import org.yapyap.routing.file.port.FileIngestPort
 import org.yapyap.routing.file.port.FileIngestResult
 import org.yapyap.routing.file.port.FileManifest
@@ -225,7 +225,9 @@ internal class TargetSide(
     /** Drops seals and our transfers past their expiry. */
     fun runIn(scope: CoroutineScope): Job = scope.launch {
         while (true) {
-            fileGuarded("Incoming file sweep failed") { incomingStore.pruneExpired(ctx.clock.now()) }
+            guarded(LogComponent.FILE, LogEvent.FILE_TASK_FAILED, "Incoming file sweep failed") {
+                incomingStore.pruneExpired(ctx.clock.now())
+            }
             delay(ctx.routerConfig.value.fileSweepInterval)
         }
     }
@@ -236,7 +238,9 @@ internal class TargetSide(
         InboundSideEffect.EnqueueDirect(packets.control(peer, header, expiresAt))
 
     private suspend fun send(peer: PeerId, header: FileHeader, expiresAt: Instant) {
-        fileGuarded(
+        guarded(
+            LogComponent.FILE,
+            LogEvent.FILE_TASK_FAILED,
             "Could not answer a file transfer; it ends on its TTL",
             mapOf("peer" to peer),
             level = LogLevel.WARN,

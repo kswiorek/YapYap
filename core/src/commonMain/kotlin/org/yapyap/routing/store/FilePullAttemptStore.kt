@@ -15,7 +15,7 @@ import kotlin.uuid.Uuid
 /**
  * Router-owned: how each pending file pull is being asked for — attempt count, next
  * attempt time, the devices that declined, and the WAITING state. What is missing and who
- * may hold it is the orchestrator's ([org.yapyap.orchestrator.file.PendingFileRequestStore]),
+ * may hold it is the orchestrator's ([org.yapyap.orchestrator.file.PendingFilePullStore]),
  * under the same file id.
  */
 internal interface FilePullAttemptStore {

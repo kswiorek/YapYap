@@ -8,11 +8,13 @@ import org.yapyap.crypto.primitives.CryptoProvider
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.logging.guarded
 import org.yapyap.orchestrator.file.io.AppendHandle
 import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.orchestrator.file.io.PositionedHandle
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.blockSizeFor
+import org.yapyap.routing.file.port.FileManifest
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
@@ -34,16 +36,16 @@ internal sealed interface ImportResult {
  *
  * - COPY: bytes live under the store dir as `<fileId hex>`, hashed in the same pass as the
  *   copy. Survives the original being deleted. Quota-managed (`FileQuota`) with true LRU
- *   over copies only, by `last_access_at`.
- * - REFERENCE: the original stays in place and is hashed in place, typed as PATH or
- *   CONTENT_URI (never sniffed). Outside the quota, never deleted by retention. A moved,
- *   deleted or edited original is caught by the block check while serving and marked
- *   SOURCE_LOST.
+ *   over copies only, by `last_access_at`; [delete] removes a copy's bytes as well.
+ * - REFERENCE: the original stays in place and is hashed in place, typed as a local path or a
+ *   content URI (never sniffed). Outside the quota, never deleted by retention; [delete] only
+ *   removes its descriptor. A moved, deleted or edited original is caught by the block check
+ *   while serving and marked SOURCE_LOST.
  */
 internal interface FileStore {
     /** [onBytes] reports each run of bytes hashed, for progress. */
     suspend fun import(
-        source: FileImportSource,
+        source: FileSource,
         fileName: String,
         mimeType: String?,
         keepCopy: Boolean,
@@ -52,9 +54,18 @@ internal interface FileStore {
 
     suspend fun markSourceLost(fileId: FileId)
 
-    suspend fun adopt(descriptor: FileDescriptor)
+    /**
+     * Completes a receive: moves [part] to the store's final path, fsyncs the directory and
+     * records the COPY descriptor. A missing [part] with the final file present completes too.
+     * False when neither exists.
+     */
+    suspend fun adoptReceived(part: Path, manifest: FileManifest): Boolean
 
-    suspend fun forget(fileId: FileId)
+    /**
+     * Removes [fileId]'s descriptor and, for a COPY, its bytes. A REFERENCE's original is never
+     * touched. The descriptor goes SOURCE_LOST first, so a failed delete leaves a retryable row.
+     */
+    suspend fun delete(fileId: FileId)
 
     /** Record an access for LRU: called once per serve and on GUI open. */
     suspend fun touch(fileId: FileId)
@@ -71,14 +82,14 @@ internal class DefaultFileStore(
     private val clock: Clock = Clock.System,
 ) : FileStore {
     override suspend fun import(
-        source: FileImportSource,
+        source: FileSource,
         fileName: String,
         mimeType: String?,
         keepCopy: Boolean,
         onBytes: (Long) -> Unit,
     ): ImportResult {
         require(fileName.isNotBlank()) { "fileName must not be blank" }
-        val totalBytes = sourceSize(source) ?: return ImportResult.SourceUnreadable
+        val totalBytes = files.size(source) ?: return ImportResult.SourceUnreadable
         val picked = Picked(source, fileName, mimeType, totalBytes, blockSizeFor(totalBytes), onBytes)
         return if (keepCopy) importCopy(picked) else importReference(picked)
     }
@@ -93,11 +104,7 @@ internal class DefaultFileStore(
         val fileId = FileIds.fileIdForBlocks(crypto, picked.totalBytes, picked.blockSize, hashes)
         val now = clock.now()
         val existing = descriptors.findById(fileId)
-        val (path, kind) = when (val s = picked.source) {
-            is FileImportSource.PathSource -> s.path.toString() to FilePathKind.PATH
-            is FileImportSource.ContentUriSource -> s.uri to FilePathKind.CONTENT_URI
-        }
-        val reference = picked.descriptor(fileId, hashes, FileStorage.REFERENCE, path, kind, existing, now)
+        val reference = picked.descriptor(fileId, hashes, FileStorage.REFERENCE, picked.source, existing, now)
         return when {
             existing == null -> {
                 descriptors.upsert(reference)
@@ -135,12 +142,12 @@ internal class DefaultFileStore(
                 descriptors.touch(fileId, now)
                 return ImportResult.Imported(existing.copy(lastAccessAt = now), created = false)
             }
-            val final = Path(storeDirectory.toString(), fileId.value)
+            val final = finalPath(fileId)
             files.move(tmp, final)
             moved = true
             files.syncDirectory(final)
             val copy = picked.descriptor(
-                fileId, hashes, FileStorage.COPY, final.toString(), FilePathKind.PATH, existing, now,
+                fileId, hashes, FileStorage.COPY, FileSource.LocalPath(final), existing, now,
             )
             if (existing == null) {
                 descriptors.upsert(copy)
@@ -157,18 +164,54 @@ internal class DefaultFileStore(
         descriptors.setStatus(fileId, FileDescriptorStatus.SOURCE_LOST)
     }
 
-    override suspend fun adopt(descriptor: FileDescriptor) = descriptors.upsert(descriptor)
+    override suspend fun adoptReceived(part: Path, manifest: FileManifest): Boolean {
+        val final = finalPath(manifest.fileId)
+        if (files.exists(part)) {
+            files.createDirectories(storeDirectory)
+            files.move(part, final)
+        } else if (!files.exists(final)) {
+            return false
+        }
+        files.syncDirectory(final)
+        val now = clock.now()
+        val existing = descriptors.findById(manifest.fileId)
+        descriptors.upsert(
+            FileDescriptor(
+                fileId = manifest.fileId,
+                fileName = manifest.fileName,
+                mimeType = manifest.mimeType,
+                totalBytes = manifest.totalBytes,
+                blockSize = manifest.blockSize,
+                blockHashes = manifest.blockHashes,
+                storage = FileStorage.COPY,
+                source = FileSource.LocalPath(final),
+                status = FileDescriptorStatus.HELD,
+                createdAt = existing?.createdAt ?: now,
+                lastAccessAt = now,
+            ),
+        )
+        return true
+    }
 
-    override suspend fun forget(fileId: FileId) = descriptors.deleteById(fileId)
+    //TODO [File cleanup]: the quota LRU is the only retrier of a failed delete; when Step 4 removes
+    // it, keep a retrier (or land the OutgoingAttachments startup pass early) until Point 2.1.5.
+    override suspend fun delete(fileId: FileId) {
+        val descriptor = descriptors.findById(fileId) ?: return
+        // Stop serving first: a failed bytes or row delete leaves a SOURCE_LOST descriptor for the
+        // retry instead of a HELD one whose file is gone.
+        descriptors.setStatus(fileId, FileDescriptorStatus.SOURCE_LOST)
+        if (descriptor.storage == FileStorage.COPY) {
+            files.delete(finalPath(fileId))
+        }
+        descriptors.deleteById(fileId)
+    }
+
+    /** The store's final path for one `fileId`; the only place the layout's file name is built. */
+    private fun finalPath(fileId: FileId) = Path(storeDirectory.toString(), fileId.value)
 
     override suspend fun touch(fileId: FileId) = descriptors.touch(fileId, clock.now())
 
     override suspend fun cleanTmp() = files.cleanTmpFiles(storeDirectory, TMP_PREFIX)
-
-    private suspend fun sourceSize(source: FileImportSource): Long? = when (source) {
-        is FileImportSource.PathSource -> files.fileSize(source.path)
-        is FileImportSource.ContentUriSource -> files.contentSize(source.uri)
-    }
 
     /**
      * Block hashes of the source, written to [writeTo] on the way when given. Null when the
@@ -181,27 +224,37 @@ internal class DefaultFileStore(
                 writer?.flushAndSync()
                 return emptyList()
             }
-            val reader = openSource(picked.source) ?: return null
+            val reader = guarded(
+                LogComponent.FILE,
+                LogEvent.FILE_TASK_FAILED,
+                "Failed to open import source",
+            ) { files.openReader(picked.source) } ?: return null
             reader.use {
+                val source = ReadFailureAsRefusal(reader)
                 val hashes = mutableListOf<ByteArray>()
-                var hasher = crypto.sha256Hasher()
-                var inBlock = 0L
-                var offset = 0L
-                val buf = ByteArray(128 * 1024)
-                while (offset < picked.totalBytes) {
-                    val want = minOf(buf.size.toLong(), picked.totalBytes - offset).toInt()
-                    val got = readFully(reader, offset, buf, want) ?: return null
-                    if (got <= 0) return null
-                    hasher.update(buf, 0, got)
-                    writer?.write(buf, 0, got)
-                    offset += got
-                    inBlock += got
-                    picked.onBytes(got.toLong())
-                    if (inBlock == picked.blockSize.toLong() || offset == picked.totalBytes) {
-                        hashes += hasher.digest()
-                        hasher = crypto.sha256Hasher()
-                        inBlock = 0
+                val buffer = ByteArray(128 * 1024)
+                var blockStart = 0L
+                while (blockStart < picked.totalBytes) {
+                    val blockEnd = minOf(blockStart + picked.blockSize, picked.totalBytes)
+                    val hasher = crypto.sha256Hasher()
+                    val complete = try {
+                        FileIds.hashRange(source, blockStart, blockEnd, hasher, buffer) { chunk, length ->
+                            writer?.write(chunk, 0, length)
+                            picked.onBytes(length.toLong())
+                        }
+                    } catch (e: ImportReadException) {
+                        // A mid-read I/O error: the import maps it to SourceUnreadable (typed refusal).
+                        AppLog.error(
+                            component = LogComponent.FILE,
+                            event = LogEvent.FILE_TASK_FAILED,
+                            message = "Failed to read import source",
+                            throwable = e.cause,
+                        )
+                        return null
                     }
+                    if (!complete) return null
+                    hashes += hasher.digest()
+                    blockStart = blockEnd
                 }
                 writer?.flushAndSync()
                 return hashes
@@ -209,46 +262,8 @@ internal class DefaultFileStore(
         }
     }
 
-    private suspend fun openSource(source: FileImportSource): PositionedHandle? = try {
-        when (source) {
-            is FileImportSource.PathSource -> files.openPositionedReader(source.path)
-            is FileImportSource.ContentUriSource -> files.openContentPositionedReader(source.uri)
-        }
-    } catch (e: IOException) {
-        // Unreadable import source: the import maps it to SourceUnreadable (typed refusal).
-        AppLog.error(
-            component = LogComponent.FILE,
-            event = LogEvent.FILE_TASK_FAILED,
-            message = "Failed to open import source",
-            throwable = e,
-        )
-        null
-    }
-
-    /** Bytes read into `buf[0, want)`, fewer only at the source's end; null on a read error. */
-    private suspend fun readFully(reader: PositionedHandle, offset: Long, buf: ByteArray, want: Int): Int? {
-        var got = 0
-        try {
-            while (got < want) {
-                val n = reader.readAt(offset + got, buf, got, want - got)
-                if (n <= 0) break
-                got += n
-            }
-        } catch (e: IOException) {
-            // A mid-read I/O error: the import maps it to SourceUnreadable (typed refusal).
-            AppLog.error(
-                component = LogComponent.FILE,
-                event = LogEvent.FILE_TASK_FAILED,
-                message = "Failed to read import source",
-                throwable = e,
-            )
-            return null
-        }
-        return got
-    }
-
     private class Picked(
-        val source: FileImportSource,
+        val source: FileSource,
         val fileName: String,
         val mimeType: String?,
         val totalBytes: Long,
@@ -259,8 +274,7 @@ internal class DefaultFileStore(
             fileId: FileId,
             hashes: List<ByteArray>,
             storage: FileStorage,
-            path: String,
-            pathKind: FilePathKind,
+            source: FileSource,
             existing: FileDescriptor?,
             now: Instant,
         ) = FileDescriptor(
@@ -271,13 +285,26 @@ internal class DefaultFileStore(
             blockSize = blockSize,
             blockHashes = hashes,
             storage = storage,
-            path = path,
-            pathKind = pathKind,
+            source = source,
             status = FileDescriptorStatus.HELD,
             createdAt = existing?.createdAt ?: now,
             lastAccessAt = now,
         )
     }
+
+    /** A read failure is a typed import refusal; write failures still propagate. */
+    private class ReadFailureAsRefusal(
+        private val delegate: PositionedHandle,
+    ) : PositionedHandle by delegate {
+        override suspend fun readFully(offset: Long, buf: ByteArray, length: Int): Int =
+            try {
+                delegate.readFully(offset, buf, length)
+            } catch (e: IOException) {
+                throw ImportReadException(e)
+            }
+    }
+
+    private class ImportReadException(cause: IOException) : Exception(cause)
 
     private companion object {
         const val TMP_PREFIX = "tmp-"

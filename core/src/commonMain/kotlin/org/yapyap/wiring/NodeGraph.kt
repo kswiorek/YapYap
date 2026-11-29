@@ -26,12 +26,12 @@ import org.yapyap.orchestrator.boot.ResetRequest
 import org.yapyap.orchestrator.dag.DefaultDagEngine
 import org.yapyap.orchestrator.file.DefaultFileDescriptorStore
 import org.yapyap.orchestrator.file.DefaultFilePlaintextSource
+import org.yapyap.orchestrator.file.DefaultFilePullCoordinator
 import org.yapyap.orchestrator.file.DefaultFileReceiveStore
-import org.yapyap.orchestrator.file.DefaultFileRequestCoordinator
 import org.yapyap.orchestrator.file.DefaultFileRequestSource
-import org.yapyap.orchestrator.file.DefaultFileSendService
 import org.yapyap.orchestrator.file.DefaultFileStore
-import org.yapyap.orchestrator.file.DefaultPendingFileRequestStore
+import org.yapyap.orchestrator.file.DefaultOutgoingAttachments
+import org.yapyap.orchestrator.file.DefaultPendingFilePullStore
 import org.yapyap.orchestrator.file.FilePins
 import org.yapyap.orchestrator.file.receive.FileRetention
 import org.yapyap.orchestrator.file.receive.ReceiveEngine
@@ -140,6 +140,7 @@ internal class NodeGraph(
         crypto = crypto,
         files = fileAccess,
         storeDirectory = layout.fileStoreDirectory,
+        clock = clock,
     )
 
     // File machinery the router runs against: the receive engine (ingest port, ended receives)
@@ -148,10 +149,7 @@ internal class NodeGraph(
         messages = messageRepository,
         rooms = roomRepository,
     )
-    private val receivePaths = ReceivePaths(
-        incomingDir = layout.fileIncomingDirectory,
-        storeDir = layout.fileStoreDirectory,
-    )
+    private val receivePaths = ReceivePaths(incomingDir = layout.fileIncomingDirectory)
     private val fileReceiveEngine = ReceiveEngine(
         receives = fileReceiveStore,
         descriptors = fileDescriptorStore,
@@ -169,8 +167,6 @@ internal class NodeGraph(
         messages = messageRepository,
         engine = fileReceiveEngine,
         fileStore = fileStore,
-        files = fileAccess,
-        paths = receivePaths,
         receiveEvents = fileReceiveEngine.receiveEvents,
         config = config.orchestratorConfig,
         clock = clock,
@@ -306,10 +302,10 @@ internal class NodeGraph(
         orchestratorConfig = config.orchestratorConfig,
     )
 
-    // File request trigger: when to ask for a file, through the router's file carrier.
-    private val pendingFileRequestStore = DefaultPendingFileRequestStore(database)
-    private val fileRequestCoordinator = DefaultFileRequestCoordinator(
-        pending = pendingFileRequestStore,
+    // File pull trigger: when to ask for a file, through the router's file carrier.
+    private val pendingFilePullStore = DefaultPendingFilePullStore(database)
+    private val filePullCoordinator = DefaultFilePullCoordinator(
+        pending = pendingFilePullStore,
         receives = fileReceiveStore,
         descriptors = fileDescriptorStore,
         control = fileReceiveEngine,
@@ -362,14 +358,13 @@ internal class NodeGraph(
         localDeviceType = bootConfig.localDeviceType,
     )
 
-    // File sends: import + classification + pushes, owned by the file service.
-    private val fileSendService = DefaultFileSendService(
+    // Outgoing attachments: import + classification + pushes, owned by the file service.
+    private val outgoingAttachments = DefaultOutgoingAttachments(
         fileStore = fileStore,
         quota = fileRetention,
         pins = filePins,
         descriptors = fileDescriptorStore,
-        files = fileAccess,
-        storeDirectory = layout.fileStoreDirectory,
+        access = fileAccess,
         fileCarrier = router.files,
         messages = messageRepository,
     )
@@ -397,10 +392,10 @@ internal class NodeGraph(
             roomRepository = roomRepository,
             localDeviceType = bootConfig.localDeviceType,
             fileStore = fileStore,
-            fileSendService = fileSendService,
+            outgoingAttachments = outgoingAttachments,
             fileReceives = fileReceiveStore,
             fileDescriptors = fileDescriptorStore,
-            fileRequests = fileRequestCoordinator,
+            fileControl = filePullCoordinator,
             fileAccess = fileAccess,
         )
 
@@ -422,7 +417,7 @@ internal class NodeGraph(
         )
         pipeline.start(scope)
         syncCoordinator.start(scope)
-        fileRequestCoordinator.start(scope)
+        filePullCoordinator.start(scope)
         globalEventProjector.start(scope)
         // Started after the global projector so the room boot sweep sees committed identity;
         // deferred rows land on the next GLOBAL commit anyway.
@@ -441,7 +436,7 @@ internal class NodeGraph(
 
     override suspend fun stop() {
         runtime?.stop()
-        fileRequestCoordinator.stop()
+        filePullCoordinator.stop()
         fileRetention.stop()
         fileReceiveEngine.stop()
         router.stop()

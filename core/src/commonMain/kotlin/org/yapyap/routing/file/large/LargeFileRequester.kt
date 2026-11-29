@@ -5,8 +5,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.logging.LogLevel
+import org.yapyap.logging.guarded
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.LargeFileAbortReason
 import org.yapyap.protocol.LargeFileFrame
@@ -14,7 +16,6 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.routing.file.LargeFileResult
 import org.yapyap.routing.file.RequesterAnswer
 import org.yapyap.routing.file.RequesterInput
-import org.yapyap.routing.file.fileGuarded
 import org.yapyap.routing.file.port.FileAppendResult
 import org.yapyap.routing.file.port.FileIngestPort
 import org.yapyap.routing.file.port.FileManifest
@@ -42,11 +43,12 @@ internal class LargeFileRequester(
      */
     suspend fun pull(peer: PeerId, fileId: FileId, fromOffset: Long): LargeFileResult {
         val fields = mapOf("peer" to peer, "fileId" to fileId)
-        val channel = fileGuarded(
+        val channel = guarded(
+            LogComponent.FILE,
+            LogEvent.LARGE_FILE_FAILED,
             "Large-file channel open failed",
             fields,
             level = LogLevel.WARN,
-            event = LogEvent.LARGE_FILE_FAILED,
         ) { transport.openFileChannel(peer) } ?: return LargeFileResult.UNANSWERED
         val session = RequesterSession(fileId, peer, channel, fromOffset, routerConfig)
         if (!channels.registerRequester(session)) {
@@ -81,11 +83,12 @@ internal class LargeFileRequester(
 
     /** Sends PULL and waits for the answer, then for the loop to settle the bytes. */
     private suspend fun exchange(session: RequesterSession): LargeFileResult {
-        val sent = fileGuarded(
+        val sent = guarded(
+            LogComponent.FILE,
+            LogEvent.LARGE_FILE_FAILED,
             "Large-file PULL send failed",
             mapOf("peer" to session.device, "fileId" to session.fileId),
             level = LogLevel.WARN,
-            event = LogEvent.LARGE_FILE_FAILED,
         ) { transport.sendFileFrame(session.channel, LargeFileFrame.Pull(session.fileId, session.nextOffset).encode()) }
         if (sent == null) return LargeFileResult.UNANSWERED
         val answer = withTimeoutOrNull(routerConfig.value.filePullAttemptTimeout) { session.answer.await() }
@@ -105,10 +108,11 @@ internal class LargeFileRequester(
     /** Safety net around [runRequester]: whatever ends it, [pull] gets a result. */
     private suspend fun requesterLoop(session: RequesterSession) {
         try {
-            fileGuarded(
+            guarded(
+                LogComponent.FILE,
+                LogEvent.LARGE_FILE_FAILED,
                 "Large-file requester failed; ending as unanswered",
                 mapOf("peer" to session.device, "fileId" to session.fileId),
-                event = LogEvent.LARGE_FILE_FAILED,
             ) { runRequester(session) }
         } finally {
             session.settle(LargeFileResult.UNANSWERED)
@@ -167,7 +171,12 @@ internal class LargeFileRequester(
             mimeType = frame.mimeType,
         )
         val verdict =
-            fileGuarded("Large-file PULL_OK check failed; ending as unanswered", mapOf("fileId" to session.fileId)) {
+            guarded(
+                LogComponent.FILE,
+                LogEvent.FILE_TASK_FAILED,
+                "Large-file PULL_OK check failed; ending as unanswered",
+                mapOf("fileId" to session.fileId),
+            ) {
                 ingest.checkOffer(manifest)
             } ?: return session.settle(LargeFileResult.UNANSWERED)
         when (verdict) {
@@ -227,7 +236,9 @@ internal class LargeFileRequester(
         // Defer suspends: retry the same bytes until the engine takes them or the channel goes.
         // The window holds the holder back meanwhile, and no frame is dropped.
         while (!session.closed) {
-            val result = fileGuarded(
+            val result = guarded(
+                LogComponent.FILE,
+                LogEvent.FILE_TASK_FAILED,
                 "Large-file append failed; the next attempt resumes from the checkpoint",
                 mapOf("fileId" to session.fileId),
             ) { ingest.append(session.fileId, session.nextOffset, frame.bytes) }

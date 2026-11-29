@@ -24,9 +24,6 @@ public enum class FileReceiveStatus {
     READY,
     FAILED,
     DECLINED,
-
-    /** Reserved: sender-side aborts the row instead of marking it. */
-    CANCELLED,
     EVICTED,
 }
 
@@ -100,7 +97,6 @@ internal interface FileReceiveStore : FileReceiveReader {
     suspend fun stagedRefsByFile(fileId: FileId): List<StagedSpan>
     suspend fun stagedBytes(fileId: FileId): Long
     suspend fun deleteStagedByFile(fileId: FileId)
-    suspend fun deleteStagedBelow(fileId: FileId, endExclusive: Long)
 
     /** Stage [ranges] and move to [status] in one transaction: P moves before anything is deleted. */
     suspend fun stageChunks(fileId: FileId, ranges: List<StagedRange>, status: FileReceiveStatus, now: Instant)
@@ -215,12 +211,6 @@ internal class DefaultFileReceiveStore(
     override suspend fun deleteStagedByFile(fileId: FileId) {
         withContext(dbDispatcher) {
             queries.deleteFileReceiveChunksByFile(fileId)
-        }
-    }
-
-    override suspend fun deleteStagedBelow(fileId: FileId, endExclusive: Long) {
-        withContext(dbDispatcher) {
-            queries.deleteFileReceiveChunksBelow(fileId, endExclusive)
         }
     }
 

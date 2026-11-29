@@ -23,14 +23,14 @@ internal interface FileReceiveControl {
     suspend fun declineUnseen(attachment: DagPayload.Attachment, originMessageId: MessageId, now: Instant)
 
     /**
-     * The user declined [fileId]: a receive not yet READY goes DECLINED; with no receive yet, one is
-     * recorded DECLINED from [attachment] (when known) so nothing fetches it later.
+     * The user cancelled the download of [fileId]: a receive not yet READY goes DECLINED; with no
+     * receive yet, one is recorded DECLINED from [attachment] (when known) so nothing fetches it later.
      * An IN_FLIGHT receive also drops its `.part` and staged rows and sends CANCEL (DECLINED).
      */
     suspend fun decline(fileId: FileId, attachment: DagPayload.Attachment?, now: Instant)
 
     /**
-     * The user accepted [fileId]: a terminal receive (DECLINED, FAILED, CANCELLED, EVICTED) is cleared so the
+     * The user downloaded [fileId]: a terminal receive (DECLINED, FAILED, EVICTED) is cleared so the
      * next OFFER or PULL_OK starts it afresh. False when the file is already READY.
      */
     suspend fun reopen(fileId: FileId): Boolean

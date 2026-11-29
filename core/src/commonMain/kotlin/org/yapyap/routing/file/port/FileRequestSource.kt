@@ -5,7 +5,7 @@ import org.yapyap.protocol.FileId
 
 /**
  * What the request loop and the serve path need to know about a file (design §3.2, §9).
- * Declared by routing, implemented by the orchestrator's request coordinator.
+ * Declared by routing, implemented by the orchestrator's file request source.
  */
 internal interface FileRequestSource {
     /**

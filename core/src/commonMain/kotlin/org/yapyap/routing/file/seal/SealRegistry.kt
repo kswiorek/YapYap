@@ -16,6 +16,7 @@ import kotlinx.coroutines.withContext
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.logging.guarded
 import org.yapyap.protection.ProtectionException
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.ContentId
@@ -25,7 +26,6 @@ import org.yapyap.protocol.TransferId
 import org.yapyap.protocol.envelopes.FileSeal
 import org.yapyap.protocol.envelopes.TransferShape
 import org.yapyap.routing.file.TransferEvent
-import org.yapyap.routing.file.fileGuarded
 import org.yapyap.routing.file.port.FileEvent
 import org.yapyap.routing.file.port.FileFailureReason
 import org.yapyap.routing.file.port.FileManifest
@@ -255,11 +255,19 @@ internal class SealRegistry(
         launch(start = CoroutineStart.UNDISPATCHED) {
             engine.events.collect { event ->
                 if (event.transfer.isForward) return@collect
-                guarded("transfer event") { onTransferEvent(event) }
+                guarded(
+                    LogComponent.FILE,
+                    LogEvent.FILE_TASK_FAILED,
+                    "Seal registry transfer event failed",
+                ) { onTransferEvent(event) }
             }
         }
         while (true) {
-            guarded("sweep") { sweep() }
+            guarded(
+                LogComponent.FILE,
+                LogEvent.FILE_TASK_FAILED,
+                "Seal registry sweep failed",
+            ) { sweep() }
             delay(ctx.routerConfig.value.fileSweepInterval)
         }
     }
@@ -297,7 +305,12 @@ internal class SealRegistry(
         val started = coroutineScope {
             plan.relays.map { relay ->
                 async {
-                    guarded("deposit", fields = mapOf("sealId" to plan.seal.sealId, "relay" to relay)) {
+                    guarded(
+                        LogComponent.FILE,
+                        LogEvent.FILE_TASK_FAILED,
+                        "Seal registry deposit failed",
+                        mapOf("sealId" to plan.seal.sealId, "relay" to relay),
+                    ) {
                         engine.start(newTransfer(plan.seal, relay, plan.shape))
                     } != null
                 }
@@ -405,7 +418,12 @@ internal class SealRegistry(
 
     /** Makes one seal (crypto, store insert, first transfer); false when it can't be made now. */
     private suspend fun makeSeal(plan: SealPlan): Boolean =
-        guarded("seal", mapOf("fileId" to plan.manifest.fileId, "device" to plan.device)) {
+        guarded(
+            LogComponent.FILE,
+            LogEvent.FILE_TASK_FAILED,
+            "Seal registry seal failed",
+            mapOf("fileId" to plan.manifest.fileId, "device" to plan.device),
+        ) {
             createSeal(plan.manifest, plan.device, plan.kind, plan.byteFrom)
         } ?: false
 
@@ -495,7 +513,12 @@ internal class SealRegistry(
     /** Posts a cancel to each transfer, outside the lock (see [TransferEngine.cancel]). */
     private suspend fun cancelTransfers(transferIds: List<TransferId>) {
         for (transferId in transferIds) {
-            guarded("cancel", mapOf("transferId" to transferId)) { engine.cancel(transferId) }
+            guarded(
+                LogComponent.FILE,
+                LogEvent.FILE_TASK_FAILED,
+                "Seal registry cancel failed",
+                mapOf("transferId" to transferId),
+            ) { engine.cancel(transferId) }
         }
     }
 
@@ -576,7 +599,4 @@ internal class SealRegistry(
 
     private suspend fun peerDevices(target: AccountId): List<PeerId> =
         ctx.devices.getAllPeerDevicesForAccount(target).filter { it != ctx.localDeviceId }
-
-    private inline fun <T> guarded(what: String, fields: Map<String, Any?> = emptyMap(), block: () -> T): T? =
-        fileGuarded("Seal registry $what failed", fields, block = block)
 }

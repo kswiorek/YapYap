@@ -24,7 +24,7 @@ CREATE TABLE file_descriptors (
     block_hashes BLOB NOT NULL,
     storage TEXT NOT NULL,
     path TEXT NOT NULL,
-    storage_kind TEXT NOT NULL,
+    path_kind TEXT NOT NULL,
     status TEXT NOT NULL,
     created_at INTEGER NOT NULL,
     last_access_at INTEGER NOT NULL
@@ -55,7 +55,7 @@ CREATE TABLE file_receive_chunks (
 
 CREATE INDEX file_receive_chunks_file_idx ON file_receive_chunks(file_id);
 
-CREATE TABLE pending_file_requests (
+CREATE TABLE pending_file_pulls (
     file_id TEXT NOT NULL PRIMARY KEY,
     status TEXT NOT NULL,
     updated_at INTEGER NOT NULL

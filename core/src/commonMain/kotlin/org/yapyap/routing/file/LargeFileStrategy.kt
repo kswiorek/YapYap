@@ -1,6 +1,9 @@
 package org.yapyap.routing.file
 
 import kotlinx.coroutines.flow.MutableSharedFlow
+import org.yapyap.logging.LogComponent
+import org.yapyap.logging.LogEvent
+import org.yapyap.logging.guarded
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.PeerId
@@ -85,6 +88,10 @@ internal class LargeFileStrategy(
 
     /** Best-effort event emission: a failure is logged and ignored (the attempt is already recorded). */
     private suspend fun emitBestEffort(event: FileEvent) {
-        fileGuarded("Failed to emit a large-file pull event; the attempt is already recorded") { events.emit(event) }
+        guarded(
+            LogComponent.FILE,
+            LogEvent.FILE_TASK_FAILED,
+            "Failed to emit a large-file pull event; the attempt is already recorded",
+        ) { events.emit(event) }
     }
 }

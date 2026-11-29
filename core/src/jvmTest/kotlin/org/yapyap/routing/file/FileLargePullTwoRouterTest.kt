@@ -31,14 +31,14 @@ import org.yapyap.orchestrator.dag.IngestResult
 import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.file.DefaultFileDescriptorStore
 import org.yapyap.orchestrator.file.DefaultFilePlaintextSource
+import org.yapyap.orchestrator.file.DefaultFilePullCoordinator
 import org.yapyap.orchestrator.file.DefaultFileReceiveStore
-import org.yapyap.orchestrator.file.DefaultFileRequestCoordinator
 import org.yapyap.orchestrator.file.DefaultFileRequestSource
 import org.yapyap.orchestrator.file.DefaultFileStore
-import org.yapyap.orchestrator.file.DefaultPendingFileRequestStore
+import org.yapyap.orchestrator.file.DefaultPendingFilePullStore
 import org.yapyap.orchestrator.file.FileDescriptorStore
-import org.yapyap.orchestrator.file.FileImportSource
 import org.yapyap.orchestrator.file.FileReceiveStatus
+import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.orchestrator.file.io.JvmFileAccess
 import org.yapyap.orchestrator.file.receive.ReceiveEngine
 import org.yapyap.orchestrator.file.receive.ReceivePaths
@@ -117,7 +117,7 @@ import kotlin.uuid.Uuid
 
 /**
  * End-to-end: two routers move a large file over WebRTC fetch channels,
- * driven by the real receive engine, serve gate and request coordinator. The Tor
+ * driven by the real receive engine, serve gate and pull coordinator. The Tor
  * mesh only carries signaling-sized traffic; no FILE packet and no FILE outbox
  * row is ever produced on either side.
  */
@@ -143,7 +143,7 @@ class FileLargePullTwoRouterTest {
 
     private data class Node(
         val router: DefaultRouter,
-        val coordinator: DefaultFileRequestCoordinator,
+        val coordinator: DefaultFilePullCoordinator,
         val engine: ReceiveEngine,
         val facade: DefaultFileTransferService,
         val db: YapYapDatabase,
@@ -151,7 +151,7 @@ class FileLargePullTwoRouterTest {
         val descriptors: FileDescriptorStore,
         val messages: DefaultMessageRepository,
         val rooms: DefaultRoomRepository,
-        val pending: DefaultPendingFileRequestStore,
+        val pending: DefaultPendingFilePullStore,
         val fileStore: DefaultFileStore,
         val tor: RecordingTorTransport,
         val webRtc: RecordingWebRtcTransport,
@@ -179,7 +179,7 @@ class FileLargePullTwoRouterTest {
         val descriptors = DefaultFileDescriptorStore(db)
         val messages = DefaultMessageRepository(db)
         val rooms = DefaultRoomRepository(db)
-        val pending = DefaultPendingFileRequestStore(db)
+        val pending = DefaultPendingFilePullStore(db)
         val files = JvmFileAccess()
         val work = Path(SystemTemporaryDirectory.toString(), "yapyap-file-large-$tag-${Uuid.random()}")
         files.createDirectories(work)
@@ -228,7 +228,7 @@ class FileLargePullTwoRouterTest {
             descriptors = descriptors,
             crypto = crypto,
             files = files,
-            paths = ReceivePaths(incomingDir, storeDir),
+            paths = ReceivePaths(incomingDir),
             config = config,
             fileStore = fileStore,
             clock = clock,
@@ -275,7 +275,7 @@ class FileLargePullTwoRouterTest {
             filePullAttemptStore = DefaultFilePullAttemptStore(db),
         )
         val pipeline = FakePipeline()
-        val coordinator = DefaultFileRequestCoordinator(
+        val coordinator = DefaultFilePullCoordinator(
             pending = pending,
             receives = receives,
             descriptors = descriptors,
@@ -291,7 +291,7 @@ class FileLargePullTwoRouterTest {
             receives = receives,
             descriptors = descriptors,
             files = files,
-            requests = coordinator,
+            control = coordinator,
             store = fileStore,
         )
         return Node(
@@ -468,7 +468,7 @@ class FileLargePullTwoRouterTest {
             it.flushAndSync()
         }
         val descriptor = alice.fileStore.importHeld(
-            source = FileImportSource.PathSource(sourcePath),
+            source = FileSource.LocalPath(sourcePath),
             fileName = fileName,
             mimeType = mimeType,
             keepCopy = true,
@@ -607,8 +607,8 @@ class FileLargePullTwoRouterTest {
             assertTrue(mesh.bob.webRtc.openSessionCalls.isEmpty())
             assertTrue(mesh.fetchFromOffsets.isEmpty())
             assertTrue(mesh.alice.webRtc.sendFileFrameCalls.isEmpty())
-            // Accept re-opens the pull and the fetch completes end to end.
-            mesh.bob.facade.acceptFile(fileId)
+            // Download re-opens the pull and the fetch completes end to end.
+            mesh.bob.facade.downloadFile(fileId)
             withTimeout(90.seconds) {
                 while (mesh.bob.receives.find(fileId)?.status != FileReceiveStatus.READY) delay(100.milliseconds)
             }
@@ -725,7 +725,7 @@ class FileLargePullTwoRouterTest {
                 it.flushAndSync()
             }
             val descriptor = defaultMesh.alice.fileStore.importHeld(
-                source = FileImportSource.PathSource(sourcePath),
+                source = FileSource.LocalPath(sourcePath),
                 fileName = fileName,
                 mimeType = mimeType,
                 keepCopy = true,
@@ -829,7 +829,7 @@ class FileLargePullTwoRouterTest {
             val srcB = Path(mesh.alice.work.toString(), "big-b.bin")
             JvmFileAccess().openAppendWriter(srcB, null).use { it.write(bytesB); it.flushAndSync() }
             val descB = mesh.alice.fileStore.importHeld(
-                FileImportSource.PathSource(srcB), "b.bin", mimeType, keepCopy = true,
+                FileSource.LocalPath(srcB), "b.bin", mimeType, keepCopy = true,
             )
             val payloadB = DagPayload.Text(
                 messageId = MessageId(Uuid.random()),

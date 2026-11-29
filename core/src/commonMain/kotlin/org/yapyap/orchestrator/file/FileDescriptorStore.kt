@@ -2,6 +2,7 @@ package org.yapyap.orchestrator.file
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
+import kotlinx.io.files.Path
 import org.yapyap.persistence.File_descriptors
 import org.yapyap.persistence.YapYapDatabase
 import org.yapyap.persistence.databaseDispatcher
@@ -18,6 +19,26 @@ internal fun encodeBlockHashes(hashes: List<ByteArray>): ByteArray {
 internal fun decodeBlockHashes(blob: ByteArray): List<ByteArray> {
     require(blob.size % 32 == 0) { "block_hashes blob must be a multiple of 32 but was ${blob.size}" }
     return List(blob.size / 32) { i -> blob.copyOfRange(i * 32, (i + 1) * 32) }
+}
+
+private const val PATH_KIND_PATH = "PATH"
+private const val PATH_KIND_CONTENT_URI = "CONTENT_URI"
+
+private fun FileSource.storedPath(): String = when (this) {
+    is FileSource.LocalPath -> path.toString()
+    is FileSource.ContentUri -> uri
+}
+
+private fun FileSource.storedKind(): String = when (this) {
+    is FileSource.LocalPath -> PATH_KIND_PATH
+    is FileSource.ContentUri -> PATH_KIND_CONTENT_URI
+}
+
+/** An unknown `path_kind` is a corrupt row: fail fast rather than guess where the bytes live. */
+private fun fileSource(path: String, kind: String): FileSource = when (kind) {
+    PATH_KIND_PATH -> FileSource.LocalPath(Path(path))
+    PATH_KIND_CONTENT_URI -> FileSource.ContentUri(path)
+    else -> error("unknown path_kind '$kind'")
 }
 
 /** Read-only view of `file_descriptors`, for everyone but its writer, the [FileStore]. */
@@ -56,8 +77,8 @@ internal class DefaultFileDescriptorStore(
             block_size = descriptor.blockSize.toLong(),
             block_hashes = encodeBlockHashes(descriptor.blockHashes),
             storage = descriptor.storage,
-            path = descriptor.path,
-            storage_kind = descriptor.pathKind,
+            path = descriptor.source.storedPath(),
+            path_kind = descriptor.source.storedKind(),
             status = descriptor.status,
             created_at = descriptor.createdAt,
             last_access_at = descriptor.lastAccessAt,
@@ -88,8 +109,8 @@ internal class DefaultFileDescriptorStore(
             block_size = descriptor.blockSize.toLong(),
             block_hashes = encodeBlockHashes(descriptor.blockHashes),
             storage = descriptor.storage,
-            path = descriptor.path,
-            storage_kind = descriptor.pathKind,
+            path = descriptor.source.storedPath(),
+            path_kind = descriptor.source.storedKind(),
             last_access_at = descriptor.lastAccessAt,
             file_id = descriptor.fileId,
         )
@@ -111,8 +132,7 @@ internal class DefaultFileDescriptorStore(
         blockSize = block_size.toInt(),
         blockHashes = decodeBlockHashes(block_hashes),
         storage = storage,
-        path = path,
-        pathKind = storage_kind,
+        source = fileSource(path, path_kind),
         status = status,
         createdAt = created_at,
         lastAccessAt = last_access_at,

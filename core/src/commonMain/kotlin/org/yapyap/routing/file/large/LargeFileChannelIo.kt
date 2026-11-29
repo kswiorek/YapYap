@@ -1,11 +1,12 @@
 package org.yapyap.routing.file.large
 
+import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.logging.LogLevel
+import org.yapyap.logging.guarded
 import org.yapyap.protocol.LargeFileAbortReason
 import org.yapyap.protocol.LargeFileDeclineReason
 import org.yapyap.protocol.LargeFileFrame
-import org.yapyap.routing.file.fileGuarded
 import org.yapyap.routing.file.port.FileManifest
 import org.yapyap.transport.webrtc.transport.WebRtcTransport
 import org.yapyap.transport.webrtc.types.FileChannelId
@@ -49,19 +50,21 @@ internal class LargeFileChannelIo(private val transport: WebRtcTransport) {
 
     /** The channel may already be gone (the peer closed it, the session dropped). */
     suspend fun closeQuietly(channel: FileChannelId) {
-        fileGuarded(
+        guarded(
+            LogComponent.FILE,
+            LogEvent.LARGE_FILE_FAILED,
             "Large-file channel close failed; it is already gone",
             mapOf("peer" to channel.peer),
             level = LogLevel.DEBUG,
-            event = LogEvent.LARGE_FILE_FAILED,
         ) { transport.closeFileChannel(channel) }
     }
 
     private suspend fun send(channel: FileChannelId, frame: LargeFileFrame, kind: String, level: LogLevel): Boolean =
-        fileGuarded(
+        guarded(
+            LogComponent.FILE,
+            LogEvent.LARGE_FILE_FAILED,
             "Failed to send large-file $kind",
             mapOf("peer" to channel.peer),
             level = level,
-            event = LogEvent.LARGE_FILE_FAILED,
         ) { transport.sendFileFrame(channel, frame.encode()) } != null
 }

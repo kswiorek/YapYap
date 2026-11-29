@@ -1,5 +1,8 @@
 package org.yapyap.routing.file.large
 
+import org.yapyap.logging.LogComponent
+import org.yapyap.logging.LogEvent
+import org.yapyap.logging.guarded
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.IdentityStatus
@@ -7,7 +10,6 @@ import org.yapyap.protocol.LargeFileAbortReason
 import org.yapyap.protocol.LargeFileDeclineReason
 import org.yapyap.protocol.PeerId
 import org.yapyap.routing.file.LargeFileAdmission
-import org.yapyap.routing.file.fileGuarded
 import org.yapyap.routing.file.port.FilePlaintextSource
 import org.yapyap.routing.file.port.FileRequestSource
 import org.yapyap.routing.router.DeviceDirectory
@@ -24,10 +26,20 @@ internal class LargeFileAdmissionGate(
 ) {
     suspend fun admit(peer: PeerId, fileId: FileId, fromOffset: Long): LargeFileAdmission {
         val fields = mapOf("fileId" to fileId, "peer" to peer)
-        val account = fileGuarded("Large file serve gate lookup failed; declining", fields) {
+        val account = guarded(
+            LogComponent.FILE,
+            LogEvent.FILE_TASK_FAILED,
+            "Large file serve gate lookup failed; declining",
+            fields,
+        ) {
             allowedAccount(peer, fileId)
         } ?: return LargeFileAdmission.Declined(LargeFileDeclineReason.NOT_ALLOWED)
-        val manifest = fileGuarded("Large file describe failed; declining", fields) {
+        val manifest = guarded(
+            LogComponent.FILE,
+            LogEvent.FILE_TASK_FAILED,
+            "Large file describe failed; declining",
+            fields,
+        ) {
             plaintext.describe(fileId)
         } ?: return LargeFileAdmission.Declined(LargeFileDeclineReason.NOT_HELD)
         if (fromOffset > manifest.totalBytes) {

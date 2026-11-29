@@ -399,7 +399,7 @@ loss.
 **Composed sends push immediately (small files).** Publishing a message with attachments starts the per-device
 pushes alongside the message push; the file does not wait for anyone to ask.
 
-- If an OFFER has not landed within the push window, the REQUEST trigger fires (§9). The push window is
+- If an OFFER has not landed within the push window, the pull trigger fires (§9). The push window is
   `filePullDelay`, routing's value, since routing owns both the push and the ask.
 - Typical cases: a sibling device that was never targeted, a lost offer, or a message that arrived via sync
   rather than push.
@@ -678,7 +678,7 @@ runs on the coroutine the mux launched for its PULL, so nothing needs a stored s
 a row for it in routing: the holder's state (offset, window) and the requester's (the channel) live in memory and
 die with the channel. The durable state is what already existed:
 
-- the requester's receive row and request row (orchestrator);
+- the requester's receive row and pull row (orchestrator);
 - its pull attempts (§9).
 
 A device runs one pull per file at a time (one candidate at a time, §9).
@@ -880,11 +880,12 @@ check**. Preallocation is sparse on most filesystems, so it stats the volume, no
 - Insufficient space → the OFFER is refused and the receive goes DECLINED.
 - A mid-write ENOSPC → a clean failure, and the live hops are CANCELled.
 
-**Accepting is local.**
+**Downloading is local.**
 
 - Small files auto-accept.
 - A large file is pulled only when the device decides to: automatically at or below its `autoDownloadMaxBytes` (§15),
-  otherwise on a user click. Declining a large file means never pulling it: the receive row goes DECLINED locally, and
+  otherwise on a user click. Cancelling a large file's download means never pulling it: the receive row goes DECLINED
+  locally, and
   nothing goes on the wire.
 - Each device decides on its own (no to 100 GB on the phone, yes on the PC), and a user re-open pulls it later.
 
@@ -959,13 +960,13 @@ sync): a message references a `fileId` with no completed local file and no recei
         - small files wait `filePullDelay`. The direct OFFER may be in flight, or may never come (the sibling case, §2);
           the wait is the only thing telling "late" and "never" apart, and it errs on the quiet side;
         - large files start at once: nothing is ever pushed, so there is nothing to wait for.
-    - Explicit triggers (a user's accept, a fresh stall) set the flag for now, at any size. The flag expresses the
+  - Explicit triggers (a user's download, a fresh stall) set the flag for now, at any size. The flag expresses the
       trigger's origin, never a size.
-    - The schedule lives in routing's attempt row. The orchestrator's pending rows carry only the accept/decline state,
+  - The schedule lives in routing's attempt row. The orchestrator's pending rows carry only the download/cancel state,
       just as the sync coordinator's rows never schedule (routing's `sync_attempts` owns that).
 - **STALLED is re-requestable**: something broke, so try again (a hash mismatch below the retry limit lands here too,
   §8). A stalled file re-asks once, not on every sweep, so routing's backoff holds.
-- **DECLINED, CANCELLED and FAILED are refused.** A file the user declined, or one that exhausted its retries, is never
+- **DECLINED and FAILED are refused.** A file the user declined, or one that exhausted its retries, is never
   auto-resurrected; it needs a user re-open.
 - **Dedup by `fileId`**: message duplicates create one row.
 
@@ -1071,9 +1072,9 @@ requires the choice:
       SOURCE_LOST. This device stops serving it, the message still shows the attachment, and other holders may still
       serve it.
 
-Either way the orchestrator owns the store's directory layout, retention and quota, **vending paths and metadata to the
-GUI** for rendering; the GUI never writes into the store. Hashing 100 GB takes minutes, so the message is published once
-the `fileId` is known, and the GUI shows the attachment as preparing until then.
+Either way the store (`FileStore`) owns its directory layout; the orchestrator owns retention and quota, **vending
+sources and metadata to the GUI** for rendering; the GUI never writes into the store. Hashing 100 GB takes minutes, so
+the message is published once the `fileId` is known, and the GUI shows the attachment as preparing until then.
 
 **Keep forever** is the default policy. Serverlessness forces it: the bytes are on a device or nowhere, and there is no
 lazy-loading when a user scrolls back a year.
@@ -1141,9 +1142,9 @@ uses it everywhere but one place. Positioned I/O is on kotlinx.io's roadmap (the
   That is device and channel vocabulary, with no table.
 - **The orchestrator owns the `fileId`/account grain** (file vocabulary):
     - receive state per `fileId` (coverage, checkpoints, block verification);
-    - the serve gate and the accept/decline verdicts, including the large-file auto-download decision;
+  - the serve gate and the download/cancel verdicts, including the large-file auto-download decision;
     - the store's copies and references;
-    - the REQUEST trigger.
+  - the pull trigger.
 
   It never holds a key. It sees account-level events and send state through the `FileCarrier` port and issues
   account-level operations. Source devices may appear in events as *facts* (like "re-verify messages from a device"),
@@ -1158,25 +1159,25 @@ own traffic.
 
 ### Module layout
 
-| Layer                       | Owns                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-|-----------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `protocol`                  | `FileHeader` (§3.2: the hop headers, `TransferShape`, the `FileSeal` and `FileRequest` contents, `MIN_FILE_CHUNK_SIZE_BYTES`); `Text.attachments` (§3.1); the `fileId` construction and the block-size rule (`FileIds`, §2); the large-path frames `LargeFileFrame` (§6.6); codecs and round-trip tests                                                                                                                                                                        |
-| `crypto`                    | incremental SHA-256 on `CryptoProvider` (§2)                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `protection`                | `FileProtection` (§4): sealing and opening seals, sealing and opening REQUESTs, chunk AEAD under the seal key                                                                                                                                                                                                                                                                                                                                                                  |
-| `routing/file`              | `FileService` (the `FileCarrier` itself), with its sub-packages:                                                                                                                                                                                                                                                                                                                                                                                                               |
-|                             | `seal/` — `SealRegistry`: seals, the deposit round, hand-off, delivery, account-level events                                                                                                                                                                                                                                                                                                                                                                                   |
-|                             | `transfer/` — `TransferEngine` + `OutgoingTransferSession` over a `ChunkSource` (`SealChunkSource`, `RelayChunkSource`)                                                                                                                                                                                                                                                                                                                                                        |
-|                             | `inbound/` — `FileInboundHandler`: every incoming hop, the shared checks, dispatch to its `TransferSink` (`TargetSide` or the relay's `RelayDoor`); `FileServeHandler`                                                                                                                                                                                                                                                                                                         |
-|                             | `relay/` — `RelayDoor` (admission, budget, parking) and `RelayForwards` (forward when whole, forget when done)                                                                                                                                                                                                                                                                                                                                                                 |
-|                             | `large/` — `LargeFileService` (the face), `LargeFileChannels`, `LargeFileMux`, `LargeFileRequester`, `LargeFileHolder`, `LargeFileAdmissionGate`, `LargeFileChannelIo`                                                                                                                                                                                                                                                                                                         |
-|                             | the package root — `FilePackets` (every FILE envelope built in one place), `FilePullProcessor` with `FileRequestStrategy` and `LargeFileStrategy` on the shared candidate core, `FileGuard` (one catch-and-log shape)                                                                                                                                                                                                                                                          |
-|                             | `port/` — the orchestrator seam: `FileCarrier`, `FilePlaintextSource`, `FileIngestPort`, `FileRequestSource` and their types                                                                                                                                                                                                                                                                                                                                                   |
-| `routing/store`             | the file stores, each named for its type: `FileSealStore`, `FileTransferStore`, `FileIncomingStore` (incoming seals, every incoming hop, the relay's ciphertext), `FilePullAttemptStore` (with its candidate views); data types in `FileStoreTypes.kt`                                                                                                                                                                                                                         |
-| `orchestrator/file`         | the file machinery: `FileIds` block hashing, descriptors, the block-checking plaintext source, the file store (copies and references, quota and retention, §10), the receive engine (`receive/`: coverage, staging, checkpoints, block verification, READY), the auto-download decision, the REQUEST trigger and coordinator, the serve gate; stores: `file_descriptors`, `file_receives`, `file_receive_chunks`, `pending_file_requests`; the DAG fills `message_attachments` |
-| `orchestrator/runtime/file` | the GUI-facing facade `FileTransferService` over `orchestrator/file`. Sending goes through `MessagingService.sendMessage` with picked files; progress display and open land with the GUI surface ([`../gui-api.md`](../gui-api.md))                                                                                                                                                                                                                                            |
-| `orchestrator/file/io`      | the chunk-shaped read/write boundary over kotlinx.io, plus the positioned read (§11)                                                                                                                                                                                                                                                                                                                                                                                           |
-| `transport/webrtc`          | a file channel kind opened per pull by either side, carrying raw frames; `awaitBufferedBelow`; channel close events                                                                                                                                                                                                                                                                                                                                                            |
-| `wiring`                    | `FileLimits` (chunk size, large frame size, seal budget, chained from the transport limits like `MessageLimits`); the storage-pledge split; the config invariants                                                                                                                                                                                                                                                                                                              |
+| Layer                       | Owns                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+|-----------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `protocol`                  | `FileHeader` (§3.2: the hop headers, `TransferShape`, the `FileSeal` and `FileRequest` contents, `MIN_FILE_CHUNK_SIZE_BYTES`); `Text.attachments` (§3.1); the `fileId` construction and the block-size rule (`FileIds`, §2); the large-path frames `LargeFileFrame` (§6.6); codecs and round-trip tests                                                                                                                                                                  |
+| `crypto`                    | incremental SHA-256 on `CryptoProvider` (§2)                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `protection`                | `FileProtection` (§4): sealing and opening seals, sealing and opening REQUESTs, chunk AEAD under the seal key                                                                                                                                                                                                                                                                                                                                                            |
+| `routing/file`              | `FileService` (the `FileCarrier` itself), with its sub-packages:                                                                                                                                                                                                                                                                                                                                                                                                         |
+|                             | `seal/` — `SealRegistry`: seals, the deposit round, hand-off, delivery, account-level events                                                                                                                                                                                                                                                                                                                                                                             |
+|                             | `transfer/` — `TransferEngine` + `OutgoingTransferSession` over a `ChunkSource` (`SealChunkSource`, `RelayChunkSource`)                                                                                                                                                                                                                                                                                                                                                  |
+|                             | `inbound/` — `FileInboundHandler`: every incoming hop, the shared checks, dispatch to its `TransferSink` (`TargetSide` or the relay's `RelayDoor`); `FileServeHandler`                                                                                                                                                                                                                                                                                                   |
+|                             | `relay/` — `RelayDoor` (admission, budget, parking) and `RelayForwards` (forward when whole, forget when done)                                                                                                                                                                                                                                                                                                                                                           |
+|                             | `large/` — `LargeFileService` (the face), `LargeFileChannels`, `LargeFileMux`, `LargeFileRequester`, `LargeFileHolder`, `LargeFileAdmissionGate`, `LargeFileChannelIo`                                                                                                                                                                                                                                                                                                   |
+|                             | the package root — `FilePackets` (every FILE envelope built in one place), `FilePullProcessor` with `FileRequestStrategy` and `LargeFileStrategy` on the shared candidate core                                                                                                                                                                                                                                                                                           |
+|                             | `port/` — the orchestrator seam: `FileCarrier`, `FilePlaintextSource`, `FileIngestPort`, `FileRequestSource` and their types                                                                                                                                                                                                                                                                                                                                             |
+| `routing/store`             | the file stores, each named for its type: `FileSealStore`, `FileTransferStore`, `FileIncomingStore` (incoming seals, every incoming hop, the relay's ciphertext), `FilePullAttemptStore` (with its candidate views); data types in `FileStoreTypes.kt`                                                                                                                                                                                                                   |
+| `orchestrator/file`         | the file machinery: `FileIds` block hashing, descriptors, the block-checking plaintext source, the file store (copies and references, quota and retention, §10), the receive engine (`receive/`: coverage, staging, checkpoints, block verification, READY), the auto-download decision, the pull trigger and coordinator, the serve gate; stores: `file_descriptors`, `file_receives`, `file_receive_chunks`, `pending_file_pulls`; the DAG fills `message_attachments` |
+| `orchestrator/runtime/file` | the GUI-facing facade `FileTransferService` over `orchestrator/file`. Sending goes through `MessagingService.sendMessage` with picked files; progress display and open land with the GUI surface ([`../gui-api.md`](../gui-api.md))                                                                                                                                                                                                                                      |
+| `orchestrator/file/io`      | the chunk-shaped read/write boundary over kotlinx.io, plus the positioned read (§11)                                                                                                                                                                                                                                                                                                                                                                                     |
+| `transport/webrtc`          | a file channel kind opened per pull by either side, carrying raw frames; `awaitBufferedBelow`; channel close events                                                                                                                                                                                                                                                                                                                                                      |
+| `wiring`                    | `FileLimits` (chunk size, large frame size, seal budget, chained from the transport limits like `MessageLimits`); the storage-pledge split; the config invariants                                                                                                                                                                                                                                                                                                        |
 
 Within the orchestrator, the split follows the layer's own shape. The machinery is `orchestrator/file`, a domain package
 beside `dag` and `sync`, and the GUI reaches it only through `FileTransferService` in `orchestrator/runtime/file`: a
@@ -1184,12 +1185,12 @@ facade over the machinery, the way the runtime's message service sits on the DAG
 ([`../gui-api.md`](../gui-api.md) is that contract, and the boundary test enforces it).
 
 The large path (§6.6) needs only two things from the session machinery: "open a session to this device" and "this
-session ended". A large file has no accept/reject session state, because accepting is the requester's local decision
+session ended". A large file has no accept/reject session state, because downloading is the requester's local decision
 (§8).
 
 ## 13. Schema
 
-The DDL lives in the `.sq` files (`File.sq`, `PendingFileRequest.sq`, `FileSeal.sq`, `FileTransfer.sq`,
+The DDL lives in the `.sq` files (`File.sq`, `PendingFilePull.sq`, `FileSeal.sq`, `FileTransfer.sq`,
 `FileIncoming.sq`, `FilePullAttempt.sq`) and arrives on existing stores through `6.sqm`. Every schema change ships with
 a migration (guide §4); while the files branch is unmerged, its own migration is amended in place.
 
@@ -1199,7 +1200,7 @@ message_attachments (message_id, file_id)       -- DAG-owned, filled at ingest: 
 file_descriptors (                              -- the permanent store index: what we hold (no key)
   file_id PK, file_name, mime_type, total_bytes, block_size, block_hashes BLOB,
   storage,                                      -- COPY | REFERENCE (§10)
-  path, storage_kind,                           -- store path, or the original's path / content URI (typed, not sniffed)
+  path, path_kind,                              -- store path, or the original's path / content URI (typed, not sniffed)
   status,                                       -- HELD | SOURCE_LOST
   created_at, last_access_at                    -- LRU over copies only
 )
@@ -1212,7 +1213,7 @@ file_receives (                                 -- receive state, fileId-scoped;
   created_at, updated_at                        -- paths derive from fileId and the store layout, never stored
 )
 file_receive_chunks (file_id, start_offset PK, length, plaintext BLOB)   -- staged, not-yet-drained ranges
-pending_file_requests (file_id PK, status, updated_at)                   -- accept/decline only; routing schedules
+pending_file_pulls (file_id PK, status, updated_at)                      -- download/cancel only; routing schedules
 
 -- routing: origin side
 file_seals (
@@ -1411,7 +1412,7 @@ retry, park and expiry behaviour are reused unchanged.
    its
    own `transferId`-scoped row, whatever its sink.
 10. **One REQUEST candidate at a time.**
-11. **STALLED is re-requestable; DECLINED, CANCELLED, FAILED and EVICTED are refused**, never auto-resurrected. The gap
+11. **STALLED is re-requestable; DECLINED, FAILED and EVICTED are refused**, never auto-resurrected. The gap
     trigger opens a REQUEST and cancels no hop.
 12. **Every hop's signature is verified before anything is stored.** A chunk without a live incoming hop is DECLINED at
     the inbound face and never stored.
@@ -1587,7 +1588,7 @@ Also deferred:
 - replacing the positioned read with kotlinx.io #241;
 - bare transfers: a separate table, if a GUI-only send without a message ever needs one;
 - relay storage presets (tens of GB for always-on nodes);
-- the GUI file surface and its API contract (send, progress, decline), to be written with the GUI work;
+- the GUI file surface and its API contract (send, progress, cancel), to be written with the GUI work;
 - the orchestrator-side review and umbrella naming ([`cleanup.md`](cleanup.md) §6).
 
 ## 19. Test matrix

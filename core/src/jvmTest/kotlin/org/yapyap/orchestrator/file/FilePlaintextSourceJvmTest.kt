@@ -36,18 +36,28 @@ internal class CountingAccess(private val delegate: FileAccess = JvmFileAccess()
         minAbsoluteOffset = Long.MAX_VALUE
     }
 
-    override suspend fun openPositionedReader(path: Path, startOffset: Long): PositionedHandle {
-        val inner = delegate.openPositionedReader(path, startOffset)
+    override suspend fun openReader(source: FileSource): PositionedHandle {
+        val inner = delegate.openReader(source)
         return object : PositionedHandle {
             override suspend fun size(): Long = inner.size()
             override suspend fun readAt(offset: Long, buf: ByteArray, bufOffset: Int, length: Int): Int {
                 readCalls++
                 if (length > maxLength) maxLength = length
-                val absolute = startOffset + offset
+                val absolute = offset
                 if (absolute < minAbsoluteOffset) minAbsoluteOffset = absolute
                 val n = inner.readAt(offset, buf, bufOffset, length)
                 if (n > 0) bytesRead += n
                 return n
+            }
+
+            override suspend fun readFully(offset: Long, buf: ByteArray, length: Int): Int {
+                var total = 0
+                while (total < length) {
+                    val n = readAt(offset + total, buf, total, length - total)
+                    if (n <= 0) break
+                    total += n
+                }
+                return total
             }
 
             override fun close() = inner.close()
@@ -66,15 +76,15 @@ internal class FlipBetweenPassesAccess(
     private val targetEnd: Long,
     private val blockSize: Long,
 ) : FileAccess by delegate {
-    override suspend fun openPositionedReader(path: Path, startOffset: Long): PositionedHandle {
-        val inner = delegate.openPositionedReader(path, startOffset)
+    override suspend fun openReader(source: FileSource): PositionedHandle {
+        val inner = delegate.openReader(source)
         var servedInTarget = 0L
         return object : PositionedHandle {
             override suspend fun size(): Long = inner.size()
             override suspend fun readAt(offset: Long, buf: ByteArray, bufOffset: Int, length: Int): Int {
                 val n = inner.readAt(offset, buf, bufOffset, length)
                 if (n <= 0) return n
-                val absolute = startOffset + offset
+                val absolute = offset
                 val overlapStart = maxOf(absolute, targetStart)
                 val overlapEnd = minOf(absolute + n, targetEnd)
                 if (overlapEnd <= overlapStart) return n
@@ -86,6 +96,16 @@ internal class FlipBetweenPassesAccess(
                     for (i in from until until) buf[i] = (buf[i].toInt() xor 0xFF).toByte()
                 }
                 return n
+            }
+
+            override suspend fun readFully(offset: Long, buf: ByteArray, length: Int): Int {
+                var total = 0
+                while (total < length) {
+                    val n = readAt(offset + total, buf, total, length - total)
+                    if (n <= 0) break
+                    total += n
+                }
+                return total
             }
 
             override fun close() = inner.close()
@@ -162,7 +182,7 @@ class FilePlaintextSourceJvmTest {
             w.flushAndSync()
         }
         val descriptor = f.store.importHeld(
-            FileImportSource.PathSource(src), "big.bin", "application/octet-stream", keepCopy = false,
+            FileSource.LocalPath(src), "big.bin", "application/octet-stream", keepCopy = false,
         )
         assertEquals(total, descriptor.totalBytes)
         counting.reset()
@@ -210,7 +230,7 @@ class FilePlaintextSourceJvmTest {
             it.write(bytes)
             it.flushAndSync()
         }
-        val descriptor = f.store.importHeld(FileImportSource.PathSource(src), "mid.bin", null, keepCopy = true)
+        val descriptor = f.store.importHeld(FileSource.LocalPath(src), "mid.bin", null, keepCopy = true)
         val source = DefaultFilePlaintextSource(f.descriptors, f.store, access, crypto)
         // Start mid-block: the re-hash covers the whole block, the serve hands out the suffix.
         val offset = blockSize / 2L
@@ -241,9 +261,9 @@ class FilePlaintextSourceJvmTest {
             it.write(bytes)
             it.flushAndSync()
         }
-        val descriptor = f.store.importHeld(FileImportSource.PathSource(src), "rot.bin", null, keepCopy = true)
+        val descriptor = f.store.importHeld(FileSource.LocalPath(src), "rot.bin", null, keepCopy = true)
         // Rot the stored copy inside block 1.
-        RandomAccessFile(Path(descriptor.path).toString(), "rw").use { raf ->
+        RandomAccessFile((descriptor.source as FileSource.LocalPath).path.toString(), "rw").use { raf ->
             raf.seek(1_200_000L)
             raf.write(0x00)
             raf.write(0x01)
@@ -278,7 +298,7 @@ class FilePlaintextSourceJvmTest {
             it.write(bytes)
             it.flushAndSync()
         }
-        val descriptor = f.store.importHeld(FileImportSource.PathSource(src), "flip.bin", null, keepCopy = true)
+        val descriptor = f.store.importHeld(FileSource.LocalPath(src), "flip.bin", null, keepCopy = true)
         // Block 1 reads intact on the first (hashing) pass, corrupted on the re-read pass.
         val flip = FlipBetweenPassesAccess(
             delegate = JvmFileAccess(),
@@ -314,7 +334,7 @@ class FilePlaintextSourceJvmTest {
             it.write(bytes)
             it.flushAndSync()
         }
-        val descriptor = f.store.importHeld(FileImportSource.PathSource(src), "bounded.bin", null, keepCopy = true)
+        val descriptor = f.store.importHeld(FileSource.LocalPath(src), "bounded.bin", null, keepCopy = true)
         counting.reset()
         val source = DefaultFilePlaintextSource(f.descriptors, f.store, counting, crypto)
         // 1 MiB exceeds the 256 KiB internal buffer: reads still work, nothing unbounded happens.

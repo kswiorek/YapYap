@@ -1,7 +1,6 @@
 import kotlin.time.Instant;
 import org.yapyap.protocol.FileId;
 import org.yapyap.orchestrator.file.FileStorage;
-import org.yapyap.orchestrator.file.FilePathKind;
 import org.yapyap.orchestrator.file.FileDescriptorStatus;
 import org.yapyap.orchestrator.file.FileReceiveStatus;
 import org.yapyap.protocol.MessageId;
@@ -19,7 +18,7 @@ CREATE TABLE file_descriptors (
     storage TEXT AS FileStorage NOT NULL,
     -- Store path for COPY; original path or content-URI string for REFERENCE.
     path TEXT NOT NULL,
-    storage_kind TEXT AS FilePathKind NOT NULL,
+    path_kind TEXT NOT NULL,
     status TEXT AS FileDescriptorStatus NOT NULL,
     created_at INTEGER AS Instant NOT NULL,
     last_access_at INTEGER AS Instant NOT NULL
@@ -28,7 +27,7 @@ CREATE TABLE file_descriptors (
 insertFileDescriptor:
 INSERT OR REPLACE INTO file_descriptors (
     file_id, file_name, mime_type, total_bytes, block_size, block_hashes,
-    storage, path, storage_kind, status, created_at, last_access_at
+    storage, path, path_kind, status, created_at, last_access_at
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 selectFileDescriptorById:
@@ -44,7 +43,7 @@ updateFileDescriptorAccess:
 UPDATE file_descriptors SET last_access_at = ? WHERE file_id = ?;
 
 updateFileDescriptorHeld:
-UPDATE file_descriptors SET status = 'HELD', file_name = ?, mime_type = ?, total_bytes = ?, block_size = ?, block_hashes = ?, storage = ?, path = ?, storage_kind = ?, last_access_at = ? WHERE file_id = ?;
+UPDATE file_descriptors SET status = 'HELD', file_name = ?, mime_type = ?, total_bytes = ?, block_size = ?, block_hashes = ?, storage = ?, path = ?, path_kind = ?, last_access_at = ? WHERE file_id = ?;
 
 selectCopyDescriptorsOrderedByAccess:
 SELECT * FROM file_descriptors WHERE storage = 'COPY' ORDER BY last_access_at ASC, created_at ASC, file_id ASC;

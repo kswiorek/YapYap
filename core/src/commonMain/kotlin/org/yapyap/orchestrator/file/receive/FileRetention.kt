@@ -20,7 +20,6 @@ import org.yapyap.orchestrator.file.FileReceiveControl
 import org.yapyap.orchestrator.file.FileReceiveEvent
 import org.yapyap.orchestrator.file.FileReceiveReader
 import org.yapyap.orchestrator.file.FileStore
-import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.protocol.FileId
 import kotlin.time.Clock
@@ -55,8 +54,6 @@ internal class FileRetention(
     private val messages: MessageRepository,
     private val engine: FileReceiveControl,
     private val fileStore: FileStore,
-    private val files: FileAccess,
-    private val paths: ReceivePaths,
     private val receiveEvents: Flow<FileReceiveEvent>,
     private val config: StateFlow<OrchestratorConfig>,
     private val clock: Clock = Clock.System,
@@ -104,7 +101,6 @@ internal class FileRetention(
                     // One landing after the delete only makes the file be requested again.
                     if (messages.findMessageIdsByFileId(row.fileId).isNotEmpty()) return@runTask
                     engine.forgetUnreferenced(row.fileId)
-                    fileStore.forget(row.fileId)
                     AppLog.info(
                         component = LogComponent.FILE,
                         event = LogEvent.FILE_UNREFERENCED_DELETED,
@@ -125,12 +121,9 @@ internal class FileRetention(
             if (total <= quota) break
             if (victim.fileId in spared) continue
             if (!engine.evicted(victim.fileId, clock.now())) {
-                // A sent copy: it stops serving first (SOURCE_LOST), so none is left HELD without its
-                // bytes; then the bytes, at the store path (never a path read from the row); then the
-                // descriptor, so a failed delete stays in the LRU and the next run retries it.
-                fileStore.markSourceLost(victim.fileId)
-                files.delete(paths.final(victim.fileId))
-                fileStore.forget(victim.fileId)
+                // A sent copy: the store stops serving it (SOURCE_LOST), deletes its bytes and then
+                // its descriptor, so a failed delete stays in the LRU and the next run retries it.
+                fileStore.delete(victim.fileId)
                 AppLog.info(
                     component = LogComponent.FILE,
                     event = LogEvent.FILE_EVICTED,

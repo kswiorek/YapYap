@@ -1,25 +1,24 @@
 package org.yapyap.orchestrator.runtime.file
 
-import kotlinx.io.files.Path
 import org.yapyap.orchestrator.file.FileDescriptorReader
 import org.yapyap.orchestrator.file.FileDescriptorStatus
-import org.yapyap.orchestrator.file.FilePathKind
 import org.yapyap.orchestrator.file.FileReceiveReader
 import org.yapyap.orchestrator.file.FileReceiveStatus
-import org.yapyap.orchestrator.file.FileRequestControl
+import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.orchestrator.file.FileStore
+import org.yapyap.orchestrator.file.FileUserControl
 import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.protocol.FileId
 
 /**
  * The GUI's view of received files: reads of the receive and descriptor tables, and the user's
- * accept and decline, which the request coordinator carries out.
+ * download and cancel, which the pull coordinator carries out.
  */
 internal class DefaultFileTransferService(
     private val receives: FileReceiveReader,
     private val descriptors: FileDescriptorReader,
     private val files: FileAccess,
-    private val requests: FileRequestControl,
+    private val control: FileUserControl,
     private val store: FileStore,
 ) : FileTransferService {
     override suspend fun receiveState(fileId: FileId): FileReceiveSnapshot? {
@@ -32,20 +31,18 @@ internal class DefaultFileTransferService(
         )
     }
 
-    override suspend fun localFilePath(fileId: FileId): Path? {
+    override suspend fun localFile(fileId: FileId): FileSource? {
         val row = receives.find(fileId)
         if (row != null && row.status != FileReceiveStatus.READY) return null
         val descriptor = descriptors.findById(fileId) ?: return null
         if (descriptor.status != FileDescriptorStatus.HELD) return null
-        // A content-URI reference has no filesystem path; the GUI that picked it holds its URI.
-        if (descriptor.pathKind != FilePathKind.PATH) return null
-        val path = Path(descriptor.path)
-        if (files.fileSize(path) == null) return null
+        val source = descriptor.source
+        if (files.size(source) == null) return null
         store.touch(fileId)
-        return path
+        return source
     }
 
-    override suspend fun acceptFile(fileId: FileId) = requests.acceptFile(fileId)
+    override suspend fun downloadFile(fileId: FileId) = control.downloadFile(fileId)
 
-    override suspend fun declineFile(fileId: FileId) = requests.declineFile(fileId)
+    override suspend fun cancelDownload(fileId: FileId) = control.cancelDownload(fileId)
 }

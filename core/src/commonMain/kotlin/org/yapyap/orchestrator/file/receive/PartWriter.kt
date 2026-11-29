@@ -2,6 +2,7 @@ package org.yapyap.orchestrator.file.receive
 
 import kotlinx.io.files.Path
 import org.yapyap.crypto.primitives.CryptoProvider
+import org.yapyap.orchestrator.file.FileIds
 import org.yapyap.orchestrator.file.io.FileAccess
 
 /** Result of checking one block against its expected hash. */
@@ -19,24 +20,12 @@ internal class PartWriter(
     private val files: FileAccess,
     private val crypto: CryptoProvider,
 ) {
-    /** Append [bytes] at [at] and fsync. A longer `.part` is truncated to [at] first. */
-    suspend fun appendAt(path: Path, at: Long, bytes: ByteArray) {
-        files.openAppendWriter(path, null).use { writer ->
-            val size = writer.size()
-            if (size != at) {
-                if (size > at) writer.truncate(at)
-                else throw IllegalStateException("torn .part shorter than P: size=$size at=$at")
-            }
-            writer.write(bytes)
-            writer.flushAndSync()
-        }
-    }
-
     /**
-     * Write [bytes] at [at] without an fsync (fetch frames between checkpoints): P is the durable
-     * truth, and recovery truncates whatever an unsynced write left past it.
+     * Append [bytes] at [at], fsyncing when [sync]. A longer `.part` is truncated to [at] first.
+     * Without [sync] (fetch frames between checkpoints) P is the durable truth, and recovery
+     * truncates whatever the unsynced write left past it.
      */
-    suspend fun writeAt(path: Path, at: Long, bytes: ByteArray) {
+    suspend fun appendAt(path: Path, at: Long, bytes: ByteArray, sync: Boolean = true) {
         files.openAppendWriter(path, null).use { writer ->
             val size = writer.size()
             if (size != at) {
@@ -44,6 +33,7 @@ internal class PartWriter(
                 else throw IllegalStateException("torn .part shorter than P: size=$size at=$at")
             }
             writer.write(bytes)
+            if (sync) writer.flushAndSync()
         }
     }
 
@@ -71,22 +61,10 @@ internal class PartWriter(
         val blockStart = blockIndex.toLong() * blockSize
         val blockEnd = minOf(blockStart + blockSize, totalBytes)
         val hasher = crypto.sha256Hasher()
-        files.openPositionedReader(path).use { reader ->
-            var pos = blockStart
-            val buf = ByteArray(128 * 1024)
-            while (pos < blockEnd) {
-                val want = minOf(buf.size.toLong(), blockEnd - pos).toInt()
-                var got = 0
-                while (got < want) {
-                    val n = reader.readAt(pos + got, buf, got, want - got)
-                    if (n <= 0) break
-                    got += n
-                }
-                if (got <= 0) return BlockCheck.Mismatch(blockIndex)
-                hasher.update(buf, 0, got)
-                pos += got
-            }
+        val complete = files.openPositionedReader(path).use { reader ->
+            FileIds.hashRange(reader, blockStart, blockEnd, hasher)
         }
+        if (!complete) return BlockCheck.Mismatch(blockIndex)
         return if (hasher.digest().contentEquals(expected)) BlockCheck.Verified
         else BlockCheck.Mismatch(blockIndex)
     }

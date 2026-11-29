@@ -32,7 +32,7 @@ import org.yapyap.orchestrator.dag.IngestResult
 import org.yapyap.orchestrator.dag.MessageDraft
 import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.dag.VerificationStateChange
-import org.yapyap.orchestrator.file.FileSendService
+import org.yapyap.orchestrator.file.OutgoingAttachments
 import org.yapyap.orchestrator.file.PrepareResult
 import org.yapyap.orchestrator.pipeline.InboundMessagePipeline
 import org.yapyap.orchestrator.store.CausalHoldRepository
@@ -66,7 +66,7 @@ internal class DefaultMessagingService(
     private val localIdentity: LocalIdentity,
     private val maxTextBytes: StateFlow<Int>,
     private val orchestratorConfig: StateFlow<OrchestratorConfig>,
-    private val fileSendService: FileSendService,
+    private val outgoingAttachments: OutgoingAttachments,
 ) : MessagingService {
 
     private val incomingMessageEventFlow = MutableSharedFlow<IncomingMessageEvent>(replay = 0, extraBufferCapacity = 64)
@@ -127,7 +127,7 @@ internal class DefaultMessagingService(
         // Preparing sends wait for this, so it never deletes a tmp a new send is writing.
         tmpCleanup = scope.launch {
             try {
-                fileSendService.cleanTmp()
+                outgoingAttachments.cleanTmp()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -373,7 +373,7 @@ internal class DefaultMessagingService(
         localAccountId: AccountId,
     ): SendRefusal? {
         val prepared = try {
-            fileSendService.prepare(message.pickedFiles) { hashed, total ->
+            outgoingAttachments.prepare(message.pickedFiles) { hashed, total ->
                 _preparingSends.update { cur ->
                     cur[sendId]?.let { cur + (sendId to it.copy(hashedBytes = hashed, totalBytes = total)) } ?: cur
                 }
@@ -397,10 +397,10 @@ internal class DefaultMessagingService(
         val sent = try {
             sendText(roomId, message.content, attachments, localAccountId)
         } catch (e: CancellationException) {
-            withContext(NonCancellable) { fileSendService.release(attachments) }
+            withContext(NonCancellable) { outgoingAttachments.release(attachments) }
             throw e
         } catch (e: Exception) {
-            fileSendService.release(attachments)
+            outgoingAttachments.release(attachments)
             AppLog.error(
                 component = LogComponent.MESSAGING,
                 event = LogEvent.APPEND_REFUSED,
@@ -412,7 +412,7 @@ internal class DefaultMessagingService(
         }
         return when (sent) {
             is SendMessageResult.Sent -> {
-                fileSendService.confirm(attachments)
+                outgoingAttachments.confirm(attachments)
                 null
             }
 
@@ -443,7 +443,7 @@ internal class DefaultMessagingService(
                 message = "Text message not sent — room holds messages but the chainable frontier is empty",
                 fields = mapOf("roomId" to roomId),
             )
-            fileSendService.release(wireAttachments)
+            outgoingAttachments.release(wireAttachments)
             return SendMessageResult.Refused(SendRefusal.HistoryIncomplete)
         }
 
@@ -452,7 +452,7 @@ internal class DefaultMessagingService(
         val item = checkNotNull(payload.toDisplayItem()) { "Text draft appended as non-displayable payload" }
         notifyWindowsNewItem(IngestResult.Inserted(payload), item)
 
-        fileSendService.startPushes(wireAttachments, members)
+        outgoingAttachments.startPushes(wireAttachments, members)
 
         if (members.isEmpty()) {
             AppLog.debug(

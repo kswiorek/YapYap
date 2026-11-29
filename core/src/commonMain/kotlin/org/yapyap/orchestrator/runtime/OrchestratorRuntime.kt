@@ -7,7 +7,11 @@ import org.yapyap.crypto.identity.LocalIdentity
 import org.yapyap.crypto.primitives.CryptoProvider
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.DagEngine
-import org.yapyap.orchestrator.file.*
+import org.yapyap.orchestrator.file.FileDescriptorReader
+import org.yapyap.orchestrator.file.FileReceiveReader
+import org.yapyap.orchestrator.file.FileStore
+import org.yapyap.orchestrator.file.FileUserControl
+import org.yapyap.orchestrator.file.OutgoingAttachments
 import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.fold.room.RoomEventProjector
@@ -86,10 +90,10 @@ internal class DefaultOrchestratorRuntime(
     roomRepository: RoomRepository,
     localDeviceType: DeviceType,
     fileStore: FileStore,
-    fileSendService: FileSendService,
+    outgoingAttachments: OutgoingAttachments,
     fileReceives: FileReceiveReader,
     fileDescriptors: FileDescriptorReader,
-    fileRequests: FileRequestControl,
+    fileControl: FileUserControl,
     fileAccess: FileAccess,
 ) : OrchestratorRuntime {
 
@@ -104,14 +108,14 @@ internal class DefaultOrchestratorRuntime(
         localIdentity = localIdentity,
         maxTextBytes = maxTextMessageBytes,
         orchestratorConfig = orchestratorConfig,
-        fileSendService = fileSendService,
+        outgoingAttachments = outgoingAttachments,
     )
 
     override val files = DefaultFileTransferService(
         receives = fileReceives,
         descriptors = fileDescriptors,
         files = fileAccess,
-        requests = fileRequests,
+        control = fileControl,
         store = fileStore,
     )
 

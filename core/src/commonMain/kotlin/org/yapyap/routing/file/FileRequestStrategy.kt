@@ -1,6 +1,9 @@
 package org.yapyap.routing.file
 
 import kotlinx.coroutines.flow.MutableSharedFlow
+import org.yapyap.logging.LogComponent
+import org.yapyap.logging.LogEvent
+import org.yapyap.logging.guarded
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.PeerId
@@ -81,7 +84,11 @@ internal class FileRequestStrategy(
 
     override suspend fun onExhausted(id: FileId): Boolean {
         ledger.drop(id)
-        fileGuarded("Failed to emit request-unavailable event; the request is already dropped") {
+        guarded(
+            LogComponent.FILE,
+            LogEvent.FILE_TASK_FAILED,
+            "Failed to emit request-unavailable event; the request is already dropped",
+        ) {
             events.emit(FileEvent.RequestUnavailable(id))
         }
         return true

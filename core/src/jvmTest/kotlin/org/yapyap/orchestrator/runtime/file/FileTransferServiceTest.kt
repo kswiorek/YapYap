@@ -12,13 +12,18 @@ import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.IngestResult
 import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.file.DefaultFileDescriptorStore
+import org.yapyap.orchestrator.file.DefaultFilePullCoordinator
 import org.yapyap.orchestrator.file.DefaultFileReceiveStore
-import org.yapyap.orchestrator.file.DefaultFileRequestCoordinator
 import org.yapyap.orchestrator.file.DefaultFileStore
-import org.yapyap.orchestrator.file.DefaultPendingFileRequestStore
+import org.yapyap.orchestrator.file.DefaultPendingFilePullStore
+import org.yapyap.orchestrator.file.FileDescriptor
+import org.yapyap.orchestrator.file.FileDescriptorStatus
 import org.yapyap.orchestrator.file.FileReceiveRow
 import org.yapyap.orchestrator.file.FileReceiveStatus
-import org.yapyap.orchestrator.file.PendingFileRequestStatus
+import org.yapyap.orchestrator.file.FileSource
+import org.yapyap.orchestrator.file.FileStorage
+import org.yapyap.orchestrator.file.PendingFilePullStatus
+import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.orchestrator.file.io.JvmFileAccess
 import org.yapyap.orchestrator.file.receive.ReceiveEngine
 import org.yapyap.orchestrator.file.receive.ReceivePaths
@@ -46,9 +51,9 @@ import kotlin.test.assertTrue
 import kotlin.uuid.Uuid
 
 /**
- * The runtime facade: the large-file accept/decline decision is local (DECLINED, re-openable)
- * and never touches the wire by itself. Accept and decline run through the real coordinator and
- * receive engine, the only writers of the tables they change.
+ * The runtime facade: the large-file download/cancel decision is local (DECLINED, re-openable)
+ * and never touches the wire by itself. Download and cancel run through the real pull coordinator
+ * and receive engine, the only writers of the tables they change.
  */
 class FileTransferServiceTest {
 
@@ -60,7 +65,8 @@ class FileTransferServiceTest {
     private class Harness(
         val service: DefaultFileTransferService,
         val receives: DefaultFileReceiveStore,
-        val pending: DefaultPendingFileRequestStore,
+        val descriptors: DefaultFileDescriptorStore,
+        val pending: DefaultPendingFilePullStore,
         val messages: DefaultMessageRepository,
         val rooms: DefaultRoomRepository,
         val router: RecordingFacadeRouter,
@@ -84,16 +90,15 @@ class FileTransferServiceTest {
         }
     }
 
-    private suspend fun harness(): Harness {
+    private suspend fun harness(files: FileAccess = JvmFileAccess()): Harness {
         val db = openMemoryDatabase().database
         val clock = FakeClock(now)
         val receives = DefaultFileReceiveStore(db)
         val descriptors = DefaultFileDescriptorStore(db)
-        val pending = DefaultPendingFileRequestStore(db)
+        val pending = DefaultPendingFilePullStore(db)
         val messages = DefaultMessageRepository(db)
         val rooms = DefaultRoomRepository(db)
         val router = RecordingFacadeRouter()
-        val files = JvmFileAccess()
         val work = Path(SystemTemporaryDirectory.toString(), "yapyap-facade-${MessageId(Uuid.random())}")
         val config = MutableStateFlow(OrchestratorConfig())
         val crypto = DefaultCryptoProvider()
@@ -104,12 +109,12 @@ class FileTransferServiceTest {
             descriptors = descriptors,
             crypto = crypto,
             files = files,
-            paths = ReceivePaths(Path(work.toString(), "incoming"), storeDir),
+            paths = ReceivePaths(Path(work.toString(), "incoming")),
             config = config,
             fileStore = fileStore,
             clock = clock,
         )
-        val coordinator = DefaultFileRequestCoordinator(
+        val coordinator = DefaultFilePullCoordinator(
             pending = pending,
             receives = receives,
             descriptors = descriptors,
@@ -125,11 +130,11 @@ class FileTransferServiceTest {
             receives = receives,
             descriptors = descriptors,
             files = files,
-            requests = coordinator,
+            control = coordinator,
             store = fileStore,
         )
         val mid = MessageId(Uuid.random())
-        return Harness(service, receives, pending, messages, rooms, router, mid)
+        return Harness(service, receives, descriptors, pending, messages, rooms, router, mid)
     }
 
     private object NoIngest : InboundMessagePipeline {
@@ -147,8 +152,23 @@ class FileTransferServiceTest {
         )
     }
 
+    private fun readyRow() = FileReceiveRow(
+        fileId = fileId, status = FileReceiveStatus.READY, totalBytes = 1_000L,
+        contiguousBytes = 1_000L, blockSize = 1024 * 1024, blockHashes = emptyList(),
+        fileName = "a.bin", mimeType = null, hashMismatches = 0,
+        originMessageId = null,
+        createdAt = now, updatedAt = now,
+    )
+
+    private fun heldDescriptor(source: FileSource) = FileDescriptor(
+        fileId = fileId, fileName = "a.bin", mimeType = null, totalBytes = 1_000L,
+        blockSize = 1024 * 1024, blockHashes = emptyList(),
+        storage = FileStorage.REFERENCE, source = source, status = FileDescriptorStatus.HELD,
+        createdAt = now, lastAccessAt = now,
+    )
+
     @Test
-    fun decline_withoutRow_recordsDeclinedFromAttachment() = runTest {
+    fun cancelDownload_withoutRow_recordsDeclinedFromAttachment() = runTest {
         val h = harness()
         val payload = DagPayload.Text(
             messageId = h.messageId, roomId = roomId, senderAccountId = senderAccount,
@@ -165,7 +185,7 @@ class FileTransferServiceTest {
         )
         h.storeMessage(payload)
 
-        h.service.declineFile(fileId)
+        h.service.cancelDownload(fileId)
 
         val row = assertNotNull(h.receives.find(fileId))
         assertEquals(FileReceiveStatus.DECLINED, row.status)
@@ -177,7 +197,7 @@ class FileTransferServiceTest {
     }
 
     @Test
-    fun accept_afterDecline_dropsRowAndStartsRequest() = runTest {
+    fun downloadFile_afterCancel_dropsRowAndStartsPull() = runTest {
         val h = harness()
         val payload = DagPayload.Text(
             messageId = h.messageId, roomId = roomId, senderAccountId = senderAccount,
@@ -186,49 +206,33 @@ class FileTransferServiceTest {
             attachments = listOf(DagPayload.Attachment(fileId, "huge.bin", null, 300L * 1024 * 1024)),
         )
         h.storeMessage(payload)
-        h.service.declineFile(fileId)
+        h.service.cancelDownload(fileId)
         assertNotNull(h.receives.find(fileId))
 
-        h.service.acceptFile(fileId)
+        h.service.downloadFile(fileId)
 
         assertNull(h.receives.find(fileId), "DECLINED removed so PULL_OK can create the row")
-        assertEquals(PendingFileRequestStatus.PENDING, h.pending.find(fileId)?.status)
-        assertEquals(listOf(fileId to true), h.router.started, "a user accept asks at once")
+        assertEquals(PendingFilePullStatus.PENDING, h.pending.find(fileId)?.status)
+        assertEquals(listOf(fileId to true), h.router.started, "a user download asks at once")
     }
 
     @Test
-    fun accept_whenReady_isNoop() = runTest {
+    fun downloadFile_whenReady_isNoop() = runTest {
         val h = harness()
-        h.receives.upsert(
-            FileReceiveRow(
-                fileId = fileId, status = FileReceiveStatus.READY, totalBytes = 1_000L,
-                contiguousBytes = 1_000L, blockSize = 1024 * 1024, blockHashes = emptyList(),
-                fileName = "a.bin", mimeType = null, hashMismatches = 0,
-                originMessageId = null,
-                createdAt = now, updatedAt = now,
-            )
-        )
+        h.receives.upsert(readyRow())
 
-        h.service.acceptFile(fileId)
+        h.service.downloadFile(fileId)
 
         assertTrue(h.router.started.isEmpty(), "READY needs no request")
         assertEquals(FileReceiveStatus.READY, h.receives.find(fileId)?.status)
     }
 
     @Test
-    fun decline_whenReady_keepsReady() = runTest {
+    fun cancelDownload_whenReady_keepsReady() = runTest {
         val h = harness()
-        h.receives.upsert(
-            FileReceiveRow(
-                fileId = fileId, status = FileReceiveStatus.READY, totalBytes = 1_000L,
-                contiguousBytes = 1_000L, blockSize = 1024 * 1024, blockHashes = emptyList(),
-                fileName = "a.bin", mimeType = null, hashMismatches = 0,
-                originMessageId = null,
-                createdAt = now, updatedAt = now,
-            )
-        )
+        h.receives.upsert(readyRow())
 
-        h.service.declineFile(fileId)
+        h.service.cancelDownload(fileId)
 
         assertEquals(FileReceiveStatus.READY, h.receives.find(fileId)?.status)
     }
@@ -243,10 +247,41 @@ class FileTransferServiceTest {
             attachments = listOf(DagPayload.Attachment(fileId, "huge.bin", null, 300L * 1024 * 1024)),
         )
         h.storeMessage(payload)
-        h.service.declineFile(fileId)
+        h.service.cancelDownload(fileId)
 
         val snapshot = assertNotNull(h.service.receiveState(fileId))
         assertEquals(FileReceiveStatus.DECLINED, snapshot.status)
-        assertNull(h.service.localFilePath(fileId))
+        assertNull(h.service.localFile(fileId))
+    }
+
+    @Test
+    fun localFile_heldContentUri_returnsTheUri() = runTest {
+        val uri = "content://media/picker/0/com.android.providers.media.photopicker/media/42"
+        val h = harness(
+            files = object : FileAccess by JvmFileAccess() {
+                override suspend fun size(source: FileSource): Long? = 1_000L
+            },
+        )
+        h.receives.upsert(readyRow())
+        h.descriptors.upsert(heldDescriptor(FileSource.ContentUri(uri)))
+
+        assertEquals(
+            FileSource.ContentUri(uri),
+            h.service.localFile(fileId),
+            "a sent content URI is opened through the same surface as a store copy",
+        )
+    }
+
+    @Test
+    fun localFile_heldSourceThatNoLongerExists_isNull() = runTest {
+        val h = harness(
+            files = object : FileAccess by JvmFileAccess() {
+                override suspend fun size(source: FileSource): Long? = null
+            },
+        )
+        h.receives.upsert(readyRow())
+        h.descriptors.upsert(heldDescriptor(FileSource.ContentUri("content://media/picker/0/gone")))
+
+        assertNull(h.service.localFile(fileId), "a source that no longer exists is not openable")
     }
 }

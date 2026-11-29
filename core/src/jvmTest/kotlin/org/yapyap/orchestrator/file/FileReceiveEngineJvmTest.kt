@@ -115,6 +115,17 @@ private class CrashingReceiveStore(
         delegate.commitDrain(fileId, newP, mismatches, status, now)
     }
 
+    override suspend fun updateProgress(
+        fileId: FileId,
+        contiguousBytes: Long,
+        mismatches: Int,
+        status: FileReceiveStatus,
+        now: Instant
+    ) {
+        if (crashAt == "updateProgress") throw InjectedCrash(crashAt)
+        delegate.updateProgress(fileId, contiguousBytes, mismatches, status, now)
+    }
+
     override suspend fun markReady(fileId: FileId, newP: Long, mismatches: Int, now: Instant) {
         if (crashAt == "markReady") throw InjectedCrash(crashAt)
         delegate.markReady(fileId, newP, mismatches, now)
@@ -165,7 +176,7 @@ class FileReceiveEngineJvmTest {
         val receives = wrapReceives(DefaultFileReceiveStore(b.db))
         val descriptors = DefaultFileDescriptorStore(b.db)
         val ends = RecordedEnds()
-        val paths = ReceivePaths(b.incomingDir, b.storeDir)
+        val paths = ReceivePaths(b.incomingDir)
         val configFlow = MutableStateFlow(config)
         val engine = ReceiveEngine(
             receives = receives,
@@ -214,8 +225,6 @@ class FileReceiveEngineJvmTest {
             messages = DefaultMessageRepository(h.backend.db),
             engine = h.engine,
             fileStore = store,
-            files = h.files,
-            paths = h.paths,
             receiveEvents = emptyFlow(),
             config = config,
             clock = h.clock,
@@ -276,7 +285,7 @@ class FileReceiveEngineJvmTest {
         val descriptor = h.descriptors.findById(fileId)
         assertNotNull(descriptor)
         assertEquals(FileDescriptorStatus.HELD, descriptor.status)
-        val finalBytes = h.files.openPositionedReader(Path(descriptor.path)).use { reader ->
+        val finalBytes = h.files.openPositionedReader((descriptor.source as FileSource.LocalPath).path).use { reader ->
             val out = ByteArray(total.toInt())
             var got = 0
             while (got < out.size) {
@@ -341,12 +350,12 @@ class FileReceiveEngineJvmTest {
         assertEquals(FileReceiveStatus.READY, row.status)
         assertEquals(total, row.contiguousBytes)
         assertEquals(listOf(fileId), h2.ends.readyCalls)
-        assertContentEquals(bytes, readAll(h2.files, h2.paths.final(fileId), total.toInt()))
+        assertContentEquals(bytes, readAll(h2.files, Path(h2.backend.storeDir.toString(), fileId.value), total.toInt()))
     }
 
     @Test
     fun crashAtEveryCheckpointStep_losesNothingAcked() = runTest {
-        for (step in listOf("commitDrain", "move", "markReady", "adopt")) {
+        for (step in listOf("updateProgress", "move", "markReady", "adopt")) {
             val total = 3L * 1024 * 1024
             val (fileId, blockSize, hashes) = sampleFile(total)
             val bytes = bytesFor(total)
@@ -361,9 +370,11 @@ class FileReceiveEngineJvmTest {
                 wrapReceives = { CrashingReceiveStore(it, step) },
                 wrapFileStore = { real ->
                     object : FileStore by real {
-                        override suspend fun adopt(descriptor: FileDescriptor) {
+                        override suspend fun adoptReceived(part: Path, manifest: FileManifest): Boolean {
+                            val adopted = real.adoptReceived(part, manifest)
+                            // Crash right after the rename and descriptor, before the READY mark.
                             if (step == "adopt") throw InjectedCrash(step)
-                            real.adopt(descriptor)
+                            return adopted
                         }
                     }
                 },
@@ -374,13 +385,8 @@ class FileReceiveEngineJvmTest {
                 h.engine.ingest(fileId, 2L * 1024 * 1024, bytes.copyOfRange(2 * 1024 * 1024, total.toInt())),
             )
             assertTrue(acked.none { it is FileIngestResult.Defer || it is FileIngestResult.Refused }, "$step: $acked")
-            // The fault really fired: the completion stopped at that step.
-            if (step == "adopt") {
-                assertEquals(FileReceiveStatus.READY, h.receives.find(fileId)?.status, step)
-                assertNull(h.descriptors.findById(fileId), "$step: crashed before the descriptor")
-            } else {
-                assertTrue(h.receives.find(fileId)?.status != FileReceiveStatus.READY, "$step: crashed before READY")
-            }
+            // The fault really fired: the completion stopped before READY.
+            assertTrue(h.receives.find(fileId)?.status != FileReceiveStatus.READY, "$step: crashed before READY")
 
             // Restart without the fault: nothing ACKed is lost, the file completes and is held.
             val h2 = harness(backend = h.backend, clock = h.clock)
@@ -389,9 +395,43 @@ class FileReceiveEngineJvmTest {
             assertEquals(FileReceiveStatus.READY, row.status, step)
             val descriptor = assertNotNull(h2.descriptors.findById(fileId), "$step: descriptor")
             assertEquals(FileDescriptorStatus.HELD, descriptor.status, step)
-            assertContentEquals(bytes, readAll(h2.files, Path(descriptor.path), total.toInt()), step)
+            assertContentEquals(
+                bytes,
+                readAll(h2.files, (descriptor.source as FileSource.LocalPath).path, total.toInt()),
+                step
+            )
             assertNull(h2.files.fileSize(h2.paths.part(fileId)), "$step: no .part left")
         }
+    }
+
+    @Test
+    fun crashInCommitDrain_onAnAdvancingDrain_resumesFromP() = runTest {
+        val total = 3L * 1024 * 1024
+        val (fileId, blockSize, hashes) = sampleFile(total)
+        val bytes = bytesFor(total)
+        val h = harness(wrapReceives = { CrashingReceiveStore(it, "commitDrain") })
+        h.engine.checkOffer(offerFor(h, fileId, total, blockSize, hashes))
+        // Below the byte threshold, so the ingest only stages; the checkpoint opens the drain.
+        assertIs<FileIngestResult.Staged>(
+            h.engine.ingest(fileId, 0, bytes.copyOfRange(0, 2 * 1024 * 1024)),
+        )
+        h.engine.checkpoint()
+        assertTrue(h.receives.find(fileId)?.status != FileReceiveStatus.READY, "crashed before advance")
+
+        // Restart without the fault: the durable staged rows drain, then the tail completes.
+        val h2 = harness(backend = h.backend, clock = h.clock)
+        h2.engine.checkpoint()
+        assertEquals(2L * 1024 * 1024, h2.receives.find(fileId)?.contiguousBytes)
+        h2.engine.ingest(fileId, 2L * 1024 * 1024, bytes.copyOfRange(2 * 1024 * 1024, total.toInt()))
+        h2.engine.checkpoint()
+
+        val row = assertNotNull(h2.receives.find(fileId))
+        assertEquals(FileReceiveStatus.READY, row.status)
+        assertEquals(total, row.contiguousBytes)
+        val descriptor = assertNotNull(h2.descriptors.findById(fileId))
+        assertEquals(FileDescriptorStatus.HELD, descriptor.status)
+        assertContentEquals(bytes, readAll(h2.files, (descriptor.source as FileSource.LocalPath).path, total.toInt()))
+        assertNull(h2.files.fileSize(h2.paths.part(fileId)), "no .part left")
     }
 
     @Test
@@ -414,7 +454,9 @@ class FileReceiveEngineJvmTest {
         assertNotNull(row)
         assertEquals(FileReceiveStatus.READY, row.status)
         val descriptor = assertNotNull(h2.descriptors.findById(fileId))
-        assertContentEquals(bytes, h2.files.openPositionedReader(Path(descriptor.path)).use { reader ->
+        assertContentEquals(
+            bytes,
+            h2.files.openPositionedReader((descriptor.source as FileSource.LocalPath).path).use { reader ->
             val out = ByteArray(total.toInt())
             var got = 0
             while (got < out.size) {
@@ -474,11 +516,16 @@ class FileReceiveEngineJvmTest {
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { h.engine.receiveEvents.collect { events += it } }
 
         h.engine.checkOffer(offerFor(h, fileId, total, blockSize, hashes))
-        h.engine.ingest(fileId, 0, bytes)
+        // A partial prefix commits and reports Progress; completion reports Ready alone (no
+        // Progress immediately before it).
+        h.engine.ingest(fileId, 0, bytes.copyOfRange(0, 2048))
+        h.engine.checkpoint()
+        h.engine.ingest(fileId, 2048, bytes.copyOfRange(2048, total.toInt()))
         h.engine.checkpoint()
 
         assertTrue(events.first() is FileReceiveEvent.Progress, "events: $events")
         assertEquals(listOf(FileReceiveEvent.Ready(fileId)), events.filterIsInstance<FileReceiveEvent.Ready>())
+        assertEquals(FileReceiveEvent.Ready(fileId), events.last(), "no Progress before Ready: $events")
     }
 
     @Test
@@ -533,7 +580,7 @@ class FileReceiveEngineJvmTest {
         failing.failing = false
         h.engine.checkpoint()
         assertEquals(FileReceiveStatus.READY, h.receives.find(fileId)?.status)
-        assertContentEquals(bytes, readAll(h.files, h.paths.final(fileId), total.toInt()))
+        assertContentEquals(bytes, readAll(h.files, Path(h.backend.storeDir.toString(), fileId.value), total.toInt()))
     }
 
     @Test
@@ -573,7 +620,7 @@ class FileReceiveEngineJvmTest {
         retention.sweep(clock.now())
 
         assertNull(h.receives.find(fileId))
-        assertNull(h.files.fileSize(h.paths.final(fileId)))
+        assertNull(h.files.fileSize(Path(h.backend.storeDir.toString(), fileId.value)))
         assertNull(h.descriptors.findById(fileId))
     }
 
@@ -711,7 +758,7 @@ class FileReceiveEngineJvmTest {
             h.backend.storeDir,
             h.clock
         )
-        store.importHeld(FileImportSource.PathSource(src), "held.bin", null, keepCopy = true)
+        store.importHeld(FileSource.LocalPath(src), "held.bin", null, keepCopy = true)
 
         assertIs<FileOfferVerdict.AlreadyReady>(h.engine.checkOffer(offerFor(h, fileId, total, blockSize, hashes)))
         assertNull(h.receives.find(fileId), "held content needs no receive row")
@@ -755,12 +802,12 @@ class FileReceiveEngineJvmTest {
         val otherSrc = Path(h.backend.incomingDir.toString(), "other-src.bin")
         h.files.openAppendWriter(otherSrc, null)
             .use { it.write(ByteArray(1_000_000) { (it + 1).toByte() }); it.flushAndSync() }
-        val other = store.importHeld(FileImportSource.PathSource(otherSrc), "other.bin", null, keepCopy = true)
+        val other = store.importHeld(FileSource.LocalPath(otherSrc), "other.bin", null, keepCopy = true)
         retention.enforceQuota()
 
         assertEquals(FileReceiveStatus.EVICTED, h.receives.find(fileId)?.status)
         assertNull(h.descriptors.findById(fileId), "evicted descriptor is forgotten")
-        assertNull(h.files.fileSize(h.paths.final(fileId)), "evicted bytes are deleted")
+        assertNull(h.files.fileSize(Path(h.backend.storeDir.toString(), fileId.value)), "evicted bytes are deleted")
         assertNotNull(h.descriptors.findById(other.fileId))
         assertNull(h.engine.heldCoverage(fileId), "an evicted file is never fetched automatically")
         assertIs<FileOfferVerdict.Refuse>(h.engine.checkOffer(offerFor(h, fileId, total, blockSize, hashes)))
@@ -771,7 +818,7 @@ class FileReceiveEngineJvmTest {
         assertIs<FileOfferVerdict.Accept>(h.engine.checkOffer(offerFor(h, fileId, total, blockSize, hashes)))
         assertIs<FileIngestResult.Ready>(h.engine.ingest(fileId, 0, bytes))
         assertEquals(FileDescriptorStatus.HELD, h.descriptors.findById(fileId)?.status)
-        assertContentEquals(bytes, readAll(h.files, h.paths.final(fileId), total.toInt()))
+        assertContentEquals(bytes, readAll(h.files, Path(h.backend.storeDir.toString(), fileId.value), total.toInt()))
     }
 
     @Test
@@ -825,7 +872,7 @@ class FileReceiveEngineJvmTest {
 
         assertTrue(h.receives.stagedRefsByFile(fileId).isEmpty(), "a fetch never stages")
         assertEquals(FileReceiveStatus.READY, h.receives.find(fileId)?.status)
-        assertContentEquals(bytes, readAll(h.files, h.paths.final(fileId), total.toInt()))
+        assertContentEquals(bytes, readAll(h.files, Path(h.backend.storeDir.toString(), fileId.value), total.toInt()))
     }
 
     @Test
@@ -985,7 +1032,7 @@ class FileReceiveEngineJvmTest {
             off = end
         }
         assertEquals(FileReceiveStatus.READY, h.receives.find(fileId)?.status)
-        assertContentEquals(bytes, readAll(h.files, h.paths.final(fileId), total.toInt()))
+        assertContentEquals(bytes, readAll(h.files, Path(h.backend.storeDir.toString(), fileId.value), total.toInt()))
     }
 
     @Test
@@ -1077,6 +1124,54 @@ class FileReceiveEngineJvmTest {
     }
 
     @Test
+    fun fetchAppend_afterAdoptCrashBeforeReady_completesInsteadOfRewinding() = runTest {
+        val total = 1L * 1024 * 1024
+        val (fileId, blockSize, hashes) = sampleFile(total)
+        val bytes = bytesFor(total)
+        var crashed = false
+        val h = harness(
+            wrapFileStore = { real ->
+                object : FileStore by real {
+                    override suspend fun adoptReceived(part: Path, manifest: FileManifest): Boolean {
+                        val adopted = real.adoptReceived(part, manifest)
+                        // Crash between the store's adoption and the READY mark, once.
+                        if (!crashed) {
+                            crashed = true
+                            throw InjectedCrash("adopt")
+                        }
+                        return adopted
+                    }
+                }
+            },
+        )
+        assertIs<FileOfferVerdict.Accept>(h.engine.checkOffer(offerFor(h, fileId, total, blockSize, hashes)))
+        // The completion is ACKed, but it stopped after the adoption: HELD descriptor, P = total, no `.part`.
+        assertIs<FileIngestResult.Staged>(h.engine.ingest(fileId, 0, bytes))
+        val inFlight = assertNotNull(h.receives.find(fileId))
+        assertEquals(FileReceiveStatus.IN_FLIGHT, inFlight.status)
+        assertEquals(total, inFlight.contiguousBytes, "P was committed before the adoption")
+        assertNull(h.files.fileSize(h.paths.part(fileId)), "the .part was renamed into the store")
+        assertEquals(FileDescriptorStatus.HELD, h.descriptors.findById(fileId)?.status)
+
+        // A second transfer's fetch append arrives before any checkpoint: the store already holds the
+        // file, so the append completes instead of rewinding P to 0 and re-fetching the whole file.
+        val appended = h.engine.append(fileId, total - 4096, bytes.copyOfRange(bytes.size - 4096, bytes.size))
+
+        assertIs<FileAppendResult.Ready>(appended, "an already-adopted receive must not rewind")
+        val ready = assertNotNull(h.receives.find(fileId))
+        assertEquals(FileReceiveStatus.READY, ready.status)
+        assertEquals(total, ready.contiguousBytes)
+        assertNull(h.files.fileSize(h.paths.part(fileId)), "no .part is recreated")
+        assertEquals(listOf(fileId), h.ends.readyCalls)
+        val descriptor = assertNotNull(h.descriptors.findById(fileId))
+        assertEquals(FileDescriptorStatus.HELD, descriptor.status)
+        assertContentEquals(
+            bytes,
+            readAll(h.files, (descriptor.source as FileSource.LocalPath).path, total.toInt()),
+        )
+    }
+
+    @Test
     fun fetchCompletion_crashBetweenCommitAndRename_finishesWithoutRefetching() = runTest {
         val total = 1L * 1024 * 1024
         val (fileId, blockSize, hashes) = sampleFile(total)
@@ -1094,6 +1189,6 @@ class FileReceiveEngineJvmTest {
         h2.engine.checkpoint()
         assertEquals(FileReceiveStatus.READY, h2.receives.find(fileId)?.status)
         val descriptor = assertNotNull(h2.descriptors.findById(fileId))
-        assertContentEquals(bytes, readAll(h2.files, Path(descriptor.path), total.toInt()))
+        assertContentEquals(bytes, readAll(h2.files, (descriptor.source as FileSource.LocalPath).path, total.toInt()))
     }
 }

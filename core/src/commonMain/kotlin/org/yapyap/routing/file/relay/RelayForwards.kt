@@ -10,9 +10,9 @@ import kotlinx.coroutines.sync.withLock
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.logging.guarded
 import org.yapyap.protocol.TransferId
 import org.yapyap.routing.file.TransferEvent
-import org.yapyap.routing.file.fileGuarded
 import org.yapyap.routing.file.transfer.TransferEngine
 import org.yapyap.routing.router.RoutingContext
 import org.yapyap.routing.store.FileIncomingStore
@@ -90,11 +90,15 @@ internal class RelayForwards(
         launch(start = CoroutineStart.UNDISPATCHED) {
             engine.events.collect { event ->
                 val hopId = event.transfer.sourceTransferId ?: return@collect
-                if (event is TransferEvent.Ended) guarded("forward end") { drop(hopId) }
+                if (event is TransferEvent.Ended) {
+                    guarded(LogComponent.FILE, LogEvent.FILE_TASK_FAILED, "Relay forwards forward end failed") {
+                        drop(hopId)
+                    }
+                }
             }
         }
         while (true) {
-            guarded("sweep") { sweep() }
+            guarded(LogComponent.FILE, LogEvent.FILE_TASK_FAILED, "Relay forwards sweep failed") { sweep() }
             delay(ctx.routerConfig.value.fileSweepInterval)
         }
     }
@@ -114,9 +118,5 @@ internal class RelayForwards(
                 else -> Unit
             }
         }
-    }
-
-    private inline fun guarded(what: String, block: () -> Unit) {
-        fileGuarded("Relay forwards $what failed", block = block)
     }
 }

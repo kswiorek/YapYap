@@ -1,19 +1,20 @@
 package org.yapyap.testfixtures
 
+import kotlinx.io.files.Path
 import org.yapyap.crypto.identity.LocalIdentity
-import org.yapyap.orchestrator.file.FilePathKind
-import org.yapyap.protocol.identity.AccountIdentity
-import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.orchestrator.file.FileCoverageReader
 import org.yapyap.orchestrator.file.FileDescriptor
 import org.yapyap.orchestrator.file.FileDescriptorReader
 import org.yapyap.orchestrator.file.FileDescriptorStatus
 import org.yapyap.orchestrator.file.FileReceiveReader
 import org.yapyap.orchestrator.file.FileReceiveRow
+import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.orchestrator.file.FileStorage
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.identity.AccountIdentity
+import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.routing.file.port.FileAppendResult
 import org.yapyap.routing.file.port.FileCoverage
 import org.yapyap.routing.file.port.FileIngestResult
@@ -81,8 +82,7 @@ internal class FakeDescriptors : FileDescriptorReader {
             blockSize = 1024 * 1024,
             blockHashes = emptyList(),
             storage = FileStorage.COPY,
-            pathKind = FilePathKind.PATH,
-            path = "/tmp/f",
+            source = FileSource.LocalPath(Path("/tmp/f")),
             status = FileDescriptorStatus.HELD,
             createdAt = Instant.DISTANT_PAST,
             lastAccessAt = Instant.DISTANT_PAST,

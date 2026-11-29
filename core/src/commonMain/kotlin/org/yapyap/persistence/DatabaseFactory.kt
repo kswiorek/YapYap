@@ -168,7 +168,6 @@ internal class DatabaseFactory(
                 file_descriptorsAdapter = File_descriptors.Adapter(
                     file_idAdapter = FileIdAdapter(),
                     storageAdapter = EnumColumnAdapter(),
-                    storage_kindAdapter = EnumColumnAdapter(),
                     statusAdapter = EnumColumnAdapter(),
                     created_atAdapter = InstantEpochSecondsAdapter,
                     last_access_atAdapter = InstantEpochSecondsAdapter,
@@ -218,7 +217,7 @@ internal class DatabaseFactory(
                     transfer_idAdapter = TransferIdAdapter(),
                     packet_idAdapter = UuidAdapter(),
                 ),
-                pending_file_requestsAdapter = Pending_file_requests.Adapter(
+                pending_file_pullsAdapter = Pending_file_pulls.Adapter(
                     file_idAdapter = FileIdAdapter(),
                     statusAdapter = EnumColumnAdapter(),
                     updated_atAdapter = InstantEpochSecondsAdapter,

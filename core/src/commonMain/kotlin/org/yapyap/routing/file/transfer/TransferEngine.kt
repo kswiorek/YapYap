@@ -13,12 +13,12 @@ import kotlinx.coroutines.sync.withLock
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.logging.guarded
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TransferId
 import org.yapyap.protocol.envelopes.FileCancelReason
 import org.yapyap.routing.file.FilePackets
 import org.yapyap.routing.file.TransferEvent
-import org.yapyap.routing.file.fileGuarded
 import org.yapyap.routing.file.port.FilePlaintextSource
 import org.yapyap.routing.outbound.OutboxProcessor
 import org.yapyap.routing.router.OutboxOutcome
@@ -137,12 +137,22 @@ internal class TransferEngine(
     fun runIn(scope: CoroutineScope): Job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
         sessionScope = this
         try {
-            guarded("recovery") { recover(this) }
+            guarded(
+                LogComponent.FILE,
+                LogEvent.FILE_TASK_FAILED,
+                "File transfer engine recovery failed",
+            ) { recover(this) }
         } finally {
             recovered.complete(Unit)
         }
         launch {
-            ctx.peerLinks.linkDowns.collect { peer -> guarded("link-down") { onLinkDown(peer) } }
+            ctx.peerLinks.linkDowns.collect { peer ->
+                guarded(
+                    LogComponent.FILE,
+                    LogEvent.FILE_TASK_FAILED,
+                    "File transfer engine link-down failed",
+                ) { onLinkDown(peer) }
+            }
         }
     }
 
@@ -150,7 +160,12 @@ internal class TransferEngine(
         val known = registryLock.withLock { sessions.keys.toSet() }
         for (transfer in transferStore.live()) {
             if (transfer.transferId in known) continue
-            guarded("recover ${transfer.transferId}") { recoverOne(transfer) }
+            guarded(
+                LogComponent.FILE,
+                LogEvent.FILE_TASK_FAILED,
+                "File transfer engine recover failed",
+                mapOf("transferId" to transfer.transferId),
+            ) { recoverOne(transfer) }
         }
         registryLock.withLock { sessions.values.forEach { it.launch(scope, initialTick = true) } }
     }
@@ -236,9 +251,5 @@ internal class TransferEngine(
             fields = mapOf("transferId" to ended.transferId, "peer" to ended.peer, "status" to ended.status),
         )
         eventFlow.emit(TransferEvent.Ended(ended))
-    }
-
-    private inline fun guarded(what: String, block: () -> Unit) {
-        fileGuarded("File transfer engine $what failed", block = block)
     }
 }

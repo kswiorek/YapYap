@@ -1,6 +1,7 @@
 package org.yapyap.orchestrator.runtime.message
 
 import kotlinx.coroutines.flow.StateFlow
+import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
@@ -57,23 +58,13 @@ public data class Message(
 public data class PickedFile(
     val fileName: String,
     val mimeType: String?,
-    val source: PickedFileSource,
+    val source: FileSource,
     /**
      * Copy the file into the app's store (it survives the original moving) or only reference it.
      * The GUI owns the "keep a copy" checkbox and its default; the core takes the choice.
      */
     val keepCopy: Boolean,
 )
-
-/** Where the bytes of a [PickedFile] live. */
-public sealed interface PickedFileSource {
-    /** A platform file path. */
-    //TODO [File cleanup]: file path as kotlinx.io path, unify into one?
-    public data class FilePath(val path: String) : PickedFileSource
-
-    /** An Android content URI (persistable permission held by the GUI). */
-    public data class ContentUri(val uri: String) : PickedFileSource
-}
 
 /**
  * A send with files that is still hashing (design §10): returned at once by `sendMessage`

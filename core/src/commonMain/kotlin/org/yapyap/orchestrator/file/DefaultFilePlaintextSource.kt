@@ -1,11 +1,11 @@
 package org.yapyap.orchestrator.file
 
 import kotlinx.io.IOException
-import kotlinx.io.files.Path
 import org.yapyap.crypto.primitives.CryptoProvider
-import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.logging.LogLevel
+import org.yapyap.logging.guarded
 import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.orchestrator.file.io.PositionedHandle
 import org.yapyap.protocol.FileId
@@ -58,15 +58,8 @@ internal class DefaultFilePlaintextSource(
             return EofStream(fileId, store, touchOnRead = fromOffset == descriptor.totalBytes)
         }
         val reader = try {
-            when (descriptor.pathKind) {
-                FilePathKind.CONTENT_URI -> files.openContentPositionedReader(descriptor.path)
-                FilePathKind.PATH -> files.openPositionedReader(Path(descriptor.path))
-            }
-        } catch (e: IOException) {
-            store.markSourceLost(fileId)
-            return LostStream(blockIndexFor(descriptor.blockSize, fromOffset, descriptor.totalBytes))
-        }
-        if (reader == null) {
+            files.openReader(descriptor.source)
+        } catch (_: IOException) {
             store.markSourceLost(fileId)
             return LostStream(blockIndexFor(descriptor.blockSize, fromOffset, descriptor.totalBytes))
         }
@@ -163,7 +156,7 @@ internal class DefaultFilePlaintextSource(
             // into buf must stay within it however large maxBytes is.
             // Never zero: a finished block always advances to the next one below.
             val want = minOf(maxBytes.toLong(), BUFFER_BYTES.toLong(), blockEnd - pos).toInt()
-            val got = readFully(pos, want)
+            val got = reader.readFully(pos, buf, want)
             if (got <= 0) {
                 store.markSourceLost(fileId)
                 return PlaintextRead.SourceLost(blockIndex)
@@ -199,62 +192,25 @@ internal class DefaultFilePlaintextSource(
         private suspend fun verifyBlock(blockStart: Long, blockEnd: Long, index: Int): Boolean {
             val expected = blockHashes.getOrNull(index) ?: return false
             val hasher = crypto.sha256Hasher()
-            var p = blockStart
-            while (p < blockEnd) {
-                val want = minOf(buf.size.toLong(), blockEnd - p).toInt()
-                var got = 0
-                while (got < want) {
-                    val n = reader.readAt(p + got, buf, got, want - got)
-                    if (n <= 0) break
-                    got += n
-                }
-                if (got <= 0) return false
-                hasher.update(buf, 0, got)
-                p += got
-            }
-            return hasher.digest().contentEquals(expected)
+            return FileIds.hashRange(reader, blockStart, blockEnd, hasher, buf) &&
+                    hasher.digest().contentEquals(expected)
         }
 
         private suspend fun hashRange(from: Long, until: Long) {
-            var p = from
-            while (p < until) {
-                val want = minOf(buf.size.toLong(), until - p).toInt()
-                var got = 0
-                while (got < want) {
-                    val n = reader.readAt(p + got, buf, got, want - got)
-                    if (n <= 0) break
-                    got += n
-                }
-                if (got <= 0) break
-                pass2Hasher.update(buf, 0, got)
-                p += got
-            }
-        }
-
-        private suspend fun readFully(offset: Long, want: Int): Int {
-            var got = 0
-            while (got < want) {
-                val n = reader.readAt(offset + got, buf, got, want - got)
-                if (n <= 0) break
-                got += n
-            }
-            return got
+            FileIds.hashRange(reader, from, until, pass2Hasher, buf)
         }
 
         override fun close() {
             if (closed) return
             closed = true
-            try {
-                reader.close()
-            } catch (e: IOException) {
-                // Nothing was written through it: a failed close loses nothing.
-                AppLog.debug(
-                    component = LogComponent.FILE,
-                    event = LogEvent.FILE_TASK_FAILED,
-                    message = "Closing a serve's reader failed",
-                    fields = mapOf("fileId" to fileId, "error" to e.message),
-                )
-            }
+            // Nothing was written through it: a failed close loses nothing.
+            guarded(
+                LogComponent.FILE,
+                LogEvent.FILE_TASK_FAILED,
+                "Closing a serve's reader failed",
+                mapOf("fileId" to fileId),
+                level = LogLevel.DEBUG,
+            ) { reader.close() }
         }
     }
 }
