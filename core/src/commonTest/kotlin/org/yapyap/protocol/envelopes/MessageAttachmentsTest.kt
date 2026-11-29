@@ -53,16 +53,43 @@ class MessageAttachmentsTest {
     }
 
     @Test
-    fun roundTrip_maxAttachments() {
-        val list = (0 until DagPayload.Attachment.MAX_ATTACHMENTS).map { attachment(it) }
+    fun roundTrip_moreAttachmentsThanTheOldCountLimit() {
+        // The frame budget bounds a message, not a count: a list beyond the removed 16-entry
+        // limit still round-trips as long as its encoded size fits.
+        val list = (0 until 40).map { attachment(it) }
         val original = text(list)
         assertEquals(original, DagPayload.Text.decode(original.encode()))
     }
 
     @Test
-    fun rejects_tooManyAttachments() {
-        val list = (0..DagPayload.Attachment.MAX_ATTACHMENTS).map { attachment(it % 16) }
-        assertFailsWith<IllegalArgumentException> { text(list) }
+    fun encodedSizeFor_matchesTheEncoderOutput() {
+        // `encodedSizeFor` is the send-side estimate: it must match what the encoder writes.
+        val attachment = attachment(0)
+        val alone = text(listOf(attachment))
+        val withoutAttachment = text(emptyList())
+        assertEquals(
+            attachment.encodedSize(),
+            alone.encode().size - withoutAttachment.encode().size,
+            "encodedSizeFor must match the encoder's output",
+        )
+        assertEquals(
+            DagPayload.Attachment.encodedSizeFor(attachment.fileName, attachment.mimeType),
+            attachment.encodedSize(),
+        )
+    }
+
+    @Test
+    fun decode_rejectsACountWhoseMinimumSizeExceedsTheRemainingBytes() {
+        // No signature, so the frame ends right after the 4-byte count and its null marker.
+        val original = text(emptyList()).copy(authorSignature = null)
+        val bytes = original.encode()
+        val countOffset = bytes.size - 5
+        val claimed = 1_000
+        bytes[countOffset] = (claimed ushr 24).toByte()
+        bytes[countOffset + 1] = (claimed ushr 16).toByte()
+        bytes[countOffset + 2] = (claimed ushr 8).toByte()
+        bytes[countOffset + 3] = claimed.toByte()
+        assertFailsWith<IllegalArgumentException> { DagPayload.Text.decode(bytes) }
     }
 
     @Test

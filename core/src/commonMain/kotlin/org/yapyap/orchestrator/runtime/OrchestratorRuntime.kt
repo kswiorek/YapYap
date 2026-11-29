@@ -78,6 +78,7 @@ internal class DefaultOrchestratorRuntime(
     causalHoldRepository: CausalHoldRepository,
     localIdentity: LocalIdentity,
     maxTextMessageBytes: StateFlow<Int>,
+    maxContentBytes: StateFlow<Int>,
     orchestratorConfig: StateFlow<OrchestratorConfig>,
     userSettings: UserSettings,
     onboardingProvider: OnboardingProvider,
@@ -105,6 +106,7 @@ internal class DefaultOrchestratorRuntime(
         causalHoldRepository = causalHoldRepository,
         localIdentity = localIdentity,
         maxTextBytes = maxTextMessageBytes,
+        maxContentBytes = maxContentBytes,
         orchestratorConfig = orchestratorConfig,
         outgoingAttachments = outgoingAttachments,
     )

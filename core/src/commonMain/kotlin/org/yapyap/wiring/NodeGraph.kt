@@ -352,6 +352,7 @@ internal class NodeGraph(
         access = fileAccess,
         fileCarrier = router.files,
         messages = messageRepository,
+        config = config.orchestratorConfig,
     )
 
     override val runtime: DefaultOrchestratorRuntime? =
@@ -366,6 +367,7 @@ internal class NodeGraph(
             causalHoldRepository = causalHoldRepository,
             localIdentity = localIdentity,
             maxTextMessageBytes = config.maxTextMessageBytes,
+            maxContentBytes = config.maxMessageContentBytes,
             orchestratorConfig = config.orchestratorConfig,
             userSettings = config,
             onboardingProvider = onboardingProvider,

@@ -49,11 +49,7 @@ import org.yapyap.routing.router.AccountPushReport
 import org.yapyap.routing.router.MessageCarrier
 import org.yapyap.routing.router.TypingIndicatorEvent
 import kotlin.concurrent.Volatile
-import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
-
-/** How long a preparing send's refusal stays on its item before the item goes. */
-private val PREPARING_ERROR_SHOWN = 5.seconds
 
 internal class DefaultMessagingService(
     private val dagEngine: DagEngine,
@@ -65,6 +61,7 @@ internal class DefaultMessagingService(
     private val causalHoldRepository: CausalHoldRepository,
     private val localIdentity: LocalIdentity,
     private val maxTextBytes: StateFlow<Int>,
+    private val maxContentBytes: StateFlow<Int>,
     private val orchestratorConfig: StateFlow<OrchestratorConfig>,
     private val outgoingAttachments: OutgoingAttachments,
 ) : MessagingService {
@@ -81,10 +78,8 @@ internal class DefaultMessagingService(
 
     override val maxTextMessageBytes: Int get() = maxTextBytes.value
 
-    private val _preparingSends = MutableStateFlow<Map<Uuid, PreparingSend>>(emptyMap())
-    override val preparingSends: StateFlow<Map<Uuid, PreparingSend>> = _preparingSends.asStateFlow()
-    private val preparingJobs = mutableMapOf<Uuid, Job>()
-    private val preparingMutex = Mutex()
+    private val sends = OutgoingSends()
+    override val outgoingSends: StateFlow<Map<Uuid, OutgoingSend>> = sends.sends
 
     /**
      * Map of open windows per room. Guarded by [windowsMapMutex].
@@ -169,11 +164,7 @@ internal class DefaultMessagingService(
         verificationStateSubscriptionJob?.join()
         typingSubscriptionJob?.cancel()
         typingSubscriptionJob?.join()
-        preparingMutex.withLock {
-            preparingJobs.values.forEach { it.cancel() }
-            preparingJobs.clear()
-            _preparingSends.value = emptyMap()
-        }
+        sends.clear()
         typingSendMutex.withLock {
             typingSendJobs.values.forEach { it.cancel() }
             typingSendJobs.clear()
@@ -308,58 +299,59 @@ internal class DefaultMessagingService(
             return SendMessageResult.Refused(SendRefusal.TooLarge)
         }
 
-        // Check the attachment count before any import (design §10).
-        if (message.pickedFiles.size > DagPayload.Attachment.MAX_ATTACHMENTS) {
+        // The frame budget is text plus every attachment's encoded size; names/MIME types are
+        // trimmed and the fileId width is fixed, so this needs no hashing.
+        val attachmentBytes = outgoingAttachments.estimatedEncodedBytes(message.pickedFiles)
+        if (textBytes.size + attachmentBytes > maxContentBytes.value) {
+            AppLog.warn(
+                component = LogComponent.MESSAGING,
+                event = LogEvent.SIZE_EXCEEDED,
+                message = "Message with attachments exceeds the frame budget",
+                fields = mapOf(
+                    "roomId" to roomId,
+                    "textBytes" to textBytes.size,
+                    "attachmentBytes" to attachmentBytes,
+                    "maxContentBytes" to maxContentBytes.value,
+                ),
+            )
             return SendMessageResult.Refused(SendRefusal.TooLarge)
         }
 
         if (message.pickedFiles.isEmpty()) {
-            return sendText(roomId, message.content, emptyList(), localAccountId)
-        }
-
-        // Async preparing (design §10): return at once with a local send id; hashing runs
-        // afterwards and the message lands when every fileId is known.
-        val sendId = Uuid.random()
-        _preparingSends.update { it + (sendId to PreparingSend(sendId, roomId, 0L, 0L)) }
-        val job = scope.launch {
-            try {
-                val refusal = prepareAndSend(sendId, roomId, message, localAccountId)
-                if (refusal != null) {
-                    // Show the refusal on the preparing item for a moment, then drop it.
-                    _preparingSends.update { cur ->
-                        cur[sendId]?.let { cur + (sendId to it.copy(error = refusal)) } ?: cur
-                    } //TODO [File cleanup]: bad design, send state should not be dependent on timing
-                    delay(PREPARING_ERROR_SHOWN)
-                }
-            } finally {
-                withContext(NonCancellable) {
-                    preparingMutex.withLock {
-                        preparingJobs.remove(sendId)
-                        _preparingSends.update { it - sendId }
-                    }
-                }
+            return when (val sent = sendText(roomId, message.content, emptyList(), localAccountId)) {
+                is TextSend.Sent -> SendMessageResult.Sent(sent.fanout)
+                is TextSend.Refused -> SendMessageResult.Refused(sent.reason)
             }
         }
-        preparingMutex.withLock { preparingJobs[sendId] = job }
+
+        // A send with files owns a report from now until the GUI acknowledges it; hashing runs
+        // in the background and the report moves to Sent or Failed.
+        val sendId = Uuid.random()
+        val report = OutgoingSend(
+            sendId = sendId,
+            roomId = roomId,
+            content = message.content,
+            files = message.pickedFiles.map { OutgoingFile(it.fileName, 0L, 0L, null) },
+            state = OutgoingSendState.Preparing,
+        )
+        sends.launch(scope, report) { runFileSend(sendId, roomId, message, localAccountId) }
         return SendMessageResult.Preparing(sendId)
     }
 
     /**
-     * Hash and import the picked files, then append. Null when the message landed, else the
-     * refusal to show. Copies are released on every path that does not land the message;
-     * cancellation (the user cancelled) releases them too and propagates.
+     * Hashes the picked files, appends the successful ones, and drives the send's report to
+     * [OutgoingSendState.Sent] or [OutgoingSendState.Failed]. Partial success still sends the
+     * message; if every file is refused nothing is appended.
      */
-    private suspend fun prepareAndSend(
+    private suspend fun runFileSend(
         sendId: Uuid,
         roomId: RoomId,
         message: Message,
         localAccountId: AccountId,
-    ): SendRefusal? {
+    ) {
         val prepared = try {
-            outgoingAttachments.prepare(message.pickedFiles) { hashed, total ->
-                _preparingSends.update { cur ->
-                    cur[sendId]?.let { cur + (sendId to it.copy(hashedBytes = hashed, totalBytes = total)) } ?: cur
-                }
+            outgoingAttachments.prepare(message.pickedFiles) { index, hashed, total ->
+                sends.updateFile(sendId, index, hashed, total)
             }
         } catch (e: CancellationException) {
             throw e
@@ -371,11 +363,46 @@ internal class DefaultMessagingService(
                 throwable = e,
                 fields = mapOf("roomId" to roomId),
             )
-            return SendRefusal.SendFailed
+            sends.update(sendId) { it.copy(state = OutgoingSendState.Failed(SendRefusal.SendFailed)) }
+            return
         }
-        val attachments = when (prepared) {
-            is PrepareResult.Refused -> return prepared.refusal
-            is PrepareResult.Ready -> prepared.attachments
+        sends.update(sendId) { report ->
+            report.copy(
+                files = report.files.mapIndexed { index, file ->
+                    when (val result = prepared[index]) {
+                        is PrepareResult.Prepared -> file.copy(
+                            fileName = result.attachment.fileName,
+                            hashedBytes = result.attachment.totalBytes,
+                            totalBytes = result.attachment.totalBytes,
+                        )
+
+                        is PrepareResult.Refused -> file.copy(refusal = result.refusal)
+                    }
+                },
+            )
+        }
+        val attachments = prepared.mapNotNull { (it as? PrepareResult.Prepared)?.attachment }
+        if (attachments.isEmpty()) {
+            sends.update(sendId) { it.copy(state = OutgoingSendState.Failed(null)) }
+            return
+        }
+        // The stored descriptor owns the name/MIME type on the wire, which may differ from the
+        // picked display metadata the pre-import estimate used; re-check the real encoded size.
+        val encodedBytes = message.content.encodeToByteArray().size + attachments.sumOf { it.encodedSize() }
+        if (encodedBytes > maxContentBytes.value) {
+            AppLog.warn(
+                component = LogComponent.MESSAGING,
+                event = LogEvent.SIZE_EXCEEDED,
+                message = "Prepared message exceeds the frame budget",
+                fields = mapOf(
+                    "roomId" to roomId,
+                    "encodedBytes" to encodedBytes,
+                    "maxContentBytes" to maxContentBytes.value,
+                ),
+            )
+            withContext(NonCancellable) { outgoingAttachments.release(attachments) }
+            sends.update(sendId) { it.copy(state = OutgoingSendState.Failed(SendRefusal.TooLarge)) }
+            return
         }
         val sent = try {
             sendText(roomId, message.content, attachments, localAccountId)
@@ -383,7 +410,7 @@ internal class DefaultMessagingService(
             withContext(NonCancellable) { outgoingAttachments.release(attachments) }
             throw e
         } catch (e: Exception) {
-            outgoingAttachments.release(attachments)
+            withContext(NonCancellable) { outgoingAttachments.release(attachments) }
             AppLog.error(
                 component = LogComponent.MESSAGING,
                 event = LogEvent.APPEND_REFUSED,
@@ -391,24 +418,27 @@ internal class DefaultMessagingService(
                 throwable = e,
                 fields = mapOf("roomId" to roomId),
             )
-            return SendRefusal.SendFailed
+            sends.update(sendId) { it.copy(state = OutgoingSendState.Failed(SendRefusal.SendFailed)) }
+            return
         }
-        return when (sent) {
-            is SendMessageResult.Sent -> {
-                outgoingAttachments.confirm(attachments)
-                null
+        when (sent) {
+            is TextSend.Sent -> {
+                withContext(NonCancellable) { outgoingAttachments.confirm(attachments) }
+                sends.update(sendId) { it.copy(state = OutgoingSendState.Sent(sent.messageId)) }
             }
 
-            // sendText already released the copies.
-            is SendMessageResult.Refused -> sent.reason
-            is SendMessageResult.Preparing -> error("sendText never returns Preparing")
+            is TextSend.Refused -> {
+                withContext(NonCancellable) { outgoingAttachments.release(attachments) }
+                sends.update(sendId) { it.copy(state = OutgoingSendState.Failed(sent.reason)) }
+            }
         }
     }
 
-    override suspend fun cancelPreparingSend(sendId: Uuid) {
-        val job = preparingMutex.withLock { preparingJobs.remove(sendId) }
-        job?.cancel()
-        preparingMutex.withLock { _preparingSends.update { it - sendId } }
+    override suspend fun acknowledgeSend(sendId: Uuid) = sends.acknowledge(sendId)
+
+    private sealed interface TextSend {
+        data class Sent(val messageId: MessageId, val fanout: FanoutReport) : TextSend
+        data class Refused(val reason: SendRefusal) : TextSend
     }
 
     private suspend fun sendText(
@@ -416,7 +446,7 @@ internal class DefaultMessagingService(
         content: String,
         wireAttachments: List<DagPayload.Attachment>,
         localAccountId: AccountId,
-    ): SendMessageResult {
+    ): TextSend {
         val payload = try {
             dagEngine.append(roomId, MessageDraft.Text(content, wireAttachments))
         } catch (_: DagException.FrontierUnavailable) {
@@ -426,8 +456,7 @@ internal class DefaultMessagingService(
                 message = "Text message not sent — room holds messages but the chainable frontier is empty",
                 fields = mapOf("roomId" to roomId),
             )
-            outgoingAttachments.release(wireAttachments)
-            return SendMessageResult.Refused(SendRefusal.HistoryIncomplete)
+            return TextSend.Refused(SendRefusal.HistoryIncomplete)
         }
 
         val members = roomRepository.membersOfRoom(roomId)
@@ -445,7 +474,10 @@ internal class DefaultMessagingService(
                     "messageId" to payload.messageId,
                 ),
             )
-            return SendMessageResult.Sent(FanoutReport(membersTotal = 0, membersQueued = 0, membersPullOnly = 0))
+            return TextSend.Sent(
+                payload.messageId,
+                FanoutReport(membersTotal = 0, membersQueued = 0, membersPullOnly = 0),
+            )
         }
 
         // Fan out to ALL members — the local account's own other devices get the
@@ -474,7 +506,8 @@ internal class DefaultMessagingService(
         // The text is on its way first; per-device sealing must not delay it.
         outgoingAttachments.startPushes(wireAttachments, members)
 
-        return SendMessageResult.Sent(
+        return TextSend.Sent(
+            payload.messageId,
             aggregateFanout(reports.filter { it.first != localAccountId }.map { it.second }),
         )
     }

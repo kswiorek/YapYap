@@ -46,10 +46,10 @@ public data class Message(
      * never handles `fileId`s itself and issues no second call. Small files start pushing
      * on send; large files are pull-only and wait for the receiver to fetch.
      *
-     * Sending with files is asynchronous (design §10): `sendMessage` checks the count and
-     * returns `Preparing` at once with a local send id; hashing runs afterwards and the
-     * message is appended when every `fileId` is known. Until then the GUI shows a
-     * preparing item with hashing progress from `preparingSends`.
+     * Sending with files is asynchronous (design §10): `sendMessage` checks the frame budget and
+     * returns `Preparing` at once with a local send id; hashing runs afterwards and the message is
+     * appended with the files that prepared (all refused appends nothing). Until then the GUI shows
+     * a preparing item with per-file progress from `outgoingSends`.
      */
     val pickedFiles: List<PickedFile> = emptyList(),
 )
@@ -67,20 +67,35 @@ public data class PickedFile(
 )
 
 /**
- * A send with files that is still hashing (design §10): returned at once by `sendMessage`
- * with a local send id; the message is appended when every `fileId` is known. The GUI shows
- * a preparing item with hashing progress until then. If the app stops mid-hash the send is
- * lost (in-memory only, partial copy deleted on next start). Cancelling stops the hash and
- * deletes the partial copy. The message's place in the room is the moment hashing finished,
- * not the moment the user pressed send.
+ * The in-memory report of one send with files (design §10): present from `sendMessage` until the
+ * GUI acknowledges it. [files] lists every picked file, including refused ones; [state] says
+ * whether it is still hashing, landed, or failed. A restart loses the report.
  */
-public data class PreparingSend(
+public data class OutgoingSend(
     public val sendId: Uuid,
     public val roomId: RoomId,
+    public val content: String,
+    public val files: List<OutgoingFile>,
+    public val state: OutgoingSendState,
+)
+
+/** One picked file in an [OutgoingSend] report; [refusal] is set when this file was refused. */
+public data class OutgoingFile(
+    public val fileName: String,
     public val hashedBytes: Long,
     public val totalBytes: Long,
-    public val error: SendRefusal? = null,
+    public val refusal: SendRefusal?,
 )
+
+public sealed interface OutgoingSendState {
+    public data object Preparing : OutgoingSendState
+
+    /** The message landed; [OutgoingSend.files] still lists every file, refused ones with their refusal. */
+    public data class Sent(public val messageId: MessageId) : OutgoingSendState
+
+    /** Nothing landed: a send-level reason, or null when every file was refused. */
+    public data class Failed(public val refusal: SendRefusal?) : OutgoingSendState
+}
 
 /**
  * "Something new in this room" signal carrying the policy-vetted
@@ -142,8 +157,8 @@ public sealed interface SendMessageResult {
     public data class Sent(val fanout: FanoutReport) : SendMessageResult
 
     /**
-     * Accepted, hashing in the background: the local send id is in `preparingSends`
-     * until the message lands (or fails). The GUI shows a preparing item meanwhile.
+     * Accepted, hashing in the background: the send's report is in `outgoingSends` until the GUI
+     * acknowledges it. The GUI shows a preparing item meanwhile.
      */
     public data class Preparing(val sendId: Uuid) : SendMessageResult
 
@@ -155,7 +170,10 @@ public sealed interface SendRefusal {
     /** Local account holds a committed REMOVED row for the room. */
     public data object NotMember : SendRefusal
 
-    /** Text exceeds [MessagingService.maxTextMessageBytes]. */
+    /**
+     * The text exceeds [MessagingService.maxTextMessageBytes], or the text plus the encoded
+     * attachments exceed the message frame budget.
+     */
     public data object TooLarge : SendRefusal
 
     /** Room frontier unchainable — still syncing. */
@@ -169,7 +187,8 @@ public sealed interface SendRefusal {
 
     /**
      * A send with files failed after `sendMessage` returned (a storage or I/O error, not the
-     * user's input). Only seen on a preparing send; retrying may work.
+     * user's input). Seen on a file's [OutgoingFile.refusal] or as the send's
+     * `OutgoingSendState.Failed` reason; retrying may work.
      */
     public data object SendFailed : SendRefusal
 }

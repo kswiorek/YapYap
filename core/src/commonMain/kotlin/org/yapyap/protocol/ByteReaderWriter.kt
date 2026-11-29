@@ -5,6 +5,9 @@ import kotlin.uuid.Uuid
 internal class ByteReader(private val bytes: ByteArray) {
     private var position: Int = 0
 
+    /** Bytes left after the current position. */
+    val remaining: Int get() = bytes.size - position
+
     fun readByte(): Byte {
         require(position < bytes.size) { "Unexpected end of envelope" }
         return bytes[position++]

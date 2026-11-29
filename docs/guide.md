@@ -134,7 +134,8 @@ lose the boundary that matters most here: who knows about devices and packets, a
 - **Size limits** — each layer states only its own framing overhead (`BinaryEnvelope.maxContentBytes`,
   `CryptoLimits.forSessionWireFrameBudget`); the composition root chains them from the transport limits
   (`wiring/MessageLimits`, `wiring/FileLimits`) and hands each consumer its piece: the router
-  `TransportLimits` and `FileLimits`, crypto `CryptoLimits`, the orchestrator the max text size.
+  `TransportLimits` and `FileLimits`, crypto `CryptoLimits`, the orchestrator the max text size and message frame
+  budget.
 - **logging** — `AppLog` and the `guarded` catch-and-log helper, usable everywhere.
 
 ## 3. Dependency rules

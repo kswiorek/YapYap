@@ -54,6 +54,9 @@ internal class ConfigStore(
     private val _maxTextMessageBytes = MutableStateFlow(MessageLimits.from(RuntimeConfig()).maxTextMessageBytes)
     val maxTextMessageBytes: StateFlow<Int> = _maxTextMessageBytes.asStateFlow()
 
+    private val _maxMessageContentBytes = MutableStateFlow(MessageLimits.from(RuntimeConfig()).maxContentBytes)
+    val maxMessageContentBytes: StateFlow<Int> = _maxMessageContentBytes.asStateFlow()
+
     private val _cryptoLimits = MutableStateFlow(MessageLimits.from(RuntimeConfig()).crypto)
     val cryptoLimits: StateFlow<CryptoLimits> = _cryptoLimits.asStateFlow()
 
@@ -152,6 +155,7 @@ internal class ConfigStore(
         _orchestrator.value = effective.orchestrator
         val limits = MessageLimits.from(effective)
         _maxTextMessageBytes.value = limits.maxTextMessageBytes
+        _maxMessageContentBytes.value = limits.maxContentBytes
         _cryptoLimits.value = limits.crypto
         _transportLimits.value = limits.transport
         _fileLimits.value = fileLimitsFor(limits.transport)

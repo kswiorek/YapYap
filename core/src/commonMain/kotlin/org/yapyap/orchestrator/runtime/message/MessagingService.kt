@@ -35,18 +35,22 @@ public interface MessagingService {
     /** Outbound: append to local DAG (refused up front on policy violations),
      *  then fan out to room members. The message is durable once [SendMessageResult.Sent] returns.
      *
-     *  With files the send is asynchronous (design §10): the count is checked and a
+     *  With files the send is asynchronous (design §10): the frame budget is checked and a
      *  [SendMessageResult.Preparing] with a local send id returns at once; hashing runs
-     *  afterwards and the message lands when every `fileId` is known. Watch
-     *  [preparingSends] for hashing progress; [cancelPreparingSend] stops one.
+     *  afterwards; the message lands with the files that prepared, and nothing lands when every
+     *  file is refused. Watch [outgoingSends] for per-file progress; [acknowledgeSend] removes a
+     *  report (cancelling one still preparing).
      */
     public suspend fun sendMessage(roomId: RoomId, message: Message): SendMessageResult
 
-    /** Sends with files still hashing: local send id → progress. Empty when nothing is preparing. */
-    public val preparingSends: StateFlow<Map<Uuid, PreparingSend>>
+    /** Reports of file sends, keyed by send id, until the GUI acknowledges each one. */
+    public val outgoingSends: StateFlow<Map<Uuid, OutgoingSend>>
 
-    /** Stops the hash of [sendId] and deletes its partial copy. Idempotent. */
-    public suspend fun cancelPreparingSend(sendId: Uuid)
+    /**
+     * Removes [sendId]'s report. While it is still preparing, cancels its hash and releases its
+     * partial copies. Idempotent.
+     */
+    public suspend fun acknowledgeSend(sendId: Uuid)
 
     /** Lookup of a single message by id, mapped to its GUI display item (null when unknown or not displayable). */
     public suspend fun getMessage(messageId: MessageId): MessageDisplayItem?

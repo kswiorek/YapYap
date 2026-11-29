@@ -2,15 +2,22 @@ package org.yapyap.orchestrator.file
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.logging.guarded
+import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.orchestrator.runtime.message.PickedFile
 import org.yapyap.orchestrator.runtime.message.SendRefusal
@@ -37,15 +44,19 @@ internal interface OutgoingAttachments {
     /** Starts the one startup pass; sends wait for it in [prepare]. */
     fun start(scope: CoroutineScope)
 
+    /** Encoded bytes of [files]' attachments from names/MIME types, before any hashing. */
+    fun estimatedEncodedBytes(files: List<PickedFile>): Int
+
     /**
-     * Imports [files] and returns their attachments, or the refusal. Never throws for unreadable
-     * input or a full disk. On a refusal, an exception or cancellation, the descriptors this call
-     * pinned are released before it returns.
+     * Imports [files] and returns one result per file, in input order. Never throws for unreadable
+     * input or a full disk; an unexpected exception becomes [PrepareResult.Refused] with
+     * [SendRefusal.SendFailed]. At most `maxConcurrentImports` hash at once, so [onProgress] may be
+     * called concurrently from several files — its `index` identifies which one.
      */
     suspend fun prepare(
         files: List<PickedFile>,
-        onProgress: (hashedBytes: Long, totalBytes: Long) -> Unit,
-    ): PrepareResult
+        onProgress: (index: Int, hashedBytes: Long, totalBytes: Long) -> Unit,
+    ): List<PrepareResult>
 
     /** The DAG append failed: unpin the attachments and delete what no message references. */
     suspend fun release(attachments: List<DagPayload.Attachment>)
@@ -58,7 +69,7 @@ internal interface OutgoingAttachments {
 }
 
 internal sealed interface PrepareResult {
-    data class Ready(val attachments: List<DagPayload.Attachment>) : PrepareResult
+    data class Prepared(val attachment: DagPayload.Attachment) : PrepareResult
     data class Refused(val refusal: SendRefusal) : PrepareResult
 }
 
@@ -68,6 +79,7 @@ internal class DefaultOutgoingAttachments(
     private val access: FileAccess,
     private val fileCarrier: FileCarrier,
     private val messages: MessageRepository,
+    private val config: StateFlow<OrchestratorConfig>,
 ) : OutgoingAttachments {
     private val pins = FilePins()
     private val startupGate = Mutex()
@@ -102,50 +114,74 @@ internal class DefaultOutgoingAttachments(
         startup.complete(Unit)
     }
 
+    override fun estimatedEncodedBytes(files: List<PickedFile>): Int =
+        files.sumOf {
+            DagPayload.Attachment.encodedSizeFor(displayFileName(it.fileName), displayMimeType(it.mimeType))
+        }
+
     override suspend fun prepare(
         files: List<PickedFile>,
-        onProgress: (hashedBytes: Long, totalBytes: Long) -> Unit,
-    ): PrepareResult {
+        onProgress: (index: Int, hashedBytes: Long, totalBytes: Long) -> Unit,
+    ): List<PrepareResult> {
         runStartupPass()
-        val sizes = files.map { access.size(it.source) ?: return PrepareResult.Refused(SendRefusal.FileUnreadable) }
-        val totalBytes = sizes.sum()
-        var hashedBytes = 0L
-        val attachments = mutableListOf<DagPayload.Attachment>()
-        var ready = false
-        try {
-            for (picked in files) { //TODO [File cleanup]: async loop? Breaks if one of multiple is refused, return those whih are fine, the rest can error out in gui
-                val base = hashedBytes
-                val descriptor = when (val pinned = importPinned(picked) { bytes ->
-                    hashedBytes = base + bytes
-                    onProgress(hashedBytes, totalBytes)
-                }) {
-                    is Pinned.Held -> pinned.descriptor
-                    is Pinned.Refused -> return PrepareResult.Refused(pinned.refusal)
-                }
-                attachments += DagPayload.Attachment(
-                    fileId = descriptor.fileId,
-                    fileName = descriptor.fileName,
-                    mimeType = descriptor.mimeType,
-                    totalBytes = descriptor.totalBytes,
-                )
+        val preparedGuard = Mutex()
+        val prepared = mutableListOf<DagPayload.Attachment>()
+        val deferred = mutableListOf<Deferred<PrepareResult>>()
+        return try {
+            coroutineScope {
+                val permits = Semaphore(config.value.maxConcurrentImports)
+                files.mapIndexed { index, picked ->
+                    async {
+                        permits.withPermit {
+                            guarded(
+                                LogComponent.FILE,
+                                LogEvent.FILE_TASK_FAILED,
+                                "Importing a picked file failed",
+                                mapOf("fileName" to picked.fileName),
+                            ) {
+                                importPinned(
+                                    picked = picked,
+                                    onBytes = { hashed, total -> onProgress(index, hashed, total) },
+                                    onPinned = { attachment ->
+                                        preparedGuard.withLock { prepared += attachment }
+                                    },
+                                )
+                            } ?: PrepareResult.Refused(SendRefusal.SendFailed)
+                        }
+                    }
+                }.also { deferred += it }.awaitAll()
             }
-            ready = true
-            return PrepareResult.Ready(attachments)
-        } finally {
-            if (!ready) withContext(NonCancellable) { release(attachments) }
+        } catch (e: Exception) {
+            // Cancellation included: the caller still expects the pins to be gone.
+            releasePrepared(deferred, preparedGuard, prepared)
+            throw e
         }
     }
 
-    private sealed interface Pinned {
-        data class Held(val descriptor: FileDescriptor) : Pinned
-        data class Refused(val refusal: SendRefusal) : Pinned
+    /**
+     * Releases what [prepare] pinned after a failure. Every child is joined first: a child inside
+     * the non-cancellable pin block can still record an attachment while the scope is torn down,
+     * so the snapshot of [prepared] is only complete once all of them have finished.
+     */
+    private suspend fun releasePrepared(
+        deferred: List<Deferred<PrepareResult>>,
+        preparedGuard: Mutex,
+        prepared: MutableList<DagPayload.Attachment>,
+    ) = withContext(NonCancellable) {
+        deferred.forEach { it.join() }
+        release(preparedGuard.withLock { prepared.toList() })
     }
 
     /**
      * Imports [picked] and pins it. A file another send already held may have been deleted by
      * that send's release between our import and our pin: it is imported again then.
      */
-    private suspend fun importPinned(picked: PickedFile, onBytes: (Long) -> Unit): Pinned {
+    private suspend fun importPinned(
+        picked: PickedFile,
+        onBytes: (Long, Long) -> Unit,
+        onPinned: suspend (DagPayload.Attachment) -> Unit,
+    ): PrepareResult {
+        val totalBytes = access.size(picked.source) ?: return PrepareResult.Refused(SendRefusal.FileUnreadable)
         repeat(2) {
             var attemptBytes = 0L
             val imported = fileStore.import(
@@ -155,19 +191,35 @@ internal class DefaultOutgoingAttachments(
                 keepCopy = picked.keepCopy,
                 onBytes = { bytes ->
                     attemptBytes += bytes
-                    onBytes(attemptBytes)
+                    onBytes(attemptBytes, totalBytes)
                 },
             )
             val descriptor = when (imported) {
-                ImportResult.SourceUnreadable -> return Pinned.Refused(SendRefusal.FileUnreadable)
-                ImportResult.NoSpace -> return Pinned.Refused(SendRefusal.NoSpace)
+                ImportResult.SourceUnreadable -> return PrepareResult.Refused(SendRefusal.FileUnreadable)
+                ImportResult.NoSpace -> return PrepareResult.Refused(SendRefusal.NoSpace)
                 is ImportResult.Imported -> imported.descriptor
             }
-            pins.pin(descriptor.fileId)
-            if (descriptors.findById(descriptor.fileId) != null) return Pinned.Held(descriptor)
-            pins.unpin(descriptor.fileId)
+            val attachment = DagPayload.Attachment(
+                fileId = descriptor.fileId,
+                fileName = descriptor.fileName,
+                mimeType = descriptor.mimeType,
+                totalBytes = descriptor.totalBytes,
+            )
+            // Pin, re-check and record atomically with respect to cancellation: once pinned, the
+            // attachment must be in the cleanup list before the child can be cancelled.
+            val kept = withContext(NonCancellable) {
+                pins.pin(descriptor.fileId)
+                if (descriptors.findById(descriptor.fileId) != null) {
+                    onPinned(attachment)
+                    true
+                } else {
+                    pins.unpin(descriptor.fileId)
+                    false
+                }
+            }
+            if (kept) return PrepareResult.Prepared(attachment)
         }
-        return Pinned.Refused(SendRefusal.SendFailed)
+        return PrepareResult.Refused(SendRefusal.SendFailed)
     }
 
     override suspend fun release(attachments: List<DagPayload.Attachment>) {

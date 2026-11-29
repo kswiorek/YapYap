@@ -1,5 +1,6 @@
 package org.yapyap.orchestrator.message
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -36,6 +37,7 @@ import org.yapyap.orchestrator.runtime.message.FanoutReport
 import org.yapyap.orchestrator.runtime.message.IncomingMessageEvent
 import org.yapyap.orchestrator.runtime.message.Message
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
+import org.yapyap.orchestrator.runtime.message.OutgoingSendState
 import org.yapyap.orchestrator.runtime.message.PickedFile
 import org.yapyap.orchestrator.runtime.message.SendMessageResult
 import org.yapyap.orchestrator.runtime.message.SendRefusal
@@ -50,6 +52,8 @@ import org.yapyap.orchestrator.store.StoredMessage
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.IdentityStatus
+import org.yapyap.protocol.MAX_FILE_NAME_CHARS
+import org.yapyap.protocol.MAX_MIME_TYPE_CHARS
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
@@ -139,6 +143,7 @@ class DefaultMessagingServiceTest {
     private fun newService(
         pipeline: DefaultInboundMessagePipeline = DefaultInboundMessagePipeline(router.messages, dagEngine),
         maxTextMessageBytes: Int = testMessageLimits().maxTextMessageBytes,
+        maxContentBytes: Int = testMessageLimits().maxContentBytes,
         outgoingAttachments: OutgoingAttachments = FakeOutgoingAttachments(),
     ): DefaultMessagingService {
         return DefaultMessagingService(
@@ -151,6 +156,7 @@ class DefaultMessagingServiceTest {
             causalHoldRepository = causalHoldRepo,
             localIdentity = identityResolver,
             maxTextBytes = MutableStateFlow(maxTextMessageBytes),
+            maxContentBytes = MutableStateFlow(maxContentBytes),
             orchestratorConfig = MutableStateFlow(OrchestratorConfig()),
             outgoingAttachments = outgoingAttachments,
         )
@@ -177,21 +183,14 @@ class DefaultMessagingServiceTest {
         assertEquals(1, messages.size)
         assertEquals("hello from local", (messages[0] as DagPayload.Text).text)
         assertEquals(localAccount, messages[0].senderAccountId)
+        // Text-only sends stay synchronous and get no report: the result is the report.
+        assertTrue(service.outgoingSends.value.isEmpty())
     }
 
     @Test
     fun sendMessage_withPickedFiles_importsPublishesAndPushesSmallFiles() = runTest(UnconfinedTestDispatcher()) {
         val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
-        val outgoingAttachments = FakeOutgoingAttachments(
-            prepareResult = { files ->
-                PrepareResult.Ready(files.map { f ->
-                    DagPayload.Attachment(
-                        FileId("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
-                        f.fileName, f.mimeType, 1024L,
-                    )
-                })
-            },
-        )
+        val outgoingAttachments = FakeOutgoingAttachments()
         val service = newService(pipeline, outgoingAttachments = outgoingAttachments)
         startStack(this, pipeline, service)
 
@@ -210,15 +209,19 @@ class DefaultMessagingServiceTest {
             ),
         )
 
-        assertIs<SendMessageResult.Preparing>(result)
+        val preparing = assertIs<SendMessageResult.Preparing>(result)
         advanceUntilIdle()
-        assertTrue(service.preparingSends.value.isEmpty(), "preparing cleared after land")
+        // The report survives the landing: it is removed only when the GUI acknowledges it.
+        val report = assertNotNull(service.outgoingSends.value[preparing.sendId])
         // The message carries the imported attachment.
         val stored = messageRepo.findAllInRoom(roomId).map { it.payload }.single()
         val attachments = (stored as DagPayload.Text).attachments
         assertEquals(1, attachments.size)
         assertEquals("photo.jpg", attachments.single().fileName)
         assertEquals(1024L, attachments.single().totalBytes)
+        assertEquals(OutgoingSendState.Sent(stored.messageId), report.state)
+        assertEquals(listOf("photo.jpg"), report.files.map { it.fileName })
+        assertNull(report.files.single().refusal)
         // Small files push to every member (local + remote).
         assertEquals(
             setOf(localAccount, remoteAccount),
@@ -230,13 +233,8 @@ class DefaultMessagingServiceTest {
     fun sendMessage_withLargePickedFile_publishesAndHandsThePushToRouting() = runTest(UnconfinedTestDispatcher()) {
         val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
         val outgoingAttachments = FakeOutgoingAttachments(
-            prepareResult = { files ->
-                PrepareResult.Ready(files.map { f ->
-                    DagPayload.Attachment(
-                        FileId("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
-                        f.fileName, f.mimeType, 100L * 1024 * 1024,
-                    )
-                })
+            prepareResult = { files, _ ->
+                files.map { PrepareResult.Prepared(preparedAttachment(it, 100L * 1024 * 1024)) }
             },
         )
         val service = newService(pipeline, outgoingAttachments = outgoingAttachments)
@@ -272,14 +270,6 @@ class DefaultMessagingServiceTest {
         val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
         val order = mutableListOf<String>()
         val outgoingAttachments = FakeOutgoingAttachments(
-            prepareResult = { files ->
-                PrepareResult.Ready(files.map { f ->
-                    DagPayload.Attachment(
-                        FileId("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
-                        f.fileName, f.mimeType, 1024L,
-                    )
-                })
-            },
             onStartPushes = { order += "push" },
         )
         router.onSendMessage = { order += "text" }
@@ -325,30 +315,148 @@ class DefaultMessagingServiceTest {
     }
 
     @Test
-    fun sendMessage_tooManyAttachments_refusesBeforeAnyImport() = runTest(UnconfinedTestDispatcher()) {
+    fun sendMessage_overTheFrameBudget_refusesBeforeAnyImport() = runTest(UnconfinedTestDispatcher()) {
         val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
-        var prepared = false
+        val picked = PickedFile("f.bin", null, FileSource.LocalPath(Path("/tmp/f.bin")), keepCopy = true)
+        val text = "ten bytes!"
+        val attachmentBytes = DagPayload.Attachment.encodedSizeFor(picked.fileName, picked.mimeType)
+        val outgoingAttachments = FakeOutgoingAttachments()
+        val service = newService(
+            pipeline,
+            maxContentBytes = text.encodeToByteArray().size + attachmentBytes - 1,
+            outgoingAttachments = outgoingAttachments,
+        )
+        startStack(this, pipeline, service)
+
+        val result = service.sendMessage(roomId, Message(text, pickedFiles = listOf(picked)))
+
+        val refused = assertIs<SendMessageResult.Refused>(result)
+        assertEquals(SendRefusal.TooLarge, refused.reason)
+        assertEquals(0, outgoingAttachments.prepareCalls, "the frame is checked before any import")
+        assertEquals(0, messageRepo.findAllInRoom(roomId).size)
+        assertTrue(service.outgoingSends.value.isEmpty(), "nothing was accepted, so there is no report")
+    }
+
+    @Test
+    fun sendMessage_exactlyAtTheFrameBudget_isAccepted() = runTest(UnconfinedTestDispatcher()) {
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val picked = PickedFile("f.bin", null, FileSource.LocalPath(Path("/tmp/f.bin")), keepCopy = true)
+        val text = "ten bytes!"
+        val attachmentBytes = DagPayload.Attachment.encodedSizeFor(picked.fileName, picked.mimeType)
+        val outgoingAttachments = FakeOutgoingAttachments()
+        val service = newService(
+            pipeline,
+            maxContentBytes = text.encodeToByteArray().size + attachmentBytes,
+            outgoingAttachments = outgoingAttachments,
+        )
+        startStack(this, pipeline, service)
+
+        val result = service.sendMessage(roomId, Message(text, pickedFiles = listOf(picked)))
+
+        assertIs<SendMessageResult.Preparing>(result)
+        advanceUntilIdle()
+        assertEquals(1, outgoingAttachments.prepareCalls)
+        assertEquals(1, messageRepo.findAllInRoom(roomId).size, "a message that fits the frame lands")
+    }
+
+    @Test
+    fun sendMessage_manyFiles_withinTheFrameBudget_isAccepted() = runTest(UnconfinedTestDispatcher()) {
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        // No attachment count: the removed 16-entry limit no longer bounds a send.
+        val many = List(20) { PickedFile("f$it.bin", null, FileSource.LocalPath(Path("/tmp/f$it.bin")), true) }
+        val outgoingAttachments = FakeOutgoingAttachments()
+        val service = newService(pipeline, outgoingAttachments = outgoingAttachments)
+        startStack(this, pipeline, service)
+
+        val result = service.sendMessage(roomId, Message("many", pickedFiles = many))
+
+        assertIs<SendMessageResult.Preparing>(result)
+        advanceUntilIdle()
+        val stored = messageRepo.findAllInRoom(roomId).map { it.payload }.single() as DagPayload.Text
+        assertEquals(20, stored.attachments.size)
+    }
+
+    /**
+     * The pre-import estimate uses the picked metadata, but the wire carries the stored
+     * descriptor's name and MIME type. When those encode larger and push the message over the
+     * budget, the append path must re-check and refuse before anything is written.
+     */
+    @Test
+    fun sendMessage_storedMetadataEncodesLarger_thanTheEstimate_refusesTooLargeAndReleases() =
+        runTest(UnconfinedTestDispatcher()) {
+            val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+            val picked = PickedFile("s.bin", null, FileSource.LocalPath(Path("/tmp/s.bin")), keepCopy = true)
+            // Valid attachment metadata (within the shared caps) that is much longer than the pick.
+            val storedName = "n".repeat(MAX_FILE_NAME_CHARS - ".bin".length) + ".bin"
+            val storedMime = "a".repeat(MAX_MIME_TYPE_CHARS)
+            val stored = DagPayload.Attachment(
+                FileId("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+                storedName,
+                storedMime,
+                1024L,
+            )
+            val text = "ok"
+            val budget = text.encodeToByteArray().size +
+                    DagPayload.Attachment.encodedSizeFor(picked.fileName, picked.mimeType)
+            // The premise: the estimate fits exactly, the stored metadata does not.
+            assertTrue(
+                text.encodeToByteArray().size + stored.encodedSize() > budget,
+                "the stored attachment must overflow the budget the estimate fits",
+            )
+            val outgoingAttachments = FakeOutgoingAttachments(
+                prepareResult = { _, _ -> listOf(PrepareResult.Prepared(stored)) },
+            )
+            val service = newService(
+                pipeline,
+                maxContentBytes = budget,
+                outgoingAttachments = outgoingAttachments,
+            )
+            startStack(this, pipeline, service)
+
+            val result = service.sendMessage(roomId, Message(text, pickedFiles = listOf(picked)))
+
+            val preparing = assertIs<SendMessageResult.Preparing>(result)
+            advanceUntilIdle()
+
+            assertEquals(0, messageRepo.findAllInRoom(roomId).size, "the over-budget message is never appended")
+            assertTrue(router.sentTargets.isEmpty(), "nothing is fanned out")
+            val report = assertNotNull(service.outgoingSends.value[preparing.sendId])
+            assertEquals(OutgoingSendState.Failed(SendRefusal.TooLarge), report.state)
+            assertEquals(listOf(stored), outgoingAttachments.released.flatten(), "the prepared copies are released")
+            assertTrue(outgoingAttachments.confirmed.isEmpty(), "nothing is confirmed")
+        }
+
+    @Test
+    fun sendMessage_prepareThrows_reportsSendFailed_andAppendsNothing() = runTest(UnconfinedTestDispatcher()) {
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
         val outgoingAttachments = FakeOutgoingAttachments(
-            prepareResult = {
-                prepared = true
-                PrepareResult.Ready(emptyList())
-            },
+            prepareResult = { _, _ -> throw IllegalStateException("the store is gone") },
         )
         val service = newService(pipeline, outgoingAttachments = outgoingAttachments)
         startStack(this, pipeline, service)
 
-        val tooMany = List(DagPayload.Attachment.MAX_ATTACHMENTS + 1) {
-            PickedFile("f$it.bin", null, FileSource.LocalPath(Path("/tmp/f$it.bin")), keepCopy = true)
-        }
-        val result = service.sendMessage(roomId, Message("too many", pickedFiles = tooMany))
+        val result = service.sendMessage(
+            roomId,
+            Message(
+                "explode",
+                pickedFiles = listOf(
+                    PickedFile("a.bin", null, FileSource.LocalPath(Path("/tmp/a.bin")), keepCopy = true),
+                    PickedFile("b.bin", null, FileSource.LocalPath(Path("/tmp/b.bin")), keepCopy = true),
+                ),
+            ),
+        )
+        val preparing = assertIs<SendMessageResult.Preparing>(result)
+        advanceUntilIdle()
 
-        assertIs<SendMessageResult.Refused>(result)
-        assertEquals(SendRefusal.TooLarge, result.reason)
-        assertFalse(prepared, "count checked before any import")
+        assertEquals(0, messageRepo.findAllInRoom(roomId).size, "an unexpected prepare failure appends nothing")
+        assertTrue(router.sentTargets.isEmpty())
+        val report = assertNotNull(service.outgoingSends.value[preparing.sendId], "the report survives the failure")
+        assertEquals(OutgoingSendState.Failed(SendRefusal.SendFailed), report.state)
+        assertTrue(outgoingAttachments.released.isEmpty(), "prepare threw before it handed any attachment back")
     }
 
     @Test
-    fun sendMessage_failedAppend_releasesOrphanCopy() = runTest(UnconfinedTestDispatcher()) {
+    fun sendMessage_failedAppend_reportsTheRefusal_andReleasesTheCopy() = runTest(UnconfinedTestDispatcher()) {
         dagEngine.ingest(
             DagPayload.Text(
                 messageId = MessageId(Uuid.random()),
@@ -362,16 +470,7 @@ class DefaultMessagingServiceTest {
             ),
         )
         val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
-        val outgoingAttachments = FakeOutgoingAttachments(
-            prepareResult = { files ->
-                PrepareResult.Ready(files.map { f ->
-                    DagPayload.Attachment(
-                        FileId("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
-                        f.fileName, f.mimeType, 1024L,
-                    )
-                })
-            },
-        )
+        val outgoingAttachments = FakeOutgoingAttachments()
         val service = newService(pipeline, outgoingAttachments = outgoingAttachments)
         startStack(this, pipeline, service)
 
@@ -389,17 +488,20 @@ class DefaultMessagingServiceTest {
                 )
             ),
         )
-        assertIs<SendMessageResult.Preparing>(result)
+        val preparing = assertIs<SendMessageResult.Preparing>(result)
         advanceUntilIdle()
         assertEquals(1, outgoingAttachments.released.size, "failed append releases the imported copy")
+        assertTrue(outgoingAttachments.confirmed.isEmpty(), "nothing landed, so nothing is confirmed")
         assertEquals(1, messageRepo.byId.size, "nothing appended")
+        val report = assertNotNull(service.outgoingSends.value[preparing.sendId])
+        assertEquals(OutgoingSendState.Failed(SendRefusal.HistoryIncomplete), report.state)
     }
 
     @Test
     fun sendMessage_unreadableFile_isRefusalNotException() = runTest(UnconfinedTestDispatcher()) {
         val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
         val outgoingAttachments = FakeOutgoingAttachments(
-            prepareResult = { PrepareResult.Refused(SendRefusal.FileUnreadable) },
+            prepareResult = { files, _ -> files.map { PrepareResult.Refused(SendRefusal.FileUnreadable) } },
         )
         val service = newService(pipeline, outgoingAttachments = outgoingAttachments)
         startStack(this, pipeline, service)
@@ -420,10 +522,190 @@ class DefaultMessagingServiceTest {
             ),
         )
         // Async: Preparing at once, then the background prepare refuses.
-        assertIs<SendMessageResult.Preparing>(result)
+        val preparing = assertIs<SendMessageResult.Preparing>(result)
         advanceUntilIdle()
-        // Failed prepares surface briefly with an error, then clear; either way no message lands.
         assertEquals(before, messageRepo.byId.size, "unreadable file never appends")
+        val report = assertNotNull(service.outgoingSends.value[preparing.sendId])
+        assertEquals(OutgoingSendState.Failed(null), report.state, "every file refused, no send-level reason")
+        assertEquals(SendRefusal.FileUnreadable, report.files.single().refusal)
+    }
+
+    @Test
+    fun sendMessage_partlyRefused_appendsThePreparedFile_andReportsBoth() = runTest(UnconfinedTestDispatcher()) {
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val outgoingAttachments = FakeOutgoingAttachments(
+            prepareResult = { files, _ ->
+                listOf(
+                    PrepareResult.Prepared(preparedAttachment(files[0])),
+                    PrepareResult.Refused(SendRefusal.NoSpace),
+                )
+            },
+        )
+        val service = newService(pipeline, outgoingAttachments = outgoingAttachments)
+        startStack(this, pipeline, service)
+
+        val result = service.sendMessage(
+            roomId,
+            Message(
+                "partial",
+                pickedFiles = listOf(
+                    PickedFile("ok.bin", null, FileSource.LocalPath(Path("/tmp/ok.bin")), keepCopy = true),
+                    PickedFile("bad.bin", null, FileSource.LocalPath(Path("/tmp/bad.bin")), keepCopy = true),
+                ),
+            ),
+        )
+        val preparing = assertIs<SendMessageResult.Preparing>(result)
+        advanceUntilIdle()
+
+        // Partial success: the message lands with the prepared file only.
+        val stored = messageRepo.findAllInRoom(roomId).map { it.payload }.single() as DagPayload.Text
+        assertEquals("partial", stored.text)
+        assertEquals(listOf("ok.bin"), stored.attachments.map { it.fileName })
+        // The report lists every picked file, the refused one with its reason.
+        val report = assertNotNull(service.outgoingSends.value[preparing.sendId])
+        assertEquals(OutgoingSendState.Sent(stored.messageId), report.state)
+        assertEquals(listOf("ok.bin", "bad.bin"), report.files.map { it.fileName })
+        assertNull(report.files[0].refusal)
+        assertEquals(SendRefusal.NoSpace, report.files[1].refusal)
+        // Only the prepared file is pushed and confirmed; a refusal is not a release.
+        assertEquals(listOf("ok.bin"), outgoingAttachments.confirmed.single().map { it.fileName })
+        assertTrue(outgoingAttachments.released.isEmpty())
+    }
+
+    @Test
+    fun sendMessage_everyFileRefused_appendsNothingEvenWithText() = runTest(UnconfinedTestDispatcher()) {
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val outgoingAttachments = FakeOutgoingAttachments(
+            prepareResult = { files, _ -> files.map { PrepareResult.Refused(SendRefusal.NoSpace) } },
+        )
+        val service = newService(pipeline, outgoingAttachments = outgoingAttachments)
+        startStack(this, pipeline, service)
+
+        val result = service.sendMessage(
+            roomId,
+            Message(
+                "text about the files",
+                pickedFiles = listOf(
+                    PickedFile("a.bin", null, FileSource.LocalPath(Path("/tmp/a.bin")), keepCopy = true),
+                    PickedFile("b.bin", null, FileSource.LocalPath(Path("/tmp/b.bin")), keepCopy = true),
+                ),
+            ),
+        )
+        val preparing = assertIs<SendMessageResult.Preparing>(result)
+        advanceUntilIdle()
+
+        assertEquals(0, messageRepo.findAllInRoom(roomId).size, "no file landed, so not even the text is sent")
+        assertTrue(router.sentTargets.isEmpty())
+        // The text stays in the report for the composer.
+        val report = assertNotNull(service.outgoingSends.value[preparing.sendId])
+        assertEquals(OutgoingSendState.Failed(null), report.state)
+        assertEquals("text about the files", report.content)
+        assertEquals(listOf("a.bin", "b.bin"), report.files.map { it.fileName })
+        assertTrue(report.files.all { it.refusal == SendRefusal.NoSpace })
+        // The failed report also persists until the GUI acknowledges it.
+        service.acknowledgeSend(preparing.sendId)
+        assertNull(service.outgoingSends.value[preparing.sendId])
+    }
+
+    @Test
+    fun sendMessage_twoConcurrentSends_keepSeparateReportsAndFiles() = runTest(UnconfinedTestDispatcher()) {
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val firstGate = CompletableDeferred<Unit>()
+        val outgoingAttachments = FakeOutgoingAttachments(
+            prepareResult = { files, _ ->
+                // The first send parks mid-hash while the second runs to completion.
+                if (files.single().fileName == "first.bin") firstGate.await()
+                files.map { PrepareResult.Prepared(preparedAttachment(it)) }
+            },
+        )
+        val service = newService(pipeline, outgoingAttachments = outgoingAttachments)
+        startStack(this, pipeline, service)
+
+        val first = assertIs<SendMessageResult.Preparing>(
+            service.sendMessage(
+                roomId,
+                Message(
+                    "first send",
+                    listOf(PickedFile("first.bin", null, FileSource.LocalPath(Path("/tmp/first.bin")), true))
+                ),
+            ),
+        )
+        val second = assertIs<SendMessageResult.Preparing>(
+            service.sendMessage(
+                roomId,
+                Message(
+                    "second send",
+                    listOf(PickedFile("second.bin", null, FileSource.LocalPath(Path("/tmp/second.bin")), true))
+                ),
+            ),
+        )
+
+        assertEquals(2, service.outgoingSends.value.size, "each send owns its report")
+        assertEquals(listOf("first.bin"), service.outgoingSends.value.getValue(first.sendId).files.map { it.fileName })
+        assertEquals(
+            listOf("second.bin"),
+            service.outgoingSends.value.getValue(second.sendId).files.map { it.fileName },
+            "the second send never overwrites the first send's report",
+        )
+        assertEquals(OutgoingSendState.Preparing, service.outgoingSends.value.getValue(first.sendId).state)
+        assertIs<OutgoingSendState.Sent>(service.outgoingSends.value.getValue(second.sendId).state)
+
+        firstGate.complete(Unit)
+        advanceUntilIdle()
+
+        val firstSent = assertIs<OutgoingSendState.Sent>(service.outgoingSends.value.getValue(first.sendId).state)
+        val secondSent = assertIs<OutgoingSendState.Sent>(service.outgoingSends.value.getValue(second.sendId).state)
+        assertTrue(firstSent.messageId != secondSent.messageId, "each send landed its own message")
+        assertEquals(2, messageRepo.findAllInRoom(roomId).size)
+    }
+
+    @Test
+    fun sendMessage_perFileProgress_updatesOnlyThatFile() = runTest(UnconfinedTestDispatcher()) {
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val progressGate = CompletableDeferred<Unit>()
+        val outgoingAttachments = FakeOutgoingAttachments(
+            prepareResult = { files, onProgress ->
+                onProgress(0, 512, 1024)
+                onProgress(1, 128, 4096)
+                progressGate.await()
+                files.mapIndexed { index, file ->
+                    PrepareResult.Prepared(preparedAttachment(file, if (index == 0) 1024 else 4096))
+                }
+            },
+        )
+        val service = newService(pipeline, outgoingAttachments = outgoingAttachments)
+        startStack(this, pipeline, service)
+
+        val preparing = assertIs<SendMessageResult.Preparing>(
+            service.sendMessage(
+                roomId,
+                Message(
+                    "progress",
+                    listOf(
+                        PickedFile("a.bin", null, FileSource.LocalPath(Path("/tmp/a.bin")), true),
+                        PickedFile("b.bin", null, FileSource.LocalPath(Path("/tmp/b.bin")), true),
+                    ),
+                ),
+            ),
+        )
+
+        val midHash = assertNotNull(service.outgoingSends.value[preparing.sendId])
+        assertEquals(OutgoingSendState.Preparing, midHash.state)
+        assertEquals(512L, midHash.files[0].hashedBytes, "file 0 reports its own bytes")
+        assertEquals(1024L, midHash.files[0].totalBytes)
+        assertEquals(128L, midHash.files[1].hashedBytes, "file 1 starts from its own count, not the send's")
+        assertEquals(4096L, midHash.files[1].totalBytes)
+        assertTrue(
+            midHash.files[0].hashedBytes <= midHash.files[0].totalBytes &&
+                    midHash.files[1].hashedBytes <= midHash.files[1].totalBytes,
+            "per-file progress never exceeds a file's own total",
+        )
+
+        progressGate.complete(Unit)
+        advanceUntilIdle()
+        val landed = assertNotNull(service.outgoingSends.value[preparing.sendId])
+        assertEquals(1024L, landed.files[0].hashedBytes)
+        assertEquals(4096L, landed.files[1].hashedBytes)
     }
 
     @Test
@@ -431,16 +713,11 @@ class DefaultMessagingServiceTest {
         val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
         var releaseHash: (() -> Unit)? = null
         val outgoingAttachments = FakeOutgoingAttachments(
-            prepareResult = { files ->
+            prepareResult = { files, _ ->
                 // Simulate slow hashing: wait until the test releases it.
                 kotlinx.coroutines.suspendCancellableCoroutine { cont ->
                     releaseHash = {
-                        cont.resume(PrepareResult.Ready(files.map { f ->
-                            DagPayload.Attachment(
-                                FileId("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
-                                f.fileName, f.mimeType, 1024L,
-                            )
-                        })) { _, _, _ -> }
+                        cont.resume(files.map { PrepareResult.Prepared(preparedAttachment(it)) }) { _, _, _ -> }
                     }
                 }
             },
@@ -464,23 +741,31 @@ class DefaultMessagingServiceTest {
             ),
         )
         val preparing = assertIs<SendMessageResult.Preparing>(result)
-        // Returns before hashing ends: no message yet, preparing visible.
+        // Returns before hashing ends: no message yet, the report says Preparing.
         assertEquals(before, messageRepo.byId.size)
-        assertNotNull(service.preparingSends.value[preparing.sendId])
+        val pending = assertNotNull(service.outgoingSends.value[preparing.sendId])
+        assertEquals(OutgoingSendState.Preparing, pending.state)
 
         releaseHash?.invoke()
         advanceUntilIdle()
         assertEquals(before + 1, messageRepo.byId.size, "message appears once hashing finishes")
-        assertNull(service.preparingSends.value[preparing.sendId])
+        val landed = assertNotNull(service.outgoingSends.value[preparing.sendId])
+        assertIs<OutgoingSendState.Sent>(landed.state)
     }
 
     @Test
-    fun sendMessage_cancelMidHash_leavesNoCopy() = runTest(UnconfinedTestDispatcher()) {
+    fun acknowledgeSend_whilePreparing_cancelsTheHash_andRemovesTheReport() = runTest(UnconfinedTestDispatcher()) {
         val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        var cancelled = false
         val outgoingAttachments = FakeOutgoingAttachments(
-            prepareResult = { _ ->
-                kotlinx.coroutines.delay(10_000.milliseconds)
-                PrepareResult.Ready(emptyList())
+            prepareResult = { _, _ ->
+                try {
+                    kotlinx.coroutines.delay(10_000.milliseconds)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    cancelled = true
+                    throw e
+                }
+                error("the hash must not finish after the report is acknowledged")
             },
         )
         val service = newService(pipeline, outgoingAttachments = outgoingAttachments)
@@ -502,11 +787,94 @@ class DefaultMessagingServiceTest {
             ),
         )
         val preparing = assertIs<SendMessageResult.Preparing>(result)
-        service.cancelPreparingSend(preparing.sendId)
+        // Only acknowledgement removes a report: it is still there until then.
+        assertEquals(
+            OutgoingSendState.Preparing,
+            assertNotNull(service.outgoingSends.value[preparing.sendId]).state,
+        )
+        service.acknowledgeSend(preparing.sendId)
         advanceUntilIdle()
+
         assertEquals(before, messageRepo.byId.size, "cancelled send never lands")
-        assertNull(service.preparingSends.value[preparing.sendId])
+        assertTrue(cancelled, "acknowledging a preparing report cancels its job")
+        assertNull(service.outgoingSends.value[preparing.sendId], "the report is removed")
         assertTrue(outgoingAttachments.released.isEmpty(), "nothing to release: prepare never finished")
+    }
+
+    @Test
+    fun acknowledgeSend_removesAFinishedReport_andKeepsTheMessage() = runTest(UnconfinedTestDispatcher()) {
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val outgoingAttachments = FakeOutgoingAttachments()
+        val service = newService(pipeline, outgoingAttachments = outgoingAttachments)
+        startStack(this, pipeline, service)
+
+        val result = service.sendMessage(
+            roomId,
+            Message(
+                "done",
+                pickedFiles = listOf(PickedFile("d.bin", null, FileSource.LocalPath(Path("/tmp/d.bin")), true)),
+            ),
+        )
+        val preparing = assertIs<SendMessageResult.Preparing>(result)
+        advanceUntilIdle()
+        val report = assertNotNull(service.outgoingSends.value[preparing.sendId])
+        val messageId = assertIs<OutgoingSendState.Sent>(report.state).messageId
+
+        service.acknowledgeSend(preparing.sendId)
+
+        assertNull(service.outgoingSends.value[preparing.sendId], "acknowledge removes the finished report")
+        assertNotNull(service.getMessage(messageId), "the message itself stays")
+        // Idempotent: acknowledging again is a no-op.
+        service.acknowledgeSend(preparing.sendId)
+        assertNull(service.outgoingSends.value[preparing.sendId])
+    }
+
+    @Test
+    fun stop_clearsEveryReport_andCancelsAStillPreparingSend() = runTest(UnconfinedTestDispatcher()) {
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val outgoingAttachments = FakeOutgoingAttachments()
+        val service = newService(pipeline, outgoingAttachments = outgoingAttachments)
+        startStack(this, pipeline, service)
+
+        // One finished report.
+        val finished = assertIs<SendMessageResult.Preparing>(
+            service.sendMessage(
+                roomId,
+                Message(
+                    "done",
+                    listOf(PickedFile("done.bin", null, FileSource.LocalPath(Path("/tmp/done.bin")), true))
+                ),
+            ),
+        )
+        advanceUntilIdle()
+        assertIs<OutgoingSendState.Sent>(service.outgoingSends.value.getValue(finished.sendId).state)
+
+        // One still preparing.
+        var cancelled = false
+        outgoingAttachments.prepareResult = { _, _ ->
+            try {
+                kotlinx.coroutines.delay(10_000.milliseconds)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                cancelled = true
+                throw e
+            }
+            error("the preparing send must not finish after stop")
+        }
+        val pending = assertIs<SendMessageResult.Preparing>(
+            service.sendMessage(
+                roomId,
+                Message("pending", listOf(PickedFile("p.bin", null, FileSource.LocalPath(Path("/tmp/p.bin")), true))),
+            ),
+        )
+        assertEquals(2, service.outgoingSends.value.size, "both reports are present before the stop")
+        assertEquals(OutgoingSendState.Preparing, service.outgoingSends.value.getValue(pending.sendId).state)
+
+        service.stop()
+        advanceUntilIdle()
+
+        assertTrue(service.outgoingSends.value.isEmpty(), "stop clears every report")
+        assertTrue(cancelled, "the still-preparing send's job is cancelled")
+        assertEquals(1, messageRepo.findAllInRoom(roomId).size, "only the finished send's message exists")
     }
 
     @Test
@@ -1610,34 +1978,46 @@ private class FakeIdentityResolver(
 }
 
 private class FakeOutgoingAttachments(
-    var prepareResult: suspend (List<PickedFile>) -> PrepareResult = { files ->
-        PrepareResult.Ready(files.mapIndexed { _, f ->
-            DagPayload.Attachment(
-                FileId("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
-                f.fileName, f.mimeType, 1024L,
-            )
-        })
-    },
+    /** One scripted result per picked file, in input order; may report progress while it works. */
+    var prepareResult: suspend (
+        files: List<PickedFile>,
+        onProgress: (index: Int, hashedBytes: Long, totalBytes: Long) -> Unit,
+    ) -> List<PrepareResult> = { files, _ -> files.map { PrepareResult.Prepared(preparedAttachment(it)) } },
     /** Runs at the start of [startPushes], so a test can record the push's place in the send. */
     var onStartPushes: (() -> Unit)? = null,
 ) : OutgoingAttachments {
     val pushed = mutableListOf<Pair<FileId, AccountId>>()
     val released = mutableListOf<List<DagPayload.Attachment>>()
+    val confirmed = mutableListOf<List<DagPayload.Attachment>>()
 
     /** Every interface call: the service owns neither the startup pass nor a tmp cleanup job. */
     val calls = mutableListOf<String>()
+
+    /** Number of [prepare] calls; the frame check must happen before any import. */
+    var prepareCalls = 0
+        private set
 
     override fun start(scope: CoroutineScope) {
         calls += "start"
     }
 
+    override fun estimatedEncodedBytes(files: List<PickedFile>): Int =
+        files.sumOf { file -> DagPayload.Attachment.encodedSizeFor(file.fileName, file.mimeType) }
+
     override suspend fun prepare(
         files: List<PickedFile>,
-        onProgress: (hashedBytes: Long, totalBytes: Long) -> Unit,
-    ): PrepareResult {
+        onProgress: (index: Int, hashedBytes: Long, totalBytes: Long) -> Unit,
+    ): List<PrepareResult> {
         calls += "prepare"
-        onProgress(files.size.toLong(), files.size.toLong())
-        return prepareResult(files)
+        prepareCalls++
+        return prepareResult(files, onProgress).also { results ->
+            results.forEachIndexed { index, result ->
+                if (result is PrepareResult.Prepared) {
+                    val total = result.attachment.totalBytes
+                    onProgress(index, total, total)
+                }
+            }
+        }
     }
 
     override suspend fun release(attachments: List<DagPayload.Attachment>) {
@@ -1660,8 +2040,14 @@ private class FakeOutgoingAttachments(
 
     override suspend fun confirm(attachments: List<DagPayload.Attachment>) {
         calls += "confirm"
+        confirmed += attachments
     }
 }
+
+private fun preparedAttachment(picked: PickedFile, totalBytes: Long = 1024L) = DagPayload.Attachment(
+    FileId("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+    picked.fileName, picked.mimeType, totalBytes,
+)
 
 private class RecordingRouter {
     private val _incomingMessages = MutableSharedFlow<DagPayload>(extraBufferCapacity = 64)

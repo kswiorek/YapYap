@@ -83,9 +83,6 @@ internal sealed interface DagPayload : MessagePayload {
             if (authorSignature != null) {
                 require(authorSignature.isNotEmpty()) { "authorSignature must not be empty" }
             }
-            require(attachments.size <= Attachment.MAX_ATTACHMENTS) {
-                "attachments exceed max ${Attachment.MAX_ATTACHMENTS}"
-            }
         }
 
         override val payloadType: DagPayloadType = DagPayloadType.TEXT
@@ -116,20 +113,22 @@ internal sealed interface DagPayload : MessagePayload {
              * Generous reserve for the fixed [Text] header bytes added by [encode] around the
              * text content: family(1) + type(1) + messageId(16) + roomId(16) + accountId(2+n)
              * + authorDeviceId(2+64) + prevIds(4+16*n) + createdAt(8) + text length
-             * prefix(2) + attachment count(4) + max attachments + authorSignature(1+4+64).
+             * prefix(2) + attachment count(4) + authorSignature(1+4+64).
              * The variable `accountId` portion is the reason for the margin; the fixed
-             * portion without attachments is ~127 bytes.
+             * portion without attachments is ~127 bytes. Attachments are bounded by the frame
+             * budget, not by a count.
              */
-            const val ENCODED_HEADER_RESERVE_BYTES: Int =
-                512 + 4 + Attachment.MAX_ATTACHMENTS * Attachment.MAX_ENCODED_BYTES
+            const val ENCODED_HEADER_RESERVE_BYTES: Int = 512 + 4
 
             fun decode(bytes: ByteArray): Text {
                 val reader = ByteReader(bytes)
                 val header = readCommonHeader(reader, DagPayloadType.TEXT)
                 val text = reader.readString()
                 val count = reader.readInt()
-                require(count in 0..Attachment.MAX_ATTACHMENTS) {
-                    "attachment count $count out of bounds"
+                require(count >= 0) { "attachment count $count is negative" }
+                // Bound the list before allocating: every attachment has at least this many bytes.
+                require(count <= reader.remaining / Attachment.MIN_ENCODED_BYTES) {
+                    "attachment count $count exceeds the remaining frame"
                 }
                 val attachments = List(count) { Attachment.decode(reader) }
                 val authorSignature = reader.readNullableByteArray()
@@ -216,14 +215,18 @@ internal sealed interface DagPayload : MessagePayload {
             writer.writeLong(totalBytes)
         }
 
-        companion object {
-            const val MAX_ATTACHMENTS: Int = 16
+        fun encodedSize(): Int = encodedSizeFor(fileName, mimeType)
 
-            /**
-             * Worst-case encoded bytes per attachment:
-             * fileId(2+64) + fileName(2+255) + mime(2+128 worst, 2 when null) + totalBytes(8).
-             */
-            const val MAX_ENCODED_BYTES: Int = (2 + 64) + (2 + MAX_FILE_NAME_BYTES) + (2 + MAX_MIME_TYPE_BYTES) + 8
+        companion object {
+            /** Smallest possible encoded attachment: fileId(2+64) + fileName(2+1) + null mime(2) + totalBytes(8). */
+            const val MIN_ENCODED_BYTES: Int = (2 + 64) + (2 + 1) + 2 + 8
+
+            /** Encoded size from the attachment's metadata; `fileId` is a fixed 64-char string. */
+            fun encodedSizeFor(fileName: String, mimeType: String?): Int =
+                (2 + 64) +
+                        (2 + fileName.encodeToByteArray().size) +
+                        (mimeType?.let { 2 + it.encodeToByteArray().size } ?: 2) +
+                        8
 
             fun decode(reader: ByteReader): Attachment {
                 // Length prefixes are bounded before allocation: oversized names are

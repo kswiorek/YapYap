@@ -14,12 +14,15 @@ import org.yapyap.routing.router.TransportLimits
  * its piece:
  *  - the router gets [transport]
  *  - crypto gets [crypto]
- *  - the messaging service / GUI gets [maxTextMessageBytes]
+ *  - the messaging service gets [maxContentBytes] for the text-plus-attachments frame budget
+ *  - the GUI gets [maxTextMessageBytes] for its text counter
  */
 internal data class MessageLimits(
     val transport: TransportLimits,
     val crypto: CryptoLimits,
-    /** Max text bytes the GUI may submit via `MessagingService.sendTextMessage`. */
+    /** Max encoded text + attachment bytes in one message before the fixed header. */
+    val maxContentBytes: Int,
+    /** Max text bytes the GUI may submit; capped by the u16 text prefix. */
     val maxTextMessageBytes: Int,
 ) {
     companion object {
@@ -34,15 +37,13 @@ internal data class MessageLimits(
         fun from(transport: TransportLimits): MessageLimits {
             // Crypto must handle anything any transport can carry → use max.
             val crypto = cryptoLimitsFor(transport.maxTransportableBytes)
-            // Messages must fit through EITHER transport → use min.
-            // The text travels as a u16-length string, so the frame's room is capped at what
-            // that prefix can carry: a longer text would pass this check and fail to encode.
-            val maxText = minOf(
-                cryptoLimitsFor(transport.maxRoutableBytes).maxInnerPlaintextBytes -
-                        DagPayload.Text.ENCODED_HEADER_RESERVE_BYTES,
-                Short.MAX_VALUE.toInt(),
-            )
-            return MessageLimits(transport, crypto, maxText)
+            // Messages must fit through EITHER transport → use min. The fixed header (including
+            // the attachment count) is reserved once; attachments are charged by encoded size.
+            val maxContent = cryptoLimitsFor(transport.maxRoutableBytes).maxInnerPlaintextBytes -
+                    DagPayload.Text.ENCODED_HEADER_RESERVE_BYTES
+            // The text travels as a u16-length string, so it is capped at what that prefix can carry.
+            val maxText = minOf(maxContent, Short.MAX_VALUE.toInt())
+            return MessageLimits(transport, crypto, maxContent, maxText)
         }
 
         private fun cryptoLimitsFor(binaryEnvelopeBytes: Int): CryptoLimits =

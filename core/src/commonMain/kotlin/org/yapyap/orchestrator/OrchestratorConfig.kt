@@ -25,6 +25,8 @@ internal data class OrchestratorConfig(
     val fileStallTimeout: Duration = 10.minutes,
     /** Staging bound (design §8): chunks beyond the prefix that cannot extend it are deferred past this. */
     val maxStagedBytes: Long = 32L * 1024L * 1024L,
+    /** Files imported in parallel by one send; two keeps an HDD or phone storage from thrashing. */
+    val maxConcurrentImports: Int = 2,
     /** Block mismatches before a receive fails (design §8). */
     val fileHashRetryLimit: Int = 3,
     /**
@@ -70,6 +72,7 @@ internal data class OrchestratorConfig(
         require(fileSweepInterval > Duration.ZERO) { "fileSweepInterval must be > 0" }
         require(fileStallTimeout > Duration.ZERO) { "fileStallTimeout must be > 0" }
         require(maxStagedBytes > 0) { "maxStagedBytes must be > 0" }
+        require(maxConcurrentImports > 0) { "maxConcurrentImports must be > 0" }
         require(fileHashRetryLimit > 0) { "fileHashRetryLimit must be > 0" }
         require(autoDownloadMaxBytes >= 0) { "autoDownloadMaxBytes must be >= 0" }
         require(fileCheckpointBytes > 0) { "fileCheckpointBytes must be > 0" }

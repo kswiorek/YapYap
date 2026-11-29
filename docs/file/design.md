@@ -194,10 +194,12 @@ to render the message and decide to REQUEST, and nothing more.
 **The message is notification only.** It has no key and no transfer parameters; those travel only with
 transfers (§3.3).
 
-- The attachment bytes count against the message size budget (the `Text` `ENCODED_HEADER_RESERVE_BYTES`
-  accounting grows; `wiring/MessageLimits` threads it).
-- The list is capped (`MAX_ATTACHMENTS`), and so is the `fileName` (a shared 80-character / 255-byte cap), so the
-  budget is bounded.
+- The message must fit the frame budget: text bytes plus every attachment's encoded size must be at most
+  `wiring/MessageLimits.maxContentBytes`. The encoded attachment size comes from the codec, and the check runs before
+  any hashing. There is no attachment count; the frame is the limit.
+- The `fileName` (a shared 80-character / 255-byte cap) and MIME type are bounded, so a single attachment's worst case
+  is bounded too. The decoder rejects a count larger than the remaining bytes can hold at the minimum encoded size,
+  which stops a preallocation attack without a count constant.
 - The list is always encoded (a count, then the entries) between the text and the author signature, and it is
   part of the signed bytes. `PAYLOAD_HEADER_VERSION` went to 3 with it: a breaking change made plainly while every
   install was a test install. From the first real deployment on, a layout change needs a decoder for the
@@ -1077,7 +1079,19 @@ requires the choice:
 
 Either way the store (`FileStore`) owns its directory layout; the orchestrator **vends sources and metadata to the
 GUI** for rendering, and the GUI never writes into the store. Hashing 100 GB takes minutes, so the message is published
-once the `fileId` is known, and the GUI shows the attachment as preparing until then.
+once the `fileId` is known, and the GUI reads the per-file progress and final state from the `outgoingSends` reports.
+
+**A report per send.** `sendMessage` accepts a send with files and returns before any hashing; a report keyed by send
+id carries every picked file, its per-file progress and its final state. The report survives success or failure until
+the GUI acknowledges it (`acknowledgeSend`), which also cancels a send still hashing and releases what it pinned;
+reports
+are in memory only and cleared on stop.
+
+**Partial success.** Each file is prepared independently, at most `maxConcurrentImports` at once. The message lands
+with the files that prepared and the report is `Sent(messageId)` listing them plus the refused ones with their refusal.
+If nothing prepared, nothing is appended — not even the text — and the report is a failure. The frame budget is checked
+from the picked metadata before hashing and again from the stored descriptors before the append, because an existing
+descriptor may carry different name/MIME bytes than the pick.
 
 **Keep forever** is the policy. Serverlessness forces it: the bytes are on a device or nowhere, and there is no
 lazy-loading when a user scrolls back a year. There is no time-based cleanup and no quota: a file is kept while a
@@ -1358,6 +1372,8 @@ file-branch review ([`cleanup.md`](cleanup.md) §2.8):
 **`OrchestratorConfig` (orchestrator).** The receive and store directories are the node layout's, not config.
 
 - `maxStagedBytes` and `fileHashRetryLimit` (3, §8).
+- `maxConcurrentImports` (2): files hashed at once by one send; the parent passes it to a semaphore so an HDD or slow
+  phone storage is not thrashed.
 - `autoDownloadMaxBytes`: per device. **Every** file at or below it is fetched without asking, small ones included (250
   MB on desktop, lower on mobile).
 - `fileCheckpointBytes` (8 MB) and `fileCheckpointInterval` (2 s, §8).
@@ -1706,5 +1722,10 @@ Also deferred:
   is refused, `downloadFile` removes the marker and the pull starts again. A COPY loses its bytes; a REFERENCE's
   original is untouched.
 - **Cancel.** A receive in progress goes DECLINED and a late relay copy is refused.
-- **Attachments codec.** Round trip with 0, 1 and the maximum number of attachments; a version-2 payload is rejected.
+- **Attachments codec.** Round trip with 0, 1 and a list larger than the old 16; a count whose minimum encoded size
+  exceeds the remaining frame is rejected before allocation; a version-2 payload is rejected.
+- **Send reports.** Partial success appends only prepared files and reports `Sent(messageId)` with every file; all
+  refused appends nothing (even with text) and reports `Failed(null)`; a send-level failure reports `Failed(refusal)`
+  and releases the copies. Reports persist until `acknowledgeSend`, which cancels a still-preparing send; concurrent
+  sends keep separate reports and per-file progress; `stop()` clears them. The frame budget refuses before any import.
 - **No `fileId` on the wire** outside sealed content and the `PULL` frame (a codec-level check).
