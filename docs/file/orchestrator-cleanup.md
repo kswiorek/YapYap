@@ -27,11 +27,12 @@ coupled to the message service, and duplicated mechanics:
   `FilePins` (`FilePins.kt:13`) so a failed send did not delete a file another send was preparing. The pins
   were shared through wiring, and `FileRetention` defaulted its own `FilePins()`, which would silently not
   be shared.
-- **An auto-download bypass.** `ReceiveEngine.offerVerdict` accepts an OFFER for an unknown file with no
-  reference check (`ReceiveEngine.kt:421-447`). A pushed OFFER above `autoDownloadMaxBytes` (but within the
-  small-file limit) that arrives before its message is accepted and downloaded; when the message lands,
-  `markDeclined` → `declineUnseen` (`FileRequestCoordinator.kt:256`) is a no-op because a receive row
-  already exists. The same gap is the only source of unreferenced receives, which the TTL existed to clean.
+- **An auto-download bypass.** `ReceiveEngine.offerVerdict` admits an OFFER for any unknown file
+  (`ReceiveEngine.kt:421-447`): it never asks whether this device wants the file. A pushed OFFER above
+  `autoDownloadMaxBytes` (but within the small-file limit) that arrives before the coordinator has handled
+  its message is accepted and downloaded; when the message is handled, `markDeclined` → `declineUnseen`
+  (`FileRequestCoordinator.kt:256`) is a no-op because a receive row already exists. The same gap is the
+  only source of receives no message references, which the TTL existed to clean.
 - **The send path.** `FileSendService` is named like a runtime service but is internal machinery
   (`FileSendService.kt:37`); one refused file fails the whole send and files hash one after another (`:91`); pushes run
   sequentially and **before** the message fan-out (`:173`, `DefaultMessagingService`
@@ -61,35 +62,84 @@ this section wins. Numbering follows the review: the flagged TODOs first (the tw
 point), then the issues found in the rest of the tree, then the orchestrator-side naming that
 [`cleanup.md`](cleanup.md) §6 had deferred to this pass.
 
-### 2.1 Point 1 — retention: gate at admission, no TTL, no quota, a deliberate delete
+### 2.1 Point 1 — retention: admission follows the pull row, no TTL, no quota, a deliberate delete
 
 The owner's position: there is no mechanism that transfers a file without a message, so the only reason to
 delete unreferenced files would be a member spamming files, and a TTL is not the way to solve that. Files
-live until the user deletes them.
+live until the user deletes them. And the receive side mirrors the sync pull path exactly.
 
-**2.1.1 Admission requires a referencing message.** `checkOffer` answers `Defer` when no stored message
-references the file (`message_attachments`). `Defer` is silent, so the sender's outbox retries; the sender
-sends the message before it pushes (Point 6), so in practice the message is already there, and in the rare
-race the retry, or the pull that the message's arrival starts, covers it. This applies to both callers of
-`checkOffer` (the small OFFER in `TargetSide` and the large path's `LargeFileRequester`); large pulls only
-start from a message or a user accept, so they always pass.
+**2.1.1 Wanting a file works like a missing sync.** The mapping, which is today's trigger code:
 
-- **Accepted cost:** a deferred OFFER sends no ACK, so in the race the sender sees "no ACK in time before
-  the OFFER lands" and deposits the seal at relays; when the message lands the retried OFFER is accepted and
-  the COMPLETE cancels the deposits. Bounded by the deposit-once rule, and rare.
-- **Measured:** this deferral gets its own `LogEvent` (`FILE_OFFER_UNREFERENCED`), distinct from the
-  generic defers, so how often it happens can be read from the logs.
+| Sync                                                             | Files                                                                                                         |
+|------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------|
+| An orphan arrives → a `pending_syncs` row for the missing parent | A message whose attachment is ≤ `autoDownloadMaxBytes` is ingested → a `pending_file_pulls` row (`maybePull`) |
+| The ask waits `syncGracePeriod`                                  | `startFilePull(fileId, immediate = false)`: routing waits `filePullDelay` before the first REQUEST            |
+| The missing message arrives → the row dies                       | The OFFER arrives and its transfer progresses, or the file goes READY → the coordinator drops the pull row    |
+| The grace runs out → the request fires                           | `filePullDelay` runs out → the REQUEST fires                                                                  |
 
-**2.1.2 The auto-download decision is made at admission too.** With a referencing message present,
-`checkOffer` applies the same auto-download predicate the coordinator uses on ingest: no receive row and
-`totalBytes > autoDownloadMaxBytes` → the file is recorded DECLINED and the OFFER refused `NOT_RETRYABLE`.
-One predicate, used by both, so there is no race between the DAG insert and the coordinator's
-`declineUnseen`. This closes the bypass in §1.
+The grace exists only where a push can come. The orchestrator passes `immediate = false` at every size;
+routing pins the class by the file's total bytes ([`cleanup.md`](cleanup.md) §2.9): a small file waits
+`filePullDelay` for the direct push, a large file is never pushed, so its pull starts at once (a PULL over
+WebRTC, whose PULL_OK passes admission because the pull row exists). A large file at or below
+`autoDownloadMaxBytes` therefore downloads automatically with no wait. Pushing large files "in case" was
+considered and rejected: the pull already starts immediately, so a push would gain no latency, and it would
+cost a new holder-initiated channel protocol and the sender's uplink fanned out to every member, against
+the large path's pull-only contract (guide §2, design §6.6).
 
-**2.1.3 No time-based cleanup.** An unreferenced receive can no longer exist, so these are deleted: the
-sweep loop, `OrchestratorConfig.unreferencedFileRetention`, the `origin_message_id` column, the
-`updateOrigin` verb, `forgetUnreferenced`, `declineUnseen`'s `originMessageId` parameter,
-`LogEvent.FILE_UNREFERENCED_DELETED`, and design invariant 25 (rewritten as the admission rule). No
+Above the limit no pull row is created at ingest and nothing is stored: the GUI shows the attachment as
+"click to download". The click (`downloadFile`, 2.1.2) creates the pull row with `immediate = true`. The
+auto-download decision lives in exactly one place, the coordinator's ingest.
+
+**2.1.2 Admission asks whether a pull row exists.** The pull row is this device's record that it wants the
+file. `checkOffer` (both callers: the small OFFER in `TargetSide`, the large path's `LargeFileRequester`)
+decides from state alone:
+
+| State                             | Answer                                                      |
+|-----------------------------------|-------------------------------------------------------------|
+| descriptor DELETED (2.1.6)        | refuse `NOT_RETRYABLE`                                      |
+| descriptor HELD                   | `AlreadyReady`                                              |
+| a receive row exists              | as today: active continues; DECLINED and FAILED are refused |
+| no receive row, a pull row exists | reserve space, then IN_FLIGHT                               |
+| no receive row, no pull row       | refuse `NOT_RETRYABLE`                                      |
+
+- The engine reads pull rows through a read-only view the coordinator's store hands out (`PendingFilePullReader`); the
+  coordinator stays the table's only writer.
+- This closes the bypass in §1: a file above the limit never has a pull row without a click.
+- **Unlike sync, an early OFFER is refused, not kept.** Sync stores a message that arrives early; a file
+  cannot be kept before its size decision. An OFFER that beats the coordinator's ingest is refused, so its
+  seal goes DECLINED with no re-offer and no relay deposit (design §3.6); the pull row created a moment later
+  fires after `filePullDelay`, and the holder serves a fresh seal. The cost is one `filePullDelay` of latency
+  in a rare race (the sender sends the message before it pushes, Point 6), with no wasted relay traffic.
+  Deferring instead was rejected: an OFFER above the limit would retry and deposit at relays until it
+  expired.
+- **Measured:** this refusal gets its own `LogEvent` (`FILE_OFFER_UNWANTED`), so how often the race happens
+  can be read from the logs.
+- Deleted with this: `markDeclined`, `FileReceiveControl.declineUnseen`, and DECLINED rows created from an
+  attachment. No `message_attachments` check in the engine and no second copy of the auto-download decision.
+
+**User verbs**, named for the GUI's "click to download" (`FileUserControl`, exposed on `FileTransferService`):
+
+- `downloadFile(fileId)` (was `acceptFile`): clears a DECLINED or FAILED receive row or a DELETED
+  descriptor, if any, creates the pull row and pulls immediately. A no-op when the file is held or already
+  being received (Point 15).
+- `cancelDownload(fileId)` (was `declineFile`): aborts a live large pull and drops the pull row; a receive
+  in progress goes DECLINED (its `.part` and staged rows dropped, the transfer authors answered), so a late
+  relay copy is refused.
+- `deleteFile(fileId)`: 2.1.6.
+
+DECLINED narrows to a decision that was actually made: the user cancelled a download, or there was no space.
+It stays a stored row because, without it, a cancelled file below the limit could be re-admitted by a late
+copy once a pull row reappears.
+
+What the GUI shows comes from rows that already exist: "click to download" (no receive row and no
+descriptor, or DECLINED, or a DELETED descriptor); requesting / no holder has it (the pull row, PENDING /
+UNAVAILABLE); progress (an IN_FLIGHT or STALLED receive); open (a HELD descriptor). Exposing the pull row's
+state to the GUI belongs to the `[File GUI]` TODO (2.1.7).
+
+**2.1.3 No time-based cleanup.** A receive without a pull row (so without a message) can no longer exist,
+so these are deleted: the sweep loop, `OrchestratorConfig.unreferencedFileRetention`, the
+`origin_message_id` column, the `updateOrigin` verb, `forgetUnreferenced`,
+`LogEvent.FILE_UNREFERENCED_DELETED`, and design invariant 25 (rewritten as the admission rule of 2.1.2). No
 receive-side startup collection is needed either.
 
 **2.1.4 No quota.** Removed with it: `FileQuota`, `enforceQuota`,
@@ -125,30 +175,30 @@ be re-downloaded as if it were merely missing. Deletion is per file, not per tra
 - `FileTransferService.deleteFile(fileId)` → `FileUserControl.deleteFile` (the renamed
   `FileRequestControl`, Point 16), carried out by the pull coordinator, in this order:
     1. `store.markDeleted(fileId)` — first, because it is what blocks every later fetch;
-    2. cancel the transfers: abort a live large pull, drop the pending request, and answer the transfer
-       authors with `endIncoming(fileId, Cancelled(DECLINED))` so senders free their transfers;
+  2. cancel the transfers: abort a live large pull, drop the pull row, and answer the transfer authors
+     with `endIncoming(fileId, Cancelled(DECLINED))` so senders free their transfers;
     3. the engine drops the file's receive row, `.part` and staged rows.
 - Only a held file (one with a descriptor) can be deleted; for anything else `deleteFile` is a no-op, and
-  `declineFile` (unchanged) covers files not held. DECLINED stays a receive status, since a file never held
-  has no descriptor.
+  `cancelDownload` covers a file being received.
 - Effects: `checkOffer` checks the descriptor first and refuses DELETED `NOT_RETRYABLE`, before the
-  `forgetLostReady` logic, so a deleted file is never mistaken for a lost one; `maybeRequest`, the sweep and
+  `forgetLostReady` logic, so a deleted file is never mistaken for a lost one; `maybePull`, the sweep and
   `heldCoverage` treat DELETED as nothing to request; serving (`describe`, `canServe`, `localFile`) already
   takes only HELD.
-- Undo: only `acceptFile`, whose `reopen` also removes the DELETED marker (descriptor removed), after which
-  the pull starts. Re-sending the same bytes needs no special case: the import re-holds a DELETED
-  descriptor of the same `fileId` exactly as it re-holds a SOURCE_LOST one.
+- Undo: only `downloadFile`, which removes the DELETED marker (descriptor removed) and creates the pull row,
+  after which the pull starts. Re-sending the same bytes needs no special case: the import re-holds a
+  DELETED descriptor of the same `fileId` exactly as it re-holds a SOURCE_LOST one.
 - Crash repair: `recover()` checks every DELETED descriptor and removes any receive row, `.part`, staged
   rows and copy bytes still left.
 - A file removed by hand from the app directory is *missing*, not deleted: it is re-fetched as today (the
   serve marks SOURCE_LOST, `forgetLostReady` lets it be received again, `localFile` returns null).
 
 **2.1.7 The delete lands now; the rest of the GUI part is a TODO.** The core contract is complete in this
-cleanup: `FileTransferService.deleteFile(fileId)`, per file id, as 2.1.6 describes, implemented and tested.
-What is not built is the screen around it: listing held files, the delete action, progress,
-accept/decline and open. `//TODO [File GUI]: list held files; delete, accept/decline, progress and open
-on a screen` lands on `FileTransferService`, and guide §8's not-done list keeps the GUI file surface: files
-are not ready until it lands. No listing read is added to the core until a screen uses it.
+cleanup: `FileTransferService.downloadFile`, `cancelDownload` and `deleteFile`, per file id, implemented and
+tested. What is not built is the screen around them: listing held files, the delete action, the
+click-to-download and cancel controls, progress (including the pull row's requesting/unavailable state) and
+open. `//TODO [File GUI]: list held files; download, cancel, delete, progress and open on a screen` lands on
+`FileTransferService`, and guide §8's not-done list keeps the GUI file surface: files are not ready until it
+lands. No listing read is added to the core until a screen uses it.
 
 ### 2.2 Point 2 — `FileSendService` becomes `OutgoingAttachments`
 
@@ -163,7 +213,8 @@ It is not a runtime service; it manages the lifecycle of an outgoing message's a
 
 - `prepare` returns one result per file: `Prepared(attachment)` or `Refused(refusal)`
   (`FileUnreadable`, `NoSpace`, `SendFailed` for an unexpected exception).
-- The message is appended with the files that succeeded; the refused ones stay visible to the GUI (Point 4) so it can
+- The message is appended with the files that succeeded; the refused ones stay listed in the send's report (Point 4) so
+  it can
   offer a re-pick.
 - If every file is refused, nothing is sent, even when there is text: the text was written about those
   files, and the GUI can put it back in the composer.
@@ -171,9 +222,10 @@ It is not a runtime service; it manages the lifecycle of an outgoing message's a
 
 **2.3.2 Concurrency.** Each file imports in its own child (`coroutineScope { … async … }`), at most
 `maxConcurrentImports` at once (a semaphore). Unbounded parallel hashing of many large files on one disk
-thrashes an HDD or slow phone storage. `OrchestratorConfig.maxConcurrentImports` is a plain field — local
-mechanics, deliberately not in the settings `FIELDS` — with an `init` require `> 0`; its default is set at
-implementation from what the import path can sustain, not invented to sound right.
+thrashes an HDD or slow phone storage. `OrchestratorConfig.maxConcurrentImports` is a plain field with an
+`init` require `> 0`; its default is set at implementation from what the import path can sustain, not
+invented to sound right. It is not added to the settings `FIELDS` in this cleanup: every config value will
+be in `FIELDS` eventually, and categorizing them (user, network, …) is deferred to when the owner tunes them (§6).
 
 **2.3.3 `MAX_ATTACHMENTS` is removed; the limit is size.** It was proposed to make it a network setting;
 the agreed design removes the count instead:
@@ -194,35 +246,54 @@ the agreed design removes the count instead:
 - Resource use stays bounded by `maxConcurrentImports` on the send side and by the receive side's own
   limits (auto-download, staging). A count limit, if ever wanted for UI reasons, is a GUI decision.
 
-### 2.4 Point 4 — preparing-send state does not depend on a timer
+### 2.4 Point 4 — every file send reports, and the GUI acknowledges
 
-A failed send stays in `preparingSends` until the GUI removes it:
+A send with files is asynchronous (it hashes before it can append), so it produces a **report that is
+always there** — success included — until the GUI acknowledges it. Nothing in the core removes a report on a
+timer or on success. Text-only sends stay synchronous: `sendMessage` returns `Sent`/`Refused` directly and
+they get no report (their result is the return value).
 
 ```kotlin
-public data class PreparingSend(
+public data class OutgoingSend(
     val sendId: Uuid, val roomId: RoomId, val content: String,
-    val files: List<PreparingFile>, val state: PreparingState,
+    val files: List<OutgoingFile>, val state: OutgoingSendState,
 )
-public data class PreparingFile(
+public data class OutgoingFile(
     val fileName: String, val hashedBytes: Long, val totalBytes: Long, val refusal: SendRefusal?,
 )
-public sealed interface PreparingState {
-    data object Hashing : PreparingState
+public sealed interface OutgoingSendState {
+    data object Preparing : OutgoingSendState
 
-    /** A send-level reason, or null when only files were refused. */
-    data class Failed(val refusal: SendRefusal?) : PreparingState
+    /** Landed; [OutgoingSend.files] still lists every file, the refused ones with their refusal. */
+    data class Sent(val messageId: MessageId) : OutgoingSendState
+
+    /** Nothing landed: a send-level reason, or null when every file was refused. */
+    data class Failed(val refusal: SendRefusal?) : OutgoingSendState
 }
 ```
 
+- `MessagingService.outgoingSends: StateFlow<Map<Uuid, OutgoingSend>>` replaces `preparingSends`.
+  `sendMessage` with files still returns `Preparing(sendId)` at once.
+- **Concurrent sends never override each other.** Each report is keyed by its own `sendId`, and every change
+  is an atomic `update` of that one key; any number of sends, in one room or several, each own their entry.
 - Progress is per file (replacing the send-wide `hashedBytes`/`totalBytes`).
-- When the message lands with no file refused, the entry is removed; with some refused, it becomes
-  `Failed(null)` holding only the refused files; with all refused (nothing sent, 2.3.1), `Failed(null)`
-  with all of them and the `content` for the composer. A send-level failure (e.g. `HistoryIncomplete` at
-  the append) is `Failed(refusal)`.
-- `cancelPreparingSend` becomes **`discardPreparingSend`**: it cancels a send still hashing and dismisses
-  a failed one. `PREPARING_ERROR_SHOWN` and its `delay` are deleted.
-- The registry (map, jobs, mutex — about 120 lines) moves out of `DefaultMessagingService` into a
-  `PreparingSends` class in `runtime/message`.
+- Every send ends in `Sent` or `Failed`:
+    - the message landed → `Sent(messageId)`, with every file listed and the refused ones carrying their
+      refusal (2.3.1's partial success);
+    - every file refused → `Failed(null)`, nothing sent, the `content` kept for the composer;
+    - a send-level failure (e.g. `HistoryIncomplete` or an exception at the append) → `Failed(refusal)`.
+- **`acknowledgeSend(sendId)`** replaces `cancelPreparingSend`: it removes a finished report, and on a report
+  still `Preparing` it cancels the send (the hash stops, the copies are released) and removes it. The GUI
+  acknowledges every report, whatever its state.
+- `Sent` carries the `messageId`, so the GUI's handoff is deterministic: it swaps the placeholder for the
+  real message item once that id appears in the room window, then acknowledges — no guessing which
+  incoming item belongs to which placeholder, even with several sends in one room. With refused files it can
+  keep a "files couldn't be sent" note under the message until the user dismisses it.
+- Reports live in memory: `stop()` clears them, and a restart loses them (as preparing sends today; a send
+  killed mid-hash has its partial copy cleaned by the startup pass, 2.1.5). `PREPARING_ERROR_SHOWN` and its
+  `delay` are deleted.
+- The registry (map, jobs, mutex — about 120 lines) moves out of `DefaultMessagingService` into an
+  `OutgoingSends` class in `runtime/message`.
 
 ### 2.5 Point 5 — one file-source type, as a kotlinx.io `Path`
 
@@ -277,11 +348,15 @@ Rule from the owner: **no extension functions on types we control**; each helper
   store import, the plaintext source and `PartWriter`.
 - `PartWriter.writeAt` merges into `appendAt(path, at, bytes, sync: Boolean)`.
 
-### 2.10 Point 10 — one "does this device want the file" decision
+### 2.10 Point 10 — one "does this file need a pull row" decision
 
-- One `requestNeed(fileId): Held | Receiving | Ended | Wanted` in the coordinator, used by `maybeRequest`
-  and the sweep: `Held` (descriptor HELD or receive READY), `Receiving` (IN_FLIGHT) and `Ended` (DECLINED,
-  FAILED, or a DELETED descriptor) drop the pending row; `Wanted` (no receive, or STALLED) arms it.
+- One `requestNeed(fileId): Held | Receiving | Ended | Missing` in the coordinator (`pullNeed` after
+  Point 16), used by `maybeRequest` and the sweep: `Held` (descriptor HELD or receive READY), `Receiving`
+  (IN_FLIGHT) and `Ended` (DECLINED, FAILED, or a DELETED descriptor) drop the pull row; `Missing` (no
+  receive, or STALLED: not held and not arriving, like a missing sync parent) arms it.
+- It is a classification computed from existing rows, never stored, and it runs only for files that already
+  passed the auto-download decision at ingest or a `downloadFile` click (2.1.1–2.1.2). It is not a "wanted"
+  state: 2.1 rejected storing one, and admission asks only whether a pull row exists.
 - `progressGuardLocked` becomes `withLock`; `lastProgress` and `lastContiguous` become one
   `Map<FileId, GapMark>`; the sweep reads `receives.active()` once.
 
@@ -292,6 +367,13 @@ message, fields) { … }` — `logging` is importable from every layer, so no ne
 every hand-rolled copy in the orchestrator (the coordinator's five inline blocks, the engine's three,
 `startPushes`; `FileRetention.runTask` and the messaging `tmpCleanup` go away anyway). Routing's call sites
 switch to it.
+
+The same hand-rolled shape exists well beyond files: a search finds 68 `catch (e: CancellationException)`
+blocks across the core (transports, signaling, typing, the outbox mailbox, protection, …). Not all are
+catch-and-log; some translate an exception into the receiving layer's vocabulary (e.g. the protection
+sealers' verdicts) and stay as they are. This cleanup replaces only the file ones and lands
+`//TODO: replace the remaining hand-rolled catch-and-log blocks across the core with guarded` on `guarded`
+in `logging`; the sweep itself is deferred (§6).
 
 ### 2.12 Point 12 — attachment fields as columns
 
@@ -310,21 +392,22 @@ switch to it.
 `EVICTED` goes per 2.1.4. `FileReceiveStatus` ends as `IN_FLIGHT`, `STALLED`, `READY`, `FAILED`,
 `DECLINED`.
 
-### 2.14 Point 14 — a receive's block info is one nullable value
+### 2.14 Point 14 — a receive always has its block info
 
-`FileReceiveRow.blockSize` and `blockHashes` (null together only on a DECLINED row created without an
-OFFER) become one `manifest: ReceiveManifest?`. READY paths take it with a single `checkNotNull`;
-`receivedDescriptor`'s fallbacks (`blockSize ?: blockSizeFor(...)`, `blockHashes ?: emptyList()`) go. The
-`fileName ?: fileId.value` fallback goes too: `fileName` becomes non-null if every writer supplies it (the
-OFFER and the attachment both carry one), checked at implementation.
+`FileReceiveRow.blockSize` and `blockHashes` were separately nullable, null together only on a DECLINED row
+created from an attachment without an OFFER. 2.1.2 deletes those rows: every receive row now starts from an
+OFFER (or a large pull's manifest), so the block info becomes one **non-null** `manifest: ReceiveManifest`
+(block size and hashes), and `receivedDescriptor`'s fallbacks (`blockSize ?: blockSizeFor(...)`,
+`blockHashes ?: emptyList()`) go. The `fileName ?: fileId.value` fallback goes too: `fileName` becomes
+non-null if every writer supplies it (the OFFER's manifest carries one), checked at implementation.
 
-### 2.15 Point 15 — accepting an in-flight file is a no-op
+### 2.15 Point 15 — downloading an in-flight file is a no-op
 
 The docs disagreed (`FileTransferService.acceptFile`: in-flight "(re)starts the request";
 `FileRequestControl.acceptFile`: "no-op when READY") and the code did a third thing (`reopen` returns true
-for an active receive and the pull restarts `immediate = true`). Agreed: accepting a file that is READY or
-already being received (IN_FLIGHT or STALLED) is a no-op; the stall trigger already re-asks stalled files.
-`reopen` returns false for those, and both KDocs say so.
+for an active receive and the pull restarts `immediate = true`). Agreed: `downloadFile` (the renamed
+`acceptFile`, 2.1.2) on a file that is held or already being received (IN_FLIGHT or STALLED) is a no-op; the
+stall trigger already re-asks stalled files. `reopen` returns false for those, and both KDocs say so.
 
 ### 2.16 Point 16 — the orchestrator side takes the pull umbrella
 
@@ -340,7 +423,9 @@ umbrella is **pull** on both sides of the seam (routing's `FilePullProcessor`, `
   `PendingFileRequest` / `PendingFileRequestStatus` → `PendingFilePullStore` / `DefaultPendingFilePullStore`
   / `PendingFilePull` / `PendingFilePullStatus`; the store field `pending` keeps its name. Amends `6.sqm`.
 - `FileRequestControl` → **`FileUserControl`**: with `deleteFile` it is no longer about requests but the
-  user's say over a file (accept, decline, delete), named like its sibling `FileReceiveControl`.
+  user's say over a file, named like its sibling `FileReceiveControl`. Its verbs, also on
+  `FileTransferService`, are named for the GUI's click-to-download (2.1.2): `acceptFile` → `downloadFile`,
+  `declineFile` → `cancelDownload`, plus the new `deleteFile`.
 - Log messages and KDocs say "pull" where they meant the trigger ("File request trigger …" → "File pull
   trigger …").
 - Unchanged on purpose, for [`cleanup.md`](cleanup.md) §2.5.3's reasons: `FileRequestSource` and its
@@ -361,11 +446,11 @@ lives in §2; the steps say only what moves when. Later steps use the steady-sta
 `PublicApiSurfaceTest` and `FileMigrationJvmTest` with them.
 Gate: the full existing suite, unchanged (renames and file moves only).
 
-### Step 2 — Mechanical dedupe (Points 8, 9, 10, 11, 13, 14)
+### Step 2 — Mechanical dedupe (Points 8, 9, 10, 11, 13)
 
 `guarded` into `logging` and both layers switched; `PositionedHandle.readFully`, range hashing,
 `PartWriter.appendAt(sync)`; the engine's `commitPrefix` and no-space helper; the coordinator's
-`pullNeed`, `withLock`, `GapMark`; `CANCELLED` removed; `ReceiveManifest`.
+`pullNeed`, `withLock`, `GapMark`; `CANCELLED` removed.
 Gate: the existing file suites, behavior unchanged.
 
 ### Step 3 — Sources and the store's directory (Points 5, 7)
@@ -374,15 +459,17 @@ Gate: the existing file suites, behavior unchanged.
 `6.sqm`; `FileStore.delete`/`adoptReceived`; `ReceivePaths` shrunk.
 Gate: `FileStoreJvmTest`, `FilePlaintextSourceJvmTest`, `JvmFileAccessTest`, `FileReceiveEngineJvmTest`.
 
-### Step 4 — Retention and delete (Points 1, 15)
+### Step 4 — Admission, retention and delete (Points 1, 14, 15)
 
 Quota removed (2.1.4, including `Settings.kt`); TTL removed (2.1.3, `origin_message_id` and
-`last_access_at` out of `6.sqm`); admission gate with `FILE_OFFER_UNREFERENCED` and the auto-download
-predicate in `checkOffer` (2.1.1–2.1.2); `DELETED`, `markDeleted`, `FileTransferService.deleteFile` /
-`FileUserControl.deleteFile`, the recovery repair, the reopen path (2.1.6); accept-in-flight no-op (Point 15); the
-`[File GUI]` TODO and guide §8 line (2.1.7).
-Gate: new tests for the deferred unreferenced OFFER, the bypass fix (an OFFER above the limit after its
-message), delete → refuse → accept again, delete of a COPY and of a REFERENCE (original untouched), a
+`last_access_at` out of `6.sqm`); admission by pull row through `PendingFilePullReader`, with
+`FILE_OFFER_UNWANTED`, and `markDeclined`/`declineUnseen` and attachment-made DECLINED rows deleted (2.1.2);
+`downloadFile`/`cancelDownload`; `DELETED`, `markDeleted`, `deleteFile`, the recovery repair, the undo through
+`downloadFile` (2.1.6); download-in-flight no-op (Point 15); the non-null `ReceiveManifest` (Point 14, here
+because it depends on the deleted rows); the `[File GUI]` TODO and guide §8 line (2.1.7).
+Gate: new tests for an OFFER with no pull row refused (its pull then firing after `filePullDelay`), the
+bypass fix (an OFFER above the limit refused until the click, accepted after it), cancel → a late relay copy
+refused, delete → refuse → download again, delete of a COPY and of a REFERENCE (original untouched), a
 delete's cancel reaching the transfer authors, delete crash recovery, `deleteFile` on a file not held;
 `FileRetentionTest` replaced.
 
@@ -392,12 +479,14 @@ Private pins, release through `FileStore.delete`, the startup pass and the gate 
 `tmpCleanup` out of the messaging service; `startPushes` after the fan-out, concurrent.
 Gate: the outgoing-attachments tests (renamed in step 1), the messaging send tests.
 
-### Step 6 — Preparing sends and the size limit (Points 3, 4)
+### Step 6 — Send reports and the size limit (Points 3, 4)
 
-Per-file `prepare` with `maxConcurrentImports`; partial success; `PreparingSends`, the sealed state and
-`discardPreparingSend`; `MAX_ATTACHMENTS` removed with the frame-budget check in `sendMessage`, the
+Per-file `prepare` with `maxConcurrentImports`; partial success; `OutgoingSends`, `outgoingSends`, the sealed state and
+`acknowledgeSend`; `MAX_ATTACHMENTS` removed with the frame-budget check in `sendMessage`, the
 decoder bound and the `MessageLimits` change.
-Gate: new tests for partial send, all-refused, and the failed state persisting until discarded; codec
+Gate: new tests for partial send (`Sent` listing the refused files), all-refused, every report persisting
+until acknowledged, acknowledge cancelling a send still preparing, two concurrent sends keeping their own
+reports; codec
 round-trip and bound tests for `DagPayload.Text`; `PublicApiSurfaceTest`.
 
 ### Step 7 — Attachment columns (Point 12)
@@ -412,6 +501,7 @@ Gate: `FilePullCoordinatorTest`, the request-source tests.
 | `FileSendService` / `DefaultFileSendService`                                  | `OutgoingAttachments` / `DefaultOutgoingAttachments`                 |
 | `DefaultFileRequestCoordinator` (`FileRequestCoordinator.kt`)                 | `DefaultFilePullCoordinator` (`FilePullCoordinator.kt`)              |
 | `FileRequestControl`                                                          | `FileUserControl`                                                    |
+| `acceptFile` / `declineFile` (`FileRequestControl`, `FileTransferService`)    | `downloadFile` / `cancelDownload`                                    |
 | table `pending_file_requests` / `PendingFileRequest.sq`                       | `pending_file_pulls` / `PendingFilePull.sq` (in `6.sqm`)             |
 | `PendingFileRequestStore` / `PendingFileRequest` / `PendingFileRequestStatus` | `PendingFilePullStore` / `PendingFilePull` / `PendingFilePullStatus` |
 | coordinator `maybeRequest`                                                    | `maybePull`                                                          |
@@ -419,28 +509,33 @@ Gate: `FilePullCoordinatorTest`, the request-source tests.
 | `FileDescriptor.path` + `pathKind` / `FilePathKind`                           | `FileDescriptor.source: FileSource`                                  |
 | column `file_descriptors.storage_kind`                                        | `path_kind`                                                          |
 | `FileTransferService.localFilePath(): Path?`                                  | `localFile(): FileSource?`                                           |
-| `MessagingService.cancelPreparingSend`                                        | `discardPreparingSend`                                               |
-| `PreparingSend.hashedBytes/totalBytes/error`                                  | `files: List<PreparingFile>`, `state: PreparingState`                |
+| `MessagingService.preparingSends` / `PreparingSend`                           | `outgoingSends` / `OutgoingSend`                                     |
+| `MessagingService.cancelPreparingSend`                                        | `acknowledgeSend`                                                    |
+| `PreparingSend.hashedBytes/totalBytes/error`                                  | `files: List<OutgoingFile>`, `state: OutgoingSendState`              |
 | `routing/file/FileGuard.kt` `fileGuarded`                                     | `logging` `guarded`                                                  |
 | `PartWriter.writeAt`                                                          | `appendAt(…, sync = false)`                                          |
-| `FileReceiveRow.blockSize` + `blockHashes`                                    | `manifest: ReceiveManifest?`                                         |
+| `FileReceiveRow.blockSize` + `blockHashes`                                    | `manifest: ReceiveManifest` (non-null)                               |
 
 Unchanged on purpose: `FileRequestSource` / `DefaultFileRequestSource`, `FileHeader.Request` (Point 16).
 
 Deleted: `FileRetention`, `FileQuota`, `FileImportSource`, `ImportResult.created`,
 `DagPayload.Attachment.MAX_ATTACHMENTS`,
-`FileReceiveStatus.CANCELLED`/`EVICTED`, `FileReceiveControl.evicted`/`forgetUnreferenced`/`updateOrigin`,
+`FileReceiveStatus.CANCELLED`/`EVICTED`, `FileReceiveControl.evicted`/`forgetUnreferenced`/`updateOrigin`/
+`declineUnseen`,
+the coordinator's `markDeclined`,
 `OrchestratorConfig.unreferencedFileRetention`/`storeQuotaBytes`, columns `origin_message_id` and
 `last_access_at`, `LogEvent.FILE_UNREFERENCED_DELETED`/`FILE_EVICTED`, `PREPARING_ERROR_SHOWN`.
 
 Added: `FileDescriptorStatus.DELETED`, `FileStore.delete`/`markDeleted`/`adoptReceived`,
-`FileTransferService.deleteFile` / `FileUserControl.deleteFile`, `OrchestratorConfig.maxConcurrentImports`,
-`PreparingFile`, `PreparingState`, `PreparingSends`, `LogEvent.FILE_OFFER_UNREFERENCED`,
+`FileTransferService.deleteFile` / `FileUserControl.deleteFile`, `PendingFilePullReader`,
+`OrchestratorConfig.maxConcurrentImports`, `OutgoingFile`, `OutgoingSendState`, `OutgoingSends`,
+`LogEvent.FILE_OFFER_UNWANTED`,
 `message_attachments.file_name/mime_type/total_bytes`.
 
 ## 5. Governance and docs touched in this change
 
-- `PublicApiSurfaceTest`: `FileSource`, `PreparingFile`, `PreparingState` added; `PickedFileSource`,
+- `PublicApiSurfaceTest`: `FileSource`, `OutgoingFile`, `OutgoingSendState` added, `PreparingSend` renamed
+  `OutgoingSend`; `PickedFileSource`,
   `FilePathKind` removed; `PendingFileRequestStatus` renamed `PendingFilePullStatus`. The GUI uses neither
   `preparingSends` nor `PickedFileSource` yet, so `composeApp` needs no change beyond `Settings.kt`'s
   removed field.
@@ -448,19 +543,24 @@ Added: `FileDescriptorStatus.DELETED`, `FileStore.delete`/`markDeleted`/`adoptRe
 - Schema: all changes amend `6.sqm` (no new migration while the branch is unmerged); `FileMigrationJvmTest`
   follows.
 - Docs: this file; [`cleanup.md`](cleanup.md) §6 (the orchestrator naming is no longer deferred: points
-  here); [`design.md`](design.md) §8 (admission gate replaces the unreferenced paragraph), §9 (pull naming),
-  §10 (no quota, the deleted-file marker, the delete verb, manual removal), §12–§13 (schema), §14 (states:
-  no EVICTED or CANCELLED; DELETED on the descriptor), §15 (config), §16 (invariant 25 rewritten), §19 (test matrix); [
-  `../guide.md`](../guide.md) §4 (the renamed table and the writers of `file_descriptors`
-  and `file_receives`) and §8 (the GUI file surface still not done; the core delete is); the `.maister`
-  roadmap and vision lines that point at the `[File cleanup]` TODOs.
+  here); [`design.md`](design.md) §8 (admission by pull row replaces the unreferenced paragraph), §9 (the
+  sync mapping; no DECLINED rows from attachments; download/cancel; pull naming), §10 (no quota, the
+  deleted-file marker, the delete verb, manual removal), §12–§13 (schema), §14 (states: no EVICTED or
+  CANCELLED; DELETED on the descriptor), §15 (config), §16 (invariant 25 rewritten), §19 (test matrix);
+  [`../guide.md`](../guide.md) §4 (the renamed table and the writers of `file_descriptors` and
+  `file_receives`) and §8 (the GUI file surface still not done; the core verbs are); the `.maister` roadmap
+  and vision lines that point at the `[File cleanup]` TODOs.
 - Tests are adapted to the new code, never the other way round.
 - maister standards (`/maister/standards-update`) once it lands: admission gates over after-the-fact
-  cleanup; no extension functions on types we control; limits by size from the frame, not invented counts.
+  cleanup (the file receive mirrors the sync pull path); no extension functions on types we control; limits by size from
+  the frame, not invented counts.
 
 ## 6. Deferred (not in this cleanup)
 
-- The GUI file surface beyond the core delete: listing held files, the delete action on a screen,
-  progress, accept/decline and open (2.1.7, marked with the `[File GUI]` TODO).
+- The GUI file surface beyond the core verbs: listing held files, the download, cancel and delete controls
+  on a screen, progress (with the pull row's state) and open (2.1.7, marked with the `[File GUI]` TODO).
 - Storing every message field as a column instead of the opaque payload (2.12 is the first step).
-- Revisiting the deferred-OFFER relay deposit if `FILE_OFFER_UNREFERENCED` shows it happens often (2.1.1).
+- Replacing the non-file catch-and-log blocks with `guarded` across the core (the TODO on `guarded`, 2.11).
+- Putting every config value into the settings `FIELDS` with its category (user, network, …), done when the
+  values are tuned (2.3.2).
+- Revisiting the early-OFFER refusal if `FILE_OFFER_UNWANTED` shows the race happens often (2.1.2).
