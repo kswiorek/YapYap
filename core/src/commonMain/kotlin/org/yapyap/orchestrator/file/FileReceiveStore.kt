@@ -8,15 +8,14 @@ import org.yapyap.persistence.File_receives
 import org.yapyap.persistence.YapYapDatabase
 import org.yapyap.persistence.databaseDispatcher
 import org.yapyap.protocol.FileId
-import org.yapyap.protocol.MessageId
 import kotlin.time.Instant
 
 /**
  * Receive state, `fileId`-scoped (design §14): an accepted OFFER starts IN_FLIGHT (`.part`
  * reserved) → READY (coverage complete, last block verified, renamed); IN_FLIGHT → STALLED on a
  * block mismatch below [OrchestratorConfig.fileHashRetryLimit] or on the gap trigger, FAILED at
- * the limit; STALLED → IN_FLIGHT when a source resumes; DECLINED when there is no space or a
- * large file this device did not fetch (local, re-openable); READY → EVICTED on quota LRU.
+ * the limit; STALLED → IN_FLIGHT when a source resumes; DECLINED when there is no space or the
+ * user cancelled a download (local, re-openable).
  */
 public enum class FileReceiveStatus {
     IN_FLIGHT,
@@ -24,8 +23,13 @@ public enum class FileReceiveStatus {
     READY,
     FAILED,
     DECLINED,
-    EVICTED,
 }
+
+/** The block info a receive row always has: it starts from an OFFER's manifest. */
+internal class ReceiveManifest(
+    val blockSize: Int,
+    val blockHashes: List<ByteArray>,
+)
 
 internal data class FileReceiveRow(
     val fileId: FileId,
@@ -33,12 +37,10 @@ internal data class FileReceiveRow(
     val totalBytes: Long,
     /** P: the coverage checkpoint; every block below P is verified. */
     val contiguousBytes: Long,
-    val blockSize: Int?,
-    val blockHashes: List<ByteArray>?,
-    val fileName: String?,
+    val manifest: ReceiveManifest,
+    val fileName: String,
     val mimeType: String?,
     val hashMismatches: Int,
-    val originMessageId: MessageId?,
     val createdAt: Instant,
     val updatedAt: Instant,
 )
@@ -73,7 +75,7 @@ internal interface FileReceiveReader {
     /** Receives not yet READY and not terminal (IN_FLIGHT, STALLED). */
     suspend fun active(): List<FileReceiveRow>
 
-    /** Every receive row, whatever its status (retention sweep). */
+    /** Every receive row, whatever its status (restart repair). */
     suspend fun all(): List<FileReceiveRow>
 }
 
@@ -86,7 +88,6 @@ internal interface FileReceiveStore : FileReceiveReader {
     suspend fun upsert(row: FileReceiveRow)
     suspend fun updateProgress(fileId: FileId, contiguousBytes: Long, mismatches: Int, status: FileReceiveStatus, now: Instant)
     suspend fun updateStatus(fileId: FileId, status: FileReceiveStatus, now: Instant)
-    suspend fun updateOrigin(fileId: FileId, messageId: MessageId, now: Instant)
     suspend fun ready(): List<FileReceiveRow>
 
 
@@ -140,12 +141,11 @@ internal class DefaultFileReceiveStore(
             status = row.status,
             total_bytes = row.totalBytes,
             contiguous_bytes = row.contiguousBytes,
-            block_size = row.blockSize?.toLong(),
-            block_hashes = row.blockHashes?.let { encodeBlockHashes(it) },
+            block_size = row.manifest.blockSize.toLong(),
+            block_hashes = encodeBlockHashes(row.manifest.blockHashes),
             file_name = row.fileName,
             mime_type = row.mimeType,
             hash_mismatches = row.hashMismatches.toLong(),
-            origin_message_id = row.originMessageId,
             created_at = row.createdAt,
             updated_at = row.updatedAt,
         )
@@ -170,12 +170,6 @@ internal class DefaultFileReceiveStore(
     override suspend fun updateStatus(fileId: FileId, status: FileReceiveStatus, now: Instant) {
         withContext(dbDispatcher) {
             queries.updateFileReceiveStatus(status, now, fileId)
-        }
-    }
-
-    override suspend fun updateOrigin(fileId: FileId, messageId: MessageId, now: Instant) {
-        withContext(dbDispatcher) {
-            queries.updateFileReceiveOrigin(messageId, now, fileId)
         }
     }
 
@@ -284,12 +278,10 @@ internal class DefaultFileReceiveStore(
         status = status,
         totalBytes = total_bytes,
         contiguousBytes = contiguous_bytes,
-        blockSize = block_size?.toInt(),
-        blockHashes = block_hashes?.let { decodeBlockHashes(it) },
+        manifest = ReceiveManifest(block_size.toInt(), decodeBlockHashes(block_hashes)),
         fileName = file_name,
         mimeType = mime_type,
         hashMismatches = hash_mismatches.toInt(),
-        originMessageId = origin_message_id,
         createdAt = created_at,
         updatedAt = updated_at,
     )

@@ -14,10 +14,8 @@ import org.yapyap.logging.LogEvent
 import org.yapyap.logging.guarded
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.pipeline.InboundMessagePipeline
-import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.LargeFileAbortReason
-import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.FileCancelReason
 import org.yapyap.routing.file.port.FileCarrier
@@ -43,7 +41,7 @@ internal class DefaultFilePullCoordinator(
     private val receives: FileReceiveReader,
     private val descriptors: FileDescriptorReader,
     private val control: FileReceiveControl,
-    private val messages: MessageRepository,
+    private val fileStore: FileStore,
     private val fileCarrier: FileCarrier,
     private val pipeline: InboundMessagePipeline,
     private val receiveEvents: Flow<FileReceiveEvent>,
@@ -161,11 +159,8 @@ internal class DefaultFilePullCoordinator(
         // The orchestrator's only size decision: fetch automatically or wait for the user.
         // It is about the user's attention and disk, not the router's small/large boundary.
         for (attachment in text.attachments) {
-            if (attachment.totalBytes <= config.value.autoDownloadMaxBytes) {
-                maybePull(attachment.fileId)
-            } else {
-                markDeclined(attachment.fileId, text.messageId)
-            }
+            // Above the limit nothing is stored and no pull row exists: the GUI offers a download click.
+            if (attachment.totalBytes <= config.value.autoDownloadMaxBytes) maybePull(attachment.fileId)
         }
     }
 
@@ -174,7 +169,11 @@ internal class DefaultFilePullCoordinator(
      * `Ended` drops one, and `Missing` (no receive yet, or a stalled one) arms it.
      */
     private suspend fun pullNeed(fileId: FileId): PullNeed {
-        if (descriptors.findById(fileId)?.status == FileDescriptorStatus.HELD) return PullNeed.Held
+        when (descriptors.findById(fileId)?.status) {
+            FileDescriptorStatus.HELD -> return PullNeed.Held
+            FileDescriptorStatus.DELETED -> return PullNeed.Ended
+            FileDescriptorStatus.SOURCE_LOST, null -> Unit
+        }
         val row = receives.find(fileId) ?: return PullNeed.Missing
         return when (row.status) {
             FileReceiveStatus.READY -> PullNeed.Held
@@ -182,7 +181,6 @@ internal class DefaultFilePullCoordinator(
             FileReceiveStatus.STALLED -> PullNeed.Missing
             FileReceiveStatus.FAILED,
             FileReceiveStatus.DECLINED,
-            FileReceiveStatus.EVICTED, // Goes with the quota (Point 2.1.4).
                 -> PullNeed.Ended
         }
     }
@@ -200,12 +198,12 @@ internal class DefaultFilePullCoordinator(
         }
     }
 
-    private suspend fun markDeclined(fileId: FileId, originMessageId: MessageId) {
-        val attachment = messages.findFileAttachment(fileId) ?: return
-        control.declineUnseen(attachment, originMessageId, clock.now())
-    }
-
     override suspend fun downloadFile(fileId: FileId) {
+        when (descriptors.findById(fileId)?.status) {
+            FileDescriptorStatus.HELD -> return
+            FileDescriptorStatus.DELETED -> fileStore.clearDeleted(fileId)
+            FileDescriptorStatus.SOURCE_LOST, null -> Unit
+        }
         val now = clock.now()
         if (!control.reopen(fileId)) return
         pending.upsertPending(fileId, now)
@@ -215,7 +213,16 @@ internal class DefaultFilePullCoordinator(
     override suspend fun cancelDownload(fileId: FileId) {
         fileCarrier.abortLargeFile(fileId, LargeFileAbortReason.CANCELLED)
         pending.drop(fileId)
-        control.decline(fileId, messages.findFileAttachment(fileId), clock.now())
+        control.decline(fileId, clock.now())
+    }
+
+    override suspend fun deleteFile(fileId: FileId) {
+        if (descriptors.findById(fileId) == null) return
+        control.markFileDeleted(fileId)
+        fileCarrier.abortLargeFile(fileId, LargeFileAbortReason.CANCELLED)
+        pending.drop(fileId)
+        answerTransferAuthors(fileId, FileReceiveEnd.Cancelled(FileCancelReason.DECLINED))
+        control.deleteReceived(fileId)
     }
 
     private suspend fun sweep(now: Instant) {
@@ -233,7 +240,7 @@ internal class DefaultFilePullCoordinator(
         // is ended with an ABORT since a dead source cannot be superseded.
         val stallAfter = config.value.fileStallTimeout
         val active = receives.active()
-        // Receives that ended without a Ready or Failed event (declined, evicted) leave their
+        // Receives that ended without a Ready or Failed event (declined) leave their
         // marks behind: only active receives keep one.
         val activeIds = active.map { it.fileId }.toSet()
         progressGuard.withLock { gapMarks.keys.retainAll(activeIds) }

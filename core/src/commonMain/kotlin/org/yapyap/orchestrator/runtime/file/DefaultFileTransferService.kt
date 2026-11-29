@@ -5,21 +5,19 @@ import org.yapyap.orchestrator.file.FileDescriptorStatus
 import org.yapyap.orchestrator.file.FileReceiveReader
 import org.yapyap.orchestrator.file.FileReceiveStatus
 import org.yapyap.orchestrator.file.FileSource
-import org.yapyap.orchestrator.file.FileStore
 import org.yapyap.orchestrator.file.FileUserControl
 import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.protocol.FileId
 
 /**
- * The GUI's view of received files: reads of the receive and descriptor tables, and the user's
- * download and cancel, which the pull coordinator carries out.
+ * The GUI's view of files: reads of the receive and descriptor tables, and the user's download,
+ * cancel and delete, which the pull coordinator carries out.
  */
 internal class DefaultFileTransferService(
     private val receives: FileReceiveReader,
     private val descriptors: FileDescriptorReader,
     private val files: FileAccess,
     private val control: FileUserControl,
-    private val store: FileStore,
 ) : FileTransferService {
     override suspend fun receiveState(fileId: FileId): FileReceiveSnapshot? {
         val row = receives.find(fileId) ?: return null
@@ -38,11 +36,12 @@ internal class DefaultFileTransferService(
         if (descriptor.status != FileDescriptorStatus.HELD) return null
         val source = descriptor.source
         if (files.size(source) == null) return null
-        store.touch(fileId)
         return source
     }
 
     override suspend fun downloadFile(fileId: FileId) = control.downloadFile(fileId)
 
     override suspend fun cancelDownload(fileId: FileId) = control.cancelDownload(fileId)
+
+    override suspend fun deleteFile(fileId: FileId) = control.deleteFile(fileId)
 }

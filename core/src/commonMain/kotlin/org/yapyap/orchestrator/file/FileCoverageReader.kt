@@ -10,8 +10,8 @@ import org.yapyap.routing.file.port.FileCoverage
 internal interface FileCoverageReader {
     /**
      * The contiguous prefix plus the capped missing ranges beyond it (from zero when no receive
-     * exists yet); null when the file needs no request: held, READY, or ended (DECLINED, FAILED,
-     * EVICTED stay ended until the user re-opens them).
+     * exists yet); null when the file needs no request: held, DELETED, READY, or ended
+     * (DECLINED and FAILED stay ended until the user re-opens them).
      */
     suspend fun heldCoverage(fileId: FileId): FileCoverage?
 }

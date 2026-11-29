@@ -28,6 +28,7 @@ import org.yapyap.orchestrator.file.DefaultFileDescriptorStore
 import org.yapyap.orchestrator.file.DefaultFilePlaintextSource
 import org.yapyap.orchestrator.file.DefaultFileReceiveStore
 import org.yapyap.orchestrator.file.DefaultFileStore
+import org.yapyap.orchestrator.file.DefaultPendingFilePullStore
 import org.yapyap.orchestrator.file.FileReceiveStatus
 import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.orchestrator.file.FileUserControl
@@ -239,6 +240,7 @@ class FileRelayThreeRouterTest {
         val bobDb = openMemoryDatabase().database
         val bobReceives = DefaultFileReceiveStore(bobDb)
         val bobDescriptors = DefaultFileDescriptorStore(bobDb)
+        val bobPulls = DefaultPendingFilePullStore(bobDb)
         val bobMessages = DefaultMessageRepository(bobDb)
         val bobWork = Path(SystemTemporaryDirectory, "yapyap-relay3-bob-${Uuid.random()}")
         files.createDirectories(bobWork)
@@ -251,6 +253,7 @@ class FileRelayThreeRouterTest {
         val bobEngine = ReceiveEngine(
             receives = bobReceives,
             descriptors = bobDescriptors,
+            pullRows = bobPulls,
             crypto = crypto,
             files = files,
             paths = ReceivePaths(bobIncomingDir),
@@ -371,8 +374,8 @@ class FileRelayThreeRouterTest {
             control = object : FileUserControl {
                 override suspend fun downloadFile(fileId: FileId) = error("not used")
                 override suspend fun cancelDownload(fileId: FileId) = error("not used")
+                override suspend fun deleteFile(fileId: FileId) = error("not used")
             },
-            store = bobFileStore,
         )
 
         try {
@@ -470,6 +473,8 @@ class FileRelayThreeRouterTest {
                     keepCopy = true,
                 )
                 val fileId = descriptor.fileId
+                // The harness runs no orchestrator: Bob's ingest creates the pull row admission asks for.
+                bobPulls.upsertPending(fileId, clock.now())
 
                 aliceRouter.files.pushFile(fileId, bobAccount)
 

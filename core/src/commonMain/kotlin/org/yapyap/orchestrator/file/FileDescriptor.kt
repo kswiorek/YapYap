@@ -16,6 +16,9 @@ public enum class FileStorage {
 public enum class FileDescriptorStatus {
     HELD,
     SOURCE_LOST,
+
+    /** The user deleted the file: a permanent marker, so it is never re-fetched by itself. */
+    DELETED,
 }
 
 /**
@@ -34,5 +37,4 @@ internal data class FileDescriptor(
     val source: FileSource,
     val status: FileDescriptorStatus,
     val createdAt: Instant,
-    val lastAccessAt: Instant,
 )

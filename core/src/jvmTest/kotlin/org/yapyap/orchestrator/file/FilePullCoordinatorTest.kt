@@ -106,9 +106,11 @@ class FilePullCoordinatorTest {
         val crypto = DefaultCryptoProvider()
         val config = MutableStateFlow(orchestratorConfig)
         val store = DefaultFileStore(descriptors, crypto, files, Path(work.toString(), "store"), clock)
+        val pending = DefaultPendingFilePullStore(db, io)
         val engine = ReceiveEngine(
             receives = receives,
             descriptors = descriptors,
+            pullRows = pending,
             crypto = crypto,
             files = files,
             paths = ReceivePaths(Path(work.toString(), "incoming")),
@@ -127,11 +129,11 @@ class FilePullCoordinatorTest {
         val receiveEvents = MutableSharedFlow<FileReceiveEvent>(extraBufferCapacity = 16)
         // timeSource passed in
         val coordinator = DefaultFilePullCoordinator(
-            pending = DefaultPendingFilePullStore(db, io),
+            pending = pending,
             receives = receives,
             descriptors = descriptors,
             control = engine,
-            messages = messages,
+            fileStore = store,
             fileCarrier = router.files,
             pipeline = pipeline,
             receiveEvents = receiveEvents,
@@ -140,7 +142,7 @@ class FilePullCoordinatorTest {
             timeSource = timeSource,
         )
         return Harness(
-            DefaultPendingFilePullStore(db, io), receives, descriptors,
+            pending, receives, descriptors,
             messages, rooms, router, pipeline, coordinator, receiveEvents, source, timeSource,
         )
     }
@@ -196,9 +198,8 @@ class FilePullCoordinatorTest {
         h.receives.upsert(
             FileReceiveRow(
                 fileId = fileId, status = FileReceiveStatus.READY, totalBytes = 1_000L,
-                contiguousBytes = 1_000L, blockSize = 1024 * 1024, blockHashes = emptyList(),
+                contiguousBytes = 1_000L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
                 fileName = "img.jpg", mimeType = "image/jpeg", hashMismatches = 0,
-                originMessageId = mid,
                 createdAt = now, updatedAt = now,
             )
         )
@@ -237,7 +238,7 @@ class FilePullCoordinatorTest {
     }
 
     @Test
-    fun largeAttachment_aboveAutoDownload_landsDeclinedWithoutRequest() = runTest {
+    fun largeAttachment_aboveAutoDownload_leavesNoRowAndNoRequest() = runTest {
         val h = harness()
         val mid = MessageId(Uuid.random())
         val huge = DagPayload.Attachment(fileId, "huge.bin", "application/octet-stream", 300L * 1024 * 1024)
@@ -252,8 +253,8 @@ class FilePullCoordinatorTest {
         runCurrent()
         assertNull(h.pending.find(fileId), "no pull until the user downloads")
         assertTrue(h.router.startedFiles.isEmpty())
-        assertEquals(FileReceiveStatus.DECLINED, h.receives.find(fileId)?.status)
-        assertEquals(300L * 1024 * 1024, h.receives.find(fileId)?.totalBytes)
+        // Above the limit nothing is stored: no DECLINED row is made up from the attachment.
+        assertNull(h.receives.find(fileId))
         h.coordinator.stop()
     }
 
@@ -271,7 +272,7 @@ class FilePullCoordinatorTest {
         // even a small file above it waits for the user's download.
         assertNull(h.pending.find(fileId), "no pull until the user downloads")
         assertTrue(h.router.startedFiles.isEmpty())
-        assertEquals(FileReceiveStatus.DECLINED, h.receives.find(fileId)?.status)
+        assertNull(h.receives.find(fileId), "no row is written before an OFFER or a click")
         h.coordinator.stop()
     }
 
@@ -351,9 +352,8 @@ class FilePullCoordinatorTest {
         h.receives.upsert(
             FileReceiveRow(
                 fileId = fileId, status = FileReceiveStatus.IN_FLIGHT, totalBytes = 100L * 1024 * 1024,
-                contiguousBytes = 100L, blockSize = 1024 * 1024, blockHashes = emptyList(),
+                contiguousBytes = 100L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
                 fileName = "big.bin", mimeType = null, hashMismatches = 0,
-                originMessageId = null,
                 createdAt = now, updatedAt = now - 601.seconds,
             )
         )
@@ -374,9 +374,8 @@ class FilePullCoordinatorTest {
         h.receives.upsert(
             FileReceiveRow(
                 fileId = fileId, status = FileReceiveStatus.IN_FLIGHT, totalBytes = 1_000L,
-                contiguousBytes = 100L, blockSize = 1024 * 1024, blockHashes = emptyList(),
+                contiguousBytes = 100L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
                 fileName = "img.jpg", mimeType = "image/jpeg", hashMismatches = 0,
-                originMessageId = null,
                 // Silent for longer than fileStallTimeout (10 min): the gap trigger fires.
                 createdAt = now - 11.minutes, updatedAt = now - 11.minutes,
             )
@@ -401,9 +400,8 @@ class FilePullCoordinatorTest {
         h.receives.upsert(
             FileReceiveRow(
                 fileId = fileId, status = FileReceiveStatus.IN_FLIGHT, totalBytes = 1_000L,
-                contiguousBytes = 100L, blockSize = 1024 * 1024, blockHashes = emptyList(),
+                contiguousBytes = 100L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
                 fileName = "img.jpg", mimeType = "image/jpeg", hashMismatches = 0,
-                originMessageId = null,
                 createdAt = now, updatedAt = now,
             )
         )
@@ -421,9 +419,8 @@ class FilePullCoordinatorTest {
         h.receives.upsert(
             FileReceiveRow(
                 fileId = fileId, status = FileReceiveStatus.STALLED, totalBytes = 1_000L,
-                contiguousBytes = 100L, blockSize = 1024 * 1024, blockHashes = emptyList(),
+                contiguousBytes = 100L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
                 fileName = "img.jpg", mimeType = "image/jpeg", hashMismatches = 1,
-                originMessageId = null,
                 createdAt = now, updatedAt = now,
             )
         )
@@ -444,9 +441,8 @@ class FilePullCoordinatorTest {
         h.receives.upsert(
             FileReceiveRow(
                 fileId = fileId, status = FileReceiveStatus.STALLED, totalBytes = 1_000L,
-                contiguousBytes = 100L, blockSize = 1024 * 1024, blockHashes = emptyList(),
+                contiguousBytes = 100L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
                 fileName = "img.jpg", mimeType = "image/jpeg", hashMismatches = 1,
-                originMessageId = null,
                 createdAt = now, updatedAt = now,
             )
         )
@@ -470,9 +466,8 @@ class FilePullCoordinatorTest {
         h.receives.upsert(
             FileReceiveRow(
                 fileId = fileId, status = FileReceiveStatus.STALLED, totalBytes = 1_000L,
-                contiguousBytes = 100L, blockSize = 1024 * 1024, blockHashes = emptyList(),
+                contiguousBytes = 100L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
                 fileName = "img.jpg", mimeType = "image/jpeg", hashMismatches = 1,
-                originMessageId = null,
                 createdAt = now, updatedAt = now,
             )
         )
@@ -495,9 +490,8 @@ class FilePullCoordinatorTest {
         h.receives.upsert(
             FileReceiveRow(
                 fileId = fileId, status = FileReceiveStatus.IN_FLIGHT, totalBytes = 1_000L,
-                contiguousBytes = 100L, blockSize = 1024 * 1024, blockHashes = emptyList(),
+                contiguousBytes = 100L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
                 fileName = "img.jpg", mimeType = "image/jpeg", hashMismatches = 0,
-                originMessageId = null,
                 createdAt = now, updatedAt = now,
             )
         )
@@ -524,9 +518,8 @@ class FilePullCoordinatorTest {
         h.receives.upsert(
             FileReceiveRow(
                 fileId = fileId, status = FileReceiveStatus.IN_FLIGHT, totalBytes = 1_000L,
-                contiguousBytes = 0L, blockSize = 1024 * 1024, blockHashes = emptyList(),
+                contiguousBytes = 0L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
                 fileName = "img.jpg", mimeType = "image/jpeg", hashMismatches = 0,
-                originMessageId = null,
                 createdAt = now, updatedAt = now,
             )
         )
@@ -549,9 +542,8 @@ class FilePullCoordinatorTest {
         h.receives.upsert(
             FileReceiveRow(
                 fileId = fileId, status = FileReceiveStatus.IN_FLIGHT, totalBytes = 1_000L,
-                contiguousBytes = 100L, blockSize = 1024 * 1024, blockHashes = emptyList(),
+                contiguousBytes = 100L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
                 fileName = "img.jpg", mimeType = "image/jpeg", hashMismatches = 0,
-                originMessageId = null,
                 // Last written long past the stall timeout: a check keyed on updatedAt would fire.
                 createdAt = now - 11.minutes, updatedAt = now - 11.minutes,
             )
@@ -577,9 +569,8 @@ class FilePullCoordinatorTest {
         h.receives.upsert(
             FileReceiveRow(
                 fileId = fileId, status = FileReceiveStatus.IN_FLIGHT, totalBytes = 10_000L,
-                contiguousBytes = 0L, blockSize = 1024 * 1024, blockHashes = emptyList(),
+                contiguousBytes = 0L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
                 fileName = "img.jpg", mimeType = "image/jpeg", hashMismatches = 0,
-                originMessageId = null,
                 createdAt = now, updatedAt = now,
             )
         )
@@ -606,9 +597,8 @@ class FilePullCoordinatorTest {
         h.receives.upsert(
             FileReceiveRow(
                 fileId = fileId, status = FileReceiveStatus.DECLINED, totalBytes = 1_000L,
-                contiguousBytes = 0L, blockSize = 1024 * 1024, blockHashes = emptyList(),
+                contiguousBytes = 0L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
                 fileName = "img.jpg", mimeType = "image/jpeg", hashMismatches = 0,
-                originMessageId = null,
                 createdAt = now, updatedAt = now,
             )
         )
@@ -699,9 +689,8 @@ class FilePullCoordinatorTest {
         h.receives.upsert(
             FileReceiveRow(
                 fileId = fileId, status = FileReceiveStatus.IN_FLIGHT, totalBytes = 1_000L,
-                contiguousBytes = 100L, blockSize = 1024 * 1024, blockHashes = emptyList(),
+                contiguousBytes = 100L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
                 fileName = "img.jpg", mimeType = null, hashMismatches = 0,
-                originMessageId = null,
                 createdAt = now, updatedAt = now,
             )
         )
@@ -727,7 +716,6 @@ class FilePullCoordinatorTest {
                 totalBytes = totalBytes, blockSize = 1024 * 1024, blockHashes = emptyList(),
                 storage = FileStorage.COPY, source = FileSource.LocalPath(Path("/tmp/img.jpg")),
                 status = FileDescriptorStatus.HELD, createdAt = now,
-                lastAccessAt = now,
             )
         )
     }

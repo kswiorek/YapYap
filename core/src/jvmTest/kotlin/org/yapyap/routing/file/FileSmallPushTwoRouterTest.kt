@@ -28,6 +28,7 @@ import org.yapyap.orchestrator.file.DefaultFileDescriptorStore
 import org.yapyap.orchestrator.file.DefaultFilePlaintextSource
 import org.yapyap.orchestrator.file.DefaultFileReceiveStore
 import org.yapyap.orchestrator.file.DefaultFileStore
+import org.yapyap.orchestrator.file.DefaultPendingFilePullStore
 import org.yapyap.orchestrator.file.FileReceiveStatus
 import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.orchestrator.file.FileUserControl
@@ -213,6 +214,7 @@ class FileSmallPushTwoRouterTest {
         val bobReceives = DefaultFileReceiveStore(bobDb)
         val bobDescriptors = DefaultFileDescriptorStore(bobDb)
         val bobMessages = DefaultMessageRepository(bobDb)
+        val bobPulls = DefaultPendingFilePullStore(bobDb)
         val bobWork = Path(SystemTemporaryDirectory, "yapyap-file-local-bob-${Uuid.random()}")
         files.createDirectories(bobWork)
         val bobStoreDir = Path(bobWork.toString(), "store")
@@ -224,6 +226,7 @@ class FileSmallPushTwoRouterTest {
         val bobEngine = ReceiveEngine(
             receives = bobReceives,
             descriptors = bobDescriptors,
+            pullRows = bobPulls,
             crypto = crypto,
             files = files,
             paths = ReceivePaths(bobIncomingDir),
@@ -286,7 +289,7 @@ class FileSmallPushTwoRouterTest {
             DefaultFilePlaintextSource(bobDescriptors, bobFileStore, files, crypto),
             bobDb,
         )
-        // Bob only reads receive state here; download and cancel are not exercised.
+        // Bob only reads receive state here; download, cancel and delete are not exercised.
         val bobFiles = DefaultFileTransferService(
             receives = bobReceives,
             descriptors = bobDescriptors,
@@ -294,8 +297,8 @@ class FileSmallPushTwoRouterTest {
             control = object : FileUserControl {
                 override suspend fun downloadFile(fileId: FileId) = error("not used")
                 override suspend fun cancelDownload(fileId: FileId) = error("not used")
+                override suspend fun deleteFile(fileId: FileId) = error("not used")
             },
-            store = bobFileStore,
         )
 
         try {
@@ -340,6 +343,9 @@ class FileSmallPushTwoRouterTest {
                 )
                 val fileId = descriptor.fileId
 
+                // The harness runs no orchestrator: Bob's ingest decision (≤ autoDownloadMaxBytes)
+                // creates the pull row the OFFER's admission asks for.
+                bobPulls.upsertPending(fileId, clock.now())
                 aliceRouter.files.pushFile(fileId, bobAccount)
                 val maybeSnapshot = withTimeout(timeout) {
                     var latest = bobFiles.receiveState(fileId)

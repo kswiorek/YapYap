@@ -170,12 +170,10 @@ internal class DatabaseFactory(
                     storageAdapter = EnumColumnAdapter(),
                     statusAdapter = EnumColumnAdapter(),
                     created_atAdapter = InstantEpochSecondsAdapter,
-                    last_access_atAdapter = InstantEpochSecondsAdapter,
                 ),
                 file_receivesAdapter = File_receives.Adapter(
                     file_idAdapter = FileIdAdapter(),
                     statusAdapter = EnumColumnAdapter(),
-                    origin_message_idAdapter = MessageIdAdapter,
                     created_atAdapter = InstantEpochSecondsAdapter,
                     updated_atAdapter = InstantEpochSecondsAdapter,
                 ),

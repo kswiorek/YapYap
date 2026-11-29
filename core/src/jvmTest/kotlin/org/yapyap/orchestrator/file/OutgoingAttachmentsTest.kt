@@ -14,7 +14,6 @@ import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.orchestrator.file.io.JvmFileAccess
 import org.yapyap.orchestrator.file.io.PositionedHandle
-import org.yapyap.orchestrator.file.receive.FileQuota
 import org.yapyap.orchestrator.runtime.message.PickedFile
 import org.yapyap.orchestrator.runtime.message.SendRefusal
 import org.yapyap.orchestrator.store.DefaultMessageRepository
@@ -33,6 +32,7 @@ import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.uuid.Uuid
@@ -48,12 +48,29 @@ private class NoopCarrier : FileCarrier {
     override suspend fun endIncoming(fileId: FileId, end: org.yapyap.routing.file.port.FileReceiveEnd) = Unit
 }
 
-/** Records what quota would spare at each call: the explicit keep set plus every pinned file. */
-private class RecordingQuota(private val pins: FilePins) : FileQuota {
-    val keeps = mutableListOf<Set<FileId>>()
-    override suspend fun enforceQuota(keep: Set<FileId>) {
-        keeps += keep + pins.pinned()
+/** Records the descriptors imports created, so a test can assert they are gone after a release. */
+private class RecordingDescriptorStore(
+    private val delegate: FileDescriptorStore,
+) : FileDescriptorStore {
+    val imported = mutableSetOf<FileId>()
+
+    override suspend fun findById(fileId: FileId): FileDescriptor? = delegate.findById(fileId)
+
+    override suspend fun deleted(): List<FileDescriptor> = delegate.deleted()
+
+    override suspend fun upsert(descriptor: FileDescriptor) {
+        imported += descriptor.fileId
+        delegate.upsert(descriptor)
     }
+
+    override suspend fun deleteById(fileId: FileId) = delegate.deleteById(fileId)
+
+    override suspend fun setStatus(fileId: FileId, status: FileDescriptorStatus) =
+        delegate.setStatus(fileId, status)
+
+    override suspend fun markSourceLost(fileId: FileId) = delegate.markSourceLost(fileId)
+
+    override suspend fun markHeld(descriptor: FileDescriptor) = delegate.markHeld(descriptor)
 }
 
 class OutgoingAttachmentsTest {
@@ -64,8 +81,8 @@ class OutgoingAttachmentsTest {
         val db: YapYapDatabase,
         val storeDir: Path,
         val work: Path,
-        val descriptors: DefaultFileDescriptorStore,
-        val quota: RecordingQuota,
+        val descriptors: RecordingDescriptorStore,
+        val pins: FilePins,
         val svc: DefaultOutgoingAttachments,
     )
 
@@ -74,20 +91,18 @@ class OutgoingAttachmentsTest {
         val work = Path(SystemTemporaryDirectory.toString(), "yapyap-send-${Uuid.random()}")
         files.createDirectories(work)
         val storeDir = Path(work.toString(), "store")
-        val descriptors = DefaultFileDescriptorStore(db)
+        val descriptors = RecordingDescriptorStore(DefaultFileDescriptorStore(db))
         val store = DefaultFileStore(descriptors, crypto, access, storeDir)
         val pins = FilePins()
-        val quota = RecordingQuota(pins)
         val svc = DefaultOutgoingAttachments(
             store,
-            quota,
             pins,
             descriptors,
             access,
             NoopCarrier(),
             DefaultMessageRepository(db)
         )
-        return Rig(db, storeDir, work, descriptors, quota, svc)
+        return Rig(db, storeDir, work, descriptors, pins, svc)
     }
 
     private suspend fun writeSource(dir: Path, name: String, size: Int): Path {
@@ -133,7 +148,10 @@ class OutgoingAttachmentsTest {
         val result = r.svc.prepare(listOf(picked(first), picked(gone)), onProgress = { _, _ -> })
         assertIs<SendRefusal.FileUnreadable>(assertIs<PrepareResult.Refused>(result).refusal)
         assertEquals(emptyList(), storeFileNames(r.storeDir), "the first file's copy must be released")
-        assertTrue(r.descriptors.copyDescriptorsLeastRecentlyUsed().isEmpty())
+        assertTrue(
+            r.descriptors.imported.isNotEmpty() && r.descriptors.imported.none { r.descriptors.findById(it) != null },
+            "no descriptor survives the release: ${r.descriptors.imported}",
+        )
     }
 
     @Test
@@ -175,11 +193,14 @@ class OutgoingAttachmentsTest {
         assertEquals(2, storeFileNames(r.storeDir).size, "first copy and second tmp exist mid-hash")
         job.cancelAndJoin()
         assertEquals(emptyList(), storeFileNames(r.storeDir), "cancel must leave no copy")
-        assertTrue(r.descriptors.copyDescriptorsLeastRecentlyUsed().isEmpty())
+        assertTrue(
+            r.descriptors.imported.isNotEmpty() && r.descriptors.imported.none { r.descriptors.findById(it) != null },
+            "no descriptor survives the cancel: ${r.descriptors.imported}",
+        )
     }
 
     @Test
-    fun progress_isPerByte_andQuotaKeepsTheSendsCopies() = runTest {
+    fun progress_isPerByte_andTheSendsCopiesStayHeld() = runTest {
         val r = rig()
         val a = writeSource(r.work, "a.bin", 3_000_000)
         val b = writeSource(r.work, "b.bin", 1_000_000)
@@ -189,7 +210,11 @@ class OutgoingAttachmentsTest {
         assertTrue(progress.size > 20, "progress must move while a file hashes, got ${progress.size} updates")
         assertEquals(progress, progress.sortedBy { it.first })
         assertEquals(4_000_000L to 4_000_000L, progress.last())
-        assertEquals(attachments.map { it.fileId }.toSet(), r.quota.keeps.single())
+        assertEquals(attachments.map { it.fileId }.toSet(), r.pins.pinned(), "the send's copies stay pinned")
+        for (attachment in attachments) {
+            assertNotNull(r.descriptors.findById(attachment.fileId), "a prepared copy is held")
+        }
+        assertEquals(attachments.map { it.fileId.value }.toSet(), storeFileNames(r.storeDir).toSet())
     }
 
     @Test

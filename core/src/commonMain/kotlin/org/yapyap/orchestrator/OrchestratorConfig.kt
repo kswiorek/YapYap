@@ -2,7 +2,6 @@ package org.yapyap.orchestrator
 
 import kotlinx.serialization.Serializable
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -24,13 +23,6 @@ internal data class OrchestratorConfig(
      * advance for this long goes STALLED and the request path re-opens.
      */
     val fileStallTimeout: Duration = 10.minutes,
-    /**
-     * How long a receive no message references is kept before it is deleted (design invariant 25):
-     * a pushed or relayed file can arrive before the message that references it.
-     */
-    val unreferencedFileRetention: Duration = 2.days,
-    /** Quota over the store's copies; references are never deleted by retention. */
-    val storeQuotaBytes: Long = 1024L * 1024L * 1024L,
     /** Staging bound (design §8): chunks beyond the prefix that cannot extend it are deferred past this. */
     val maxStagedBytes: Long = 32L * 1024L * 1024L,
     /** Block mismatches before a receive fails (design §8). */
@@ -77,14 +69,9 @@ internal data class OrchestratorConfig(
         require(syncGracePeriod >= Duration.ZERO) { "syncGracePeriodSeconds must be >= 0" }
         require(fileSweepInterval > Duration.ZERO) { "fileSweepInterval must be > 0" }
         require(fileStallTimeout > Duration.ZERO) { "fileStallTimeout must be > 0" }
-        require(unreferencedFileRetention > Duration.ZERO) { "unreferencedFileRetention must be > 0" }
-        require(storeQuotaBytes > 0) { "storeQuotaBytes must be > 0" }
         require(maxStagedBytes > 0) { "maxStagedBytes must be > 0" }
         require(fileHashRetryLimit > 0) { "fileHashRetryLimit must be > 0" }
         require(autoDownloadMaxBytes >= 0) { "autoDownloadMaxBytes must be >= 0" }
-        // A file fetched without asking must fit the quota, or the next quota run evicts it
-        // right after it arrived (design §10).
-        require(storeQuotaBytes >= autoDownloadMaxBytes) { "storeQuotaBytes must hold an auto-downloaded file" }
         require(fileCheckpointBytes > 0) { "fileCheckpointBytes must be > 0" }
         require(fileCheckpointInterval > Duration.ZERO) { "fileCheckpointInterval must be > 0" }
         require(maxStagedBytes >= fileCheckpointBytes) { "maxStagedBytes must hold a checkpoint's worth" }

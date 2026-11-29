@@ -107,7 +107,6 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
-import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -226,6 +225,7 @@ class FileLargePullTwoRouterTest {
         val engine = ReceiveEngine(
             receives = receives,
             descriptors = descriptors,
+            pullRows = pending,
             crypto = crypto,
             files = files,
             paths = ReceivePaths(incomingDir),
@@ -280,7 +280,7 @@ class FileLargePullTwoRouterTest {
             receives = receives,
             descriptors = descriptors,
             control = engine,
-            messages = messages,
+            fileStore = fileStore,
             fileCarrier = router.files,
             pipeline = pipeline,
             receiveEvents = engine.receiveEvents,
@@ -292,7 +292,6 @@ class FileLargePullTwoRouterTest {
             descriptors = descriptors,
             files = files,
             control = coordinator,
-            store = fileStore,
         )
         return Node(
             router, coordinator, engine, facade, db, receives, descriptors, messages, rooms, pending,
@@ -601,8 +600,8 @@ class FileLargePullTwoRouterTest {
             val fileId = payload.attachments.single().fileId
             mesh.bob.pipeline.emit(IngestResult.Inserted(payload))
             delay(3000.milliseconds)
-            // Gated: local DECLINED, no request, no fetch frames anywhere.
-            assertEquals(FileReceiveStatus.DECLINED, mesh.bob.receives.find(fileId)?.status)
+            // Gated: nothing is stored and no request or fetch starts before the click.
+            assertNull(mesh.bob.receives.find(fileId), "above the limit nothing is stored")
             assertNull(mesh.bob.pending.find(fileId))
             assertTrue(mesh.bob.webRtc.openSessionCalls.isEmpty())
             assertTrue(mesh.fetchFromOffsets.isEmpty())

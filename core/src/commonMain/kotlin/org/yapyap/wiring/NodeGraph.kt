@@ -33,7 +33,6 @@ import org.yapyap.orchestrator.file.DefaultFileStore
 import org.yapyap.orchestrator.file.DefaultOutgoingAttachments
 import org.yapyap.orchestrator.file.DefaultPendingFilePullStore
 import org.yapyap.orchestrator.file.FilePins
-import org.yapyap.orchestrator.file.receive.FileRetention
 import org.yapyap.orchestrator.file.receive.ReceiveEngine
 import org.yapyap.orchestrator.file.receive.ReceivePaths
 import org.yapyap.orchestrator.fold.global.DefaultGlobalEventProjector
@@ -150,9 +149,11 @@ internal class NodeGraph(
         rooms = roomRepository,
     )
     private val receivePaths = ReceivePaths(incomingDir = layout.fileIncomingDirectory)
+    private val pendingFilePullStore = DefaultPendingFilePullStore(database)
     private val fileReceiveEngine = ReceiveEngine(
         receives = fileReceiveStore,
         descriptors = fileDescriptorStore,
+        pullRows = pendingFilePullStore,
         crypto = crypto,
         files = fileAccess,
         paths = receivePaths,
@@ -161,17 +162,6 @@ internal class NodeGraph(
         clock = clock,
     )
     private val filePins = FilePins()
-    private val fileRetention = FileRetention(
-        receives = fileReceiveStore,
-        descriptors = fileDescriptorStore,
-        messages = messageRepository,
-        engine = fileReceiveEngine,
-        fileStore = fileStore,
-        receiveEvents = fileReceiveEngine.receiveEvents,
-        config = config.orchestratorConfig,
-        clock = clock,
-        pins = filePins,
-    )
     private val fileRequestSource = DefaultFileRequestSource(
         messages = messageRepository,
         visibility = roomVisibility,
@@ -303,13 +293,12 @@ internal class NodeGraph(
     )
 
     // File pull trigger: when to ask for a file, through the router's file carrier.
-    private val pendingFilePullStore = DefaultPendingFilePullStore(database)
     private val filePullCoordinator = DefaultFilePullCoordinator(
         pending = pendingFilePullStore,
         receives = fileReceiveStore,
         descriptors = fileDescriptorStore,
         control = fileReceiveEngine,
-        messages = messageRepository,
+        fileStore = fileStore,
         fileCarrier = router.files,
         pipeline = pipeline,
         receiveEvents = fileReceiveEngine.receiveEvents,
@@ -361,7 +350,6 @@ internal class NodeGraph(
     // Outgoing attachments: import + classification + pushes, owned by the file service.
     private val outgoingAttachments = DefaultOutgoingAttachments(
         fileStore = fileStore,
-        quota = fileRetention,
         pins = filePins,
         descriptors = fileDescriptorStore,
         access = fileAccess,
@@ -391,7 +379,6 @@ internal class NodeGraph(
             roomEventProjector = roomEventProjector,
             roomRepository = roomRepository,
             localDeviceType = bootConfig.localDeviceType,
-            fileStore = fileStore,
             outgoingAttachments = outgoingAttachments,
             fileReceives = fileReceiveStore,
             fileDescriptors = fileDescriptorStore,
@@ -408,7 +395,6 @@ internal class NodeGraph(
         maintenance.start(scope)
         // The receive engine recovers before routing accepts FILE envelopes: ingest defers until done.
         fileReceiveEngine.start(scope)
-        fileRetention.start(scope)
         router.start()
         AppLog.info(
             component = LogComponent.ORCHESTRATOR,
@@ -437,7 +423,6 @@ internal class NodeGraph(
     override suspend fun stop() {
         runtime?.stop()
         filePullCoordinator.stop()
-        fileRetention.stop()
         fileReceiveEngine.stop()
         router.stop()
     }

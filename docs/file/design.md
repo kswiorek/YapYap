@@ -884,10 +884,10 @@ check**. Preallocation is sparse on most filesystems, so it stats the volume, no
 
 - Small files auto-accept.
 - A large file is pulled only when the device decides to: automatically at or below its `autoDownloadMaxBytes` (§15),
-  otherwise on a user click. Cancelling a large file's download means never pulling it: the receive row goes DECLINED
-  locally, and
-  nothing goes on the wire.
-- Each device decides on its own (no to 100 GB on the phone, yes on the PC), and a user re-open pulls it later.
+  otherwise on a user click. Cancelling aborts a live pull and drops the pull row; a receive already in progress goes
+  DECLINED (its `.part` and staged rows dropped, the transfer authors CANCELled), so a late relay copy is refused.
+  Nothing is recorded when nothing was being fetched.
+- Each device decides on its own (no to 100 GB on the phone, yes on the PC), and a user download pulls it later.
 
 **Completeness → READY.**
 
@@ -899,10 +899,12 @@ check**. Preallocation is sparse on most filesystems, so it stats the volume, no
 
   Both are politeness, bounded by the TTL.
 
-**A file nobody references is not kept.** A small OFFER is accepted before, or without, its message, so a device can be
-handed files no message mentions. A receive row whose `origin_message_id` is still empty after
-`unreferencedFileRetention` is deleted, with its `.part` or finished file. v1 has no bare transfers (§10), so a
-legitimate file always gets its message within that time.
+**Admission follows the pull row.** The pull row (`pending_file_pulls`) is this device's record that it wants the
+file: it is created when a message whose attachment is at or below `autoDownloadMaxBytes` is ingested, or when the
+user clicks download. The receive engine refuses an OFFER with no receive row and no pull row (`FILE_OFFER_UNWANTED`),
+so a file cannot arrive before, or without, the message that references it. Unlike sync, an early OFFER is refused,
+not kept: the pull row created a moment later fires after `filePullDelay`, and the holder serves a fresh seal. A
+DELETED descriptor is refused the same way, permanently.
 
 **A hash mismatch costs one block, not the file.**
 
@@ -966,7 +968,8 @@ sync): a message references a `fileId` with no completed local file and no recei
       just as the sync coordinator's rows never schedule (routing's `sync_attempts` owns that).
 - **STALLED is re-requestable**: something broke, so try again (a hash mismatch below the retry limit lands here too,
   §8). A stalled file re-asks once, not on every sweep, so routing's backoff holds.
-- **DECLINED and FAILED are refused.** A file the user declined, or one that exhausted its retries, is never
+- **DECLINED and FAILED are refused.** A file the user cancelled a download of, or one that exhausted its retries, is
+  never
   auto-resurrected; it needs a user re-open.
 - **Dedup by `fileId`**: message duplicates create one row.
 
@@ -1055,7 +1058,7 @@ declined children read in one statement, composed by the store that owns the tab
 
 **Relays are not candidates.** They are transient push caches with forget-after-delivery semantics.
 
-## 10. Storage and retention
+## 10. Storage and deletion
 
 **Sender and holder: the GUI picks, the core does the rest.** The GUI owns only the platform file chooser and a **"keep
 a copy" checkbox**. The checkbox default is the GUI's own preference, not core config, and the orchestrator's send API
@@ -1066,24 +1069,28 @@ requires the choice:
   of extra space is worth that for memes and photos.
 - **Reference.** The descriptor records the original's path (on Android, a persistable URI permission), and the file is
   hashed in place. Nothing is duplicated, which matters at 100 GB.
-    - The store does not own it: it is outside the quota and never deleted by retention.
+    - The store does not own it: `delete`/`markDeleted` only touch its descriptor, never the original.
     - If the original is moved, deleted or edited, the block check while serving catches it (§9), and the descriptor
       goes
       SOURCE_LOST. This device stops serving it, the message still shows the attachment, and other holders may still
       serve it.
 
-Either way the store (`FileStore`) owns its directory layout; the orchestrator owns retention and quota, **vending
-sources and metadata to the GUI** for rendering; the GUI never writes into the store. Hashing 100 GB takes minutes, so
-the message is published once the `fileId` is known, and the GUI shows the attachment as preparing until then.
+Either way the store (`FileStore`) owns its directory layout; the orchestrator **vends sources and metadata to the
+GUI** for rendering, and the GUI never writes into the store. Hashing 100 GB takes minutes, so the message is published
+once the `fileId` is known, and the GUI shows the attachment as preparing until then.
 
-**Keep forever** is the default policy. Serverlessness forces it: the bytes are on a device or nowhere, and there is no
-lazy-loading when a user scrolls back a year.
+**Keep forever** is the policy. Serverlessness forces it: the bytes are on a device or nowhere, and there is no
+lazy-loading when a user scrolls back a year. There is no time-based cleanup and no quota: a file is kept while a
+message
+references it or a send is preparing it, and otherwise until the user deletes it.
 
-- The knob is a per-account quota with LRU above it.
-- A file the quota evicts goes `EVICTED`: its descriptor is removed, and this device stops serving it. The message still
-  shows the attachment.
-- An evicted file is fetched again only when the user opens it, never automatically; otherwise the quota would evict
-  and re-fetch in a loop.
+- **Delete.** `deleteFile` marks the descriptor DELETED (the marker outlives the bytes, so the file is never
+  re-downloaded as if it were merely missing), cancels its transfers, and drops the receive row. Only `downloadFile`
+  undoes it.
+- **Manual removal.** A file removed from the app directory by hand is *missing*, not deleted: serving marks it
+  SOURCE_LOST and it is re-fetched normally.
+- The send side releases an attachment when its send fails or is cancelled: the last unpin deletes the descriptor and
+  any copy, unless a message references it.
 
 Other storage:
 
@@ -1159,25 +1166,25 @@ own traffic.
 
 ### Module layout
 
-| Layer                       | Owns                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-|-----------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `protocol`                  | `FileHeader` (§3.2: the hop headers, `TransferShape`, the `FileSeal` and `FileRequest` contents, `MIN_FILE_CHUNK_SIZE_BYTES`); `Text.attachments` (§3.1); the `fileId` construction and the block-size rule (`FileIds`, §2); the large-path frames `LargeFileFrame` (§6.6); codecs and round-trip tests                                                                                                                                                                  |
-| `crypto`                    | incremental SHA-256 on `CryptoProvider` (§2)                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `protection`                | `FileProtection` (§4): sealing and opening seals, sealing and opening REQUESTs, chunk AEAD under the seal key                                                                                                                                                                                                                                                                                                                                                            |
-| `routing/file`              | `FileService` (the `FileCarrier` itself), with its sub-packages:                                                                                                                                                                                                                                                                                                                                                                                                         |
-|                             | `seal/` — `SealRegistry`: seals, the deposit round, hand-off, delivery, account-level events                                                                                                                                                                                                                                                                                                                                                                             |
-|                             | `transfer/` — `TransferEngine` + `OutgoingTransferSession` over a `ChunkSource` (`SealChunkSource`, `RelayChunkSource`)                                                                                                                                                                                                                                                                                                                                                  |
-|                             | `inbound/` — `FileInboundHandler`: every incoming hop, the shared checks, dispatch to its `TransferSink` (`TargetSide` or the relay's `RelayDoor`); `FileServeHandler`                                                                                                                                                                                                                                                                                                   |
-|                             | `relay/` — `RelayDoor` (admission, budget, parking) and `RelayForwards` (forward when whole, forget when done)                                                                                                                                                                                                                                                                                                                                                           |
-|                             | `large/` — `LargeFileService` (the face), `LargeFileChannels`, `LargeFileMux`, `LargeFileRequester`, `LargeFileHolder`, `LargeFileAdmissionGate`, `LargeFileChannelIo`                                                                                                                                                                                                                                                                                                   |
-|                             | the package root — `FilePackets` (every FILE envelope built in one place), `FilePullProcessor` with `FileRequestStrategy` and `LargeFileStrategy` on the shared candidate core                                                                                                                                                                                                                                                                                           |
-|                             | `port/` — the orchestrator seam: `FileCarrier`, `FilePlaintextSource`, `FileIngestPort`, `FileRequestSource` and their types                                                                                                                                                                                                                                                                                                                                             |
-| `routing/store`             | the file stores, each named for its type: `FileSealStore`, `FileTransferStore`, `FileIncomingStore` (incoming seals, every incoming hop, the relay's ciphertext), `FilePullAttemptStore` (with its candidate views); data types in `FileStoreTypes.kt`                                                                                                                                                                                                                   |
-| `orchestrator/file`         | the file machinery: `FileIds` block hashing, descriptors, the block-checking plaintext source, the file store (copies and references, quota and retention, §10), the receive engine (`receive/`: coverage, staging, checkpoints, block verification, READY), the auto-download decision, the pull trigger and coordinator, the serve gate; stores: `file_descriptors`, `file_receives`, `file_receive_chunks`, `pending_file_pulls`; the DAG fills `message_attachments` |
-| `orchestrator/runtime/file` | the GUI-facing facade `FileTransferService` over `orchestrator/file`. Sending goes through `MessagingService.sendMessage` with picked files; progress display and open land with the GUI surface ([`../gui-api.md`](../gui-api.md))                                                                                                                                                                                                                                      |
-| `orchestrator/file/io`      | the chunk-shaped read/write boundary over kotlinx.io, plus the positioned read (§11)                                                                                                                                                                                                                                                                                                                                                                                     |
-| `transport/webrtc`          | a file channel kind opened per pull by either side, carrying raw frames; `awaitBufferedBelow`; channel close events                                                                                                                                                                                                                                                                                                                                                      |
-| `wiring`                    | `FileLimits` (chunk size, large frame size, seal budget, chained from the transport limits like `MessageLimits`); the storage-pledge split; the config invariants                                                                                                                                                                                                                                                                                                        |
+| Layer                       | Owns                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+|-----------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `protocol`                  | `FileHeader` (§3.2: the hop headers, `TransferShape`, the `FileSeal` and `FileRequest` contents, `MIN_FILE_CHUNK_SIZE_BYTES`); `Text.attachments` (§3.1); the `fileId` construction and the block-size rule (`FileIds`, §2); the large-path frames `LargeFileFrame` (§6.6); codecs and round-trip tests                                                                                                                                                     |
+| `crypto`                    | incremental SHA-256 on `CryptoProvider` (§2)                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `protection`                | `FileProtection` (§4): sealing and opening seals, sealing and opening REQUESTs, chunk AEAD under the seal key                                                                                                                                                                                                                                                                                                                                               |
+| `routing/file`              | `FileService` (the `FileCarrier` itself), with its sub-packages:                                                                                                                                                                                                                                                                                                                                                                                            |
+|                             | `seal/` — `SealRegistry`: seals, the deposit round, hand-off, delivery, account-level events                                                                                                                                                                                                                                                                                                                                                                |
+|                             | `transfer/` — `TransferEngine` + `OutgoingTransferSession` over a `ChunkSource` (`SealChunkSource`, `RelayChunkSource`)                                                                                                                                                                                                                                                                                                                                     |
+|                             | `inbound/` — `FileInboundHandler`: every incoming hop, the shared checks, dispatch to its `TransferSink` (`TargetSide` or the relay's `RelayDoor`); `FileServeHandler`                                                                                                                                                                                                                                                                                      |
+|                             | `relay/` — `RelayDoor` (admission, budget, parking) and `RelayForwards` (forward when whole, forget when done)                                                                                                                                                                                                                                                                                                                                              |
+|                             | `large/` — `LargeFileService` (the face), `LargeFileChannels`, `LargeFileMux`, `LargeFileRequester`, `LargeFileHolder`, `LargeFileAdmissionGate`, `LargeFileChannelIo`                                                                                                                                                                                                                                                                                      |
+|                             | the package root — `FilePackets` (every FILE envelope built in one place), `FilePullProcessor` with `FileRequestStrategy` and `LargeFileStrategy` on the shared candidate core                                                                                                                                                                                                                                                                              |
+|                             | `port/` — the orchestrator seam: `FileCarrier`, `FilePlaintextSource`, `FileIngestPort`, `FileRequestSource` and their types                                                                                                                                                                                                                                                                                                                                |
+| `routing/store`             | the file stores, each named for its type: `FileSealStore`, `FileTransferStore`, `FileIncomingStore` (incoming seals, every incoming hop, the relay's ciphertext), `FilePullAttemptStore` (with its candidate views); data types in `FileStoreTypes.kt`                                                                                                                                                                                                      |
+| `orchestrator/file`         | the file machinery: `FileIds` block hashing, descriptors, the block-checking plaintext source, the file store (copies and references, delete, §10), the receive engine (`receive/`: coverage, staging, checkpoints, block verification, READY), the auto-download decision, the pull trigger and coordinator, the serve gate; stores: `file_descriptors`, `file_receives`, `file_receive_chunks`, `pending_file_pulls`; the DAG fills `message_attachments` |
+| `orchestrator/runtime/file` | the GUI-facing facade `FileTransferService` over `orchestrator/file`. Sending goes through `MessagingService.sendMessage` with picked files; progress display and open land with the GUI surface ([`../gui-api.md`](../gui-api.md))                                                                                                                                                                                                                         |
+| `orchestrator/file/io`      | the chunk-shaped read/write boundary over kotlinx.io, plus the positioned read (§11)                                                                                                                                                                                                                                                                                                                                                                        |
+| `transport/webrtc`          | a file channel kind opened per pull by either side, carrying raw frames; `awaitBufferedBelow`; channel close events                                                                                                                                                                                                                                                                                                                                         |
+| `wiring`                    | `FileLimits` (chunk size, large frame size, seal budget, chained from the transport limits like `MessageLimits`); the storage-pledge split; the config invariants                                                                                                                                                                                                                                                                                           |
 
 Within the orchestrator, the split follows the layer's own shape. The machinery is `orchestrator/file`, a domain package
 beside `dag` and `sync`, and the GUI reaches it only through `FileTransferService` in `orchestrator/runtime/file`: a
@@ -1201,15 +1208,14 @@ file_descriptors (                              -- the permanent store index: wh
   file_id PK, file_name, mime_type, total_bytes, block_size, block_hashes BLOB,
   storage,                                      -- COPY | REFERENCE (§10)
   path, path_kind,                              -- store path, or the original's path / content URI (typed, not sniffed)
-  status,                                       -- HELD | SOURCE_LOST
-  created_at, last_access_at                    -- LRU over copies only
+  status,                                       -- HELD | SOURCE_LOST | DELETED
+  created_at
 )
 file_receives (                                 -- receive state, fileId-scoped; every hop merges here
-  file_id PK, status,                           -- IN_FLIGHT | STALLED | READY | FAILED | DECLINED | EVICTED
+  file_id PK, status,                           -- IN_FLIGHT | STALLED | READY | FAILED | DECLINED
   total_bytes, contiguous_bytes,                -- P: the checkpoint, truth over the .part; every block below P verified
-  block_size NULL, block_hashes NULL,           -- from the first seal, checked against file_id
+  block_size, block_hashes BLOB,                -- from the OFFER, checked against file_id; always present
   file_name, mime_type, hash_mismatches,
-  origin_message_id NULL,                       -- found when the message shows up; still NULL after the retention → deleted
   created_at, updated_at                        -- paths derive from fileId and the store layout, never stored
 )
 file_receive_chunks (file_id, start_offset PK, length, plaintext BLOB)   -- staged, not-yet-drained ranges
@@ -1279,14 +1285,16 @@ See [`transfer states.mmd`](transfer%20states.mmd). Compact listing:
       origins.
     - IN_FLIGHT → STALLED on a block mismatch below `fileHashRetryLimit` (`.part` truncated to the block's start);
       → FAILED at the limit.
-    - DECLINED when there is no space (at the OFFER, or when a drain or pull write no longer fits), or for a large file
-      this device did not pull. This is local and re-openable by the user.
+  - DECLINED when there is no space (at the OFFER, or when a drain or pull write no longer fits), or when the user
+    cancels the download. This is local and re-openable by `downloadFile`.
     - IN_FLIGHT → STALLED when there is no prefix progress within `fileStallTimeout`: REQUEST re-opens, even one that
       had
       run out of holders, and live hops are left alone.
     - STALLED → IN_FLIGHT when any source resumes delivery (a staged chunk or a pull write).
-    - READY → EVICTED by quota LRU; fetched again only on a user re-open.
     - A READY file whose stored copy was lost (its descriptor no longer HELD) is received again from scratch.
+- **Descriptor (orchestrator, `fileId`-scoped).** HELD → SOURCE_LOST when serving finds the bytes gone; HELD/SOURCE_LOST
+  → DELETED on a user delete (the marker stays after the bytes go). DELETED is undone only by `downloadFile`, which
+  removes the marker.
 - **Pull (large, routing, in memory only).** ASKED (channel open, `PULL` sent) → STREAMING (`PULL_OK`, block list
   checked) → done (READY, channel closed) / ended (`DECLINED`, the session or channel dropped, `ABORT` from the
   receiver's gap trigger, a block mismatch at the source). There is no row on either end: an ended pull is forgotten,
@@ -1347,13 +1355,11 @@ file-branch review ([`cleanup.md`](cleanup.md) §2.8):
 
 **`OrchestratorConfig` (orchestrator).** The receive and store directories are the node layout's, not config.
 
-- `storeQuotaBytes`: at least `autoDownloadMaxBytes`, so a file fetched without asking is never evicted on arrival.
 - `maxStagedBytes` and `fileHashRetryLimit` (3, §8).
 - `autoDownloadMaxBytes`: per device. **Every** file at or below it is fetched without asking, small ones included (250
   MB on desktop, lower on mobile).
 - `fileCheckpointBytes` (8 MB) and `fileCheckpointInterval` (2 s, §8).
 - `fileStallTimeout`: the receiver's gap trigger, §8.
-- `unreferencedFileRetention`: a received file no message references.
 - Its own `fileSweepInterval`.
 
 The orchestrator schedules no file attempts: the push window before a small file's first pull is routing's
@@ -1412,8 +1418,8 @@ retry, park and expiry behaviour are reused unchanged.
    its
    own `transferId`-scoped row, whatever its sink.
 10. **One REQUEST candidate at a time.**
-11. **STALLED is re-requestable; DECLINED, FAILED and EVICTED are refused**, never auto-resurrected. The gap
-    trigger opens a REQUEST and cancels no hop.
+11. **STALLED is re-requestable; DECLINED and FAILED are refused**, never auto-resurrected. The gap trigger opens a
+    REQUEST and cancels no hop.
 12. **Every hop's signature is verified before anything is stored.** A chunk without a live incoming hop is DECLINED at
     the inbound face and never stored.
 13. **Transfers are temporary (`fileTransferTtl`); files stay.**
@@ -1442,7 +1448,9 @@ retry, park and expiry behaviour are reused unchanged.
     that ships.
 24. **A transfer to the target reports gone only on signals that the target is gone** (link closed, no link, no chunk
     ACK at all within `chunkAckTimeout`), never on one slow or retried chunk (§6.3).
-25. **A received file that no message references within `unreferencedFileRetention` is deleted** (§8).
+25. **Admission follows the pull row.** A file is received only when this device wants it: a message attachment at or
+    below `autoDownloadMaxBytes` or a user download creates the pull row; an OFFER with no receive row and no pull row
+    is refused (`FILE_OFFER_UNWANTED`), and a DELETED descriptor is refused permanently (§8).
 26. **A seal must fit an OFFER through both transports.** The budget is derived (`FileLimits.maxSealBytes`) and checked
     at seal creation and at admission, never a constant checked after the fact.
 
@@ -1690,7 +1698,11 @@ Also deferred:
 - **Reference mode.** The original is edited, moved or deleted → the next serve stops at the first bad block → the
   descriptor goes SOURCE_LOST. The message still renders, and another holder serves.
 - **A late chunk after READY.** The hop row is gone → DECLINED → the sender ends the transfer as ENDED.
-- **Unreferenced receive.** A file that reaches READY with no message is deleted after `unreferencedFileRetention`.
-- **Quota eviction** → EVICTED; no automatic re-fetch; a user re-open fetches it.
+- **Unwanted OFFER.** An OFFER with no receive row and no pull row is refused and logged; the pull row created a
+  moment later fires after `filePullDelay` and the holder serves a fresh seal.
+- **Delete.** `deleteFile` marks the descriptor DELETED, cancels the transfers and drops the receive row; a later OFFER
+  is refused, `downloadFile` removes the marker and the pull starts again. A COPY loses its bytes; a REFERENCE's
+  original is untouched.
+- **Cancel.** A receive in progress goes DECLINED and a late relay copy is refused.
 - **Attachments codec.** Round trip with 0, 1 and the maximum number of attachments; a version-2 payload is rejected.
 - **No `fileId` on the wire** outside sealed content and the `PULL` frame (a codec-level check).

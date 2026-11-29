@@ -9,7 +9,6 @@ import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.DagEngine
 import org.yapyap.orchestrator.file.FileDescriptorReader
 import org.yapyap.orchestrator.file.FileReceiveReader
-import org.yapyap.orchestrator.file.FileStore
 import org.yapyap.orchestrator.file.FileUserControl
 import org.yapyap.orchestrator.file.OutgoingAttachments
 import org.yapyap.orchestrator.file.io.FileAccess
@@ -89,7 +88,6 @@ internal class DefaultOrchestratorRuntime(
     roomEventProjector: RoomEventProjector,
     roomRepository: RoomRepository,
     localDeviceType: DeviceType,
-    fileStore: FileStore,
     outgoingAttachments: OutgoingAttachments,
     fileReceives: FileReceiveReader,
     fileDescriptors: FileDescriptorReader,
@@ -116,7 +114,6 @@ internal class DefaultOrchestratorRuntime(
         descriptors = fileDescriptors,
         files = fileAccess,
         control = fileControl,
-        store = fileStore,
     )
 
     override val onboarding = DefaultOnboardingService(

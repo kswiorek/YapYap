@@ -8,7 +8,6 @@ import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.logging.guarded
 import org.yapyap.orchestrator.file.io.FileAccess
-import org.yapyap.orchestrator.file.receive.FileQuota
 import org.yapyap.orchestrator.runtime.message.PickedFile
 import org.yapyap.orchestrator.runtime.message.SendRefusal
 import org.yapyap.orchestrator.store.MessageRepository
@@ -26,8 +25,8 @@ import org.yapyap.routing.file.port.FileCarrier
  * pushes (design §10, §12). `DefaultMessagingService` delegates to it instead of touching
  * `FileStore` or `FileCarrier`.
  *
- * Every imported file is pinned ([FilePins]) from import until [confirm] or [release], so quota
- * never evicts it meanwhile. Descriptors a prepare created stay releasable until [confirm]: a
+ * Every imported file is pinned ([FilePins]) from import until [confirm] or [release], so a
+ * concurrent send keeps it. Descriptors a prepare created stay releasable until [confirm]: a
  * refused, failed or cancelled prepare releases its own, and [release] drops them when the DAG
  * append fails. Only the last unpin of a file deletes it, so a concurrent send of the same file
  * keeps it.
@@ -63,7 +62,6 @@ internal sealed interface PrepareResult {
 
 internal class DefaultOutgoingAttachments(
     private val fileStore: FileStore,
-    private val quota: FileQuota,
     private val pins: FilePins,
     private val descriptors: FileDescriptorReader,
     private val access: FileAccess,
@@ -99,8 +97,6 @@ internal class DefaultOutgoingAttachments(
                     totalBytes = descriptor.totalBytes,
                 )
             }
-            // Pinned files (this send's and every other one in flight) are never evicted.
-            quota.enforceQuota()
             ready = true
             return PrepareResult.Ready(attachments)
         } finally {

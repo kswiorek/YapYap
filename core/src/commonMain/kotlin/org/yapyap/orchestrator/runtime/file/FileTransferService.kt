@@ -17,11 +17,13 @@ public data class FileReceiveSnapshot(
     val totalBytes: Long,
 )
 
+//TODO [File GUI]: list held files; download, cancel, delete, progress and open on a screen
+
 /**
  * GUI-facing file surface (design §12): the runtime stays the GUI's whole API. Sending
  * goes through [MessagingService.sendMessage] with
- * picked files; this facade vends receive state, completed-file paths and the user's
- * download/cancel decision. Progress reporting and open land with the GUI surface.
+ * picked files; this facade vends receive state, local file sources and the user's
+ * download/cancel/delete decision. Progress reporting and open land with the GUI surface.
  */
 public interface FileTransferService {
     /** Durable receive state for [fileId], or null when this device never took part in it. */
@@ -35,15 +37,22 @@ public interface FileTransferService {
     public suspend fun localFile(fileId: FileId): FileSource?
 
     /**
-     * Downloads a large file this device declined (above the auto-download limit):
-     * drops the local DECLINED row and starts the pull. Re-openable: downloading an
-     * already-held or in-flight file is a no-op beyond (re)starting the pull.
+     * Downloads [fileId] now: a DECLINED or FAILED receive or a DELETED descriptor is cleared,
+     * the pull row is created and the pull starts at once. No-op when the file is held or already
+     * being received (IN_FLIGHT or STALLED).
      */
     public suspend fun downloadFile(fileId: FileId)
 
     /**
-     * Cancels the download of [fileId] locally: aborts a live pull, drops the pending pull and
-     * records DECLINED so nothing auto-downloads it later. Nothing goes on the wire.
+     * Cancels [fileId]'s download: aborts a live pull and drops the pull row. A receive already in
+     * progress goes DECLINED (its `.part` and staged rows drop, the transfer authors are answered),
+     * so a late relay copy is refused. Nothing is recorded when nothing was being fetched.
      */
     public suspend fun cancelDownload(fileId: FileId)
+
+    /**
+     * Deletes [fileId]: blocks every later fetch, cancels its live transfers and removes the local
+     * copy. A no-op when no descriptor exists; [cancelDownload] covers a file being received.
+     */
+    public suspend fun deleteFile(fileId: FileId)
 }

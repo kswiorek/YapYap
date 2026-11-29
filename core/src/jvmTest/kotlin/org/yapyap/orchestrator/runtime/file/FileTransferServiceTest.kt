@@ -10,7 +10,6 @@ import kotlinx.io.files.SystemTemporaryDirectory
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.IngestResult
-import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.file.DefaultFileDescriptorStore
 import org.yapyap.orchestrator.file.DefaultFilePullCoordinator
 import org.yapyap.orchestrator.file.DefaultFileReceiveStore
@@ -23,22 +22,16 @@ import org.yapyap.orchestrator.file.FileReceiveStatus
 import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.orchestrator.file.FileStorage
 import org.yapyap.orchestrator.file.PendingFilePullStatus
+import org.yapyap.orchestrator.file.ReceiveManifest
 import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.orchestrator.file.io.JvmFileAccess
 import org.yapyap.orchestrator.file.receive.ReceiveEngine
 import org.yapyap.orchestrator.file.receive.ReceivePaths
 import org.yapyap.orchestrator.pipeline.InboundMessagePipeline
-import org.yapyap.orchestrator.store.DefaultMessageRepository
-import org.yapyap.orchestrator.store.DefaultRoomRepository
 import org.yapyap.persistence.openMemoryDatabase
-import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.LargeFileAbortReason
 import org.yapyap.protocol.MessageId
-import org.yapyap.protocol.PeerId
-import org.yapyap.protocol.RoomId
-import org.yapyap.protocol.RoomType
-import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.routing.file.port.FileCarrier
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.NoopFileCarrier
@@ -58,8 +51,6 @@ import kotlin.uuid.Uuid
 class FileTransferServiceTest {
 
     private val fileId = FileId("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
-    private val senderAccount = AccountId("facade-sender")
-    private val roomId = RoomId(Uuid.random())
     private val now = epochSeconds(10_000L)
 
     private class Harness(
@@ -67,10 +58,7 @@ class FileTransferServiceTest {
         val receives: DefaultFileReceiveStore,
         val descriptors: DefaultFileDescriptorStore,
         val pending: DefaultPendingFilePullStore,
-        val messages: DefaultMessageRepository,
-        val rooms: DefaultRoomRepository,
         val router: RecordingFacadeRouter,
-        val messageId: MessageId,
     )
 
     private class RecordingFacadeRouter : NoopFileCarrier() {
@@ -96,8 +84,6 @@ class FileTransferServiceTest {
         val receives = DefaultFileReceiveStore(db)
         val descriptors = DefaultFileDescriptorStore(db)
         val pending = DefaultPendingFilePullStore(db)
-        val messages = DefaultMessageRepository(db)
-        val rooms = DefaultRoomRepository(db)
         val router = RecordingFacadeRouter()
         val work = Path(SystemTemporaryDirectory.toString(), "yapyap-facade-${MessageId(Uuid.random())}")
         val config = MutableStateFlow(OrchestratorConfig())
@@ -107,6 +93,7 @@ class FileTransferServiceTest {
         val engine = ReceiveEngine(
             receives = receives,
             descriptors = descriptors,
+            pullRows = pending,
             crypto = crypto,
             files = files,
             paths = ReceivePaths(Path(work.toString(), "incoming")),
@@ -119,7 +106,7 @@ class FileTransferServiceTest {
             receives = receives,
             descriptors = descriptors,
             control = engine,
-            messages = messages,
+            fileStore = fileStore,
             fileCarrier = router.files,
             pipeline = NoIngest,
             receiveEvents = emptyFlow(),
@@ -131,10 +118,8 @@ class FileTransferServiceTest {
             descriptors = descriptors,
             files = files,
             control = coordinator,
-            store = fileStore,
         )
-        val mid = MessageId(Uuid.random())
-        return Harness(service, receives, descriptors, pending, messages, rooms, router, mid)
+        return Harness(service, receives, descriptors, pending, router)
     }
 
     private object NoIngest : InboundMessagePipeline {
@@ -142,21 +127,17 @@ class FileTransferServiceTest {
         override fun start(scope: CoroutineScope) = Unit
     }
 
-    private suspend fun Harness.storeMessage(payload: DagPayload.Text) {
-        rooms.ensureRoomExists(roomId, RoomType.TEXT_CHANNEL, "t")
-        messages.insert(
-            payload,
-            isOrphaned = false,
-            ancestryComplete = true,
-            verificationState = VerificationState.VERIFIED
-        )
-    }
-
     private fun readyRow() = FileReceiveRow(
         fileId = fileId, status = FileReceiveStatus.READY, totalBytes = 1_000L,
-        contiguousBytes = 1_000L, blockSize = 1024 * 1024, blockHashes = emptyList(),
+        contiguousBytes = 1_000L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
         fileName = "a.bin", mimeType = null, hashMismatches = 0,
-        originMessageId = null,
+        createdAt = now, updatedAt = now,
+    )
+
+    private fun declinedRow() = FileReceiveRow(
+        fileId = fileId, status = FileReceiveStatus.DECLINED, totalBytes = 300L * 1024 * 1024,
+        contiguousBytes = 0L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
+        fileName = "huge.bin", mimeType = null, hashMismatches = 0,
         createdAt = now, updatedAt = now,
     )
 
@@ -164,33 +145,18 @@ class FileTransferServiceTest {
         fileId = fileId, fileName = "a.bin", mimeType = null, totalBytes = 1_000L,
         blockSize = 1024 * 1024, blockHashes = emptyList(),
         storage = FileStorage.REFERENCE, source = source, status = FileDescriptorStatus.HELD,
-        createdAt = now, lastAccessAt = now,
+        createdAt = now,
     )
 
     @Test
-    fun cancelDownload_withoutRow_recordsDeclinedFromAttachment() = runTest {
+    fun cancelDownload_withoutReceive_dropsThePullWithoutADeclinedRow() = runTest {
         val h = harness()
-        val payload = DagPayload.Text(
-            messageId = h.messageId, roomId = roomId, senderAccountId = senderAccount,
-            authorDeviceId = PeerId("facade-author-device"), prevIds = emptyList(),
-            createdAt = now, text = "big",
-            attachments = listOf(
-                DagPayload.Attachment(
-                    fileId,
-                    "huge.bin",
-                    "application/octet-stream",
-                    300L * 1024 * 1024
-                )
-            ),
-        )
-        h.storeMessage(payload)
+        h.pending.upsertPending(fileId, now)
 
         h.service.cancelDownload(fileId)
 
-        val row = assertNotNull(h.receives.find(fileId))
-        assertEquals(FileReceiveStatus.DECLINED, row.status)
-        assertEquals(300L * 1024 * 1024, row.totalBytes)
-        assertNull(h.pending.find(fileId))
+        assertNull(h.receives.find(fileId), "DECLINED is only a decision a receive actually made")
+        assertNull(h.pending.find(fileId), "the pull row is dropped")
         // Abort is best-effort even with no live fetch.
         assertEquals(listOf(fileId), h.router.aborted)
         assertTrue(h.router.started.isEmpty())
@@ -199,14 +165,7 @@ class FileTransferServiceTest {
     @Test
     fun downloadFile_afterCancel_dropsRowAndStartsPull() = runTest {
         val h = harness()
-        val payload = DagPayload.Text(
-            messageId = h.messageId, roomId = roomId, senderAccountId = senderAccount,
-            authorDeviceId = PeerId("facade-author-device"), prevIds = emptyList(),
-            createdAt = now, text = "big",
-            attachments = listOf(DagPayload.Attachment(fileId, "huge.bin", null, 300L * 1024 * 1024)),
-        )
-        h.storeMessage(payload)
-        h.service.cancelDownload(fileId)
+        h.receives.upsert(declinedRow())
         assertNotNull(h.receives.find(fileId))
 
         h.service.downloadFile(fileId)
@@ -240,14 +199,7 @@ class FileTransferServiceTest {
     @Test
     fun receiveState_reflectsDeclined() = runTest {
         val h = harness()
-        val payload = DagPayload.Text(
-            messageId = h.messageId, roomId = roomId, senderAccountId = senderAccount,
-            authorDeviceId = PeerId("facade-author-device"), prevIds = emptyList(),
-            createdAt = now, text = "big",
-            attachments = listOf(DagPayload.Attachment(fileId, "huge.bin", null, 300L * 1024 * 1024)),
-        )
-        h.storeMessage(payload)
-        h.service.cancelDownload(fileId)
+        h.receives.upsert(declinedRow())
 
         val snapshot = assertNotNull(h.service.receiveState(fileId))
         assertEquals(FileReceiveStatus.DECLINED, snapshot.status)

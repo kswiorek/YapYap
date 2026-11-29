@@ -20,14 +20,19 @@ internal data class PendingFilePull(
     val updatedAt: Instant,
 )
 
+/** Read-only view of `pending_file_pulls`, for the receive engine's admission check. */
+internal interface PendingFilePullReader {
+    suspend fun find(fileId: FileId): PendingFilePull?
+}
+
 /**
  * Owner of `pending_file_pulls` (guide §4): the user-facing trigger state only. When an ask
  * runs is routing's (`file_pull_attempts`); this row never schedules.
  */
-internal interface PendingFilePullStore {
+internal interface PendingFilePullStore : PendingFilePullReader {
     /** Inserts or re-arms [fileId] as PENDING (a new message re-arms UNAVAILABLE). */
     suspend fun upsertPending(fileId: FileId, now: Instant)
-    suspend fun find(fileId: FileId): PendingFilePull?
+    override suspend fun find(fileId: FileId): PendingFilePull?
     suspend fun setUnavailable(fileId: FileId, now: Instant)
     suspend fun drop(fileId: FileId)
 

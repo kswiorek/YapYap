@@ -30,15 +30,6 @@ internal object ConfigInvariants {
             )
         }
 
-        // A pushed or relayed file can arrive up to a transfer TTL before its message; the
-        // unreferenced receive has to outlive that window.
-        if (orchestrator.unreferencedFileRetention < router.fileTransferTtl) {
-            add(
-                "Unreferenced file retention (${orchestrator.unreferencedFileRetention}) must be at least " +
-                        "the file transfer TTL (${router.fileTransferTtl})",
-            )
-        }
-
         // The push keeps up to maxInFlightChunks chunks in flight; staging must hold a full
         // window that arrives out of order, or a reordered window can never land.
         val limits = try {

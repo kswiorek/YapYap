@@ -35,12 +35,11 @@ internal sealed interface ImportResult {
  * Permanent attachment store (design §10).
  *
  * - COPY: bytes live under the store dir as `<fileId hex>`, hashed in the same pass as the
- *   copy. Survives the original being deleted. Quota-managed (`FileQuota`) with true LRU
- *   over copies only, by `last_access_at`; [delete] removes a copy's bytes as well.
+ *   copy. Survives the original being deleted; [delete] removes its bytes, [markDeleted] keeps
+ *   the descriptor as a marker after removing them.
  * - REFERENCE: the original stays in place and is hashed in place, typed as a local path or a
- *   content URI (never sniffed). Outside the quota, never deleted by retention; [delete] only
- *   removes its descriptor. A moved, deleted or edited original is caught by the block check
- *   while serving and marked SOURCE_LOST.
+ *   content URI (never sniffed). [delete]/[markDeleted] only touch its descriptor. A moved,
+ *   deleted or edited original is caught by the block check while serving and marked SOURCE_LOST.
  */
 internal interface FileStore {
     /** [onBytes] reports each run of bytes hashed, for progress. */
@@ -67,8 +66,14 @@ internal interface FileStore {
      */
     suspend fun delete(fileId: FileId)
 
-    /** Record an access for LRU: called once per serve and on GUI open. */
-    suspend fun touch(fileId: FileId)
+    /**
+     * The user deleted [fileId]: the descriptor stays as a DELETED marker, and a COPY loses its
+     * bytes. A REFERENCE's original is never touched.
+     */
+    suspend fun markDeleted(fileId: FileId)
+
+    /** Removes a DELETED marker so the user's download click can fetch the file again. */
+    suspend fun clearDeleted(fileId: FileId)
 
     /** Delete partial copies left by imports a previous run did not finish. */
     suspend fun cleanTmp()
@@ -95,9 +100,9 @@ internal class DefaultFileStore(
     }
 
     /**
-     * Hash in place. A SOURCE_LOST descriptor whose bytes these are (same `fileId`) takes the
-     * picked file as its new home and becomes a REFERENCE, also when it was a lost COPY: quota
-     * only ever deletes files inside the store.
+     * Hash in place. A SOURCE_LOST or DELETED descriptor whose bytes these are (same `fileId`)
+     * takes the picked file as its new home and becomes a REFERENCE, also when it was a lost
+     * COPY: a copy's bytes only ever lived inside the store.
      */
     private suspend fun importReference(picked: Picked): ImportResult {
         val hashes = hashSource(picked, writeTo = null) ?: return ImportResult.SourceUnreadable
@@ -111,15 +116,13 @@ internal class DefaultFileStore(
                 ImportResult.Imported(reference, created = true)
             }
 
-            existing.status == FileDescriptorStatus.SOURCE_LOST -> {
+            existing.status == FileDescriptorStatus.SOURCE_LOST ||
+                    existing.status == FileDescriptorStatus.DELETED -> {
                 descriptors.markHeld(reference)
                 ImportResult.Imported(reference, created = false)
             }
 
-            else -> {
-                descriptors.touch(fileId, now)
-                ImportResult.Imported(existing.copy(lastAccessAt = now), created = false)
-            }
+            else -> ImportResult.Imported(existing, created = false)
         }
     }
 
@@ -139,8 +142,7 @@ internal class DefaultFileStore(
             val now = clock.now()
             val existing = descriptors.findById(fileId)
             if (existing?.storage == FileStorage.COPY && existing.status == FileDescriptorStatus.HELD) {
-                descriptors.touch(fileId, now)
-                return ImportResult.Imported(existing.copy(lastAccessAt = now), created = false)
+                return ImportResult.Imported(existing, created = false)
             }
             val final = finalPath(fileId)
             files.move(tmp, final)
@@ -161,11 +163,18 @@ internal class DefaultFileStore(
     }
 
     override suspend fun markSourceLost(fileId: FileId) {
-        descriptors.setStatus(fileId, FileDescriptorStatus.SOURCE_LOST)
+        // Guarded transition: a DELETED marker must never turn back into "merely missing".
+        descriptors.markSourceLost(fileId)
     }
 
     override suspend fun adoptReceived(part: Path, manifest: FileManifest): Boolean {
         val final = finalPath(manifest.fileId)
+        val existing = descriptors.findById(manifest.fileId)
+        // A receive racing a user delete must not un-delete the file.
+        if (existing?.status == FileDescriptorStatus.DELETED) {
+            files.delete(final)
+            return false
+        }
         if (files.exists(part)) {
             files.createDirectories(storeDirectory)
             files.move(part, final)
@@ -174,7 +183,6 @@ internal class DefaultFileStore(
         }
         files.syncDirectory(final)
         val now = clock.now()
-        val existing = descriptors.findById(manifest.fileId)
         descriptors.upsert(
             FileDescriptor(
                 fileId = manifest.fileId,
@@ -187,16 +195,17 @@ internal class DefaultFileStore(
                 source = FileSource.LocalPath(final),
                 status = FileDescriptorStatus.HELD,
                 createdAt = existing?.createdAt ?: now,
-                lastAccessAt = now,
             ),
         )
         return true
     }
 
-    //TODO [File cleanup]: the quota LRU is the only retrier of a failed delete; when Step 4 removes
-    // it, keep a retrier (or land the OutgoingAttachments startup pass early) until Point 2.1.5.
+    //TODO [File cleanup]: a failed send-release delete has no retrier until the OutgoingAttachments
+    // startup pass lands (Point 2.1.5); it leaves a SOURCE_LOST descriptor for that pass.
     override suspend fun delete(fileId: FileId) {
         val descriptor = descriptors.findById(fileId) ?: return
+        // A user delete is undone only by [clearDeleted], never by a send release.
+        if (descriptor.status == FileDescriptorStatus.DELETED) return
         // Stop serving first: a failed bytes or row delete leaves a SOURCE_LOST descriptor for the
         // retry instead of a HELD one whose file is gone.
         descriptors.setStatus(fileId, FileDescriptorStatus.SOURCE_LOST)
@@ -206,10 +215,32 @@ internal class DefaultFileStore(
         descriptors.deleteById(fileId)
     }
 
+    override suspend fun markDeleted(fileId: FileId) {
+        val descriptor = descriptors.findById(fileId) ?: return
+        // DELETED first: every later fetch is blocked even if the bytes deletion has to be retried.
+        descriptors.setStatus(fileId, FileDescriptorStatus.DELETED)
+        if (descriptor.storage == FileStorage.COPY) {
+            // The startup repair retries the bytes; a disk error must not skip deleteFile's cancel/row steps.
+            guarded(
+                LogComponent.FILE,
+                LogEvent.FILE_TASK_FAILED,
+                "Failed to delete copy bytes; recovery will retry",
+                mapOf("fileId" to fileId),
+            ) { files.delete(finalPath(fileId)) }
+        }
+    }
+
+    override suspend fun clearDeleted(fileId: FileId) {
+        val descriptor = descriptors.findById(fileId) ?: return
+        if (descriptor.status != FileDescriptorStatus.DELETED) return
+        if (descriptor.storage == FileStorage.COPY) {
+            files.delete(finalPath(fileId))
+        }
+        descriptors.deleteById(fileId)
+    }
+
     /** The store's final path for one `fileId`; the only place the layout's file name is built. */
     private fun finalPath(fileId: FileId) = Path(storeDirectory.toString(), fileId.value)
-
-    override suspend fun touch(fileId: FileId) = descriptors.touch(fileId, clock.now())
 
     override suspend fun cleanTmp() = files.cleanTmpFiles(storeDirectory, TMP_PREFIX)
 
@@ -288,7 +319,6 @@ internal class DefaultFileStore(
             source = source,
             status = FileDescriptorStatus.HELD,
             createdAt = existing?.createdAt ?: now,
-            lastAccessAt = now,
         )
     }
 

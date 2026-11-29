@@ -7,7 +7,6 @@ import org.yapyap.persistence.File_descriptors
 import org.yapyap.persistence.YapYapDatabase
 import org.yapyap.persistence.databaseDispatcher
 import org.yapyap.protocol.FileId
-import kotlin.time.Instant
 
 internal fun encodeBlockHashes(hashes: List<ByteArray>): ByteArray {
     hashes.forEach { require(it.size == 32) { "block hash must be 32 bytes" } }
@@ -45,9 +44,8 @@ private fun fileSource(path: String, kind: String): FileSource = when (kind) {
 internal interface FileDescriptorReader {
     suspend fun findById(fileId: FileId): FileDescriptor?
 
-    /** Least recently accessed COPY descriptors first: true LRU for quota eviction (read-only). */
-    suspend fun copyDescriptorsLeastRecentlyUsed(): List<FileDescriptor>
-    suspend fun copyBytesTotal(): Long
+    /** Every DELETED descriptor: the receive engine repairs their leftover rows and bytes. */
+    suspend fun deleted(): List<FileDescriptor>
 }
 
 /**
@@ -58,7 +56,7 @@ internal interface FileDescriptorStore : FileDescriptorReader {
     suspend fun upsert(descriptor: FileDescriptor)
     suspend fun deleteById(fileId: FileId)
     suspend fun setStatus(fileId: FileId, status: FileDescriptorStatus)
-    suspend fun touch(fileId: FileId, now: Instant)
+    suspend fun markSourceLost(fileId: FileId)
     suspend fun markHeld(descriptor: FileDescriptor)
 }
 
@@ -81,7 +79,6 @@ internal class DefaultFileDescriptorStore(
             path_kind = descriptor.source.storedKind(),
             status = descriptor.status,
             created_at = descriptor.createdAt,
-            last_access_at = descriptor.lastAccessAt,
         )
     }
 
@@ -97,8 +94,12 @@ internal class DefaultFileDescriptorStore(
         queries.updateFileDescriptorStatus(status, fileId)
     }
 
-    override suspend fun touch(fileId: FileId, now: Instant): Unit = withContext(dbDispatcher) {
-        queries.updateFileDescriptorAccess(now, fileId)
+    override suspend fun deleted(): List<FileDescriptor> = withContext(dbDispatcher) {
+        queries.selectDeletedFileDescriptors(FileDescriptorStatus.DELETED).executeAsList().map { it.toDescriptor() }
+    }
+
+    override suspend fun markSourceLost(fileId: FileId): Unit = withContext(dbDispatcher) {
+        queries.markFileDescriptorSourceLost(fileId)
     }
 
     override suspend fun markHeld(descriptor: FileDescriptor): Unit = withContext(dbDispatcher) {
@@ -111,17 +112,8 @@ internal class DefaultFileDescriptorStore(
             storage = descriptor.storage,
             path = descriptor.source.storedPath(),
             path_kind = descriptor.source.storedKind(),
-            last_access_at = descriptor.lastAccessAt,
             file_id = descriptor.fileId,
         )
-    }
-
-    override suspend fun copyDescriptorsLeastRecentlyUsed(): List<FileDescriptor> = withContext(dbDispatcher) {
-        queries.selectCopyDescriptorsOrderedByAccess().executeAsList().map { it.toDescriptor() }
-    }
-
-    override suspend fun copyBytesTotal(): Long = withContext(dbDispatcher) {
-        queries.sumCopyBytes().executeAsOneOrNull() ?: 0L
     }
 
     private fun File_descriptors.toDescriptor(): FileDescriptor = FileDescriptor(
@@ -135,6 +127,5 @@ internal class DefaultFileDescriptorStore(
         source = fileSource(path, path_kind),
         status = status,
         createdAt = created_at,
-        lastAccessAt = last_access_at,
     )
 }

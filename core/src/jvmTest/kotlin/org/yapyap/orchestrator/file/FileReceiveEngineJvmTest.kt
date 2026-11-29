@@ -4,7 +4,6 @@ package org.yapyap.orchestrator.file
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -18,10 +17,8 @@ import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.file.io.AppendHandle
 import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.orchestrator.file.io.JvmFileAccess
-import org.yapyap.orchestrator.file.receive.FileRetention
 import org.yapyap.orchestrator.file.receive.ReceiveEngine
 import org.yapyap.orchestrator.file.receive.ReceivePaths
-import org.yapyap.orchestrator.store.DefaultMessageRepository
 import org.yapyap.persistence.YapYapDatabase
 import org.yapyap.persistence.openMemoryDatabase
 import org.yapyap.protocol.FileId
@@ -98,6 +95,15 @@ private class SyncCountingAccess(private val delegate: FileAccess = JvmFileAcces
 }
 
 private class InjectedCrash(step: String) : RuntimeException("injected crash before $step")
+
+/**
+ * Admission wants every file: these tests exercise the receive mechanics, and the pull-row gate
+ * has its own suite ([FileDeleteAndAdmissionJvmTest]).
+ */
+private class WantedPullRows : PendingFilePullReader {
+    override suspend fun find(fileId: FileId) =
+        PendingFilePull(fileId, PendingFilePullStatus.PENDING, Instant.DISTANT_PAST)
+}
 
 /** Throws before [crashAt] once, as if the process died there; everything before it is durable. */
 private class CrashingReceiveStore(
@@ -181,6 +187,7 @@ class FileReceiveEngineJvmTest {
         val engine = ReceiveEngine(
             receives = receives,
             descriptors = descriptors,
+            pullRows = WantedPullRows(),
             crypto = crypto,
             files = files,
             paths = paths,
@@ -213,23 +220,6 @@ class FileReceiveEngineJvmTest {
             fileName = "photo.jpg",
             mimeType = "image/jpeg",
         )
-
-    private fun retentionFor(
-        h: Harness,
-        config: MutableStateFlow<OrchestratorConfig> = MutableStateFlow(OrchestratorConfig()),
-    ): FileRetention {
-        val store = DefaultFileStore(h.descriptors, crypto, h.files, h.backend.storeDir, h.clock)
-        return FileRetention(
-            receives = h.receives,
-            descriptors = h.descriptors,
-            messages = DefaultMessageRepository(h.backend.db),
-            engine = h.engine,
-            fileStore = store,
-            receiveEvents = emptyFlow(),
-            config = config,
-            clock = h.clock,
-        )
-    }
 
     private suspend fun readAll(files: FileAccess, path: Path, size: Int): ByteArray =
         files.openPositionedReader(path).use { reader ->
@@ -601,30 +591,6 @@ class FileReceiveEngineJvmTest {
     }
 
     @Test
-    fun readyFile_noMessageReference_deletedAfterTtl() = runTest {
-        val clock = FakeClock(epochSeconds(10_000L))
-        val h = harness(clock = clock)
-        val total = 1L * 1024
-        val (fileId, blockSize, hashes) = sampleFile(total)
-        val bytes = bytesFor(total)
-
-        h.engine.checkOffer(offerFor(h, fileId, total, blockSize, hashes))
-        h.engine.ingest(fileId, 0, bytes)
-        h.engine.checkpoint()
-        val row = h.receives.find(fileId)
-        assertNotNull(row)
-        assertEquals(FileReceiveStatus.READY, row.status)
-
-        clock.advanceTo(epochSeconds(10_000L) + 3.days)
-        val retention = retentionFor(h)
-        retention.sweep(clock.now())
-
-        assertNull(h.receives.find(fileId))
-        assertNull(h.files.fileSize(Path(h.backend.storeDir.toString(), fileId.value)))
-        assertNull(h.descriptors.findById(fileId))
-    }
-
-    @Test
     fun straddlingMismatch_recovers() = runTest {
         val h = harness()
         // Two blocks: 1 MiB each (total 2 MiB, block size 1 MiB).
@@ -765,63 +731,6 @@ class FileReceiveEngineJvmTest {
     }
 
     @Test
-    fun unreferencedInflight_deletedAfterTtl() = runTest {
-        val clock = FakeClock(epochSeconds(10_000L))
-        val h = harness(clock = clock)
-        val total = 1L * 1024
-        val (fileId, blockSize, hashes) = sampleFile(total)
-
-        assertIs<FileOfferVerdict.Accept>(h.engine.checkOffer(offerFor(h, fileId, total, blockSize, hashes)))
-        // No message ever references it; the TTL covers every status, not just READY.
-        clock.advanceTo(epochSeconds(10_000L) + 3.days)
-        val retention = retentionFor(h)
-        assertNotNull(h.files.fileSize(h.paths.part(fileId)), "the accepted OFFER made a .part")
-        retention.sweep(clock.now())
-        assertNull(h.receives.find(fileId))
-        assertNull(h.files.fileSize(h.paths.part(fileId)), "the unreferenced .part is deleted")
-    }
-
-    @Test
-    fun quotaEviction_receivedFile_goesEvictedAndReopens() = runTest {
-        val config = MutableStateFlow(
-            OrchestratorConfig(
-                storeQuotaBytes = 1_500_000L,
-                autoDownloadMaxBytes = 0L
-            )
-        )
-        val h = harness(config = config.value)
-        val total = 1L * 1024 * 1024
-        val (fileId, blockSize, hashes) = sampleFile(total)
-        val bytes = bytesFor(total)
-        assertIs<FileOfferVerdict.Accept>(h.engine.checkOffer(offerFor(h, fileId, total, blockSize, hashes)))
-        assertIs<FileIngestResult.Ready>(h.engine.ingest(fileId, 0, bytes))
-        // A second copy pushes the store over quota: the received file is least recently accessed.
-        val retention = retentionFor(h, config)
-        val store = DefaultFileStore(h.descriptors, crypto, h.files, h.backend.storeDir, h.clock)
-        h.clock.advanceTo(h.clock.now() + 1.days)
-        val otherSrc = Path(h.backend.incomingDir.toString(), "other-src.bin")
-        h.files.openAppendWriter(otherSrc, null)
-            .use { it.write(ByteArray(1_000_000) { (it + 1).toByte() }); it.flushAndSync() }
-        val other = store.importHeld(FileSource.LocalPath(otherSrc), "other.bin", null, keepCopy = true)
-        retention.enforceQuota()
-
-        assertEquals(FileReceiveStatus.EVICTED, h.receives.find(fileId)?.status)
-        assertNull(h.descriptors.findById(fileId), "evicted descriptor is forgotten")
-        assertNull(h.files.fileSize(Path(h.backend.storeDir.toString(), fileId.value)), "evicted bytes are deleted")
-        assertNotNull(h.descriptors.findById(other.fileId))
-        assertNull(h.engine.heldCoverage(fileId), "an evicted file is never fetched automatically")
-        assertIs<FileOfferVerdict.Refuse>(h.engine.checkOffer(offerFor(h, fileId, total, blockSize, hashes)))
-
-        // A user re-open fetches it again.
-        assertTrue(h.engine.reopen(fileId))
-        assertNotNull(h.engine.heldCoverage(fileId))
-        assertIs<FileOfferVerdict.Accept>(h.engine.checkOffer(offerFor(h, fileId, total, blockSize, hashes)))
-        assertIs<FileIngestResult.Ready>(h.engine.ingest(fileId, 0, bytes))
-        assertEquals(FileDescriptorStatus.HELD, h.descriptors.findById(fileId)?.status)
-        assertContentEquals(bytes, readAll(h.files, Path(h.backend.storeDir.toString(), fileId.value), total.toInt()))
-    }
-
-    @Test
     fun endedReceives_needNoRequest() = runTest {
         val limited = object : FileAccess by JvmFileAccess() {
             override suspend fun freeSpaceBytes(directory: Path): Long = 10L
@@ -844,7 +753,7 @@ class FileReceiveEngineJvmTest {
 
         assertIs<FileOfferVerdict.Accept>(h.engine.checkOffer(offerFor(h, fileId, total, blockSize, hashes)))
         h.engine.ingest(fileId, 0, bytes.copyOfRange(0, 1024))
-        h.engine.decline(fileId, null, h.clock.now())
+        h.engine.decline(fileId, h.clock.now())
         assertEquals(FileReceiveStatus.DECLINED, h.receives.find(fileId)?.status)
         assertNull(h.files.fileSize(h.paths.part(fileId)), "declining an in-flight file drops its .part")
         assertTrue(h.receives.stagedRefsByFile(fileId).isEmpty())
@@ -1068,7 +977,7 @@ class FileReceiveEngineJvmTest {
         val bytes = bytesFor(total)
         assertIs<FileOfferVerdict.Accept>(h.engine.checkOffer(offerFor(h, fileId, total, blockSize, hashes)))
         h.engine.append(fileId, 0, bytes.copyOfRange(0, 256 * 1024))
-        h.engine.decline(fileId, null, h.clock.now())
+        h.engine.decline(fileId, h.clock.now())
         // A frame still in flight after the user's decline: an expected race, not an error.
         assertIs<FileAppendResult.Ended>(h.engine.append(fileId, 256 * 1024, bytes.copyOfRange(256 * 1024, 512 * 1024)))
     }

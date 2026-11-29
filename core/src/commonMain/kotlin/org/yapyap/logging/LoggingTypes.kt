@@ -125,8 +125,7 @@ internal enum class LogEvent {
     LARGE_FILE_FAILED,
     FILE_TASK_FAILED,
     FILE_BLOCK_MISMATCH,
-    FILE_EVICTED,
-    FILE_UNREFERENCED_DELETED,
+    FILE_OFFER_UNWANTED,
 }
 
 internal enum class LogComponent {

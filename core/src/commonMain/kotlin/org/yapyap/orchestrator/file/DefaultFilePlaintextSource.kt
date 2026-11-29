@@ -53,10 +53,7 @@ internal class DefaultFilePlaintextSource(
         require(fromOffset >= 0) { "fromOffset must be >= 0 but was $fromOffset" }
         val descriptor = descriptors.findById(fileId) ?: return null
         if (descriptor.status != FileDescriptorStatus.HELD) return null
-        if (fromOffset >= descriptor.totalBytes) {
-            // Empty suffix: a stream already at EOF; a serve of the whole (empty) rest touches LRU.
-            return EofStream(fileId, store, touchOnRead = fromOffset == descriptor.totalBytes)
-        }
+        if (fromOffset >= descriptor.totalBytes) return EofStream
         val reader = try {
             files.openReader(descriptor.source)
         } catch (_: IOException) {
@@ -85,17 +82,9 @@ internal class DefaultFilePlaintextSource(
         const val BUFFER_BYTES: Int = 256 * 1024
     }
 
-    private class EofStream(
-        private val fileId: FileId,
-        private val store: FileStore,
-        private var touchOnRead: Boolean,
-    ) : PlaintextStream {
+    private object EofStream : PlaintextStream {
         override suspend fun read(maxBytes: Int): PlaintextRead {
             require(maxBytes > 0) { "maxBytes must be > 0 but was $maxBytes" }
-            if (touchOnRead) {
-                touchOnRead = false
-                store.touch(fileId)
-            }
             return PlaintextRead.Eof
         }
 
@@ -134,7 +123,6 @@ internal class DefaultFilePlaintextSource(
         override suspend fun read(maxBytes: Int): PlaintextRead {
             require(maxBytes > 0) { "maxBytes must be > 0 but was $maxBytes" }
             check(!closed) { "stream is closed" }
-            // The read that handed out the last bytes already touched LRU.
             if (pos >= totalBytes) return PlaintextRead.Eof
             val blockStart = blockIndex.toLong() * blockSize
             val blockEnd = minOf(blockStart + blockSize, totalBytes)
@@ -177,7 +165,6 @@ internal class DefaultFilePlaintextSource(
                     return PlaintextRead.SourceLost(blockIndex - 1)
                 }
                 advanceBlock()
-                if (pos >= totalBytes) store.touch(fileId)
                 // Hand out this read's bytes; the next read continues or hits EOF.
                 return PlaintextRead.Bytes(out)
             }

@@ -183,9 +183,9 @@ read-only interfaces that the *reading* layer declares (the router's `DeviceDire
 | `sync_attempts`, `sync_declined_devices`                             | routing        | the message pull processor                                                                                                                                                                                      |
 | `device_routes`                                                      | routing        | the router: endpoints it proved, reliability, last seen (a proven endpoint overrides the declared one in `devices`)                                                                                             |
 | `outbox`, `dedup`                                                    | routing        | the router                                                                                                                                                                                                      |
-| `file_descriptors`                                                   | orchestrator   | the file store (`FileStore`): imports, finished receives (`adoptReceived`), deletes, lost sources, quota                                                                                                        |
+| `file_descriptors`                                                   | orchestrator   | the file store (`FileStore`): imports, finished receives (`adoptReceived`), deletes (`delete`, `markDeleted`), lost sources                                                                                     |
 | `file_receives`, `file_receive_chunks`                               | orchestrator   | the receive engine; others change a receive only through its verbs (`FileReceiveControl`)                                                                                                                       |
-| `pending_file_pulls`                                                 | orchestrator   | the file pull coordinator, including the user's download and cancel (`FileUserControl`)                                                                                                                         |
+| `pending_file_pulls`                                                 | orchestrator   | the file pull coordinator, including the user's download, cancel and delete (`FileUserControl`)                                                                                                                 |
 | `file_seals`                                                         | routing        | the seal registry: our seals, their deposit round and delivery state ([`envelope-redesign.md`](envelope-redesign.md) §5.2)                                                                                      |
 | `file_transfers_out`, `file_transfer_chunks`                         | routing        | the transfer engine: every transfer this device sends, ours and relay forwards (§5.3 there)                                                                                                                     |
 | `file_incoming_seals`, `file_incoming_transfers`                     | routing        | the target side and the relay: seals opened here (written the moment they open) and every hop delivering to us, its `final_target` saying whose sink receives it (§5.4–§5.5 there)                              |
@@ -388,8 +388,8 @@ Working:
 
 Not done yet:
 
-- GUI file surface (progress, download/cancel, open: the core's `FileTransferService` has them, no screen calls them
-  yet) — the envelope family, file protection, both
+- GUI file surface (listing, download, cancel, delete, progress, open: the core's `FileTransferService` has the verbs,
+  no screen calls them yet) — the envelope family, file protection, both
   transfer paths and storage are built.
 - File transfer soak and test matrix (multi-GB fetches with forced drops, receiver restarts).
 - Audio/video media (session contracts exist; media tracks do not).

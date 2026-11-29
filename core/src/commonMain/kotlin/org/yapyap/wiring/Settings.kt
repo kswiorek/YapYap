@@ -75,15 +75,4 @@ internal val FIELDS: List<Field> = listOf(
         readValue = { it.orchestrator.autoDownloadMaxBytes },
         writeValue = { cfg, v -> cfg.copy(orchestrator = cfg.orchestrator.copy(autoDownloadMaxBytes = v)) },
     ),
-    NumberField(
-        id = "storeQuotaBytes",
-        title = "File storage",
-        description = "Space for files kept in the app. The oldest copies are removed past it.",
-        group = "Files",
-        source = FieldSource.USER,
-        unit = "bytes",
-        min = 1L,
-        readValue = { it.orchestrator.storeQuotaBytes },
-        writeValue = { cfg, v -> cfg.copy(orchestrator = cfg.orchestrator.copy(storeQuotaBytes = v)) },
-    ),
 )

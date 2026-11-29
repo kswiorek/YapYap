@@ -3,7 +3,6 @@ import org.yapyap.protocol.FileId;
 import org.yapyap.orchestrator.file.FileStorage;
 import org.yapyap.orchestrator.file.FileDescriptorStatus;
 import org.yapyap.orchestrator.file.FileReceiveStatus;
-import org.yapyap.protocol.MessageId;
 
 -- Orchestrator-owned permanent store index (design §13): what we hold.
 -- Keys are per transfer and never stored here.
@@ -20,18 +19,20 @@ CREATE TABLE file_descriptors (
     path TEXT NOT NULL,
     path_kind TEXT NOT NULL,
     status TEXT AS FileDescriptorStatus NOT NULL,
-    created_at INTEGER AS Instant NOT NULL,
-    last_access_at INTEGER AS Instant NOT NULL
+    created_at INTEGER AS Instant NOT NULL
 );
 
 insertFileDescriptor:
 INSERT OR REPLACE INTO file_descriptors (
     file_id, file_name, mime_type, total_bytes, block_size, block_hashes,
-    storage, path, path_kind, status, created_at, last_access_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    storage, path, path_kind, status, created_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 selectFileDescriptorById:
 SELECT * FROM file_descriptors WHERE file_id = ?;
+
+selectDeletedFileDescriptors:
+SELECT * FROM file_descriptors WHERE status = ?;
 
 deleteFileDescriptorById:
 DELETE FROM file_descriptors WHERE file_id = ?;
@@ -39,17 +40,11 @@ DELETE FROM file_descriptors WHERE file_id = ?;
 updateFileDescriptorStatus:
 UPDATE file_descriptors SET status = ? WHERE file_id = ?;
 
-updateFileDescriptorAccess:
-UPDATE file_descriptors SET last_access_at = ? WHERE file_id = ?;
+markFileDescriptorSourceLost:
+UPDATE file_descriptors SET status = 'SOURCE_LOST' WHERE file_id = ? AND status = 'HELD';
 
 updateFileDescriptorHeld:
-UPDATE file_descriptors SET status = 'HELD', file_name = ?, mime_type = ?, total_bytes = ?, block_size = ?, block_hashes = ?, storage = ?, path = ?, path_kind = ?, last_access_at = ? WHERE file_id = ?;
-
-selectCopyDescriptorsOrderedByAccess:
-SELECT * FROM file_descriptors WHERE storage = 'COPY' ORDER BY last_access_at ASC, created_at ASC, file_id ASC;
-
-sumCopyBytes:
-SELECT COALESCE(SUM(total_bytes), 0) FROM file_descriptors WHERE storage = 'COPY';
+UPDATE file_descriptors SET status = 'HELD', file_name = ?, mime_type = ?, total_bytes = ?, block_size = ?, block_hashes = ?, storage = ?, path = ?, path_kind = ? WHERE file_id = ?;
 
 -- Orchestrator-owned receive state, fileId-scoped (design §13): coverage checkpoints,
 -- block verification state and staging live here; incoming transfers merge into it.
@@ -61,16 +56,13 @@ CREATE TABLE file_receives (
     -- P: the coverage checkpoint, source of truth over the .part. Every block below P
     -- is verified.
     contiguous_bytes INTEGER NOT NULL,
-    -- From the first OFFER, checked against the fileId; NULL until one lands.
-    block_size INTEGER,
+    -- From the OFFER; checked against the fileId, so it is always present.
+    block_size INTEGER NOT NULL,
     -- Concatenated 32-byte per-block SHA-256 hashes; encoded/decoded in the repository.
-    block_hashes BLOB,
-    file_name TEXT,
+    block_hashes BLOB NOT NULL,
+    file_name TEXT NOT NULL,
     mime_type TEXT,
     hash_mismatches INTEGER NOT NULL,
-    -- Discovered when a message referencing the file shows up; a receive still
-    -- without one after the unreferenced retention is deleted with its file.
-    origin_message_id TEXT AS MessageId,
     created_at INTEGER AS Instant NOT NULL,
     updated_at INTEGER AS Instant NOT NULL
 );
@@ -78,9 +70,8 @@ CREATE TABLE file_receives (
 insertFileReceive:
 INSERT OR REPLACE INTO file_receives (
     file_id, status, total_bytes, contiguous_bytes, block_size, block_hashes,
-    file_name, mime_type, hash_mismatches,
-    origin_message_id, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    file_name, mime_type, hash_mismatches, created_at, updated_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 selectFileReceiveById:
 SELECT * FROM file_receives WHERE file_id = ?;
@@ -101,9 +92,6 @@ WHERE file_id = ?;
 
 updateFileReceiveStatus:
 UPDATE file_receives SET status = ?, updated_at = ? WHERE file_id = ?;
-
-updateFileReceiveOrigin:
-UPDATE file_receives SET origin_message_id = ?, updated_at = ? WHERE file_id = ?;
 
 deleteFileReceiveById:
 DELETE FROM file_receives WHERE file_id = ?;

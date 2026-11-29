@@ -72,25 +72,28 @@ internal class FakeFileSource(
 /** Read-only file descriptors: [held] are HELD, everything else is unknown. */
 internal class FakeDescriptors : FileDescriptorReader {
     val held = mutableSetOf<FileId>()
-    override suspend fun findById(fileId: FileId): FileDescriptor? {
-        if (fileId !in held) return null
-        return FileDescriptor(
-            fileId = fileId,
-            fileName = "f",
-            mimeType = null,
-            totalBytes = 10L,
-            blockSize = 1024 * 1024,
-            blockHashes = emptyList(),
-            storage = FileStorage.COPY,
-            source = FileSource.LocalPath(Path("/tmp/f")),
-            status = FileDescriptorStatus.HELD,
-            createdAt = Instant.DISTANT_PAST,
-            lastAccessAt = Instant.DISTANT_PAST,
-        )
+    val deleted = mutableSetOf<FileId>()
+
+    override suspend fun findById(fileId: FileId): FileDescriptor? = when (fileId) {
+        in held -> descriptor(fileId, FileDescriptorStatus.HELD)
+        in deleted -> descriptor(fileId, FileDescriptorStatus.DELETED)
+        else -> null
     }
 
-    override suspend fun copyDescriptorsLeastRecentlyUsed(): List<FileDescriptor> = emptyList()
-    override suspend fun copyBytesTotal(): Long = 0L
+    override suspend fun deleted(): List<FileDescriptor> = deleted.map { descriptor(it, FileDescriptorStatus.DELETED) }
+
+    private fun descriptor(fileId: FileId, status: FileDescriptorStatus) = FileDescriptor(
+        fileId = fileId,
+        fileName = "f",
+        mimeType = null,
+        totalBytes = 10L,
+        blockSize = 1024 * 1024,
+        blockHashes = emptyList(),
+        storage = FileStorage.COPY,
+        source = FileSource.LocalPath(Path("/tmp/f")),
+        status = status,
+        createdAt = Instant.DISTANT_PAST,
+    )
 }
 
 /** File receives: nothing held (tests seed through the engine or the store instead). */

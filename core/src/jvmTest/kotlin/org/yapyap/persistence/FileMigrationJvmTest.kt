@@ -125,6 +125,16 @@ class FileMigrationJvmTest {
             for (table in comparedTables) {
                 assertEquals(shape(fresh.driver, table), shape(driver, table), "$table differs from the fresh schema")
             }
+            // Step 4 (Points 1 and 14): the quota's access stamp and the retention's origin are gone,
+            // and a receive always has its block info and file name.
+            val descriptorColumns = columnInfo(driver, "file_descriptors")
+            assertFalse("last_access_at" in descriptorColumns, "the quota's last_access_at is gone")
+            val receiveColumns = columnInfo(driver, "file_receives")
+            assertFalse("origin_message_id" in receiveColumns, "the TTL's origin_message_id is gone")
+            for (required in listOf("file_name", "block_size", "block_hashes")) {
+                assertEquals(true, notNull(receiveColumns, required), "$required must be NOT NULL")
+            }
+            assertEquals(false, notNull(receiveColumns, "mime_type"), "mime_type stays optional")
             assertEquals(emptyList(), rows(driver, "PRAGMA foreign_key_check", columns = 4), "foreign_key_check")
         } finally {
             migrated.driver.close()
@@ -134,6 +144,14 @@ class FileMigrationJvmTest {
 
     private fun tableNames(driver: SqlDriver): Set<String> =
         rows(driver, "SELECT name FROM sqlite_master WHERE type = 'table'", columns = 1).map { it.single() }.toSet()
+
+    /** Column name to its declared type and NOT NULL flag, as SQLite reports it. */
+    private fun columnInfo(driver: SqlDriver, table: String): Map<String, Pair<String, Boolean>> =
+        rows(driver, "PRAGMA table_info($table)", columns = 6)
+            .associate { it[1] to (it[2] to (it[3] == "1")) }
+
+    private fun notNull(columns: Map<String, Pair<String, Boolean>>, name: String): Boolean =
+        checkNotNull(columns[name]) { "$name is missing from the schema" }.second
 
     /** Columns, foreign keys and indexes (with their columns) of [table], as SQLite reports them. */
     private fun shape(driver: SqlDriver, table: String): List<List<String>> {

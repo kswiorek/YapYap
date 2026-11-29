@@ -29,12 +29,11 @@ import org.yapyap.orchestrator.file.FileReceiveRow
 import org.yapyap.orchestrator.file.FileReceiveStatus
 import org.yapyap.orchestrator.file.FileReceiveStore
 import org.yapyap.orchestrator.file.FileStore
+import org.yapyap.orchestrator.file.PendingFilePullReader
+import org.yapyap.orchestrator.file.ReceiveManifest
 import org.yapyap.orchestrator.file.StagedRange
 import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.protocol.FileId
-import org.yapyap.protocol.MessageId
-import org.yapyap.protocol.blockSizeFor
-import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.FileRequest
 import org.yapyap.routing.file.port.FileAppendResult
 import org.yapyap.routing.file.port.FileCoverage
@@ -55,6 +54,7 @@ private sealed interface DrainOutcome {
     data class Mismatched(val blockIndex: Int, val blockStart: Long) : DrainOutcome
     data class Failed(val blockIndex: Int) : DrainOutcome
     data object NoSpace : DrainOutcome
+    data object Ended : DrainOutcome
 }
 
 private val ACTIVE = setOf(FileReceiveStatus.IN_FLIGHT, FileReceiveStatus.STALLED)
@@ -62,7 +62,6 @@ private val ACTIVE = setOf(FileReceiveStatus.IN_FLIGHT, FileReceiveStatus.STALLE
 private val TERMINAL = setOf(
     FileReceiveStatus.FAILED,
     FileReceiveStatus.DECLINED,
-    FileReceiveStatus.EVICTED,
 )
 
 /**
@@ -85,6 +84,7 @@ private val TERMINAL = setOf(
 internal class ReceiveEngine(
     private val receives: FileReceiveStore,
     private val descriptors: FileDescriptorReader,
+    private val pullRows: PendingFilePullReader,
     private val crypto: CryptoProvider,
     private val files: FileAccess,
     private val paths: ReceivePaths,
@@ -178,11 +178,14 @@ internal class ReceiveEngine(
 
     /**
      * Durable held coverage for building a REQUEST (design §3.2, §9): the contiguous prefix plus
-     * the capped missing ranges beyond it. Null when the file needs no request: held, READY, or
-     * ended (DECLINED, FAILED, EVICTED wait for the user to re-open them).
+     * the capped missing ranges beyond it. Null when the file needs no request: held, DELETED,
+     * READY, or ended (DECLINED and FAILED wait for the user to re-open them).
      */
     override suspend fun heldCoverage(fileId: FileId): FileCoverage? {
-        if (descriptors.findById(fileId)?.status == FileDescriptorStatus.HELD) return null
+        when (descriptors.findById(fileId)?.status) {
+            FileDescriptorStatus.HELD, FileDescriptorStatus.DELETED -> return null
+            FileDescriptorStatus.SOURCE_LOST, null -> Unit
+        }
         return withFile(fileId) { _ ->
             val row =
                 receives.find(fileId)?.let { forgetLostReady(it) } ?: return@withFile FileCoverage(0L, emptyList())
@@ -205,30 +208,21 @@ internal class ReceiveEngine(
         true
     }
 
-    override suspend fun declineUnseen(attachment: DagPayload.Attachment, originMessageId: MessageId, now: Instant) {
-        withFile(attachment.fileId) { _ ->
-            if (receives.find(attachment.fileId) == null) {
-                receives.upsert(declinedRow(attachment, originMessageId, now))
-            }
-        }
-    }
-
-    override suspend fun decline(fileId: FileId, attachment: DagPayload.Attachment?, now: Instant) {
+    override suspend fun decline(fileId: FileId, now: Instant) {
         withFile(fileId) { out ->
-            val row = receives.find(fileId)
-            when {
-                row == null -> attachment?.let { receives.upsert(declinedRow(it, null, now)) }
-                row.status == FileReceiveStatus.READY -> Unit
-                else -> declineRow(row, now, out)
-            }
+            val row = receives.find(fileId) ?: return@withFile
+            if (row.status != FileReceiveStatus.READY) declineRow(row, now, out)
         }
     }
 
     override suspend fun reopen(fileId: FileId): Boolean = withFile(fileId) { _ ->
         val row = receives.find(fileId)?.let { forgetLostReady(it) } ?: return@withFile true
         when (row.status) {
-            FileReceiveStatus.READY -> false
-            in ACTIVE -> true
+            FileReceiveStatus.READY,
+            FileReceiveStatus.IN_FLIGHT,
+            FileReceiveStatus.STALLED,
+                -> false
+
             else -> {
                 receives.deleteWithStaged(fileId)
                 true
@@ -236,38 +230,15 @@ internal class ReceiveEngine(
         }
     }
 
-    override suspend fun evicted(fileId: FileId, now: Instant): Boolean = withFile(fileId) { _ ->
-        val row = receives.find(fileId) ?: return@withFile false
-        if (row.status != FileReceiveStatus.READY) return@withFile false
-        // EVICTED first, then the store stops serving (SOURCE_LOST), deletes the bytes and the
-        // descriptor: a failure part-way never leaves a READY row or a HELD descriptor pointing at a
-        // deleted file, and a failed delete keeps the copy in the quota's LRU, which retries it.
-        receives.updateStatus(fileId, FileReceiveStatus.EVICTED, now)
-        fileStore.delete(fileId)
-        AppLog.info(
-            component = LogComponent.FILE,
-            event = LogEvent.FILE_EVICTED,
-            message = "Received file evicted by quota",
-            fields = mapOf("fileId" to fileId),
-        )
-        true
+    override suspend fun markFileDeleted(fileId: FileId) {
+        withFile(fileId) { _ -> fileStore.markDeleted(fileId) }
     }
 
-    override suspend fun forgetUnreferenced(fileId: FileId) {
+    override suspend fun deleteReceived(fileId: FileId) {
         withFile(fileId) { _ ->
-            // The `.part` is the engine's; the store owns the completed bytes and the descriptor.
+            // The `.part` is the engine's; the store keeps the descriptor (a DELETED marker).
             files.delete(paths.part(fileId))
-            fileStore.delete(fileId)
             receives.deleteWithStaged(fileId)
-        }
-    }
-
-    override suspend fun updateOrigin(fileId: FileId, messageId: MessageId, now: Instant) {
-        withFile(fileId) { _ ->
-            val row = receives.find(fileId) ?: return@withFile
-            if (row.originMessageId == null) {
-                receives.updateOrigin(fileId, messageId, now)
-            }
         }
     }
 
@@ -304,10 +275,23 @@ internal class ReceiveEngine(
      * - an active `.part` longer than P is truncated to P; a shorter one rewinds P to what
      *   survived; a missing one is recreated and P rewinds to 0. Staged rows are kept (ACKed,
      *   durable) and drain once the prefix is back;
+     * - a DELETED descriptor drops any receive row, `.part` and staged rows a failed delete left,
+     *   and the store retries the copy-bytes deletion;
      * - an ended receive drops any `.part` and staged rows a failed cleanup left;
      * - a READY row whose descriptor is missing (crash between READY and adopt) is re-adopted.
      */
     private suspend fun recover(now: Instant) {
+        for (deleted in descriptors.deleted()) {
+            withFile(deleted.fileId) { _ ->
+                // A download click may have re-held or removed the marker since the query.
+                if (descriptors.findById(deleted.fileId)?.status != FileDescriptorStatus.DELETED) {
+                    return@withFile
+                }
+                files.delete(paths.part(deleted.fileId))
+                receives.deleteWithStaged(deleted.fileId)
+                fileStore.markDeleted(deleted.fileId)
+            }
+        }
         for (listed in receives.active()) {
             withFile(listed.fileId) { _ ->
                 val row = receives.find(listed.fileId) ?: return@withFile
@@ -378,20 +362,39 @@ internal class ReceiveEngine(
     // -- Verbs' bodies ---------------------------------------------------------------
 
     private suspend fun offerVerdict(offer: FileManifest): FileOfferVerdict {
-        if (descriptors.findById(offer.fileId)?.status == FileDescriptorStatus.HELD) {
-            return FileOfferVerdict.AlreadyReady
+        when (descriptors.findById(offer.fileId)?.status) {
+            FileDescriptorStatus.DELETED -> return FileOfferVerdict.Refuse(FileRefusalReason.NOT_RETRYABLE)
+            FileDescriptorStatus.HELD -> return FileOfferVerdict.AlreadyReady
+            FileDescriptorStatus.SOURCE_LOST, null -> Unit
         }
         return withFile(offer.fileId) { _ ->
             // READY with no HELD descriptor (checked above): the stored bytes were lost
-            // (SOURCE_LOST, deleted), so the receive starts over.
+            // (SOURCE_LOST), so the receive starts over.
             val existing = receives.find(offer.fileId)?.let { forgetLostReady(it) }
             val validBlockList = FileIds.checkBlockList(
                 crypto, offer.fileId, offer.totalBytes, offer.blockSize, offer.blockHashes,
             )
             when {
-                existing == null && !validBlockList -> FileOfferVerdict.Refuse(FileRefusalReason.INVALID_OFFER)
+                existing != null && existing.status in TERMINAL ->
+                    FileOfferVerdict.Refuse(FileRefusalReason.NOT_RETRYABLE)
+
+                existing == null && !validBlockList ->
+                    FileOfferVerdict.Refuse(FileRefusalReason.INVALID_OFFER)
+
+                existing == null && pullRows.find(offer.fileId) == null -> {
+                    // Unlike sync, an early OFFER is refused, not kept: the pull row created a
+                    // moment later asks again, and the holder serves a fresh seal.
+                    AppLog.info(
+                        component = LogComponent.FILE,
+                        event = LogEvent.FILE_OFFER_UNWANTED,
+                        message = "File OFFER refused: no pull row",
+                        fields = mapOf("fileId" to offer.fileId),
+                    )
+                    FileOfferVerdict.Refuse(FileRefusalReason.NOT_RETRYABLE)
+                }
+
                 existing == null -> spaceMutex.withLock { reserve(offer) }
-                existing.status in TERMINAL -> FileOfferVerdict.Refuse(FileRefusalReason.NOT_RETRYABLE)
+
                 existing.totalBytes != offer.totalBytes || !validBlockList ->
                     FileOfferVerdict.Refuse(FileRefusalReason.INVALID_OFFER)
 
@@ -456,7 +459,7 @@ internal class ReceiveEngine(
         if (plaintext.isEmpty()) return@withFile FileIngestResult.Duplicate(p, total)
         if (byteOffset < 0 || (total > 0 && byteOffset >= total)) return@withFile FileIngestResult.Refused
         if (total == 0L) {
-            completeRow(row, now, out)
+            if (!completeRow(row, now, out)) return@withFile FileIngestResult.Refused
             return@withFile FileIngestResult.Ready(0L, 0L)
         }
         val end = minOf(byteOffset + plaintext.size, total)
@@ -507,7 +510,7 @@ internal class ReceiveEngine(
             is DrainOutcome.Advanced -> FileIngestResult.Staged(outcome.newP, total)
             DrainOutcome.Completed -> FileIngestResult.Ready(total, total)
             is DrainOutcome.Mismatched -> FileIngestResult.Staged(outcome.blockStart, total)
-            is DrainOutcome.Failed, DrainOutcome.NoSpace -> FileIngestResult.Refused
+            is DrainOutcome.Failed, DrainOutcome.NoSpace, DrainOutcome.Ended -> FileIngestResult.Refused
         }
     }
 
@@ -539,7 +542,7 @@ internal class ReceiveEngine(
             val total = row.totalBytes
             if (total == 0L) {
                 require(offset == 0L) { "fetch offset $offset != uncommitted end 0" }
-                completeRow(row, now, out)
+                if (!completeRow(row, now, out)) return@withFile FileAppendResult.Ended
                 return@withFile FileAppendResult.Ready
             }
             val part = paths.part(fileId)
@@ -584,6 +587,7 @@ internal class ReceiveEngine(
                 is DrainOutcome.Mismatched -> FileAppendResult.Mismatch(outcome.blockIndex)
                 is DrainOutcome.Failed -> FileAppendResult.Mismatch(outcome.blockIndex)
                 DrainOutcome.NoSpace -> FileAppendResult.NoSpace
+                DrainOutcome.Ended -> FileAppendResult.Ended
             }
         }
 
@@ -637,8 +641,8 @@ internal class ReceiveEngine(
         newP: Long,
         out: MutableList<FileReceiveEvent>,
     ): DrainOutcome {
-        val blockSize = checkNotNull(row.blockSize) { "missing block size for ${row.fileId}" }
-        val blockHashes = checkNotNull(row.blockHashes) { "missing block hashes for ${row.fileId}" }
+        val blockSize = row.manifest.blockSize
+        val blockHashes = row.manifest.blockHashes
         val now = clock.now()
         val part = paths.part(row.fileId)
         writer.sync(part)
@@ -648,8 +652,11 @@ internal class ReceiveEngine(
             // P first, then the rename: a crash in between finds P = total and the checkpoint
             // finishes the rename, instead of finding P short with no `.part` and re-fetching.
             receives.updateProgress(row.fileId, newP, row.hashMismatches, row.status, now)
-            completeRow(row.copy(contiguousBytes = newP), now, out)
-            return DrainOutcome.Completed
+            return if (completeRow(row.copy(contiguousBytes = newP), now, out)) {
+                DrainOutcome.Completed
+            } else {
+                DrainOutcome.Ended
+            }
         }
         // commitDrain moves P and drops the staged rows below it in one transaction.
         receives.commitDrain(row.fileId, newP, row.hashMismatches, row.status, now)
@@ -742,12 +749,20 @@ internal class ReceiveEngine(
      * Completes a receive at P = total: the store adopts the `.part` (rename, directory fsync,
      * descriptor), then the row goes READY. Both steps are idempotent, so a crash between them is
      * repaired by [recover] or the next checkpoint. The verified `.part` always wins over a file
-     * already at the final path (a stale copy whose descriptor went SOURCE_LOST).
+     * already at the final path (a stale copy whose descriptor went SOURCE_LOST). False when a
+     * concurrent user delete marked the descriptor; the row is left for deleteReceived/recovery.
      */
-    private suspend fun completeRow(row: FileReceiveRow, now: Instant, out: MutableList<FileReceiveEvent>) {
+    private suspend fun completeRow(row: FileReceiveRow, now: Instant, out: MutableList<FileReceiveEvent>): Boolean {
         val adopted = fileStore.adoptReceived(paths.part(row.fileId), receiveManifest(row))
-        check(adopted) { "receive ${row.fileId} has neither its .part nor its final file" }
+        if (!adopted) {
+            // A DELETED descriptor abandoned the receive; deleteReceived/recovery drops the row.
+            check(descriptors.findById(row.fileId)?.status == FileDescriptorStatus.DELETED) {
+                "receive ${row.fileId} has neither its .part nor its final file"
+            }
+            return false
+        }
         finishReady(row, now, out)
+        return true
     }
 
     /** The bytes are already adopted into the store: mark READY and announce it. */
@@ -828,39 +843,20 @@ internal class ReceiveEngine(
         status = status,
         totalBytes = offer.totalBytes,
         contiguousBytes = 0L,
-        blockSize = offer.blockSize,
-        blockHashes = offer.blockHashes,
+        manifest = ReceiveManifest(offer.blockSize, offer.blockHashes),
         fileName = offer.fileName,
         mimeType = offer.mimeType,
         hashMismatches = 0,
-        originMessageId = null,
         createdAt = now,
         updatedAt = now,
     )
 
-    private fun declinedRow(attachment: DagPayload.Attachment, originMessageId: MessageId?, now: Instant) =
-        FileReceiveRow(
-            fileId = attachment.fileId,
-            status = FileReceiveStatus.DECLINED,
-            totalBytes = attachment.totalBytes,
-            contiguousBytes = 0L,
-            blockSize = null,
-            blockHashes = null,
-            fileName = attachment.fileName,
-            mimeType = attachment.mimeType,
-            hashMismatches = 0,
-            originMessageId = originMessageId,
-            createdAt = now,
-            updatedAt = now,
-        )
-
-    /** The receive row's manifest; Point 14 later makes every field non-null. */
     private fun receiveManifest(row: FileReceiveRow) = FileManifest(
         fileId = row.fileId,
         totalBytes = row.totalBytes,
-        blockSize = row.blockSize ?: blockSizeFor(row.totalBytes),
-        blockHashes = row.blockHashes ?: emptyList(),
-        fileName = row.fileName ?: row.fileId.value,
+        blockSize = row.manifest.blockSize,
+        blockHashes = row.manifest.blockHashes,
+        fileName = row.fileName,
         mimeType = row.mimeType,
     )
 }

@@ -36,12 +36,6 @@ class ConfigInvariantsTest {
     }
 
     @Test
-    fun unreferencedRetention_mustCoverTheTransferTtl() = assertBreaksOne(
-        defaults.copy(orchestrator = defaults.orchestrator.copy(unreferencedFileRetention = 1.days)),
-        "Unreferenced file retention",
-    )
-
-    @Test
     fun staging_mustHoldThePushWindow() = assertBreaksOne(
         defaults.copy(router = defaults.router.copy(maxInFlightChunks = 1_000)),
         "push window",
@@ -82,21 +76,15 @@ class ConfigInvariantsTest {
         readValue = { it.crypto.supersededSessionRetention },
         writeValue = { cfg, v -> cfg.copy(crypto = cfg.crypto.copy(supersededSessionRetention = v)) },
     )
-    private val unreferenced = PeriodField(
-        id = "unreferenced", title = "", description = "", group = "Test", source = FieldSource.USER,
-        readValue = { it.orchestrator.unreferencedFileRetention },
-        writeValue = { cfg, v -> cfg.copy(orchestrator = cfg.orchestrator.copy(unreferencedFileRetention = v)) },
-    )
-    private val fields = listOf(ttl, retention, unreferenced)
+    private val fields = listOf(ttl, retention)
 
     @Test
     fun derive_landsRelatedOverridesWhateverTheirOrder() {
-        // ttl comes first in the field list but only fits once retention and unreferenced have landed.
+        // ttl comes first in the field list but only fits once retention has landed.
         val derivation = deriveChecked(
             mapOf(
                 "ttl" to ConfigValue.Period(4.days),
                 "retention" to ConfigValue.Period(5.days),
-                "unreferenced" to ConfigValue.Period(4.days),
             ),
             fields,
         )
@@ -124,7 +112,6 @@ class ConfigInvariantsTest {
         val current = mapOf<String, ConfigValue>(
             "ttl" to ConfigValue.Period(3.days),
             "retention" to ConfigValue.Period(5.days),
-            "unreferenced" to ConfigValue.Period(3.days),
         )
         // Without the retention override, retention falls back to 3 days and ttl no longer fits.
         assertNotNull(refusalOf("retention", current, current - "retention", fields))

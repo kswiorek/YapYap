@@ -1,8 +1,6 @@
 package org.yapyap.orchestrator.file
 
 import org.yapyap.protocol.FileId
-import org.yapyap.protocol.MessageId
-import org.yapyap.protocol.envelopes.DagPayload
 import kotlin.time.Instant
 
 /**
@@ -19,35 +17,26 @@ internal interface FileReceiveControl {
      */
     suspend fun markStalled(fileId: FileId, now: Instant): Boolean
 
-    /** Above the auto-download limit: [attachment]'s file is DECLINED locally unless a receive already exists. */
-    suspend fun declineUnseen(attachment: DagPayload.Attachment, originMessageId: MessageId, now: Instant)
-
     /**
-     * The user cancelled the download of [fileId]: a receive not yet READY goes DECLINED; with no
-     * receive yet, one is recorded DECLINED from [attachment] (when known) so nothing fetches it later.
-     * An IN_FLIGHT receive also drops its `.part` and staged rows and sends CANCEL (DECLINED).
+     * The user cancelled [fileId]'s download: a receive not yet READY goes DECLINED, its `.part`
+     * and staged rows drop, and the transfer authors are answered. No-op when there is no receive
+     * row (nothing was fetched yet) or it is READY.
      */
-    suspend fun decline(fileId: FileId, attachment: DagPayload.Attachment?, now: Instant)
+    suspend fun decline(fileId: FileId, now: Instant)
 
     /**
-     * The user downloaded [fileId]: a terminal receive (DECLINED, FAILED, EVICTED) is cleared so the
-     * next OFFER or PULL_OK starts it afresh. False when the file is already READY.
+     * The user downloaded [fileId]: a DECLINED or FAILED receive is cleared so the next OFFER or
+     * PULL_OK starts it afresh. False when the file is already READY or being received (IN_FLIGHT
+     * or STALLED); downloadFile is then a no-op.
      */
     suspend fun reopen(fileId: FileId): Boolean
 
     /**
-     * Quota eviction (design §10): a READY receive goes EVICTED under the file lock, then its
-     * descriptor is forgotten and its final file deleted, in that order. False when [fileId] has no
-     * READY receive (a sent copy, or already evicted): the caller evicts it as a plain copy.
+     * Marks [fileId] DELETED under its file lock (the store deletes a COPY's bytes). The lock
+     * serializes this with a concurrent completion, so adoption can never un-delete the file.
      */
-    suspend fun evicted(fileId: FileId, now: Instant): Boolean
+    suspend fun markFileDeleted(fileId: FileId)
 
-    /** Unreferenced retention: drop [fileId]'s receive, `.part` and staged rows, whatever its status. */
-    suspend fun forgetUnreferenced(fileId: FileId)
-
-    /**
-     * A message now references [fileId]: record [messageId] as its origin (retention backstop).
-     * No-op when the receive already has an origin or is gone.
-     */
-    suspend fun updateOrigin(fileId: FileId, messageId: MessageId, now: Instant)
+    /** Drops [fileId]'s receive row, `.part` and staged rows, whatever its status. */
+    suspend fun deleteReceived(fileId: FileId)
 }

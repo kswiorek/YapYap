@@ -4,24 +4,16 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.IOException
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemTemporaryDirectory
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
-import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.file.io.AppendHandle
 import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.orchestrator.file.io.JvmFileAccess
 import org.yapyap.orchestrator.file.io.PositionedHandle
-import org.yapyap.orchestrator.file.receive.FileRetention
-import org.yapyap.orchestrator.file.receive.ReceiveEngine
-import org.yapyap.orchestrator.file.receive.ReceivePaths
-import org.yapyap.orchestrator.store.DefaultMessageRepository
-import org.yapyap.persistence.YapYapDatabase
 import org.yapyap.persistence.openMemoryDatabase
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.blockSizeFor
@@ -64,23 +56,6 @@ class FileStoreJvmTest {
 
     private fun storeFileNames(storeDir: Path): List<String> =
         File(storeDir.toString()).list()?.sorted().orEmpty()
-
-    private suspend fun quotaFor(
-        db: YapYapDatabase,
-        store: FileStore,
-        work: Path,
-        storeDir: Path,
-        config: MutableStateFlow<OrchestratorConfig>,
-    ): FileRetention {
-        val receives = DefaultFileReceiveStore(db)
-        val descriptors = DefaultFileDescriptorStore(db)
-        val paths = ReceivePaths(Path(work.toString(), "incoming"))
-        val engine = ReceiveEngine(receives, descriptors, crypto, files, paths, config, store)
-        return FileRetention(
-            receives, descriptors, DefaultMessageRepository(db), engine, store,
-            emptyFlow(), config,
-        )
-    }
 
     private suspend fun writeSource(dir: Path, name: String, bytes: ByteArray): Path {
         val p = Path(dir.toString(), name)
@@ -137,47 +112,84 @@ class FileStoreJvmTest {
     }
 
     @Test
-    fun quotaEviction_removesOldestCopy_neverReferences() = runTest {
+    fun markDeleted_copy_keepsTheMarkerAndRemovesItsBytes() = runTest {
         val db = openMemoryDatabase().database
-        val work = tempDir("yapyap-store-quota")
+        val work = tempDir("yapyap-store-mark-deleted-copy")
         val storeDir = Path(work.toString(), "store")
-        val config = MutableStateFlow(
-            OrchestratorConfig(
-                storeQuotaBytes = 2_500_000L,
-                autoDownloadMaxBytes = 0L
-            )
-        )
         val descriptors = DefaultFileDescriptorStore(db)
         val store = DefaultFileStore(descriptors, crypto, files, storeDir, TickClock())
-        val quota = quotaFor(db, store, work, storeDir, config)
-        // Reference file: must survive quota pressure.
-        val refPath = writeSource(work, "ref.bin", ByteArray(500_000) { 9 })
-        val ref = store.importHeld(FileSource.LocalPath(refPath), "ref.bin", null, keepCopy = false)
-        // Three 1 MB copies under a 2.5 MB quota: the first must be evicted.
-        val copies = (0..2).map { i ->
-            val p = writeSource(work, "c$i.bin", ByteArray(1_000_000) { (it + i).toByte() })
-            store.importHeld(FileSource.LocalPath(p), "c$i.bin", null, keepCopy = true)
-        }
-        quota.enforceQuota()
-        assertNull(descriptors.findById(copies[0].fileId), "oldest copy must be evicted")
-        assertFalse(files.exists((copies[0].source as FileSource.LocalPath).path), "its bytes must be deleted")
-        assertNotNull(descriptors.findById(copies[1].fileId))
-        assertNotNull(descriptors.findById(copies[2].fileId))
-        assertNotNull(descriptors.findById(ref.fileId), "references are never evicted")
-        assertTrue(files.exists(refPath))
+        val original = writeSource(work, "gone.bin", ByteArray(120_000) { (it % 61).toByte() })
+        val copy = store.importHeld(FileSource.LocalPath(original), "gone.bin", null, keepCopy = true)
+        val copyPath = (copy.source as FileSource.LocalPath).path
+        assertTrue(files.exists(copyPath))
+
+        store.markDeleted(copy.fileId)
+
+        val marker = assertNotNull(descriptors.findById(copy.fileId), "the descriptor stays as the delete marker")
+        assertEquals(FileDescriptorStatus.DELETED, marker.status)
+        assertEquals(copy.totalBytes, marker.totalBytes, "the metadata and block list are kept")
+        assertEquals(copy.blockHashes.size, marker.blockHashes.size)
+        assertFalse(files.exists(copyPath), "a copy's bytes are gone after a deliberate delete")
+        assertEquals(listOf(copy.fileId), descriptors.deleted().map { it.fileId })
     }
 
     @Test
-    fun lostCopy_reimportedWithoutCopy_becomesReference_andQuotaNeverDeletesTheOriginal() = runTest {
+    fun markDeleted_reference_neverDeletesTheOriginal() = runTest {
+        val db = openMemoryDatabase().database
+        val work = tempDir("yapyap-store-mark-deleted-ref")
+        val storeDir = Path(work.toString(), "store")
+        val descriptors = DefaultFileDescriptorStore(db)
+        val store = DefaultFileStore(descriptors, crypto, files, storeDir, TickClock())
+        val original = writeSource(work, "mine.dat", ByteArray(120_000) { (it % 67).toByte() })
+        val reference = store.importHeld(FileSource.LocalPath(original), "mine.dat", null, keepCopy = false)
+        assertEquals(FileStorage.REFERENCE, reference.storage)
+
+        store.markDeleted(reference.fileId)
+
+        assertEquals(FileDescriptorStatus.DELETED, descriptors.findById(reference.fileId)?.status)
+        assertTrue(files.exists(original), "the user's original is never deleted")
+    }
+
+    @Test
+    fun reimportDeletedDescriptor_reholdsIt() = runTest {
+        val db = openMemoryDatabase().database
+        val work = tempDir("yapyap-store-reimport-deleted")
+        val storeDir = Path(work.toString(), "store")
+        val descriptors = DefaultFileDescriptorStore(db)
+        val store = DefaultFileStore(descriptors, crypto, files, storeDir, TickClock())
+        val bytes = ByteArray(100_000) { (it % 71).toByte() }
+        val original = writeSource(work, "again.bin", bytes)
+        val deleted = store.importHeld(FileSource.LocalPath(original), "again.bin", null, keepCopy = false)
+        store.markDeleted(deleted.fileId)
+        assertEquals(FileDescriptorStatus.DELETED, descriptors.findById(deleted.fileId)?.status)
+
+        // Sending the same bytes again re-holds the descriptor, exactly like a SOURCE_LOST one.
+        val again = store.importHeld(FileSource.LocalPath(original), "again.bin", null, keepCopy = false)
+
+        assertEquals(deleted.fileId, again.fileId)
+        assertEquals(FileDescriptorStatus.HELD, descriptors.findById(deleted.fileId)?.status)
+        assertTrue(descriptors.deleted().isEmpty())
+    }
+
+    @Test
+    fun markDeleted_withoutDescriptor_isANoop() = runTest {
+        val db = openMemoryDatabase().database
+        val work = tempDir("yapyap-store-mark-deleted-missing")
+        val descriptors = DefaultFileDescriptorStore(db)
+        val store = DefaultFileStore(descriptors, crypto, files, Path(work.toString(), "store"), TickClock())
+        val unknown = FileId("ab".repeat(32))
+
+        store.markDeleted(unknown)
+
+        assertNull(descriptors.findById(unknown))
+        assertTrue(descriptors.deleted().isEmpty())
+    }
+
+    @Test
+    fun lostCopy_reimportedWithoutCopy_becomesReference_andItsOriginalIsKept() = runTest {
         val db = openMemoryDatabase().database
         val work = tempDir("yapyap-store-lostcopy")
         val storeDir = Path(work.toString(), "store")
-        val config = MutableStateFlow(
-            OrchestratorConfig(
-                storeQuotaBytes = 1L,
-                autoDownloadMaxBytes = 0L
-            )
-        )
         val descriptors = DefaultFileDescriptorStore(db)
         val store = DefaultFileStore(descriptors, crypto, files, storeDir, TickClock())
         val bytes = ByteArray(2_000_000) { (it * 13).toByte() }
@@ -192,8 +204,7 @@ class FileStoreJvmTest {
         assertEquals(FileStorage.REFERENCE, again.storage)
         assertEquals(original.toString(), (again.source as FileSource.LocalPath).path.toString())
         assertEquals(FileStorage.REFERENCE, descriptors.findById(copy.fileId)?.storage)
-        quotaFor(db, store, work, storeDir, config).enforceQuota()
-        assertTrue(files.exists(original), "quota must never delete the user's own file")
+        assertTrue(files.exists(original), "the user's own file is never deleted by the store")
         val served = readExact(source, copy.fileId, 0, 4096)
         assertEquals(4096, served.size)
     }
@@ -291,7 +302,6 @@ class FileStoreJvmTest {
         val db = openMemoryDatabase().database
         val work = tempDir("yapyap-store-refuse")
         val storeDir = Path(work.toString(), "store")
-        val config = MutableStateFlow(OrchestratorConfig())
         val store = DefaultFileStore(DefaultFileDescriptorStore(db), crypto, files, storeDir, TickClock())
         val missing = Path(work.toString(), "gone.bin")
         assertEquals(
@@ -494,8 +504,105 @@ class FileStoreJvmTest {
         assertEquals(FileStorage.COPY, adopted.storage)
         assertEquals(FileSource.LocalPath(Path(storeDir.toString(), manifest.fileId.value)), adopted.source)
         assertEquals(reference.createdAt, adopted.createdAt, "re-adoption keeps the first descriptor's creation time")
-        assertTrue(adopted.lastAccessAt > reference.lastAccessAt, "the adoption records its own access")
         assertTrue(files.exists(original), "a REFERENCE's original is never touched")
+    }
+
+    @Test
+    fun adoptReceived_onADeletedDescriptor_refuses_andClearDeletedThenAdoptSucceeds() = runTest {
+        val db = openMemoryDatabase().database
+        val work = tempDir("yapyap-store-adopt-deleted")
+        val storeDir = Path(work.toString(), "store")
+        val descriptors = DefaultFileDescriptorStore(db)
+        val store = DefaultFileStore(descriptors, crypto, files, storeDir, TickClock())
+        val bytes = ByteArray(200_000) { (it % 47).toByte() }
+        val blockSize = blockSizeFor(bytes.size.toLong())
+        val manifest = manifestFor(bytes, blockSize, "late.bin")
+        val original = writeSource(work, "late.bin", bytes)
+        val copy = store.importHeld(FileSource.LocalPath(original), "late.bin", null, keepCopy = true)
+        assertEquals(manifest.fileId, copy.fileId)
+        store.markDeleted(copy.fileId)
+        assertEquals(FileDescriptorStatus.DELETED, descriptors.findById(copy.fileId)?.status)
+        // A receive racing the user's delete left its .part behind.
+        val part = Path(work.toString(), "${manifest.fileId.value}.part")
+        files.openAppendWriter(part, null).use {
+            it.write(bytes)
+            it.flushAndSync()
+        }
+
+        assertFalse(store.adoptReceived(part, manifest), "a receive must not un-delete the file")
+        assertEquals(
+            FileDescriptorStatus.DELETED,
+            descriptors.findById(copy.fileId)?.status,
+            "adoption never re-holds a DELETED marker as HELD",
+        )
+        assertNull(
+            files.fileSize(Path(storeDir.toString(), manifest.fileId.value)),
+            "the deleted copy's bytes must not come back",
+        )
+
+        // The user's download click clears the marker; the same .part then adopts normally.
+        store.clearDeleted(copy.fileId)
+        assertNull(descriptors.findById(copy.fileId))
+
+        assertTrue(store.adoptReceived(part, manifest))
+        val adopted = assertNotNull(descriptors.findById(copy.fileId))
+        assertEquals(FileDescriptorStatus.HELD, adopted.status)
+        assertEquals(FileStorage.COPY, adopted.storage)
+        assertFalse(files.exists(part), "the .part is renamed into the store")
+    }
+
+    @Test
+    fun markSourceLost_onADeletedDescriptor_leavesItDeleted() = runTest {
+        val db = openMemoryDatabase().database
+        val work = tempDir("yapyap-store-lost-deleted")
+        val storeDir = Path(work.toString(), "store")
+        val descriptors = DefaultFileDescriptorStore(db)
+        val store = DefaultFileStore(descriptors, crypto, files, storeDir, TickClock())
+        val original = writeSource(work, "gone.bin", ByteArray(120_000) { (it % 73).toByte() })
+        val copy = store.importHeld(FileSource.LocalPath(original), "gone.bin", null, keepCopy = true)
+        store.markDeleted(copy.fileId)
+
+        store.markSourceLost(copy.fileId)
+
+        assertEquals(
+            FileDescriptorStatus.DELETED,
+            descriptors.findById(copy.fileId)?.status,
+            "a DELETED marker must never turn back into merely missing",
+        )
+        assertEquals(listOf(copy.fileId), descriptors.deleted().map { it.fileId })
+    }
+
+    @Test
+    fun delete_onADeletedDescriptor_isANoop_andClearDeletedRemovesMarkerAndBytes() = runTest {
+        val db = openMemoryDatabase().database
+        val work = tempDir("yapyap-store-delete-marker")
+        val storeDir = Path(work.toString(), "store")
+        val descriptors = DefaultFileDescriptorStore(db)
+        val store = DefaultFileStore(descriptors, crypto, files, storeDir, TickClock())
+        val bytes = ByteArray(120_000) { (it % 79).toByte() }
+        val original = writeSource(work, "marker.bin", bytes)
+        val copy = store.importHeld(FileSource.LocalPath(original), "marker.bin", null, keepCopy = true)
+        val copyPath = (copy.source as FileSource.LocalPath).path
+        store.markDeleted(copy.fileId)
+        // A crash after the marker but before the bytes deletion left the copy behind.
+        files.openAppendWriter(copyPath, null).use {
+            it.write(bytes)
+            it.flushAndSync()
+        }
+
+        store.delete(copy.fileId)
+
+        assertEquals(
+            FileDescriptorStatus.DELETED,
+            descriptors.findById(copy.fileId)?.status,
+            "a send release must not erase the user's delete marker",
+        )
+        assertTrue(files.exists(copyPath), "the no-op leaves the bytes for recovery to retry")
+
+        store.clearDeleted(copy.fileId)
+
+        assertNull(descriptors.findById(copy.fileId), "the user's download click removes the marker")
+        assertFalse(files.exists(copyPath), "and the leftover copy bytes with it")
     }
 
     @Test
