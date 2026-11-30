@@ -5,7 +5,6 @@ import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.orchestrator.sync.RoomVisibility
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
-import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.routing.file.port.FileCoverage
 import org.yapyap.routing.file.port.FileRequestSource
 
@@ -27,18 +26,8 @@ internal class DefaultFileRequestSource(
     override suspend fun heldCoverage(fileId: FileId): FileCoverage? = coverage.heldCoverage(fileId)
 
     override suspend fun requestCandidates(fileId: FileId): List<AccountId> {
-        val messageIds = messages.findMessageIdsByFileId(fileId)
-        val senders = LinkedHashSet<AccountId>()
-        for (messageId in messageIds) {
-            val stored = messages.findById(messageId) ?: continue
-            val text = stored.payload as? DagPayload.Text ?: continue
-            senders += text.senderAccountId
-        }
         val own = localIdentity.getLocalAccountId()
-        val ordered = senders.toMutableList()
-        ordered.remove(own)
-        ordered.add(own)
-        return ordered
+        return messages.findFileSenders(fileId).filterNot { it == own } + own
     }
 
     override suspend fun canServe(fileId: FileId, requester: AccountId): Boolean {
@@ -51,19 +40,6 @@ internal class DefaultFileRequestSource(
         return false
     }
 
-    override suspend fun requestTotalBytes(fileId: FileId): Long? {
-        messages.findFileAttachment(fileId)?.let { return it.totalBytes }
-        return receives.find(fileId)?.totalBytes
-    }
-}
-
-/** First attachment referencing [fileId] across its messages, or null. */
-internal suspend fun MessageRepository.findFileAttachment(fileId: FileId): DagPayload.Attachment? {
-    val messageIds = findMessageIdsByFileId(fileId)
-    for (messageId in messageIds) {
-        val stored = findById(messageId) ?: continue
-        val text = stored.payload as? DagPayload.Text ?: continue
-        text.attachments.firstOrNull { it.fileId == fileId }?.let { return it }
-    }
-    return null
+    override suspend fun requestTotalBytes(fileId: FileId): Long? =
+        messages.findFileAttachment(fileId)?.totalBytes ?: receives.find(fileId)?.totalBytes
 }

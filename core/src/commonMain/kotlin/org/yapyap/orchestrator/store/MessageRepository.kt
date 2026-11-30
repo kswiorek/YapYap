@@ -9,6 +9,7 @@ import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.persistence.Messages
 import org.yapyap.persistence.YapYapDatabase
 import org.yapyap.persistence.databaseDispatcher
+import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
@@ -52,6 +53,19 @@ internal interface MessageRepository {
 
     /** Read-only lookup for the serve gate: messageIds referencing [fileId]. */
     suspend fun findMessageIdsByFileId(fileId: FileId): List<MessageId>
+
+    /**
+     * Senders of the messages referencing [fileId], one row per sender, ordered by the sender's
+     * earliest message time, then by that sender's smallest message id (a deterministic tie-break;
+     * the id need not belong to the earliest message).
+     */
+    suspend fun findFileSenders(fileId: FileId): List<AccountId>
+
+    /**
+     * Attachment metadata of the earliest message referencing [fileId], from the mirrored columns
+     * (no payload parsing), or null when no message references it.
+     */
+    suspend fun findFileAttachment(fileId: FileId): DagPayload.Attachment?
 
     suspend fun findById(messageId: MessageId): StoredMessage?
 
@@ -187,12 +201,35 @@ internal class DefaultMessageRepository(
             queries.selectMessageIdsByFileId(fileId).executeAsList()
         }
 
+    override suspend fun findFileSenders(fileId: FileId): List<AccountId> =
+        withContext(dbDispatcher) {
+            queries.selectFileSenders(fileId).executeAsList()
+        }
+
+    override suspend fun findFileAttachment(fileId: FileId): DagPayload.Attachment? =
+        withContext(dbDispatcher) {
+            queries.selectFileAttachment(fileId).executeAsOneOrNull()?.let { row ->
+                DagPayload.Attachment(
+                    fileId = row.file_id,
+                    fileName = row.file_name,
+                    mimeType = row.mime_type,
+                    totalBytes = row.total_bytes,
+                )
+            }
+        }
+
     private fun insertAttachmentRows(
         messageId: MessageId,
         attachments: List<DagPayload.Attachment>?,
     ) {
         attachments?.forEach { attachment ->
-            queries.insertMessageAttachment(message_id = messageId, file_id = attachment.fileId)
+            queries.insertMessageAttachment(
+                message_id = messageId,
+                file_id = attachment.fileId,
+                file_name = attachment.fileName,
+                mime_type = attachment.mimeType,
+                total_bytes = attachment.totalBytes,
+            )
         }
     }
 

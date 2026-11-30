@@ -1732,8 +1732,38 @@ private class FakeMessageRepository : MessageRepository {
     }
 
 
-    override suspend fun findMessageIdsByFileId(fileId: FileId): List<MessageId> = emptyList()
+    override suspend fun findMessageIdsByFileId(fileId: FileId): List<MessageId> =
+        referencingMessages(fileId).map { it.payload.messageId }
 
+    /**
+     * Mirrors `selectFileSenders` (`GROUP BY sender_account_id ORDER BY MIN(created_at), MIN(id)`):
+     * one row per sender, each column's MIN taken over that sender's messages separately.
+     */
+    override suspend fun findFileSenders(fileId: FileId): List<AccountId> =
+        referencingMessages(fileId)
+            .groupBy { it.payload.senderAccountId }
+            .entries
+            .sortedWith(
+                compareBy(
+                    { entry -> entry.value.minOf { it.payload.createdAt } },
+                    { entry -> entry.value.minOf { it.payload.messageId } },
+                )
+            )
+            .map { it.key }
+
+    override suspend fun findFileAttachment(fileId: FileId): DagPayload.Attachment? =
+        referencingMessages(fileId).firstNotNullOfOrNull { stored ->
+            referencedAttachments(stored, fileId).firstOrNull()
+        }
+
+    /** Messages referencing [fileId] in the SQL order: `(created_at, message_id)` ascending. */
+    private fun referencingMessages(fileId: FileId): List<StoredMessage> =
+        byId.values
+            .filter { stored -> referencedAttachments(stored, fileId).isNotEmpty() }
+            .sortedWith(compareBy({ it.payload.createdAt }, { it.payload.messageId }))
+
+    private fun referencedAttachments(stored: StoredMessage, fileId: FileId): List<DagPayload.Attachment> =
+        (stored.payload as? DagPayload.Text)?.attachments?.filter { it.fileId == fileId }.orEmpty()
 
     override suspend fun findById(messageId: MessageId): StoredMessage? = byId[messageId]
 

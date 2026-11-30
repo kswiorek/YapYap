@@ -251,7 +251,7 @@ class RoomVisibilityTest {
 
             // Serve-gate parity: one file per message, HELD, referenced only by that message.
             val fileId = FileId(Uuid.random().toHexString().padEnd(64, '0').take(64))
-            db.messageQueries.insertMessageAttachment(msgId, fileId)
+            db.messageQueries.insertMessageAttachment(msgId, fileId, "f.bin", null, 1L)
             descriptors.held += fileId
             val gateActive = source.canServe(fileId, active)
             assertTrue(gateActive, "serve gate active $msgId")
@@ -261,7 +261,7 @@ class RoomVisibilityTest {
         }
         // Author included: the author of a referencing message may serve it.
         val authorFile = FileId(Uuid.random().toHexString().padEnd(64, '0').take(64))
-        db.messageQueries.insertMessageAttachment(m0.messageId, authorFile)
+        db.messageQueries.insertMessageAttachment(m0.messageId, authorFile, "f.bin", null, 1L)
         descriptors.held += authorFile
         assertTrue(source.canServe(authorFile, active))
     }

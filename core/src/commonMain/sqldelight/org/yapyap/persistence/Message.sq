@@ -12,6 +12,9 @@ import org.yapyap.protocol.MessageId;
 CREATE TABLE message_attachments (
     message_id TEXT AS MessageId NOT NULL,
     file_id TEXT AS FileId NOT NULL,
+    file_name TEXT NOT NULL,
+    mime_type TEXT,
+    total_bytes INTEGER NOT NULL,
     PRIMARY KEY (message_id, file_id),
     FOREIGN KEY (message_id) REFERENCES messages(message_id) ON DELETE CASCADE
 );
@@ -254,11 +257,30 @@ DELETE FROM causal_hold WHERE orphaned_message_id = ?;
 -- ---- message_attachments CRUD (DAG-owned serve-gate index) ----
 
 insertMessageAttachment:
-INSERT OR IGNORE INTO message_attachments (message_id, file_id)
-VALUES (?, ?);
+INSERT OR IGNORE INTO message_attachments (message_id, file_id, file_name, mime_type, total_bytes)
+VALUES (?, ?, ?, ?, ?);
 
 selectMessageIdsByFileId:
 SELECT message_id FROM message_attachments WHERE file_id = ?;
+
+-- Attachment fields mirrored from the payload blob: the payload stays the source of truth, these
+-- columns are the lookup index. Chronological order keeps candidate choice stable.
+selectFileSenders:
+SELECT messages.sender_account_id
+FROM message_attachments
+JOIN messages ON messages.message_id = message_attachments.message_id
+WHERE message_attachments.file_id = ?
+GROUP BY messages.sender_account_id
+ORDER BY MIN(messages.created_at_epoch_seconds), MIN(messages.message_id);
+
+selectFileAttachment:
+SELECT message_attachments.file_id, message_attachments.file_name,
+       message_attachments.mime_type, message_attachments.total_bytes
+FROM message_attachments
+JOIN messages ON messages.message_id = message_attachments.message_id
+WHERE message_attachments.file_id = ?
+ORDER BY messages.created_at_epoch_seconds, messages.message_id
+LIMIT 1;
 
 -- Visibility closure (orchestrator/sync RoomVisibility): true when :messageId is
 -- :removalNode or one of its ancestors over message_parents edges.

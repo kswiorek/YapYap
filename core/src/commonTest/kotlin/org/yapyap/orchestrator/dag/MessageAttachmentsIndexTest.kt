@@ -60,6 +60,9 @@ class MessageAttachmentsIndexTest {
         assertEquals(2, text.attachments.size)
         for (attachment in text.attachments) {
             assertEquals(listOf(payload.messageId), repo.findMessageIdsByFileId(attachment.fileId))
+            // Point 12: the mirrored metadata columns carry the payload attachment.
+            assertEquals(attachment, repo.findFileAttachment(attachment.fileId))
+            assertEquals(listOf(testAccount), repo.findFileSenders(attachment.fileId))
         }
     }
 
@@ -81,6 +84,7 @@ class MessageAttachmentsIndexTest {
         val result = dag.ingest(orphan)
         assertTrue(result is IngestResult.BecameOrphan)
         assertEquals(listOf(orphan.messageId), repo.findMessageIdsByFileId(orphan.attachments[0].fileId))
+        assertEquals(orphan.attachments[0], repo.findFileAttachment(orphan.attachments[0].fileId))
     }
 
     @Test
@@ -94,5 +98,84 @@ class MessageAttachmentsIndexTest {
         dag.ingest(text)
         val fileId = text.attachments[0].fileId
         assertEquals(listOf(payload.messageId), repo.findMessageIdsByFileId(fileId))
+        assertEquals(text.attachments[0], repo.findFileAttachment(fileId))
+    }
+
+    @Test
+    fun fileSenders_dedupePerSender_earliestMessageOrder() = runTest {
+        val repo = FakeMessageRepository()
+        // Sender ids whose lexicographic order contradicts chronology: only the ordering passes.
+        val early = AccountId("z-early")
+        val late = AccountId("a-late")
+        val shared = attachment(0)
+        fun text(sender: AccountId, tick: Long, att: DagPayload.Attachment) = DagPayload.Text(
+            messageId = MessageId(Uuid.random()),
+            roomId = roomId,
+            senderAccountId = sender,
+            authorDeviceId = testDeviceId,
+            prevIds = emptyList(),
+            createdAt = epochSeconds(tick),
+            text = "look",
+            attachments = listOf(att),
+        )
+        // Inserted newest-first and with contradicting sender names: neither insertion order nor
+        // sender id may drive the result. Every later row is distinguishable from the earliest one.
+        repo.insert(
+            text(late, 3_000L, shared.copy(fileName = "later.bin")),
+            isOrphaned = false, ancestryComplete = true, verificationState = VerificationState.VERIFIED,
+        )
+        repo.insert(
+            text(early, 2_000L, shared.copy(fileName = "again.bin")),
+            isOrphaned = false, ancestryComplete = true, verificationState = VerificationState.VERIFIED,
+        )
+        repo.insert(
+            text(early, 1_000L, shared),
+            isOrphaned = false, ancestryComplete = true, verificationState = VerificationState.VERIFIED,
+        )
+
+        assertEquals(listOf(early, late), repo.findFileSenders(shared.fileId))
+        assertEquals(shared, repo.findFileAttachment(shared.fileId))
+    }
+
+    @Test
+    fun fileSenders_tieBreakIsTheSendersSmallestId_perColumnMinLikeTheSql() = runTest {
+        val repo = FakeMessageRepository()
+        val shared = attachment(1)
+        val ids = List(3) { MessageId(Uuid.random()) }.sorted()
+        val smallest = ids[0]
+        val middleId = ids[1]
+        val largest = ids[2]
+        // Same earliest second, so the id breaks the tie. `z-early`'s smallest id belongs to its
+        // *later* message while its earliest message carries the largest: `MIN(created_at)` and
+        // `MIN(message_id)` are independent group aggregates, so `z-early` still comes first.
+        val zEarlyEarly = DagPayload.Text(
+            messageId = largest, roomId = roomId, senderAccountId = AccountId("z-early"),
+            authorDeviceId = testDeviceId, prevIds = emptyList(), createdAt = epochSeconds(1_000L),
+            text = "look", attachments = listOf(shared.copy(fileName = "early.bin")),
+        )
+        val zEarlyLate = DagPayload.Text(
+            messageId = smallest, roomId = roomId, senderAccountId = AccountId("z-early"),
+            authorDeviceId = testDeviceId, prevIds = emptyList(), createdAt = epochSeconds(2_000L),
+            text = "look", attachments = listOf(shared.copy(fileName = "later.bin")),
+        )
+        val mMid = DagPayload.Text(
+            messageId = middleId, roomId = roomId, senderAccountId = AccountId("m-mid"),
+            authorDeviceId = testDeviceId, prevIds = emptyList(), createdAt = epochSeconds(1_000L),
+            text = "look", attachments = listOf(shared),
+        )
+        for (message in listOf(zEarlyLate, mMid, zEarlyEarly)) {
+            repo.insert(
+                message,
+                isOrphaned = false, ancestryComplete = true, verificationState = VerificationState.VERIFIED,
+            )
+        }
+
+        assertEquals(
+            listOf(AccountId("z-early"), AccountId("m-mid")),
+            repo.findFileSenders(shared.fileId),
+        )
+        // The metadata row follows the message order, not the sender order: `m-mid`'s id is the
+        // smaller of the two earliest-second messages.
+        assertEquals(shared, repo.findFileAttachment(shared.fileId))
     }
 }

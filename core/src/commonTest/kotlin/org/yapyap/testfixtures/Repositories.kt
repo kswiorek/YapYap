@@ -48,7 +48,9 @@ import kotlin.uuid.Uuid
 internal class FakeMessageRepository : MessageRepository {
     val byId = mutableMapOf<MessageId, StoredMessage>()
     private val parentIds = mutableMapOf<MessageId, MutableList<MessageId>>()
-    private val attachments = mutableMapOf<MessageId, MutableSet<FileId>>()
+
+    /** `message_attachments` columns as the DAG insert writes them (payload stays source of truth). */
+    private val attachments = mutableMapOf<MessageId, MutableList<DagPayload.Attachment>>()
 
     /** Wired by tests exercising the removal-boundary render queries. */
     var roomRepository: FakeRoomRepository? = null
@@ -65,13 +67,43 @@ internal class FakeMessageRepository : MessageRepository {
         }
         byId[payload.messageId] = StoredMessage(payload, isOrphaned, verificationState, ancestryComplete)
         (payload as? DagPayload.Text)?.attachments?.forEach {
-            attachments.getOrPut(payload.messageId) { mutableSetOf() }.add(it.fileId)
+            val rows = attachments.getOrPut(payload.messageId) { mutableListOf() }
+            if (rows.none { row -> row.fileId == it.fileId }) rows += it
         }
         return true
     }
 
     override suspend fun findMessageIdsByFileId(fileId: FileId): List<MessageId> =
-        attachments.filter { fileId in it.value }.map { it.key }
+        attachments.filter { (_, rows) -> rows.any { it.fileId == fileId } }.keys.toList()
+
+    /**
+     * Mirrors `selectFileSenders` (`GROUP BY sender_account_id ORDER BY MIN(created_at), MIN(id)`):
+     * one row per sender, each column's MIN taken over that sender's messages separately, so a
+     * later message's smaller id sets the tie-break among same-second messages.
+     */
+    override suspend fun findFileSenders(fileId: FileId): List<AccountId> =
+        referencingMessages(fileId)
+            .groupBy { it.payload.senderAccountId }
+            .entries
+            .sortedWith(
+                compareBy(
+                    { entry -> entry.value.minOf { it.payload.createdAt } },
+                    { entry -> entry.value.minOf { it.payload.messageId } },
+                )
+            )
+            .map { it.key }
+
+    /** Mirrors `selectFileAttachment`: the earliest message's attachment row, no payload decode. */
+    override suspend fun findFileAttachment(fileId: FileId): DagPayload.Attachment? =
+        referencingMessages(fileId).firstNotNullOfOrNull { stored ->
+            attachments[stored.payload.messageId]?.firstOrNull { it.fileId == fileId }
+        }
+
+    /** Messages referencing [fileId] in the SQL order: `(created_at, message_id)` ascending. */
+    private fun referencingMessages(fileId: FileId): List<StoredMessage> =
+        byId.values
+            .filter { stored -> attachments[stored.payload.messageId]?.any { it.fileId == fileId } == true }
+            .sortedWith(compareBy({ it.payload.createdAt }, { it.payload.messageId }))
 
     override suspend fun findById(messageId: MessageId): StoredMessage? = byId[messageId]
 

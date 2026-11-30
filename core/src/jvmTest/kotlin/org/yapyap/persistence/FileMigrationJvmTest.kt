@@ -135,6 +135,17 @@ class FileMigrationJvmTest {
                 assertEquals(true, notNull(receiveColumns, required), "$required must be NOT NULL")
             }
             assertEquals(false, notNull(receiveColumns, "mime_type"), "mime_type stays optional")
+            // Point 12: the serve index mirrors the payload attachment's metadata columns.
+            val attachmentColumns = columnInfo(driver, "message_attachments")
+            for (required in listOf("file_name", "total_bytes")) {
+                assertEquals(true, notNull(attachmentColumns, required), "$required must be NOT NULL")
+            }
+            assertEquals(false, notNull(attachmentColumns, "mime_type"), "mime_type stays optional")
+            assertEquals(
+                setOf("message_id", "file_id", "file_name", "mime_type", "total_bytes"),
+                attachmentColumns.keys,
+                "message_attachments has exactly the mirrored columns",
+            )
             assertEquals(emptyList(), rows(driver, "PRAGMA foreign_key_check", columns = 4), "foreign_key_check")
         } finally {
             migrated.driver.close()

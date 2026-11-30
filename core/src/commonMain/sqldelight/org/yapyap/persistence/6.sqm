@@ -9,6 +9,9 @@ DROP TABLE IF EXISTS file_transfers;
 CREATE TABLE message_attachments (
     message_id TEXT NOT NULL,
     file_id TEXT NOT NULL,
+    file_name TEXT NOT NULL,
+    mime_type TEXT,
+    total_bytes INTEGER NOT NULL,
     PRIMARY KEY (message_id, file_id),
     FOREIGN KEY (message_id) REFERENCES messages(message_id) ON DELETE CASCADE
 );

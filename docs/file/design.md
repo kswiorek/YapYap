@@ -978,7 +978,8 @@ sync): a message references a `fileId` with no completed local file and no recei
 **One candidate at a time, never parallel.** Parallel asks would make N devices each serve the entire file, which is the
 spam/DDoS shape. Candidates are:
 
-- the sender's devices;
+- the sender's devices: the senders of the messages referencing the file, earliest message first, read from the
+  attachment index in one join (no payload parsing);
 - then own-account siblings (room members later);
 - filtered by link availability, like sync.
 
@@ -1219,7 +1220,10 @@ a migration (guide §4); while the files branch is unmerged, its own migration i
 
 ```
 -- orchestrator (own traffic, file/account grain; transfers never model message linkage, files do)
-message_attachments (message_id, file_id)       -- DAG-owned, filled at ingest: the serve gate's fileId → message index
+message_attachments (                          -- DAG-owned, filled at ingest from the payload
+  message_id, file_id,                         -- the serve gate's fileId → message index
+  file_name, mime_type, total_bytes            -- mirrored for lookups; the payload stays the source of truth
+)
 file_descriptors (                              -- the permanent store index: what we hold (no key)
   file_id PK, file_name, mime_type, total_bytes, block_size, block_hashes BLOB,
   storage,                                      -- COPY | REFERENCE (§10)
@@ -1729,3 +1733,6 @@ Also deferred:
   and releases the copies. Reports persist until `acknowledgeSend`, which cancels a still-preparing send; concurrent
   sends keep separate reports and per-file progress; `stop()` clears them. The frame budget refuses before any import.
 - **No `fileId` on the wire** outside sealed content and the `PULL` frame (a codec-level check).
+- **Attachment columns.** A message insert mirrors `file_name`/`mime_type`/`total_bytes`; `requestCandidates` reads the
+  senders through the join (earliest message first, own account last); `findFileAttachment` and `requestTotalBytes`
+  read one row without parsing the payload; a fresh store and a migrated one have the same shape.

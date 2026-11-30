@@ -53,6 +53,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 import kotlin.time.TestTimeSource
 import kotlin.uuid.Uuid
 
@@ -154,13 +155,14 @@ class FilePullCoordinatorTest {
         attachments: List<DagPayload.Attachment> = listOf(
             DagPayload.Attachment(fileId, "img.jpg", "image/jpeg", 1_000L)
         ),
+        createdAt: Instant = now,
     ) = DagPayload.Text(
         messageId = messageId,
         roomId = room,
         senderAccountId = sender,
         authorDeviceId = senderDevice,
         prevIds = emptyList(),
-        createdAt = now,
+        createdAt = createdAt,
         text = "look",
         attachments = attachments,
     )
@@ -169,7 +171,7 @@ class FilePullCoordinatorTest {
     fun messageIngest_withAttachment_opensPendingAndStartsRequest() = runTest {
         val h = harness()
         val mid = MessageId(Uuid.random())
-        h.messages.rows[mid] = StoredMessage(textMessage(mid, senderAccount), isOrphaned = false)
+        h.messages.seed(textMessage(mid, senderAccount))
         h.messages.attachments[fileId] = listOf(mid)
         h.rooms.members[roomId to senderAccount] = FakeRoomRepository.Member(RoomMemberStatus.ACTIVE, null)
 
@@ -193,7 +195,7 @@ class FilePullCoordinatorTest {
     fun readyFile_doesNotTrigger() = runTest {
         val h = harness()
         val mid = MessageId(Uuid.random())
-        h.messages.rows[mid] = StoredMessage(textMessage(mid, senderAccount), isOrphaned = false)
+        h.messages.seed(textMessage(mid, senderAccount))
         h.messages.attachments[fileId] = listOf(mid)
         h.receives.upsert(
             FileReceiveRow(
@@ -220,7 +222,7 @@ class FilePullCoordinatorTest {
         val mid = MessageId(Uuid.random())
         val big = DagPayload.Attachment(fileId, "big.bin", null, 100L * 1024 * 1024)
         val payload = textMessage(mid, senderAccount).copy(attachments = listOf(big))
-        h.messages.rows[mid] = StoredMessage(payload, isOrphaned = false)
+        h.messages.seed(payload)
         h.messages.attachments[fileId] = listOf(mid)
         h.coordinator.start(this)
         advanceTimeBy(1.seconds)
@@ -243,7 +245,7 @@ class FilePullCoordinatorTest {
         val mid = MessageId(Uuid.random())
         val huge = DagPayload.Attachment(fileId, "huge.bin", "application/octet-stream", 300L * 1024 * 1024)
         val payload = textMessage(mid, senderAccount).copy(attachments = listOf(huge))
-        h.messages.rows[mid] = StoredMessage(payload, isOrphaned = false)
+        h.messages.seed(payload)
         h.messages.attachments[fileId] = listOf(mid)
         h.coordinator.start(this)
         advanceTimeBy(1.seconds)
@@ -262,7 +264,7 @@ class FilePullCoordinatorTest {
     fun smallAttachment_aboveAutoDownload_waitsForUserAccept() = runTest {
         val h = harness(orchestratorConfig = OrchestratorConfig(autoDownloadMaxBytes = 0L))
         val mid = MessageId(Uuid.random())
-        h.messages.rows[mid] = StoredMessage(textMessage(mid, senderAccount), isOrphaned = false)
+        h.messages.seed(textMessage(mid, senderAccount))
         h.messages.attachments[fileId] = listOf(mid)
         h.coordinator.start(this)
         runCurrent()
@@ -283,9 +285,36 @@ class FilePullCoordinatorTest {
         val mid = MessageId(Uuid.random())
         val big = DagPayload.Attachment(fileId, "big.bin", null, 100L * 1024 * 1024)
         val payload = textMessage(mid, senderAccount).copy(attachments = listOf(big))
-        h.messages.rows[mid] = StoredMessage(payload, isOrphaned = false)
+        h.messages.seed(payload)
         h.messages.attachments[fileId] = listOf(mid)
         assertEquals(100L * 1024 * 1024, h.source.requestTotalBytes(fileId))
+
+        // The attachment's mirrored row wins over any receive row for the same file.
+        h.receives.upsert(
+            FileReceiveRow(
+                fileId = fileId, status = FileReceiveStatus.IN_FLIGHT, totalBytes = 7L,
+                contiguousBytes = 0L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
+                fileName = "img.jpg", mimeType = null, hashMismatches = 0,
+                createdAt = now, updatedAt = now,
+            )
+        )
+        assertEquals(100L * 1024 * 1024, h.source.requestTotalBytes(fileId))
+
+        // No message references the second file: the receive row is the only source.
+        val receiveOnly = FileId("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+        h.receives.upsert(
+            FileReceiveRow(
+                fileId = receiveOnly, status = FileReceiveStatus.IN_FLIGHT, totalBytes = 42L,
+                contiguousBytes = 0L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
+                fileName = "only.bin", mimeType = null, hashMismatches = 0,
+                createdAt = now, updatedAt = now,
+            )
+        )
+        assertEquals(42L, h.source.requestTotalBytes(receiveOnly))
+        assertNull(
+            h.source.requestTotalBytes(FileId("cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc")),
+            "neither an attachment nor a receive row: unknown size",
+        )
     }
 
     @Test
@@ -322,7 +351,7 @@ class FilePullCoordinatorTest {
 
         // A new message referencing the file re-arms the trigger.
         val mid = MessageId(Uuid.random())
-        h.messages.rows[mid] = StoredMessage(textMessage(mid, senderAccount), isOrphaned = false)
+        h.messages.seed(textMessage(mid, senderAccount))
         h.messages.attachments[fileId] = listOf(mid)
         h.pipeline.emit(IngestResult.Inserted(textMessage(mid, senderAccount)))
         advanceTimeBy(1.seconds)
@@ -590,7 +619,7 @@ class FilePullCoordinatorTest {
     fun noSpace_isDeclinedAndNotReRequested() = runTest {
         val h = harness()
         val mid = MessageId(Uuid.random())
-        h.messages.rows[mid] = StoredMessage(textMessage(mid, senderAccount), isOrphaned = false)
+        h.messages.seed(textMessage(mid, senderAccount))
         h.messages.attachments[fileId] = listOf(mid)
         h.rooms.members[roomId to senderAccount] = FakeRoomRepository.Member(RoomMemberStatus.ACTIVE, null)
         // Simulate a no-space DECLINED row (as the engine records on a full volume).
@@ -618,7 +647,7 @@ class FilePullCoordinatorTest {
         val h = harness()
         upsertHeld(h, totalBytes = 1_000L)
         val mid = MessageId(Uuid.random())
-        h.messages.rows[mid] = StoredMessage(textMessage(mid, senderAccount), isOrphaned = false)
+        h.messages.seed(textMessage(mid, senderAccount))
         h.messages.attachments[fileId] = listOf(mid)
         h.rooms.members[roomId to senderAccount] = FakeRoomRepository.Member(RoomMemberStatus.ACTIVE, null)
 
@@ -633,8 +662,8 @@ class FilePullCoordinatorTest {
         val removal = MessageId(Uuid.random())
         val eraMessage = MessageId(Uuid.random())
         val afterMessage = MessageId(Uuid.random())
-        h.messages.rows[eraMessage] = StoredMessage(textMessage(eraMessage, senderAccount), isOrphaned = false)
-        h.messages.rows[afterMessage] = StoredMessage(textMessage(afterMessage, senderAccount), isOrphaned = false)
+        h.messages.seed(textMessage(eraMessage, senderAccount))
+        h.messages.seed(textMessage(afterMessage, senderAccount))
         h.messages.attachments[fileId] = listOf(eraMessage, afterMessage)
         h.messages.parents[removal] = listOf(eraMessage)
         h.rooms.members[roomId to senderAccount] =
@@ -647,7 +676,7 @@ class FilePullCoordinatorTest {
         h.messages.attachments[fileId] = listOf(afterMessage)
         assertFalse(h.source.canServe(fileId, senderAccount))
         // The removal node itself names a message: visible.
-        h.messages.rows[removal] = StoredMessage(textMessage(removal, senderAccount), isOrphaned = false)
+        h.messages.seed(textMessage(removal, senderAccount))
         h.messages.attachments[fileId] = listOf(removal)
         assertTrue(h.source.canServe(fileId, senderAccount))
     }
@@ -657,7 +686,7 @@ class FilePullCoordinatorTest {
         val h = harness()
         upsertHeld(h, totalBytes = 100L * 1024 * 1024)
         val mid = MessageId(Uuid.random())
-        h.messages.rows[mid] = StoredMessage(textMessage(mid, senderAccount), isOrphaned = false)
+        h.messages.seed(textMessage(mid, senderAccount))
         h.messages.attachments[fileId] = listOf(mid)
         h.rooms.members[roomId to senderAccount] = FakeRoomRepository.Member(RoomMemberStatus.ACTIVE, null)
         // Fetch serves any size through the same per-account gate.
@@ -675,12 +704,38 @@ class FilePullCoordinatorTest {
     fun requestCandidates_sendersFirstOwnLast() = runTest {
         val h = harness()
         val other = AccountId("coordinator-other")
+        val ownFirst = MessageId(Uuid.random())
         val m1 = MessageId(Uuid.random())
         val m2 = MessageId(Uuid.random())
-        h.messages.rows[m1] = StoredMessage(textMessage(m1, senderAccount), isOrphaned = false)
-        h.messages.rows[m2] = StoredMessage(textMessage(m2, other), isOrphaned = false)
+        // A second message from m1's sender must not yield a second candidate row.
+        val m1Again = MessageId(Uuid.random())
+        h.messages.seed(textMessage(ownFirst, ownAccount, createdAt = epochSeconds(8_999L)))
+        h.messages.seed(textMessage(m1, senderAccount, createdAt = epochSeconds(9_000L)))
+        h.messages.seed(textMessage(m2, other, createdAt = epochSeconds(9_001L)))
+        h.messages.seed(textMessage(m1Again, senderAccount, createdAt = epochSeconds(9_002L)))
+        // Deliberately not in chronological order: candidate order must follow the earliest message.
+        h.messages.attachments[fileId] = listOf(m1Again, m2, ownFirst, m1)
+        assertEquals(
+            listOf(senderAccount, other, ownAccount),
+            h.source.requestCandidates(fileId),
+            "senders ordered by their earliest message, deduped, own account last",
+        )
+    }
+
+    @Test
+    fun requestCandidates_withoutPayloads_stillAnswersFromColumns() = runTest {
+        val h = harness()
+        val other = AccountId("coordinator-other")
+        val m1 = MessageId(Uuid.random())
+        val m2 = MessageId(Uuid.random())
+        h.messages.seed(textMessage(m1, senderAccount, createdAt = epochSeconds(9_000L)))
+        h.messages.seed(textMessage(m2, other, createdAt = epochSeconds(9_001L)))
         h.messages.attachments[fileId] = listOf(m1, m2)
+        // Point 12: the seeker needs senders and size, never the message payload.
+        h.messages.payloadReadable = false
+
         assertEquals(listOf(senderAccount, other, ownAccount), h.source.requestCandidates(fileId))
+        assertEquals(1_000L, h.source.requestTotalBytes(fileId))
     }
 
     @Test
@@ -750,10 +805,36 @@ class FilePullCoordinatorTest {
         override fun start(scope: CoroutineScope) = Unit
     }
 
+    /**
+     * In-memory message store: [rows] holds message rows, [attachments] the `message_attachments`
+     * pairs, and [seed] writes the columns the DAG insert mirrors from the payload. The
+     * request-side lookups read those columns only — the payload is never decoded
+     * ([payloadReadable] pins that).
+     */
     private class FakeMessageRepository : MessageRepository {
         val rows = mutableMapOf<MessageId, StoredMessage>()
         val attachments = mutableMapOf<FileId, List<MessageId>>()
         val parents = mutableMapOf<MessageId, List<MessageId>>()
+
+        /** `messages` columns the candidate/bytes path reads (no payload decode). */
+        private val senders = mutableMapOf<MessageId, AccountId>()
+        private val createdAt = mutableMapOf<MessageId, Instant>()
+
+        /** `message_attachments` metadata columns (file_name/mime_type/total_bytes). */
+        private val attachmentRows = mutableMapOf<Pair<MessageId, FileId>, DagPayload.Attachment>()
+
+        /** False makes [findById] fail: the request path must not need the payload. */
+        var payloadReadable = true
+
+        /** Seeds a message row the way the DAG insert writes it (columns + attachment mirror rows). */
+        fun seed(payload: DagPayload, isOrphaned: Boolean = false) {
+            rows[payload.messageId] = StoredMessage(payload, isOrphaned = isOrphaned)
+            senders[payload.messageId] = payload.senderAccountId
+            createdAt[payload.messageId] = payload.createdAt
+            (payload as? DagPayload.Text)?.attachments?.forEach { attachment ->
+                attachmentRows[payload.messageId to attachment.fileId] = attachment
+            }
+        }
 
         override suspend fun insert(
             payload: DagPayload,
@@ -762,7 +843,36 @@ class FilePullCoordinatorTest {
             verificationState: VerificationState
         ): Boolean = error("not used")
         override suspend fun findMessageIdsByFileId(fileId: FileId): List<MessageId> = attachments[fileId].orEmpty()
-        override suspend fun findById(messageId: MessageId): StoredMessage? = rows[messageId]
+
+        /** Mirrors `selectFileSenders`: one row per sender, ordered by that sender's earliest message. */
+        override suspend fun findFileSenders(fileId: FileId): List<AccountId> =
+            referencingMessages(fileId)
+                .groupBy { senders.getValue(it) }
+                .entries
+                // `GROUP BY sender_account_id ORDER BY MIN(created_at), MIN(id)`: each column is its
+                // own MIN over the sender's messages, so same-second ties fall back to the smallest id.
+                .sortedWith(
+                    compareBy(
+                        { entry -> entry.value.minOf { id -> createdAt[id] ?: Instant.DISTANT_PAST } },
+                        { entry -> entry.value.minOf { id -> id } },
+                    )
+                )
+                .map { it.key }
+
+        /** Mirrors `selectFileAttachment`: the earliest message's metadata columns. */
+        override suspend fun findFileAttachment(fileId: FileId): DagPayload.Attachment? =
+            referencingMessages(fileId).firstNotNullOfOrNull { attachmentRows[it to fileId] }
+
+        /** Messages referencing [fileId] in the SQL order: `(created_at, message_id)` ascending. */
+        private fun referencingMessages(fileId: FileId): List<MessageId> =
+            attachments[fileId].orEmpty().sortedWith(
+                compareBy({ createdAt[it] ?: Instant.DISTANT_PAST }, { it })
+            )
+
+        override suspend fun findById(messageId: MessageId): StoredMessage? {
+            check(payloadReadable) { "findById decodes the payload; the request path must not call it" }
+            return rows[messageId]
+        }
         override suspend fun findRoomFrontier(roomId: RoomId): List<StoredMessage> = error("not used")
         override suspend fun findParents(messageId: MessageId): List<MessageId> = parents[messageId].orEmpty()
         override suspend fun isAncestorOrSelf(messageId: MessageId, of: MessageId): Boolean {
