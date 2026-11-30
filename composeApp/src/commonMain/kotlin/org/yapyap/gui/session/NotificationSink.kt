@@ -1,7 +1,7 @@
 package org.yapyap.gui.session
 
-/** Outbound user-visible notification (desktop: system tray balloon). */
-interface NotificationSink {
+/** Outbound user-visible notification: the desktop's own notifications where the platform has them. */
+fun interface NotificationSink {
     fun notify(title: String, body: String)
 
     object NoOp : NotificationSink {

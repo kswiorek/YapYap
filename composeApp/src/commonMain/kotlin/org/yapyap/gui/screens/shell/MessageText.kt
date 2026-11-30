@@ -180,7 +180,10 @@ private fun buildInline(
     onRoomRef: (RoomId) -> Unit,
     onRevealSpoiler: () -> Unit,
 ): AnnotatedString {
-    val linkStyles = TextLinkStyles(SpanStyle(color = colors.textLink))
+    val linkStyles = TextLinkStyles(
+        style = SpanStyle(color = colors.textLink),
+        hoveredStyle = SpanStyle(textDecoration = TextDecoration.Underline),
+    )
     val mention = SpanStyle(color = colors.mentionFg, background = colors.mentionBg)
     return buildAnnotatedString {
         for (run in runs) {

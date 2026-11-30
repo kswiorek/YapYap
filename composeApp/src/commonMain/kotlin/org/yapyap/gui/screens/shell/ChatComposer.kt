@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
@@ -39,6 +40,9 @@ import yapyap.composeapp.generated.resources.desc_attach
 /** How far past [ChatComposer]'s `maxBytes` the field still takes input, so an over-long paste shows its count in red. */
 private const val OVERFLOW_SLACK_BYTES = 512
 
+/** One line of the composer: the attach button takes this height so it centres on the first line. */
+private val LineHeight = 24.dp
+
 /**
  * The message input with its attach button and byte counter. [onSend] fires on Enter (or
  * Ctrl/Cmd+Enter when [sendWithEnter] is off); Shift+Enter inserts a newline.
@@ -66,7 +70,7 @@ fun ChatComposer(
             FontAwesomeIcons.Solid.Plus,
             stringResource(Res.string.desc_attach),
             onAttach,
-            Modifier.padding(end = 8.dp),
+            Modifier.padding(end = 8.dp).size(LineHeight),
             tint = colors.textMuted,
             padding = 0.dp,
         )
@@ -75,7 +79,7 @@ fun ChatComposer(
             onValueChange = {
                 if (it.encodeToByteArray().size <= maxBytes + OVERFLOW_SLACK_BYTES) onValueChange(it)
             },
-            modifier = Modifier.weight(1f).heightIn(min = 24.dp, max = 160.dp)
+            modifier = Modifier.weight(1f).heightIn(min = LineHeight, max = 160.dp)
                 .onPreviewKeyEvent { ev ->
                     // Key-down only: press and release would both send. Numpad Enter is its own key.
                     if (ev.type != KeyEventType.KeyDown || !isConfirmKeyPress(ev.key)) return@onPreviewKeyEvent false

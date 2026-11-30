@@ -27,7 +27,8 @@ private val whitespace = Regex("""\s+""")
 /**
  * A strict scan of a page's `<head>` for Open Graph metadata (docs/gui/11-files-and-embeds.md §6.2):
  * no DOM, nothing executed, input assumed hostile. `og:` values win, then `twitter:` and
- * `<meta name="description">`, then `<title>`.
+ * `<meta name="description">`, then `<title>`; an image falls back to schema.org's
+ * `<meta itemprop="image">` (google.com has only that).
  */
 object OgParser {
     /**
@@ -43,7 +44,8 @@ object OgParser {
         val title = (meta["og:title"] ?: meta["twitter:title"] ?: readTitleTag(head))?.let { tidy(it, MAX_TITLE) }
         val description = (meta["og:description"] ?: meta["description"] ?: meta["twitter:description"])
             ?.let { tidy(it, MAX_DESCRIPTION) }
-        val imageUrl = (meta["og:image"] ?: meta["twitter:image"])?.let { absoluteWebUrl(it, pageUrl) }
+        val imageUrl =
+            (meta["og:image"] ?: meta["twitter:image"] ?: meta["itemprop:image"])?.let { absoluteWebUrl(it, pageUrl) }
         val siteName = meta["og:site_name"]?.let { tidy(it, MAX_OTHER) }
         val imageWidth = meta["og:image:width"]?.trim()?.toIntOrNull()?.takeIf { it > 0 }
 
@@ -58,7 +60,10 @@ object OgParser {
         )
     }
 
-    /** Raw (still entity-encoded) `content` of each meta key, first occurrence wins. */
+    /**
+     * Raw (still entity-encoded) `content` of each meta key, first occurrence wins. A key is the
+     * tag's `property` or `name`, or `itemprop:` + its `itemprop`.
+     */
     private fun readMeta(head: String): Map<String, String> {
         val found = HashMap<String, String>()
         for (tag in metaTag.findAll(head)) {
@@ -67,7 +72,8 @@ object OgParser {
                 val value = a.groups[2]?.value ?: a.groups[3]?.value ?: a.groups[4]?.value ?: ""
                 if (a.groupValues[1].lowercase() !in attributes) attributes[a.groupValues[1].lowercase()] = value
             }
-            val key = (attributes["property"] ?: attributes["name"])?.trim()?.lowercase() ?: continue
+            val key = (attributes["property"] ?: attributes["name"] ?: attributes["itemprop"]?.let { "itemprop:$it" })
+                ?.trim()?.lowercase() ?: continue
             val content = attributes["content"] ?: continue
             if (key !in found) found[key] = content
         }

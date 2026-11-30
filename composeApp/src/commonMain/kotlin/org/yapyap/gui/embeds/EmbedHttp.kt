@@ -12,6 +12,9 @@ import io.ktor.http.*
 class EmbedRefusedException(message: String) : Exception(message)
 
 private const val MAX_REDIRECTS = 3
+
+/** Says honestly who is asking; some sites refuse the library's default agent. */
+private const val EMBED_USER_AGENT = "YapYap link preview"
 private const val MAX_IMAGE_BYTES = 10L * 1024 * 1024
 
 private val redirectStatuses = setOf(
@@ -39,6 +42,7 @@ fun embedHttpClient(engine: HttpClientEngine? = null): HttpClient {
 
 private fun HttpClientConfig<*>.configureEmbeds() {
     followRedirects = false
+    install(UserAgent) { agent = EMBED_USER_AGENT }
     install(HttpTimeout) {
         connectTimeoutMillis = 5_000
         requestTimeoutMillis = 10_000

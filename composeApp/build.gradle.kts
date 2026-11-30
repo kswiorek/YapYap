@@ -106,6 +106,9 @@ kotlin {
             // Bundled icons stay as CMP drawable resources (no dep needed there).
             implementation(libs.jsvg)
             implementation(libs.ktor.client.java)
+            // Linux desktop integration: notifications and the XDG portal file dialogs.
+            implementation(libs.dbus.java.core)
+            implementation(libs.dbus.java.transport.native.unixsocket)
         }
         iosMain.dependencies {
             implementation(libs.ktor.client.darwin)

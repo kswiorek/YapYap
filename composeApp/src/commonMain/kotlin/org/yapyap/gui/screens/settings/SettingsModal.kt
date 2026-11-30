@@ -106,7 +106,10 @@ fun SettingsModal(
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
     ScrimOverlay(onDismiss = onClose) {
-        BoxWithConstraints(Modifier.fillMaxSize().focusRequester(focusRequester).focusable()) {
+        BoxWithConstraints(
+            Modifier.fillMaxSize().focusRequester(focusRequester).focusable(),
+            contentAlignment = Alignment.Center,
+        ) {
             val compact = maxWidth < COMPACT_WIDTH
             val showingPane = !compact || pushed
             val panelModifier = if (maxHeight < 600.dp) {

@@ -143,4 +143,21 @@ class OgParserTest {
             parse("""<head><meta property="og:title" content="First"><meta property="og:title" content="Second"></head>""")
         assertEquals("First", result?.title)
     }
+
+    @Test
+    fun parse_onlyItempropImage_usesItResolved() {
+        val html = """<head><title>Google</title><meta content="/images/logo.png" itemprop="image"></head>"""
+
+        val preview = OgParser.parse(html, "https://www.google.com/")
+
+        assertEquals("https://www.google.com/images/logo.png", preview?.imageUrl)
+    }
+
+    @Test
+    fun parse_ogImageAndItempropImage_prefersOg() {
+        val html = """<head><meta property="og:image" content="https://a.example/og.png">""" +
+                """<meta itemprop="image" content="https://a.example/schema.png"></head>"""
+
+        assertEquals("https://a.example/og.png", OgParser.parse(html, "https://a.example/")?.imageUrl)
+    }
 }

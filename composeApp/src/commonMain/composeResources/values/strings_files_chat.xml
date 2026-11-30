@@ -22,4 +22,5 @@
     <string name="sending_preparing">Preparing…</string>
     <string name="sending_all_refused">None of the files could be sent.</string>
     <string name="sending_cancel">Cancel</string>
+    <string name="desc_close_lightbox">Close image</string>
 </resources>

@@ -31,11 +31,16 @@ actual suspend fun openFile(source: FileSource) {
 actual suspend fun saveFileCopy(source: FileSource, suggestedName: String): Boolean {
     val from = source.localFile()
     val title = getString(Res.string.file_dialog_save_copy)
-    val target = withContext(Dispatchers.Main) {
-        val dialog = FileDialog(null as Frame?, title, FileDialog.SAVE)
-        dialog.file = suggestedName
-        dialog.isVisible = true
-        dialog.files.firstOrNull()
+    val portal = PortalFileDialogs.available
+    val target = if (portal != null) {
+        portal.save(title, suggestedName)
+    } else {
+        withContext(Dispatchers.Main) {
+            val dialog = FileDialog(null as Frame?, title, FileDialog.SAVE)
+            dialog.file = suggestedName
+            dialog.isVisible = true
+            dialog.files.firstOrNull()
+        }
     } ?: return false
     withContext(Dispatchers.IO) {
         Files.copy(from.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
@@ -45,11 +50,16 @@ actual suspend fun saveFileCopy(source: FileSource, suggestedName: String): Bool
 
 actual suspend fun pickFiles(): List<LocalFile> {
     val title = getString(Res.string.file_dialog_attach_files)
-    val picked = withContext(Dispatchers.Main) {
-        val dialog = FileDialog(null as Frame?, title, FileDialog.LOAD)
-        dialog.isMultipleMode = true
-        dialog.isVisible = true
-        dialog.files.toList()
+    val portal = PortalFileDialogs.available
+    val picked = if (portal != null) {
+        portal.open(title)
+    } else {
+        withContext(Dispatchers.Main) {
+            val dialog = FileDialog(null as Frame?, title, FileDialog.LOAD)
+            dialog.isMultipleMode = true
+            dialog.isVisible = true
+            dialog.files.toList()
+        }
     }
     return withContext(Dispatchers.IO) { picked.map { it.toLocalFile() } }
 }

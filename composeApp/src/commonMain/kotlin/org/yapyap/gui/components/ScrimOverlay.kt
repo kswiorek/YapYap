@@ -45,7 +45,13 @@ fun ScrimOverlay(
     BoxWithConstraints(
         modifier.fillMaxSize()
             .background(yapColors.scrim)
-            .then(if (onDismiss != null) Modifier.clickable { onDismiss() } else Modifier)
+            .then(
+                if (onDismiss != null) {
+                    Modifier.clickable(interactionSource = null, indication = null) { onDismiss() }
+                } else {
+                    Modifier
+                },
+            )
             .onEnterConfirm(enabled = onConfirm != null && confirmEnabled) { onConfirm?.invoke() }
             .onPreviewKeyEvent { ev ->
                 if (onDismiss != null && ev.key == Key.Escape) {

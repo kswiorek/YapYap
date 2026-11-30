@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -142,12 +143,17 @@ private fun PageCard(page: PagePreview) {
                 )
             }
             page.title?.let {
+                val titleHover = remember { MutableInteractionSource() }
+                val titleHovered by titleHover.collectIsHoveredAsState()
                 BasicText(
                     it,
-                    style = yapType.bodySmMedium.copy(color = colors.textBrand),
+                    style = yapType.bodySmMedium.copy(
+                        color = colors.textBrand,
+                        textDecoration = if (titleHovered) TextDecoration.Underline else null,
+                    ),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.clickable { openUrl(page.url) },
+                    modifier = Modifier.hoverable(titleHover).clickable { openUrl(page.url) },
                 )
             }
             page.description?.let {
