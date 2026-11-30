@@ -4,8 +4,8 @@ import org.yapyap.protocol.FileId
 import kotlin.time.Instant
 
 /**
- * Where the bytes live (design §10). Copies are quota-managed and removed with their bytes;
- * references are never deleted, only unindexed.
+ * Where the bytes live (design §10). Copies are removed with their bytes when the user deletes
+ * them; references are never deleted, only unindexed.
  */
 public enum class FileStorage {
     COPY,

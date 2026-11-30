@@ -19,25 +19,26 @@ Coding standards, conventions, and best practices organized by domain.
 
 Located in `.maister/docs/project/`
 
-Generated from project analysis on 2026-11-25 (maister-init Phase 6). These four documents describe YapYap as it
-actually is; read the ones relevant to your task. Standing caveat that appears throughout: the file-transfer
-implementation's routing side was reviewed in November 2026 (`docs/file/cleanup.md`); the orchestrator side
-(`orchestrator/file/`) is still **unreviewed** — do not mine it for conventions.
+Generated from project analysis on 2026-11-25 (maister-init Phase 6), updated 2026-11-30. These four documents
+describe YapYap as it actually is; read the ones relevant to your task. The file-transfer implementation is reviewed
+end to end: the routing side in `docs/file/cleanup.md` and the orchestrator side (`orchestrator/file/`) in
+`docs/file/orchestrator-cleanup.md` with its follow-up review in `docs/file/code-review-report.md` (November 2026).
+The GUI file-transfer surface is still unwired (see the roadmap).
 
 ### Vision (`project/vision.md`)
 
 YapYap's mission and design premises: a decentralized, serverless messenger for small trusted networks (20–40 people) —
 every device runs the same Kotlin core, all traffic is E2EE (X3DH + Double Ratchet) over Tor with store-and-forward
 relays, and WebRTC (signaled over Tor) is the low-latency / large-file path. Covers current state (pre-release v0.0.6;
-desktop works end-to-end, mobile behaviors not done), owner-selected goals (finish the file-branch review on the
-orchestrator side; wire the
+desktop works end-to-end, mobile behaviors not done), owner-selected goals (finalize the file branch — remaining
+`[File cleanup]` TODOs and the soak matrix; wire the
 GUI file-transfer surface), and project evolution.
 
 ### Roadmap (`project/roadmap.md`)
 
 Where the project stands and what's next: working features (Tor/WebRTC transports, router with outbox/relays/ACK/sync,
 1:1 and group E2EE, DAG-based history, sponsor-QR onboarding, SQLCipher persistence, Compose GUI); owner-selected high
-priorities (finish the file-transfer review — routing side done, orchestrator side pending; wire the GUI file-transfer
+priorities (file-transfer review done on both sides — see the roadmap; wire the GUI file-transfer
 surface); medium
 priorities (mobile behaviors, E2EE backlog, docs drift fixes); technical debt; future considerations (AV/media,
 hardening).
@@ -143,8 +144,8 @@ changes.
 File grains (fileId orchestrator, sealId/transferId routing), one seal per (file, target device) with fresh seals on
 serve, seal key never leaves routing and protection, chunk AEAD binds the byte range, relays forward only whole
 transfers, HANDED_OFF/DELIVERED completion, incoming seal row written at open, seal registry owns seals, fileId stays
-off the wire — per envelope-redesign.md (routing/file reviewed per docs/file/cleanup.md; orchestrator/file still
-unreviewed).
+off the wire — per envelope-redesign.md (both file sides reviewed: docs/file/cleanup.md for routing,
+docs/file/orchestrator-cleanup.md + docs/file/code-review-report.md for the orchestrator).
 
 #### E2EE (`standards/protocol/e2ee.md`)
 
@@ -411,4 +412,6 @@ overrides them.**
 **Last Generated**: 2026-11-25 — standards-discover Phase 8 (153 standards applied from discovery findings in
 config/code/docs/external analysis; three new categories added — architecture/, protocol/, build/; web-only baseline
 files backend/api.md and frontend/css.md pruned; INDEX regenerated)
+**Last Updated**: 2026-11-30 — orchestrator file-transfer review recorded (`docs/file/code-review-report.md`); file
+code marked reviewed, GUI file surface still pending
 **Maintained by**: Documentation Manager skill

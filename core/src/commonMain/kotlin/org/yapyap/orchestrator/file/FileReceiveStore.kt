@@ -25,7 +25,10 @@ public enum class FileReceiveStatus {
     DECLINED,
 }
 
-/** The block info a receive row always has: it starts from an OFFER's manifest. */
+/**
+ * The block info a receive row always has: it starts from an OFFER's manifest. Plain class on
+ * purpose: identity by design, never value-compared (rows are compared by `fileId`).
+ */
 internal class ReceiveManifest(
     val blockSize: Int,
     val blockHashes: List<ByteArray>,

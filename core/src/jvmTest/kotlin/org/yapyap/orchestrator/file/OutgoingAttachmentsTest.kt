@@ -1,16 +1,9 @@
 package org.yapyap.orchestrator.file
 
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.files.Path
@@ -27,15 +20,7 @@ import org.yapyap.orchestrator.store.DefaultMessageRepository
 import org.yapyap.orchestrator.store.DefaultRoomRepository
 import org.yapyap.persistence.YapYapDatabase
 import org.yapyap.persistence.openMemoryDatabase
-import org.yapyap.protocol.AccountId
-import org.yapyap.protocol.FileId
-import org.yapyap.protocol.LargeFileAbortReason
-import org.yapyap.protocol.MAX_FILE_NAME_BYTES
-import org.yapyap.protocol.MAX_FILE_NAME_CHARS
-import org.yapyap.protocol.MessageId
-import org.yapyap.protocol.PeerId
-import org.yapyap.protocol.RoomId
-import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.*
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.routing.file.port.FileCarrier
 import org.yapyap.routing.file.port.FileEvent
@@ -45,13 +30,7 @@ import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.testfixtures.importHeld
 import java.io.File
 import java.io.IOException
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertIs
-import kotlin.test.assertNotNull
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
+import kotlin.test.*
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
@@ -337,6 +316,7 @@ class OutgoingAttachmentsTest {
             override suspend fun markDeleted(fileId: FileId) = error("not used")
             override suspend fun clearDeleted(fileId: FileId) = error("not used")
             override suspend fun cleanTmp() = Unit
+            override suspend fun deleteOrphanCopies() = Unit
         }
         // The descriptor is gone by the time the pin's findById looks: the other send deleted it.
         val vanished = object : FileDescriptorReader {
@@ -576,6 +556,7 @@ class OutgoingAttachmentsTest {
             override suspend fun markDeleted(fileId: FileId) = error("not used")
             override suspend fun clearDeleted(fileId: FileId) = error("not used")
             override suspend fun cleanTmp() = Unit
+            override suspend fun deleteOrphanCopies() = Unit
         }
         // Gone while the first pin looks, there on the retry: a concurrent release and re-import.
         var finds = 0
@@ -679,6 +660,10 @@ class OutgoingAttachmentsTest {
 
     @Test
     fun prepare_runsAtMostMaxConcurrentImportsAtATime() = runTest {
+        // TODO [Finishing touches]: the six sources have identical contents, so they share one
+        //  fileId and the two concurrent imports race on the same final store path — one refuses
+        //  (SendFailed) under load. Give them distinct contents, or let importCopy treat a lost
+        //  move as another import of the same bytes winning.
         val probe = ConcurrencyProbe(files)
         val r = rig(access = probe, config = OrchestratorConfig(maxConcurrentImports = 2))
         val sources = (0 until 6).map { writeSource(r.work, "f$it.bin", 200_000) }

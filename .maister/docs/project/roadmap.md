@@ -12,20 +12,19 @@
     - Compose Multiplatform desktop GUI (chat, setup, settings, room creation, quick switcher)
     - Architecture enforcement via governance tests (`ArchitectureTest`, `PublicApiSurfaceTest`, `GuiApiBoundaryTest`)
 - **Recent Updates** (Nov 2026): envelope redesign — single signed `BinaryEnvelope` for all 5 packet families
-  (`docs/envelope-redesign.md`); file-transfer redesign implemented; routing side reviewed and cleaned up
-  (`docs/file/cleanup.md`), orchestrator side
-  pending
+  (`docs/envelope-redesign.md`); file-transfer redesign implemented; both file sides reviewed and cleaned up
+  (`docs/file/cleanup.md` for routing, `docs/file/orchestrator-cleanup.md` + `docs/file/code-review-report.md` for the
+  orchestrator)
 
 ## Planned Enhancements (Next 3-6 Months)
 
 ### High Priority (owner-selected)
 
-- [ ] **Review & finalize the file branch** — routing side done (`docs/file/cleanup.md`, Nov 2026); remaining: review
-  `orchestrator/file/*` (the coordinator's long functions and the umbrella renames deferred in cleanup.md §6); clean
-  `[File cleanup]` TODOs (send-state timing dependency in
-  `DefaultMessagingService`, async-loop questions in `OutgoingAttachments`);
-  add the missing soak test matrix (`docs/file/design.md` was rewritten to the seals-and-hops model,
-  Nov 2026)
+- [ ] **Finalize the file branch** — reviewed end to end (routing: `docs/file/cleanup.md`; orchestrator:
+  `docs/file/orchestrator-cleanup.md` + `docs/file/code-review-report.md`, Nov 2026). Remaining: clean the
+  `[File cleanup]` TODOs (send-state timing dependency in `DefaultMessagingService`, async-loop questions in
+  `OutgoingAttachments`, push-start concurrency cap); add the missing soak test matrix (`docs/file/design.md`
+  describes the seals-and-hops model as built)
 - [ ] **Wire the GUI file-transfer surface** — `FileTransferService` exposes download/cancel/delete but no screen calls
   it yet (`docs/guide.md` §8)
 
@@ -40,8 +39,9 @@
 
 ### Technical Debt
 
-- [ ] **Unreviewed orchestrator file code** — treat `orchestrator/file/*` as provisional; do not mine for conventions or
-  quality examples (`routing/file/*` was reviewed, `docs/file/cleanup.md`)
+- [ ] **Flaky import-concurrency test** — `prepare_runsAtMostMaxConcurrentImportsAtATime` races two concurrent
+  imports of identical contents onto one store path; fix the sources' contents or let `importCopy` treat a lost move
+  as another import of the same bytes winning (TODO in the test)
 - [ ] **ArchitectureTest `knownDebt` list** — only-shrinks by design; keep shrinking it
 - [ ] **Dangling items** — unused `spaces` table; real WebRTC health (`TODO [Finishing touches]` in `DefaultRouter`)
 

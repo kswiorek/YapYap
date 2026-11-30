@@ -54,7 +54,9 @@ CREATE TABLE file_receive_chunks (
     PRIMARY KEY (file_id, start_offset)
 );
 
-CREATE INDEX file_receive_chunks_file_idx ON file_receive_chunks(file_id);
+-- No single-column file_id index: the composite primary key's leftmost prefix already
+-- serves every file_id lookup, and a second index would double the write cost of every
+-- staged chunk (the hottest receive path).
 
 CREATE TABLE pending_file_pulls (
     file_id TEXT NOT NULL PRIMARY KEY,

@@ -37,12 +37,12 @@ The rules of the code — layering, data ownership, delivery contract, writing-n
 
 Owner-selected primary goals:
 
-1. **Review & finalize the file branch** — the file-transfer implementation (`orchestrator/file/*`, `routing/file/*`)
-   was freshly redesigned (Nov 2026); the routing side has been reviewed and cleaned up (`docs/file/cleanup.md`), the
-   orchestrator side is still **unreviewed**; remaining work items: review against
-   `docs/envelope-redesign.md` (design of record, 2026-11-24), clean the `[File cleanup]` TODOs (send-state timing
-   dependency, async-loop questions), add the missing soak test matrix
-   (`docs/file/design.md` now describes the seals-and-hops model as built).
+1. **Finalize the file branch** — the file-transfer implementation (`orchestrator/file/*`, `routing/file/*`) was
+   freshly redesigned and then reviewed end to end (Nov 2026): the routing side in `docs/file/cleanup.md`, the
+   orchestrator side in `docs/file/orchestrator-cleanup.md` with its follow-up review in
+   `docs/file/code-review-report.md`. Remaining work items: clean the `[File cleanup]` TODOs (send-state timing
+   dependency, async-loop questions, push-start concurrency cap), add the missing soak test matrix
+   (`docs/file/design.md` describes the seals-and-hops model as built).
 2. **Wire the GUI file-transfer surface** — `FileTransferService` already exposes download/cancel/delete, but no screen
    calls it yet (`docs/guide.md` §8).
 
@@ -54,7 +54,7 @@ Owner-selected primary goals:
   double-ratchet fan-out was), and routing became Tor-default rather than WebRTC-first.
 - The wire protocol was consolidated in Nov 2026 into a single signed `BinaryEnvelope` covering all 5 packet families
   (MESSAGE/SIGNAL/FILE/SYSTEM/BOOTSTRAP) — see `docs/envelope-redesign.md`.
-- **Code-review standing**: the strictly reviewed, exemplar part of the codebase is the core *excluding* the file
-  implementation — routing (router/outbox/presence/sync/message), orchestrator (dag/fold/pipeline/boot), crypto,
-  protocol, persistence, wiring. File-transfer code is provisional until reviewed and should not be mined for
-  conventions.
+- **Code-review standing**: the strictly reviewed, exemplar part of the codebase is the whole core — routing
+  (router/outbox/presence/sync/message, including its file branch), orchestrator (dag/fold/pipeline/boot, including
+  its file branch), crypto, protocol, persistence, wiring. Both file branches were reviewed in November 2026 (see
+  `docs/file/cleanup.md` and `docs/file/orchestrator-cleanup.md`); the GUI file-transfer surface is still unwired.

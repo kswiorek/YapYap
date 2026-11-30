@@ -77,6 +77,12 @@ internal interface FileStore {
 
     /** Delete partial copies left by imports a previous run did not finish. */
     suspend fun cleanTmp()
+
+    /**
+     * Delete store-dir copies no descriptor references: an import that crashed between the move
+     * into place and its row. Only the startup repair calls this, after its own adoption pass.
+     */
+    suspend fun deleteOrphanCopies()
 }
 
 internal class DefaultFileStore(
@@ -241,6 +247,15 @@ internal class DefaultFileStore(
     private fun finalPath(fileId: FileId) = Path(storeDirectory.toString(), fileId.value)
 
     override suspend fun cleanTmp() = files.cleanTmpFiles(storeDirectory, TMP_PREFIX)
+
+    override suspend fun deleteOrphanCopies() {
+        for (name in files.listFileNames(storeDirectory)) {
+            val fileId = runCatching { FileId(name) }.getOrNull() ?: continue
+            if (descriptors.findById(fileId) == null) {
+                files.delete(Path(storeDirectory.toString(), name))
+            }
+        }
+    }
 
     /**
      * Block hashes of the source, written to [writeTo] on the way when given. Null when the

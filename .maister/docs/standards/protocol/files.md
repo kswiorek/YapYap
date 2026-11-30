@@ -2,10 +2,11 @@
 
 The file-transfer protocol: seals, transfers, chunks. The design of record for this file is docs/envelope-redesign.md
 (agreed 2026-11-24, implemented on the `files` branch) §5 — it supersedes docs/file/ wherever the two disagree.
-The routing side (routing/file/, the routing file stores) was reviewed and cleaned up in November 2026;
-docs/file/cleanup.md records that review and its decisions, and docs/file/design.md describes the resulting steady
-state. **orchestrator/file/ is still unreviewed — do not mine it for conventions** (its follow-ups were deferred,
-cleanup.md §6).
+The routing side (routing/file/, the routing file stores) was reviewed and cleaned up in November 2026, and the
+orchestrator side (orchestrator/file/, runtime/file and the file-send path) was reviewed afterwards: docs/file/cleanup.md
+records the first review and its decisions, docs/file/orchestrator-cleanup.md the second, and its follow-up
+review is docs/file/code-review-report.md. docs/file/design.md describes the resulting steady state. The file
+code is part of the reviewed exemplar.
 
 ### File grains: fileId (orchestrator), sealId (routing), transferId (routing)
 

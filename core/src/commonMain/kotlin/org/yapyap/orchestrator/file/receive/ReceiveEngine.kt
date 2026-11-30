@@ -1,17 +1,12 @@
 package org.yapyap.orchestrator.file.receive
 
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import kotlinx.io.files.Path
 import org.yapyap.crypto.primitives.CryptoProvider
 import org.yapyap.logging.AppLog
@@ -19,30 +14,11 @@ import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.logging.guarded
 import org.yapyap.orchestrator.OrchestratorConfig
-import org.yapyap.orchestrator.file.FileCoverageReader
-import org.yapyap.orchestrator.file.FileDescriptorReader
-import org.yapyap.orchestrator.file.FileDescriptorStatus
-import org.yapyap.orchestrator.file.FileIds
-import org.yapyap.orchestrator.file.FileReceiveControl
-import org.yapyap.orchestrator.file.FileReceiveEvent
-import org.yapyap.orchestrator.file.FileReceiveRow
-import org.yapyap.orchestrator.file.FileReceiveStatus
-import org.yapyap.orchestrator.file.FileReceiveStore
-import org.yapyap.orchestrator.file.FileStore
-import org.yapyap.orchestrator.file.PendingFilePullReader
-import org.yapyap.orchestrator.file.ReceiveManifest
-import org.yapyap.orchestrator.file.StagedRange
+import org.yapyap.orchestrator.file.*
 import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.envelopes.FileRequest
-import org.yapyap.routing.file.port.FileAppendResult
-import org.yapyap.routing.file.port.FileCoverage
-import org.yapyap.routing.file.port.FileFailureReason
-import org.yapyap.routing.file.port.FileIngestPort
-import org.yapyap.routing.file.port.FileIngestResult
-import org.yapyap.routing.file.port.FileManifest
-import org.yapyap.routing.file.port.FileOfferVerdict
-import org.yapyap.routing.file.port.FileRefusalReason
+import org.yapyap.routing.file.port.*
 import kotlin.concurrent.Volatile
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -135,6 +111,12 @@ internal class ReceiveEngine(
         job?.cancel()
         job = null
     }
+
+    /**
+     * Closes every cached `.part` handle, as process death would. A test that simulates a crash
+     * between two engine instances calls this before the restarted engine touches the files.
+     */
+    internal suspend fun closeHandles() = writer.closeAll()
 
     /** Runs recovery inline, for tests that do not call [start]. */
     internal suspend fun recoverNow(now: Instant = clock.now()) = recover(now)
@@ -237,6 +219,7 @@ internal class ReceiveEngine(
     override suspend fun deleteReceived(fileId: FileId) {
         withFile(fileId) { _ ->
             // The `.part` is the engine's; the store keeps the descriptor (a DELETED marker).
+            writer.close(paths.part(fileId))
             files.delete(paths.part(fileId))
             receives.deleteWithStaged(fileId)
         }
@@ -278,7 +261,9 @@ internal class ReceiveEngine(
      * - a DELETED descriptor drops any receive row, `.part` and staged rows a failed delete left,
      *   and the store retries the copy-bytes deletion;
      * - an ended receive drops any `.part` and staged rows a failed cleanup left;
-     * - a READY row whose descriptor is missing (crash between READY and adopt) is re-adopted.
+     * - a READY row whose descriptor is missing (crash between READY and adopt) is re-adopted;
+     * - a store-dir copy no descriptor references (a crash between an import's move and its row)
+     *   is deleted, after every adoption above has run.
      */
     private suspend fun recover(now: Instant) {
         for (deleted in descriptors.deleted()) {
@@ -287,6 +272,7 @@ internal class ReceiveEngine(
                 if (descriptors.findById(deleted.fileId)?.status != FileDescriptorStatus.DELETED) {
                     return@withFile
                 }
+                writer.close(paths.part(deleted.fileId))
                 files.delete(paths.part(deleted.fileId))
                 receives.deleteWithStaged(deleted.fileId)
                 fileStore.markDeleted(deleted.fileId)
@@ -301,6 +287,7 @@ internal class ReceiveEngine(
         for (listed in receives.all().filter { it.status in TERMINAL }) {
             withFile(listed.fileId) { _ ->
                 val part = paths.part(listed.fileId)
+                writer.close(part)
                 if (files.exists(part)) files.delete(part)
                 if (receives.stagedBytes(listed.fileId) > 0) receives.deleteStagedByFile(listed.fileId)
             }
@@ -309,11 +296,13 @@ internal class ReceiveEngine(
         for (listed in receives.ready()) {
             withFile(listed.fileId) { out ->
                 if (descriptors.findById(listed.fileId) == null) {
+                    writer.close(paths.part(listed.fileId))
                     fileStore.adoptReceived(paths.part(listed.fileId), receiveManifest(listed))
                 }
                 out += FileReceiveEvent.Ready(listed.fileId)
             }
         }
+        fileStore.deleteOrphanCopies()
         recovered = true
     }
 
@@ -334,10 +323,9 @@ internal class ReceiveEngine(
     private suspend fun recoverPart(row: FileReceiveRow, now: Instant) {
         // Crash after the READY rename: the final file holds every byte; adopting is idempotent and
         // the checkpoint then completes the row.
-        if (row.contiguousBytes >= row.totalBytes &&
-            fileStore.adoptReceived(paths.part(row.fileId), receiveManifest(row))
-        ) {
-            return
+        if (row.contiguousBytes >= row.totalBytes) {
+            writer.close(paths.part(row.fileId))
+            if (fileStore.adoptReceived(paths.part(row.fileId), receiveManifest(row))) return
         }
         val part = paths.part(row.fileId)
         val size = files.fileSize(part)
@@ -399,8 +387,12 @@ internal class ReceiveEngine(
                     FileOfferVerdict.Refuse(FileRefusalReason.INVALID_OFFER)
 
                 else -> {
-                    val adopted = existing.contiguousBytes >= existing.totalBytes &&
-                            fileStore.adoptReceived(paths.part(offer.fileId), receiveManifest(existing))
+                    val adopted = if (existing.contiguousBytes >= existing.totalBytes) {
+                        writer.close(paths.part(offer.fileId))
+                        fileStore.adoptReceived(paths.part(offer.fileId), receiveManifest(existing))
+                    } else {
+                        false
+                    }
                     if (!adopted && !files.exists(paths.part(offer.fileId))) {
                         createEmptyPart(existing, clock.now())
                     }
@@ -518,6 +510,7 @@ internal class ReceiveEngine(
     private suspend fun declineRow(row: FileReceiveRow, now: Instant, out: MutableList<FileReceiveEvent>) {
         receives.updateStatus(row.fileId, FileReceiveStatus.DECLINED, now)
         receives.deleteStagedByFile(row.fileId)
+        writer.close(paths.part(row.fileId))
         files.delete(paths.part(row.fileId))
         if (row.status in ACTIVE) {
             out += FileReceiveEvent.Failed(row.fileId, FileFailureReason.DECLINED)
@@ -550,11 +543,12 @@ internal class ReceiveEngine(
                 // A completed receive whose `.part` is gone is already in the store: a crash between
                 // `adoptReceived` and `markReady` leaves exactly this state. Completing is idempotent;
                 // rewinding P here would wedge a HELD file as "receiving 0%".
-                if (row.contiguousBytes >= row.totalBytes &&
-                    fileStore.adoptReceived(part, receiveManifest(row))
-                ) {
-                    finishReady(row, now, out)
-                    return@withFile FileAppendResult.Ready
+                if (row.contiguousBytes >= row.totalBytes) {
+                    writer.close(part)
+                    if (fileStore.adoptReceived(part, receiveManifest(row))) {
+                        finishReady(row, now, out)
+                        return@withFile FileAppendResult.Ready
+                    }
                 }
                 createEmptyPart(row, now)
                 0L
@@ -700,12 +694,14 @@ internal class ReceiveEngine(
         } else {
             (newP / blockSize).toInt() - 1
         }
-        for (blockIndex in first..lastComplete) {
-            val expected = blockHashes.getOrNull(blockIndex) ?: return blockIndex
-            val check = writer.verifyBlock(part, blockIndex, blockSize, row.totalBytes, expected)
-            if (check is BlockCheck.Mismatch) return blockIndex
+        return when (
+            val check = writer.verifyBlocks(
+                part, first, lastComplete, blockSize, row.totalBytes, blockHashes,
+            )
+        ) {
+            BlockCheck.Verified -> null
+            is BlockCheck.Mismatch -> check.blockIndex
         }
-        return null
     }
 
     /**
@@ -734,6 +730,7 @@ internal class ReceiveEngine(
             fields = mapOf("fileId" to row.fileId, "block" to blockIndex, "mismatches" to mismatches),
         )
         if (!failed) return DrainOutcome.Mismatched(blockIndex, blockStart)
+        writer.close(paths.part(row.fileId))
         files.delete(paths.part(row.fileId))
         out += FileReceiveEvent.Failed(row.fileId, FileFailureReason.FAILED)
         AppLog.info(
@@ -753,6 +750,7 @@ internal class ReceiveEngine(
      * concurrent user delete marked the descriptor; the row is left for deleteReceived/recovery.
      */
     private suspend fun completeRow(row: FileReceiveRow, now: Instant, out: MutableList<FileReceiveEvent>): Boolean {
+        writer.close(paths.part(row.fileId))
         val adopted = fileStore.adoptReceived(paths.part(row.fileId), receiveManifest(row))
         if (!adopted) {
             // A DELETED descriptor abandoned the receive; deleteReceived/recovery drops the row.
@@ -822,7 +820,12 @@ internal class ReceiveEngine(
         if (lock.users == 0 && locks[fileId] === lock) locks.remove(fileId)
     }
 
-    /** Runs [block] under [fileId]'s lock, then sends what it announced, also when it threw part-way. */
+    /**
+     * Runs [block] under [fileId]'s lock, then announces what it collected, also when it threw
+     * part-way. Announcing is best-effort ([kotlinx.coroutines.flow.MutableSharedFlow.tryEmit]):
+     * a stalled collector drops the nudge instead of parking a cancelled verb; the database is
+     * the truth.
+     */
     private suspend inline fun <T> withFile(fileId: FileId, block: (MutableList<FileReceiveEvent>) -> T): T {
         val lock = acquireLock(fileId)
         val out = mutableListOf<FileReceiveEvent>()
@@ -831,7 +834,7 @@ internal class ReceiveEngine(
         } finally {
             withContext(NonCancellable) {
                 releaseLock(fileId, lock)
-                for (event in out) events.emit(event)
+                for (event in out) events.tryEmit(event)
             }
         }
     }

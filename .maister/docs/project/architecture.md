@@ -135,10 +135,10 @@ TOML files parsed via tomlkt into typed config objects, injected as `StateFlow`.
   (`docs/guide.md` §8)
 
 ---
-**Quality caveat (owner note)**: the routing side of file transfer (`routing/file/*`, the routing file stores) was
-reviewed and cleaned up in November 2026 (`docs/file/cleanup.md`); `docs/envelope-redesign.md` stays its design of
-record. The orchestrator side (`orchestrator/file/*`) is still **unreviewed** — do not mine it for conventions or
-quality examples. The reviewed exemplar is the core excluding `orchestrator/file`: routing (including file),
-orchestrator (dag/fold/pipeline/boot), crypto, protocol, persistence, wiring.
+**Quality caveat (owner note)**: both sides of file transfer were reviewed and cleaned up in November 2026 — the
+routing side (`routing/file/*`, the routing file stores) in `docs/file/cleanup.md`, the orchestrator side
+(`orchestrator/file/*`) in `docs/file/orchestrator-cleanup.md` with its follow-up review in
+`docs/file/code-review-report.md`; `docs/envelope-redesign.md` stays their design of record. The reviewed exemplar
+is the whole core, file code included. Still unwired: the GUI file-transfer surface (see the roadmap).
 
 *Based on codebase analysis performed 2026-11-25*

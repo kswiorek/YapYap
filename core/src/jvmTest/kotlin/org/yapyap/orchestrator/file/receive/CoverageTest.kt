@@ -45,10 +45,10 @@ class CoverageTest {
         val coverage = Coverage.heldCoverage(100, staged, 16, 1000)
         assertEquals(100L, coverage.contiguousBytes)
         assertEquals(listOf(ByteRange(150, 50)), coverage.missingRanges)
-        // Heavy fragmentation degrades to contiguous-only.
+        // Heavy fragmentation degrades to the staged prefix alone.
         val many = (0 until 20).map { StagedSpan(100L + it * 100, 50) }
         val degraded = Coverage.heldCoverage(100, many, 16, 100000)
-        assertEquals(100L, degraded.contiguousBytes)
+        assertEquals(150L, degraded.contiguousBytes)
         assertTrue(degraded.missingRanges.isEmpty())
     }
 }

@@ -26,7 +26,8 @@ a cleanup:
 - one incoming-transfer model for target and relay hops.
 
 [`cleanup.md`](cleanup.md) records its decisions, all of which have landed. The orchestrator side (`orchestrator/file`)
-has not been reviewed yet.
+has since been cleaned up ([`orchestrator-cleanup.md`](orchestrator-cleanup.md)) and reviewed
+([`code-review-report.md`](code-review-report.md)); both sides have landed.
 
 Related: [`../guide.md`](../guide.md) (layer model, dependency rules, the delivery model in §6),
 [`../transport.md`](../transport.md) (links, channels, frame limits), [`../router.md`](../router.md) (outbox and

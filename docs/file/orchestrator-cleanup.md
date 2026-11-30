@@ -8,7 +8,9 @@ describes the steady state; this file records the agreed decisions and how the c
 Where this file changes a mechanism (admission, retention, deletion), `design.md` is updated in the same
 change.
 
-**Status: agreed, not landed** (review of 28 November 2026). Line references are pre-cleanup.
+**Status: landed** (agreed 28 November 2026; the code landed on the `files` branch, and the follow-up review in
+[`code-review-report.md`](code-review-report.md) of 30 November 2026 fixed its warnings — no critical findings, GO).
+Line references are pre-cleanup.
 
 Review scope: `orchestrator/file` (the store, descriptors, the receive engine and its `receive/` helpers,
 the request coordinator, the request and plaintext sources, `FileSendService`, `FilePins`,

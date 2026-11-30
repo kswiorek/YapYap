@@ -1,19 +1,11 @@
 package org.yapyap.orchestrator.file
 
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
-import kotlinx.coroutines.withContext
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.logging.guarded
@@ -22,11 +14,7 @@ import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.orchestrator.runtime.message.PickedFile
 import org.yapyap.orchestrator.runtime.message.SendRefusal
 import org.yapyap.orchestrator.store.MessageRepository
-import org.yapyap.protocol.AccountId
-import org.yapyap.protocol.MAX_FILE_NAME_BYTES
-import org.yapyap.protocol.MAX_FILE_NAME_CHARS
-import org.yapyap.protocol.MAX_MIME_TYPE_BYTES
-import org.yapyap.protocol.MAX_MIME_TYPE_CHARS
+import org.yapyap.protocol.*
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.routing.file.port.FileCarrier
 
@@ -248,7 +236,7 @@ internal class DefaultOutgoingAttachments(
      * A push that fails to start is logged: the receiver's pull path still fetches the file.
      * Each (file, member) pair is its own child; the text has already been fanned out by the caller.
      */
-    //TODO [File cleanup]: consider a push-start concurrency cap for large rooms; §2.6 only requires per-pair children.
+    //TODO [Finishing touches]: consider a push-start concurrency cap for large rooms; §2.6 only requires per-pair children.
     override suspend fun startPushes(
         attachments: List<DagPayload.Attachment>,
         members: Collection<AccountId>,

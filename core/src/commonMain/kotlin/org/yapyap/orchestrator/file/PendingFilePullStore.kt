@@ -32,7 +32,6 @@ internal interface PendingFilePullReader {
 internal interface PendingFilePullStore : PendingFilePullReader {
     /** Inserts or re-arms [fileId] as PENDING (a new message re-arms UNAVAILABLE). */
     suspend fun upsertPending(fileId: FileId, now: Instant)
-    override suspend fun find(fileId: FileId): PendingFilePull?
     suspend fun setUnavailable(fileId: FileId, now: Instant)
     suspend fun drop(fileId: FileId)
 

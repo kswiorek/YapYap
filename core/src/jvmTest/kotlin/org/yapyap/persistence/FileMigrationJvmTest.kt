@@ -13,7 +13,6 @@ import kotlin.uuid.Uuid
 /** The tables and indexes 6.sqm creates, children before parents. */
 private val fileIndexes = listOf(
     "message_attachments_file_idx",
-    "file_receive_chunks_file_idx",
     "file_incoming_seals_file_idx",
     "file_incoming_transfers_seal_idx",
     "file_seals_file_target_idx",

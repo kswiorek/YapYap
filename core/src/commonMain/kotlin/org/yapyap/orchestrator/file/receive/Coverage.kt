@@ -47,18 +47,8 @@ internal object Coverage {
     }
 
     /** Would adding [add] to [staged] extend the contiguous prefix at [p]? */
-    fun extendsPrefix(p: Long, staged: List<StagedSpan>, add: List<StagedSpan>): Boolean {
-        fun prefix(base: Long, ranges: List<StagedSpan>): Long {
-            var cursor = base
-            for (range in ranges.sortedBy { it.start }) {
-                if (range.start > cursor) break
-                val end = range.start + range.length
-                if (end > cursor) cursor = end
-            }
-            return cursor
-        }
-        return prefix(p, staged + add) > prefix(p, staged)
-    }
+    fun extendsPrefix(p: Long, staged: List<StagedSpan>, add: List<StagedSpan>): Boolean =
+        drainPlan(p, staged + add).newP > drainPlan(p, staged).newP
 
     /** Contiguous drainable prefix from [p]: everything reachable without a gap. */
     fun drainPlan(p: Long, staged: List<StagedSpan>): DrainPlan {
@@ -73,32 +63,22 @@ internal object Coverage {
 
     /**
      * Durable held coverage for building a REQUEST (design §3.2, §9): the contiguous
-     * prefix plus the capped missing ranges beyond it. Heavy fragmentation degrades to
-     * contiguous-only — a coarser serve with more duplicates, still correct.
+     * prefix plus the capped missing ranges beyond it. Heavy fragmentation degrades to the
+     * contiguous prefix alone — a coarser serve with more duplicates, still correct. That
+     * degraded case claims the prefix advanced over staged rows, so the staged bytes are not
+     * re-served: the receiver re-verifies every block at drain, so claiming them is safe.
      */
     fun heldCoverage(p: Long, staged: List<StagedSpan>, cap: Int, totalBytes: Long): FileCoverage {
         val sorted = staged.sortedBy { it.start }
-        var cursor = p
-        // Advance over ranges that extend the prefix.
-        var advanced = true
-        while (advanced) {
-            advanced = false
-            for (range in sorted) {
-                val end = range.start + range.length
-                if (end <= cursor) continue
-                if (range.start <= cursor && end > cursor) {
-                    cursor = end
-                    advanced = true
-                }
-            }
-        }
-        if (cursor >= totalBytes) return FileCoverage(cursor, emptyList())
+        val prefix = drainPlan(p, sorted).newP
+        if (prefix >= totalBytes) return FileCoverage(prefix, emptyList())
         val missing = mutableListOf<ByteRange>()
+        var cursor = prefix
         for (range in sorted) {
             val end = range.start + range.length
             if (end <= cursor) continue
             if (range.start > cursor) {
-                if (missing.size >= cap) return FileCoverage(p, emptyList())
+                if (missing.size >= cap) return FileCoverage(prefix, emptyList())
                 missing += ByteRange(cursor, range.start - cursor)
             }
             cursor = maxOf(cursor, end)

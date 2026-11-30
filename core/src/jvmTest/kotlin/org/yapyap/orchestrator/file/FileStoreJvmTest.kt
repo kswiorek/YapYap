@@ -1,10 +1,6 @@
 package org.yapyap.orchestrator.file
 
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.*
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.IOException
 import kotlinx.io.files.Path
@@ -24,14 +20,7 @@ import org.yapyap.testfixtures.importHeld
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.RandomAccessFile
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
-import kotlin.test.assertIs
-import kotlin.test.assertNotNull
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
+import kotlin.test.*
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -674,6 +663,29 @@ class FileStoreJvmTest {
 
         assertNull(descriptors.findById(copy.fileId), "the retry removes the descriptor")
         assertFalse(files.exists(copyPath), "and the bytes")
+    }
+
+    @Test
+    fun deleteOrphanCopies_removesOnlyDescriptorlessFileIdNames() = runTest {
+        val db = openMemoryDatabase().database
+        val work = tempDir("yapyap-store-orphans")
+        val storeDir = Path(work.toString(), "store")
+        val descriptors = DefaultFileDescriptorStore(db)
+        val store = DefaultFileStore(descriptors, crypto, files, storeDir, TickClock())
+        val original = writeSource(work, "kept.bin", ByteArray(2_000) { (it % 251).toByte() })
+        val kept = store.importHeld(FileSource.LocalPath(original), "kept.bin", null, keepCopy = true)
+        // A crash between the import's move and its row leaves a copy no descriptor knows.
+        val orphan = FileId("ab".repeat(32))
+        writeSource(storeDir, orphan.value, ByteArray(16) { 1 })
+        // Not a fileId name: the store never writes one, so the sweep leaves it alone.
+        writeSource(storeDir, "kept.bin", ByteArray(8) { 2 })
+
+        store.deleteOrphanCopies()
+
+        val names = storeFileNames(storeDir)
+        assertTrue(kept.fileId.value in names, "a referenced copy survives")
+        assertFalse(orphan.value in names, "a descriptor-less copy is deleted")
+        assertTrue("kept.bin" in names, "a name the store never writes is not the sweep's business")
     }
 
     private suspend fun manifestFor(bytes: ByteArray, blockSize: Int, fileName: String): FileManifest {

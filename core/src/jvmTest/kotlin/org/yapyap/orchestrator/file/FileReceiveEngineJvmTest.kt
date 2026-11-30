@@ -23,24 +23,12 @@ import org.yapyap.persistence.YapYapDatabase
 import org.yapyap.persistence.openMemoryDatabase
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.blockSizeFor
-import org.yapyap.routing.file.port.FileAppendResult
-import org.yapyap.routing.file.port.FileIngestResult
-import org.yapyap.routing.file.port.FileManifest
-import org.yapyap.routing.file.port.FileOfferVerdict
-import org.yapyap.routing.file.port.FileRefusalReason
+import org.yapyap.routing.file.port.*
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.TestFileIds
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.testfixtures.importHeld
-import kotlin.test.Test
-import kotlin.test.assertContentEquals
-import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
-import kotlin.test.assertFalse
-import kotlin.test.assertIs
-import kotlin.test.assertNotNull
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
+import kotlin.test.*
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -64,11 +52,11 @@ private class FailingWriteAccess(
 
     override suspend fun openAppendWriter(path: Path, truncateToLength: Long?): AppendHandle {
         val inner = delegate.openAppendWriter(path, truncateToLength)
-        if (!failing) return inner
         return object : AppendHandle by inner {
             private var written = 0L
 
             override suspend fun write(bytes: ByteArray, offset: Int, length: Int) {
+                if (!failing) return inner.write(bytes, offset, length)
                 if (written >= failAfterBytes) throw IOException(message)
                 val allowed = minOf(length.toLong(), failAfterBytes - written).toInt()
                 inner.write(bytes, offset, allowed)
@@ -91,6 +79,33 @@ private class SyncCountingAccess(private val delegate: FileAccess = JvmFileAcces
                 inner.flushAndSync()
             }
         }
+    }
+}
+
+/** JvmFileAccess that refuses to move or delete a file whose append handle is still open, as Windows does. */
+private class LockingFileAccess(private val delegate: FileAccess = JvmFileAccess()) : FileAccess by delegate {
+    private val open = mutableMapOf<Path, Int>()
+
+    override suspend fun openAppendWriter(path: Path, truncateToLength: Long?): AppendHandle {
+        val inner = delegate.openAppendWriter(path, truncateToLength)
+        open[path] = (open[path] ?: 0) + 1
+        return object : AppendHandle by inner {
+            override fun close() {
+                val left = (open[path] ?: 1) - 1
+                if (left <= 0) open.remove(path) else open[path] = left
+                inner.close()
+            }
+        }
+    }
+
+    override suspend fun delete(path: Path, mustExist: Boolean) {
+        check(path !in open) { "delete of $path while its append handle is open" }
+        delegate.delete(path, mustExist)
+    }
+
+    override suspend fun move(source: Path, target: Path) {
+        check(source !in open) { "move of $source while its append handle is open" }
+        delegate.move(source, target)
     }
 }
 
@@ -161,7 +176,7 @@ class FileReceiveEngineJvmTest {
     private suspend fun TestScope.harness(
         config: OrchestratorConfig = OrchestratorConfig(),
         clock: FakeClock = FakeClock(epochSeconds(10_000L)),
-        files: FileAccess = JvmFileAccess(),
+        files: FileAccess = LockingFileAccess(),
         backend: Backend? = null,
         wrapReceives: (FileReceiveStore) -> FileReceiveStore = { it },
         wrapFileStore: (FileStore) -> FileStore = { it },
@@ -326,6 +341,7 @@ class FileReceiveEngineJvmTest {
         h.files.openAppendWriter(h.paths.part(fileId), null).use { it.write(ByteArray(100) { 9 }) }
 
         // Restart on the same DB and directories: the torn tail is cut, staged rows drain.
+        h.engine.closeHandles()
         val h2 = harness(backend = h.backend, clock = h.clock, files = h.files)
         assertEquals(0L, h2.files.fileSize(h2.paths.part(fileId)), "recovery truncates to P")
         assertIs<FileIngestResult.Ready>(
@@ -379,6 +395,7 @@ class FileReceiveEngineJvmTest {
             assertTrue(h.receives.find(fileId)?.status != FileReceiveStatus.READY, "$step: crashed before READY")
 
             // Restart without the fault: nothing ACKed is lost, the file completes and is held.
+            h.engine.closeHandles()
             val h2 = harness(backend = h.backend, clock = h.clock)
             h2.engine.checkpoint()
             val row = assertNotNull(h2.receives.find(fileId), step)
@@ -409,6 +426,7 @@ class FileReceiveEngineJvmTest {
         assertTrue(h.receives.find(fileId)?.status != FileReceiveStatus.READY, "crashed before advance")
 
         // Restart without the fault: the durable staged rows drain, then the tail completes.
+        h.engine.closeHandles()
         val h2 = harness(backend = h.backend, clock = h.clock)
         h2.engine.checkpoint()
         assertEquals(2L * 1024 * 1024, h2.receives.find(fileId)?.contiguousBytes)
@@ -436,6 +454,7 @@ class FileReceiveEngineJvmTest {
         h.engine.checkpoint()
         assertEquals(1536L * 1024, h.receives.find(fileId)?.contiguousBytes)
 
+        h.engine.closeHandles()
         val h2 = harness(backend = h.backend, clock = h.clock, files = h.files)
         h2.engine.ingest(fileId, 1536L * 1024, bytes.copyOfRange(1536 * 1024, total.toInt()))
         h2.engine.checkpoint()
@@ -1027,6 +1046,7 @@ class FileReceiveEngineJvmTest {
         h.files.openAppendWriter(orphan, null).use { it.flushAndSync() }
         assertTrue(h.files.exists(orphan))
 
+        h.engine.closeHandles()
         val h2 = harness(backend = h.backend, clock = h.clock)
         assertFalse(h2.files.exists(orphan), "the orphan is deleted")
         assertTrue(h2.files.exists(h2.paths.part(fileId)), "the active receive keeps its .part")
@@ -1094,6 +1114,7 @@ class FileReceiveEngineJvmTest {
         // P was committed before the rename: the restart has nothing left to fetch.
         assertEquals(total, h.receives.find(fileId)?.contiguousBytes)
 
+        h.engine.closeHandles()
         val h2 = harness(backend = h.backend, clock = h.clock)
         h2.engine.checkpoint()
         assertEquals(FileReceiveStatus.READY, h2.receives.find(fileId)?.status)
