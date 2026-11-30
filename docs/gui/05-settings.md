@@ -59,7 +59,7 @@ Components read individual fields; only the settings screens write.
 | Language & Time                                                | **partial**                                         | Time format is real; language row is a stub.                                                               |
 | Appearance                                                     | **mostly ready**                                    | Theme (dark), accent, density, message display, text size, motion are real; light/custom themes are stubs. |
 | Accessibility                                                  | **merged into Appearance**                          | Reduce motion, high contrast, saturation, link underline are real.                                         |
-| Text & Images                                                  | **stub**                                            | Embed/preview toggles render with `Soon`.                                                                  |
+| Text & Images                                                  | **ready** (desktop)                                 | Embed toggle, cache size and retention, previews per message, keep-a-copy size, clear cache.               |
 | Advanced                                                       | **ready**                                           | Data dir, log level, reset.                                                                                |
 
 ---

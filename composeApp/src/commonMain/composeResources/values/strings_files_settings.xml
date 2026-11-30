@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Settings Files section (docs/gui/11-files-and-embeds.md §5). -->
+<resources>
+    <string name="settings_nav_files">Files</string>
+    <string name="files_title">Files on this device</string>
+    <plurals name="files_count">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
+    <string name="files_storage_used">%1$s used</string>
+    <string name="files_filter_all">All</string>
+    <string name="files_filter_all_rooms">All rooms</string>
+    <string name="files_filter_not_sent">Not sent yet</string>
+    <string name="files_filter_images">Images</string>
+    <string name="files_filter_other">Other</string>
+    <string name="files_filter_sent_by_me">Sent by me</string>
+    <string name="files_filter_received">Received</string>
+    <string name="files_badge_copy">Copy</string>
+    <string name="files_badge_linked">Linked</string>
+    <string name="files_origin">from %1$s in %2$s · %3$s</string>
+    <string name="files_origin_own">Sent in %1$s · %2$s</string>
+    <string name="files_date">%1$d %2$s</string>
+    <string name="files_unknown_sender">Unknown member</string>
+    <string name="files_unknown_room">Unknown room</string>
+    <string name="files_state_downloading">Downloading %1$d%%</string>
+    <string name="files_state_stalled">Waiting for a source…</string>
+    <string name="files_state_requesting">Requesting…</string>
+    <string name="files_state_unavailable">No one online has this file yet</string>
+    <string name="files_state_original_missing">Original missing</string>
+    <string name="files_state_no_space">Not enough space</string>
+    <string name="files_state_failed">Download failed</string>
+    <string name="files_action_open">Open</string>
+    <string name="files_action_save">Save a copy</string>
+    <string name="files_action_delete">Delete</string>
+    <string name="files_delete_title">Delete this file?</string>
+    <string name="files_delete_own">Members who haven't downloaded it yet may not be able to get it from anyone else</string>
+    <string name="files_delete_reference">Your original file isn't touched; YapYap stops sharing it</string>
+    <string name="files_delete_frees">Frees %1$s</string>
+    <string name="files_empty">No files on this device yet</string>
+    <string name="files_no_match">No files match these filters</string>
+    <string name="files_read_failed">Couldn't load your files</string>
+</resources>

@@ -43,8 +43,8 @@ Owner-selected primary goals:
    `docs/file/code-review-report.md`. Remaining work items: clean the `[File cleanup]` TODOs (send-state timing
    dependency, async-loop questions, push-start concurrency cap), add the missing soak test matrix
    (`docs/file/design.md` describes the seals-and-hops model as built).
-2. **Wire the GUI file-transfer surface** — `FileTransferService` already exposes download/cancel/delete, but no screen
-   calls it yet (`docs/guide.md` §8).
+2. **Wire the GUI file-transfer surface** — done on the desktop (Nov 2026): attachments, sending, the Files settings
+   section and link embeds (`docs/gui/11-files-and-embeds.md`); mobile file actions remain (`docs/guide.md` §8).
 
 ## Evolution
 

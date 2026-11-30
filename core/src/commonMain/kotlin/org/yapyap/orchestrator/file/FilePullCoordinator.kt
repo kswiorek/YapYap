@@ -181,6 +181,7 @@ internal class DefaultFilePullCoordinator(
             FileReceiveStatus.STALLED -> PullNeed.Missing
             FileReceiveStatus.FAILED,
             FileReceiveStatus.DECLINED,
+            FileReceiveStatus.NO_SPACE,
                 -> PullNeed.Ended
         }
     }
@@ -200,7 +201,8 @@ internal class DefaultFilePullCoordinator(
 
     override suspend fun downloadFile(fileId: FileId) {
         when (descriptors.findById(fileId)?.status) {
-            FileDescriptorStatus.HELD -> return
+            // Bytes gone behind a HELD row (removed by hand) go SOURCE_LOST and are fetched again.
+            FileDescriptorStatus.HELD -> if (fileStore.verifyHeld(fileId)) return
             FileDescriptorStatus.DELETED -> fileStore.clearDeleted(fileId)
             FileDescriptorStatus.SOURCE_LOST, null -> Unit
         }

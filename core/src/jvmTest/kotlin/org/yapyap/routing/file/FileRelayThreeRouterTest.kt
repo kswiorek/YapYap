@@ -29,13 +29,13 @@ import org.yapyap.orchestrator.file.DefaultFilePlaintextSource
 import org.yapyap.orchestrator.file.DefaultFileReceiveStore
 import org.yapyap.orchestrator.file.DefaultFileStore
 import org.yapyap.orchestrator.file.DefaultPendingFilePullStore
-import org.yapyap.orchestrator.file.FileReceiveStatus
 import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.orchestrator.file.FileUserControl
 import org.yapyap.orchestrator.file.io.JvmFileAccess
 import org.yapyap.orchestrator.file.receive.ReceiveEngine
 import org.yapyap.orchestrator.file.receive.ReceivePaths
 import org.yapyap.orchestrator.runtime.file.DefaultFileTransferService
+import org.yapyap.orchestrator.runtime.file.FileState
 import org.yapyap.orchestrator.store.DefaultMessageRepository
 import org.yapyap.persistence.YapYapDatabase
 import org.yapyap.persistence.openMemoryDatabase
@@ -368,9 +368,12 @@ class FileRelayThreeRouterTest {
             db = bobDb,
         )
         val bobFiles = DefaultFileTransferService(
-            receives = bobReceives,
             descriptors = bobDescriptors,
+            receives = bobReceives,
+            pulls = bobPulls,
+            messages = DefaultMessageRepository(bobDb),
             files = files,
+            changes = emptyList(),
             control = object : FileUserControl {
                 override suspend fun downloadFile(fileId: FileId) = error("not used")
                 override suspend fun cancelDownload(fileId: FileId) = error("not used")
@@ -504,15 +507,15 @@ class FileRelayThreeRouterTest {
 
                 // Target online: both relays forward; the target reaches READY once.
                 bobOffline = false
-                val snapshot = withTimeout(300.seconds) {
-                    var latest = bobFiles.receiveState(fileId)
-                    while (latest?.status != FileReceiveStatus.READY) {
+                val available = withTimeout(300.seconds) {
+                    var latest = bobFiles.fileState(fileId)
+                    while (latest !is FileState.Available) {
                         delay(100.milliseconds)
-                        latest = bobFiles.receiveState(fileId)
+                        latest = bobFiles.fileState(fileId)
                     }
                     latest
                 }
-                assertNotNull(snapshot, "receive must reach READY")
+                val snapshot = assertNotNull(bobReceives.find(fileId), "receive must reach READY")
                 assertEquals(fileId, snapshot.fileId)
                 assertEquals(descriptor.totalBytes, snapshot.totalBytes)
                 assertEquals(descriptor.totalBytes, snapshot.contiguousBytes)
@@ -521,7 +524,7 @@ class FileRelayThreeRouterTest {
                 // This sends COMPLETE to the direct author and both relay forwards.
                 bobRouter.files.endIncoming(fileId, FileReceiveEnd.Ready)
 
-                val finalPath = (assertNotNull(bobFiles.localFile(fileId)) as FileSource.LocalPath).path
+                val finalPath = (available.source as FileSource.LocalPath).path
                 val stored = files.openPositionedReader(finalPath).use { reader ->
                     val out = ByteArray(original.size)
                     var got = 0

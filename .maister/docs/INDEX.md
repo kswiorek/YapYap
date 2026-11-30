@@ -23,7 +23,7 @@ Generated from project analysis on 2026-11-25 (maister-init Phase 6), updated 20
 describe YapYap as it actually is; read the ones relevant to your task. The file-transfer implementation is reviewed
 end to end: the routing side in `docs/file/cleanup.md` and the orchestrator side (`orchestrator/file/`) in
 `docs/file/orchestrator-cleanup.md` with its follow-up review in `docs/file/code-review-report.md` (November 2026).
-The GUI file-transfer surface is still unwired (see the roadmap).
+The GUI file-transfer surface and link embeds are built on the desktop (`docs/gui/11-files-and-embeds.md`).
 
 ### Vision (`project/vision.md`)
 

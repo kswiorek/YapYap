@@ -1,6 +1,8 @@
 package org.yapyap.gui.screens.setup
 
+import java.awt.Toolkit
+import java.awt.datatransfer.StringSelection
+
 actual fun copyToClipboard(text: String) {
-    val clipboard = java.awt.Toolkit.getDefaultToolkit().systemClipboard
-    clipboard.setContents(java.awt.datatransfer.StringSelection(text), null)
+    Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
 }

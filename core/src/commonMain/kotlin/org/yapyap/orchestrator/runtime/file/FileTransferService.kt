@@ -1,58 +1,49 @@
 package org.yapyap.orchestrator.runtime.file
 
-import org.yapyap.orchestrator.file.FileReceiveStatus
-import org.yapyap.orchestrator.file.FileSource
+import kotlinx.coroutines.flow.Flow
 import org.yapyap.orchestrator.runtime.message.MessagingService
 import org.yapyap.protocol.FileId
 
 /**
- * GUI-facing receive state for one file: the receive engine's durable state, vended for
- * display (progress bars, "preparing" placeholders). What is *stored* (paths, content URIs,
- * bytes) only ever leaves through [FileTransferService.localFile].
- */
-public data class FileReceiveSnapshot(
-    val fileId: FileId,
-    val status: FileReceiveStatus,
-    val contiguousBytes: Long,
-    val totalBytes: Long,
-)
-
-//TODO [File GUI]: list held files; download, cancel, delete, progress and open on a screen
-
-/**
- * GUI-facing file surface (design §12): the runtime stays the GUI's whole API. Sending
- * goes through [MessagingService.sendMessage] with
- * picked files; this facade vends receive state, local file sources and the user's
- * download/cancel/delete decision. Progress reporting and open land with the GUI surface.
+ * GUI-facing file surface (design §12, docs/file/gui-surface.md): the runtime stays the GUI's
+ * whole API. Sending goes through [MessagingService.sendMessage] with picked files, and a
+ * message's attachments come with its display item; this facade says what this device has of
+ * each file, lists what it stores, and carries the user's download, cancel and delete.
  */
 public interface FileTransferService {
-    /** Durable receive state for [fileId], or null when this device never took part in it. */
-    public suspend fun receiveState(fileId: FileId): FileReceiveSnapshot?
-
     /**
-     * Where the held bytes of [fileId] are: the store copy, or the user's original for a sent
-     * reference (a path, or the content URI the GUI picked). Null while a receive is not READY,
-     * when the file is not held, and when the source no longer exists.
+     * A file's state may have changed: re-read it with [fileState], and [storedFiles] if the files
+     * page is open. Carries only the id; it fires on every receive progress step, so conflate per
+     * file. Hot: only changes after collection starts are seen.
      */
-    public suspend fun localFile(fileId: FileId): FileSource?
+    public val fileChanges: Flow<FileId>
+
+    /** What this device has of [fileId]; [FileState.NotDownloaded] when it never took part in it. */
+    public suspend fun fileState(fileId: FileId): FileState
 
     /**
-     * Downloads [fileId] now: a DECLINED or FAILED receive or a DELETED descriptor is cleared,
-     * the pull row is created and the pull starts at once. No-op when the file is held or already
-     * being received (IN_FLIGHT or STALLED).
+     * Everything this device stores, newest first: received and sent files (copies and
+     * references) and downloads in progress. Deleted files are not listed.
+     */
+    public suspend fun storedFiles(): List<StoredFile>
+
+    /**
+     * Downloads [fileId] now: a cancelled, failed or no-space receive or a deleted file is
+     * cleared, and the pull starts at once. No-op when the file is available or already arriving.
      */
     public suspend fun downloadFile(fileId: FileId)
 
     /**
-     * Cancels [fileId]'s download: aborts a live pull and drops the pull row. A receive already in
-     * progress goes DECLINED (its `.part` and staged rows drop, the transfer authors are answered),
-     * so a late relay copy is refused. Nothing is recorded when nothing was being fetched.
+     * Cancels [fileId]'s download: aborts a live pull and drops the request. A receive already in
+     * progress ends (its partial bytes are dropped, the senders are answered), so a late relay copy
+     * is refused. Nothing is recorded when nothing was being fetched.
      */
     public suspend fun cancelDownload(fileId: FileId)
 
     /**
      * Deletes [fileId]: blocks every later fetch, cancels its live transfers and removes the local
-     * copy. A no-op when no descriptor exists; [cancelDownload] covers a file being received.
+     * copy (a referenced original is never touched). Only [downloadFile] fetches it again. A no-op
+     * for a file this device does not store; [cancelDownload] covers a file still arriving.
      */
     public suspend fun deleteFile(fileId: FileId)
 }

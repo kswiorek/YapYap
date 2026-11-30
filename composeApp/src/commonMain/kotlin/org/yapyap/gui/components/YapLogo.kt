@@ -28,8 +28,8 @@ import yapyap.composeapp.generated.resources.yap_mark_mono
  */
 @Composable
 fun YapLogo(
-    size: Dp = 64.dp,
     modifier: Modifier = Modifier,
+    size: Dp = 64.dp,
 ) {
     Box(
         modifier.size(size).clip(CircleShape).background(YapAccent.pink),
@@ -43,15 +43,15 @@ fun YapLogo(
  * Monochrome mark: yap glyph on a theme surface, never pure black.
  *
  * The source icon is white-on-black / black-on-white; on our grey ladder the
- * dark side becomes a theme grey ([background], default [YapColors.bgRaised])
- * and the light side becomes [foreground] (default [YapColors.textStrong]),
+ * dark side becomes a theme grey ([background], default `bgRaised`)
+ * and the light side becomes [foreground] (default `textStrong`),
  * per the "no pure black backgrounds" rule. For small, quiet placements
  * (window title, headers).
  */
 @Composable
 fun YapMark(
-    size: Dp = 20.dp,
     modifier: Modifier = Modifier,
+    size: Dp = 20.dp,
     background: Color = yapColors.bgRaised,
     foreground: Color = yapColors.textStrong,
 ) {

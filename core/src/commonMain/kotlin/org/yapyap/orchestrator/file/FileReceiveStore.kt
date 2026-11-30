@@ -1,6 +1,9 @@
 package org.yapyap.orchestrator.file
 
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.withContext
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.file.receive.StagedSpan
@@ -14,15 +17,21 @@ import kotlin.time.Instant
  * Receive state, `fileId`-scoped (design §14): an accepted OFFER starts IN_FLIGHT (`.part`
  * reserved) → READY (coverage complete, last block verified, renamed); IN_FLIGHT → STALLED on a
  * block mismatch below [OrchestratorConfig.fileHashRetryLimit] or on the gap trigger, FAILED at
- * the limit; STALLED → IN_FLIGHT when a source resumes; DECLINED when there is no space or the
- * user cancelled a download (local, re-openable).
+ * the limit; STALLED → IN_FLIGHT when a source resumes; DECLINED when the user cancelled a
+ * download, NO_SPACE when it did not fit. FAILED, DECLINED and NO_SPACE are terminal and local:
+ * only the user's download re-opens them.
  */
 public enum class FileReceiveStatus {
     IN_FLIGHT,
     STALLED,
     READY,
     FAILED,
+
+    /** The user cancelled the download. */
     DECLINED,
+
+    /** The file did not fit in free space; it is not retried until the user downloads it again. */
+    NO_SPACE,
 }
 
 /**
@@ -134,9 +143,11 @@ internal interface FileReceiveStore : FileReceiveReader {
 internal class DefaultFileReceiveStore(
     database: YapYapDatabase,
     private val dbDispatcher: CoroutineDispatcher = databaseDispatcher,
-) : FileReceiveStore {
+) : FileReceiveStore, FileChanges {
     private val db = database
     private val queries = database.fileQueries
+    private val feed = MutableSharedFlow<FileId>(extraBufferCapacity = Int.MAX_VALUE)
+    override val changes: Flow<FileId> = feed.asSharedFlow()
 
     override suspend fun upsert(row: FileReceiveRow): Unit = withContext(dbDispatcher) {
         queries.insertFileReceive(
@@ -152,6 +163,7 @@ internal class DefaultFileReceiveStore(
             created_at = row.createdAt,
             updated_at = row.updatedAt,
         )
+        feed.tryEmit(row.fileId)
     }
 
     override suspend fun find(fileId: FileId): FileReceiveRow? = withContext(dbDispatcher) {
@@ -168,12 +180,14 @@ internal class DefaultFileReceiveStore(
         withContext(dbDispatcher) {
             queries.updateFileReceiveProgress(contiguousBytes, mismatches.toLong(), status, now, fileId)
         }
+        feed.tryEmit(fileId)
     }
 
     override suspend fun updateStatus(fileId: FileId, status: FileReceiveStatus, now: Instant) {
         withContext(dbDispatcher) {
             queries.updateFileReceiveStatus(status, now, fileId)
         }
+        feed.tryEmit(fileId)
     }
 
     override suspend fun active(): List<FileReceiveRow> = withContext(dbDispatcher) {
@@ -225,6 +239,7 @@ internal class DefaultFileReceiveStore(
                 queries.updateFileReceiveStatus(status, now, fileId)
             }
         }
+        feed.tryEmit(fileId)
     }
 
     override suspend fun commitDrain(
@@ -241,6 +256,7 @@ internal class DefaultFileReceiveStore(
                 queries.deleteFileReceiveChunksBelow(fileId, newP)
             }
         }
+        feed.tryEmit(fileId)
     }
 
     override suspend fun commitMismatch(
@@ -256,6 +272,7 @@ internal class DefaultFileReceiveStore(
                 queries.deleteFileReceiveChunksByFile(fileId)
             }
         }
+        feed.tryEmit(fileId)
     }
 
     override suspend fun markReady(fileId: FileId, newP: Long, mismatches: Int, now: Instant) {
@@ -265,6 +282,7 @@ internal class DefaultFileReceiveStore(
                 queries.deleteFileReceiveChunksByFile(fileId)
             }
         }
+        feed.tryEmit(fileId)
     }
 
     override suspend fun deleteWithStaged(fileId: FileId) {
@@ -274,6 +292,7 @@ internal class DefaultFileReceiveStore(
                 queries.deleteFileReceiveById(fileId)
             }
         }
+        feed.tryEmit(fileId)
     }
 
     private fun File_receives.toRow(): FileReceiveRow = FileReceiveRow(

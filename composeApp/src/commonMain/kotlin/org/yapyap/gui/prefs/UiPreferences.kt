@@ -1,5 +1,6 @@
 package org.yapyap.gui.prefs
 
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -13,8 +14,8 @@ data class UiPreferences(
     val appearance: AppearancePrefs = AppearancePrefs(),
     val notifications: NotificationPrefs = NotificationPrefs(),
     val chat: ChatPrefs = ChatPrefs(),
-    val layout: LayoutPrefs = LayoutPrefs(),
     val embeds: EmbedPrefs = EmbedPrefs(),
+    val files: FilePrefs = FilePrefs(),
     /** roomId-as-string → epoch millis of last read. RoomId has no stable string form in the
      *  API surface, so the GUI keys by [org.yapyap.protocol.RoomId.value] string. */
     val lastReadAt: Map<String, Long> = emptyMap(),
@@ -30,35 +31,46 @@ data class UiPreferences(
         val json: Json = Json {
             ignoreUnknownKeys = true
             encodeDefaults = true
+            coerceInputValues = true
         }
-
-        fun decodeOrDefault(raw: String): UiPreferences =
-            runCatching { json.decodeFromString(serializer(), raw) }
-                .getOrDefault(DEFAULT)
-                .let { if (it.schemaVersion > CURRENT_SCHEMA) DEFAULT else it }
     }
 }
 
 fun UiPreferences.encode(): String =
     UiPreferences.json.encodeToString(UiPreferences.serializer(), this)
 
-fun decodeUiPreferences(raw: String): UiPreferences = UiPreferences.decodeOrDefault(raw)
+/** A file that does not parse, or comes from a newer schema, yields the defaults: nothing here is worth failing startup. */
+fun decodeUiPreferences(raw: String): UiPreferences =
+    runCatching { UiPreferences.json.decodeFromString(UiPreferences.serializer(), raw) }
+        .getOrDefault(UiPreferences.DEFAULT)
+        .let { if (it.schemaVersion > UiPreferences.CURRENT_SCHEMA) UiPreferences.DEFAULT else it }
+
+@Serializable
+enum class ThemeMode {
+    @SerialName("dark")
+    DARK,
+
+    @SerialName("light")
+    LIGHT,
+
+    /** Follows the OS. */
+    @SerialName("system")
+    SYSTEM,
+}
+
+@Serializable
+enum class MessageDisplay {
+    @SerialName("cozy")
+    COZY,
+
+    @SerialName("compact")
+    COMPACT,
+}
 
 @Serializable
 data class AppearancePrefs(
-    /** "dark", "light", or "system" (follows the OS). */
-    val theme: String = "dark",
-    val accent: String = "pink",
-    val density: String = "default",
-    val messageDisplay: String = "cozy",
-    val groupSpacing: Int = 16,
-    val chatTextSize: Int = 16,
-    val underlineLinks: Boolean = false,
-    val showAvatars: Boolean = true,
-    val showStatusDots: Boolean = true,
-    val reduceMotion: Boolean = false,
-    val highContrast: Boolean = false,
-    val saturation: Int = 100,
+    val theme: ThemeMode = ThemeMode.DARK,
+    val messageDisplay: MessageDisplay = MessageDisplay.COZY,
     val sidebarWidth: Int = 300,
     /** Global interface scale in percent (75–200): applied via LocalDensity at the app root. */
     val uiZoom: Int = 100,
@@ -68,24 +80,15 @@ data class AppearancePrefs(
 data class NotificationPrefs(
     val desktopNotifications: Boolean = true,
     val sound: Boolean = true,
-    val showUnreadBadges: Boolean = true,
     val showMentionBadges: Boolean = true,
     val notifyWhenFocused: Boolean = false,
-    val taskbarBadge: Boolean = true,
 )
 
 @Serializable
 data class ChatPrefs(
     val sendWithEnter: Boolean = true,
     val showCharCount: Boolean = true,
-    val messageDisplay: String = "cozy",
-    val fontSize: Int = 16,
     val timestamps24h: Boolean = true,
-)
-
-@Serializable
-data class LayoutPrefs(
-    val showMemberListByDefault: Boolean = true,
 )
 
 @Serializable
@@ -96,6 +99,8 @@ data class EmbedPrefs(
     val cacheMaxBytes: Long = 256L * 1024 * 1024,
     /** Max age (days) for cached embed entries before the startup sweep drops them. */
     val cacheRetentionDays: Int = 30,
+    /** Embeds shown under a message before its "+N more previews" button. */
+    val maxPerMessage: Int = 5,
     /** Receiver-side dismissals: "messageIdHex:linkIndex" keys, LRU-bounded. */
     val dismissed: List<String> = emptyList(),
 ) {
@@ -104,9 +109,17 @@ data class EmbedPrefs(
     }
 }
 
-/** Receiver-side embed dismissal (M5). Appends [key], LRU-bounded — see §7b. */
-@Suppress("unused")
+/** Receiver-side embed dismissal (07-implementation-plan.md §7b). Appends [key], LRU-bounded. */
 fun EmbedPrefs.withDismissed(key: String): EmbedPrefs {
     val next = (listOf(key) + dismissed.filter { it != key }).take(EmbedPrefs.DISMISSED_CAP)
     return copy(dismissed = next)
 }
+
+@Serializable
+data class FilePrefs(
+    /**
+     * Files up to this size are attached with "Keep a copy" on; larger ones are referenced.
+     * The GUI's own setting: it matches the core's `autoDownloadMaxBytes` default, never reads it.
+     */
+    val keepCopyMaxBytes: Long = 250L * 1024 * 1024,
+)

@@ -25,8 +25,9 @@
   `[File cleanup]` TODOs (send-state timing dependency in `DefaultMessagingService`, async-loop questions in
   `OutgoingAttachments`, push-start concurrency cap); add the missing soak test matrix (`docs/file/design.md`
   describes the seals-and-hops model as built)
-- [ ] **Wire the GUI file-transfer surface** — `FileTransferService` exposes download/cancel/delete but no screen calls
-  it yet (`docs/guide.md` §8)
+- [x] **Wire the GUI file-transfer surface** — built on the desktop (Nov 2026): attachment previews with
+  download/progress, the lightbox, sending with a tray and drag-and-drop, the Files settings section, and link
+  embeds on one Coil image pipeline (`docs/gui/11-files-and-embeds.md`). Mobile file actions stay stubs.
 
 ### Medium Priority (from project analysis; not yet owner-prioritized)
 

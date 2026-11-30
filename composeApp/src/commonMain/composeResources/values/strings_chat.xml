@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Chat view and chat controller copy that has no refusal of its own. -->
+<resources>
+    <string name="chat_open_failed">Couldn\'t open this room.</string>
+    <string name="chat_send_failed">Couldn\'t send.</string>
+    <string name="chat_picker_failed">Couldn\'t open the file picker.</string>
+    <string name="chat_load_older_failed">Couldn\'t load older messages.</string>
+    <string name="chat_gap_not_loaded">messages not loaded</string>
+    <string name="mention_unknown_name">unknown</string>
+</resources>

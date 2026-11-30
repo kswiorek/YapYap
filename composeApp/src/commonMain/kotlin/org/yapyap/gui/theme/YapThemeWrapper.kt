@@ -4,6 +4,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
+import org.yapyap.gui.prefs.ThemeMode
 
 /** Composition root for YapYap theming. */
 @Composable
@@ -27,15 +28,12 @@ val yapColors: YapColors
     @ReadOnlyComposable
     get() = LocalYapColors.current
 
-/**
- * Resolves [UiPreferences] `appearance.theme` ("dark" / "light" / "system")
- * against the OS setting. Unknown values fall back to dark.
- */
+/** Resolves the [ThemeMode] preference against the OS setting. */
 @Composable
-fun resolveDarkTheme(themePref: String): Boolean = when (themePref) {
-    "light" -> false
-    "system" -> isSystemInDarkTheme()
-    else -> true
+fun resolveDarkTheme(themePref: ThemeMode): Boolean = when (themePref) {
+    ThemeMode.DARK -> true
+    ThemeMode.LIGHT -> false
+    ThemeMode.SYSTEM -> isSystemInDarkTheme()
 }
 
 val yapType: YapType

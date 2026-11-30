@@ -7,7 +7,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -18,7 +22,27 @@ import org.yapyap.orchestrator.LocalTransportStatus
 import org.yapyap.orchestrator.RecoveryAction
 import org.yapyap.orchestrator.TransportProblem
 import org.yapyap.orchestrator.TransportProblemKind
-import yapyap.composeapp.generated.resources.* // Res + generated string accessors
+import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.transport_action_reconnecting
+import yapyap.composeapp.generated.resources.transport_action_refreshing
+import yapyap.composeapp.generated.resources.transport_action_resetting
+import yapyap.composeapp.generated.resources.transport_action_restarting
+import yapyap.composeapp.generated.resources.transport_auto_hint
+import yapyap.composeapp.generated.resources.transport_connecting
+import yapyap.composeapp.generated.resources.transport_details
+import yapyap.composeapp.generated.resources.transport_hide
+import yapyap.composeapp.generated.resources.transport_no_network
+import yapyap.composeapp.generated.resources.transport_no_network_hint
+import yapyap.composeapp.generated.resources.transport_pending_hint
+import yapyap.composeapp.generated.resources.transport_problem_other
+import yapyap.composeapp.generated.resources.transport_problem_relays
+import yapyap.composeapp.generated.resources.transport_reconnecting
+import yapyap.composeapp.generated.resources.transport_recovering
+import yapyap.composeapp.generated.resources.transport_recovering_progress
+import yapyap.composeapp.generated.resources.transport_unreachable
+import yapyap.composeapp.generated.resources.transport_unreachable_hint
+import yapyap.composeapp.generated.resources.transport_warming
+import yapyap.composeapp.generated.resources.transport_warming_hint
 
 /**
  * General "network not ready" banner: no network, Tor still connecting or
@@ -80,7 +104,12 @@ fun TransportBanner(status: LocalTransportStatus) {
     val problem = when (status) {
         is LocalTransportStatus.Connecting -> status.problem
         is LocalTransportStatus.Recovering -> status.problem
-        else -> null
+        LocalTransportStatus.Online,
+        LocalTransportStatus.NoNetwork,
+        LocalTransportStatus.Reconnecting,
+        LocalTransportStatus.WarmingUp,
+        LocalTransportStatus.Degraded,
+            -> null
     }
     var showDetails by remember(problem) { mutableStateOf(false) }
     Row(

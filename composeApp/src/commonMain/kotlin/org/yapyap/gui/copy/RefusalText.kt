@@ -1,62 +1,98 @@
 package org.yapyap.gui.copy
 
+import androidx.compose.runtime.Composable
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.getString
+import org.jetbrains.compose.resources.stringResource
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
 import org.yapyap.orchestrator.runtime.message.SendRefusal
 import org.yapyap.orchestrator.runtime.onboarding.SponsorRefusal
 import org.yapyap.orchestrator.runtime.room.CreateRoomRefusal
 import org.yapyap.orchestrator.runtime.room.RoomEventRefusal
+import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.refusal_create_room_empty_members
+import yapyap.composeapp.generated.resources.refusal_create_room_unknown_member
+import yapyap.composeapp.generated.resources.refusal_global_not_own_device
+import yapyap.composeapp.generated.resources.refusal_global_onboarding_active
+import yapyap.composeapp.generated.resources.refusal_global_recovery_key_required
+import yapyap.composeapp.generated.resources.refusal_global_self_service_required
+import yapyap.composeapp.generated.resources.refusal_global_target_not_eligible
+import yapyap.composeapp.generated.resources.refusal_global_target_not_found
+import yapyap.composeapp.generated.resources.refusal_invalid_successor
+import yapyap.composeapp.generated.resources.refusal_not_admin
+import yapyap.composeapp.generated.resources.refusal_not_ready
+import yapyap.composeapp.generated.resources.refusal_owner_irrevocable
+import yapyap.composeapp.generated.resources.refusal_room_not_found
+import yapyap.composeapp.generated.resources.refusal_room_not_member
+import yapyap.composeapp.generated.resources.refusal_send_failed
+import yapyap.composeapp.generated.resources.refusal_send_file_unreadable
+import yapyap.composeapp.generated.resources.refusal_send_history_incomplete
+import yapyap.composeapp.generated.resources.refusal_send_no_space
+import yapyap.composeapp.generated.resources.refusal_send_not_member
+import yapyap.composeapp.generated.resources.refusal_send_too_large
+import yapyap.composeapp.generated.resources.refusal_sponsor_malformed_invite
+import yapyap.composeapp.generated.resources.refusal_sponsor_not_admin
+import yapyap.composeapp.generated.resources.refusal_unknown_member
 
 /**
  * Single refusal→copy mapper. The backend returns typed values, never copy
- * (06-yapyap-mapping.md §7). User copy lives here and only here.
+ * (docs/gui/06-yapyap-mapping.md §7); the copy lives in string resources. The functions suspend
+ * for use in coroutines; [sendText] is the composable twin for views that render a send refusal.
  */
 object RefusalText {
-    fun send(r: SendRefusal, overBy: Long = 0): String = when (r) {
-        SendRefusal.NotMember -> "You're no longer in this room."
-        SendRefusal.TooLarge -> "That message is too long ($overBy bytes over)."
-        SendRefusal.HistoryIncomplete -> "Still syncing — try again in a moment."
-        SendRefusal.FileUnreadable -> "That file can't be read anymore."
-        SendRefusal.NoSpace -> "Not enough free space to keep a copy of that file."
-        SendRefusal.SendFailed -> "Couldn't send that file. Try again."
+    suspend fun send(r: SendRefusal, overBy: Long = 0): String = getString(sendResource(r), overBy)
+
+    @Composable
+    fun sendText(r: SendRefusal, overBy: Long = 0): String = stringResource(sendResource(r), overBy)
+
+    suspend fun createRoom(r: CreateRoomRefusal): String = getString(
+        when (r) {
+            CreateRoomRefusal.EMPTY_MEMBERS -> Res.string.refusal_create_room_empty_members
+            CreateRoomRefusal.UNKNOWN_MEMBER -> Res.string.refusal_create_room_unknown_member
+        },
+    )
+
+    suspend fun roomEvent(r: RoomEventRefusal): String = getString(
+        when (r) {
+            RoomEventRefusal.RoomNotFound -> Res.string.refusal_room_not_found
+            RoomEventRefusal.NotAdmin -> Res.string.refusal_not_admin
+            RoomEventRefusal.NotMember -> Res.string.refusal_room_not_member
+            RoomEventRefusal.UnknownMember -> Res.string.refusal_unknown_member
+            RoomEventRefusal.InvalidSuccessor -> Res.string.refusal_invalid_successor
+            RoomEventRefusal.OwnerIrrevocable -> Res.string.refusal_owner_irrevocable
+            RoomEventRefusal.NotReady -> Res.string.refusal_not_ready
+        },
+    )
+
+    suspend fun global(r: GlobalEventRefusal): String = getString(
+        when (r) {
+            GlobalEventRefusal.NotAdmin -> Res.string.refusal_not_admin
+            GlobalEventRefusal.NotReady -> Res.string.refusal_not_ready
+            GlobalEventRefusal.TargetNotFound -> Res.string.refusal_global_target_not_found
+            GlobalEventRefusal.NotOwnDevice -> Res.string.refusal_global_not_own_device
+            GlobalEventRefusal.OnboardingActive -> Res.string.refusal_global_onboarding_active
+            GlobalEventRefusal.InvalidSuccessor -> Res.string.refusal_invalid_successor
+            GlobalEventRefusal.OwnerIrrevocable -> Res.string.refusal_owner_irrevocable
+            GlobalEventRefusal.RecoveryKeyRequired -> Res.string.refusal_global_recovery_key_required
+            GlobalEventRefusal.TargetNotEligible -> Res.string.refusal_global_target_not_eligible
+            GlobalEventRefusal.SelfServiceRequired -> Res.string.refusal_global_self_service_required
+        },
+    )
+
+    suspend fun sponsor(r: SponsorRefusal): String = getString(
+        when (r) {
+            SponsorRefusal.SponsorNotAdmin -> Res.string.refusal_sponsor_not_admin
+            SponsorRefusal.SponsorNotReady -> Res.string.refusal_not_ready
+            is SponsorRefusal.MalformedInvite -> Res.string.refusal_sponsor_malformed_invite
+        },
+    )
+
+    private fun sendResource(r: SendRefusal): StringResource = when (r) {
+        SendRefusal.NotMember -> Res.string.refusal_send_not_member
+        SendRefusal.TooLarge -> Res.string.refusal_send_too_large
+        SendRefusal.HistoryIncomplete -> Res.string.refusal_send_history_incomplete
+        SendRefusal.FileUnreadable -> Res.string.refusal_send_file_unreadable
+        SendRefusal.NoSpace -> Res.string.refusal_send_no_space
+        SendRefusal.SendFailed -> Res.string.refusal_send_failed
     }
-
-    fun createRoom(r: CreateRoomRefusal): String = when (r) {
-        CreateRoomRefusal.EMPTY_MEMBERS -> "Pick at least one person."
-        CreateRoomRefusal.UNKNOWN_MEMBER -> "One of those accounts isn't synced yet."
-    }
-
-    fun roomEvent(r: RoomEventRefusal): String = when (r) {
-        RoomEventRefusal.RoomNotFound -> "That room doesn't exist here anymore."
-        RoomEventRefusal.NotAdmin -> "Only admins can do that."
-        RoomEventRefusal.NotMember -> "Not an active member of this room."
-        RoomEventRefusal.UnknownMember -> "That account isn't synced yet."
-        RoomEventRefusal.InvalidSuccessor -> "Pick an active member as the new owner."
-        RoomEventRefusal.OwnerIrrevocable -> "The owner can't be removed or demoted."
-        RoomEventRefusal.NotReady -> "Still syncing. Try again shortly."
-    }
-
-    fun global(r: GlobalEventRefusal): String = when (r) {
-        GlobalEventRefusal.NotAdmin -> "Only admins can do that."
-        GlobalEventRefusal.NotReady -> "Still syncing. Try again shortly."
-        GlobalEventRefusal.TargetNotFound -> "That account or device wasn't found."
-        GlobalEventRefusal.NotOwnDevice -> "That device belongs to another account."
-        GlobalEventRefusal.OnboardingActive -> "Onboarding is still in progress."
-        GlobalEventRefusal.InvalidSuccessor -> "Pick an active member as the new owner."
-        GlobalEventRefusal.OwnerIrrevocable -> "The owner can't be removed or demoted."
-        GlobalEventRefusal.RecoveryKeyRequired ->
-            "Enter your recovery key to remove the last device."
-
-        GlobalEventRefusal.TargetNotEligible -> "That action doesn't apply right now."
-        GlobalEventRefusal.SelfServiceRequired ->
-            "Manage your own devices and account from Settings → Devices."
-    }
-
-    fun sponsor(r: SponsorRefusal): String = when (r) {
-        SponsorRefusal.SponsorNotAdmin -> "Only admins can sponsor new accounts."
-        SponsorRefusal.SponsorNotReady -> "Still syncing — try again shortly."
-        is SponsorRefusal.MalformedInvite ->
-            "That code isn't valid — ask for a fresh one."
-    }
-
-    const val STUB_TOAST = "Coming in a later build."
 }

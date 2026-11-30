@@ -43,7 +43,7 @@ Evidence:
 ### Check feature status before assuming a surface exists
 
 guide.md §8 carries an explicit working/not-done list; consult it before building on a documented surface. Not done yet
-includes: the GUI file surface (no screen calls FileTransferService's progress/accept-decline/open yet), file-transfer
+includes: GUI file actions on mobile (the desktop file screens are built), file-transfer
 soak and test matrix, audio/video media tracks, mobile push/background behavior, signed-prekey rotation and remaining
 epoch lifecycle work, metadata minimization beyond current observability profiles (desirable, not a v1 blocker).
 

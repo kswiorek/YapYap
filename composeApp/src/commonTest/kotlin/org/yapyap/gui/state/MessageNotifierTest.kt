@@ -1,0 +1,169 @@
+package org.yapyap.gui.state
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.yapyap.gui.prefs.UiPreferences
+import org.yapyap.gui.session.NotificationSink
+import org.yapyap.orchestrator.runtime.identity.AccountAvailability
+import org.yapyap.orchestrator.runtime.identity.AccountView
+import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
+import org.yapyap.orchestrator.runtime.message.IncomingMessageEvent
+import org.yapyap.orchestrator.runtime.message.MessageAttachment
+import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
+import org.yapyap.orchestrator.runtime.room.RoomDetails
+import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.AccountRole
+import org.yapyap.protocol.FileId
+import org.yapyap.protocol.IdentityStatus
+import org.yapyap.protocol.MessageId
+import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.RoomType
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
+import kotlin.uuid.Uuid
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class MessageNotifierTest {
+    private val me = AccountId("me")
+    private val alice = AccountId("alice")
+    private val room = RoomDetails(RoomId(Uuid.random()), "General", RoomType.TEXT_CHANNEL, emptyList())
+
+    private val events = MutableSharedFlow<IncomingMessageEvent>()
+    private val prefs = MutableStateFlow(UiPreferences.DEFAULT)
+    private val focused = MutableStateFlow(false)
+    private val sink = RecordingNotificationSink()
+
+    private class RecordingNotificationSink : NotificationSink {
+        val shown = Channel<Pair<String, String>>(Channel.UNLIMITED)
+        override fun notify(title: String, body: String) {
+            shown.trySend(title to body)
+        }
+    }
+
+    /** Notification text is read from resources off the test dispatcher, so this waits in real time. */
+    private suspend fun nextNotification(): Pair<String, String> =
+        withContext(Dispatchers.Default) { withTimeout(10.seconds) { sink.shown.receive() } }
+
+    /** Makes the notifier eligible again and sends a probe: only the probe may arrive. */
+    private suspend fun TestScope.assertNothingNotifiedBeforeProbe() {
+        focused.value = false
+        prefs.value = UiPreferences.DEFAULT
+        deliver(text = "probe")
+        assertEquals("probe", nextNotification().second)
+    }
+
+    private fun account(id: AccountId, name: String) = AccountView(
+        accountId = id,
+        displayName = name,
+        role = AccountRole.MEMBER,
+        status = IdentityStatus.ACTIVE,
+        isLocal = id == me,
+        availability = AccountAvailability(AvailabilityLabel.entries.first(), null),
+        devices = emptyList(),
+    )
+
+    private fun TestScope.start() {
+        val accounts = listOf(account(me, "Me"), account(alice, "Alice"))
+        MessageNotifier(
+            scope = backgroundScope,
+            events = events,
+            accounts = MutableStateFlow(accounts),
+            localAccount = MutableStateFlow(accounts.first()),
+            rooms = MutableStateFlow(listOf(room)),
+            prefs = prefs,
+            windowFocused = focused,
+            sink = sink,
+        ).start()
+        runCurrent()
+    }
+
+    private suspend fun TestScope.deliver(
+        from: AccountId = alice,
+        text: String = "hello",
+        attachments: List<MessageAttachment> = emptyList(),
+    ) {
+        val id = MessageId(Uuid.random())
+        events.emit(
+            IncomingMessageEvent(
+                room.roomId,
+                from,
+                MessageDisplayItem.Text(id, from, Instant.fromEpochMilliseconds(0), text, attachments),
+            ),
+        )
+        runCurrent()
+    }
+
+    @Test
+    fun message_fromSomeoneElse_notifiesWithSenderRoomAndPlainBody() = runTest {
+        start()
+        deliver(text = "**hello** there")
+        val (title, body) = nextNotification()
+        assertTrue("Alice" in title && "General" in title, title)
+        assertEquals("hello there", body)
+    }
+
+    @Test
+    fun message_fromMe_isSkipped() = runTest {
+        start()
+        deliver(from = me)
+        assertNothingNotifiedBeforeProbe()
+    }
+
+    @Test
+    fun message_inMutedRoom_isSkipped() = runTest {
+        prefs.value = prefs.value.copy(mutedRooms = listOf(roomKey(room.roomId)))
+        start()
+        deliver()
+        assertNothingNotifiedBeforeProbe()
+    }
+
+    @Test
+    fun message_desktopNotificationsOff_isSkipped() = runTest {
+        prefs.value = prefs.value.copy(notifications = prefs.value.notifications.copy(desktopNotifications = false))
+        start()
+        deliver()
+        assertNothingNotifiedBeforeProbe()
+    }
+
+    @Test
+    fun message_windowFocused_isSkipped() = runTest {
+        focused.value = true
+        start()
+        deliver()
+        assertNothingNotifiedBeforeProbe()
+    }
+
+    @Test
+    fun message_windowFocusedWithNotifyWhenFocused_notifies() = runTest {
+        focused.value = true
+        prefs.value = prefs.value.copy(notifications = prefs.value.notifications.copy(notifyWhenFocused = true))
+        start()
+        deliver()
+        assertEquals("hello", nextNotification().second)
+    }
+
+    @Test
+    fun message_withNoTextAndNoFiles_isSkipped() = runTest {
+        start()
+        deliver(text = "  ")
+        assertNothingNotifiedBeforeProbe()
+    }
+
+    @Test
+    fun message_withOnlyAFile_notifiesWithFileText() = runTest {
+        start()
+        deliver(text = "", attachments = listOf(MessageAttachment(FileId("a".repeat(64)), "a.png", null, 10)))
+        assertTrue(nextNotification().second.isNotBlank())
+    }
+}

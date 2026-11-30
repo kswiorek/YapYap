@@ -1,42 +1,73 @@
 package org.yapyap.orchestrator.runtime.file
 
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.merge
+import org.yapyap.orchestrator.file.FileChanges
+import org.yapyap.orchestrator.file.FileDescriptor
 import org.yapyap.orchestrator.file.FileDescriptorReader
 import org.yapyap.orchestrator.file.FileDescriptorStatus
 import org.yapyap.orchestrator.file.FileReceiveReader
+import org.yapyap.orchestrator.file.FileReceiveRow
 import org.yapyap.orchestrator.file.FileReceiveStatus
-import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.orchestrator.file.FileUserControl
+import org.yapyap.orchestrator.file.PendingFilePullReader
+import org.yapyap.orchestrator.file.PendingFilePullStatus
 import org.yapyap.orchestrator.file.io.FileAccess
+import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.protocol.FileId
 
+private val ARRIVING = setOf(FileReceiveStatus.IN_FLIGHT, FileReceiveStatus.STALLED)
+
 /**
- * The GUI's view of files: reads of the receive and descriptor tables, and the user's download,
+ * The GUI's view of files: reads of the descriptor, receive and pull-row tables (and the message
+ * attachments for where a file came from), their writers' change feeds, and the user's download,
  * cancel and delete, which the pull coordinator carries out.
  */
 internal class DefaultFileTransferService(
-    private val receives: FileReceiveReader,
     private val descriptors: FileDescriptorReader,
+    private val receives: FileReceiveReader,
+    private val pulls: PendingFilePullReader,
+    private val messages: MessageRepository,
     private val files: FileAccess,
     private val control: FileUserControl,
+    changes: List<FileChanges>,
 ) : FileTransferService {
-    override suspend fun receiveState(fileId: FileId): FileReceiveSnapshot? {
-        val row = receives.find(fileId) ?: return null
-        return FileReceiveSnapshot(
-            fileId = row.fileId,
-            status = row.status,
-            contiguousBytes = row.contiguousBytes,
-            totalBytes = row.totalBytes,
-        )
-    }
+    override val fileChanges: Flow<FileId> = changes.map { it.changes }.merge()
 
-    override suspend fun localFile(fileId: FileId): FileSource? {
-        val row = receives.find(fileId)
-        if (row != null && row.status != FileReceiveStatus.READY) return null
-        val descriptor = descriptors.findById(fileId) ?: return null
-        if (descriptor.status != FileDescriptorStatus.HELD) return null
-        val source = descriptor.source
-        if (files.size(source) == null) return null
-        return source
+    override suspend fun fileState(fileId: FileId): FileState =
+        state(fileId, descriptors.findById(fileId), receives.find(fileId))
+
+    override suspend fun storedFiles(): List<StoredFile> {
+        val origins = messages.findFileOrigins().associate { origin ->
+            origin.fileId to FileOrigin(origin.messageId, origin.roomId, origin.senderAccountId, origin.createdAt)
+        }
+        val stored = descriptors.stored()
+        val held = stored.mapTo(HashSet()) { it.fileId }
+        val fromDescriptors = stored.map { descriptor ->
+            StoredFile(
+                fileId = descriptor.fileId,
+                fileName = descriptor.fileName,
+                mimeType = descriptor.mimeType,
+                totalBytes = descriptor.totalBytes,
+                storage = descriptor.storage,
+                createdAt = descriptor.createdAt,
+                origin = origins[descriptor.fileId],
+                state = state(descriptor.fileId, descriptor, receives.find(descriptor.fileId)),
+            )
+        }
+        val arriving = receives.active().filter { it.fileId !in held }.map { row ->
+            StoredFile(
+                fileId = row.fileId,
+                fileName = row.fileName,
+                mimeType = row.mimeType,
+                totalBytes = row.totalBytes,
+                storage = null,
+                createdAt = row.createdAt,
+                origin = origins[row.fileId],
+                state = state(row.fileId, null, row),
+            )
+        }
+        return (fromDescriptors + arriving).sortedByDescending { it.createdAt }
     }
 
     override suspend fun downloadFile(fileId: FileId) = control.downloadFile(fileId)
@@ -44,4 +75,35 @@ internal class DefaultFileTransferService(
     override suspend fun cancelDownload(fileId: FileId) = control.cancelDownload(fileId)
 
     override suspend fun deleteFile(fileId: FileId) = control.deleteFile(fileId)
+
+    /** docs/file/gui-surface.md §3.2: the rows, checked in this order. */
+    private suspend fun state(fileId: FileId, descriptor: FileDescriptor?, receive: FileReceiveRow?): FileState {
+        if (descriptor?.status == FileDescriptorStatus.DELETED) return FileState.NotDownloaded
+        if (descriptor?.status == FileDescriptorStatus.HELD &&
+            (receive == null || receive.status == FileReceiveStatus.READY) &&
+            files.size(descriptor.source) != null
+        ) {
+            return FileState.Available(descriptor.source)
+        }
+        if (receive != null && receive.status in ARRIVING) {
+            return FileState.Receiving(
+                receivedBytes = receive.contiguousBytes,
+                totalBytes = receive.totalBytes,
+                stalled = receive.status == FileReceiveStatus.STALLED,
+            )
+        }
+        pulls.find(fileId)?.let { pull ->
+            return FileState.Requesting(unavailable = pull.status == PendingFilePullStatus.UNAVAILABLE)
+        }
+        return when (receive?.status) {
+            FileReceiveStatus.NO_SPACE -> FileState.NoSpace
+            FileReceiveStatus.FAILED -> FileState.Failed
+            FileReceiveStatus.IN_FLIGHT,
+            FileReceiveStatus.STALLED,
+            FileReceiveStatus.READY,
+            FileReceiveStatus.DECLINED,
+            null,
+                -> FileState.NotDownloaded
+        }
+    }
 }

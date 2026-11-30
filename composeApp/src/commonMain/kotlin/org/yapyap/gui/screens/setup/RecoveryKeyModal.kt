@@ -1,25 +1,40 @@
 package org.yapyap.gui.screens.setup
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.ScrimOverlay
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
+import org.yapyap.gui.components.YapDialogCard
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
-import yapyap.composeapp.generated.resources.* // Res + generated string accessors
+import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.common_continue
+import yapyap.composeapp.generated.resources.invite_copied
+import yapyap.composeapp.generated.resources.recovery_body
+import yapyap.composeapp.generated.resources.recovery_copy
+import yapyap.composeapp.generated.resources.recovery_title
+import yapyap.composeapp.generated.resources.setup_stored
+import yapyap.composeapp.generated.resources.setup_stored_done
 
 /**
  * W4 — recovery key modal. Shown once after account-founding setup (genesis,
@@ -31,20 +46,14 @@ import yapyap.composeapp.generated.resources.* // Res + generated string accesso
 fun RecoveryKeyModal(
     recoveryKey: String,
     onAcknowledge: () -> Unit,
-    onCopied: () -> Unit = {},
     modifier: Modifier = Modifier,
+    onCopied: () -> Unit = {},
 ) {
     val colors = yapColors
     var ack by remember(recoveryKey) { mutableStateOf(false) }
     var copied by remember(recoveryKey) { mutableStateOf(false) }
     ScrimOverlay(onDismiss = null, modifier = modifier, maxContentWidth = 602.dp) {
-        Column(
-            Modifier.fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .clip(RoundedCornerShape(YapRadius.md))
-                .background(colors.bgSurface)
-                .padding(20.dp),
-        ) {
+        YapDialogCard(Modifier.verticalScroll(rememberScrollState())) {
             BasicText(
                 stringResource(Res.string.recovery_title),
                 style = yapType.headingXl.copy(color = colors.textStrong),

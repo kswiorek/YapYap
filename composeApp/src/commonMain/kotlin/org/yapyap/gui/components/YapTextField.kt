@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
@@ -18,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
@@ -62,25 +64,15 @@ fun YapTextField(
             // not sit above it: wrap both in one Box so they share the same frame.
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
                 if (value.isEmpty()) {
-                    androidx.compose.foundation.text.BasicText(
+                    BasicText(
                         placeholder,
                         style = yapType.bodyMd.copy(color = colors.textPlaceholder),
                         maxLines = if (singleLine) 1 else Int.MAX_VALUE,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 inner()
             }
         },
     )
-}
-
-@Composable
-fun InlineError(text: String, modifier: Modifier = Modifier) {
-    Box(modifier = modifier.padding(top = 4.dp)) {
-        androidx.compose.foundation.text.BasicText(
-            text,
-            style = yapType.bodyXs.copy(color = yapColors.danger),
-        )
-    }
 }

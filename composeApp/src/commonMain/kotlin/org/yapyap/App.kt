@@ -1,14 +1,29 @@
 package org.yapyap
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.capabilities.Capabilities
 import org.yapyap.gui.capabilities.LocalCapabilities
@@ -24,6 +39,7 @@ import org.yapyap.gui.screens.setup.SetupScreen
 import org.yapyap.gui.screens.shell.MainShell
 import org.yapyap.gui.session.ToastKind
 import org.yapyap.gui.session.YapSession
+import org.yapyap.gui.session.runGuarded
 import org.yapyap.gui.theme.YapTheme
 import org.yapyap.gui.theme.resolveDarkTheme
 import org.yapyap.gui.theme.yapColors
@@ -32,17 +48,36 @@ import org.yapyap.orchestrator.BootPhase
 import org.yapyap.orchestrator.BootProgress
 import org.yapyap.orchestrator.Orchestrator
 import org.yapyap.orchestrator.OrchestratorState
-import yapyap.composeapp.generated.resources.* // Res + generated string accessors
+import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.app_name
+import yapyap.composeapp.generated.resources.boot_database
+import yapyap.composeapp.generated.resources.boot_folding
+import yapyap.composeapp.generated.resources.boot_folding_plain
+import yapyap.composeapp.generated.resources.boot_ready
+import yapyap.composeapp.generated.resources.boot_router
+import yapyap.composeapp.generated.resources.boot_tagline
+import yapyap.composeapp.generated.resources.boot_transports
+import yapyap.composeapp.generated.resources.reset_button
+import yapyap.composeapp.generated.resources.splash_starting
+import yapyap.composeapp.generated.resources.splash_stopping
+import yapyap.composeapp.generated.resources.stopped_restart
+import yapyap.composeapp.generated.resources.stopped_title
+import yapyap.composeapp.generated.resources.toast_key_copied
+import kotlin.time.Duration.Companion.seconds
+
+private val TOAST_HOLD = 4.seconds
+private const val MIN_UI_ZOOM = 0.5f
+private const val MAX_UI_ZOOM = 2.5f
 
 @Composable
 fun App(session: YapSession?) {
     if (session == null) {
-        YapTheme { SplashScreen("YapYap") }
+        YapTheme { SplashScreen() }
         return
     }
     val prefs by session.prefsController.prefs.collectAsState()
     YapTheme(darkTheme = resolveDarkTheme(prefs.appearance.theme)) {
-        androidx.compose.runtime.CompositionLocalProvider(
+        CompositionLocalProvider(
             LocalCapabilities provides Capabilities(),
         ) {
             WithUiZoom(prefs) {
@@ -71,8 +106,8 @@ fun App(session: YapSession?) {
 @Composable
 fun WithUiZoom(prefs: UiPreferences, content: @Composable () -> Unit) {
     val base = LocalDensity.current
-    val zoom = (prefs.appearance.uiZoom / 100f).coerceIn(0.5f, 2.5f)
-    androidx.compose.runtime.CompositionLocalProvider(
+    val zoom = (prefs.appearance.uiZoom / 100f).coerceIn(MIN_UI_ZOOM, MAX_UI_ZOOM)
+    CompositionLocalProvider(
         LocalDensity provides Density(base.density * zoom, base.fontScale * zoom),
     ) {
         content()
@@ -85,20 +120,20 @@ private fun AppRoot(session: YapSession, orch: Orchestrator, state: Orchestrator
     // not just Running (MainShell is not composed elsewhere).
     Box(Modifier.fillMaxSize()) {
         when (state) {
-            OrchestratorState.Created -> SplashScreen("YapYap")
+            OrchestratorState.Created -> SplashScreen()
             OrchestratorState.Starting -> {
                 val progress by orch.bootProgress.collectAsState()
                 BootSplash(progress)
             }
+
             OrchestratorState.SetupRequired -> SetupScreen(session)
             OrchestratorState.Running -> {
-                val runtime = remember(state) { runCatching { session.orchestrator?.runtime() }.getOrNull() }
+                val runtime = remember(orch) { runGuarded { orch.runtime() } }
                 val transportStatus by orch.transportStatus.collectAsState()
-                if (runtime != null) MainShell(
-                    session,
-                    runtime,
-                    transportStatus
-                ) else SplashScreen(stringResource(Res.string.splash_loading))
+                runtime.fold(
+                    onSuccess = { MainShell(session, it, transportStatus) },
+                    onFailure = { FailureScreen(session, it) },
+                )
             }
 
             is OrchestratorState.ResetRequired -> ResetScreen(session, state.reason, state.details)
@@ -110,10 +145,10 @@ private fun AppRoot(session: YapSession, orch: Orchestrator, state: Orchestrator
         // Toasts dismiss themselves after a few seconds; clicking dismisses sooner.
         LaunchedEffect(toast?.atMillis) {
             val shown = toast ?: return@LaunchedEffect
-            kotlinx.coroutines.delay(4_000)
+            delay(TOAST_HOLD)
             if (session.toast.value?.atMillis == shown.atMillis) session.clearToast()
         }
-        // W4 recovery key: staged by SetupController, survives the setup → shell
+        // The recovery key is staged by SetupController and survives the setup → shell
         // navigation. Above content, below toasts.
         val pendingKey by session.pendingRecoveryKey.collectAsState()
         val keyCopiedMsg = stringResource(Res.string.toast_key_copied)
@@ -132,8 +167,9 @@ private fun AppRoot(session: YapSession, orch: Orchestrator, state: Orchestrator
     }
 }
 
+/** Centred logo, brand name and an optional status [line]; [content] stacks below it. */
 @Composable
-fun SplashScreen(line: String) {
+fun SplashScreen(line: String? = null, content: @Composable ColumnScope.() -> Unit = {}) {
     val colors = yapColors
     Box(
         Modifier.fillMaxSize().background(colors.bgApp).padding(32.dp),
@@ -142,9 +178,15 @@ fun SplashScreen(line: String) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             YapLogo()
             Spacer(Modifier.height(12.dp))
-            BasicText("YapYap", style = yapType.headingXxl.copy(color = colors.textStrong))
-            Spacer(Modifier.height(8.dp))
-            BasicText(line, style = yapType.bodySm.copy(color = colors.textMuted))
+            BasicText(
+                stringResource(Res.string.app_name),
+                style = yapType.headingXxl.copy(color = colors.textStrong),
+            )
+            if (line != null) {
+                Spacer(Modifier.height(8.dp))
+                BasicText(line, style = yapType.bodySm.copy(color = colors.textMuted))
+            }
+            content()
         }
     }
 }
@@ -166,31 +208,20 @@ private fun BootSplash(progress: BootProgress) {
 
         BootPhase.READY -> stringResource(Res.string.boot_ready)
     }
-    Box(
-        Modifier.fillMaxSize().background(colors.bgApp).padding(32.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            YapLogo()
+    SplashScreen(stringResource(Res.string.boot_tagline)) {
+        Spacer(Modifier.height(4.dp))
+        BasicText(detail, style = yapType.bodySm.copy(color = colors.textMuted))
+        if (progress.roomsTotal > 0) {
             Spacer(Modifier.height(12.dp))
-            BasicText("YapYap", style = yapType.headingXxl.copy(color = colors.textStrong))
-            Spacer(Modifier.height(8.dp))
-            BasicText(stringResource(Res.string.boot_tagline), style = yapType.bodySm.copy(color = colors.textMuted))
-            Spacer(Modifier.height(4.dp))
-            BasicText(detail, style = yapType.bodySm.copy(color = colors.textMuted))
-            if (progress.roomsTotal > 0) {
-                Spacer(Modifier.height(12.dp))
+            Box(
+                Modifier.widthIn(max = 280.dp).fillMaxWidth().height(4.dp)
+                    .background(colors.bgSurfaceHigh),
+            ) {
+                val fraction = progress.roomsDone.toFloat() / progress.roomsTotal.toFloat()
                 Box(
-                    Modifier.widthIn(max = 280.dp).fillMaxWidth().height(4.dp)
-                        .background(colors.bgSurfaceHigh),
-                ) {
-                    val fraction =
-                        progress.roomsDone.toFloat() / progress.roomsTotal.toFloat().coerceAtLeast(1f)
-                    Box(
-                        Modifier.fillMaxHeight().fillMaxWidth(fraction.coerceIn(0f, 1f))
-                            .background(colors.brand),
-                    )
-                }
+                    Modifier.fillMaxHeight().fillMaxWidth(fraction.coerceIn(0f, 1f))
+                        .background(colors.brand),
+                )
             }
         }
     }
@@ -198,24 +229,14 @@ private fun BootSplash(progress: BootProgress) {
 
 @Composable
 private fun StoppedScreen(session: YapSession) {
-    val colors = yapColors
-    Box(
-        Modifier.fillMaxSize().background(colors.bgApp).padding(32.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            BasicText(
-                stringResource(Res.string.stopped_title),
-                style = yapType.headingXl.copy(color = colors.textStrong)
-            )
-            Spacer(Modifier.height(12.dp))
-            YapButton(stringResource(Res.string.stopped_restart), onClick = { session.start() })
-            Spacer(Modifier.height(8.dp))
-            YapButton(
-                stringResource(Res.string.reset_button),
-                onClick = { session.resetAndReboot() },
-                variant = YapButtonVariant.Danger,
-            )
-        }
+    SplashScreen(stringResource(Res.string.stopped_title)) {
+        Spacer(Modifier.height(12.dp))
+        YapButton(stringResource(Res.string.stopped_restart), onClick = { session.start() })
+        Spacer(Modifier.height(8.dp))
+        YapButton(
+            stringResource(Res.string.reset_button),
+            onClick = { session.resetAndReboot() },
+            variant = YapButtonVariant.Danger,
+        )
     }
 }

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="window_title">YapYap</string>
+    <string name="window_title_local">YapYap — LOCAL</string>
+    <string name="window_title_local_namespace">YapYap — LOCAL %1$s</string>
+    <string name="file_dialog_save_copy">Save a copy</string>
+    <string name="file_dialog_attach_files">Attach files</string>
+</resources>

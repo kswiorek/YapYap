@@ -36,6 +36,7 @@ import org.yapyap.orchestrator.file.io.JvmFileAccess
 import org.yapyap.orchestrator.file.receive.ReceiveEngine
 import org.yapyap.orchestrator.file.receive.ReceivePaths
 import org.yapyap.orchestrator.runtime.file.DefaultFileTransferService
+import org.yapyap.orchestrator.runtime.file.FileState
 import org.yapyap.orchestrator.store.DefaultMessageRepository
 import org.yapyap.persistence.YapYapDatabase
 import org.yapyap.persistence.openMemoryDatabase
@@ -289,11 +290,14 @@ class FileSmallPushTwoRouterTest {
             DefaultFilePlaintextSource(bobDescriptors, bobFileStore, files, crypto),
             bobDb,
         )
-        // Bob only reads receive state here; download, cancel and delete are not exercised.
+        // Bob only reads file state here; download, cancel and delete are not exercised.
         val bobFiles = DefaultFileTransferService(
-            receives = bobReceives,
             descriptors = bobDescriptors,
+            receives = bobReceives,
+            pulls = bobPulls,
+            messages = DefaultMessageRepository(bobDb),
             files = files,
+            changes = emptyList(),
             control = object : FileUserControl {
                 override suspend fun downloadFile(fileId: FileId) = error("not used")
                 override suspend fun cancelDownload(fileId: FileId) = error("not used")
@@ -347,15 +351,15 @@ class FileSmallPushTwoRouterTest {
                 // creates the pull row the OFFER's admission asks for.
                 bobPulls.upsertPending(fileId, clock.now())
                 aliceRouter.files.pushFile(fileId, bobAccount)
-                val maybeSnapshot = withTimeout(timeout) {
-                    var latest = bobFiles.receiveState(fileId)
-                    while (latest?.status != FileReceiveStatus.READY) {
+                val available = withTimeout(timeout) {
+                    var latest = bobFiles.fileState(fileId)
+                    while (latest !is FileState.Available) {
                         delay(100.milliseconds)
-                        latest = bobFiles.receiveState(fileId)
+                        latest = bobFiles.fileState(fileId)
                     }
                     latest
                 }
-                val snapshot = assertNotNull(maybeSnapshot, "receive must reach READY")
+                val snapshot = assertNotNull(bobReceives.find(fileId), "receive must reach READY")
                 assertEquals(fileId, snapshot.fileId)
                 assertEquals(FileReceiveStatus.READY, snapshot.status)
                 assertEquals(descriptor.totalBytes, snapshot.totalBytes)
@@ -366,7 +370,7 @@ class FileSmallPushTwoRouterTest {
                 // harness does it directly since it runs no coordinator.
                 bobRouter.files.endIncoming(fileId, FileReceiveEnd.Ready)
 
-                val finalPath = (assertNotNull(bobFiles.localFile(fileId)) as FileSource.LocalPath).path
+                val finalPath = (available.source as FileSource.LocalPath).path
                 val stored = files.openPositionedReader(finalPath).use { reader ->
                     val out = ByteArray(original.size)
                     var got = 0

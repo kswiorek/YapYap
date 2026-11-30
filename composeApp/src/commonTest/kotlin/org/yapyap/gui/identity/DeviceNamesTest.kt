@@ -8,20 +8,20 @@ import kotlin.test.assertTrue
 class DeviceNamesTest {
 
     @Test
-    fun deterministicAcrossCalls() {
+    fun from_samePeer_isDeterministic() {
         val id = PeerId("some-device-id")
         assertEquals(DeviceNames.from(id), DeviceNames.from(id))
     }
 
     @Test
-    fun differentIdsDifferentNames() {
+    fun from_differentPeers_spreadAcrossNames() {
         val names = (0 until 50).map { DeviceNames.from(PeerId("device-$it")) }.toSet()
         // 64x64 space: 50 draws should not collide in practice; require a healthy spread.
         assertTrue(names.size > 40, "unexpected collisions: ${50 - names.size}")
     }
 
     @Test
-    fun adjectivesAndNounsPinned() {
+    fun adjectivesAndNouns_fixedLists_matchGoldenEntries() {
         // Golden: lists are append-only; changing them renames every device.
         assertEquals(64, DeviceNames.adjectives.size)
         assertEquals(64, DeviceNames.nouns.size)
@@ -30,10 +30,8 @@ class DeviceNamesTest {
     }
 
     @Test
-    fun knownVector() {
+    fun from_testPeer_matchesGoldenName() {
         // Golden vector: sha256("test") pins the indices forever.
-        assertEquals(DeviceNames.from(PeerId("test")), DeviceNames.from(PeerId("test")))
-        val name = DeviceNames.from(PeerId("test"))
-        assertTrue(name.contains(" "), "expected 'Adjective Noun', got '$name'")
+        assertEquals("Hearty Bison", DeviceNames.from(PeerId("test")))
     }
 }

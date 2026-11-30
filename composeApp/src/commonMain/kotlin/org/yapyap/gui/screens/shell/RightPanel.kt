@@ -17,7 +17,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -25,24 +24,28 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.Copy
 import compose.icons.fontawesomeicons.solid.Plus
 import compose.icons.fontawesomeicons.solid.Times
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.Avatar
 import org.yapyap.gui.components.StatusDot
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
+import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.orchestrator.runtime.room.RoomDetails
+import org.yapyap.orchestrator.runtime.room.RoomMemberView
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
@@ -53,9 +56,6 @@ import yapyap.composeapp.generated.resources.member_device_count
 import yapyap.composeapp.generated.resources.member_role_admin
 import yapyap.composeapp.generated.resources.member_role_owner
 import yapyap.composeapp.generated.resources.member_you_suffix
-import yapyap.composeapp.generated.resources.presence_offline
-import yapyap.composeapp.generated.resources.presence_online
-import yapyap.composeapp.generated.resources.presence_unknown
 import yapyap.composeapp.generated.resources.room_add_members
 import yapyap.composeapp.generated.resources.room_manage_member
 import yapyap.composeapp.generated.resources.room_members_title
@@ -64,22 +64,25 @@ import yapyap.composeapp.generated.resources.room_online_count
 import yapyap.composeapp.generated.resources.room_profile_title
 import yapyap.composeapp.generated.resources.room_unknown_user
 
+private val HEADER_ICON_SIZE = 16.dp
+private val HEADER_ICON_PADDING = 4.dp
+
 @Composable
 fun RightPanel(
     details: RoomDetails,
     accounts: Map<AccountId, AccountView>,
     localId: AccountId?,
     onClose: () -> Unit,
-    onCopyRoomId: () -> Unit = {},
-    /** When set (username click in chat), shows this account's profile. */
-    focusAccountId: AccountId? = null,
     /** Hoisted: dialogs render at the MainShell window overlay, not in this Row. */
     onAddMembers: () -> Unit,
     onManageMember: (AccountId) -> Unit,
     modifier: Modifier = Modifier,
+    onCopyRoomId: () -> Unit = {},
+    /** When set (username click in chat), shows this account's profile. */
+    focusAccountId: AccountId? = null,
 ) {
     val colors = yapColors
-    val isGroup = details.members.size > 2 || details.name.isNotBlank()
+    val isGroup = details.isGroup()
     // Render policy (docs/room events.md §3): ACTIVE rows render; REMOVED rows
     // are retained by the fold as history and never listed.
     val activeMembers = remember(details) {
@@ -111,54 +114,42 @@ fun RightPanel(
                 style = yapType.bodyMdMedium.copy(color = colors.textStrong),
                 modifier = Modifier.weight(1f),
                 maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                overflow = TextOverflow.Ellipsis,
             )
             // Solo rooms and DMs can grow into groups: the entry point shows
             // whenever the local user may manage, not just in the list view.
             if (canManage) {
-                Box(
-                    Modifier.clickable { onAddMembers() }.padding(4.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        FontAwesomeIcons.Solid.Plus,
-                        stringResource(Res.string.room_add_members),
-                        Modifier.size(16.dp),
-                        colors.iconDefault
-                    )
-                }
-            }
-            Box(
-                Modifier.clickable { onCopyRoomId() }.padding(4.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    FontAwesomeIcons.Solid.Copy,
-                    stringResource(Res.string.desc_copy_room),
-                    Modifier.size(16.dp),
-                    colors.iconDefault
+                YapIconButton(
+                    FontAwesomeIcons.Solid.Plus,
+                    stringResource(Res.string.room_add_members),
+                    onAddMembers,
+                    size = HEADER_ICON_SIZE,
+                    padding = HEADER_ICON_PADDING,
                 )
             }
-            Box(
-                Modifier.clickable { onClose() }.padding(4.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    FontAwesomeIcons.Solid.Times,
-                    stringResource(Res.string.desc_close_panel),
-                    Modifier.size(16.dp),
-                    colors.iconDefault
-                )
-            }
+            YapIconButton(
+                FontAwesomeIcons.Solid.Copy,
+                stringResource(Res.string.desc_copy_room),
+                onCopyRoomId,
+                size = HEADER_ICON_SIZE,
+                padding = HEADER_ICON_PADDING,
+            )
+            YapIconButton(
+                FontAwesomeIcons.Solid.Times,
+                stringResource(Res.string.desc_close_panel),
+                onClose,
+                size = HEADER_ICON_SIZE,
+                padding = HEADER_ICON_PADDING,
+            )
         }
         Spacer(Modifier.height(8.dp))
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (focusView != null) {
+            if (focusAccountId != null && focusView != null) {
                 ProfileBody(
                     view = focusView,
                     roomRole = focusRole,
                     onManage = if (canManage && focusAccountId != localId) {
-                        { onManageMember(focusAccountId!!) }
+                        { onManageMember(focusAccountId) }
                     } else null,
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -179,7 +170,7 @@ fun RightPanel(
                     it.accountId != localId && it.status == RoomMemberStatus.ACTIVE
                 } ?: selfMember ?: details.members.firstOrNull()
                 val view = otherMember?.let { accounts[it.accountId] }
-                if (view != null && otherMember != null) {
+                if (view != null) {
                     ProfileBody(
                         view = view,
                         roomRole = otherMember.role,
@@ -208,33 +199,19 @@ private fun MemberList(
 ) {
     // ACTIVE only — REMOVED rows are fold history, never listed.
     val visible = details.members.filter { it.status == RoomMemberStatus.ACTIVE }
-    val online = visible.filter {
+    val (online, offline) = visible.partition {
         accounts[it.accountId]?.availability?.label == AvailabilityLabel.ONLINE
     }
-    val offline = visible.filterNot {
-        accounts[it.accountId]?.availability?.label == AvailabilityLabel.ONLINE
-    }
+    val sections = listOf(
+        MemberSection("online", Res.string.room_online_count, online),
+        MemberSection("offline", Res.string.room_offline_count, offline),
+    )
     LazyColumn(modifier.fillMaxSize()) {
-        if (online.isNotEmpty()) {
-            item(key = "h-online") {
-                SectionHeader(stringResource(Res.string.room_online_count, online.size))
+        sections.filter { it.members.isNotEmpty() }.forEach { section ->
+            item(key = "h-${section.key}") {
+                SectionHeader(stringResource(section.title, section.members.size))
             }
-            items(online, key = { "m:${it.accountId.id}" }) { m ->
-                MemberRow(
-                    view = accounts[m.accountId],
-                    id = m.accountId,
-                    role = m.role,
-                    isLocal = m.accountId == localId,
-                    manageable = canManage && m.accountId != localId,
-                    onManage = { onManage(m.accountId) },
-                )
-            }
-        }
-        if (offline.isNotEmpty()) {
-            item(key = "h-offline") {
-                SectionHeader(stringResource(Res.string.room_offline_count, offline.size))
-            }
-            items(offline, key = { "m:${it.accountId.id}" }) { m ->
+            items(section.members, key = { "m:${it.accountId.id}" }) { m ->
                 MemberRow(
                     view = accounts[m.accountId],
                     id = m.accountId,
@@ -247,6 +224,8 @@ private fun MemberList(
         }
     }
 }
+
+private class MemberSection(val key: String, val title: StringResource, val members: List<RoomMemberView>)
 
 @Composable
 private fun SectionHeader(text: String) {
@@ -297,7 +276,7 @@ private fun MemberRow(
             )
             view?.let {
                 BasicText(
-                    presenceText(it),
+                    availabilityText(it.availability.label),
                     style = yapType.bodyXs.copy(color = colors.textMuted),
                 )
             }
@@ -326,8 +305,8 @@ private fun RoleChip(role: RoomMemberRole) {
 fun ProfileBody(
     view: AccountView,
     roomRole: RoomMemberRole?,
-    onManage: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    onManage: (() -> Unit)? = null,
 ) {
     val colors = yapColors
     LazyColumn(modifier.fillMaxSize()) {
@@ -352,13 +331,13 @@ fun ProfileBody(
                     style = yapType.headingLg.copy(color = colors.textStrong),
                     modifier = Modifier.weight(1f),
                     maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 // Room membership only — the global network role is not shown here.
                 if (roomRole != null) RoleChip(roomRole)
             }
             BasicText(
-                presenceText(view),
+                availabilityText(view.availability.label),
                 style = yapType.bodySm.copy(color = colors.textDefault),
                 modifier = Modifier.padding(start = 12.dp, top = 2.dp),
             )
@@ -381,13 +360,6 @@ fun ProfileBody(
             }
         }
     }
-}
-
-@Composable
-private fun presenceText(view: AccountView): String = when (view.availability.label) {
-    AvailabilityLabel.ONLINE -> stringResource(Res.string.presence_online)
-    AvailabilityLabel.OFFLINE -> stringResource(Res.string.presence_offline)
-    AvailabilityLabel.UNKNOWN -> stringResource(Res.string.presence_unknown)
 }
 
 private fun brushFor(seed: String): Brush {

@@ -14,12 +14,12 @@ data class Capabilities(
     val typing: Boolean = true,
     val attachmentCards: Boolean = true,
     val mentions: Boolean = true,
-    val embeds: Boolean = false, // M5 — fetch pipeline not built yet
-    val inlinePreviews: Boolean = false, // M5
+    val attachments: Boolean = true,
+    val embeds: Boolean = true,
+    val inlinePreviews: Boolean = true,
     // STUB today
     val realAvatars: Boolean = false,
     val avatarsUpload: Boolean = false,
-    val attachments: Boolean = false,
     val reactions: Boolean = false,
     val gifs: Boolean = false,
     val stickers: Boolean = false,

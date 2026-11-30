@@ -1,6 +1,9 @@
 package org.yapyap.orchestrator.file
 
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.withContext
 import org.yapyap.persistence.Pending_file_pulls
 import org.yapyap.persistence.YapYapDatabase
@@ -42,13 +45,16 @@ internal interface PendingFilePullStore : PendingFilePullReader {
 internal class DefaultPendingFilePullStore(
     database: YapYapDatabase,
     private val dbDispatcher: CoroutineDispatcher = databaseDispatcher,
-) : PendingFilePullStore {
+) : PendingFilePullStore, FileChanges {
     private val queries = database.pendingFilePullQueries
+    private val feed = MutableSharedFlow<FileId>(extraBufferCapacity = Int.MAX_VALUE)
+    override val changes: Flow<FileId> = feed.asSharedFlow()
 
     override suspend fun upsertPending(fileId: FileId, now: Instant) {
         withContext(dbDispatcher) {
             queries.insertPendingFilePull(fileId, PendingFilePullStatus.PENDING, now)
         }
+        feed.tryEmit(fileId)
     }
 
     override suspend fun find(fileId: FileId): PendingFilePull? = withContext(dbDispatcher) {
@@ -59,12 +65,14 @@ internal class DefaultPendingFilePullStore(
         withContext(dbDispatcher) {
             queries.updatePendingFilePullStatus(PendingFilePullStatus.UNAVAILABLE, now, fileId)
         }
+        feed.tryEmit(fileId)
     }
 
     override suspend fun drop(fileId: FileId) {
         withContext(dbDispatcher) {
             queries.deletePendingFilePull(fileId)
         }
+        feed.tryEmit(fileId)
     }
 
     override suspend fun pending(): List<PendingFilePull> = withContext(dbDispatcher) {

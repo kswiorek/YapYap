@@ -34,6 +34,10 @@ SELECT * FROM file_descriptors WHERE file_id = ?;
 selectDeletedFileDescriptors:
 SELECT * FROM file_descriptors WHERE status = ?;
 
+-- What this device stores, for the GUI's files page: everything but the DELETED markers.
+selectStoredFileDescriptors:
+SELECT * FROM file_descriptors WHERE status != ? ORDER BY created_at DESC, file_id;
+
 selectUnreferencedFileDescriptors:
 SELECT * FROM file_descriptors WHERE file_id NOT IN (SELECT file_id FROM message_attachments);
 

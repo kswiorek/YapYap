@@ -58,6 +58,11 @@ data class YapColors(
     val mentionFg: Color, // YapAccent.mentionFg (was --mention-foreground #cdd7ff)
     val scrim: Color, // --background-scrim #000000 a=0.7216
     val scrollbarThumb: Color, // --scrollbar-thin-thumb #767780 a=1.0
+    val codeBg: Color, // inline code and code blocks
+    val spoilerBg: Color, // an unrevealed spoiler
+    val mentionRowBg: Color, // a message that mentions me (#f8a300 @ 8 %)
+    val buttonOutline: Color, // the hairline around a secondary button
+    val scrimStrong: Color, // the lightbox scrim (black @ 92 %)
 )
 
 /**
@@ -146,6 +151,11 @@ val YapDarkColors = YapColors(
     mentionFg = YapAccent.mentionFg,
     scrim = YapNeutrals.scrim,
     scrollbarThumb = YapNeutrals.scrollbarThumb,
+    codeBg = Color(0xFF242429),
+    spoilerBg = Color(0xFF202024),
+    mentionRowBg = Color(0x14F8A300),
+    buttonOutline = Color(0x14FFFFFF),
+    scrimStrong = Color(0xEB000000),
 )
 
 /**
@@ -196,6 +206,11 @@ val YapLightColors = YapColors(
     mentionFg = YapAccent.mentionFgOnLight,
     scrim = YapNeutrals.scrim,
     scrollbarThumb = YapNeutrals.scrollbarThumb,
+    codeBg = Color(0xFFEBEBED),
+    spoilerBg = Color(0xFFD4D5D9),
+    mentionRowBg = Color(0x1FF8A300),
+    buttonOutline = Color(0x1F000000),
+    scrimStrong = Color(0xEB000000),
 )
 
 @Immutable
@@ -238,56 +253,10 @@ val YapTypeScale = YapType(
     bodyXsMedium = text(12, 16, 500),
 )
 
-/** Layout constants, measured from the live shell (CSS px at 100% zoom). */
-object YapDimens {
-    val titleBarHeight = 32.dp
-    val guildRailWidth = 72.dp
-    val guildIconSize = 48.dp
-    val guildIconGap = 8.dp
-    val channelListWidth = 300.dp
-    val memberListWidth = 264.dp
-    val channelHeaderHeight = 49.dp
-    val composerMinHeight = 56.dp
-    val messageAvatar = 40.dp
-    val avatarSmall = 32.dp
-    val avatarTiny = 24.dp
-    val userPanelHeight = 56.dp
-    val settingsModalMaxWidth = 1400.dp
-    val settingsSidebarWidth = 253.dp
-    val modalWidthSmall = 442.dp
-    val modalWidthMedium = 602.dp
-    val modalWidthLarge = 800.dp
-    val iconXs = 12.dp
-    val iconSm = 16.dp
-    val iconMd = 18.dp
-    val iconLg = 24.dp
-    val iconXl = 32.dp
-    val rowHeight = 32.dp
-    val inputHeight = 40.dp
-    val buttonHeightSm = 32.dp
-    val buttonHeightMd = 38.dp
-    val buttonHeightLg = 44.dp
-}
-
 object YapRadius {
     val xs = 4.dp
     val sm = 8.dp
     val md = 12.dp
-    val lg = 16.dp
-    val xl = 24.dp
-    val xxl = 32.dp
-    val round = 50.dp // clip to a circle: use Modifier.clip(CircleShape) in practice
-}
-
-object YapSpace {
-    val xxs = 4.dp
-    val xs = 8.dp
-    val sm = 12.dp
-    val md = 16.dp
-    val lg = 20.dp
-    val xl = 24.dp
-    val xxl = 32.dp
-    val huge = 40.dp
 }
 
 val LocalYapColors = staticCompositionLocalOf { YapDarkColors }

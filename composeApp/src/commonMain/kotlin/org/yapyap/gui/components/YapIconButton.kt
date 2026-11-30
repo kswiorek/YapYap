@@ -1,0 +1,35 @@
+package org.yapyap.gui.components
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import org.yapyap.gui.theme.yapColors
+
+/** A clickable icon with button semantics; [contentDescription] is read by screen readers. */
+@Composable
+fun YapIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    size: Dp = 18.dp,
+    tint: Color = yapColors.iconDefault,
+    padding: Dp = 6.dp,
+) {
+    Box(
+        modifier.clickable(role = Role.Button, onClick = onClick).padding(padding),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription, Modifier.size(size), tint)
+    }
+}

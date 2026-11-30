@@ -81,15 +81,21 @@ kotlin {
             implementation(libs.kotlinx.io.core)
             implementation(libs.kotlinx.serialization.json)
             implementation(libs.kotlinx.datetime)
+            // Images for attachments and link embeds (docs/gui/11-files-and-embeds.md §2).
+            implementation(libs.coil.compose)
+            implementation(libs.coil.network.ktor3)
+            implementation(libs.ktor.client.core)
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)
             implementation(libs.kotlinx.coroutinesTest)
+            implementation(libs.ktor.client.mock)
         }
         if (enableAndroid) {
             androidMain.dependencies {
                 implementation(libs.compose.uiToolingPreview)
                 implementation(libs.androidx.activity.compose)
+                implementation(libs.ktor.client.okhttp)
             }
         }
         jvmMain.dependencies {
@@ -99,6 +105,10 @@ kotlin {
             // from the OS icon theme as SVG files — Compose can't decode those).
             // Bundled icons stay as CMP drawable resources (no dep needed there).
             implementation(libs.jsvg)
+            implementation(libs.ktor.client.java)
+        }
+        iosMain.dependencies {
+            implementation(libs.ktor.client.darwin)
         }
     }
 }
@@ -195,17 +205,17 @@ compose.desktop {
 // line. Fails the build with the offending keys instead of shipping weird gaps.
 val checkComposeStringValues by tasks.registering {
     // Trivial file check; not worth making configuration-cache compatible.
-    notCompatibleWithConfigurationCache("Reads strings.xml directly on execution")
+    notCompatibleWithConfigurationCache("Reads the string files directly on execution")
     doLast {
-        val values = file("src/commonMain/composeResources/values/strings.xml")
         val pattern = Regex("""<(string|item)\b[^>]*name="([^"]+)"[^>]*>(.*?)</\1>""", RegexOption.DOT_MATCHES_ALL)
-        val bad = pattern.findAll(values.readText())
+        val bad = file("src/commonMain/composeResources/values").listFiles { it: File -> it.extension == "xml" }
+            .orEmpty()
+            .flatMap { values -> pattern.findAll(values.readText()).toList() }
             .filter { it.groupValues[3].contains('\n') || it.groupValues[3] != it.groupValues[3].trim() }
             .map { it.groupValues[2] }
-            .toList()
         if (bad.isNotEmpty()) {
             throw GradleException(
-                "strings.xml values must be single-line (newlines render as blank lines): " +
+                "String resource values must be single-line (newlines render as blank lines): " +
                         bad.joinToString(", "),
             )
         }

@@ -4,28 +4,42 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.Plus
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.Avatar
 import org.yapyap.gui.components.StatusDot
+import org.yapyap.gui.components.YapButton
+import org.yapyap.gui.components.YapButtonVariant
+import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.markdown.DiscordMarkdownTransformer
 import org.yapyap.gui.state.RoomListItem
+import org.yapyap.gui.state.roomKey
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -33,8 +47,21 @@ import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
-import yapyap.composeapp.generated.resources.* // Res + generated string accessors
+import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.desc_new_room
+import yapyap.composeapp.generated.resources.roomlist_dm
+import yapyap.composeapp.generated.resources.roomlist_empty_action
+import yapyap.composeapp.generated.resources.roomlist_empty_title
+import yapyap.composeapp.generated.resources.roomlist_gap_preview
+import yapyap.composeapp.generated.resources.roomlist_member_count
+import yapyap.composeapp.generated.resources.roomlist_mention_badge
+import yapyap.composeapp.generated.resources.roomlist_search_hint
+import yapyap.composeapp.generated.resources.roomlist_sent_file
 
+private const val PREVIEW_MAX_CHARS = 80
+private const val SEARCH_FIELD_BG_ALPHA = 0.4f
+
+/** The room list pane: search entry, header with a new-room button, and one row per room. */
 @Composable
 fun RoomList(
     items: List<RoomListItem>,
@@ -47,19 +74,17 @@ fun RoomList(
     modifier: Modifier = Modifier,
 ) {
     val colors = yapColors
-    // Flex column (fills the 300 dp pane): fixed search, fixed section header,
-    // weight(1f) list. Previously the root was fillMaxHeight-only, so short
-    // content left the pane unsized and rows measured oddly.
+    // Fills the pane: fixed search and section header, weight(1f) list.
     Column(
         modifier.fillMaxSize().background(colors.bgApp).padding(horizontal = 8.dp),
     ) {
-        // Search entry (this is the search entry → quick switcher).
+        // Opens the quick switcher.
         Box(
             Modifier
                 .fillMaxWidth()
                 .padding(top = 8.dp, bottom = 8.dp)
                 .clip(RoundedCornerShape(YapRadius.sm))
-                .background(colors.bgApp.copy(alpha = 0.4f))
+                .background(colors.bgApp.copy(alpha = SEARCH_FIELD_BG_ALPHA))
                 .clickable { onFind() }
                 .padding(horizontal = 12.dp, vertical = 9.dp),
         ) {
@@ -77,17 +102,14 @@ fun RoomList(
                 style = yapType.headingXs.copy(color = colors.textMuted),
                 modifier = Modifier.weight(1f),
             )
-            Box(
-                Modifier.clickable { onNewRoom() }.padding(4.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    FontAwesomeIcons.Solid.Plus,
-                    stringResource(Res.string.desc_new_room),
-                    Modifier.size(16.dp),
-                    colors.textMuted
-                )
-            }
+            YapIconButton(
+                FontAwesomeIcons.Solid.Plus,
+                stringResource(Res.string.desc_new_room),
+                onNewRoom,
+                size = 16.dp,
+                tint = colors.textMuted,
+                padding = 4.dp,
+            )
         }
         if (items.isEmpty()) {
             BasicText(
@@ -95,15 +117,15 @@ fun RoomList(
                 style = yapType.headingSm.copy(color = colors.textSubtle),
                 modifier = Modifier.padding(16.dp),
             )
-            org.yapyap.gui.components.YapButton(
+            YapButton(
                 stringResource(Res.string.roomlist_empty_action),
                 onClick = onNewRoom,
-                variant = org.yapyap.gui.components.YapButtonVariant.Secondary,
+                variant = YapButtonVariant.Secondary,
                 modifier = Modifier.padding(horizontal = 8.dp),
             )
         } else {
             LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
-                items(items, key = { it.details.roomId.value.toString() }) { item ->
+                items(items, key = { roomKey(it.details.roomId) }) { item ->
                     RoomRow(
                         item = item,
                         selected = item.details.roomId == selectedId,
@@ -131,9 +153,9 @@ private fun RoomRow(
     val bg = when {
         selected -> colors.modActive
         hovered -> colors.modHover
-        else -> androidx.compose.ui.graphics.Color.Transparent
+        else -> Color.Transparent
     }
-    val isGroup = item.details.members.size > 2 || item.details.name.isNotBlank()
+    val isGroup = item.details.isGroup()
     Row(
         Modifier
             .fillMaxWidth()
@@ -143,31 +165,27 @@ private fun RoomRow(
             .padding(horizontal = 8.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Unread dot
         Box(Modifier.width(8.dp), contentAlignment = Alignment.Center) {
             if (item.unread && !item.muted) {
                 Box(Modifier.size(8.dp).clip(CircleShape).background(colors.textStrong))
             }
         }
-        // Avatar
         val otherId = item.details.members.firstOrNull { it.accountId != localId }?.accountId
             ?: item.details.members.firstOrNull()?.accountId
-        if (isGroup) {
+        if (isGroup || otherId == null) {
             GroupAvatar(item.title)
-        } else if (otherId != null) {
+        } else {
             Box {
                 Avatar(otherId, item.title, size = 32.dp)
                 val online = availability[otherId]?.let { it == AvailabilityLabel.ONLINE }
                 StatusDot(online, Modifier.align(Alignment.BottomEnd).size(12.dp))
             }
-        } else {
-            GroupAvatar(item.title)
         }
         Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) {
             BasicText(
                 item.title,
-                style = (if (item.unread) yapType.bodySmMedium else yapType.bodySmMedium.copy()).copy(
+                style = yapType.bodySmMedium.copy(
                     color = when {
                         item.muted -> colors.textMuted
                         item.unread || selected -> colors.textStrong
@@ -175,32 +193,43 @@ private fun RoomRow(
                     },
                 ),
                 maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                overflow = TextOverflow.Ellipsis,
             )
             val previewText = when (val p = item.preview?.item) {
-                is MessageDisplayItem.Text -> DiscordMarkdownTransformer.stripToPlain(p.text)
-                is MessageDisplayItem.File -> "sent a file: ${p.fileName}"
-                is MessageDisplayItem.Gap -> "…"
-                null -> if (isGroup) "${item.details.members.size} members" else ""
+                is MessageDisplayItem.Text -> p.attachments.firstOrNull()
+                    ?.takeIf { p.text.isEmpty() }
+                    ?.let { stringResource(Res.string.roomlist_sent_file, it.fileName) }
+                    ?: DiscordMarkdownTransformer.stripToPlain(p.text)
+
+                is MessageDisplayItem.Gap -> stringResource(Res.string.roomlist_gap_preview)
+                null -> if (isGroup) {
+                    pluralStringResource(
+                        Res.plurals.roomlist_member_count,
+                        item.details.members.size,
+                        item.details.members.size,
+                    )
+                } else {
+                    ""
+                }
             }
-            val typingShown = false // typing line rendered by chat header area instead
-            if (!typingShown) {
-                BasicText(
-                    previewText.take(80),
-                    style = yapType.bodyXs.copy(
-                        color = if (item.unread) colors.textDefault else colors.textMuted,
-                    ),
-                    maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 1.dp),
-                )
-            }
+            BasicText(
+                previewText.take(PREVIEW_MAX_CHARS),
+                style = yapType.bodyXs.copy(
+                    color = if (item.unread) colors.textDefault else colors.textMuted,
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 1.dp),
+            )
         }
         if (item.mentionDot) {
             Box(
                 Modifier.clip(CircleShape).background(colors.danger).padding(horizontal = 7.dp, vertical = 2.dp),
             ) {
-                BasicText("!", style = yapType.bodyXs.copy(color = colors.textStrong))
+                BasicText(
+                    stringResource(Res.string.roomlist_mention_badge),
+                    style = yapType.bodyXs.copy(color = colors.textStrong)
+                )
             }
         }
     }

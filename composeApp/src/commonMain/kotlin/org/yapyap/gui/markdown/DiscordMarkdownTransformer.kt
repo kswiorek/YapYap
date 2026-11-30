@@ -20,6 +20,24 @@ object DiscordMarkdownTransformer {
 
     private const val TRIPLE_TICK = "```"
     private val CODE_SPAN = Regex("$TRIPLE_TICK[\\s\\S]*?($TRIPLE_TICK|$)|`[^`\n]*`")
+    private val UNDERLINE = Regex("__(.+?)__")
+    private val SPOILER = Regex("\\|\\|(.+?)\\|\\|")
+
+    private val PLAIN_REWRITES = listOf(
+        Regex("```[\\s\\S]*?```") to "code",
+        Regex("`([^`]*)`") to "$1",
+        Regex("\\*\\*\\*(.+?)\\*\\*\\*") to "$1",
+        Regex("\\*\\*(.+?)\\*\\*") to "$1",
+        UNDERLINE to "$1",
+        Regex("~~(.+?)~~") to "$1",
+        Regex("(^|\\W)\\*(.+?)\\*") to "$1$2",
+        Regex("(^|\\W)_([^_]+)_") to "$1$2",
+        SPOILER to "$1",
+        Regex("\\[(.+?)]\\([^)]+\\)") to "$1",
+        Regex("^#{1,6}\\s?", RegexOption.MULTILINE) to "",
+        Regex("^-#\\s?", RegexOption.MULTILINE) to "",
+        Regex("^>\\s?", RegexOption.MULTILINE) to "",
+    )
 
     /** Masked regions are restored verbatim after transformation. */
     fun transform(input: String): String {
@@ -46,14 +64,12 @@ object DiscordMarkdownTransformer {
 
     /** `__text__` → sentinel-wrapped (CommonMark would read `__` as bold). */
     internal fun underline(text: String): String {
-        val re = Regex("__(.+?)__")
-        return re.replace(text) { m -> "$UL_OPEN${m.groupValues[1]}$UL_CLOSE" }
+        return UNDERLINE.replace(text) { m -> "$UL_OPEN${m.groupValues[1]}$UL_CLOSE" }
     }
 
     /** `||text||` → sentinel-wrapped. */
     internal fun spoilers(text: String): String {
-        val re = Regex("\\|\\|(.+?)\\|\\|")
-        return re.replace(text) { m -> "$SP_OPEN${m.groupValues[1]}$SP_CLOSE" }
+        return SPOILER.replace(text) { m -> "$SP_OPEN${m.groupValues[1]}$SP_CLOSE" }
     }
 
     /** `>>> rest of message` → every line quoted. */
@@ -78,21 +94,6 @@ object DiscordMarkdownTransformer {
         }
 
     /** Strip all Discord formatting to plain text (room-list previews, notifications). */
-    fun stripToPlain(text: String): String {
-        var out = text
-        out = Regex("```[\\s\\S]*?```").replace(out, "code")
-        out = Regex("`([^`]*)`").replace(out, "$1")
-        out = Regex("\\*\\*\\*(.+?)\\*\\*\\*").replace(out, "$1")
-        out = Regex("\\*\\*(.+?)\\*\\*").replace(out, "$1")
-        out = Regex("__(.+?)__").replace(out, "$1")
-        out = Regex("~~(.+?)~~").replace(out, "$1")
-        out = Regex("(^|\\W)\\*(.+?)\\*").replace(out, "$1$2")
-        out = Regex("(^|\\W)_([^_]+)_").replace(out, "$1$2")
-        out = Regex("\\|\\|(.+?)\\|\\|").replace(out, "$1")
-        out = Regex("\\[(.+?)]\\([^)]+\\)").replace(out, "$1")
-        out = Regex("^#{1,6}\\s?", RegexOption.MULTILINE).replace(out, "")
-        out = Regex("^-#\\s?", RegexOption.MULTILINE).replace(out, "")
-        out = Regex("^>\\s?", RegexOption.MULTILINE).replace(out, "")
-        return out.trim()
-    }
+    fun stripToPlain(text: String): String =
+        PLAIN_REWRITES.fold(text) { out, (regex, replacement) -> regex.replace(out, replacement) }.trim()
 }

@@ -36,11 +36,13 @@ import org.yapyap.orchestrator.runtime.message.DefaultMessagingService
 import org.yapyap.orchestrator.runtime.message.FanoutReport
 import org.yapyap.orchestrator.runtime.message.IncomingMessageEvent
 import org.yapyap.orchestrator.runtime.message.Message
+import org.yapyap.orchestrator.runtime.message.MessageAttachment
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.orchestrator.runtime.message.OutgoingSendState
 import org.yapyap.orchestrator.runtime.message.PickedFile
 import org.yapyap.orchestrator.runtime.message.SendMessageResult
 import org.yapyap.orchestrator.runtime.message.SendRefusal
+import org.yapyap.orchestrator.store.AttachmentOrigin
 import org.yapyap.orchestrator.store.CausalHoldRepository
 import org.yapyap.orchestrator.store.Gap
 import org.yapyap.orchestrator.store.MessageCursor
@@ -222,6 +224,19 @@ class DefaultMessagingServiceTest {
         assertEquals(OutgoingSendState.Sent(stored.messageId), report.state)
         assertEquals(listOf("photo.jpg"), report.files.map { it.fileName })
         assertNull(report.files.single().refusal)
+        // The display item carries the attachment as the message states it.
+        val attachment = attachments.single()
+        assertEquals(
+            listOf(
+                MessageAttachment(
+                    attachment.fileId,
+                    attachment.fileName,
+                    attachment.mimeType,
+                    attachment.totalBytes
+                )
+            ),
+            assertIs<MessageDisplayItem.Text>(service.getMessage(stored.messageId)).attachments,
+        )
         // Small files push to every member (local + remote).
         assertEquals(
             setOf(localAccount, remoteAccount),
@@ -1755,6 +1770,8 @@ private class FakeMessageRepository : MessageRepository {
         referencingMessages(fileId).firstNotNullOfOrNull { stored ->
             referencedAttachments(stored, fileId).firstOrNull()
         }
+
+    override suspend fun findFileOrigins(): List<AttachmentOrigin> = emptyList()
 
     /** Messages referencing [fileId] in the SQL order: `(created_at, message_id)` ascending. */
     private fun referencingMessages(fileId: FileId): List<StoredMessage> =

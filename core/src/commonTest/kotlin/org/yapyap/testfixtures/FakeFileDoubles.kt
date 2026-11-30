@@ -88,6 +88,8 @@ internal class FakeDescriptors : FileDescriptorReader {
     override suspend fun unreferenced(): List<FileDescriptor> =
         unreferenced.map { descriptor(it, FileDescriptorStatus.HELD) }
 
+    override suspend fun stored(): List<FileDescriptor> = held.map { descriptor(it, FileDescriptorStatus.HELD) }
+
     private fun descriptor(fileId: FileId, status: FileDescriptorStatus) = FileDescriptor(
         fileId = fileId,
         fileName = "f",

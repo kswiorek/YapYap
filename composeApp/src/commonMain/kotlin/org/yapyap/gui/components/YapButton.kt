@@ -20,7 +20,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -57,7 +56,6 @@ fun YapButton(
 
         YapButtonVariant.Danger -> when {
             pressed -> colors.dangerHover
-            hovered -> colors.danger
             else -> colors.danger
         }
 
@@ -68,14 +66,14 @@ fun YapButton(
         }
     }
     val fg = when (variant) {
+        YapButtonVariant.Primary, YapButtonVariant.Secondary, YapButtonVariant.Danger -> colors.textStrong
         YapButtonVariant.Ghost -> colors.textSubtle
-        else -> colors.textStrong
     }
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(YapRadius.sm))
             .background(bg.copy(alpha = if (enabled) 1f else 0.5f))
-            .border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(YapRadius.sm))
+            .border(1.dp, colors.buttonOutline, RoundedCornerShape(YapRadius.sm))
             .clickable(interactionSource = interaction, indication = null, enabled = enabled) { onClick() }
             .padding(if (compact) PaddingValues(horizontal = 10.dp, vertical = 4.dp) else contentPadding)
             .defaultMinSize(minHeight = if (compact) 28.dp else 38.dp),
@@ -84,25 +82,6 @@ fun YapButton(
         BasicText(
             text,
             style = (if (compact) yapType.bodySmMedium else yapType.bodyMdMedium).copy(color = fg)
-        )
-    }
-}
-
-@Composable
-fun SoonChip(modifier: Modifier = Modifier) {
-    val colors = yapColors
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(4.dp))
-            .background(colors.modSubtle)
-            .padding(horizontal = 6.dp, vertical = 2.dp),
-    ) {
-        BasicText(
-            "SOON",
-            style = yapType.bodyXsMedium.copy(
-                color = colors.textMuted,
-                letterSpacing = 0.4.sp,
-            ),
         )
     }
 }

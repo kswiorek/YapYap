@@ -14,36 +14,36 @@ See [`docs/gui-api.md`](../gui-api.md) for the canonical boundary description.
 `state` follows `08-feature-readiness.md`: **ready** (backed today), **stub** (page exists, content
 pending), **out** (never).
 
-| Discord                                                     | state                       | YapYap                                         | Notes                                                        |
-|-------------------------------------------------------------|-----------------------------|------------------------------------------------|--------------------------------------------------------------|
-| Server / guild                                              | stub                        | —                                              | No such concept yet. Render W25 with one implicit group. §2. |
-| Server icon rail                                            | ready                       | **Rail** (repurposed)                          | Networks/pins/destinations. §2.                              |
-| Text channel                                                | ready                       | **Room** (`RoomType.TEXT_CHANNEL`)             | Flat list, categories stub.                                  |
-| Voice channel                                               | stub                        | `RoomType.VOICE_CHANNEL`                       | No voice service. Render with a speaker icon + W29 stub.     |
-| DM                                                          | ready                       | **Room** with 2 members, empty `name`          | Title = the other participant.                               |
-| Group DM                                                    | ready                       | **Room** with >2 members                       | Title = `RoomDetails.name`, else participant names.          |
-| Channel list                                                | ready                       | **Room list**                                  | 1:1.                                                         |
-| Message                                                     | ready                       | `MessageDisplayItem.Text`                      |                                                              |
-| Attachment                                                  | ready (card) / stub (bytes) | `MessageDisplayItem.File`                      | Metadata only — see §4 gap 1.                                |
-| Missing messages                                            | ready                       | `MessageDisplayItem.Gap`                       | Render a "not loaded" divider.                               |
-| Member list                                                 | ready                       | `RoomDetails.members` + `identity.accounts`    | Join by `AccountId`.                                         |
-| Role (Owner/Admin/Member)                                   | ready                       | `AccountRole`, `RoomMemberRole`                | Owner implies admin.                                         |
-| Online / offline                                            | ready                       | `AvailabilityLabel` ONLINE / OFFLINE / UNKNOWN |                                                              |
-| Idle / DND / custom status / activity                       | stub                        | —                                              | Status picker lists them with `Soon`; never invent a state.  |
-| "Last seen"                                                 | ready                       | `AccountAvailability.lastSeen`                 | Render relative.                                             |
-| Avatar / banner                                             | stub                        | —                                              | Generated from `accountId`; keep final geometry.             |
-| Unread / mention badges                                     | stub (local)                | —                                              | **Local-only** (§3).                                         |
-| Read receipts                                               | out                         | —                                              | Not in the protocol. Don't imply them.                       |
-| Typing indicator                                            | ready                       | `MessagingService.typingState`                 | Real.                                                        |
-| Reactions / GIFs / stickers / custom emoji                  | stub                        | —                                              | Slots + stub pickers (§5).                                   |
-| Replies / threads / edits / deletes / pins / search         | stub                        | —                                              | Menu items and rails exist with `Soon`.                      |
-| Embeds / link previews                                      | stub                        | —                                              | Plain link for now.                                          |
-| Friends / blocking / friend requests                        | stub                        | —                                              | W24 page with the real tabs.                                 |
-| Voice / video / screen share                                | stub                        | —                                              | W29 banner.                                                  |
-| Profile editing                                             | stub                        | —                                              | W30.                                                         |
-| Multiple accounts                                           | stub                        | —                                              | Rail slot reserved.                                          |
-| Settings → Account                                          | ready                       | read-only identity                             | No profile editing yet.                                      |
-| Nitro / Shop / Quests / Boosts / Billing / Discovery / Apps | out                         | —                                              | Never render, never stub.                                    |
+| Discord                                                     | state        | YapYap                                         | Notes                                                        |
+|-------------------------------------------------------------|--------------|------------------------------------------------|--------------------------------------------------------------|
+| Server / guild                                              | stub         | —                                              | No such concept yet. Render W25 with one implicit group. §2. |
+| Server icon rail                                            | ready        | **Rail** (repurposed)                          | Networks/pins/destinations. §2.                              |
+| Text channel                                                | ready        | **Room** (`RoomType.TEXT_CHANNEL`)             | Flat list, categories stub.                                  |
+| Voice channel                                               | stub         | `RoomType.VOICE_CHANNEL`                       | No voice service. Render with a speaker icon + W29 stub.     |
+| DM                                                          | ready        | **Room** with 2 members, empty `name`          | Title = the other participant.                               |
+| Group DM                                                    | ready        | **Room** with >2 members                       | Title = `RoomDetails.name`, else participant names.          |
+| Channel list                                                | ready        | **Room list**                                  | 1:1.                                                         |
+| Message                                                     | ready        | `MessageDisplayItem.Text`                      |                                                              |
+| Attachment                                                  | ready        | `MessageDisplayItem.Text.attachments`          | State per file from `files.fileState` — see §4 gap 1.        |
+| Missing messages                                            | ready        | `MessageDisplayItem.Gap`                       | Render a "not loaded" divider.                               |
+| Member list                                                 | ready        | `RoomDetails.members` + `identity.accounts`    | Join by `AccountId`.                                         |
+| Role (Owner/Admin/Member)                                   | ready        | `AccountRole`, `RoomMemberRole`                | Owner implies admin.                                         |
+| Online / offline                                            | ready        | `AvailabilityLabel` ONLINE / OFFLINE / UNKNOWN |                                                              |
+| Idle / DND / custom status / activity                       | stub         | —                                              | Status picker lists them with `Soon`; never invent a state.  |
+| "Last seen"                                                 | ready        | `AccountAvailability.lastSeen`                 | Render relative.                                             |
+| Avatar / banner                                             | stub         | —                                              | Generated from `accountId`; keep final geometry.             |
+| Unread / mention badges                                     | stub (local) | —                                              | **Local-only** (§3).                                         |
+| Read receipts                                               | out          | —                                              | Not in the protocol. Don't imply them.                       |
+| Typing indicator                                            | ready        | `MessagingService.typingState`                 | Real.                                                        |
+| Reactions / GIFs / stickers / custom emoji                  | stub         | —                                              | Slots + stub pickers (§5).                                   |
+| Replies / threads / edits / deletes / pins / search         | stub         | —                                              | Menu items and rails exist with `Soon`.                      |
+| Embeds / link previews                                      | stub         | —                                              | Plain link for now.                                          |
+| Friends / blocking / friend requests                        | stub         | —                                              | W24 page with the real tabs.                                 |
+| Voice / video / screen share                                | stub         | —                                              | W29 banner.                                                  |
+| Profile editing                                             | stub         | —                                              | W30.                                                         |
+| Multiple accounts                                           | stub         | —                                              | Rail slot reserved.                                          |
+| Settings → Account                                          | ready        | read-only identity                             | No profile editing yet.                                      |
+| Nitro / Shop / Quests / Boosts / Billing / Discovery / Apps | out          | —                                              | Never render, never stub.                                    |
 
 ---
 
@@ -113,10 +113,12 @@ These are needed by the screens described above but are **not** exposed today. E
 the backend, not something to work around in the GUI — and until it lands, the corresponding page or
 action is a **stub** rather than an omission.
 
-1. **File transfer (send + fetch).** `MessageDisplayItem.File` carries `fileId`, `fileName`,
-   `fileSize`, but there is no `sendFile(...)` and no way to obtain bytes for a `fileId`. The GUI
-   can render the card; it cannot open or download. Needs a `FileTransferService` (or methods on
-   `MessagingService`): send, progress, open/stream.
+1. **File transfer — closed.** A message's files are `MessageDisplayItem.Text.attachments`
+   (`fileId`, `fileName`, `mimeType`, `totalBytes`); sending is `Message.pickedFiles`. `FileTransferService`
+   gives each file's `FileState` (a `FileSource` to preview or open, progress, or a Download button),
+   `storedFiles` for the files page, `fileChanges` to re-read on, and download/cancel/delete
+   (`docs/file/gui-surface.md`). The GUI side is built on the desktop ([
+   `11-files-and-embeds.md`](11-files-and-embeds.md)); mobile file actions are stubs.
 2. **Room rename.** `RoomDetails.name` is readable; `RoomService` has no rename. The "Edit group"
    entry renders as a stub action (`Soon`) until this exists.
 3. **Message search.** `openRoom` windows are paginated; there's no query API. v1 search filters
@@ -136,8 +138,7 @@ new branch rather than a rewrite.
 ```kotlin
 @Composable
 fun MessageBody(item: MessageDisplayItem) = when (item) {
-    is MessageDisplayItem.Text -> TextBody(item.text)
-    is MessageDisplayItem.File -> FileCard(item)
+    is MessageDisplayItem.Text -> { TextBody(item.text); item.attachments.forEach { FileCard(it) } }
     is MessageDisplayItem.Gap  -> GapDivider(item)
     // future: is MessageDisplayItem.ReactionSummary -> ...
 }

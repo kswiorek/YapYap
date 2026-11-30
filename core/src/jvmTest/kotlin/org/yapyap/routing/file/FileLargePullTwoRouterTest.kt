@@ -288,10 +288,13 @@ class FileLargePullTwoRouterTest {
             clock = clock,
         )
         val facade = DefaultFileTransferService(
-            receives = receives,
             descriptors = descriptors,
+            receives = receives,
+            pulls = pending,
+            messages = messages,
             files = files,
             control = coordinator,
+            changes = listOf(descriptors, receives, pending),
         )
         return Node(
             router, coordinator, engine, facade, db, receives, descriptors, messages, rooms, pending,

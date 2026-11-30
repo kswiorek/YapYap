@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -36,22 +38,35 @@ import androidx.compose.ui.window.rememberWindowState
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.files.Path
+import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.YapMark
+import org.yapyap.gui.platform.PrefsFile
+import org.yapyap.gui.platform.loadAppIcon
 import org.yapyap.gui.session.DESKTOP_ARGS_USAGE
 import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.session.parseDesktopArgs
 import org.yapyap.gui.session.platformNotificationSink
 import org.yapyap.gui.session.resolveDataDirectory
+import org.yapyap.gui.session.runGuarded
 import org.yapyap.gui.theme.YapTheme
 import org.yapyap.gui.theme.resolveDarkTheme
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.wiring.LoopbackTransport
+import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.window_title
+import yapyap.composeapp.generated.resources.window_title_local
+import yapyap.composeapp.generated.resources.window_title_local_namespace
 import java.awt.MouseInfo
 import java.awt.Point
-import java.io.File
+import java.awt.Rectangle
+import java.awt.event.WindowAdapter
+import java.awt.event.WindowEvent
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
+import kotlin.time.Duration.Companion.seconds
+import java.awt.Color as AwtColor
+import java.awt.Window as AwtWindow
 
 /**
  * Desktop entry with custom 32 dp title bar (10-windows.md §0).
@@ -83,24 +98,14 @@ fun main(args: Array<String>) {
         return
     }
     val dataDir: Path = cli.dataDir?.let(::Path) ?: resolveDataDirectory()
-    val devMarker = if (cli.loopback != LoopbackTransport.NONE) {
-        " — LOCAL" + (cli.keyringNamespace?.let { " $it" } ?: "")
-    } else {
-        ""
-    }
-    val prefsFile = File(dataDir.toString(), "ui-prefs.json")
+    val prefs = PrefsFile(dataDir)
     val session = YapSession(
         dataDirectory = dataDir,
         loopback = cli.loopback,
         keyringNamespace = cli.keyringNamespace,
         notificationSink = platformNotificationSink(),
-        readPrefs = { runCatching { if (prefsFile.exists()) prefsFile.readText() else null }.getOrNull() },
-        writePrefs = { raw ->
-            runCatching {
-                prefsFile.parentFile?.mkdirs()
-                prefsFile.writeText(raw)
-            }
-        },
+        readPrefs = prefs::read,
+        writePrefs = prefs::write,
     )
     application {
         val windowState = rememberWindowState(
@@ -108,6 +113,7 @@ fun main(args: Array<String>) {
             width = 1280.dp,
             height = 800.dp,
         )
+        val title = windowTitle(cli.loopback, cli.keyringNamespace)
         Window(
             onCloseRequest = {
                 // No window handle here (outside the content scope): minimize
@@ -116,155 +122,159 @@ fun main(args: Array<String>) {
                 beginShutdown(session, ::exitApplication)
             },
             state = windowState,
-            title = "YapYap$devMarker",
+            title = title,
             undecorated = !cli.nativeTitlebar,
             resizable = true,
         ) {
             // Window chrome follows the same theme pref as App content (it lives
             // outside App's YapTheme, so it gets its own wrapper here).
-            val prefs by session.prefsController.prefs.collectAsState()
-            YapTheme(darkTheme = resolveDarkTheme(prefs.appearance.theme)) {
+            val uiPrefs by session.prefsController.prefs.collectAsState()
+            YapTheme(darkTheme = resolveDarkTheme(uiPrefs.appearance.theme)) {
                 val colors = yapColors
                 // AWT background tracks the theme: no light flash behind Compose
                 // content in either palette.
-                remember(window, colors.bgApp) {
-                    window.background = java.awt.Color(
+                LaunchedEffect(window, colors.bgApp) {
+                    window.background = AwtColor(
                         (colors.bgApp.red * 255).toInt(),
                         (colors.bgApp.green * 255).toInt(),
                         (colors.bgApp.blue * 255).toInt(),
                     )
-                    true
                 }
-                // Brand icon instead of the generic Java one (bundled raster; the
-                // vector originals live in composeApp/icons, drawables in CMP res).
-            remember(window) {
-                runCatching {
-                    YapSession::class.java.getResourceAsStream("/app-icon.png")?.use {
-                        javax.imageio.ImageIO.read(it)
-                    }?.let { window.iconImage = it }
+                // Brand icon instead of the generic Java one.
+                LaunchedEffect(window) {
+                    loadAppIcon()?.let { window.iconImage = it }
                 }
-                true
-            }
-            if (cli.nativeTitlebar) {
-                // OS frame owns min/max/close: no custom bar, no edge overlay.
-                Box(Modifier.fillMaxSize().background(colors.bgApp)) {
-                    App(session)
+                DisposableEffect(window, session) {
+                    val listener = object : WindowAdapter() {
+                        override fun windowGainedFocus(e: WindowEvent) = session.setWindowFocused(true)
+
+                        override fun windowLostFocus(e: WindowEvent) = session.setWindowFocused(false)
+                    }
+                    session.setWindowFocused(window.isFocused)
+                    window.addWindowFocusListener(listener)
+                    onDispose { window.removeWindowFocusListener(listener) }
                 }
-            } else {
-                val mover = remember(window) { WindowMover(window) }
-                val resizer = remember(window) { WindowResizer(window) }
-                val isMaximized = windowState.placement == WindowPlacement.Maximized
-                // Same UI zoom as App content (WithUiZoom is a sibling wrapper here,
-                // so the bar and the content each scale exactly once).
-                Box(Modifier.fillMaxSize()) {
-                    Column(Modifier.fillMaxSize().background(colors.bgApp)) {
-                        WithUiZoom(prefs) {
-                            TitleBar(
-                                mover = mover,
-                                devMarker = devMarker,
-                                isMaximized = isMaximized,
-                                onMinimize = { windowState.isMinimized = true },
-                                onToggleMax = {
-                                    windowState.placement = if (windowState.placement ==
-                                        WindowPlacement.Maximized
-                                    ) {
-                                        WindowPlacement.Floating
-                                    } else {
-                                        WindowPlacement.Maximized
-                                    }
-                                },
-                                onClose = {
-                                    beginShutdown(window, session, ::exitApplication)
-                                },
-                            )
+                if (cli.nativeTitlebar) {
+                    // OS frame owns min/max/close: no custom bar, no edge overlay.
+                    Box(Modifier.fillMaxSize().background(colors.bgApp)) {
+                        App(session)
+                    }
+                } else {
+                    val mover = remember(window) { WindowMover(window) }
+                    val resizer = remember(window) { WindowResizer(window) }
+                    val isMaximized = windowState.placement == WindowPlacement.Maximized
+                    // Same UI zoom as App content (WithUiZoom is a sibling wrapper here,
+                    // so the bar and the content each scale exactly once).
+                    Box(Modifier.fillMaxSize()) {
+                        Column(Modifier.fillMaxSize().background(colors.bgApp)) {
+                            WithUiZoom(uiPrefs) {
+                                TitleBar(
+                                    mover = mover,
+                                    title = title,
+                                    isMaximized = isMaximized,
+                                    onMinimize = { windowState.isMinimized = true },
+                                    onToggleMax = {
+                                        windowState.placement = if (windowState.placement ==
+                                            WindowPlacement.Maximized
+                                        ) {
+                                            WindowPlacement.Floating
+                                        } else {
+                                            WindowPlacement.Maximized
+                                        }
+                                    },
+                                    onClose = {
+                                        window.isVisible = false
+                                        beginShutdown(session, ::exitApplication)
+                                    },
+                                )
+                            }
+                            Box(Modifier.weight(1f).fillMaxWidth()) {
+                                App(session)
+                            }
                         }
-                        Box(Modifier.weight(1f).fillMaxWidth()) {
-                            App(session)
+                        WithUiZoom(uiPrefs) {
+                            ResizeOverlay(resizer)
                         }
                     }
-                    WithUiZoom(prefs) {
-                        ResizeOverlay(resizer)
-                    }
                 }
-            }
             } // YapTheme wrapper for the window chrome (see above)
         }
     }
 }
 
-/**
- * Runs process teardown off the UI thread: hides the window immediately so a
- * slow stop (dead peers, daemon shutdown) never freezes it, then exits when
- * teardown completes or the cap lapses. Guarded: double-close runs teardown once.
- */
+private val SHUTDOWN_TIMEOUT = 20.seconds
+
 private val shutdownStarted = AtomicBoolean(false)
 
-private fun beginShutdown(session: org.yapyap.gui.session.YapSession, exit: () -> Unit) {
+/**
+ * Runs process teardown off the UI thread so a slow stop (dead peers, daemon shutdown) never
+ * freezes the window, then exits when teardown completes or [SHUTDOWN_TIMEOUT] lapses.
+ * Guarded: double-close runs teardown once.
+ */
+private fun beginShutdown(session: YapSession, exit: () -> Unit) {
     if (!shutdownStarted.compareAndSet(false, true)) return
     thread(isDaemon = true, name = "yapyap-shutdown") {
         runBlocking {
-            withTimeoutOrNull(20_000) { session.awaitStop() }
+            withTimeoutOrNull(SHUTDOWN_TIMEOUT) { session.awaitStop() }
         }
         exit()
     }
 }
 
-private fun beginShutdown(window: java.awt.Window, session: org.yapyap.gui.session.YapSession, exit: () -> Unit) {
-    if (!shutdownStarted.compareAndSet(false, true)) return
-    window.isVisible = false
-    thread(isDaemon = true, name = "yapyap-shutdown") {
-        runBlocking {
-            withTimeoutOrNull(20_000) { session.awaitStop() }
-        }
-        exit()
-    }
+@Composable
+private fun windowTitle(loopback: LoopbackTransport, keyringNamespace: String?): String = when {
+    loopback == LoopbackTransport.NONE -> stringResource(Res.string.window_title)
+    keyringNamespace == null -> stringResource(Res.string.window_title_local)
+    else -> stringResource(Res.string.window_title_local_namespace, keyringNamespace)
 }
+
+private fun pointerLocation(): Point? = runGuarded { MouseInfo.getPointerInfo()?.location }.getOrNull()
 
 /** Absolute-pointer window mover. All coordinates are physical screen pixels. */
-private class WindowMover(private val window: java.awt.Window) {
+private class WindowMover(private val window: AwtWindow) {
     private var startPointer: Point? = null
     private var startWindow: Point? = null
 
     fun onStart() {
-        startPointer = runCatching { MouseInfo.getPointerInfo()?.location }.getOrNull()
+        startPointer = pointerLocation()
         startWindow = runCatching { window.locationOnScreen }.getOrNull()
     }
 
     fun onMove() {
         val anchor = startPointer ?: return
         val origin = startWindow ?: return
-        val now = runCatching { MouseInfo.getPointerInfo()?.location }.getOrNull() ?: return
+        val now = pointerLocation() ?: return
         window.setLocation(origin.x + now.x - anchor.x, origin.y + now.y - anchor.y)
     }
 }
 
 /** Absolute-pointer edge resizer (360×480 minimum per 10-windows.md §0). */
-private class WindowResizer(private val window: java.awt.Window) {
+private class WindowResizer(private val window: AwtWindow) {
     private var startPointer: Point? = null
-    private var startBounds: java.awt.Rectangle? = null
+    private var startBounds: Rectangle? = null
 
     fun onStart() {
-        startPointer = runCatching { MouseInfo.getPointerInfo()?.location }.getOrNull()
+        startPointer = pointerLocation()
         startBounds = runCatching { window.bounds }.getOrNull()
     }
 
-    fun onDrag(edges: Set<Edge>) {
+    fun onDrag(edge: Edge) {
         val anchor = startPointer ?: return
         val start = startBounds ?: return
-        val now = runCatching { MouseInfo.getPointerInfo()?.location }.getOrNull() ?: return
+        val now = pointerLocation() ?: return
         var x = start.x
-        var y = start.y
+        val y = start.y
         var w = start.width
         var h = start.height
         val dx = now.x - anchor.x
         val dy = now.y - anchor.y
-        if (Edge.LEFT in edges) {
+        if (edge == Edge.LEFT) {
             val dw = dx.coerceAtMost(w - MIN_W)
             x += dw
             w -= dw
         }
-        if (Edge.RIGHT in edges) w = (w + dx).coerceAtLeast(MIN_W)
-        if (Edge.BOTTOM in edges) h = (h + dy).coerceAtLeast(MIN_H)
+        if (edge == Edge.RIGHT) w = (w + dx).coerceAtLeast(MIN_W)
+        if (edge == Edge.BOTTOM) h = (h + dy).coerceAtLeast(MIN_H)
         window.setBounds(x, y, w, h)
     }
 
@@ -274,12 +284,16 @@ private class WindowResizer(private val window: java.awt.Window) {
     }
 }
 
-private enum class Edge { LEFT, RIGHT, BOTTOM }
+private enum class Edge(val alignment: Alignment) {
+    LEFT(Alignment.CenterStart),
+    RIGHT(Alignment.CenterEnd),
+    BOTTOM(Alignment.BottomCenter),
+}
 
 @Composable
 private fun TitleBar(
     mover: WindowMover,
-    devMarker: String,
+    title: String,
     isMaximized: Boolean,
     onMinimize: () -> Unit,
     onToggleMax: () -> Unit,
@@ -312,7 +326,7 @@ private fun TitleBar(
         }
         YapMark(size = 18.dp, modifier = Modifier.padding(start = 12.dp))
         BasicText(
-            "YapYap$devMarker",
+            title,
             style = yapType.bodySmMedium.copy(color = colors.textSubtle),
             modifier = Modifier.padding(start = 8.dp).weight(1f),
         )
@@ -353,22 +367,21 @@ private fun TitleButton(
             .clickable(interactionSource = interaction, indication = null) { onClick() },
         contentAlignment = Alignment.Center,
     ) {
-        if (isWin) {
+        val glyph = @Composable {
             CaptionGlyph(
                 kind = kind,
                 isMaximized = isMaximized,
                 tint = if (hovered) colors.textStrong else colors.textSubtle,
             )
+        }
+        if (isWin) {
+            glyph()
         } else {
             Box(
                 Modifier.size(20.dp).clip(CircleShape).background(hoverBg),
                 contentAlignment = Alignment.Center,
             ) {
-                CaptionGlyph(
-                    kind = kind,
-                    isMaximized = isMaximized,
-                    tint = if (hovered) colors.textStrong else colors.textSubtle,
-                )
+                glyph()
             }
         }
     }
@@ -379,44 +392,19 @@ private fun TitleButton(
 private fun ResizeOverlay(resizer: WindowResizer) {
     val t = 6.dp
     Box(Modifier.fillMaxSize()) {
-        // Bottom edge
-        Box(
-            Modifier.fillMaxWidth().height(t).align(Alignment.BottomCenter)
-                .pointerInput(resizer) {
+        Edge.entries.forEach { edge ->
+            val bar = if (edge == Edge.BOTTOM) Modifier.fillMaxWidth().height(t) else Modifier.width(t).fillMaxHeight()
+            Box(
+                bar.align(edge.alignment).pointerInput(resizer) {
                     detectDragGestures(
                         onDragStart = { resizer.onStart() },
                         onDrag = { change, _ ->
                             change.consume()
-                            resizer.onDrag(setOf(Edge.BOTTOM))
+                            resizer.onDrag(edge)
                         },
                     )
                 },
-        )
-        // Right edge
-        Box(
-            Modifier.width(t).fillMaxHeight().align(Alignment.CenterEnd)
-                .pointerInput(resizer) {
-                    detectDragGestures(
-                        onDragStart = { resizer.onStart() },
-                        onDrag = { change, _ ->
-                            change.consume()
-                            resizer.onDrag(setOf(Edge.RIGHT))
-                        },
-                    )
-                },
-        )
-        // Left edge
-        Box(
-            Modifier.width(t).fillMaxHeight().align(Alignment.CenterStart)
-                .pointerInput(resizer) {
-                    detectDragGestures(
-                        onDragStart = { resizer.onStart() },
-                        onDrag = { change, _ ->
-                            change.consume()
-                            resizer.onDrag(setOf(Edge.LEFT))
-                        },
-                    )
-                },
-        )
+            )
+        }
     }
 }

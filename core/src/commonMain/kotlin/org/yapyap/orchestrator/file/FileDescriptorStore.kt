@@ -1,6 +1,9 @@
 package org.yapyap.orchestrator.file
 
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.withContext
 import kotlinx.io.files.Path
 import org.yapyap.persistence.File_descriptors
@@ -49,6 +52,9 @@ internal interface FileDescriptorReader {
 
     /** Descriptors no message references: a crash between import and append (startup pass). */
     suspend fun unreferenced(): List<FileDescriptor>
+
+    /** Every descriptor but the DELETED markers (HELD and SOURCE_LOST), newest first. */
+    suspend fun stored(): List<FileDescriptor>
 }
 
 /**
@@ -66,8 +72,10 @@ internal interface FileDescriptorStore : FileDescriptorReader {
 internal class DefaultFileDescriptorStore(
     database: YapYapDatabase,
     private val dbDispatcher: CoroutineDispatcher = databaseDispatcher,
-) : FileDescriptorStore {
+) : FileDescriptorStore, FileChanges {
     private val queries = database.fileQueries
+    private val feed = MutableSharedFlow<FileId>(extraBufferCapacity = Int.MAX_VALUE)
+    override val changes: Flow<FileId> = feed.asSharedFlow()
 
     override suspend fun upsert(descriptor: FileDescriptor): Unit = withContext(dbDispatcher) {
         queries.insertFileDescriptor(
@@ -83,6 +91,7 @@ internal class DefaultFileDescriptorStore(
             status = descriptor.status,
             created_at = descriptor.createdAt,
         )
+        feed.tryEmit(descriptor.fileId)
     }
 
     override suspend fun findById(fileId: FileId): FileDescriptor? = withContext(dbDispatcher) {
@@ -91,10 +100,12 @@ internal class DefaultFileDescriptorStore(
 
     override suspend fun deleteById(fileId: FileId): Unit = withContext(dbDispatcher) {
         queries.deleteFileDescriptorById(fileId)
+        feed.tryEmit(fileId)
     }
 
     override suspend fun setStatus(fileId: FileId, status: FileDescriptorStatus): Unit = withContext(dbDispatcher) {
         queries.updateFileDescriptorStatus(status, fileId)
+        feed.tryEmit(fileId)
     }
 
     override suspend fun deleted(): List<FileDescriptor> = withContext(dbDispatcher) {
@@ -103,10 +114,15 @@ internal class DefaultFileDescriptorStore(
 
     override suspend fun markSourceLost(fileId: FileId): Unit = withContext(dbDispatcher) {
         queries.markFileDescriptorSourceLost(fileId)
+        feed.tryEmit(fileId)
     }
 
     override suspend fun unreferenced(): List<FileDescriptor> = withContext(dbDispatcher) {
         queries.selectUnreferencedFileDescriptors().executeAsList().map { it.toDescriptor() }
+    }
+
+    override suspend fun stored(): List<FileDescriptor> = withContext(dbDispatcher) {
+        queries.selectStoredFileDescriptors(FileDescriptorStatus.DELETED).executeAsList().map { it.toDescriptor() }
     }
 
     override suspend fun markHeld(descriptor: FileDescriptor): Unit = withContext(dbDispatcher) {
@@ -121,6 +137,7 @@ internal class DefaultFileDescriptorStore(
             path_kind = descriptor.source.storedKind(),
             file_id = descriptor.fileId,
         )
+        feed.tryEmit(descriptor.fileId)
     }
 
     private fun File_descriptors.toDescriptor(): FileDescriptor = FileDescriptor(

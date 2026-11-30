@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="refusal_send_not_member">You\'re no longer in this room.</string>
+    <string name="refusal_send_too_large">That message is too long (%1$d bytes over).</string>
+    <string name="refusal_send_history_incomplete">Still syncing — try again in a moment.</string>
+    <string name="refusal_send_file_unreadable">That file can\'t be read anymore.</string>
+    <string name="refusal_send_no_space">Not enough free space to keep a copy of that file.</string>
+    <string name="refusal_send_failed">Couldn\'t send that file. Try again.</string>
+
+    <string name="refusal_create_room_empty_members">Pick at least one person.</string>
+    <string name="refusal_create_room_unknown_member">One of those accounts isn\'t synced yet.</string>
+
+    <string name="refusal_room_not_found">That room doesn\'t exist here anymore.</string>
+    <string name="refusal_not_admin">Only admins can do that.</string>
+    <string name="refusal_room_not_member">Not an active member of this room.</string>
+    <string name="refusal_unknown_member">That account isn\'t synced yet.</string>
+    <string name="refusal_invalid_successor">Pick an active member as the new owner.</string>
+    <string name="refusal_owner_irrevocable">The owner can\'t be removed or demoted.</string>
+    <string name="refusal_not_ready">Still syncing. Try again shortly.</string>
+
+    <string name="refusal_global_target_not_found">That account or device wasn\'t found.</string>
+    <string name="refusal_global_not_own_device">That device belongs to another account.</string>
+    <string name="refusal_global_onboarding_active">Onboarding is still in progress.</string>
+    <string name="refusal_global_recovery_key_required">Enter your recovery key to remove the last device.</string>
+    <string name="refusal_global_target_not_eligible">That action doesn\'t apply right now.</string>
+    <string name="refusal_global_self_service_required">Manage your own devices and account from Settings → Devices.</string>
+
+    <string name="refusal_sponsor_not_admin">Only admins can sponsor new accounts.</string>
+    <string name="refusal_sponsor_malformed_invite">That code isn\'t valid — ask for a fresh one.</string>
+
+    <string name="session_nothing_to_reset">Nothing to reset</string>
+    <string name="session_reset_failed">Reset failed. Restart the app and try again.</string>
+    <string name="session_restart_failed">Restart failed. Restart the app.</string>
+    <string name="session_startup_failed">Startup failed. Restart the app.</string>
+    <string name="prefs_write_failed">Couldn\'t save your settings. They will be lost when you quit.</string>
+
+    <string name="file_download_failed">Couldn\'t start the download</string>
+    <string name="file_cancel_failed">Couldn\'t cancel the download</string>
+    <string name="file_delete_failed">Couldn\'t delete the file</string>
+
+    <string name="setup_check_device">Check the device ID and onion address.</string>
+    <string name="setup_not_started">The app isn\'t started yet. Retry in a moment.</string>
+    <string name="setup_failed">Setup failed. Try again.</string>
+
+    <string name="room_empty_title">Empty room</string>
+
+    <string name="notify_title">%1$s in %2$s</string>
+    <string name="notify_sent_file">sent a file</string>
+</resources>

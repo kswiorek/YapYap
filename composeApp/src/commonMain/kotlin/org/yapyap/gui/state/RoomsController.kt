@@ -1,18 +1,27 @@
 package org.yapyap.gui.state
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.getString
 import org.yapyap.gui.mentions.MentionMatcher
 import org.yapyap.gui.prefs.UiPreferencesController
+import org.yapyap.gui.session.runGuarded
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.orchestrator.runtime.identity.AccountView
+import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.orchestrator.runtime.message.RoomPreview
 import org.yapyap.orchestrator.runtime.room.RoomDetails
+import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
+import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.room_empty_title
 import kotlin.time.Clock
 
 data class RoomListItem(
@@ -28,9 +37,18 @@ data class RoomListItem(
 
 fun roomKey(id: RoomId): String = id.value.toString()
 
+/** A room's name, or for an unnamed room the other members' names (never yourself); blank when neither. */
+fun roomTitle(details: RoomDetails, names: Map<AccountId, String>, localId: AccountId?): String =
+    details.name.ifBlank {
+        details.members.filter { it.accountId != localId }
+            .mapNotNull { names[it.accountId] }
+            .sorted()
+            .joinToString(", ")
+    }
+
 /**
  * Composes the room list: projection order from `rooms.rooms`, sorted by
- * local pins → preview timestamp desc → name (03-ux-patterns.md §2.1).
+ * local pins → preview timestamp desc → name (docs/gui/03-ux-patterns.md §2.1).
  */
 class RoomsController(
     private val scope: CoroutineScope,
@@ -54,13 +72,7 @@ class RoomsController(
             }.collect { _items.value = it }
         }
         scope.launch {
-            runtime.messaging.incomingMessageEvents.collect {
-                // Re-pull previews for the affected room (§6 cheat-sheet).
-                refreshPreviews()
-            }
-        }
-        scope.launch {
-            runtime.rooms.rooms.collect { refreshPreviews() }
+            runtime.messaging.incomingMessageEvents.collect { refreshPreviews() }
         }
     }
 
@@ -71,32 +83,29 @@ class RoomsController(
     private suspend fun buildItems(
         rooms: List<RoomDetails>,
         accounts: List<AccountView>,
-        localId: org.yapyap.protocol.AccountId?,
+        localId: AccountId?,
         lastReadAt: Map<String, Long>,
         pinned: List<String>,
         muted: List<String>,
     ): List<RoomListItem> {
         val names = accounts.associate { it.accountId to it.displayName }
-        return rooms.map { details ->
-            val preview = runCatching { runtime.messaging.roomPreview(details.roomId) }.getOrNull()
+        val emptyTitle = getString(Res.string.room_empty_title)
+        val previews = coroutineScope {
+            rooms.map { details ->
+                // A failed read shows the room without a preview; the next message event reads it again.
+                async { runGuarded { runtime.messaging.roomPreview(details.roomId) }.getOrNull() }
+            }.awaitAll()
+        }
+        return rooms.zip(previews) { details, preview ->
             val key = roomKey(details.roomId)
-            val title = when {
-                details.name.isNotBlank() -> details.name
-                // Unnamed rooms render the other participants, never yourself.
-                else -> details.members.filter { it.accountId != localId }
-                    .mapNotNull { names[it.accountId] }.sorted()
-                    .joinToString(", ").ifBlank { "Empty room" }
-            }
+            val title = roomTitle(details, names, localId).ifBlank { emptyTitle }
             val lastRead = lastReadAt[key] ?: 0L
             val ts = preview?.timestamp?.toEpochMilliseconds() ?: 0L
             val unread = ts > lastRead && preview != null && preview.senderAccountId != localId
-            val mentionDot = preview != null && localId != null &&
+            val previewText = (preview?.item as? MessageDisplayItem.Text)?.text
+            val mentionDot = previewText != null && localId != null &&
                     preview.senderAccountId != localId &&
-                    preview.item is org.yapyap.orchestrator.runtime.message.MessageDisplayItem.Text &&
-                    MentionMatcher.mentionsMe(
-                        (preview.item as org.yapyap.orchestrator.runtime.message.MessageDisplayItem.Text).text,
-                        localId,
-                    )
+                    MentionMatcher.mentionsMe(previewText, localId)
             RoomListItem(
                 details = details,
                 preview = preview,

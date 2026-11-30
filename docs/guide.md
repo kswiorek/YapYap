@@ -389,9 +389,8 @@ Working:
 
 Not done yet:
 
-- GUI file surface (listing, download, cancel, delete, progress, open: the core's `FileTransferService` has the verbs,
-  no screen calls them yet) — the envelope family, file protection, both
-  transfer paths and storage are built.
+- GUI file actions on mobile (open, save, pick, drop): the desktop GUI file screens are built ([
+  `gui/11-files-and-embeds.md`](gui/11-files-and-embeds.md)); the core has no Android `FileAccess` yet.
 - File transfer soak and test matrix (multi-GB fetches with forced drops, receiver restarts).
 - Audio/video media (session contracts exist; media tracks do not).
 - Mobile: push and background behavior, network monitoring on Android/iOS.

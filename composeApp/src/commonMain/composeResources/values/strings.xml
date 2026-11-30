@@ -35,7 +35,6 @@
     <string name="chat_retry">Retry</string>
     <string name="chat_sending">Sending…</string>
     <string name="chat_empty_body">This is the beginning of your conversation.</string>
-    <string name="chat_open_error">Couldn't open this room: %1$s</string>
 
     <!-- Shell: rail destinations, home, banners -->
     <string name="shell_no_room_title">Pick up where you left off</string>
@@ -47,11 +46,9 @@
     <string name="newcomer_delivered">Your other device received the request — finishing setup…</string>
     <string name="newcomer_syncing">Sponsor found — syncing your account…</string>
     <string name="common_cancel">Cancel</string>
-    <string name="common_close">Close</string>
     <string name="common_done">Done</string>
     <string name="common_save">Save</string>
     <string name="common_reset">Reset</string>
-    <string name="common_copy">Copy</string>
     <string name="common_ban">Ban</string>
     <string name="common_create">Create</string>
     <string name="common_continue">Continue</string>
@@ -161,8 +158,6 @@
     <string name="setup_recover_button">Recover</string>
     <string name="setup_working">Working… %1$ds</string>
     <string name="setup_working_tor">First run bootstraps Tor (downloads consensus) — this can take several minutes. Your progress is safe; leave the window open.</string>
-    <string name="setup_invite_label">Invite code (sponsor scans or pastes this):</string>
-    <string name="setup_recovery_label">Save your recovery key — shown once:</string>
     <string name="setup_stored">I stored it</string>
     <string name="setup_stored_done">✓ Stored</string>
 
@@ -206,7 +201,6 @@
     <string name="stopped_title">Stopped</string>
     <string name="stopped_restart">Restart</string>
     <string name="splash_starting">Starting…</string>
-    <string name="splash_loading">Loading…</string>
     <string name="splash_stopping">Stopping…</string>
     <string name="boot_tagline">Starting network…</string>
     <string name="boot_transports">Opening transports…</string>
@@ -259,7 +253,6 @@
     <string name="settings_msg_display">Chat message display</string>
     <string name="settings_msg_display_desc">Cozy or compact</string>
     <string name="settings_sidebar">Sidebar width</string>
-    <string name="settings_sidebar_unit">%1$d dp</string>
     <string name="settings_sidebar_range">240–360</string>
     <string name="settings_accent">Custom accent</string>
     <string name="settings_accent_desc">Yap pink for now</string>
@@ -301,7 +294,6 @@
     <string name="settings_no_backend">No backend settings exposed.</string>
     <string name="settings_reset_app">Reset app…</string>
     <string name="settings_reset_title">Reset the app?</string>
-    <string name="settings_reset_body">This wipes local data and returns to setup. Type "reset" to confirm.</string>
     <string name="settings_number_error">Enter a whole number.</string>
     <string name="settings_number_min">Minimum is %1$d.</string>
     <string name="settings_number_max">Maximum is %1$d.</string>
@@ -352,7 +344,6 @@
     <string name="desc_settings">Settings</string>
     <string name="desc_back">Back</string>
     <string name="desc_close">Close</string>
-    <string name="desc_copy">Copy</string>
     <string name="desc_copy_value">Copy %1$s</string>
     <string name="desc_selected">Selected</string>
     <string name="desc_not_selected">Not selected</string>

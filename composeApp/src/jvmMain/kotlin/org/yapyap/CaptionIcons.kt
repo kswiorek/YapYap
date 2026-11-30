@@ -17,6 +17,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.caption_breeze_close
@@ -104,7 +105,7 @@ fun CaptionGlyph(kind: CaptionKind, isMaximized: Boolean, tint: Color) {
             CaptionKind.Close -> Res.drawable.caption_breeze_close
         }
 
-        else -> when (kind) {
+        CaptionPlatform.Mac, CaptionPlatform.Other -> when (kind) {
             CaptionKind.Minimize -> Res.drawable.caption_linux_minimize
             CaptionKind.MaximizeRestore ->
                 if (isMaximized) Res.drawable.caption_linux_restore else Res.drawable.caption_linux_maximize
@@ -140,7 +141,7 @@ fun TrafficLights(
 }
 
 @Composable
-private fun LightDot(icon: org.jetbrains.compose.resources.DrawableResource, onClick: () -> Unit) {
+private fun LightDot(icon: DrawableResource, onClick: () -> Unit) {
     Box(
         Modifier.padding(end = 8.dp).size(12.dp)
             .clip(CircleShape)

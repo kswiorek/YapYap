@@ -5,42 +5,63 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.Icon
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.input.key.*
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import compose.icons.FontAwesomeIcons
-import compose.icons.fontawesomeicons.Solid
-import compose.icons.fontawesomeicons.solid.Bars
-import compose.icons.fontawesomeicons.solid.Plus
-import compose.icons.fontawesomeicons.solid.SignOutAlt
-import compose.icons.fontawesomeicons.solid.Times
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
-import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.Avatar
 import org.yapyap.gui.components.StatusDot
-import org.yapyap.gui.components.isConfirmKeyPress
-import org.yapyap.gui.markdown.DiscordMarkdownTransformer
+import org.yapyap.gui.files.AttachTray
+import org.yapyap.gui.files.OutgoingRow
+import org.yapyap.gui.files.OutgoingSendRow
+import org.yapyap.gui.files.rememberFileActions
+import org.yapyap.gui.media.Lightbox
+import org.yapyap.gui.media.LightboxImage
+import org.yapyap.gui.media.LocalOpenLightbox
+import org.yapyap.gui.mentions.MentionMatcher
+import org.yapyap.gui.platform.fileDropTarget
+import org.yapyap.gui.prefs.ChatPrefs
+import org.yapyap.gui.session.runGuarded
 import org.yapyap.gui.state.ChatController
 import org.yapyap.gui.state.PendingState
-import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
@@ -48,11 +69,25 @@ import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
-import yapyap.composeapp.generated.resources.*
-import kotlin.time.Clock
+import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.chat_date
+import yapyap.composeapp.generated.resources.chat_date_at
+import yapyap.composeapp.generated.resources.chat_dismiss
+import yapyap.composeapp.generated.resources.chat_empty_body
+import yapyap.composeapp.generated.resources.chat_jump_to_present
+import yapyap.composeapp.generated.resources.chat_not_sent
+import yapyap.composeapp.generated.resources.chat_retry
+import yapyap.composeapp.generated.resources.chat_sending
+import yapyap.composeapp.generated.resources.chat_today_at
+import yapyap.composeapp.generated.resources.chat_typing_many
+import yapyap.composeapp.generated.resources.chat_typing_one
+import yapyap.composeapp.generated.resources.chat_typing_two
+import yapyap.composeapp.generated.resources.chat_yesterday_at
+import yapyap.composeapp.generated.resources.drop_to_attach
+import yapyap.composeapp.generated.resources.room_unknown_user
+import yapyap.composeapp.generated.resources.time_am
+import yapyap.composeapp.generated.resources.time_pm
 import kotlin.time.Instant
-
-private const val GROUP_WINDOW_MS = 5 * 60 * 1000L
 
 @Composable
 fun ChatView(
@@ -63,26 +98,34 @@ fun ChatView(
     names: Map<AccountId, String>,
     availability: Map<AccountId, AvailabilityLabel>,
     maxBytes: Int,
+    keepCopyMaxBytes: Long,
+    onError: (String) -> Unit,
     onRoomRef: (RoomId) -> Unit,
     onOpenMembers: () -> Unit,
     onLeave: () -> Unit,
     onCloseView: () -> Unit,
-    sendWithEnter: Boolean = true,
-    showCharCount: Boolean = true,
-    timestamps24h: Boolean = true,
-    onAuthorClick: (AccountId) -> Unit = {},
-    trailingOverlay: @Composable BoxScope.() -> Unit = {},
     onMarkRead: () -> Unit,
     persistDraft: (String) -> Unit,
     initialDraft: String,
     modifier: Modifier = Modifier,
+    chatPrefs: ChatPrefs = ChatPrefs(),
+    onAuthorClick: (AccountId) -> Unit = {},
+    trailingOverlay: @Composable BoxScope.() -> Unit = {},
 ) {
     val colors = yapColors
     val scope = rememberCoroutineScope()
+    val currentLocalId by rememberUpdatedState(localId)
+    val currentNames by rememberUpdatedState(names)
+    val currentOnError by rememberUpdatedState(onError)
     val controller = remember(roomId) {
-        ChatController(scope, runtime, roomId, localId) { names[it] }
+        ChatController(
+            scope, runtime.messaging, roomId,
+            localId = { currentLocalId },
+            resolveName = { currentNames[it] },
+            onError = { currentOnError(it) },
+        )
     }
-    DisposableEffect(roomId) {
+    DisposableEffect(controller) {
         controller.start()
         onDispose { controller.dispose() }
     }
@@ -92,10 +135,13 @@ fun ChatView(
     val listState = rememberLazyListState()
     var pinnedToBottom by remember(roomId) { mutableStateOf(true) }
 
-    // Auto-scroll on new messages when pinned; mark read.
-    LaunchedEffect(ui.items.size, ui.pending.size) {
-        if (pinnedToBottom && (ui.items.isNotEmpty() || ui.pending.isNotEmpty())) {
-            runCatching { listState.scrollToItem(maxOf(0, listState.layoutInfo.totalItemsCount - 1)) }
+    suspend fun scrollToEnd() {
+        runGuarded { listState.scrollToItem(maxOf(0, listState.layoutInfo.totalItemsCount - 1)) }
+    }
+
+    LaunchedEffect(ui.items.size, ui.pending.size, ui.sends.size) {
+        if (pinnedToBottom && (ui.items.isNotEmpty() || ui.pending.isNotEmpty() || ui.sends.isNotEmpty())) {
+            scrollToEnd()
         }
         onMarkRead()
     }
@@ -106,339 +152,190 @@ fun ChatView(
                 if (first < 3) controller.loadOlder()
             }
     }
-    // Persist draft on change (debounced by prefs controller already).
+    // The prefs controller debounces the writes.
     LaunchedEffect(composer) {
         persistDraft(composer)
     }
 
     val rows = remember(ui.items) { groupItems(ui.items) }
 
-    Column(modifier.fillMaxSize().background(colors.bgChat)) {
-        // Header (49 dp, fixed)
-        Row(
-            Modifier.fillMaxWidth().height(49.dp).padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BasicText(
-                title,
-                style = yapType.bodyMdMedium.copy(color = colors.textStrong),
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-            )
-            Box(
-                Modifier.clickable { onOpenMembers() }.padding(6.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    FontAwesomeIcons.Solid.Bars,
-                    stringResource(Res.string.desc_members),
-                    Modifier.size(18.dp),
-                    yapColors.iconDefault
-                )
-            }
-            Box(
-                Modifier.clickable { onLeave() }.padding(6.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    FontAwesomeIcons.Solid.SignOutAlt,
-                    stringResource(Res.string.desc_leave_room),
-                    Modifier.size(18.dp),
-                    yapColors.danger
-                )
-            }
-            Box(
-                Modifier.clickable { onCloseView() }.padding(6.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    FontAwesomeIcons.Solid.Times,
-                    stringResource(Res.string.desc_close_view),
-                    Modifier.size(18.dp),
-                    yapColors.iconDefault
-                )
-            }
-        }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(colors.borderNormal))
+    var lightbox by remember(roomId) { mutableStateOf<LightboxImage?>(null) }
+    var dropHovered by remember(roomId) { mutableStateOf(false) }
+    val fileActions = rememberFileActions(onError)
 
-        // Messages
-        // The narrow-window member overlay renders here (trailingOverlay), not at
-        // the shell root: this Box ends exactly where the input box begins, so the
-        // panel's bottom edge always clears the composer with no measurement.
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (rows.isEmpty() && ui.pending.isEmpty()) {
-                EmptyRoom(title)
-            } else {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-                ) {
-                    items(rows, key = { rowKey(it) }, contentType = { "group" }) { row ->
-                        MessageGroup(
-                            row = row,
-                            names = names,
-                            availability = availability,
-                            controller = controller,
-                            timestamps24h = timestamps24h,
-                            onAuthorClick = onAuthorClick,
-                            onRoomRef = onRoomRef,
-                        )
-                    }
-                    items(ui.pending, key = { "pending:${it.localKey}" }) { p ->
-                        PendingRow(
-                            text = p.text,
-                            failed = (p.state as? PendingState.Failed)?.reason,
-                            onRetry = { controller.retryPending(p.localKey, maxBytes) },
-                        )
-                    }
-                }
-            }
-            if (!pinnedToBottom) {
-                Box(
-                    Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(colors.brand)
-                        .clickable {
-                            pinnedToBottom = true
-                            scope.launch {
-                                runCatching {
-                                    listState.scrollToItem(maxOf(0, listState.layoutInfo.totalItemsCount - 1))
+    Box(
+        modifier.fillMaxSize().background(colors.bgChat)
+            .fileDropTarget(onHover = { dropHovered = it }, onDrop = { controller.attach(it, keepCopyMaxBytes) }),
+    ) {
+        CompositionLocalProvider(LocalOpenLightbox provides { lightbox = it }) {
+            Column(Modifier.fillMaxSize()) {
+                ChatHeader(title, onOpenMembers, onLeave, onCloseView)
+                Box(Modifier.fillMaxWidth().height(1.dp).background(colors.borderNormal))
+
+                // The narrow-window member overlay renders here (trailingOverlay), not at
+                // the shell root: this Box ends exactly where the input box begins, so the
+                // panel's bottom edge always clears the composer with no measurement.
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    if (rows.isEmpty() && ui.pending.isEmpty() && ui.sends.isEmpty()) {
+                        EmptyRoom(title)
+                    } else {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                        ) {
+                            items(rows, key = { it.key }) { row ->
+                                MessageGroup(
+                                    row = row,
+                                    names = names,
+                                    availability = availability,
+                                    localId = localId,
+                                    timestamps24h = chatPrefs.timestamps24h,
+                                    onAuthorClick = onAuthorClick,
+                                    onRoomRef = onRoomRef,
+                                    onError = onError,
+                                )
+                            }
+                            items(ui.sends, key = { "send:${it.sendId}" }) { send ->
+                                OutgoingSendRow(
+                                    send,
+                                    onCancel = { controller.dismissSend(send.sendId) },
+                                    onRetry = { controller.retrySend(send.sendId) },
+                                    onDismiss = { controller.dismissSend(send.sendId) },
+                                )
+                            }
+                            items(ui.pending, key = { "pending:${it.localKey}" }) { p ->
+                                when (val state = p.state) {
+                                    PendingState.Sending -> OutgoingRow(
+                                        p.text,
+                                        stringResource(Res.string.chat_sending),
+                                        colors.textMuted,
+                                        actions = emptyList(),
+                                    )
+
+                                    is PendingState.Failed -> OutgoingRow(
+                                        p.text,
+                                        stringResource(Res.string.chat_not_sent, state.reason),
+                                        colors.danger,
+                                        actions = listOf(
+                                            stringResource(Res.string.chat_retry) to
+                                                    { controller.retryPending(p.localKey, maxBytes) },
+                                        ),
+                                    )
                                 }
                             }
                         }
-                        .padding(horizontal = 14.dp, vertical = 7.dp),
-                ) {
-                    BasicText(
-                        stringResource(Res.string.chat_jump_to_present),
-                        style = yapType.bodyXs.copy(color = colors.textStrong),
-                    )
-                }
-            }
-            trailingOverlay()
-        }
-
-        ui.openError?.let { err ->
-            BasicText(
-                err,
-                style = yapType.bodyXs.copy(color = colors.danger),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-            )
-        }
-
-        ui.sendError?.let { err ->
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                BasicText(
-                    err,
-                    style = yapType.bodyXs.copy(color = colors.danger),
-                    modifier = Modifier.weight(1f),
-                )
-                BasicText(
-                    stringResource(Res.string.chat_dismiss),
-                    style = yapType.bodyXs.copy(color = colors.textSubtle),
-                    modifier = Modifier.clickable { controller.dismissSendError() }.padding(4.dp),
-                )
-            }
-        }
-
-        // Typing indicator: sits directly above the composer (near the input),
-        // not above the message list. Fixed 22 dp slot so the composer never jumps.
-        Box(Modifier.fillMaxWidth().height(22.dp).padding(horizontal = 16.dp)) {
-            val typing = ui.typingNames
-            if (typing.isNotEmpty()) {
-                BasicText(
-                    when (typing.size) {
-                        1 -> stringResource(Res.string.chat_typing_one, typing[0])
-                        2 -> stringResource(Res.string.chat_typing_two, typing[0], typing[1])
-                        else -> stringResource(Res.string.chat_typing_many)
-                    },
-                    style = yapType.bodyXs.copy(color = colors.textMuted),
-                )
-            }
-        }
-        // Composer
-        Row(
-            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp, top = 4.dp)
-                .clip(RoundedCornerShape(YapRadius.sm))
-                .background(colors.bgSurface)
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.Bottom,
-        ) {
-            Box(
-                Modifier.padding(end = 8.dp).clickable {
-                    scope.launch { /* M3: file picker stub */ }
-                },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    FontAwesomeIcons.Solid.Plus,
-                    stringResource(Res.string.desc_attach),
-                    Modifier.size(18.dp),
-                    colors.textMuted
-                )
-            }
-            BasicTextField(
-                value = composer,
-                onValueChange = {
-                    val bytes = it.encodeToByteArray().size
-                    if (bytes <= maxBytes + 512) {
-                        composer = it
-                        controller.onComposerTyped()
                     }
-                },
-                modifier = Modifier.weight(1f).heightIn(min = 24.dp, max = 160.dp)
-                    .onPreviewKeyEvent { ev ->
-                        // Key-down only: without the type guard both press and release
-                        // fire send(), posting the message twice. NumpadEnter is a
-                        // separate key constant — handle it exactly like Enter.
-                        if (ev.type != KeyEventType.KeyDown || !isConfirmKeyPress(ev.key)) return@onPreviewKeyEvent false
-                        val send = if (sendWithEnter) {
-                            !ev.isShiftPressed
-                        } else {
-                            ev.isCtrlPressed || ev.isMetaPressed
-                        }
-                        if (send) {
-                            controller.send(composer, maxBytes)
-                            if (composer.trim().isNotEmpty()) composer = ""
-                            true
-                        } else {
-                            false
-                        }
-                    },
-                textStyle = yapType.bodyMd.copy(color = colors.textDefault),
-                cursorBrush = SolidColor(colors.textDefault),
-                decorationBox = { inner ->
-                    // Same overlay rule as YapTextField: placeholder and input share
-                    // one Box frame instead of stacking vertically.
-                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
-                        if (composer.isEmpty()) {
+                    if (!pinnedToBottom) {
+                        Box(
+                            Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(colors.brand)
+                                .clickable {
+                                    pinnedToBottom = true
+                                    scope.launch { scrollToEnd() }
+                                }
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                        ) {
                             BasicText(
-                                stringResource(Res.string.chat_composer_hint, title),
-                                style = yapType.bodyMd.copy(color = colors.textPlaceholder),
-                                maxLines = 1,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                stringResource(Res.string.chat_jump_to_present),
+                                style = yapType.bodyXs.copy(color = colors.textStrong),
                             )
                         }
-                        inner()
                     }
-                },
-            )
-            val used = composer.encodeToByteArray().size
-            if (showCharCount && used > maxBytes * 0.9) {
-                BasicText(
-                    "$used / $maxBytes",
-                    style = yapType.bodyXs.copy(
-                        color = if (used > maxBytes) colors.danger else colors.textMuted,
-                    ),
-                    modifier = Modifier.padding(start = 8.dp),
+                    trailingOverlay()
+                }
+
+                ui.openError?.let { ErrorLine(it) }
+                ui.sendError?.let { ErrorLine(it, onDismiss = controller::dismissSendError) }
+                TypingIndicator(ui.typingNames)
+                if (ui.tray.isNotEmpty()) {
+                    AttachTray(
+                        ui.tray,
+                        onKeepCopyChange = controller::setKeepCopy,
+                        onRemove = controller::removeAttached,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                }
+                ChatComposer(
+                    value = composer,
+                    onValueChange = {
+                        composer = it
+                        controller.onComposerTyped()
+                    },
+                    title = title,
+                    maxBytes = maxBytes,
+                    showCharCount = chatPrefs.showCharCount,
+                    sendWithEnter = chatPrefs.sendWithEnter,
+                    onSend = {
+                        val sent = composer
+                        controller.send(sent, maxBytes) { if (composer == sent) composer = "" }
+                    },
+                    onAttach = { controller.attachFromPicker(keepCopyMaxBytes) },
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 12.dp, top = 4.dp),
                 )
             }
         }
+        lightbox?.let { Lightbox(it, fileActions, onClose = { lightbox = null }) }
+        if (dropHovered) DropOverlay()
     }
 }
 
-// ---- Grouping (Discord-style): messages join under one author header with a
-// full stamp ("Today at 21:07"); a >5-minute gap or a day change re-shows the
-// avatar with a fresh stamp. No separate date-divider rows. ----
-
-internal sealed interface ChatRow {
-    data class Group(val author: AccountId, val items: List<MessageDisplayItem>) : ChatRow
-}
-
-/**
- * LazyColumn keys must be unique. A gap shares its orphan message's id (it stands for
- * that message's missing predecessor), so gap rows need their own prefix: with `grp:`
- * for both, an orphan starting a new group crashed the list on its duplicate key.
- */
-internal fun rowKey(row: ChatRow): String {
-    val first = (row as ChatRow.Group).items.first()
-    return if (first is MessageDisplayItem.Gap) "gap:${first.messageId}" else "grp:${first.messageId}"
-}
-
-internal fun groupItems(items: List<MessageDisplayItem>): List<ChatRow.Group> {
-    val out = mutableListOf<ChatRow.Group>()
-    var lastDayEpoch: Int? = null
-    var currentAuthor: AccountId? = null
-    var currentStart = 0L
-    var current: MutableList<MessageDisplayItem>? = null
-    fun flush() {
-        current?.let { out += ChatRow.Group(currentAuthor!!, it.toList()) }
-        current = null
-        currentAuthor = null
+@Composable
+private fun DropOverlay() {
+    Box(Modifier.fillMaxSize().background(yapColors.scrim), contentAlignment = Alignment.Center) {
+        BasicText(
+            stringResource(Res.string.drop_to_attach),
+            style = yapType.headingLg.copy(color = yapColors.textStrong),
+        )
     }
-    val tz = TimeZone.currentSystemDefault()
-    for (item in items) {
-        val dayEpoch = item.timestamp.toLocalDateTime(tz).date.toEpochDays().toInt()
-        if (dayEpoch != lastDayEpoch) {
-            flush()
-            lastDayEpoch = dayEpoch
+}
+
+@Composable
+private fun ErrorLine(message: String, onDismiss: (() -> Unit)? = null) {
+    val colors = yapColors
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BasicText(message, style = yapType.bodyXs.copy(color = colors.danger), modifier = Modifier.weight(1f))
+        if (onDismiss != null) {
+            BasicText(
+                stringResource(Res.string.chat_dismiss),
+                style = yapType.bodyXs.copy(color = colors.textSubtle),
+                modifier = Modifier.clickable { onDismiss() }.padding(4.dp),
+            )
         }
-        val gap = item.timestamp.toEpochMilliseconds() - currentStart
-        if (item is MessageDisplayItem.Gap) {
-            flush()
-            out += ChatRow.Group(item.accountId, listOf(item))
-            currentAuthor = null
-            continue
-        }
-        if (current == null || item.accountId != currentAuthor || gap > GROUP_WINDOW_MS) {
-            flush()
-            current = mutableListOf()
-            currentAuthor = item.accountId
-            currentStart = item.timestamp.toEpochMilliseconds()
-        } else {
-            currentStart = item.timestamp.toEpochMilliseconds()
-        }
-        current!!.add(item)
     }
-    flush()
-    return out
 }
 
-/** 0 = today, 1 = yesterday, 2+ = older. Pure (testable) day bucket. */
-internal fun dayOffset(t: Instant, now: Instant = Clock.System.now()): Int {
-    val tz = TimeZone.currentSystemDefault()
-    return ((now.toLocalDateTime(tz).date.toEpochDays() - t.toLocalDateTime(tz).date.toEpochDays())).toInt()
-}
-
-/** Clock time, 24h ("21:07") or 12h ("9:07 PM"). Markers keep AM/PM localizable. */
-internal fun formatTime(t: Instant, use24h: Boolean, am: String = "AM", pm: String = "PM"): String {
-    val local = t.toLocalDateTime(TimeZone.currentSystemDefault())
-    fun two(n: Int) = n.toString().padStart(2, '0')
-    if (use24h) return "${two(local.hour)}:${two(local.minute)}"
-    val h12 = when (local.hour % 12) {
-        0 -> 12
-        else -> local.hour % 12
+/** Sits directly above the composer; a fixed 22 dp slot so the composer never jumps. */
+@Composable
+private fun TypingIndicator(names: List<String>) {
+    Box(Modifier.fillMaxWidth().height(22.dp).padding(horizontal = 16.dp)) {
+        if (names.isNotEmpty()) {
+            BasicText(
+                when (names.size) {
+                    1 -> stringResource(Res.string.chat_typing_one, names[0])
+                    2 -> stringResource(Res.string.chat_typing_two, names[0], names[1])
+                    else -> stringResource(Res.string.chat_typing_many)
+                },
+                style = yapType.bodyXs.copy(color = yapColors.textMuted),
+            )
+        }
     }
-    return "$h12:${two(local.minute)} ${if (local.hour < 12) am else pm}"
-}
-
-internal fun monthRes(m: kotlinx.datetime.Month): StringResource = when (m) {
-    kotlinx.datetime.Month.JANUARY -> Res.string.month_january
-    kotlinx.datetime.Month.FEBRUARY -> Res.string.month_february
-    kotlinx.datetime.Month.MARCH -> Res.string.month_march
-    kotlinx.datetime.Month.APRIL -> Res.string.month_april
-    kotlinx.datetime.Month.MAY -> Res.string.month_may
-    kotlinx.datetime.Month.JUNE -> Res.string.month_june
-    kotlinx.datetime.Month.JULY -> Res.string.month_july
-    kotlinx.datetime.Month.AUGUST -> Res.string.month_august
-    kotlinx.datetime.Month.SEPTEMBER -> Res.string.month_september
-    kotlinx.datetime.Month.OCTOBER -> Res.string.month_october
-    kotlinx.datetime.Month.NOVEMBER -> Res.string.month_november
-    kotlinx.datetime.Month.DECEMBER -> Res.string.month_december
 }
 
 @Composable
 private fun MessageGroup(
-    row: ChatRow.Group,
+    row: ChatGroup,
     names: Map<AccountId, String>,
     availability: Map<AccountId, AvailabilityLabel>,
-    controller: ChatController,
+    localId: AccountId?,
     timestamps24h: Boolean,
     onAuthorClick: (AccountId) -> Unit,
     onRoomRef: (RoomId) -> Unit,
+    onError: (String) -> Unit,
 ) {
     val colors = yapColors
     val first = row.items.first()
@@ -448,15 +345,15 @@ private fun MessageGroup(
     }
     val name = names[first.accountId] ?: stringResource(Res.string.room_unknown_user)
     val stamp = groupStampText(first.timestamp, timestamps24h)
-    val mentionedMe = row.items.any {
-        it is MessageDisplayItem.Text && controller.mentionsMe(it.text)
+    val mentionedMe = localId != null && row.items.any {
+        it is MessageDisplayItem.Text && MentionMatcher.mentionsMe(it.text, localId)
     }
     // Whole-row hover highlight (Discord-style); mention tint underneath.
     val rowInteraction = remember { MutableInteractionSource() }
     val rowHovered by rowInteraction.collectIsHoveredAsState()
     val bg = when {
         rowHovered -> colors.modHover
-        mentionedMe -> Color(0x14F8A300)
+        mentionedMe -> colors.mentionRowBg
         else -> Color.Transparent
     }
     val nameInteraction = remember { MutableInteractionSource() }
@@ -491,7 +388,7 @@ private fun MessageGroup(
                         indication = null,
                     ) { onAuthorClick(first.accountId) },
                     maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 BasicText(
                     stamp,
@@ -500,11 +397,7 @@ private fun MessageGroup(
                 )
             }
             row.items.forEach { item ->
-                if (item is MessageDisplayItem.Text) {
-                    MessageBody(item, names, onRoomRef, Modifier.padding(top = 2.dp, end = 24.dp))
-                } else {
-                    MessageBody(item, names, onRoomRef, Modifier.padding(top = 2.dp, end = 24.dp))
-                }
+                MessageBody(item, names, onRoomRef, onError, Modifier.padding(top = 2.dp, end = 24.dp))
             }
         }
     }
@@ -528,43 +421,6 @@ private fun groupStampText(t: Instant, use24h: Boolean): String {
                 local.year,
             )
             stringResource(Res.string.chat_date_at, date, time)
-        }
-    }
-}
-
-@Composable
-private fun PendingRow(text: String, failed: String?, onRetry: () -> Unit) {
-    val colors = yapColors
-    Row(
-        Modifier.fillMaxWidth().padding(vertical = 4.dp),
-        verticalAlignment = Alignment.Top,
-    ) {
-        Spacer(Modifier.width(56.dp))
-        Column(Modifier.weight(1f).background(colors.bgApp.copy(alpha = 0.4f)).padding(8.dp)) {
-            BasicText(
-                DiscordMarkdownTransformer.stripToPlain(text).take(500),
-                style = yapType.bodyMd.copy(color = colors.textSubtle),
-            )
-            if (failed != null) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
-                    BasicText(
-                        stringResource(Res.string.chat_not_sent, failed),
-                        style = yapType.bodyXs.copy(color = colors.danger),
-                        modifier = Modifier.weight(1f),
-                    )
-                    BasicText(
-                        stringResource(Res.string.chat_retry),
-                        style = yapType.bodyXs.copy(color = colors.textLink),
-                        modifier = Modifier.clickable { onRetry() }.padding(4.dp),
-                    )
-                }
-            } else {
-                BasicText(
-                    stringResource(Res.string.chat_sending),
-                    style = yapType.bodyXs.copy(color = colors.textMuted),
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-            }
         }
     }
 }

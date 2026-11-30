@@ -1,0 +1,183 @@
+package org.yapyap.gui.state
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.yapyap.gui.prefs.UiPreferencesController
+import org.yapyap.orchestrator.runtime.OrchestratorRuntime
+import org.yapyap.orchestrator.runtime.account.AccountService
+import org.yapyap.orchestrator.runtime.admin.AdminService
+import org.yapyap.orchestrator.runtime.config.ConfigService
+import org.yapyap.orchestrator.runtime.file.FileTransferService
+import org.yapyap.orchestrator.runtime.identity.AccountAvailability
+import org.yapyap.orchestrator.runtime.identity.AccountView
+import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
+import org.yapyap.orchestrator.runtime.identity.IdentityService
+import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
+import org.yapyap.orchestrator.runtime.message.MessagingService
+import org.yapyap.orchestrator.runtime.message.RoomPreview
+import org.yapyap.orchestrator.runtime.onboarding.OnboardingService
+import org.yapyap.orchestrator.runtime.room.CreateRoomResult
+import org.yapyap.orchestrator.runtime.room.RoomDetails
+import org.yapyap.orchestrator.runtime.room.RoomEventOutcome
+import org.yapyap.orchestrator.runtime.room.RoomService
+import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.AccountRole
+import org.yapyap.protocol.IdentityStatus
+import org.yapyap.protocol.MessageId
+import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.RoomType
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
+import kotlin.uuid.Uuid
+
+private const val UNUSED = "not used by RoomsController"
+
+class RoomsControllerTest {
+    private val me = AccountId("me")
+    private val alice = AccountId("alice")
+
+    private val roomA = details("Alpha")
+    private val roomB = details("Beta")
+    private val roomC = details("Gamma")
+
+    private fun details(name: String) = RoomDetails(RoomId(Uuid.random()), name, RoomType.TEXT_CHANNEL, emptyList())
+
+    private fun account(id: AccountId, name: String, local: Boolean) = AccountView(
+        accountId = id,
+        displayName = name,
+        role = AccountRole.MEMBER,
+        status = IdentityStatus.ACTIVE,
+        isLocal = local,
+        availability = AccountAvailability(AvailabilityLabel.entries.first(), null),
+        devices = emptyList(),
+    )
+
+    private fun preview(sender: AccountId, atMillis: Long, text: String) = RoomPreview(
+        messageId = MessageId(Uuid.random()),
+        senderAccountId = sender,
+        timestamp = Instant.fromEpochMilliseconds(atMillis),
+        item = MessageDisplayItem.Text(
+            MessageId(Uuid.random()), sender, Instant.fromEpochMilliseconds(atMillis), text, emptyList(),
+        ),
+    )
+
+    private inner class FixedIdentity : IdentityService {
+        override val accounts = MutableStateFlow(listOf(account(me, "Me", true), account(alice, "Alice", false)))
+        override val localAccount = MutableStateFlow<AccountView?>(account(me, "Me", true))
+        override suspend fun account(accountId: AccountId): AccountView? = null
+    }
+
+    private class FixedRooms(rooms: List<RoomDetails>) : RoomService {
+        override val rooms = MutableStateFlow(rooms)
+        override suspend fun room(roomId: RoomId): RoomDetails? = rooms.value.firstOrNull { it.roomId == roomId }
+        override suspend fun createRoom(name: String?, members: Set<AccountId>): CreateRoomResult = error(UNUSED)
+        override suspend fun addMember(roomId: RoomId, target: AccountId): RoomEventOutcome = error(UNUSED)
+        override suspend fun removeMember(roomId: RoomId, target: AccountId): RoomEventOutcome = error(UNUSED)
+        override suspend fun grantAdmin(roomId: RoomId, target: AccountId): RoomEventOutcome = error(UNUSED)
+        override suspend fun revokeAdmin(roomId: RoomId, target: AccountId): RoomEventOutcome = error(UNUSED)
+        override suspend fun leaveRoom(roomId: RoomId, successorAccountId: AccountId?): RoomEventOutcome = error(UNUSED)
+    }
+
+    private class PreviewMessaging(
+        private val previews: Map<RoomId, RoomPreview?>,
+        private val failing: Set<RoomId> = emptySet(),
+    ) : MessagingService by FakeMessagingService() {
+        override suspend fun roomPreview(roomId: RoomId, scanLimit: Int): RoomPreview? {
+            check(roomId !in failing) { "read failed" }
+            return previews[roomId]
+        }
+    }
+
+    private fun TestScope.items(
+        rooms: List<RoomDetails>,
+        messaging: MessagingService,
+        configure: (UiPreferencesController) -> Unit = {},
+    ): RoomsController {
+        val prefs = UiPreferencesController(backgroundScope, { null }, { }, { })
+        configure(prefs)
+        val runtime = object : OrchestratorRuntime {
+            override val messaging = messaging
+            override val identity = FixedIdentity()
+            override val rooms = FixedRooms(rooms)
+            override val config: ConfigService get() = error(UNUSED)
+            override val onboarding: OnboardingService get() = error(UNUSED)
+            override val files: FileTransferService get() = error(UNUSED)
+            override val admin: AdminService get() = error(UNUSED)
+            override val account: AccountService get() = error(UNUSED)
+        }
+        return RoomsController(backgroundScope, runtime, prefs).also { it.start() }
+    }
+
+    /** Titles are read from resources off the test dispatcher, so this waits in real time. */
+    private suspend fun awaitItems(controller: RoomsController) {
+        withContext(Dispatchers.Default) { withTimeout(10.seconds) { controller.items.first { it.isNotEmpty() } } }
+    }
+
+    @Test
+    fun items_sortedByPinThenNewestPreviewThenName() = runTest {
+        val messaging = PreviewMessaging(
+            mapOf(
+                roomA.roomId to preview(alice, 100, "old"),
+                roomB.roomId to preview(alice, 300, "new"),
+                roomC.roomId to null,
+            ),
+        )
+        val controller = items(listOf(roomA, roomB, roomC), messaging) { prefs ->
+            prefs.update { it.copy(pinnedRooms = listOf(roomKey(roomC.roomId))) }
+        }
+        awaitItems(controller)
+        assertEquals(listOf("Gamma", "Beta", "Alpha"), controller.items.value.map { it.title })
+    }
+
+    @Test
+    fun items_previewFromOthersNewerThanLastRead_isUnread() = runTest {
+        val messaging = PreviewMessaging(
+            mapOf(roomA.roomId to preview(alice, 200, "hi"), roomB.roomId to preview(me, 200, "mine")),
+        )
+        val controller = items(listOf(roomA, roomB), messaging) { prefs ->
+            prefs.update { it.copy(lastReadAt = mapOf(roomKey(roomB.roomId) to 0L)) }
+        }
+        awaitItems(controller)
+        val byTitle = controller.items.value.associateBy { it.title }
+        assertTrue(byTitle.getValue("Alpha").unread)
+        assertFalse(byTitle.getValue("Beta").unread)
+    }
+
+    @Test
+    fun items_previewAtOrBeforeLastRead_isRead() = runTest {
+        val messaging = PreviewMessaging(mapOf(roomA.roomId to preview(alice, 200, "hi")))
+        val controller = items(listOf(roomA), messaging) { prefs ->
+            prefs.update { it.copy(lastReadAt = mapOf(roomKey(roomA.roomId) to 200L)) }
+        }
+        awaitItems(controller)
+        assertFalse(controller.items.value.single().unread)
+    }
+
+    @Test
+    fun items_previewReadFails_roomStaysListedWithoutPreview() = runTest {
+        val messaging = PreviewMessaging(mapOf(roomB.roomId to preview(alice, 5, "x")), failing = setOf(roomA.roomId))
+        val controller = items(listOf(roomA, roomB), messaging)
+        awaitItems(controller)
+        val byTitle = controller.items.value.associateBy { it.title }
+        assertNull(byTitle.getValue("Alpha").preview)
+        assertEquals(2, byTitle.size)
+    }
+
+    @Test
+    fun items_unnamedRoomWithoutMembers_getsFallbackTitle() = runTest {
+        val unnamed = details("")
+        val controller = items(listOf(unnamed), PreviewMessaging(emptyMap()))
+        awaitItems(controller)
+        assertTrue(controller.items.value.single().title.isNotBlank())
+    }
+}

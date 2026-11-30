@@ -2,17 +2,20 @@ package org.yapyap
 
 import androidx.compose.runtime.remember
 import androidx.compose.ui.window.ComposeUIViewController
+import org.yapyap.gui.platform.PrefsFile
 import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.session.platformNotificationSink
 import org.yapyap.gui.session.resolveDataDirectory
 
 fun MainViewController() = ComposeUIViewController {
     val session = remember {
+        val dataDir = resolveDataDirectory()
+        val prefs = PrefsFile(dataDir)
         YapSession(
-            dataDirectory = resolveDataDirectory(),
+            dataDirectory = dataDir,
             notificationSink = platformNotificationSink(),
-            readPrefs = { null },
-            writePrefs = { },
+            readPrefs = prefs::read,
+            writePrefs = prefs::write,
         ).also { it.start() }
     }
     App(session)

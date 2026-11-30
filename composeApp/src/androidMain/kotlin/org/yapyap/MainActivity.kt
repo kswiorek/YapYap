@@ -7,10 +7,10 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
 import kotlinx.io.files.Path
+import org.yapyap.gui.platform.PrefsFile
 import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.session.platformNotificationSink
 import org.yapyap.gui.session.resolveDataDirectory
-import java.io.File
 
 class MainActivity : ComponentActivity() {
     private var session: YapSession? = null
@@ -19,17 +19,12 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val dataDir: Path = resolveDataDirectory()
-        val prefsFile = File(dataDir.toString(), "ui-prefs.json")
+        val prefs = PrefsFile(dataDir)
         session = YapSession(
             dataDirectory = dataDir,
             notificationSink = platformNotificationSink(),
-            readPrefs = { runCatching { if (prefsFile.exists()) prefsFile.readText() else null }.getOrNull() },
-            writePrefs = { raw ->
-                runCatching {
-                    prefsFile.parentFile?.mkdirs()
-                    prefsFile.writeText(raw)
-                }
-            },
+            readPrefs = prefs::read,
+            writePrefs = prefs::write,
         ).also { it.start() }
         setContent {
             App(session)

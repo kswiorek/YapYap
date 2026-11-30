@@ -10,6 +10,7 @@ import org.yapyap.crypto.keys.SigningPrivateKey
 import org.yapyap.crypto.signature.AuthorshipOutcome
 import org.yapyap.crypto.signature.SignatureProvider
 import org.yapyap.orchestrator.dag.VerificationState
+import org.yapyap.orchestrator.store.AttachmentOrigin
 import org.yapyap.orchestrator.store.CausalHoldRepository
 import org.yapyap.orchestrator.store.Gap
 import org.yapyap.orchestrator.store.MessageCursor
@@ -97,6 +98,19 @@ internal class FakeMessageRepository : MessageRepository {
     override suspend fun findFileAttachment(fileId: FileId): DagPayload.Attachment? =
         referencingMessages(fileId).firstNotNullOfOrNull { stored ->
             attachments[stored.payload.messageId]?.firstOrNull { it.fileId == fileId }
+        }
+
+    /** Mirrors `selectFileOrigins`: per file, the earliest message attaching it. */
+    override suspend fun findFileOrigins(): List<AttachmentOrigin> =
+        attachments.values.flatten().map { it.fileId }.distinct().map { fileId ->
+            val stored = referencingMessages(fileId).first()
+            AttachmentOrigin(
+                fileId = fileId,
+                messageId = stored.payload.messageId,
+                roomId = stored.payload.roomId,
+                senderAccountId = stored.payload.senderAccountId,
+                createdAt = stored.payload.createdAt,
+            )
         }
 
     /** Messages referencing [fileId] in the SQL order: `(created_at, message_id)` ascending. */

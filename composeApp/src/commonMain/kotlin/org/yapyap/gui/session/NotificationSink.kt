@@ -1,6 +1,6 @@
 package org.yapyap.gui.session
 
-/** Outbound user-visible notification (M4: AWT tray; mobile: system notification). */
+/** Outbound user-visible notification (desktop: system tray balloon). */
 interface NotificationSink {
     fun notify(title: String, body: String)
 

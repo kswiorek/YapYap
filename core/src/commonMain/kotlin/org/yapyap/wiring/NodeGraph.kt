@@ -381,6 +381,8 @@ internal class NodeGraph(
             outgoingAttachments = outgoingAttachments,
             fileReceives = fileReceiveStore,
             fileDescriptors = fileDescriptorStore,
+            filePulls = pendingFilePullStore,
+            fileChanges = listOf(fileDescriptorStore, fileReceiveStore, pendingFilePullStore),
             fileControl = filePullCoordinator,
             fileAccess = fileAccess,
         )

@@ -87,22 +87,22 @@ Defaults reflect **today**; screens read the flag and choose `RealThing()` vs `S
 
 ### Messages
 
-| Feature                       | State     | Alpha behaviour                                                                | Stub content                           | Seam                           |
-|-------------------------------|-----------|--------------------------------------------------------------------------------|----------------------------------------|--------------------------------|
-| Text                          | **READY** | Links + inline code; parser is minimal                                         | —                                      | `MessageBody`                  |
-| Attachment card               | **READY** | Name, size, icon; no download                                                  | —                                      | `FileCard`                     |
-| Attachment send/download      | **STUB**  | `+` opens picker, then a `Soon` popover                                        | "Sending files is coming soon"         | `FileTransferService`          |
-| Inline previews (image/video) | **STUB**  | Card only                                                                      | Preview slot reserved, 0 dp            | `PreviewRenderer`              |
-| Reactions                     | **STUB**  | Reaction row reserved, 0 dp; hover toolbar has one disabled-with-`Soon` action | Empty state inside the reaction popout | `ReactionRow`, `MessageAction` |
-| Replies                       | **STUB**  | `Reply` menu item with `Soon`                                                  | —                                      | Message header slot            |
-| Threads                       | **STUB**  | "Open thread" item with `Soon`                                                 | —                                      | Rooms with `parentRoomId`      |
-| Edits / deletes               | **STUB**  | `Edit`/`Delete` menu items with `Soon`                                         | —                                      | sealed `MessageDisplayItem`    |
-| Pins                          | **STUB**  | Header overflow → "Pinned messages" opens stub page                            | Stub page W26                          | `PinnedStore`                  |
-| Search                        | **STUB**  | Header search icon opens stub panel                                            | Stub panel W20                         | `SearchService`                |
-| Mentions                      | **STUB**  | Mention rows hidden; `@` autocomplete shows `Soon`                             | —                                      | Annotations                    |
-| GIFs / stickers               | **STUB**  | Composer buttons hidden until the popout stubs exist                           | Stub popouts W19 sibling tabs          | Picker tabs                    |
-| Custom emoji                  | **STUB**  | Emoji picker exists, single "Emoji" tab                                        | Second tab "Server" with `Soon`        | Picker tabs                    |
-| Embeds / link previews        | **STUB**  | Plain link, no card                                                            | —                                      | `EmbedRenderer`                |
+| Feature                       | State               | Alpha behaviour                                                                | Stub content                           | Seam                           |
+|-------------------------------|---------------------|--------------------------------------------------------------------------------|----------------------------------------|--------------------------------|
+| Text                          | **READY**           | Links + inline code; parser is minimal                                         | —                                      | `MessageBody`                  |
+| Attachment card               | **READY**           | Name, size, icon; no download                                                  | —                                      | `FileCard`                     |
+| Attachment send/download      | **READY** (desktop) | Picker, drop and paste send; cards download and open                           | —                                      | `FileTransferService`          |
+| Inline previews (image/video) | **READY** (desktop) | Images render inline; other files stay cards                                   | —                                      | `PreviewRenderer`              |
+| Reactions                     | **STUB**            | Reaction row reserved, 0 dp; hover toolbar has one disabled-with-`Soon` action | Empty state inside the reaction popout | `ReactionRow`, `MessageAction` |
+| Replies                       | **STUB**            | `Reply` menu item with `Soon`                                                  | —                                      | Message header slot            |
+| Threads                       | **STUB**            | "Open thread" item with `Soon`                                                 | —                                      | Rooms with `parentRoomId`      |
+| Edits / deletes               | **STUB**            | `Edit`/`Delete` menu items with `Soon`                                         | —                                      | sealed `MessageDisplayItem`    |
+| Pins                          | **STUB**            | Header overflow → "Pinned messages" opens stub page                            | Stub page W26                          | `PinnedStore`                  |
+| Search                        | **STUB**            | Header search icon opens stub panel                                            | Stub panel W20                         | `SearchService`                |
+| Mentions                      | **STUB**            | Mention rows hidden; `@` autocomplete shows `Soon`                             | —                                      | Annotations                    |
+| GIFs / stickers               | **STUB**            | Composer buttons hidden until the popout stubs exist                           | Stub popouts W19 sibling tabs          | Picker tabs                    |
+| Custom emoji                  | **STUB**            | Emoji picker exists, single "Emoji" tab                                        | Second tab "Server" with `Soon`        | Picker tabs                    |
+| Embeds / link previews        | **READY** (desktop) | Linked images and OG cards under the message; per-embed hide                   | —                                      | `EmbedRenderer`                |
 
 ### Presence & social
 

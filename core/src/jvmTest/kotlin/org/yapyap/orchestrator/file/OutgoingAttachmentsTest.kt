@@ -1,9 +1,16 @@
 package org.yapyap.orchestrator.file
 
-import kotlinx.coroutines.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.files.Path
@@ -20,7 +27,15 @@ import org.yapyap.orchestrator.store.DefaultMessageRepository
 import org.yapyap.orchestrator.store.DefaultRoomRepository
 import org.yapyap.persistence.YapYapDatabase
 import org.yapyap.persistence.openMemoryDatabase
-import org.yapyap.protocol.*
+import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.FileId
+import org.yapyap.protocol.LargeFileAbortReason
+import org.yapyap.protocol.MAX_FILE_NAME_BYTES
+import org.yapyap.protocol.MAX_FILE_NAME_CHARS
+import org.yapyap.protocol.MessageId
+import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.routing.file.port.FileCarrier
 import org.yapyap.routing.file.port.FileEvent
@@ -30,7 +45,13 @@ import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.testfixtures.importHeld
 import java.io.File
 import java.io.IOException
-import kotlin.test.*
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
@@ -75,6 +96,8 @@ private class RecordingDescriptorStore(
     override suspend fun markSourceLost(fileId: FileId) = delegate.markSourceLost(fileId)
 
     override suspend fun markHeld(descriptor: FileDescriptor) = delegate.markHeld(descriptor)
+
+    override suspend fun stored(): List<FileDescriptor> = delegate.stored()
 }
 
 /**
@@ -311,6 +334,7 @@ class OutgoingAttachmentsTest {
             }
 
             override suspend fun markSourceLost(fileId: FileId) = error("not used")
+            override suspend fun verifyHeld(fileId: FileId): Boolean = error("not used")
             override suspend fun adoptReceived(part: Path, manifest: FileManifest): Boolean = error("not used")
             override suspend fun delete(fileId: FileId) = error("not used")
             override suspend fun markDeleted(fileId: FileId) = error("not used")
@@ -323,6 +347,7 @@ class OutgoingAttachmentsTest {
             override suspend fun findById(fileId: FileId): FileDescriptor? = null
             override suspend fun deleted(): List<FileDescriptor> = emptyList()
             override suspend fun unreferenced(): List<FileDescriptor> = emptyList()
+            override suspend fun stored(): List<FileDescriptor> = emptyList()
         }
         val svc = DefaultOutgoingAttachments(
             racingStore,
@@ -551,6 +576,7 @@ class OutgoingAttachmentsTest {
             }
 
             override suspend fun markSourceLost(fileId: FileId) = error("not used")
+            override suspend fun verifyHeld(fileId: FileId): Boolean = error("not used")
             override suspend fun adoptReceived(part: Path, manifest: FileManifest): Boolean = error("not used")
             override suspend fun delete(fileId: FileId) = error("not used")
             override suspend fun markDeleted(fileId: FileId) = error("not used")
@@ -564,6 +590,7 @@ class OutgoingAttachmentsTest {
             override suspend fun findById(fileId: FileId): FileDescriptor? = if (++finds > 1) descriptor else null
             override suspend fun deleted(): List<FileDescriptor> = emptyList()
             override suspend fun unreferenced(): List<FileDescriptor> = emptyList()
+            override suspend fun stored(): List<FileDescriptor> = emptyList()
         }
         val svc = DefaultOutgoingAttachments(
             racingStore,

@@ -7,10 +7,12 @@ import org.yapyap.crypto.identity.LocalIdentity
 import org.yapyap.crypto.primitives.CryptoProvider
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.DagEngine
+import org.yapyap.orchestrator.file.FileChanges
 import org.yapyap.orchestrator.file.FileDescriptorReader
 import org.yapyap.orchestrator.file.FileReceiveReader
 import org.yapyap.orchestrator.file.FileUserControl
 import org.yapyap.orchestrator.file.OutgoingAttachments
+import org.yapyap.orchestrator.file.PendingFilePullReader
 import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.fold.room.RoomEventProjector
@@ -56,7 +58,7 @@ public interface OrchestratorRuntime {
     /** Chat list, headers, and room creation. */
     public val rooms: RoomService
 
-    /** Files: receive state, completed-file paths and transfer progress. */
+    /** Files: what this device has of each file, the stored-files list, download/cancel/delete. */
     public val files: FileTransferService
 
     /** Admin-gated global-event mutations. */
@@ -92,6 +94,8 @@ internal class DefaultOrchestratorRuntime(
     outgoingAttachments: OutgoingAttachments,
     fileReceives: FileReceiveReader,
     fileDescriptors: FileDescriptorReader,
+    filePulls: PendingFilePullReader,
+    fileChanges: List<FileChanges>,
     fileControl: FileUserControl,
     fileAccess: FileAccess,
 ) : OrchestratorRuntime {
@@ -112,10 +116,13 @@ internal class DefaultOrchestratorRuntime(
     )
 
     override val files = DefaultFileTransferService(
-        receives = fileReceives,
         descriptors = fileDescriptors,
+        receives = fileReceives,
+        pulls = filePulls,
+        messages = messageRepository,
         files = fileAccess,
         control = fileControl,
+        changes = fileChanges,
     )
 
     override val onboarding = DefaultOnboardingService(

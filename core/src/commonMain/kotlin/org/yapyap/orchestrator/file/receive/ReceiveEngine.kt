@@ -1,12 +1,17 @@
 package org.yapyap.orchestrator.file.receive
 
-import kotlinx.coroutines.*
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.io.files.Path
 import org.yapyap.crypto.primitives.CryptoProvider
 import org.yapyap.logging.AppLog
@@ -14,11 +19,30 @@ import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.logging.guarded
 import org.yapyap.orchestrator.OrchestratorConfig
-import org.yapyap.orchestrator.file.*
+import org.yapyap.orchestrator.file.FileCoverageReader
+import org.yapyap.orchestrator.file.FileDescriptorReader
+import org.yapyap.orchestrator.file.FileDescriptorStatus
+import org.yapyap.orchestrator.file.FileIds
+import org.yapyap.orchestrator.file.FileReceiveControl
+import org.yapyap.orchestrator.file.FileReceiveEvent
+import org.yapyap.orchestrator.file.FileReceiveRow
+import org.yapyap.orchestrator.file.FileReceiveStatus
+import org.yapyap.orchestrator.file.FileReceiveStore
+import org.yapyap.orchestrator.file.FileStore
+import org.yapyap.orchestrator.file.PendingFilePullReader
+import org.yapyap.orchestrator.file.ReceiveManifest
+import org.yapyap.orchestrator.file.StagedRange
 import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.envelopes.FileRequest
-import org.yapyap.routing.file.port.*
+import org.yapyap.routing.file.port.FileAppendResult
+import org.yapyap.routing.file.port.FileCoverage
+import org.yapyap.routing.file.port.FileFailureReason
+import org.yapyap.routing.file.port.FileIngestPort
+import org.yapyap.routing.file.port.FileIngestResult
+import org.yapyap.routing.file.port.FileManifest
+import org.yapyap.routing.file.port.FileOfferVerdict
+import org.yapyap.routing.file.port.FileRefusalReason
 import kotlin.concurrent.Volatile
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -38,6 +62,7 @@ private val ACTIVE = setOf(FileReceiveStatus.IN_FLIGHT, FileReceiveStatus.STALLE
 private val TERMINAL = setOf(
     FileReceiveStatus.FAILED,
     FileReceiveStatus.DECLINED,
+    FileReceiveStatus.NO_SPACE,
 )
 
 /**
@@ -161,7 +186,7 @@ internal class ReceiveEngine(
     /**
      * Durable held coverage for building a REQUEST (design §3.2, §9): the contiguous prefix plus
      * the capped missing ranges beyond it. Null when the file needs no request: held, DELETED,
-     * READY, or ended (DECLINED and FAILED wait for the user to re-open them).
+     * READY, or ended (FAILED, DECLINED and NO_SPACE wait for the user to re-open them).
      */
     override suspend fun heldCoverage(fileId: FileId): FileCoverage? {
         when (descriptors.findById(fileId)?.status) {
@@ -193,7 +218,7 @@ internal class ReceiveEngine(
     override suspend fun decline(fileId: FileId, now: Instant) {
         withFile(fileId) { out ->
             val row = receives.find(fileId) ?: return@withFile
-            if (row.status != FileReceiveStatus.READY) declineRow(row, now, out)
+            if (row.status != FileReceiveStatus.READY) declineRow(row, FileReceiveStatus.DECLINED, now, out)
         }
     }
 
@@ -405,7 +430,7 @@ internal class ReceiveEngine(
     /**
      * Free-space reservation (design §14): the OFFER fits only if free space minus the
      * outstanding `total − P` of every active receive holds it. Runs under the reservation
-     * mutex, so two OFFERs never both claim the same space. No space is DECLINED, so the
+     * mutex, so two OFFERs never both claim the same space. No space is NO_SPACE, so the
      * message trigger stops re-requesting; it is never retried automatically.
      */
     private suspend fun reserve(offer: FileManifest): FileOfferVerdict {
@@ -414,7 +439,7 @@ internal class ReceiveEngine(
             .sumOf { maxOf(0L, it.totalBytes - it.contiguousBytes) }
         files.createDirectories(paths.incomingDir)
         if (files.freeSpaceBytes(paths.incomingDir) - reserved < offer.totalBytes) {
-            receives.upsert(offeredRow(offer, FileReceiveStatus.DECLINED, now))
+            receives.upsert(offeredRow(offer, FileReceiveStatus.NO_SPACE, now))
             AppLog.info(
                 component = LogComponent.FILE,
                 event = LogEvent.FILE_RECEIVE_FAILED,
@@ -506,14 +531,24 @@ internal class ReceiveEngine(
         }
     }
 
-    /** DECLINED first: a failure in the cleanup below leaves leftovers recovery drops. Caller holds the lock. */
-    private suspend fun declineRow(row: FileReceiveRow, now: Instant, out: MutableList<FileReceiveEvent>) {
-        receives.updateStatus(row.fileId, FileReceiveStatus.DECLINED, now)
+    /**
+     * Ends [row] as [status] (DECLINED or NO_SPACE). The status is written first: a failure in the
+     * cleanup below leaves leftovers recovery drops. Caller holds the lock.
+     */
+    private suspend fun declineRow(
+        row: FileReceiveRow,
+        status: FileReceiveStatus,
+        now: Instant,
+        out: MutableList<FileReceiveEvent>,
+    ) {
+        receives.updateStatus(row.fileId, status, now)
         receives.deleteStagedByFile(row.fileId)
         writer.close(paths.part(row.fileId))
         files.delete(paths.part(row.fileId))
         if (row.status in ACTIVE) {
-            out += FileReceiveEvent.Failed(row.fileId, FileFailureReason.DECLINED)
+            val reason =
+                if (status == FileReceiveStatus.NO_SPACE) FileFailureReason.NO_SPACE else FileFailureReason.DECLINED
+            out += FileReceiveEvent.Failed(row.fileId, reason)
         }
     }
 
@@ -660,7 +695,7 @@ internal class ReceiveEngine(
 
     /**
      * The OFFER's reservation counted this file, but the disk can still fill from elsewhere. A
-     * receive that no longer fits is DECLINED (never retried automatically); false tells the
+     * receive that no longer fits is NO_SPACE (never retried automatically); false tells the
      * caller to end with its no-space result.
      */
     private suspend fun declineIfNoSpace(
@@ -670,7 +705,7 @@ internal class ReceiveEngine(
         out: MutableList<FileReceiveEvent>,
     ): Boolean {
         if (files.freeSpaceBytes(paths.incomingDir) >= bytes) return true
-        declineRow(row, now, out)
+        declineRow(row, FileReceiveStatus.NO_SPACE, now, out)
         AppLog.info(
             component = LogComponent.FILE,
             event = LogEvent.FILE_RECEIVE_FAILED,

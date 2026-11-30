@@ -41,6 +41,15 @@ internal data class MessageCursor(
     val messageId: MessageId,
 )
 
+/** The earliest message attaching [fileId]: where the file came from, for the files page. */
+internal data class AttachmentOrigin(
+    val fileId: FileId,
+    val messageId: MessageId,
+    val roomId: RoomId,
+    val senderAccountId: AccountId,
+    val createdAt: Instant,
+)
+
 internal interface MessageRepository {
 
     /** Insert a message; returns false if a row with the same message_id already exists (dedup). */
@@ -66,6 +75,9 @@ internal interface MessageRepository {
      * (no payload parsing), or null when no message references it.
      */
     suspend fun findFileAttachment(fileId: FileId): DagPayload.Attachment?
+
+    /** For every attached file, the earliest message referencing it, by `(created_at, message_id)`. */
+    suspend fun findFileOrigins(): List<AttachmentOrigin>
 
     suspend fun findById(messageId: MessageId): StoredMessage?
 
@@ -214,6 +226,19 @@ internal class DefaultMessageRepository(
                     fileName = row.file_name,
                     mimeType = row.mime_type,
                     totalBytes = row.total_bytes,
+                )
+            }
+        }
+
+    override suspend fun findFileOrigins(): List<AttachmentOrigin> =
+        withContext(dbDispatcher) {
+            queries.selectFileOrigins().executeAsList().map { row ->
+                AttachmentOrigin(
+                    fileId = row.file_id,
+                    messageId = row.message_id,
+                    roomId = row.room_id,
+                    senderAccountId = row.sender_account_id,
+                    createdAt = row.created_at_epoch_seconds,
                 )
             }
         }

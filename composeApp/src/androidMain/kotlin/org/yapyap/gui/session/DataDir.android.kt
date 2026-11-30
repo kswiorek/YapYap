@@ -15,5 +15,3 @@ actual fun dataDirOverride(): String? = null
 actual fun packagedAppDir(): String? = null
 
 actual fun userHome(): String? = null
-
-actual fun platformNotificationSink(): NotificationSink = NotificationSink.NoOp

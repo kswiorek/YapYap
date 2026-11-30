@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Link previews under messages and their settings (docs/gui/11-files-and-embeds.md §6). -->
+<resources>
+    <string name="embed_more">+%1$d more previews</string>
+    <string name="embed_hide">Hide preview</string>
+    <string name="desc_embed_image">Linked image</string>
+    <string name="settings_text_images">Text &amp; images</string>
+    <string name="settings_embeds">Show embeds and link previews</string>
+    <string name="settings_embeds_desc">Off shows plain links and fetches nothing</string>
+    <string name="settings_embed_cache_size">Preview cache size</string>
+    <string name="settings_embed_cache_size_desc">Images kept on this device for previews</string>
+    <string name="settings_embed_retention">Keep cached previews for</string>
+    <string name="settings_embed_retention_desc">Older previews are removed at startup</string>
+    <string name="settings_embed_per_message">Previews per message</string>
+    <string name="settings_embed_per_message_desc">More links are shown behind a button</string>
+    <string name="settings_keep_copy_up_to">Keep a copy of files up to</string>
+    <string name="settings_keep_copy_up_to_desc">Larger files you send are referenced, not copied</string>
+    <string name="settings_embed_clear">Clear cached previews</string>
+    <string name="settings_embed_clear_desc">Previews are cached unencrypted on this device.</string>
+    <string name="settings_embed_cleared">Cached previews cleared</string>
+    <string name="settings_embed_clear_failed">Could not clear cached previews</string>
+    <string name="settings_chip_days">%1$d days</string>
+</resources>

@@ -20,6 +20,7 @@ import org.yapyap.orchestrator.file.io.JvmFileAccess
 import org.yapyap.orchestrator.file.receive.ReceiveEngine
 import org.yapyap.orchestrator.file.receive.ReceivePaths
 import org.yapyap.orchestrator.pipeline.InboundMessagePipeline
+import org.yapyap.orchestrator.store.AttachmentOrigin
 import org.yapyap.orchestrator.store.MessageCursor
 import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.orchestrator.store.Room
@@ -616,16 +617,16 @@ class FilePullCoordinatorTest {
     }
 
     @Test
-    fun noSpace_isDeclinedAndNotReRequested() = runTest {
+    fun noSpace_isEndedAndNotReRequested() = runTest {
         val h = harness()
         val mid = MessageId(Uuid.random())
         h.messages.seed(textMessage(mid, senderAccount))
         h.messages.attachments[fileId] = listOf(mid)
         h.rooms.members[roomId to senderAccount] = FakeRoomRepository.Member(RoomMemberStatus.ACTIVE, null)
-        // Simulate a no-space DECLINED row (as the engine records on a full volume).
+        // Simulate a NO_SPACE row (as the engine records on a full volume).
         h.receives.upsert(
             FileReceiveRow(
-                fileId = fileId, status = FileReceiveStatus.DECLINED, totalBytes = 1_000L,
+                fileId = fileId, status = FileReceiveStatus.NO_SPACE, totalBytes = 1_000L,
                 contiguousBytes = 0L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
                 fileName = "img.jpg", mimeType = "image/jpeg", hashMismatches = 0,
                 createdAt = now, updatedAt = now,
@@ -637,7 +638,7 @@ class FilePullCoordinatorTest {
         h.pipeline.emit(IngestResult.Inserted(textMessage(mid, senderAccount)))
         advanceTimeBy(1.seconds)
         runCurrent()
-        assertNull(h.pending.find(fileId), "DECLINED is refused, never auto-resurrected")
+        assertNull(h.pending.find(fileId), "NO_SPACE is refused, never auto-resurrected")
         assertTrue(h.router.startedFiles.isEmpty())
         h.coordinator.stop()
     }
@@ -862,6 +863,8 @@ class FilePullCoordinatorTest {
         /** Mirrors `selectFileAttachment`: the earliest message's metadata columns. */
         override suspend fun findFileAttachment(fileId: FileId): DagPayload.Attachment? =
             referencingMessages(fileId).firstNotNullOfOrNull { attachmentRows[it to fileId] }
+
+        override suspend fun findFileOrigins(): List<AttachmentOrigin> = error("not used")
 
         /** Messages referencing [fileId] in the SQL order: `(created_at, message_id)` ascending. */
         private fun referencingMessages(fileId: FileId): List<MessageId> =

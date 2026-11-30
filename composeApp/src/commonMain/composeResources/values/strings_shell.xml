@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Shell chrome: room list, create room, onboarding cancel, brand. -->
+<resources>
+    <string name="app_name">YapYap</string>
+    <string name="roomlist_sent_file">sent a file: %1$s</string>
+    <string name="roomlist_gap_preview">…</string>
+    <plurals name="roomlist_member_count">
+        <item quantity="one">%1$d member</item>
+        <item quantity="other">%1$d members</item>
+    </plurals>
+    <string name="roomlist_mention_badge">!</string>
+    <string name="account_role_member">Member</string>
+    <string name="account_role_admin">Admin</string>
+    <string name="account_role_owner">Owner</string>
+    <string name="create_failed">Couldn\'t create the room.</string>
+    <string name="toast_onboarding_cancel_failed">Couldn\'t cancel onboarding — try again.</string>
+</resources>

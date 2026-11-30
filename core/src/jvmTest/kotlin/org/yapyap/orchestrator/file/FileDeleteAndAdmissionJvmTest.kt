@@ -439,26 +439,32 @@ class FileDeleteAndAdmissionJvmTest {
     }
 
     @Test
-    fun downloadFile_clearsDeclinedAndFailedReceives() = runTest {
+    fun downloadFile_clearsDeclinedNoSpaceAndFailedReceives() = runTest {
         val h = harness()
         val declined = manifestFor(bytesFor(4096, seed = 4))
+        val noSpace = manifestFor(bytesFor(4096, seed = 6))
         val failed = manifestFor(bytesFor(4096, seed = 5))
         h.receives.upsert(receiveRow(declined, FileReceiveStatus.DECLINED))
+        h.receives.upsert(receiveRow(noSpace, FileReceiveStatus.NO_SPACE))
         h.receives.upsert(receiveRow(failed, FileReceiveStatus.FAILED))
 
         h.coordinator.downloadFile(declined.fileId)
+        h.coordinator.downloadFile(noSpace.fileId)
         h.coordinator.downloadFile(failed.fileId)
 
         assertNull(h.receives.find(declined.fileId), "a DECLINED row is cleared")
+        assertNull(h.receives.find(noSpace.fileId), "a NO_SPACE row is cleared")
         assertNull(h.receives.find(failed.fileId), "a FAILED row is cleared")
-        assertEquals(PendingFilePullStatus.PENDING, h.pulls.find(declined.fileId)?.status)
-        assertEquals(PendingFilePullStatus.PENDING, h.pulls.find(failed.fileId)?.status)
+        for (ended in listOf(declined, noSpace, failed)) {
+            assertEquals(PendingFilePullStatus.PENDING, h.pulls.find(ended.fileId)?.status)
+        }
         assertEquals(
-            listOf(declined.fileId to true, failed.fileId to true),
+            listOf(declined.fileId to true, noSpace.fileId to true, failed.fileId to true),
             h.carrier.started,
-            "both downloads ask at once",
+            "every download asks at once",
         )
         assertIs<FileOfferVerdict.Accept>(h.engine.checkOffer(declined))
+        assertIs<FileOfferVerdict.Accept>(h.engine.checkOffer(noSpace))
         assertIs<FileOfferVerdict.Accept>(h.engine.checkOffer(failed))
     }
 
@@ -508,8 +514,8 @@ class FileDeleteAndAdmissionJvmTest {
         assertIs<FileOfferVerdict.Accept>(h.engine.checkOffer(active))
         assertEquals(FileReceiveStatus.IN_FLIGHT, h.receives.find(active.fileId)?.status)
 
-        // DECLINED and FAILED are refused even when a pull row exists.
-        for (status in listOf(FileReceiveStatus.DECLINED, FileReceiveStatus.FAILED)) {
+        // DECLINED, NO_SPACE and FAILED are refused even when a pull row exists.
+        for (status in listOf(FileReceiveStatus.DECLINED, FileReceiveStatus.NO_SPACE, FileReceiveStatus.FAILED)) {
             val ended = manifestFor(bytesFor(total.toInt(), seed = 9 + status.ordinal))
             h.pulls.upsertPending(ended.fileId, h.clock.now())
             h.receives.upsert(receiveRow(ended, status))

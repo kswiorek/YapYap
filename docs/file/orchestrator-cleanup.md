@@ -129,7 +129,8 @@ decides from state alone:
   relay copy is refused.
 - `deleteFile(fileId)`: 2.1.6.
 
-DECLINED narrows to a decision that was actually made: the user cancelled a download, or there was no space.
+DECLINED narrows to a decision that was actually made: the user cancelled a download, or there was no space (later
+split: no space is its own `NO_SPACE` status, [`gui-surface.md`](gui-surface.md) §3.6).
 It stays a stored row because, without it, a cancelled file below the limit could be re-admitted by a late
 copy once a pull row reappears.
 

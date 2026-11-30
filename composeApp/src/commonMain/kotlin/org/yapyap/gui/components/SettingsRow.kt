@@ -1,0 +1,47 @@
+package org.yapyap.gui.components
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import org.yapyap.gui.theme.yapColors
+import org.yapyap.gui.theme.yapType
+
+@Composable
+fun SettingsRow(
+    title: String,
+    description: String,
+    modifier: Modifier = Modifier,
+    control: @Composable () -> Unit,
+) {
+    // Flex row (`label flex:1 + control auto`), like Discord's 48 dp rows.
+    // fillMaxWidth is load-bearing: without it the Row wraps content and the
+    // control overlaps the label — one source of the "text overlaps itself" bug.
+    Row(
+        modifier = modifier.fillMaxWidth().padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            BasicText(
+                title,
+                style = yapType.bodySmMedium.copy(color = yapColors.textDefault),
+            )
+            if (description.isNotBlank()) {
+                BasicText(
+                    description,
+                    style = yapType.bodyXs.copy(color = yapColors.textMuted),
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        control()
+    }
+}

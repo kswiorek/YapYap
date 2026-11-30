@@ -880,8 +880,8 @@ The same rule runs for both classes:
 **Reserve before accepting.** The engine reserves `<fileId>.part` at `totalBytes` with an **explicit free-space
 check**. Preallocation is sparse on most filesystems, so it stats the volume, not the file.
 
-- Insufficient space → the OFFER is refused and the receive goes DECLINED.
-- A mid-write ENOSPC → a clean failure, and the live hops are CANCELled.
+- Insufficient space → the OFFER is refused and the receive goes NO_SPACE.
+- A mid-write ENOSPC → a clean failure (NO_SPACE), and the live hops are CANCELled.
 
 **Downloading is local.**
 
@@ -971,9 +971,8 @@ sync): a message references a `fileId` with no completed local file and no recei
       just as the sync coordinator's rows never schedule (routing's `sync_attempts` owns that).
 - **STALLED is re-requestable**: something broke, so try again (a hash mismatch below the retry limit lands here too,
   §8). A stalled file re-asks once, not on every sweep, so routing's backoff holds.
-- **DECLINED and FAILED are refused.** A file the user cancelled a download of, or one that exhausted its retries, is
-  never
-  auto-resurrected; it needs a user re-open.
+- **DECLINED, NO_SPACE and FAILED are refused.** A file the user cancelled a download of, one that did not fit, or one
+  that exhausted its retries, is never auto-resurrected; it needs a user re-open.
 - **Dedup by `fileId`**: message duplicates create one row.
 
 **One candidate at a time, never parallel.** Parallel asks would make N devices each serve the entire file, which is the
@@ -1082,6 +1081,14 @@ requires the choice:
 Either way the store (`FileStore`) owns its directory layout; the orchestrator **vends sources and metadata to the
 GUI** for rendering, and the GUI never writes into the store. Hashing 100 GB takes minutes, so the message is published
 once the `fileId` is known, and the GUI reads the per-file progress and final state from the `outgoingSends` reports.
+
+**What the GUI reads** ([`gui-surface.md`](gui-surface.md)). A message's attachments ride on its display item
+(`MessageDisplayItem.Text.attachments`), never as items of their own. What this device has of a file is one
+`FileState` (`fileState`): available with its source, receiving, requesting, not downloaded, no space, or failed.
+`storedFiles` lists everything this device stores (copies, references and downloads in progress, not DELETED markers)
+with the message each came from, so the files page is where storage is cleared. `fileChanges` names a file whenever
+its descriptor, receive or pull row is written. A HELD file whose bytes are gone reads as not downloaded, and
+`downloadFile` marks it SOURCE_LOST and fetches it again.
 
 **A report per send.** `sendMessage` accepts a send with files and returns before any hashing; a report keyed by send
 id carries every picked file, its per-file progress and its final state. The report survives success or failure until
@@ -1199,7 +1206,7 @@ own traffic.
 |                             | `port/` — the orchestrator seam: `FileCarrier`, `FilePlaintextSource`, `FileIngestPort`, `FileRequestSource` and their types                                                                                                                                                                                                                                                                                                                                |
 | `routing/store`             | the file stores, each named for its type: `FileSealStore`, `FileTransferStore`, `FileIncomingStore` (incoming seals, every incoming hop, the relay's ciphertext), `FilePullAttemptStore` (with its candidate views); data types in `FileStoreTypes.kt`                                                                                                                                                                                                      |
 | `orchestrator/file`         | the file machinery: `FileIds` block hashing, descriptors, the block-checking plaintext source, the file store (copies and references, delete, §10), the receive engine (`receive/`: coverage, staging, checkpoints, block verification, READY), the auto-download decision, the pull trigger and coordinator, the serve gate; stores: `file_descriptors`, `file_receives`, `file_receive_chunks`, `pending_file_pulls`; the DAG fills `message_attachments` |
-| `orchestrator/runtime/file` | the GUI-facing facade `FileTransferService` over `orchestrator/file`. Sending goes through `MessagingService.sendMessage` with picked files; progress display and open land with the GUI surface ([`../gui-api.md`](../gui-api.md))                                                                                                                                                                                                                         |
+| `orchestrator/runtime/file` | the GUI-facing facade `FileTransferService` over `orchestrator/file`: per-file `FileState`, `storedFiles`, `fileChanges`, download/cancel/delete. Sending goes through `MessagingService.sendMessage` with picked files ([`../gui-api.md`](../gui-api.md), [`gui-surface.md`](gui-surface.md))                                                                                                                                                              |
 | `orchestrator/file/io`      | the chunk-shaped read/write boundary over kotlinx.io, plus the positioned read (§11)                                                                                                                                                                                                                                                                                                                                                                        |
 | `transport/webrtc`          | a file channel kind opened per pull by either side, carrying raw frames; `awaitBufferedBelow`; channel close events                                                                                                                                                                                                                                                                                                                                         |
 | `wiring`                    | `FileLimits` (chunk size, large frame size, seal budget, chained from the transport limits like `MessageLimits`); the storage-pledge split; the config invariants                                                                                                                                                                                                                                                                                           |
@@ -1233,7 +1240,7 @@ file_descriptors (                              -- the permanent store index: wh
   created_at
 )
 file_receives (                                 -- receive state, fileId-scoped; every hop merges here
-  file_id PK, status,                           -- IN_FLIGHT | STALLED | READY | FAILED | DECLINED
+  file_id PK, status,                           -- IN_FLIGHT | STALLED | READY | FAILED | DECLINED | NO_SPACE
   total_bytes, contiguous_bytes,                -- P: the checkpoint, truth over the .part; every block below P verified
   block_size, block_hashes BLOB,                -- from the OFFER, checked against file_id; always present
   file_name, mime_type, hash_mismatches,
@@ -1306,8 +1313,8 @@ See [`transfer states.mmd`](transfer%20states.mmd). Compact listing:
       origins.
     - IN_FLIGHT → STALLED on a block mismatch below `fileHashRetryLimit` (`.part` truncated to the block's start);
       → FAILED at the limit.
-  - DECLINED when there is no space (at the OFFER, or when a drain or pull write no longer fits), or when the user
-    cancels the download. This is local and re-openable by `downloadFile`.
+  - NO_SPACE when there is no space (at the OFFER, or when a drain or pull write no longer fits); DECLINED when the
+    user cancels the download. Both are local and re-openable by `downloadFile`; neither is retried by itself.
     - IN_FLIGHT → STALLED when there is no prefix progress within `fileStallTimeout`: REQUEST re-opens, even one that
       had
       run out of holders, and live hops are left alone.
@@ -1441,7 +1448,8 @@ retry, park and expiry behaviour are reused unchanged.
    its
    own `transferId`-scoped row, whatever its sink.
 10. **One REQUEST candidate at a time.**
-11. **STALLED is re-requestable; DECLINED and FAILED are refused**, never auto-resurrected. The gap trigger opens a
+11. **STALLED is re-requestable; DECLINED, NO_SPACE and FAILED are refused**, never auto-resurrected. The gap trigger
+    opens a
     REQUEST and cancels no hop.
 12. **Every hop's signature is verified before anything is stored.** A chunk without a live incoming hop is DECLINED at
     the inbound face and never stored.
@@ -1619,7 +1627,7 @@ Also deferred:
 - replacing the positioned read with kotlinx.io #241;
 - bare transfers: a separate table, if a GUI-only send without a message ever needs one;
 - relay storage presets (tens of GB for always-on nodes);
-- the GUI file surface and its API contract (send, progress, cancel), to be written with the GUI work;
+- the GUI file actions on mobile (desktop is built, [`../gui/11-files-and-embeds.md`](../gui/11-files-and-embeds.md));
 - the orchestrator-side review and umbrella naming ([`cleanup.md`](cleanup.md) §6).
 
 ## 19. Test matrix

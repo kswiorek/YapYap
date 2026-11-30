@@ -1,16 +1,26 @@
 package org.yapyap.gui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 
-/** Stub page: real chrome + placeholder content + Soon chip (03-ux-patterns.md §8.2). */
+/** Stub page: real chrome + placeholder content + Soon chip (docs/gui/03-ux-patterns.md §8.2). */
 @Composable
 fun StubPage(
     title: String,
@@ -32,7 +42,7 @@ fun StubPage(
                     title,
                     style = yapType.headingXl.copy(
                         color = colors.textStrong,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        textAlign = TextAlign.Center,
                     ),
                 )
                 Spacer(Modifier.width(8.dp))
@@ -43,7 +53,7 @@ fun StubPage(
                 headline,
                 style = yapType.headingSm.copy(
                     color = colors.textDefault,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    textAlign = TextAlign.Center,
                 ),
             )
             Spacer(Modifier.height(8.dp))
@@ -51,7 +61,7 @@ fun StubPage(
                 explanation,
                 style = yapType.bodySm.copy(
                     color = colors.textMuted,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    textAlign = TextAlign.Center,
                 ),
             )
         }

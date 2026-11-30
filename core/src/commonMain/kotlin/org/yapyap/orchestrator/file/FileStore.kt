@@ -53,6 +53,13 @@ internal interface FileStore {
     suspend fun markSourceLost(fileId: FileId)
 
     /**
+     * True when [fileId] is HELD and its bytes can still be read. A HELD descriptor whose bytes
+     * are gone (a copy removed by hand, a moved original) is marked SOURCE_LOST first, so it can be
+     * fetched again.
+     */
+    suspend fun verifyHeld(fileId: FileId): Boolean
+
+    /**
      * Completes a receive: moves [part] to the store's final path, fsyncs the directory and
      * records the COPY descriptor. A missing [part] with the final file present completes too.
      * False when neither exists.
@@ -171,6 +178,14 @@ internal class DefaultFileStore(
     override suspend fun markSourceLost(fileId: FileId) {
         // Guarded transition: a DELETED marker must never turn back into "merely missing".
         descriptors.markSourceLost(fileId)
+    }
+
+    override suspend fun verifyHeld(fileId: FileId): Boolean {
+        val descriptor = descriptors.findById(fileId) ?: return false
+        if (descriptor.status != FileDescriptorStatus.HELD) return false
+        if (files.size(descriptor.source) != null) return true
+        descriptors.markSourceLost(fileId)
+        return false
     }
 
     override suspend fun adoptReceived(part: Path, manifest: FileManifest): Boolean {

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="attachment_open">Open</string>
+    <string name="attachment_save_copy">Save a copy</string>
+    <string name="attachment_download">Download</string>
+    <string name="attachment_cancel">Cancel</string>
+    <string name="attachment_requesting">Requesting…</string>
+    <string name="attachment_unavailable">No one online has this file yet</string>
+    <string name="attachment_waiting_source">Waiting for a source…</string>
+    <string name="attachment_receiving">%1$s of %2$s</string>
+    <string name="attachment_no_space">Not enough space</string>
+    <string name="attachment_failed">Download failed</string>
+    <string name="attachment_open_failed">Couldn't open the file.</string>
+    <string name="attachment_save_failed">Couldn't save the copy.</string>
+    <string name="desc_image_preview">Image attachment %1$s</string>
+    <string name="desc_lightbox_image">Full-size image %1$s</string>
+    <string name="tray_keep_copy">Keep a copy</string>
+    <string name="desc_tray_remove">Remove %1$s</string>
+    <string name="drop_to_attach">Drop to attach</string>
+    <string name="sending_file_progress">%1$s — %2$s of %3$s</string>
+    <string name="sending_file_refused">%1$s — %2$s</string>
+    <string name="sending_preparing">Preparing…</string>
+    <string name="sending_all_refused">None of the files could be sent.</string>
+    <string name="sending_cancel">Cancel</string>
+</resources>

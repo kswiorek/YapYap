@@ -23,12 +23,24 @@ import org.yapyap.persistence.YapYapDatabase
 import org.yapyap.persistence.openMemoryDatabase
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.blockSizeFor
-import org.yapyap.routing.file.port.*
+import org.yapyap.routing.file.port.FileAppendResult
+import org.yapyap.routing.file.port.FileIngestResult
+import org.yapyap.routing.file.port.FileManifest
+import org.yapyap.routing.file.port.FileOfferVerdict
+import org.yapyap.routing.file.port.FileRefusalReason
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.TestFileIds
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.testfixtures.importHeld
-import kotlin.test.*
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -759,8 +771,8 @@ class FileReceiveEngineJvmTest {
         val (fileId, blockSize, hashes) = sampleFile(total)
         val refused = h.engine.checkOffer(offerFor(h, fileId, total, blockSize, hashes))
         assertEquals(FileRefusalReason.NO_SPACE, assertIs<FileOfferVerdict.Refuse>(refused).reason)
-        assertEquals(FileReceiveStatus.DECLINED, h.receives.find(fileId)?.status)
-        assertNull(h.engine.heldCoverage(fileId), "a no-space DECLINED file is not re-requested")
+        assertEquals(FileReceiveStatus.NO_SPACE, h.receives.find(fileId)?.status)
+        assertNull(h.engine.heldCoverage(fileId), "a NO_SPACE file is not re-requested")
     }
 
     @Test
@@ -964,7 +976,7 @@ class FileReceiveEngineJvmTest {
     }
 
     @Test
-    fun fetchAppend_diskFull_declinesTheReceive() = runTest {
+    fun fetchAppend_diskFull_endsTheReceiveAsNoSpace() = runTest {
         var free = Long.MAX_VALUE
         val filling = object : FileAccess by JvmFileAccess() {
             override suspend fun freeSpaceBytes(directory: Path): Long = free
@@ -983,9 +995,9 @@ class FileReceiveEngineJvmTest {
                 bytes.copyOfRange(256 * 1024, 512 * 1024)
             )
         )
-        assertEquals(FileReceiveStatus.DECLINED, h.receives.find(fileId)?.status)
+        assertEquals(FileReceiveStatus.NO_SPACE, h.receives.find(fileId)?.status)
         assertNull(h.files.fileSize(h.paths.part(fileId)))
-        assertEquals(listOf(fileId to org.yapyap.routing.file.port.FileFailureReason.DECLINED), h.ends.cancels)
+        assertEquals(listOf(fileId to org.yapyap.routing.file.port.FileFailureReason.NO_SPACE), h.ends.cancels)
     }
 
     @Test

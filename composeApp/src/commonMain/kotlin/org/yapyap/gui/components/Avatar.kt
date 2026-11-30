@@ -12,8 +12,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.protocol.AccountId
 
@@ -39,10 +42,10 @@ fun Avatar(
     ) {
         BasicText(
             initials,
-            style = androidx.compose.ui.text.TextStyle(
+            style = TextStyle(
                 color = Color.White,
-                fontSize = (size.value * 0.38f).toSp(),
-                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                fontSize = (size.value * 0.38f).sp,
+                fontWeight = FontWeight.SemiBold,
             ),
         )
     }
@@ -62,7 +65,7 @@ fun StatusDot(
     }
     val ring = when (online) {
         null -> colors.statusOffline
-        else -> null
+        true, false -> null
     }
     Box(
         modifier = modifier
@@ -80,19 +83,21 @@ private fun circleRingBrush(color: Color): Brush = Brush.radialGradient(
     1.0f to color,
 )
 
+/** Two-stop gradient pairs (ARGB) a generated avatar picks from by a hash of its seed. */
+private val avatarPalette: List<Pair<Long, Long>> = listOf(
+    0xFFFF4A74 to 0xFF9B5CF6,
+    0xFF3BA55D to 0xFF2D7D46,
+    0xFFED4245 to 0xFF9B2C2C,
+    0xFFFEA02A to 0xFFC26E0A,
+    0xFF57F287 to 0xFF1F8A4C,
+    0xFF1ABC9C to 0xFF0E7461,
+    0xFF3498DB to 0xFF1D5F8A,
+    0xFFE91E63 to 0xFF8E1240,
+)
+
 private fun gradientFor(seed: String): Pair<Color, Color> {
-    val palette = listOf(
-        0xFFFF4A74 to 0xFF9B5CF6,
-        0xFF3BA55D to 0xFF2D7D46,
-        0xFFED4245 to 0xFF9B2C2C,
-        0xFFFEA02A to 0xFFC26E0A,
-        0xFF57F287 to 0xFF1F8A4C,
-        0xFF1ABC9C to 0xFF0E7461,
-        0xFF3498DB to 0xFF1D5F8A,
-        0xFFE91E63 to 0xFF8E1240,
-    )
-    val idx = (seed.fold(0) { acc, c -> acc * 31 + c.code } and 0x7FFFFFFF) % palette.size
-    val (a, b) = palette[idx]
+    val idx = (seed.fold(0) { acc, c -> acc * 31 + c.code } and 0x7FFFFFFF) % avatarPalette.size
+    val (a, b) = avatarPalette[idx]
     return Color(a) to Color(b)
 }
 
@@ -104,5 +109,3 @@ private fun initialsOf(name: String): String {
     return "$first$second"
 }
 
-private fun Float.toSp(): androidx.compose.ui.unit.TextUnit =
-    androidx.compose.ui.unit.TextUnit(value = this, type = androidx.compose.ui.unit.TextUnitType.Sp)

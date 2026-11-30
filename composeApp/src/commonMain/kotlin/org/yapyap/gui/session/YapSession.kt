@@ -9,12 +9,18 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.io.files.Path
+import org.jetbrains.compose.resources.getString
 import org.yapyap.gui.prefs.UiPreferencesController
 import org.yapyap.orchestrator.NodeMode
 import org.yapyap.orchestrator.Orchestrator
 import org.yapyap.wiring.LoopbackTransport
 import org.yapyap.wiring.OrchestratorFactory
-import kotlin.concurrent.Volatile
+import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.prefs_write_failed
+import yapyap.composeapp.generated.resources.session_nothing_to_reset
+import yapyap.composeapp.generated.resources.session_reset_failed
+import yapyap.composeapp.generated.resources.session_restart_failed
+import yapyap.composeapp.generated.resources.session_startup_failed
 import kotlin.time.Clock
 
 /**
@@ -31,22 +37,34 @@ class YapSession(
     writePrefs: (String) -> Unit,
 ) {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    val prefsController = UiPreferencesController(scope, readPrefs, writePrefs)
+    val prefsController = UiPreferencesController(
+        scope,
+        readPrefs,
+        writePrefs,
+        onWriteError = { scope.launch { showToast(getString(Res.string.prefs_write_failed), ToastKind.Error) } },
+    )
 
-    @Volatile
-    var orchestrator: Orchestrator? = null
-        private set
     private val _orchestratorFlow = MutableStateFlow<Orchestrator?>(null)
 
-    /** Collectable handle — plain `orchestrator` is only set once and never triggers recomposition. */
+    /** The orchestrator once [start] has created it; collect it to react to its creation. */
     val orchestratorFlow: StateFlow<Orchestrator?> = _orchestratorFlow.asStateFlow()
+
+    val orchestrator: Orchestrator? get() = _orchestratorFlow.value
+
+    private val _windowFocused = MutableStateFlow(true)
+
+    /** Whether the app window has focus; message notifications are suppressed while it does. */
+    val windowFocused: StateFlow<Boolean> = _windowFocused.asStateFlow()
+
+    fun setWindowFocused(focused: Boolean) {
+        _windowFocused.value = focused
+    }
 
     private val _toast = MutableStateFlow<ToastMessage?>(null)
     val toast: StateFlow<ToastMessage?> = _toast.asStateFlow()
 
-    // Setup outputs that must survive navigation: completeSetup() flips the
-    // orchestrator to Running BEFORE returning, so SetupScreen is already gone
-    // when the result arrives. Park them here; AppRoot/MainShell render them.
+    // Setup outputs that must survive navigation: completeSetup() flips the orchestrator to
+    // Running before returning, so SetupScreen is already gone when the result arrives.
     private val _pendingRecoveryKey = MutableStateFlow<String?>(null)
     val pendingRecoveryKey: StateFlow<String?> = _pendingRecoveryKey.asStateFlow()
 
@@ -84,43 +102,40 @@ class YapSession(
         scope.launch {
             val orch = orchestrator
             if (orch == null) {
-                showToast("Nothing to reset", ToastKind.Error)
+                showToast(getString(Res.string.session_nothing_to_reset), ToastKind.Error)
                 return@launch
             }
-            runCatching { orch.stop() }
-            val reset = runCatching { orch.resetApp() }
-            if (reset.isFailure) {
-                showToast("Reset failed: ${reset.exceptionOrNull()?.message}", ToastKind.Error)
+            // A failed stop is not fatal: resetApp() refuses a running core and reports that itself.
+            runGuarded { orch.stop() }
+            if (runGuarded { orch.resetApp() }.isFailure) {
+                showToast(getString(Res.string.session_reset_failed), ToastKind.Error)
                 return@launch
             }
-            runCatching { orch.start() }.onFailure {
-                showToast("Restart failed: ${it.message}", ToastKind.Error)
+            if (runGuarded { orch.start() }.isFailure) {
+                showToast(getString(Res.string.session_restart_failed), ToastKind.Error)
             }
         }
     }
-    /** Create the orchestrator and boot. Safe to call repeatedly; re-calls re-run start(). */
+
+    /**
+     * Creates the orchestrator on the first call and boots it. Later calls re-run `start()` on the
+     * same instance: resetApp() lands in Stopped, and core start() is idempotent (it reopens
+     * vault.db and re-diagnoses into SetupRequired).
+     */
     fun start() {
-        val existing = orchestrator
-        if (existing != null) {
-            // New core flow: resetApp() lands in Stopped, so Restart must re-run
-            // start() on the same instance (it reopens vault.db and re-diagnoses
-            // into SetupRequired). Core start() is idempotent.
-            scope.launch {
-                runCatching { existing.start() }.onFailure { showToast("Startup failed: ${it.message}") }
-            }
-            return
-        }
-        val orch = OrchestratorFactory(dataDirectory, NodeMode.FULL_CLIENT, loopback, keyringNamespace).create()
-        orchestrator = orch
-        _orchestratorFlow.value = orch
+        val orch = orchestrator
+            ?: OrchestratorFactory(dataDirectory, NodeMode.FULL_CLIENT, loopback, keyringNamespace).create()
+                .also { _orchestratorFlow.value = it }
         scope.launch {
-            runCatching { orch.start() }.onFailure { showToast("Startup failed: ${it.message}") }
+            if (runGuarded { orch.start() }.isFailure) {
+                showToast(getString(Res.string.session_startup_failed), ToastKind.Error)
+            }
         }
     }
 
     fun stop() {
         scope.launch {
-            runCatching { orchestrator?.stop() }
+            runGuarded { orchestrator?.stop() }
             prefsController.flush()
         }.invokeOnCompletion { scope.cancel() }
     }
@@ -132,9 +147,9 @@ class YapSession(
      * control connection). Callers cap it with a timeout and exit regardless.
      */
     suspend fun awaitStop() {
-        runCatching { orchestrator?.stop() }
-        runCatching { prefsController.flush() }
-        runCatching { scope.cancel() }
+        runGuarded { orchestrator?.stop() }
+        runGuarded { prefsController.flush() }
+        scope.cancel()
     }
 }
 

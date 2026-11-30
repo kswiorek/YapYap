@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_role_member">member</string>
+    <string name="settings_role_admin">admin</string>
+    <string name="settings_role_owner">owner</string>
+    <string name="settings_status_active">active</string>
+    <string name="settings_status_banned">banned</string>
+    <string name="settings_device_apple">apple</string>
+    <string name="settings_device_android">android</string>
+    <string name="settings_device_desktop">desktop</string>
+    <string name="settings_device_headless">headless</string>
+    <string name="settings_reset_warning">This wipes local data and returns to setup.</string>
+    <string name="settings_notify_focused">Notify while focused</string>
+    <string name="settings_notify_focused_desc">Alert even when the window is in front</string>
+    <string name="settings_keys_switcher">Ctrl/Cmd+K</string>
+    <string name="settings_keys_new_room">Ctrl/Cmd+N</string>
+    <string name="settings_keys_close">Esc</string>
+    <string name="settings_keys_prev_next">Alt+↑/↓</string>
+    <string name="settings_keys_settings">Ctrl/Cmd+,</string>
+    <string name="settings_keys_mark_read">Shift+Esc</string>
+</resources>

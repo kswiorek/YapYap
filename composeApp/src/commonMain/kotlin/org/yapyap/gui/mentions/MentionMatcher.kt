@@ -2,9 +2,10 @@ package org.yapyap.gui.mentions
 
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
+import kotlin.uuid.Uuid
 
 /**
- * Mention token grammar (§7): `@<64-hex AccountId>`, `@everyone`, `#<RoomId UUID>`.
+ * Mention token grammar: `@<64-hex AccountId>`, `@everyone`, `#<RoomId UUID>`.
  * Pure functions over plain message text — the backend never interprets these.
  *
  * AccountId.id is SHA-256 hex (exactly 64 lowercase hex chars); RoomId wraps a UUID
@@ -38,7 +39,7 @@ object MentionMatcher {
         ROOM_REF.findAll(text).forEach { m ->
             runCatching {
                 out += Token.RoomRef(
-                    RoomId(kotlin.uuid.Uuid.parse(m.value.substring(1).lowercase())),
+                    RoomId(Uuid.parse(m.value.substring(1).lowercase())),
                     m.range,
                 )
             }
@@ -57,15 +58,4 @@ object MentionMatcher {
     fun mentionsMe(text: String, localId: AccountId): Boolean =
         EVERYONE.containsMatchIn(text) ||
                 find(text).any { it is Token.Mention && it.accountId == localId }
-
-    /** Plain-text preview: substitute id tokens with display names so the room list
-     *  never shows raw hex. Unknown ids → "@unknown". */
-    fun toPreviewText(text: String, names: Map<AccountId, String>): String {
-        var out = text
-        find(out).filterIsInstance<Token.Mention>().reversed().forEach { tok ->
-            val name = names[tok.accountId] ?: "unknown"
-            out = out.replaceRange(tok.range, "@$name")
-        }
-        return out
-    }
 }

@@ -3,6 +3,7 @@ package org.yapyap.orchestrator.runtime.message
 import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.FileId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import kotlin.time.Instant
@@ -14,20 +15,17 @@ public sealed interface MessageDisplayItem {
     public val accountId: AccountId
     public val timestamp: Instant
 
+    /**
+     * A message: its text and the files attached to it. [text] may be empty when the message only
+     * carries files. Whether an attachment is on this device is not part of the message: read it
+     * per file from `FileTransferService.fileState`.
+     */
     public data class Text(
         override val messageId: MessageId,
         override val accountId: AccountId,
         override val timestamp: Instant,
         val text: String,
-    ) : MessageDisplayItem
-
-    public data class File(
-        override val messageId: MessageId,
-        override val accountId: AccountId,
-        override val timestamp: Instant,
-        val fileId: String,
-        val fileName: String,
-        val fileSize: Long,
+        val attachments: List<MessageAttachment>,
     ) : MessageDisplayItem
 
     public data class Gap(
@@ -37,6 +35,17 @@ public sealed interface MessageDisplayItem {
         val missingPrevIds: List<MessageId>,
     ) : MessageDisplayItem
 }
+
+/**
+ * One file attached to a message: what the message itself says about it (design §3.1), never
+ * local state.
+ */
+public data class MessageAttachment(
+    val fileId: FileId,
+    val fileName: String,
+    val mimeType: String?,
+    val totalBytes: Long,
+)
 
 public data class Message(
     val content: String,

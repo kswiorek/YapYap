@@ -36,6 +36,7 @@ import org.yapyap.orchestrator.file.io.JvmFileAccess
 import org.yapyap.orchestrator.file.receive.ReceiveEngine
 import org.yapyap.orchestrator.file.receive.ReceivePaths
 import org.yapyap.orchestrator.runtime.file.DefaultFileTransferService
+import org.yapyap.orchestrator.runtime.file.FileState
 import org.yapyap.orchestrator.store.DefaultMessageRepository
 import org.yapyap.persistence.YapYapDatabase
 import org.yapyap.persistence.openMemoryDatabase
@@ -282,11 +283,14 @@ class FileSmallPushLiveIntegrationTest {
             DefaultFilePlaintextSource(bobDescriptors, bobFileStore, files, crypto),
             bobDb,
         )
-        // Bob only reads receive state here; download and cancel are not exercised.
+        // Bob only reads file state here; download and cancel are not exercised.
         val bobFiles = DefaultFileTransferService(
-            receives = bobReceives,
             descriptors = bobDescriptors,
+            receives = bobReceives,
+            pulls = bobPulls,
+            messages = DefaultMessageRepository(bobDb),
             files = files,
+            changes = emptyList(),
             control = object : FileUserControl {
                 override suspend fun downloadFile(fileId: FileId) = error("not used")
                 override suspend fun cancelDownload(fileId: FileId) = error("not used")
@@ -332,18 +336,18 @@ class FileSmallPushLiveIntegrationTest {
 
                 aliceRouter.files.pushFile(fileId, bobAccount)
 
-                val maybeSnapshot = withTimeout(240.seconds) {
-                    var latest = bobFiles.receiveState(fileId)
-                    while (latest?.status != FileReceiveStatus.READY) {
+                val available = withTimeout(240.seconds) {
+                    var latest = bobFiles.fileState(fileId)
+                    while (latest !is FileState.Available) {
                         delay(1.seconds)
                         // Keep the frozen FakeClock moving so parked outbox rows become due
                         // and retry once the Tor links are open.
                         clock.advanceBy(5.seconds)
-                        latest = bobFiles.receiveState(fileId)
+                        latest = bobFiles.fileState(fileId)
                     }
                     latest
                 }
-                val snapshot = assertNotNull(maybeSnapshot, "receive must reach READY")
+                val snapshot = assertNotNull(bobReceives.find(fileId), "receive must reach READY")
                 assertEquals(fileId, snapshot.fileId)
                 assertEquals(FileReceiveStatus.READY, snapshot.status)
                 assertEquals(descriptor.totalBytes, snapshot.totalBytes)
@@ -352,10 +356,7 @@ class FileSmallPushLiveIntegrationTest {
                 // New wiring (R1.4): no coordinator in this harness, answer authors directly.
                 bobRouter.files.endIncoming(fileId, FileReceiveEnd.Ready)
 
-                val finalPath = (assertNotNull(
-                    bobFiles.localFile(fileId),
-                    "READY file must vend a local path",
-                ) as FileSource.LocalPath).path
+                val finalPath = (available.source as FileSource.LocalPath).path
                 val stored = files.openPositionedReader(finalPath).use { reader ->
                     val out = ByteArray(original.size)
                     var got = 0

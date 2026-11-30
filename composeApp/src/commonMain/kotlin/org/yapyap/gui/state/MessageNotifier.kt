@@ -1,0 +1,76 @@
+package org.yapyap.gui.state
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.getString
+import org.yapyap.gui.markdown.DiscordMarkdownTransformer
+import org.yapyap.gui.prefs.UiPreferences
+import org.yapyap.gui.session.NotificationSink
+import org.yapyap.gui.session.YapSession
+import org.yapyap.orchestrator.runtime.OrchestratorRuntime
+import org.yapyap.orchestrator.runtime.identity.AccountView
+import org.yapyap.orchestrator.runtime.message.IncomingMessageEvent
+import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
+import org.yapyap.orchestrator.runtime.room.RoomDetails
+import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.files_unknown_sender
+import yapyap.composeapp.generated.resources.notify_sent_file
+import yapyap.composeapp.generated.resources.notify_title
+import yapyap.composeapp.generated.resources.room_empty_title
+
+/**
+ * Raises a system notification for each incoming message from someone else, unless the room is
+ * muted, desktop notifications are off, or the window has focus (and "notify when focused" is off).
+ */
+class MessageNotifier(
+    private val scope: CoroutineScope,
+    private val events: Flow<IncomingMessageEvent>,
+    private val accounts: StateFlow<List<AccountView>>,
+    private val localAccount: StateFlow<AccountView?>,
+    private val rooms: StateFlow<List<RoomDetails>>,
+    private val prefs: StateFlow<UiPreferences>,
+    private val windowFocused: StateFlow<Boolean>,
+    private val sink: NotificationSink,
+) {
+    constructor(scope: CoroutineScope, runtime: OrchestratorRuntime, session: YapSession) : this(
+        scope = scope,
+        events = runtime.messaging.incomingMessageEvents,
+        accounts = runtime.identity.accounts,
+        localAccount = runtime.identity.localAccount,
+        rooms = runtime.rooms.rooms,
+        prefs = session.prefsController.prefs,
+        windowFocused = session.windowFocused,
+        sink = session.notificationSink,
+    )
+
+    fun start() {
+        scope.launch { events.collect { notify(it) } }
+    }
+
+    private suspend fun notify(event: IncomingMessageEvent) {
+        val localId = localAccount.value?.accountId
+        val current = prefs.value
+        val audible = current.notifications.desktopNotifications &&
+                roomKey(event.roomId) !in current.mutedRooms &&
+                (!windowFocused.value || current.notifications.notifyWhenFocused)
+        if (event.senderAccountId == localId || !audible) return
+        val body = bodyOf(event.item) ?: return
+        val names = accounts.value.associate { it.accountId to it.displayName }
+        val sender = names[event.senderAccountId] ?: getString(Res.string.files_unknown_sender)
+        val room = rooms.value.firstOrNull { it.roomId == event.roomId }
+            ?.let { roomTitle(it, names, localId) }
+            .orEmpty()
+            .ifBlank { getString(Res.string.room_empty_title) }
+        sink.notify(getString(Res.string.notify_title, sender, room), body)
+    }
+
+    private suspend fun bodyOf(item: MessageDisplayItem): String? = when (item) {
+        is MessageDisplayItem.Text -> DiscordMarkdownTransformer.stripToPlain(item.text).trim().ifEmpty {
+            if (item.attachments.isEmpty()) null else getString(Res.string.notify_sent_file)
+        }
+
+        is MessageDisplayItem.Gap -> null
+    }
+}

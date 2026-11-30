@@ -282,6 +282,21 @@ WHERE message_attachments.file_id = ?
 ORDER BY messages.created_at_epoch_seconds, messages.message_id
 LIMIT 1;
 
+-- The earliest message attaching each file (the files page's "from whom, where").
+selectFileOrigins:
+SELECT message_attachments.file_id, messages.message_id, messages.room_id,
+       messages.sender_account_id, messages.created_at_epoch_seconds
+FROM message_attachments
+JOIN messages ON messages.message_id = message_attachments.message_id
+WHERE messages.message_id = (
+    SELECT m.message_id
+    FROM message_attachments a
+    JOIN messages m ON m.message_id = a.message_id
+    WHERE a.file_id = message_attachments.file_id
+    ORDER BY m.created_at_epoch_seconds, m.message_id
+    LIMIT 1
+);
+
 -- Visibility closure (orchestrator/sync RoomVisibility): true when :messageId is
 -- :removalNode or one of its ancestors over message_parents edges.
 isAncestorOrSelf:

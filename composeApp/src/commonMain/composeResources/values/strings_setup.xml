@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setup_app_name">YapYap</string>
+    <string name="sponsor_device_apple">Apple device</string>
+    <string name="sponsor_device_android">Android device</string>
+    <string name="sponsor_device_desktop">desktop computer</string>
+    <string name="sponsor_device_headless">headless node</string>
+</resources>
