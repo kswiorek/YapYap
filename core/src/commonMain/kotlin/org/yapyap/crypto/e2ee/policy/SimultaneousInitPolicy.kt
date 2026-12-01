@@ -19,7 +19,7 @@ internal object SimultaneousInitPolicy {
 
     /**
      * Bootstrap from [SessionWireFrame.outerHandshake] on first contact, or during simultaneous
-     * initiation when the local initiator has sent but not yet received on that epoch.
+     * initiation when the local initiator has sent but not yet received on that generation.
      */
     fun shouldBootstrapFromInboundHandshake(
         frame: SessionWireFrame,
@@ -41,13 +41,9 @@ internal object SimultaneousInitPolicy {
                 canonicalRecord.ratchetState.recvMessageNumber == 0
     }
 
-    fun shouldAttachOutboundWire(loaded: LoadedSession, epoch: Int): Boolean {
-        if (loaded.meta.role != SessionRole.INITIATOR) {
-            return false
-        }
-        val recvMessageNumber = loaded.session.snapshot().recvMessageNumber
-        return recvMessageNumber == 0 && (epoch == 1 || epoch == 2)
-    }
+    /** The initiator re-attaches the handshake until the peer has replied on the session. */
+    fun shouldAttachOutboundWire(loaded: LoadedSession): Boolean =
+        loaded.meta.role == SessionRole.INITIATOR && loaded.session.snapshot().recvMessageNumber == 0
 
     suspend fun handleInboundGenerationReset(
         sessionStore: CryptoSessionStore,
@@ -64,17 +60,9 @@ internal object SimultaneousInitPolicy {
         }
         sessionStore.markSuperseded(
             remoteDeviceId,
-            frame.sessionEpoch,
             canonicalRecord.meta.role,
             canonicalRecord.meta.sessionGeneration,
             clock.now(),
         )
-        if (frame.sessionEpoch == 1) {
-            sessionStore.markEpochSuperseded(
-                remoteDeviceId,
-                sessionEpoch = 2,
-                updatedAt = clock.now(),
-            )
-        }
     }
 }

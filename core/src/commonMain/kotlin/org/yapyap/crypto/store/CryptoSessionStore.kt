@@ -6,60 +6,51 @@ import org.yapyap.crypto.e2ee.session.SessionStatus
 import org.yapyap.protocol.PeerId
 import kotlin.time.Instant
 
+/**
+ * Crypto sessions per peer device: one lane per peer, successive cryptographic sessions told apart
+ * by `(role, sessionGeneration)`. At most one row per peer is canonical.
+ */
 internal interface CryptoSessionStore {
     /** Canonical [SessionStatus.ACTIVE] session for encrypt and session orchestration. */
-    suspend fun loadActiveCanonical(peerDeviceId: PeerId, sessionEpoch: Int): CryptoSessionRecord?
+    suspend fun loadActiveCanonical(peerDeviceId: PeerId): CryptoSessionRecord?
 
-    suspend fun loadSessions(peerDeviceId: PeerId, sessionEpoch: Int): List<CryptoSessionRecord>
+    /** Every session row held for [peerDeviceId], ordered by generation then role. */
+    suspend fun loadSessions(peerDeviceId: PeerId): List<CryptoSessionRecord>
 
     suspend fun save(record: CryptoSessionRecord)
 
     suspend fun setCanonical(
         peerDeviceId: PeerId,
-        sessionEpoch: Int,
         role: SessionRole,
         sessionGeneration: Int,
         canonical: Boolean,
     )
 
-    /** Highest [SessionStatus.ACTIVE] epoch to use for new outbound encrypt. */
-    suspend fun latestEncryptEpoch(peerDeviceId: PeerId): Int?
-
-    suspend fun latestGeneration(peerDeviceId: PeerId, sessionEpoch: Int, role: SessionRole): Int?
-
-    suspend fun listByPeer(peerDeviceId: PeerId): List<CryptoSessionRecord>
+    suspend fun latestGeneration(peerDeviceId: PeerId, role: SessionRole): Int?
 
     suspend fun markSuperseded(
         peerDeviceId: PeerId,
-        sessionEpoch: Int,
         role: SessionRole,
         sessionGeneration: Int,
         updatedAt: Instant,
     )
 
-    /** Marks every session row for the peer epoch superseded (e.g. epoch 1 after epoch 2 upgrade). */
-    suspend fun markEpochSuperseded(
-        peerDeviceId: PeerId,
-        sessionEpoch: Int,
-        updatedAt: Instant,
-    )
-
     suspend fun deleteSession(
         peerDeviceId: PeerId,
-        sessionEpoch: Int,
         role: SessionRole,
         sessionGeneration: Int,
     )
 
     suspend fun listPeerDeviceIds(): List<PeerId>
 
-    suspend fun clearOfferedOpkIds(opkIds: Collection<String>, updatedAt: Instant)
+    /** Deletes every session row (and its skipped keys) held for [peerDeviceId]. */
+    suspend fun deletePeer(peerDeviceId: PeerId)
 }
 
 internal object CryptoSessionCanonicalInvariant {
 
-    suspend fun ensure(peerDeviceId: PeerId, sessionEpoch: Int, store: CryptoSessionStore) {
-        val sessions = store.loadSessions(peerDeviceId, sessionEpoch)
+    suspend fun ensure(peerDeviceId: PeerId, store: CryptoSessionStore) {
+        val sessions = store.loadSessions(peerDeviceId)
         val active = sessions.filter { it.meta.status == SessionStatus.ACTIVE }
         if (active.isEmpty()) {
             return
@@ -74,7 +65,6 @@ internal object CryptoSessionCanonicalInvariant {
                     if (session.meta.role != keepRole) {
                         store.setCanonical(
                             peerDeviceId,
-                            sessionEpoch,
                             session.meta.role,
                             session.meta.sessionGeneration,
                             canonical = false,
@@ -88,7 +78,6 @@ internal object CryptoSessionCanonicalInvariant {
                 val promoteSession = active.first { it.meta.role == promoteRole }
                 store.setCanonical(
                     peerDeviceId,
-                    sessionEpoch,
                     promoteRole,
                     promoteSession.meta.sessionGeneration,
                     canonical = true,

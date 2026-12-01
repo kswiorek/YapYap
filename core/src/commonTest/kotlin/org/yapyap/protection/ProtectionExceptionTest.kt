@@ -49,7 +49,7 @@ class ProtectionExceptionTest {
     @Test
     fun mapCryptoSessionException_noSessionIsDeferred() {
         val mapped = ProtectionException.mapCryptoSessionException(
-            CryptoSessionException.NoSession(PeerId("peer-a"), sessionEpoch = 1),
+            CryptoSessionException.NoSession(PeerId("peer-a")),
         )
         assertIs<ProtectionException.SessionNotReady>(mapped)
         assertEquals(ProtectionDisposition.DEFER, mapped.disposition)

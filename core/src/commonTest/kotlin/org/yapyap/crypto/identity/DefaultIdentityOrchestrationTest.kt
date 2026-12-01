@@ -15,7 +15,6 @@ import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.InMemoryIdentityStore
 import org.yapyap.testfixtures.InMemoryKeyStore
-import org.yapyap.testfixtures.InMemoryOpkRepository
 import org.yapyap.testfixtures.TestIdentityStack
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.Test
@@ -229,18 +228,5 @@ class DefaultIdentityOrchestrationTest {
         assertFailsWith<CryptoException.InvalidRecoveryKey> {
             AccountRecoveryKeyCodec.decode("YYR1.only-one-part")
         }
-    }
-
-    @Test
-    fun oneTimePreKeyStore_allocateThenConsume_onceOnly() = runTest {
-        val crypto = DefaultCryptoProvider()
-        val store = InMemoryOpkRepository(crypto)
-
-        val opk = store.allocate()
-        store.markOffered(opk.id)
-        val consumed = store.consume(opk.id)
-        assertNotNull(consumed)
-        assertEquals(opk.publicKey, consumed.publicKey)
-        assertEquals(null, store.consume(opk.id))
     }
 }

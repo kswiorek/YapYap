@@ -11,16 +11,13 @@ private val SESSION_WIRE_MAGIC = byteArrayOf(
     'W'.code.toByte(),
     '1'.code.toByte(),
 )
-private const val SESSION_WIRE_VERSION: Byte = 1
+private const val SESSION_WIRE_VERSION: Byte = 2
 
 private const val INNER_KIND_APPLICATION: Byte = 0
-private const val INNER_KIND_WITH_CONTROL: Byte = 1
-
-private const val CONTROL_TAG_OPK_OFFER: Byte = 1
 
 /**
  * Encodes/decodes the crypto session wire formats (SessionWireFrame, RatchetCiphertext,
- * RatchetInnerPlaintext, InnerSessionControl) against a [CryptoLimits] snapshot.
+ * RatchetInnerPlaintext) against a [CryptoLimits] snapshot.
  *
  * The data types themselves are pure data; this codec owns the single wire-format implementation
  * and all size enforcement. Encoding a too-large value is a programming error and throws
@@ -28,7 +25,7 @@ private const val CONTROL_TAG_OPK_OFFER: Byte = 1
  * [CryptoSessionException.OversizedFrame].
  *
  * Capacity limits come from [limits]; protocol-invariant structural caps (key sizes, string id
- * caps, binding length) come from [CryptoWireLimits].
+ * caps) come from [CryptoWireLimits].
  */
 internal class CryptoWireCodec(
     private val limits: StateFlow<CryptoLimits>,
@@ -41,7 +38,6 @@ internal class CryptoWireCodec(
         val writer = ByteWriter(64 + ratchetBytes.size)
         writer.writeMagic(SESSION_WIRE_MAGIC)
         writer.writeByte(SESSION_WIRE_VERSION.toInt())
-        writer.writeInt(frame.sessionEpoch)
         writer.writeInt(frame.sessionGeneration)
         if (frame.outerHandshake == null) {
             writer.writeByte(0)
@@ -71,7 +67,6 @@ internal class CryptoWireCodec(
         reader.readMagic(SESSION_WIRE_MAGIC)
         val version = reader.readByte()
         require(version == SESSION_WIRE_VERSION) { "unsupported session wire version: $version" }
-        val sessionEpoch = reader.readInt()
         val sessionGeneration = reader.readInt()
         val hasOuter = reader.readUnsignedByte() != 0
         val outerHandshake = if (hasOuter) {
@@ -82,7 +77,6 @@ internal class CryptoWireCodec(
         val ratchetBytes = readBounded(reader, limitsSnapshot.maxSessionWireFrameBytes)
         reader.requireFullyRead()
         return SessionWireFrame(
-            sessionEpoch = sessionEpoch,
             sessionGeneration = sessionGeneration,
             outerHandshake = outerHandshake,
             ratchet = decodeRatchetCiphertext(ratchetBytes),
@@ -154,23 +148,6 @@ internal class CryptoWireCodec(
                     writeByteArray(plaintext.bytes, limitsSnapshot.maxInnerPlaintextBytes)
                 }.toByteArray()
             }
-
-            is RatchetInnerPlaintext.WithControl -> {
-                require(plaintext.bytes.size <= limitsSnapshot.maxInnerPlaintextBytes) {
-                    "inner plaintext size ${plaintext.bytes.size} exceeds max ${limitsSnapshot.maxInnerPlaintextBytes}"
-                }
-                val controlBytes = plaintext.control?.let { encode(it) }
-                ByteWriter(8 + plaintext.bytes.size + (controlBytes?.size ?: 0)).apply {
-                    writeByte(INNER_KIND_WITH_CONTROL.toInt())
-                    writeByteArray(plaintext.bytes, limitsSnapshot.maxInnerPlaintextBytes)
-                    if (controlBytes == null) {
-                        writeByte(0)
-                    } else {
-                        writeByte(1)
-                        writeByteArray(controlBytes, limitsSnapshot.maxInnerControlBytes)
-                    }
-                }.toByteArray()
-            }
         }
     }
 
@@ -185,71 +162,7 @@ internal class CryptoWireCodec(
                 RatchetInnerPlaintext.Payload(app)
             }
 
-            INNER_KIND_WITH_CONTROL -> {
-                val application = readBounded(reader, limitsSnapshot.maxInnerPlaintextBytes)
-                val hasControl = reader.readUnsignedByte() != 0
-                val control = if (hasControl) {
-                    decodeInnerSessionControl(readBounded(reader, limitsSnapshot.maxInnerControlBytes))
-                } else {
-                    null
-                }
-                reader.requireFullyRead()
-                RatchetInnerPlaintext.WithControl(bytes = application, control = control)
-            }
-
             else -> error("unsupported inner plaintext kind: ${bytes[0]}")
-        }
-    }
-
-    // ── InnerSessionControl ──
-
-    fun encode(control: InnerSessionControl): ByteArray =
-        when (control) {
-            is InnerSessionControl.OpkOffer -> {
-                val idBytes = control.opkId.encodeToByteArray()
-                CryptoWireLimits.requireStringIdSize(idBytes.size)
-                CryptoWireLimits.requireOpkPublicKeySize(control.opkPublicKey.size)
-                CryptoWireLimits.requireSessionBindingSize(control.sessionBinding.size)
-                ByteWriter(
-                    1 + 8 + idBytes.size + control.opkPublicKey.size + control.sessionBinding.size + 16,
-                ).apply {
-                    writeByte(CONTROL_TAG_OPK_OFFER.toInt())
-                    writeInt(control.sessionEpoch)
-                    writeInt(control.sessionGeneration)
-                    writeByteArray(idBytes, CryptoWireLimits.MAX_STRING_ID_BYTES)
-                    writeByteArray(control.opkPublicKey, CryptoWireLimits.MAX_OPK_PUBLIC_KEY_BYTES)
-                    writeByteArray(control.sessionBinding, CryptoWireLimits.MAX_SESSION_BINDING_BYTES)
-                }.toByteArray()
-            }
-        }
-
-    fun decodeInnerSessionControl(bytes: ByteArray): InnerSessionControl {
-        if (bytes.size > limits.value.maxInnerControlBytes) {
-            throw CryptoSessionException.OversizedFrame(
-                "inner control ${bytes.size} exceeds max ${limits.value.maxInnerControlBytes}",
-            )
-        }
-        require(bytes.isNotEmpty()) { "control block is empty" }
-        val reader = ByteReader(bytes)
-        return when (reader.readByte()) {
-            CONTROL_TAG_OPK_OFFER -> {
-                val sessionEpoch = reader.readInt()
-                val sessionGeneration = reader.readInt()
-                val idBytes = reader.readByteArray(CryptoWireLimits.MAX_STRING_ID_BYTES)
-                val opkPublicKey = reader.readByteArray(CryptoWireLimits.MAX_OPK_PUBLIC_KEY_BYTES)
-                val sessionBinding = reader.readByteArray(CryptoWireLimits.MAX_SESSION_BINDING_BYTES)
-                reader.requireFullyRead()
-                CryptoWireLimits.requireSessionBindingSize(sessionBinding.size)
-                InnerSessionControl.OpkOffer(
-                    sessionEpoch = sessionEpoch,
-                    sessionGeneration = sessionGeneration,
-                    opkId = idBytes.decodeToString(),
-                    opkPublicKey = opkPublicKey,
-                    sessionBinding = sessionBinding,
-                )
-            }
-
-            else -> error("unsupported inner session control tag: ${bytes[0]}")
         }
     }
 
@@ -268,7 +181,6 @@ internal class CryptoWireCodec(
         )
         writer.writeByteArray(wire.ephemeralPublicKey, CryptoWireLimits.MAX_X3DH_EPHEMERAL_KEY_BYTES)
         writer.writeByteArray(idBytes, CryptoWireLimits.MAX_STRING_ID_BYTES)
-        writer.writeInt(wire.sessionEpoch)
         writer.writeInt(wire.sessionGeneration)
         writer.writeByte(wire.mode.wireValue)
         if (opkIdBytes == null) {
@@ -284,7 +196,6 @@ internal class CryptoWireCodec(
         val reader = ByteReader(bytes)
         val ephemeralPublicKey = reader.readByteArray(CryptoWireLimits.MAX_X3DH_EPHEMERAL_KEY_BYTES)
         val signedPreKeyIdBytes = reader.readByteArray(CryptoWireLimits.MAX_STRING_ID_BYTES)
-        val sessionEpoch = reader.readInt()
         val sessionGeneration = reader.readInt()
         val mode = X3dhMode.fromWireValue(reader.readByte())
         val hasOpk = reader.readUnsignedByte() != 0
@@ -297,7 +208,6 @@ internal class CryptoWireCodec(
         return X3dhWireInfo(
             ephemeralPublicKey = ephemeralPublicKey,
             signedPreKeyId = signedPreKeyIdBytes.decodeToString(),
-            sessionEpoch = sessionEpoch,
             sessionGeneration = sessionGeneration,
             mode = mode,
             oneTimePreKeyId = oneTimePreKeyId,

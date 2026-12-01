@@ -126,7 +126,6 @@ class PublicApiSurfaceTest {
         "org.yapyap.orchestrator.file.FileDescriptorStatus",
         "org.yapyap.orchestrator.file.FileReceiveStatus",
         "org.yapyap.orchestrator.file.PendingFilePullStatus",
-        "org.yapyap.crypto.store.OpkStatus",
         "org.yapyap.protocol.identity.PublicKey",
         "org.yapyap.protocol.identity.SigningPublicKey",
         "org.yapyap.protocol.identity.EncryptionPublicKey",

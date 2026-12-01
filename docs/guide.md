@@ -176,7 +176,7 @@ read-only interfaces that the *reading* layer declares (the router's `DeviceDire
 | Tables                                                               | Owner          | Writers                                                                                                                                                                                                         |
 |----------------------------------------------------------------------|----------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `accounts`, `devices`, `signed_prekeys`                              | orchestrator   | the global fold (`IdentityWriter`); intro seeding of provisional rows (`ProvisionalIdentitySeeder`, onboarding only); this device's own rows and prekeys at setup (`LocalIdentityStore`, identity provisioning) |
-| `one_time_prekeys`, `crypto_sessions`, `crypto_session_skipped_keys` | crypto         | the session manager and its key services                                                                                                                                                                        |
+| `crypto_sessions`, `crypto_session_skipped_keys`                     | crypto         | the session manager and crypto maintenance (which also forgets banned peers)                                                                                                                                    |
 | `messages`, `message_parents`, `causal_hold`, `message_attachments`  | orchestrator   | the DAG engine (`message_attachments`: the file serve gate's index plus the attachment's file name, MIME type and total bytes, per [`file/design.md`](file/design.md) §9)                                       |
 | `message_deliveries`                                                 | orchestrator   | the delivery tracker                                                                                                                                                                                            |
 | `rooms`, `room_members`                                              | orchestrator   | the room fold; GLOBAL membership: the global fold (the GLOBAL room itself is seeded by the schema)                                                                                                              |
@@ -396,7 +396,9 @@ Not done yet:
 - Mobile: push and background behavior, network monitoring on Android/iOS.
 - `file/design.md` rewritten on seals and hops ([`envelope-redesign.md`](envelope-redesign.md) is the
   newer decision where they differ).
-- Signed-prekey rotation and the remaining epoch lifecycle work (see [`e2ee.md`](e2ee.md)).
+- Key lifecycle: signed-prekey rotation and one-time prekeys reserved for the next session's
+  4-DH handshake, replacing the epoch-2 upgrade (designed in [`e2ee.md`](e2ee.md); plan in
+  [`e2ee-key-lifecycle-plan.md`](e2ee-key-lifecycle-plan.md)).
 - Metadata minimization beyond the current observability profiles (desirable, not a v1 blocker).
 
 ## 9. Writing new code

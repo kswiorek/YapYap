@@ -28,7 +28,6 @@ public enum class X3dhMode(public val wireValue: Byte) {
 internal data class X3dhWireInfo(
     val ephemeralPublicKey: ByteArray,
     val signedPreKeyId: String,
-    val sessionEpoch: Int,
     val sessionGeneration: Int = 1,
     val mode: X3dhMode,
     val oneTimePreKeyId: String? = null,
@@ -61,9 +60,7 @@ internal class X3dhHandshake(
         localIdentityKey: EncryptionPrivateKey,
         remote: PeerPreKeyBundle,
         ephemeral: EncryptionKeyPair,
-        sessionEpoch: Int = 1,
     ): X3dhInitiatorResult {
-        require(sessionEpoch > 0) { "sessionEpoch must be positive" }
         val sharedSecret = computeSharedSecretInitiator(
             identityEncryptionPrivateKey = localIdentityKey.bytes,
             ephemeralPrivateKey = ephemeral.privateKey.bytes,
@@ -82,7 +79,6 @@ internal class X3dhHandshake(
             wire = X3dhWireInfo(
                 ephemeralPublicKey = ephemeral.publicKey.bytes.copyOf(),
                 signedPreKeyId = remote.signedPreKey.id.value,
-                sessionEpoch = sessionEpoch,
                 mode = X3dhMode.THREE_DH,
             ),
             ephemeralKeyPair = EncryptionKeyPair(
@@ -98,9 +94,7 @@ internal class X3dhHandshake(
         ephemeral: EncryptionKeyPair,
         oneTimePreKeyPublicKey: EncryptionPublicKey,
         oneTimePreKeyId: String,
-        sessionEpoch: Int = 2,
     ): X3dhInitiatorResult {
-        require(sessionEpoch > 0) { "sessionEpoch must be positive" }
         require(oneTimePreKeyId.isNotBlank()) { "oneTimePreKeyId must not be blank" }
         val sharedSecret = computeSharedSecretInitiator(
             identityEncryptionPrivateKey = localIdentityKey.bytes,
@@ -120,7 +114,6 @@ internal class X3dhHandshake(
             wire = X3dhWireInfo(
                 ephemeralPublicKey = ephemeral.publicKey.bytes.copyOf(),
                 signedPreKeyId = remote.signedPreKey.id.value,
-                sessionEpoch = sessionEpoch,
                 mode = X3dhMode.FOUR_DH,
                 oneTimePreKeyId = oneTimePreKeyId,
             ),
