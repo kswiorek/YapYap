@@ -10,17 +10,24 @@ Related diagrams:
 
 Primary implementation locations:
 
-| Area                  | Package / type                                                         |
-|-----------------------|------------------------------------------------------------------------|
-| X3DH                  | `org.yapyap.backend.crypto.e2ee.X3dhHandshake`                         |
-| Double Ratchet        | `org.yapyap.backend.crypto.e2ee.DoubleRatchetSession`                  |
-| Session orchestration | `org.yapyap.backend.crypto.e2ee.DefaultCryptoSessionManager`           |
-| OPK store             | `org.yapyap.backend.db.DefaultOneTimePreKeyStore`                      |
-| OPK offer binding     | `org.yapyap.backend.crypto.e2ee.OpkOfferBinding`                       |
-| Crypto housekeeping   | `org.yapyap.backend.crypto.e2ee.DefaultCryptoHousekeeping`             |
-| Wire codec            | `org.yapyap.backend.crypto.e2ee.SessionWireFrame`, `RatchetCiphertext` |
-| Envelope integration  | `org.yapyap.backend.protection.SignedAndEncryptedMessageProtection`    |
-| Persistence           | `org.yapyap.backend.db.DefaultCryptoSessionStore`                      |
+| Area                  | Package / type                                                                  |
+|-----------------------|---------------------------------------------------------------------------------|
+| X3DH                  | `org.yapyap.crypto.e2ee.session.X3dhHandshake`                                  |
+| Double Ratchet        | `org.yapyap.crypto.e2ee.session.DoubleRatchetSession`                           |
+| Session bootstrap     | `org.yapyap.crypto.e2ee.session.SessionBootstrap`, `Epoch2Upgrade`              |
+| Session orchestration | `org.yapyap.crypto.e2ee.manager.DefaultCryptoSessionManager`                    |
+| OPK store             | `org.yapyap.crypto.store.DefaultOpkRepository`                                  |
+| OPK offer binding     | `org.yapyap.crypto.e2ee.policy.OpkOfferBinding`                                 |
+| Crypto housekeeping   | `org.yapyap.crypto.e2ee.maintenance.CryptoMaintenance`                          |
+| Wire codec            | `org.yapyap.crypto.e2ee.session.CryptoWireCodec` (`SessionWireFrame`, …)        |
+| Envelope integration  | `org.yapyap.protection.envelope.RatchetSealer` (and the `Ratchet*Protection`s)  |
+| Persistence           | `org.yapyap.crypto.store.DefaultCryptoSessionStore`                             |
+| Peer / local keys     | `org.yapyap.crypto.identity.PeerKeys`, `LocalKeys`, `IdentityProvisioning`      |
+
+> **Design change pending (2026-12-01).** The [key lifecycle](#key-lifecycle-design-2026-12-01) section is the
+> design of record for signed-prekey rotation and one-time prekeys. It replaces the epoch-2 upgrade described under
+> [Session model](#session-model), which stays documented below until the change lands. Implementation plan:
+> [`e2ee-key-lifecycle-plan.md`](e2ee-key-lifecycle-plan.md).
 
 ---
 
@@ -137,7 +144,7 @@ keys are fixed at provision time and are **not rotated in place** on an existing
 | Compromise / distrust                                      | **Ban or retire** the old device; stop routing to it; `crypto_sessions` for that `peer_device_id` become irrelevant and are pruned via housekeeping / explicit wipe |
 | In-place IK/encryption key replacement on same `device_id` | **Unsupported** — indistinguishable from roster MITM without a heavy re-trust flow                                                                                  |
 
-Mid-device **SPK** rotation is a separate concern (see [Deferred: SPK rotation](#deferred-spk-rotation)). Session
+Mid-device **SPK** rotation is a separate concern (see [Key lifecycle](#key-lifecycle-design-2026-12-01)). Session
 `sessionGeneration` bumps handle crypto-session lifecycle only, not identity rotation.
 
 ### Custom KDF labels
@@ -165,8 +172,10 @@ see [Fresh ephemeral on epoch-2 upgrade](#fresh-ephemeral-on-epoch-2-upgrade)).
 
 ### `SessionUpgradePolicy`
 
-`DefaultCryptoSessionManager` defaults to `SessionUpgradePolicy.NEVER` during early development. Production wiring
-should enable `OFFER_OPK_ON_FIRST_EPOCH1_REPLY` when the upgrade path is ready.
+`DefaultCryptoSessionManager` defaults to `SessionUpgradePolicy.NEVER`, and `NodeGraph` does not override it: the
+epoch-2 upgrade never runs in production. It is not going to be enabled; the
+[key lifecycle](#key-lifecycle-design-2026-12-01) design removes it (see
+[why](#why-the-epoch-2-upgrade-goes)).
 
 ---
 
@@ -241,7 +250,7 @@ epoch-1 ephemeral.
 
 ## Known gaps & recommended backlog
 
-Prioritized items to address for a solid base (excluding SPK rotation, tracked separately).
+Prioritized items to address for a solid base (SPK rotation and the OPK redesign: [Key lifecycle](#key-lifecycle-design-2026-12-01)).
 
 Status legend: **✅ Fixed** · **🟡 Partially fixed** · **⬜ Open**
 
@@ -299,7 +308,7 @@ handshake.
 **Tests:** `epoch1_bootstrap_rejectsMismatchedWireSessionEpoch`, `epoch2_bootstrap_rejectsMismatchedSignedPreKeyId`.
 
 **Deferred:** SPK rotation policy when `wire.signedPreKeyId` refers to a retired SPK on epoch-1 bootstrap or generation
-reset (see [Deferred: SPK rotation](#deferred-spk-rotation)).
+reset (designed in [Key lifecycle](#key-lifecycle-design-2026-12-01): stale-SPK initiator reset, unknown SPK → `PERMANENT`).
 
 ---
 
@@ -344,6 +353,18 @@ lost), the OPK was previously never consumed and remained in the DB indefinitely
   maintenance.
 
 **Deferred:** bulk pool provisioning and replenish-when-low (future sprint).
+
+**Review 2026-12-01 — superseded by the [key lifecycle](#key-lifecycle-design-2026-12-01) design.** Found while
+reviewing the path (it is disabled in production, so none of these bite today):
+
+- `consume` marks a key `CONSUMED` but never deletes its private half from the keyring; `pruneExpiredOffers` only
+  removes `OFFERED` rows, so `CONSUMED` (and stranded `ALLOCATED`) keys stay forever — the key is not one-time.
+- A re-offer reuses the OPK without refreshing `offered_at`, so the key is pruned two days after its *first* offer even
+  while it is still being offered. An initiator that read a late offer builds a `PENDING` epoch-2 session, promotes it,
+  and sends 4-DH frames the responder can no longer open (`OpkConsumeFailed` → `NoSession` → silent `DEFER`). The
+  initiator never falls back to epoch 1, its session never idles while it keeps sending, and the pull path re-encrypts
+  into the same session: the initiator → responder direction is stuck.
+- `consume` commits before the session is persisted; a crash in between burns the OPK into the same stuck state.
 
 **Tests:** `DefaultOneTimePreKeyStoreJvmTest`,
 `DefaultCryptoSessionManagerTest.housekeeping_prunesExpiredOfferedOpkAndClearsSessionMeta`.
@@ -481,26 +502,153 @@ inbound peer reset.
 
 ---
 
-## Deferred: SPK rotation
+## Key lifecycle (design, 2026-12-01)
 
-Signed prekey (SPK) rotation and handshake edge cases when `wire.signedPreKeyId` refers to a retired SPK are **known and
-deferred**. Epoch-2 upgrade pins the SPK ID from epoch 1 (`handshakeSpkId`); rotation mid-session requires explicit
-policy. Track in a future sprint.
+Design of record for signed-prekey (SPK) rotation and one-time prekeys (OPKs). Not built yet; the plan is
+[`e2ee-key-lifecycle-plan.md`](e2ee-key-lifecycle-plan.md). Device identity keys stay immutable (they *are* the
+identity); only prekeys rotate.
+
+### What each key protects
+
+A session's **first flight** — everything the initiator sends before the responder's first reply — rests on the
+X3DH secret alone. With store-and-forward that can be many messages. Once the responder replies, the Double Ratchet
+mixes fresh ephemeral DH in on every round trip, and long-term keys no longer matter for what follows.
+
+| Key           | Lifetime                  | Protects                                                                                      |
+|---------------|---------------------------|-----------------------------------------------------------------------------------------------|
+| IK (device)   | the device's whole life   | Authentication of every handshake                                                             |
+| SPK           | one rotation period       | 3-DH first flights: whoever later steals IK + SPK reads every captured first flight under it |
+| OPK           | one handshake             | 4-DH first flights: a later theft of IK + SPK is not enough, the OPK private half is gone     |
+| Ratchet DH    | one round trip            | Everything after the first reply                                                              |
+
+So rotation is about **forward secrecy of first flights**: delete the old SPK's private half, and captured first
+flights under it can no longer be opened by a future thief. The trigger is time, not any event.
+
+### Bans and keys
+
+Sprint 5b planned "ban → key rotation" for Megolm-style sender keys, where a removed member holds a shared group key.
+YapYap encrypts per device pair instead, so a banned device holds nothing that opens anyone else's future traffic:
+every session it has ends at itself, and each sender stops encrypting to it once that sender's fold commits the ban.
+Rotating anyone's SPK changes nothing (the banned device only knew public halves). The exposure window after a ban is
+bounded by **ban propagation**, not by key rotation.
+
+What a ban does on the crypto side: every device forgets the banned peer — its `crypto_sessions`, the OPK reserved for
+it, and any OPK it reserved for us (crypto maintenance sweeps peers whose device row is `BANNED`). The router already
+drops inbound envelopes from banned sources and fan-out already excludes them.
+
+### SPK rotation
+
+**Distribution — a global event, `SetSignedPreKey(publicKey, signature)`**, authored by the device whose SPK it is.
+
+- The SPK id is not carried: it derives from the public key (`SPK_ID_PREFIX` + truncated SHA-256), and events carry
+  only what cannot be derived.
+- `signature` is the device signing key over the public key, the same binding `AddDevice`'s SPK trio uses, so
+  `PeerKeys.resolvePeerPreKeyBundle` verifies every SPK the same way whatever its source.
+- **Fold rule:** valid iff the author device is the subject (no target field — the author *is* the target), is
+  `ACTIVE` at the event's position and not cut off by a revocation seal, and the signature verifies. Anything else is
+  ignored like an invalid add. A device's current SPK is its last valid `SetSignedPreKey` in canonical order, else the
+  SPK from its `AddDevice`. This replaces the projector's first-write-wins seeding.
+- `signed_prekeys` keeps its single writer for chain-derived rows (the global fold); the rotating device's own
+  unpublished row is written by `LocalIdentityStore`, as at setup.
+- Cost: about 60 devices on a 30-day cycle is ~700 small events a year.
+- **Rejected:** carrying SPKs in pings (does not reach an initiator whose peer is offline, and makes the router carry
+  identity data) and in-band over sessions (reaches only peers that already have a session — the ones that need the
+  SPK least).
+
+**Local lifecycle** — `signed_prekeys.status` replaces `is_active` (and `devices.current_signed_prekey_id`):
+
+| State      | Entered when                                                                                         | Private half |
+|------------|------------------------------------------------------------------------------------------------------|--------------|
+| `PENDING`  | Maintenance finds the `ACTIVE` SPK older than `signedPreKeyRotation` (activated-at, not created-at)  | keyring      |
+| —          | The device appends `SetSignedPreKey` (a leftover unpublished `PENDING` row is published on restart)  | keyring      |
+| `ACTIVE`   | The fold commits the event — this device's view, like everyone else's, is the chain's                | keyring      |
+| `RETIRED`  | Its successor becomes `ACTIVE`; `retired_at` is set then, so the grace period starts on the chain    | keyring      |
+| deleted    | `retiredSignedPreKeyRetention` after `retired_at`: keyring entry, then row                            | gone         |
+
+Peer rows have no grace period: when the fold moves a peer to a new SPK, the old peer row is deleted (nothing pins an
+old peer SPK once epoch 2 is gone). Intro and invite payloads carry the `ACTIVE` SPK, never a `PENDING` one.
+
+**Using it:**
+
+- **Initiator — reset on a stale SPK.** Whenever the initiator is about to attach the handshake (no reply yet,
+  `recvMessageNumber == 0`), it compares the session's `handshakeSpkId` with the peer's current SPK. If they differ it
+  supersedes the session and bootstraps a new generation on the current SPK. Once the peer has replied the session no
+  longer depends on the SPK, and nothing changes. This is what keeps a peer that has rotated from leaving an initiator
+  stuck sending handshakes it can no longer open; inbound generation reset already handles the responder side.
+- **Responder — unknown SPK id is dead bytes.** A handshake naming an SPK we do not hold (retired and deleted, or never
+  ours) throws `CryptoSessionException.UnknownSignedPreKey`, mapped to a `PERMANENT` verdict. Today it surfaces as
+  `CryptoException.MissingKey` → `IdentityNotReady` → silent `DEFER`, retried until expiry for nothing. The sender's
+  NACK drops the outbox row; the pull path re-delivers once the sender has synced the new SPK and reset.
+- A responder session that has not sent yet still holds the SPK private half as its ratchet's local DH key. That copy
+  lives in `crypto_sessions`, bounded by idle supersede plus `supersededSessionRetention` — accepted.
+
+**Config and invariants** (`CryptoSessionConfig`, local mechanics):
+
+- `signedPreKeyRotation` (default 30 days) and `retiredSignedPreKeyRetention` (default 7 days).
+- Checked in `wiring/ConfigInvariants`: `retiredSignedPreKeyRetention` > `binaryEnvelopeLifetime` and >
+  `fileTransferTtl`, so a first flight or file OFFER created by an online peer before it folded the rotation always
+  opens. Peers offline for longer fall back to the pull path — latency, never loss.
+
+### One-time prekeys: reserved for the next session
+
+#### Why the epoch-2 upgrade goes
+
+The current OPK mechanics are sound (binding to the handshake, canonical-only acceptance, re-offer for out-of-order
+delivery, `PENDING` until confirmed, fail-soft), but the OPK lands too late: it is offered over epoch 1 *after* the
+responder has replied, when the ratchet has already done what an OPK is for. The epoch-2 4-DH re-handshake secures a
+session that is already secure, while the first flight it should have protected went out under 3-DH. Together with the
+review findings (backlog item 5) and the extra session lane it
+needs, it is removed — and its OPK is moved to where it counts.
+
+#### Design
+
+**Use the offered OPK for the next session's first flight**, not to upgrade the current one.
+
+- **Responder (Bob):** keeps exactly **one OPK reserved per peer device** he has a session with —
+  `one_time_prekeys.reserved_for` + status `RESERVED`, unique per peer. Reserving per device is what a prekey
+  server provides in Signal: only that device can ever use the key, so two initiators can never race for it.
+  - He reserves lazily (first encrypt to a peer with none reserved) and attaches it as an `OpkOffer` to every outbound
+    message to that peer (≈ 100 bytes) until it is used.
+  - **No time-based prune.** The count is bounded by the network (one per peer device), not by time. A reservation
+    ends only when used or when its peer is banned.
+  - **Atomic use:** marking it `CONSUMED` and saving the bootstrapped session are one transaction; the keyring entry is
+    deleted right after, then the row. A crash in between leaves a `CONSUMED` row that maintenance finishes.
+  - After use he reserves a fresh key, so the offers on the new session carry the next one.
+- **Initiator (Alice):** keeps the latest offer per peer in a crypto-owned table, `peer_one_time_prekeys` (one row per
+  peer device), outside the session rows so it survives session pruning. Nothing else happens on receipt — no
+  `PENDING` session, no promotion.
+  - The next time she must bootstrap a session to Bob (first contact excepted: idle supersede, generation reset, stale
+    SPK reset, tie-break), she runs **4-DH** with Bob's current SPK and the reserved OPK, in the first flight, and
+    deletes her stored offer.
+  - First contact between two devices stays 3-DH (the conscious [3-DH first](#3-dh-first-4-dh-later) choice). The
+    onboarding intro, already AEAD-protected point to point, may later carry one OPK reserved for the sponsor.
+- **Offer shape:** `OpkOffer(opkId, opkPublicKey)`. It arrives inside a ratchet message only Bob can produce for Alice,
+  so the session binding is dropped; Alice checks that `opkId` derives from `opkPublicKey` and ignores the offer
+  otherwise.
+- **One session lane per peer.** With the upgrade gone, `sessionEpoch` leaves the wire (`SessionWireFrame`,
+  `X3dhWireInfo`) and the schema; each generation records its `X3dhMode`. Gone with it: `SessionStatus.PENDING`,
+  promotion, cross-epoch supersede, `pendingEpoch2Retention`, `offeredOpkRetention`, `SessionUpgradePolicy`,
+  `OpkOfferBinding`, the epoch-2 SPK pin.
+
+#### Failure handling
+
+| Case                                                                        | Behavior                                                                                                                                       |
+|-----------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------|
+| Duplicate first flight (direct + relay)                                     | The second copy finds the existing session; the OPK is not touched again.                                                                     |
+| Simultaneous bootstrap; tie-break discards Alice's 4-DH session             | If Bob never consumed the key he keeps offering it and Alice stores it again; if he consumed it into the losing session he reserves a new one. |
+| 4-DH handshake names an OPK Bob does not hold, or one reserved for another device | `CryptoSessionException.UnknownOneTimePreKey` → `PERMANENT`.                                                                            |
+| Alice's 4-DH session (key X) is unreplied and an offer for a different key Y arrives | Bob does not hold X (reservations change only on use): Alice supersedes the session and bootstraps a new generation with Y. Keeps data loss on Bob's side from leaving Alice stuck. |
+| Peer banned                                                                 | Its reservation and its stored offer are deleted with its sessions.                                                                            |
+| Peer rotated its SPK                                                        | 4-DH always uses the current SPK; the stale-SPK reset above applies unchanged.                                                                 |
 
 ---
 
-## Planned: session-retention window for file transfers
+## Session-retention window for file transfers — ✅ Implemented
 
-The file-transfer design ([`file/design.md`](file/design.md) §4, §15) seals each transfer OFFER's private half
-through the standard Double Ratchet, and relays replay that sealed half verbatim for up to the transfer TTL
-(`fileTransferTtl`, 2 days). A superseded generation must therefore stay decryptable for longer than a
-transfer can live. When file transfer lands:
-
-- `supersededRetentionSeconds` is renamed `supersededSessionRetention` (Duration-typed, matching
-  `RouterConfig` naming) and bumped 2 days → 3 days;
-- the config invariant `fileTransferTtl < supersededSessionRetention` is enforced at wiring.
-
-Cost: superseded ratchet rows are retained one day longer; message lifetimes are unaffected.
+The file-transfer path seals each transfer OFFER's private half through the Double Ratchet, and relays replay it
+verbatim for up to `fileTransferTtl` (2 days). `supersededSessionRetention` (3 days) keeps superseded generations
+decryptable past that, and `wiring/ConfigInvariants` enforces `binaryEnvelopeLifetime < supersededSessionRetention`
+and `fileTransferTtl < supersededSessionRetention`.
 
 ---
 
@@ -584,7 +732,9 @@ Cost: superseded ratchet rows are retained one day longer; message lifetimes are
    encrypted DAG). Compromised roster ⇒ MITM until detected. Roster must not in-place replace identity keys for an
    existing `device_id`; new keys ⇒ new device record.
 2. **Device revocation** — A compromised device is banned/retired and replaced with a newly provisioned device (
-   `device_id` changes). Sessions with the old id are not continued.
+   `device_id` changes). Sessions with the old id are not continued, and peers forget its sessions and OPK
+   reservations. A ban triggers no key rotation: with per-device-pair encryption the banned device holds nothing that
+   opens other devices' future traffic ([Bans and keys](#bans-and-keys)).
 3. **Hop signatures** — Ed25519 on every `BinaryEnvelope`, by the hop that sends it, prevents tampering with the hop
    and routing headers and the content in transit; end to end, the ratchet's AEAD authenticates the content.
 4. **SQLCipher** — Session secrets at rest depend on DB encryption and OS keystore for the master key.
@@ -612,3 +762,4 @@ Cost: superseded ratchet rows are retained one day longer; message lifetimes are
 | 2026-06-28 | P2.11 decode bounds via `CryptoWireLimits` at codec layer.                                                                                                                         |
 | 2026-06-28 | Signal-aligned ratchet bootstrap: initiator reuses X3DH ephemeral as first sending DH key; first ratchet header matches `outerHandshake.ephemeralPublicKey`. |
 | 2026-11-13 | Documented the planned session-retention window for file transfers (Planned section above; `file/design.md` §4/§15): `supersededRetentionSeconds` → `supersededSessionRetention`, 2 d → 3 d, so ratchet-sealed file OFFERs stay decryptable across `fileTransferTtl`                       |
+| 2026-12-01 | Key lifecycle design: SPK rotation via device-authored `SetSignedPreKey` global events with a retired-key grace period; OPKs reserved per peer device for the next session's 4-DH first flight, replacing the epoch-2 upgrade (one session lane per peer); bans forget peer crypto state instead of rotating keys. OPK review findings recorded under backlog item 5; package table updated; session-retention window marked implemented. Plan: `e2ee-key-lifecycle-plan.md`. |

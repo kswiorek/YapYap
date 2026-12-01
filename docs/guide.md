@@ -396,7 +396,9 @@ Not done yet:
 - Mobile: push and background behavior, network monitoring on Android/iOS.
 - `file/design.md` rewritten on seals and hops ([`envelope-redesign.md`](envelope-redesign.md) is the
   newer decision where they differ).
-- Signed-prekey rotation and the remaining epoch lifecycle work (see [`e2ee.md`](e2ee.md)).
+- Key lifecycle: signed-prekey rotation and one-time prekeys reserved for the next session's
+  4-DH handshake, replacing the epoch-2 upgrade (designed in [`e2ee.md`](e2ee.md); plan in
+  [`e2ee-key-lifecycle-plan.md`](e2ee-key-lifecycle-plan.md)).
 - Metadata minimization beyond the current observability profiles (desirable, not a v1 blocker).
 
 ## 9. Writing new code

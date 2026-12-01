@@ -855,8 +855,8 @@ discipline) plus room-specific cases:
   creator-declared at genesis, immutable — a room never moves between spaces). The room
   fold never validates or consumes it; it only feeds the `rooms.space_id` merge (§5).
   Null until spaces exist.
-- E2EE sender keys (sprint 5) consume the same fold-derived member list — sequence the fold
-  before 5b key rotation work.
+- E2EE is per-device-pair fan-out over the fold-derived member list (no sender keys were built,
+  so membership changes need no key rotation — [`e2ee.md`](e2ee.md#bans-and-keys)).
 - Provenance bit (§7) and unsolicited-traffic rate limiting — post-PoC.
 - Prune unsolvable pending-sync rows (the message pull processor TODO) — **decided in
   sprint 4, see §6 "As built"**: backoff, never age-prune; the blind re-ask is
