@@ -77,6 +77,14 @@ internal class DefaultCryptoSessionManager(
             "inner plaintext size ${bytes.size} exceeds max ${cryptoLimits.value.maxInnerPlaintextBytes}"
         }
         var loaded = loadCanonicalSession(remoteDeviceId)
+        if (loaded != null && SimultaneousInitPolicy.shouldAttachOutboundWire(loaded) &&
+            handshakeSignedPreKeyIsStale(remoteDeviceId, loaded.meta)
+        ) {
+            // The peer rotated before replying: our handshake names a prekey it is retiring.
+            // Start the next generation on its current prekey (docs/e2ee.md "SPK rotation").
+            sessionStore.markSuperseded(remoteDeviceId, loaded.meta.role, loaded.meta.sessionGeneration, clock.now())
+            loaded = null
+        }
         var outerHandshake: X3dhWireInfo? = null
 
         if (loaded == null) {
@@ -231,6 +239,11 @@ internal class DefaultCryptoSessionManager(
     ): RatchetInnerPlaintext {
         val plaintext = session.decrypt(ratchet)
         return codec.decodeRatchetInnerPlaintext(plaintext)
+    }
+
+    private suspend fun handshakeSignedPreKeyIsStale(peerDeviceId: PeerId, meta: CryptoSessionMeta): Boolean {
+        val current = peerKeys.currentSignedPreKeyId(peerDeviceId) ?: return false
+        return current.value != meta.handshakeSpkId
     }
 
     private suspend fun nextSessionGeneration(peerDeviceId: PeerId, role: SessionRole): Int =

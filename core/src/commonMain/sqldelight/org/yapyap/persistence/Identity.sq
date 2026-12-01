@@ -8,6 +8,7 @@ import org.yapyap.protocol.PeerId;
 import org.yapyap.protocol.identity.SigningPublicKey;
 import org.yapyap.protocol.identity.EncryptionPublicKey;
 import org.yapyap.protocol.identity.SignedPreKeyId;
+import org.yapyap.crypto.identity.SignedPreKeyStatus;
 
 CREATE TABLE accounts (
     account_id TEXT AS AccountId NOT NULL PRIMARY KEY,
@@ -37,20 +38,25 @@ CREATE TABLE devices (
     -- for historical verification). Shared ACTIVE/BANNED enum with accounts (UNBOUND is
     -- unused for devices).
     status TEXT AS IdentityStatus NOT NULL,
-    current_signed_prekey_id TEXT AS SignedPreKeyId,
     -- Intro-seeded row awaiting chain confirmation (cleared by the projector's commit).
     -- Unconfirmed: usable as a sync seed, not as authorship proof.
     provisional INTEGER AS Boolean NOT NULL DEFAULT 0,
     FOREIGN KEY (account_id) REFERENCES accounts(account_id)
 );
 
+-- A device's signed prekeys. Peers' rows are only ever ACTIVE (replaced when the fold moves the
+-- peer to a new SPK); this device's own rows go PENDING -> ACTIVE -> RETIRED -> deleted
+-- (docs/e2ee.md "SPK rotation"). Private halves live in the keyring.
 CREATE TABLE signed_prekeys (
     spk_id TEXT AS SignedPreKeyId NOT NULL PRIMARY KEY,
     device_id TEXT AS PeerId NOT NULL,
     public_key BLOB AS EncryptionPublicKey NOT NULL,
     signature BLOB NOT NULL,
-    is_active INTEGER AS Boolean NOT NULL DEFAULT 0,
+    status TEXT AS SignedPreKeyStatus NOT NULL,
     created_at_epoch_seconds INTEGER AS Instant NOT NULL,
+    activated_at_epoch_seconds INTEGER AS Instant,
+    retired_at_epoch_seconds INTEGER AS Instant,
+    published_at_epoch_seconds INTEGER AS Instant,
     FOREIGN KEY (device_id) REFERENCES devices(device_id)
 );
 
@@ -116,18 +122,12 @@ INSERT OR REPLACE INTO devices (
     signing_pub_key,
     encryption_pub_key,
     status,
-    current_signed_prekey_id,
     provisional
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 selectDeviceStatusById:
 SELECT status
 FROM devices
-WHERE device_id = ?;
-
-updateDeviceCurrentSignedPreKey:
-UPDATE devices
-SET current_signed_prekey_id = ?
 WHERE device_id = ?;
 
 insertSignedPreKey:
@@ -136,9 +136,40 @@ INSERT OR REPLACE INTO signed_prekeys (
     device_id,
     public_key,
     signature,
-    is_active,
-    created_at_epoch_seconds
-) VALUES (?, ?, ?, ?, ?, ?);
+    status,
+    created_at_epoch_seconds,
+    activated_at_epoch_seconds,
+    retired_at_epoch_seconds,
+    published_at_epoch_seconds
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+activateSignedPreKey:
+UPDATE signed_prekeys
+SET status = 'ACTIVE', activated_at_epoch_seconds = :activatedAt
+WHERE spk_id = :spkId;
+
+retireSignedPreKey:
+UPDATE signed_prekeys
+SET status = 'RETIRED', retired_at_epoch_seconds = :retiredAt
+WHERE spk_id = :spkId;
+
+markSignedPreKeyPublished:
+UPDATE signed_prekeys
+SET published_at_epoch_seconds = :publishedAt
+WHERE spk_id = :spkId AND status = 'PENDING';
+
+deleteSignedPreKey:
+DELETE FROM signed_prekeys
+WHERE spk_id = ?;
+
+deleteSignedPreKeysForDevice:
+DELETE FROM signed_prekeys
+WHERE device_id = ?;
+
+selectSignedPreKeysForDevice:
+SELECT *
+FROM signed_prekeys
+WHERE device_id = ?;
 
 selectSignedPreKeyById:
 SELECT *
@@ -148,17 +179,11 @@ WHERE spk_id = ?;
 selectActiveSignedPreKeyForDevice:
 SELECT *
 FROM signed_prekeys
-WHERE device_id = ? AND is_active = 1
-LIMIT 1;
+WHERE device_id = ? AND status = 'ACTIVE';
 
 selectSignedPreKeyIdsForDevice:
 SELECT spk_id
 FROM signed_prekeys
-WHERE device_id = ?;
-
-deactivateSignedPreKeysForDevice:
-UPDATE signed_prekeys
-SET is_active = 0
 WHERE device_id = ?;
 
 selectDeviceById:
@@ -217,4 +242,6 @@ WHERE status != 'BANNED';
 
 CREATE INDEX devices_account_idx ON devices(account_id);
 CREATE INDEX signed_prekeys_device_idx ON signed_prekeys(device_id);
-CREATE INDEX signed_prekeys_device_active_idx ON signed_prekeys(device_id, is_active);
+CREATE UNIQUE INDEX signed_prekeys_one_active_per_device
+ON signed_prekeys(device_id)
+WHERE status = 'ACTIVE';

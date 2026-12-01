@@ -33,5 +33,9 @@ internal interface IdentityProvisioning {
     /** Restore local account from a recovery code (keystore + local accounts row). */
     suspend fun importLocalAccountFromRecovery(recoveryKey: String): AccountIdentity
 
-    suspend fun provisionSignedPreKey(): LocalSignedPreKey
+    /**
+     * A fresh signed prekey for rotation: private half in the keyring, public row stored as
+     * unpublished (`PENDING`) until the fold commits its `SetSignedPreKey`.
+     */
+    suspend fun provisionPendingSignedPreKey(): LocalSignedPreKey
 }

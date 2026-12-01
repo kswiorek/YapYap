@@ -60,7 +60,7 @@ class DefaultIdentityOrchestrationTest {
         assertNotNull(resolvedDevice.signedPreKey)
         assertEquals(device.signedPreKey!!.id, resolvedDevice.signedPreKey.id)
 
-        val localSpk = resolver.getCurrentLocalSignedPreKey()
+        val localSpk = assertNotNull(resolver.findLocalSignedPreKey(resolvedDevice.signedPreKey.id))
         assertEquals(resolvedDevice.signedPreKey.id, localSpk.id)
         assertEquals(resolvedDevice.signedPreKey.publicKey, localSpk.publicKey)
         // Responder paths (X3DH bootstrap) sign/decrypt with this key: the DB row
@@ -68,7 +68,7 @@ class DefaultIdentityOrchestrationTest {
         assertNotNull(localSpk.privateKey)
         val storedSpkPrivate = assertNotNull(store.getKey(KeySlot.SignedPreKeyPrivate(device.signedPreKey.id)))
         assertContentEquals(storedSpkPrivate, localSpk.privateKey.bytes)
-        val direct = resolver.resolveLocalSignedPreKey(localSpk.id)
+        val direct = assertNotNull(resolver.findLocalSignedPreKey(localSpk.id))
         assertEquals(localSpk.privateKey, direct.privateKey)
 
         assertEquals(fixedTor, repo.getDeclaredTorEndpoint(device.deviceId))

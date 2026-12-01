@@ -935,11 +935,10 @@ internal class FakeIdentityResolverForRouter(
     override suspend fun resolvePeerPreKeyBundle(deviceId: PeerId): PeerPreKeyBundle =
         error("not used in test")
 
-    override suspend fun getCurrentLocalSignedPreKey(): LocalSignedPreKey =
-        error("FakeIdentityResolverForRouter: signed prekey not stubbed")
+    override suspend fun currentSignedPreKeyId(deviceId: PeerId): SignedPreKeyId? =
+        error("not used")
 
-    override suspend fun resolveLocalSignedPreKey(id: SignedPreKeyId): LocalSignedPreKey =
-        error("FakeIdentityResolverForRouter: signed prekey not stubbed")
+    override suspend fun findLocalSignedPreKey(id: SignedPreKeyId): LocalSignedPreKey? = error("FakeIdentityResolverForRouter: signed prekey not stubbed")
 
     override suspend fun getAllActiveDeviceIds(): List<PeerId> =
         getAllPeers().filter { getDeviceStatus(it) != IdentityStatus.BANNED }
@@ -1219,12 +1218,11 @@ internal class E2eeIdentityResolverForRouter(
         return PeerPreKeyBundle(identityKey = device.encryptionKey, signedPreKey = signedPreKey)
     }
 
-    override suspend fun getCurrentLocalSignedPreKey(): LocalSignedPreKey = local.signedPreKey
+    override suspend fun currentSignedPreKeyId(deviceId: PeerId): SignedPreKeyId? =
+        resolvePeerIdentity(deviceId).signedPreKey?.id
 
-    override suspend fun resolveLocalSignedPreKey(id: SignedPreKeyId): LocalSignedPreKey {
-        require(id == local.signedPreKey.id) { "Signed prekey not found: $id" }
-        return local.signedPreKey
-    }
+    override suspend fun findLocalSignedPreKey(id: SignedPreKeyId): LocalSignedPreKey? =
+        local.signedPreKey.takeIf { it.id == id }
 
     override suspend fun getAllActiveDeviceIds(): List<PeerId> =
         getAllPeers().filter { getDeviceStatus(it) != IdentityStatus.BANNED }

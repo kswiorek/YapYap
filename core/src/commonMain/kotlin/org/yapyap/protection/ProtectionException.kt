@@ -135,6 +135,7 @@ internal sealed class ProtectionException(
                 is CryptoSessionException.Replay -> Duplicate(error)
                 is CryptoSessionException.MessageSkipExceeded,
                 is CryptoSessionException.OversizedFrame,
+                is CryptoSessionException.UnknownSignedPreKey,
                     -> SessionViolation(error)
 
                 is CryptoSessionException.SupersededDhChain -> SessionGap(error)

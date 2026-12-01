@@ -34,6 +34,12 @@ internal interface PeerKeys {
     /** The peer's keys for an X3DH handshake (its active signed prekey), with the prekey signature verified. */
     suspend fun resolvePeerPreKeyBundle(deviceId: PeerId): PeerPreKeyBundle
 
+    /**
+     * Id of the peer's active signed prekey, or null when none is stored. A cheap read with no
+     * signature check, for spotting a handshake made against a prekey the peer has since rotated.
+     */
+    suspend fun currentSignedPreKeyId(deviceId: PeerId): SignedPreKeyId?
+
     /** Owning account of a device, or null when unknown. */
     suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId?
 }
@@ -82,6 +88,9 @@ internal class DefaultPeerKeys(
         }
         return PeerPreKeyBundle(identityKey = device.encryptionKey, signedPreKey = signedPreKey)
     }
+
+    override suspend fun currentSignedPreKeyId(deviceId: PeerId): SignedPreKeyId? =
+        directory.getActiveSignedPreKeyForDevice(deviceId)?.id
 
     override suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId? =
         directory.getAccountIdForDevice(deviceId)

@@ -21,6 +21,10 @@ internal sealed class CryptoSessionException(
     class HandshakeMismatch(detail: String) :
         CryptoSessionException("Handshake mismatch: $detail")
 
+    /** The handshake names a signed prekey of ours that we do not hold (deleted after its grace period, or never ours). */
+    class UnknownSignedPreKey(signedPreKeyId: String) :
+        CryptoSessionException("Unknown local signed prekey id=$signedPreKeyId")
+
     class MissingInitiatorEphemeral(peerDeviceId: PeerId) :
         CryptoSessionException("Missing initiator ephemeral key for peer=$peerDeviceId")
 

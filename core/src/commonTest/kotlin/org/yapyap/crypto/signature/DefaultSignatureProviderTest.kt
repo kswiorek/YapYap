@@ -173,10 +173,10 @@ class DefaultSignatureProviderTest {
         override suspend fun resolvePeerPreKeyBundle(
             deviceId: PeerId): PeerPreKeyBundle = error("not used in test")
 
-        override suspend fun getCurrentLocalSignedPreKey(): LocalSignedPreKey = error("not used in test")
+        override suspend fun currentSignedPreKeyId(deviceId: PeerId): SignedPreKeyId? =
+            error("not used")
 
-        override suspend fun resolveLocalSignedPreKey(id: SignedPreKeyId): LocalSignedPreKey =
-            error("not used in test")
+        override suspend fun findLocalSignedPreKey(id: SignedPreKeyId): LocalSignedPreKey? = error("not used in test")
 
         override suspend fun getAllActiveDeviceIds(): List<PeerId> =
             getAllPeers().filter { getDeviceStatus(it) != IdentityStatus.BANNED }

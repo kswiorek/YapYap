@@ -24,6 +24,7 @@ import kotlin.test.assertTrue
  * `crypto_sessions` and its skipped keys, and the `one_time_prekeys` pool that 7.sqm drops.
  */
 private fun revertCryptoSessionLaneMigration(driver: SqlDriver) {
+    revertSignedPreKeyStatusMigration(driver)
     listOf(
         "DROP TABLE crypto_session_skipped_keys",
         "DROP TABLE crypto_sessions",

@@ -131,6 +131,9 @@ internal interface GlobalEventProjector {
     suspend fun publishRemoveAccount(targetAccountId: AccountId, successorAccountId: AccountId? = null)
     suspend fun publishRemoveDevice(targetDeviceId: PeerId)
 
+    /** Rotates this device's signed prekey: appends `SetSignedPreKey`; the fold activates it. */
+    suspend fun publishSetSignedPreKey(spk: SignedPreKey)
+
     /**
      * Provisional GLOBAL membership for an account the chain has not committed yet: the
      * local account right after setup, or the sponsor named in an intro. Insert-or-update,
@@ -348,6 +351,10 @@ internal class DefaultGlobalEventProjector(
 
     override suspend fun publishRemoveDevice(targetDeviceId: PeerId) {
         publish(listOf(GlobalEventPayload.RemoveDevice(targetDeviceId)))
+    }
+
+    override suspend fun publishSetSignedPreKey(spk: SignedPreKey) {
+        publish(listOf(GlobalEventPayload.SetSignedPreKey(spk.publicKey.bytes, spk.signature)))
     }
 
     override suspend fun activeDevicesAddedBy(authorDeviceId: PeerId): List<PeerId> =
@@ -568,6 +575,35 @@ internal class DefaultGlobalEventProjector(
     }
 
     /**
+     * The device's current signed prekey on the chain, resolved from the node the fold names:
+     * the last valid `SetSignedPreKey` (its id derives from the key), else the defining
+     * `AddDevice`'s SPK trio. The fold verified the signature either way.
+     */
+    private suspend fun currentSignedPreKey(dev: FoldDevice, nodes: Map<MessageId, FoldNode>): SignedPreKey? {
+        val nodeId = dev.signedPreKeyNodeId ?: return null
+        return when (val event = nodes[nodeId]?.event) {
+            is GlobalEventPayload.SetSignedPreKey -> {
+                val publicKey = EncryptionPublicKey(event.publicKey)
+                SignedPreKey(
+                    id = cryptoProvider.signedPreKeyIdFromPublicKey(publicKey),
+                    deviceId = dev.deviceId,
+                    publicKey = publicKey,
+                    signature = event.signature,
+                )
+            }
+
+            is GlobalEventPayload.AddDevice -> SignedPreKey(
+                id = SignedPreKeyId(requireNotNull(event.signedPreKeyId)),
+                deviceId = dev.deviceId,
+                publicKey = EncryptionPublicKey(requireNotNull(event.signedPreKeyPublicKey)),
+                signature = requireNotNull(event.signedPreKeySignature),
+            )
+
+            else -> error("fold invariant violated: device ${dev.deviceId} SPK node is not an SPK carrier")
+        }
+    }
+
+    /**
      * Commit as a merge: chain-derived fields from the fold output, tombstones for the
      * invalidated set, local-only columns preserved. Absent-but-untombstoned rows are
      * unverifiable (gaps), never removals.
@@ -603,24 +639,7 @@ internal class DefaultGlobalEventProjector(
                 encryptionPublicKey = EncryptionPublicKey(add.encryptionPublicKey),
                 status = IdentityStatus.ACTIVE,
             )
-            // First-write-wins SPK seeding from the defining Add event: later commits must
-            // not clobber a rotated SPK (rotation has no chain event yet — see the ping
-            // follow-up). The fold verified the signature above.
-            val spkId = add.signedPreKeyId
-            val spkPub = add.signedPreKeyPublicKey
-            val spkSig = add.signedPreKeySignature
-            if (spkId != null && spkPub != null && spkSig != null &&
-                identityReader.getActiveSignedPreKeyForDevice(dev.deviceId) == null
-            ) {
-                identityWriter.upsertDeviceSignedPreKey(
-                    SignedPreKey(
-                        id = SignedPreKeyId(spkId),
-                        deviceId = dev.deviceId,
-                        publicKey = EncryptionPublicKey(spkPub),
-                        signature = spkSig,
-                    ),
-                )
-            }
+            currentSignedPreKey(dev, nodes)?.let { identityWriter.setDeviceSignedPreKey(it) }
         }
         for (accountId in result.tombstonedAccounts) {
             identityWriter.tombstoneAccount(accountId)

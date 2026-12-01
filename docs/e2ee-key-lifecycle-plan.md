@@ -102,7 +102,15 @@ wire format summary; test tables.
 
 ---
 
-## Phase 3 — SPK rotation
+## Phase 3 — SPK rotation — ✅ Done (2026-12-02)
+
+As built, where it differs from the plan below: `SignedPreKeyStatus` and `StoredSignedPreKey` live in
+`crypto/identity` (crypto's rotation reads the status; orchestrator owns the table and may import crypto);
+`DefaultIdentityStore` takes a `clock` for the activation/retirement timestamps instead of callers passing
+them; the SPK id derivation moved to `CryptoProvider.signedPreKeyIdFromPublicKey`; `LocalKeys` lost the unused
+`getCurrentLocalSignedPreKey` and `resolveLocalSignedPreKey` became `findLocalSignedPreKey` (null = unknown →
+`UnknownSignedPreKey`, a missing keyring half still throws `MissingKey` → `DEFER`); the publisher also skips a
+banned local device, and republishes a PENDING key the fold never activated after one rotation period.
 
 **Protocol** (`protocol/envelopes/GlobalEventPayload.kt`)
 

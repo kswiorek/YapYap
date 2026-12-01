@@ -22,6 +22,7 @@ import org.yapyap.protocol.envelopes.Invite
 import org.yapyap.protocol.envelopes.RecoveryRequest
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
+import org.yapyap.protocol.identity.SignedPreKey
 import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.routing.router.AccountReach
@@ -62,6 +63,7 @@ private class FakeProjector : GlobalEventProjector {
     override suspend fun publishGrantAdmin(targetAccountId: AccountId) = Unit
     override suspend fun publishRemoveAdmin(targetAccountId: AccountId) = Unit
     override suspend fun publishRemoveAccount(targetAccountId: AccountId, successorAccountId: AccountId?) = Unit
+    override suspend fun publishSetSignedPreKey(spk: SignedPreKey) = Unit
     override suspend fun publishRemoveDevice(targetDeviceId: PeerId) = Unit
     override suspend fun activeDevicesAddedBy(authorDeviceId: PeerId): List<PeerId> = emptyList()
     override suspend fun seedProvisionalMember(accountId: AccountId) = Unit

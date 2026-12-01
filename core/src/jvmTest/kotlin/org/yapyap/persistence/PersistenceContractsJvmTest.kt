@@ -277,7 +277,7 @@ class PersistenceContractsJvmTest {
         assertNotNull(active)
         assertEquals(spkId, active.id)
 
-        val localSpk = resolver.resolveLocalSignedPreKey(spkId)
+        val localSpk = assertNotNull(resolver.findLocalSignedPreKey(spkId))
         assertEquals(spkId, localSpk.id)
         assertEquals(device.signedPreKey.publicKey, localSpk.publicKey)
     }
