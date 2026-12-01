@@ -19,6 +19,7 @@ import kotlin.test.assertNull
  * and undoes 6.sqm through [revertFileMigration].
  */
 internal fun revertToVersionFive(driver: app.cash.sqldelight.db.SqlDriver) {
+    revertSignedPreKeyStatusMigration(driver)
     revertFileMigration(driver)
     listOf(
         "DROP TABLE device_routes",

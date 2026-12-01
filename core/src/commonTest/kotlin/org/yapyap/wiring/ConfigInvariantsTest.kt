@@ -35,6 +35,48 @@ class ConfigInvariantsTest {
         assertTrue(violations.any { "Envelope lifetime" in it }, "expected envelope lifetime violation in $violations")
     }
 
+    private fun retiredPreKeyViolations(config: RuntimeConfig): List<String> =
+        ConfigInvariants.violations(config).filter { "retired signed prekey" in it }
+
+    @Test
+    fun retiredSignedPreKeyRetention_atOrBelowEnvelopeLifetimeAndFileTtl_isReportedForBoth() {
+        val config = defaults.copy(
+            crypto = defaults.crypto.copy(retiredSignedPreKeyRetention = defaults.router.binaryEnvelopeLifetime),
+        )
+        val violations = retiredPreKeyViolations(config)
+        assertEquals(2, violations.size, "expected two violations, got $violations")
+        assertTrue(violations.any { "Envelope lifetime" in it }, "expected envelope violation in $violations")
+        assertTrue(violations.any { "File transfer TTL" in it }, "expected file TTL violation in $violations")
+    }
+
+    @Test
+    fun retiredSignedPreKeyRetention_belowEnvelopeLifetime_isReported() {
+        val config = defaults.copy(
+            router = defaults.router.copy(binaryEnvelopeLifetime = 7.days),
+        )
+        val violations = retiredPreKeyViolations(config)
+        assertEquals(1, violations.size, "expected one violation, got $violations")
+        assertTrue("Envelope lifetime" in violations.single())
+    }
+
+    @Test
+    fun retiredSignedPreKeyRetention_belowFileTransferTtl_isReported() {
+        val config = defaults.copy(
+            router = defaults.router.copy(fileTransferTtl = 7.days),
+        )
+        val violations = retiredPreKeyViolations(config)
+        assertEquals(1, violations.size, "expected one violation, got $violations")
+        assertTrue("File transfer TTL" in violations.single())
+    }
+
+    @Test
+    fun retiredSignedPreKeyRetention_aboveBothLifetimes_isAccepted() {
+        val config = defaults.copy(
+            crypto = defaults.crypto.copy(retiredSignedPreKeyRetention = 4.days),
+        )
+        assertEquals(emptyList(), retiredPreKeyViolations(config))
+    }
+
     @Test
     fun staging_mustHoldThePushWindow() = assertBreaksOne(
         defaults.copy(router = defaults.router.copy(maxInFlightChunks = 1_000)),

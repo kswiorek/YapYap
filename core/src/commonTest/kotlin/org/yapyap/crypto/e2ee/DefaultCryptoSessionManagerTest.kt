@@ -1,5 +1,6 @@
 package org.yapyap.crypto.e2ee
 
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.yapyap.crypto.e2ee.maintenance.maintainPeerSessions
 import org.yapyap.crypto.e2ee.manager.DefaultCryptoSessionManager
@@ -17,6 +18,7 @@ import org.yapyap.crypto.e2ee.session.X3dhMode
 import org.yapyap.crypto.e2ee.session.X3dhWireInfo
 import org.yapyap.crypto.identity.PeerPreKeyBundle
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
+import org.yapyap.crypto.store.CryptoSessionStore
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.Test
@@ -794,6 +796,134 @@ class DefaultCryptoSessionManagerTest {
         assertNull(remaining.singleOrNull { it.meta.sessionGeneration == 1 })
         assertNotNull(remaining.singleOrNull { it.meta.sessionGeneration == 2 })
         assertNotNull(remaining.singleOrNull { it.meta.sessionGeneration == 3 })
+    }
+
+    private fun managerOver(
+        identity: TestIdentityResolver,
+        sessionStore: CryptoSessionStore,
+        clock: FakeClock = FakeClock(epochSeconds(0)),
+    ) = DefaultCryptoSessionManager(
+        crypto = crypto,
+        x3dh = X3dhHandshake(crypto),
+        sessionStore = sessionStore,
+        localIdentity = identity,
+        localKeys = identity,
+        peerKeys = identity,
+        clock = clock,
+        sessionConfig = MutableStateFlow(CryptoSessionConfig()),
+        cryptoLimits = MutableStateFlow(testCryptoLimits()),
+    )
+
+    @Test
+    fun encrypt_unrepliedSessionAfterPeerRotatedSpk_bootstrapsNextGenerationOnTheNewSpk() = runTest {
+        val alicePeer = buildTestPeerIdentity(crypto, "alice")
+        val bobPeer = buildTestPeerIdentity(crypto, "bob")
+        val bobRotated = rotateTestPeerSignedPreKey(crypto, bobPeer, "bob-rotated")
+        val aliceStore = MapBackedCryptoSessionStore()
+        val aliceIdentity = TestIdentityResolver(alicePeer, mapOf(bobPeer.device.deviceId to bobPeer))
+        val alice = managerOver(aliceIdentity, aliceStore)
+        val bob = managerOver(
+            TestIdentityResolver(
+                local = bobRotated,
+                peers = mapOf(alicePeer.device.deviceId to alicePeer),
+                retiredLocalSignedPreKeys = listOf(bobPeer.signedPreKey),
+            ),
+            MapBackedCryptoSessionStore(),
+        )
+
+        val first = codec.decodeSessionWireFrame(alice.encryptMessage(bobPeer.device.deviceId, byteArrayOf(1)))
+        assertEquals(bobPeer.signedPreKey.id.value, first.outerHandshake?.signedPreKeyId)
+
+        aliceIdentity.replacePeer(bobRotated)
+        val secondBytes = alice.encryptMessage(bobPeer.device.deviceId, byteArrayOf(2))
+        val second = codec.decodeSessionWireFrame(secondBytes)
+
+        assertEquals(2, second.sessionGeneration)
+        assertEquals(bobRotated.signedPreKey.id.value, second.outerHandshake?.signedPreKeyId)
+        val sessions = aliceStore.loadSessions(bobPeer.device.deviceId)
+        assertEquals(SessionStatus.SUPERSEDED, sessions.single { it.meta.sessionGeneration == 1 }.meta.status)
+        assertEquals(2, aliceStore.loadActiveCanonical(bobPeer.device.deviceId)?.meta?.sessionGeneration)
+        assertContentEquals(byteArrayOf(2), bob.decryptMessage(alicePeer.device.deviceId, secondBytes))
+    }
+
+    @Test
+    fun encrypt_unrepliedSessionAfterPeerRotatedSpk_peerHoldingBothKeysOpensTheFirstFlightToo() = runTest {
+        val alicePeer = buildTestPeerIdentity(crypto, "alice")
+        val bobPeer = buildTestPeerIdentity(crypto, "bob")
+        val bobRotated = rotateTestPeerSignedPreKey(crypto, bobPeer, "bob-rotated")
+        val aliceIdentity = TestIdentityResolver(alicePeer, mapOf(bobPeer.device.deviceId to bobPeer))
+        val alice = managerOver(aliceIdentity, MapBackedCryptoSessionStore())
+        val bob = managerOver(
+            TestIdentityResolver(
+                local = bobRotated,
+                peers = mapOf(alicePeer.device.deviceId to alicePeer),
+                retiredLocalSignedPreKeys = listOf(bobPeer.signedPreKey),
+            ),
+            MapBackedCryptoSessionStore(),
+        )
+
+        val first = alice.encryptMessage(bobPeer.device.deviceId, byteArrayOf(1))
+
+        assertContentEquals(byteArrayOf(1), bob.decryptMessage(alicePeer.device.deviceId, first))
+    }
+
+    @Test
+    fun encrypt_sessionThatAlreadyGotAReply_isNotResetWhenThePeerRotatesSpk() = runTest {
+        val alicePeer = buildTestPeerIdentity(crypto, "alice")
+        val bobPeer = buildTestPeerIdentity(crypto, "bob")
+        val aliceStore = MapBackedCryptoSessionStore()
+        val aliceIdentity = TestIdentityResolver(alicePeer, mapOf(bobPeer.device.deviceId to bobPeer))
+        val alice = managerOver(aliceIdentity, aliceStore)
+        val bob = managerForPeer(crypto, bobPeer, alicePeer, MapBackedCryptoSessionStore())
+        bob.decryptMessage(
+            alicePeer.device.deviceId,
+            alice.encryptMessage(bobPeer.device.deviceId, byteArrayOf(1)),
+        )
+        alice.decryptMessage(
+            bobPeer.device.deviceId,
+            bob.encryptMessage(alicePeer.device.deviceId, byteArrayOf(2)),
+        )
+
+        aliceIdentity.replacePeer(rotateTestPeerSignedPreKey(crypto, bobPeer, "bob-rotated"))
+        val followUp = codec.decodeSessionWireFrame(alice.encryptMessage(bobPeer.device.deviceId, byteArrayOf(3)))
+
+        assertEquals(1, followUp.sessionGeneration)
+        assertNull(followUp.outerHandshake)
+        assertEquals(1, aliceStore.loadSessions(bobPeer.device.deviceId).size)
+    }
+
+    @Test
+    fun encrypt_unrepliedSessionWithUnchangedPeerSpk_keepsItsGeneration() = runTest {
+        val alicePeer = buildTestPeerIdentity(crypto, "alice")
+        val bobPeer = buildTestPeerIdentity(crypto, "bob")
+        val aliceStore = MapBackedCryptoSessionStore()
+        val alice = managerForPeer(crypto, alicePeer, bobPeer, aliceStore)
+
+        alice.encryptMessage(bobPeer.device.deviceId, byteArrayOf(1))
+        val second = codec.decodeSessionWireFrame(alice.encryptMessage(bobPeer.device.deviceId, byteArrayOf(2)))
+
+        assertEquals(1, second.sessionGeneration)
+        assertEquals(1, aliceStore.loadSessions(bobPeer.device.deviceId).size)
+    }
+
+    @Test
+    fun decrypt_handshakeNamesASpkTheResponderNoLongerHolds_throwsUnknownSignedPreKey() = runTest {
+        val alicePeer = buildTestPeerIdentity(crypto, "alice")
+        val bobPeer = buildTestPeerIdentity(crypto, "bob")
+        val bobRotated = rotateTestPeerSignedPreKey(crypto, bobPeer, "bob-rotated")
+        val bobStore = MapBackedCryptoSessionStore()
+        val alice = managerForPeer(crypto, alicePeer, bobPeer, MapBackedCryptoSessionStore())
+        val bob = managerOver(
+            TestIdentityResolver(bobRotated, mapOf(alicePeer.device.deviceId to alicePeer)),
+            bobStore,
+        )
+
+        val frame = alice.encryptMessage(bobPeer.device.deviceId, byteArrayOf(1))
+
+        assertFailsWith<CryptoSessionException.UnknownSignedPreKey> {
+            bob.decryptMessage(alicePeer.device.deviceId, frame)
+        }
+        assertEquals(emptyList(), bobStore.loadSessions(alicePeer.device.deviceId))
     }
 
     private suspend fun establishInitiator(

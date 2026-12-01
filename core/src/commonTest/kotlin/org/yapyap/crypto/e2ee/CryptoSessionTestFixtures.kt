@@ -12,6 +12,7 @@ import org.yapyap.crypto.identity.LocalSignedPreKey
 import org.yapyap.crypto.identity.PeerKeyDirectory
 import org.yapyap.crypto.identity.PeerKeys
 import org.yapyap.crypto.identity.PeerPreKeyBundle
+import org.yapyap.crypto.identity.SignedPreKeyRotation
 import org.yapyap.crypto.keys.EncryptionPrivateKey
 import org.yapyap.crypto.keys.SigningPrivateKey
 import org.yapyap.crypto.primitives.CryptoProvider
@@ -41,9 +42,16 @@ internal data class TestPeerIdentity(
 
 internal class TestIdentityResolver(
     private val local: TestPeerIdentity,
-    private val peers: Map<PeerId, TestPeerIdentity>,
+    peers: Map<PeerId, TestPeerIdentity>,
     private val cryptoProvider: CryptoProvider = DefaultCryptoProvider(),
+    private val retiredLocalSignedPreKeys: List<LocalSignedPreKey> = emptyList(),
 ) : LocalIdentity, LocalKeys, PeerKeys, DeviceDirectory, DeviceRouteStore {
+    private val peers = peers.toMutableMap()
+
+    /** The peer's record as the chain now shows it, e.g. after it rotated its signed prekey. */
+    fun replacePeer(peer: TestPeerIdentity) {
+        peers[peer.device.deviceId] = peer
+    }
 
     override suspend fun getLocalDeviceIdentity(): DeviceIdentity = local.device
 
@@ -105,12 +113,11 @@ internal class TestIdentityResolver(
         return PeerPreKeyBundle(identityKey = device.encryptionKey, signedPreKey = signedPreKey)
     }
 
-    override suspend fun getCurrentLocalSignedPreKey(): LocalSignedPreKey = local.signedPreKey
+    override suspend fun currentSignedPreKeyId(deviceId: PeerId): SignedPreKeyId? =
+        peers[deviceId]?.device?.signedPreKey?.id
 
-    override suspend fun resolveLocalSignedPreKey(id: SignedPreKeyId): LocalSignedPreKey {
-        require(id == local.signedPreKey.id) { "Signed prekey not found: $id" }
-        return local.signedPreKey
-    }
+    override suspend fun findLocalSignedPreKey(id: SignedPreKeyId): LocalSignedPreKey? =
+        (listOf(local.signedPreKey) + retiredLocalSignedPreKeys).firstOrNull { it.id == id }
 
     override suspend fun getAllActiveDeviceIds(): List<PeerId> =
         getAllPeers().filter { getDeviceStatus(it) != IdentityStatus.BANNED }
@@ -120,6 +127,25 @@ internal class TestIdentityResolver(
 
 
     override suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint? = resolveTorEndpointForDevice(deviceId)
+}
+
+/** [peer] with a freshly generated signed prekey (same device keys), as after an SPK rotation. */
+internal suspend fun rotateTestPeerSignedPreKey(
+    crypto: CryptoProvider,
+    peer: TestPeerIdentity,
+    label: String,
+): TestPeerIdentity {
+    val spk = crypto.generateEncryptionKeyPair()
+    val signedPreKey = SignedPreKey(
+        id = SignedPreKeyId("spk-$label"),
+        deviceId = peer.device.deviceId,
+        publicKey = spk.publicKey,
+        signature = crypto.signDetached(peer.signingPrivateKey, spk.publicKey.bytes),
+    )
+    return peer.copy(
+        device = peer.device.copy(signedPreKey = signedPreKey),
+        signedPreKey = LocalSignedPreKey(signedPreKey, spk.privateKey),
+    )
 }
 
 internal suspend fun buildTestPeerIdentity(
@@ -210,10 +236,31 @@ internal fun cryptoHousekeepingFor(
     sessionConfig: CryptoSessionConfig = CryptoSessionConfig(),
     clock: FakeClock = FakeClock(epochSeconds(0)),
     peerDirectory: PeerKeyDirectory = FakePeerKeyDirectory(),
+    signedPreKeyRotation: SignedPreKeyRotation = RecordingSignedPreKeyRotation(),
 ): CryptoMaintenance =
     CryptoMaintenance(
         sessionStore = sessionStore,
         peerDirectory = peerDirectory,
+        signedPreKeyRotation = signedPreKeyRotation,
         sessionConfig = MutableStateFlow(sessionConfig),
         clock = clock,
     )
+
+/** [SignedPreKeyRotation] that returns [due] and records what the caller reported. */
+internal class RecordingSignedPreKeyRotation(
+    var due: SignedPreKey? = null,
+) : SignedPreKeyRotation {
+    val published = mutableListOf<SignedPreKeyId>()
+    var pruneCalls = 0
+        private set
+
+    override suspend fun dueForPublication(): SignedPreKey? = due
+
+    override suspend fun markPublished(id: SignedPreKeyId) {
+        published += id
+    }
+
+    override suspend fun pruneRetired() {
+        pruneCalls++
+    }
+}

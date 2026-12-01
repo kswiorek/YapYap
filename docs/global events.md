@@ -44,6 +44,7 @@ Related: [`guide.md`](guide.md), [`e2ee.md`](e2ee.md), [`ban diagram.mmd`](ban d
 | `RemoveAdmin`   | target account_id                                                                                                                                                                                                                  | Owner irrevocable (§3)                                                     |
 | `RemoveAccount` | target account_id, optional successor (owner handover)                                                                                                                                                                             | Removes all its devices; owner's own leave requires a valid successor (§3) |
 | `RemoveDevice`  | target device_id                                                                                                                                                                                                                   | Owner's devices unbannable by admins (§3)                                  |
+| `SetSignedPreKey`| signed prekey pub key + device-key signature over it (the author device is the subject; SPK id derives from the key)                                                                                                               | Device-authored SPK rotation (docs/e2ee.md "SPK rotation")                 |
 
 Codec style mirrors `SystemPayload` (sealed interface, kind byte, encode/decode per type).
 
@@ -462,6 +463,10 @@ RbacProjector(
   Consumers: banned-source check, sprint 4d socket
   firewall, UI, and (once wired) the pending-reverify trigger. (Crypto forgets banned peers by a
   maintenance sweep over `devices.status`, not through this flow — [`e2ee.md`](e2ee.md#bans-and-keys).)
+- **Signed prekeys follow the fold.** `SetSignedPreKey` is valid iff its author device is ACTIVE
+  and not cut off by a ban seal at that position and the signature verifies; the last valid one in
+  canonical order (else the defining `AddDevice`'s SPK trio) is the device's current SPK, which the
+  commit writes through `IdentityWriter.setDeviceSignedPreKey` ([`e2ee.md`](e2ee.md#spk-rotation)).
 - **Commit is a merge, never a blind swap.** Preserve local-only fields:
   `is_local_account` / `is_local_device`, `reliability_score`, `last_seen_timestamp`, `push_token`,
   and the `signed_prekeys` table. Chain-derived fields: account pub key,
@@ -670,10 +675,6 @@ are REJECTED:
 - **Not yet wired (land with the projector)**: the `stateChanges.DeviceAdded` →
   `reverifyPendingFor` hook, the boot sweep (`reverifyAllPending` once after the first fold),
   and the still-active branch-1 subtree query for the cascade-ban UI (ban-first-then-query, §3).
-- `SetSignedPreKey` (device-authored SPK rotation): designed in [`e2ee.md`](e2ee.md#spk-rotation) —
-  valid iff the author device is the subject, `ACTIVE` and unsealed at its position, and the SPK
-  signature verifies; the last valid one in canonical order is the device's current SPK. Add it to
-  the event table and §2 when it lands.
 - Relay eviction policy for banned devices' queued packets (§5 — decide when implementing 4d).
 - Push notifications (deferred project-wide).
 

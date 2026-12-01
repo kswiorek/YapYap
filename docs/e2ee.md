@@ -24,8 +24,8 @@ Primary implementation locations:
 | Peer / local keys     | `org.yapyap.crypto.identity.PeerKeys`, `LocalKeys`, `IdentityProvisioning`      |
 
 > **Key lifecycle in progress (2026-12-01).** The [key lifecycle](#key-lifecycle-design-2026-12-01) section is the
-> design of record for signed-prekey rotation and one-time prekeys. Built so far: banned peers are forgotten, and
-> sessions are one lane per peer (the epoch-2 upgrade is gone). Not built yet: SPK rotation and reserved OPKs. Plan:
+> design of record for signed-prekey rotation and one-time prekeys. Built so far: banned peers are forgotten,
+> sessions are one lane per peer (the epoch-2 upgrade is gone), and SPK rotation. Not built yet: reserved OPKs. Plan:
 > [`e2ee-key-lifecycle-plan.md`](e2ee-key-lifecycle-plan.md).
 
 ---
@@ -249,8 +249,9 @@ handshake.
 
 The session epoch and the epoch-2 SPK pin went with the one-lane model (key lifecycle phase 2).
 
-**Deferred:** SPK rotation policy when `wire.signedPreKeyId` refers to a retired SPK on bootstrap or generation reset
-(designed in [Key lifecycle](#key-lifecycle-design-2026-12-01): stale-SPK initiator reset, unknown SPK → `PERMANENT`).
+**SPK rotation (✅ phase 3):** a handshake naming a signed prekey of ours that is gone fails with
+`UnknownSignedPreKey` (`PERMANENT`); an initiator whose unreplied handshake names a prekey the peer has rotated away
+from starts a new generation ([SPK rotation](#spk-rotation)).
 
 ---
 
@@ -428,6 +429,10 @@ built, the OPK part lands with the reserved-OPK phase). The router already
 drops inbound envelopes from banned sources and fan-out already excludes them.
 
 ### SPK rotation
+
+✅ Built (key lifecycle phase 3): `SetSignedPreKey` (`protocol`), the fold and projector rules, `SignedPreKeyStatus`
+on `signed_prekeys`, `DefaultSignedPreKeyRotation` + `SignedPreKeyPublisher` on the maintenance tick, the
+initiator's stale-SPK reset and `UnknownSignedPreKey` → `PERMANENT`.
 
 **Distribution — a global event, `SetSignedPreKey(publicKey, signature)`**, authored by the device whose SPK it is.
 

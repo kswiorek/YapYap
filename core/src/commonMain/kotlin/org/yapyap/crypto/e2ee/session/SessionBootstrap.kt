@@ -76,7 +76,8 @@ internal class SessionBootstrap(
     }
 
     private suspend fun bootstrapResponder(peerDeviceId: PeerId, wire: X3dhWireInfo): LoadedSession {
-        val localSpk = localKeys.resolveLocalSignedPreKey(SignedPreKeyId(wire.signedPreKeyId))
+        val localSpk = localKeys.findLocalSignedPreKey(SignedPreKeyId(wire.signedPreKeyId))
+            ?: throw CryptoSessionException.UnknownSignedPreKey(wire.signedPreKeyId)
         val remoteIk = peerKeys.resolvePeerIdentity(peerDeviceId).encryptionKey
         val result = x3dh.responderCompute3Dh(
             localIdentityKey = localKeys.localDeviceEncryptionKey(),

@@ -28,6 +28,15 @@ class ProtectionExceptionTest {
     }
 
     @Test
+    fun mapCryptoSessionException_unknownSignedPreKeyIsPermanentViolation() {
+        val mapped = ProtectionException.mapCryptoSessionException(
+            CryptoSessionException.UnknownSignedPreKey("spk-gone"),
+        )
+        assertIs<ProtectionException.SessionViolation>(mapped)
+        assertEquals(ProtectionDisposition.PERMANENT, mapped.disposition)
+    }
+
+    @Test
     fun mapCryptoSessionException_replayIsDuplicate() {
         val mapped = ProtectionException.mapCryptoSessionException(
             CryptoSessionException.Replay(messageNumber = 3),

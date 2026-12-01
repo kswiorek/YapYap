@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.io.files.Path
 import org.yapyap.crypto.e2ee.maintenance.CryptoMaintenance
+import org.yapyap.crypto.identity.DefaultSignedPreKeyRotation
 import org.yapyap.crypto.e2ee.manager.DefaultCryptoSessionManager
 import org.yapyap.crypto.e2ee.session.X3dhHandshake
 import org.yapyap.crypto.signature.DefaultSignatureProvider
@@ -36,6 +37,7 @@ import org.yapyap.orchestrator.file.receive.ReceivePaths
 import org.yapyap.orchestrator.fold.global.DefaultGlobalEventProjector
 import org.yapyap.orchestrator.fold.room.DefaultRoomEventProjector
 import org.yapyap.orchestrator.maintenance.MaintenanceScheduler
+import org.yapyap.orchestrator.runtime.identity.SignedPreKeyPublisher
 import org.yapyap.orchestrator.onboarding.DefaultOnboardingProvider
 import org.yapyap.orchestrator.onboarding.DefaultRecoveryResponder
 import org.yapyap.orchestrator.onboarding.LocalSetup
@@ -188,14 +190,6 @@ internal class NodeGraph(
         file = RatchetFileProtection(ratchet, crypto),
     )
 
-    private val maintenance = MaintenanceScheduler(
-        tasks = listOf(
-            PacketStoreMaintenance(packetOutbox, packetDeduplicator, config.routerConfig)::run,
-            CryptoMaintenance(cryptoSessionStore, identityStore, config.cryptoConfig)::run,
-        ),
-        config = config.orchestratorConfig,
-    )
-
     // Router, with the orchestrator-side content it advertises and serves
     // The router's ambient world: wiring supplies the facts routing does not build (identity,
     // the device directory, transports, live links, sealing, time and rules), and the router
@@ -263,6 +257,22 @@ internal class NodeGraph(
         roomRepository = roomRepository,
         messageCarrier = router.messages,
         cryptoProvider = crypto,
+    )
+
+    // Maintenance (after the projector: signed-prekey rotation publishes through it)
+    private val signedPreKeyRotation = DefaultSignedPreKeyRotation(
+        store = identityStore,
+        provisioning = vault.identityProvisioning,
+        keyStore = vault.keyStore,
+        config = config.cryptoConfig,
+    )
+    private val maintenance = MaintenanceScheduler(
+        tasks = listOf(
+            PacketStoreMaintenance(packetOutbox, packetDeduplicator, config.routerConfig)::run,
+            CryptoMaintenance(cryptoSessionStore, identityStore, signedPreKeyRotation, config.cryptoConfig)::run,
+            SignedPreKeyPublisher(signedPreKeyRotation, globalEventProjector, identityStore)::run,
+        ),
+        config = config.orchestratorConfig,
     )
 
     // Room membership plane: sole writer of chain-derived chat-room membership.

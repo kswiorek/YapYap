@@ -67,7 +67,6 @@ internal class DatabaseFactory(
                     statusAdapter = EnumColumnAdapter(),
                     signing_pub_keyAdapter = SigningPublicKeyAdapter,
                     encryption_pub_keyAdapter = EncryptionPublicKeyAdapter,
-                    current_signed_prekey_idAdapter = SignedPreKeyIdAdapter,
                 ),
                 device_routesAdapter = Device_routes.Adapter(
                     device_idAdapter = PeerIdAdapter(),
@@ -150,7 +149,11 @@ internal class DatabaseFactory(
                     spk_idAdapter = SignedPreKeyIdAdapter,
                     public_keyAdapter = EncryptionPublicKeyAdapter,
                     device_idAdapter = PeerIdAdapter(),
+                    statusAdapter = EnumColumnAdapter(),
                     created_at_epoch_secondsAdapter = InstantEpochSecondsAdapter,
+                    activated_at_epoch_secondsAdapter = InstantEpochSecondsAdapter,
+                    retired_at_epoch_secondsAdapter = InstantEpochSecondsAdapter,
+                    published_at_epoch_secondsAdapter = InstantEpochSecondsAdapter,
                 ),
                 pending_sync_candidate_accountsAdapter = Pending_sync_candidate_accounts.Adapter(
                     sync_idAdapter = SyncIdAdapter,

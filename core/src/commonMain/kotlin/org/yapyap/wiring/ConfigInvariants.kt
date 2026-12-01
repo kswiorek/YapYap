@@ -30,6 +30,21 @@ internal object ConfigInvariants {
             )
         }
 
+        // A retired signed prekey must outlive every first flight and file OFFER sealed against
+        // it by a peer that had not yet folded the rotation (docs/e2ee.md "SPK rotation").
+        if (router.binaryEnvelopeLifetime >= crypto.retiredSignedPreKeyRetention) {
+            add(
+                "Envelope lifetime (${router.binaryEnvelopeLifetime}) must be shorter than the retired " +
+                        "signed prekey retention (${crypto.retiredSignedPreKeyRetention})",
+            )
+        }
+        if (router.fileTransferTtl >= crypto.retiredSignedPreKeyRetention) {
+            add(
+                "File transfer TTL (${router.fileTransferTtl}) must be shorter than the retired " +
+                        "signed prekey retention (${crypto.retiredSignedPreKeyRetention})",
+            )
+        }
+
         // The push keeps up to maxInFlightChunks chunks in flight; staging must hold a full
         // window that arrives out of order, or a reordered window can never land.
         val limits = try {

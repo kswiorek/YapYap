@@ -36,6 +36,7 @@ import org.yapyap.protocol.envelopes.RecoveryRequest
 import org.yapyap.protocol.envelopes.RoomEventPayload
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
+import org.yapyap.protocol.identity.SignedPreKey
 import org.yapyap.routing.message.FakeInboundMessagePipeline
 import org.yapyap.routing.router.AccountPushReport
 import org.yapyap.testfixtures.FakeMessageRepository
@@ -172,6 +173,7 @@ private class FakeGlobalEventProjector : GlobalEventProjector {
     override suspend fun publishRemoveAdmin(targetAccountId: AccountId) = error("not used")
     override suspend fun publishRemoveAccount(targetAccountId: AccountId, successorAccountId: AccountId?) =
         error("not used")
+    override suspend fun publishSetSignedPreKey(spk: SignedPreKey) = error("not used")
     override suspend fun publishRemoveDevice(targetDeviceId: PeerId) = error("not used")
     override suspend fun activeDevicesAddedBy(authorDeviceId: PeerId): List<PeerId> = error("not used")
     override suspend fun seedProvisionalMember(accountId: AccountId) = Unit
