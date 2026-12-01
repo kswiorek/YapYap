@@ -33,6 +33,8 @@ import yapyap.composeapp.generated.resources.settings_embed_clear
 import yapyap.composeapp.generated.resources.settings_embed_clear_desc
 import yapyap.composeapp.generated.resources.settings_embed_clear_failed
 import yapyap.composeapp.generated.resources.settings_embed_cleared
+import yapyap.composeapp.generated.resources.settings_embed_gif_pages
+import yapyap.composeapp.generated.resources.settings_embed_gif_pages_desc
 import yapyap.composeapp.generated.resources.settings_embed_per_message
 import yapyap.composeapp.generated.resources.settings_embed_per_message_desc
 import yapyap.composeapp.generated.resources.settings_embed_retention
@@ -89,6 +91,14 @@ private fun TextAndImagesRows(session: YapSession) {
     SettingsRow(stringResource(Res.string.settings_embeds), stringResource(Res.string.settings_embeds_desc)) {
         YapSwitch(embeds.previewsEnabled, { v ->
             session.prefsController.update { it.copy(embeds = it.embeds.copy(previewsEnabled = v)) }
+        })
+    }
+    SettingsRow(
+        stringResource(Res.string.settings_embed_gif_pages),
+        stringResource(Res.string.settings_embed_gif_pages_desc),
+    ) {
+        YapSwitch(embeds.gifPagesAsGifs, { v ->
+            session.prefsController.update { it.copy(embeds = it.embeds.copy(gifPagesAsGifs = v)) }
         })
     }
     SettingsRow(

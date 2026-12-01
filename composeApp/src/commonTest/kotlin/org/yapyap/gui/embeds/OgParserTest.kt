@@ -2,7 +2,9 @@ package org.yapyap.gui.embeds
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class OgParserTest {
     private val page = "https://example.com/post/1"
@@ -20,7 +22,10 @@ class OgParserTest {
             <meta property="og:description" content="Desc">
             </head><body></body></html>""",
         )
-        assertEquals(PagePreview(page, "Example", "Hello", "Desc", "https://cdn.example.com/a.png", 640), result)
+        assertEquals(
+            PagePreview(page, "Example", "Hello", "Desc", "https://cdn.example.com/a.png", 640, playerCard = false),
+            result,
+        )
     }
 
     @Test
@@ -159,5 +164,64 @@ class OgParserTest {
                 """<meta itemprop="image" content="https://a.example/schema.png"></head>"""
 
         assertEquals("https://a.example/og.png", OgParser.parse(html, "https://a.example/")?.imageUrl)
+    }
+
+    @Test
+    fun parse_twitterCardPlayerAnyCase_setsPlayerCard() {
+        val result = parse("<head><title>T</title><meta name=\"twitter:card\" content=\" Player \"></head>")
+        assertEquals(true, result?.playerCard)
+    }
+
+    @Test
+    fun parse_ogVideoVariants_setPlayerCard() {
+        for (key in listOf("og:video", "og:video:url", "og:video:secure_url")) {
+            val result =
+                parse("<head><title>T</title><meta property=\"$key\" content=\"https://v.example/a.mp4\"></head>")
+            assertEquals(true, result?.playerCard, key)
+        }
+    }
+
+    @Test
+    fun parse_summaryCardAndNoVideo_playerCardFalse() {
+        val result = parse("<head><title>T</title><meta name=\"twitter:card\" content=\"summary\"></head>")
+        assertEquals(false, result?.playerCard)
+    }
+
+    @Test
+    fun parse_tenorHead_isGifPage() {
+        val result = parse(
+            """<head><title>Cat falling</title>
+            <meta name="twitter:card" content="player">
+            <meta name="twitter:image" content="https://media1.tenor.com/m/8RjsJinq64MAAAAC/cat-falling.gif">
+            <meta property="og:site_name" content="Tenor"></head>""",
+        )
+        assertTrue(result!!.isGifPage)
+    }
+
+    @Test
+    fun isGifPage_playerCardWithJpg_isFalse() {
+        val result = parse(
+            "<head><meta name=\"twitter:card\" content=\"player\"><meta property=\"og:image\" content=\"https://c.example/a.jpg\"></head>",
+        )
+        assertFalse(result!!.isGifPage)
+    }
+
+    @Test
+    fun isGifPage_gifWithoutPlayerCard_isFalse() {
+        val result = parse("<head><meta property=\"og:image\" content=\"https://c.example/a.gif\"></head>")
+        assertFalse(result!!.isGifPage)
+    }
+
+    @Test
+    fun isGifPage_queryAfterGif_isTrue() {
+        val result = parse(
+            "<head><meta name=\"twitter:card\" content=\"player\"><meta property=\"og:image\" content=\"https://c.example/A.GIF?w=200#x\"></head>",
+        )
+        assertTrue(result!!.isGifPage)
+    }
+
+    @Test
+    fun isGifPage_storedBeforePlayerCardExisted_isFalse() {
+        assertFalse(PagePreview(page, null, null, null, "https://c.example/a.gif", null).isGifPage)
     }
 }

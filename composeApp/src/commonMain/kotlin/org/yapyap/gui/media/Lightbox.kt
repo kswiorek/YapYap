@@ -43,16 +43,28 @@ import yapyap.composeapp.generated.resources.attachment_save_copy
 import yapyap.composeapp.generated.resources.desc_close_lightbox
 import yapyap.composeapp.generated.resources.desc_lightbox_image
 
-/** The image the lightbox shows: one, with no next or previous. */
-data class LightboxImage(val name: String, val sizeBytes: Long, val source: FileSource)
+/**
+ * What the lightbox shows: one image, GIF or video, with no next or previous. A video starts at
+ * [startAt] (0..[VIDEO_POSITION_MAX]), where its inline player was.
+ */
+data class LightboxMedia(
+    val name: String,
+    val sizeBytes: Long,
+    val source: FileSource,
+    val kind: MediaKind,
+    val startAt: Float = 0f,
+)
 
-/** Opens the lightbox on an image; provided by the view that hosts the overlay. */
-val LocalOpenLightbox = staticCompositionLocalOf<(LightboxImage) -> Unit> { error("No lightbox provided") }
+/** Opens the lightbox; provided by the view that hosts the overlay. */
+val LocalOpenLightbox = staticCompositionLocalOf<(LightboxMedia) -> Unit> { error("No lightbox provided") }
 
-/** W22: the image fit to the window over a 92 % black scrim; Esc, the close button or a click outside the image closes it. */
+/**
+ * W22: the media fit to the window over a 92 % black scrim; Esc, the close button or a click
+ * outside the media closes it. A video plays here with its controls.
+ */
 @Composable
 fun Lightbox(
-    image: LightboxImage,
+    media: LightboxMedia,
     actions: FileActions,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
@@ -76,31 +88,25 @@ fun Lightbox(
             verticalArrangement = Arrangement.spacedBy(16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            // Only the image itself swallows clicks: a click anywhere around it closes the lightbox.
+            // Only the media itself swallows clicks: a click anywhere around it closes the lightbox.
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                AsyncImage(
-                    model = image.source,
-                    contentDescription = stringResource(Res.string.desc_lightbox_image, image.name),
-                    imageLoader = LocalYapImageLoader.current,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.clickable(interactionSource = null, indication = null) { },
-                )
+                LightboxContent(media)
             }
             Row(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                BasicText(image.name, style = yapType.bodyMdMedium.copy(color = colors.textStrong), maxLines = 1)
-                BasicText(formatBytes(image.sizeBytes), style = yapType.bodySm.copy(color = colors.textMuted))
+                BasicText(media.name, style = yapType.bodyMdMedium.copy(color = colors.textStrong), maxLines = 1)
+                BasicText(formatBytes(media.sizeBytes), style = yapType.bodySm.copy(color = colors.textMuted))
                 YapButton(
                     stringResource(Res.string.attachment_open),
-                    onClick = { actions.open(image.source) },
+                    onClick = { actions.open(media.source) },
                     variant = YapButtonVariant.Secondary,
                     compact = true,
                 )
                 YapButton(
                     stringResource(Res.string.attachment_save_copy),
-                    onClick = { actions.saveCopy(image.source, image.name) },
+                    onClick = { actions.saveCopy(media.source, media.name) },
                     variant = YapButtonVariant.Secondary,
                     compact = true,
                 )
@@ -113,6 +119,36 @@ fun Lightbox(
             Modifier.align(Alignment.TopEnd).padding(16.dp),
             size = 20.dp,
             tint = colors.textStrong,
+        )
+    }
+}
+
+@Composable
+private fun LightboxContent(media: LightboxMedia) {
+    val swallow = Modifier.clickable(interactionSource = null, indication = null) { }
+    when (media.kind) {
+        MediaKind.Video -> VideoPlayer(
+            source = media.source,
+            // A video that played inline but not here is rare; the bar below still opens it.
+            onError = {},
+            startAt = media.startAt,
+            modifier = swallow,
+        )
+
+        MediaKind.Animated -> AnimatedImage(
+            source = media.source,
+            contentDescription = stringResource(Res.string.desc_lightbox_image, media.name),
+            contentScale = ContentScale.Fit,
+            onError = {},
+            modifier = swallow,
+        )
+
+        MediaKind.Image, MediaKind.Other -> AsyncImage(
+            model = media.source,
+            contentDescription = stringResource(Res.string.desc_lightbox_image, media.name),
+            imageLoader = LocalYapImageLoader.current,
+            contentScale = ContentScale.Fit,
+            modifier = swallow,
         )
     }
 }

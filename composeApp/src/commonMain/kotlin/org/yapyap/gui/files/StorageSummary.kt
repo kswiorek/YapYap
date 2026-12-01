@@ -1,6 +1,6 @@
 package org.yapyap.gui.files
 
-import org.yapyap.gui.media.MediaKind
+import org.yapyap.gui.media.isImage
 import org.yapyap.gui.media.mediaKind
 import org.yapyap.orchestrator.file.FileStorage
 import org.yapyap.orchestrator.runtime.file.FileState
@@ -65,8 +65,8 @@ private fun roomMatches(file: StoredFile, room: RoomFilter): Boolean = when (roo
 
 private fun kindMatches(file: StoredFile, kind: KindFilter): Boolean = when (kind) {
     KindFilter.All -> true
-    KindFilter.Images -> mediaKind(file.mimeType) == MediaKind.Image
-    KindFilter.Other -> mediaKind(file.mimeType) == MediaKind.Other
+    KindFilter.Images -> mediaKind(file.mimeType).isImage
+    KindFilter.Other -> !mediaKind(file.mimeType).isImage
 }
 
 private fun directionMatches(file: StoredFile, direction: DirectionFilter, localAccountId: AccountId?): Boolean {

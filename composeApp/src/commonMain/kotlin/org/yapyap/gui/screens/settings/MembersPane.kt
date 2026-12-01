@@ -76,22 +76,26 @@ fun MembersPane(session: YapSession, runtime: OrchestratorRuntime) {
     }
 
     banTarget?.let { target ->
-        ConfirmDialog(
-            title = stringResource(Res.string.settings_ban_title, target.displayName),
-            body = stringResource(Res.string.settings_ban_body, target.displayName),
-            confirmLabel = stringResource(Res.string.common_ban),
-            onConfirm = controller::confirmBan,
-            onCancel = controller::cancelBan,
-        )
+        SettingsDialog {
+            ConfirmDialog(
+                title = stringResource(Res.string.settings_ban_title, target.displayName),
+                body = stringResource(Res.string.settings_ban_body, target.displayName),
+                confirmLabel = stringResource(Res.string.common_ban),
+                onConfirm = controller::confirmBan,
+                onCancel = controller::cancelBan,
+            )
+        }
     }
     if (confirmingStepDown) {
-        ConfirmDialog(
-            title = stringResource(Res.string.settings_step_down_title),
-            body = stringResource(Res.string.settings_step_down_body),
-            confirmLabel = stringResource(Res.string.settings_step_down_confirm),
-            onConfirm = { accounts.firstOrNull { it.isLocal }?.let { controller.confirmStepDown(it.accountId) } },
-            onCancel = controller::cancelStepDown,
-        )
+        SettingsDialog {
+            ConfirmDialog(
+                title = stringResource(Res.string.settings_step_down_title),
+                body = stringResource(Res.string.settings_step_down_body),
+                confirmLabel = stringResource(Res.string.settings_step_down_confirm),
+                onConfirm = { accounts.firstOrNull { it.isLocal }?.let { controller.confirmStepDown(it.accountId) } },
+                onCancel = controller::cancelStepDown,
+            )
+        }
     }
 }
 

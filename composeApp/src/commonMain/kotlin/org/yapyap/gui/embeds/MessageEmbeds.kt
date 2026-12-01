@@ -61,7 +61,7 @@ fun MessageEmbeds(messageId: MessageId, text: String, modifier: Modifier = Modif
     Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         selection.shown.forEach { candidate ->
             key(candidate.linkIndex) {
-                EmbedCard(candidate.url, onDismiss = {
+                EmbedCard(candidate.url, gifPagesAsGifs = prefs.embeds.gifPagesAsGifs, onDismiss = {
                     preferences.update {
                         it.copy(embeds = it.embeds.withDismissed(dismissalKey(messageKey, candidate.linkIndex)))
                     }

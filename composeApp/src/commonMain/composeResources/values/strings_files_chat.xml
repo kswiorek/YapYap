@@ -22,5 +22,11 @@
     <string name="sending_preparing">Preparing…</string>
     <string name="sending_all_refused">None of the files could be sent.</string>
     <string name="sending_cancel">Cancel</string>
-    <string name="desc_close_lightbox">Close image</string>
+    <string name="desc_close_lightbox">Close</string>
+    <string name="desc_video_preview">Video attachment %1$s</string>
+    <string name="desc_video_play">Play</string>
+    <string name="desc_video_pause">Pause</string>
+    <string name="desc_video_mute">Mute</string>
+    <string name="desc_video_unmute">Unmute</string>
+    <string name="desc_video_full_view">Full view</string>
 </resources>

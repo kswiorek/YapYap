@@ -135,8 +135,12 @@ class EmbedPreviews(
         return bytes.decodeToString(0, size)
     }
 
-    private fun Sidecar.isStale(): Boolean =
-        preview == EmbedPreview.None && clock.now() - Instant.fromEpochMilliseconds(storedAtMillis) >= failureRetryAfter
+    /** A failure is retried after an hour; a page stored before [PagePreview.playerCard] existed is read again once. */
+    private fun Sidecar.isStale(): Boolean = when (preview) {
+        EmbedPreview.None -> clock.now() - Instant.fromEpochMilliseconds(storedAtMillis) >= failureRetryAfter
+        is EmbedPreview.Page -> preview.page.playerCard == null
+        is EmbedPreview.Image -> false
+    }
 
     private fun sidecarPath(url: String) = Path(metaDirectory, sha256Hex(url) + ".json")
 

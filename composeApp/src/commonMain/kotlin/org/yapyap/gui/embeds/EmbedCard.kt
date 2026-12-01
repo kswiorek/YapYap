@@ -34,15 +34,13 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
-import coil3.compose.AsyncImagePainter
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.Times
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.files.InlineImageMaxHeight
 import org.yapyap.gui.files.InlineImageMaxWidth
-import org.yapyap.gui.media.LocalYapImageLoader
+import org.yapyap.gui.media.WebImage
 import org.yapyap.gui.screens.shell.openUrl
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
@@ -58,14 +56,22 @@ private val AccentBarWidth = 4.dp
 
 /** The preview of one link: fetched when the card is composed, dropped from the message when dismissed. */
 @Composable
-fun EmbedCard(url: String, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+fun EmbedCard(url: String, gifPagesAsGifs: Boolean, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
     val previews = LocalEmbedPreviews.current
     val preview by produceState<EmbedPreview?>(null, url) { value = previews.preview(url) }
     when (val loaded = preview) {
         null -> Skeleton(modifier)
         EmbedPreview.None -> Unit
-        is EmbedPreview.Image -> Dismissible(onDismiss, modifier) { ImageEmbed(loaded.url) }
-        is EmbedPreview.Page -> Dismissible(onDismiss, modifier) { PageCard(loaded.page) }
+        is EmbedPreview.Image -> Dismissible(onDismiss, modifier) { ImageEmbed(loaded.url, loaded.url) }
+        is EmbedPreview.Page -> Dismissible(onDismiss, modifier) {
+            val gifUrl = loaded.page.imageUrl.takeIf { gifPagesAsGifs && loaded.page.isGifPage }
+            var gifFailed by remember(gifUrl) { mutableStateOf(false) }
+            if (gifUrl != null && !gifFailed) {
+                ImageEmbed(gifUrl, loaded.page.url) { gifFailed = true }
+            } else {
+                PageCard(loaded.page)
+            }
+        }
     }
 }
 
@@ -105,20 +111,22 @@ private fun Dismissible(onDismiss: () -> Unit, modifier: Modifier, content: @Com
 }
 
 @Composable
-private fun ImageEmbed(imageUrl: String) {
+private fun ImageEmbed(imageUrl: String, linkUrl: String, onFailed: () -> Unit = {}) {
     var failed by remember(imageUrl) { mutableStateOf(false) }
     if (failed) return
-    AsyncImage(
-        model = imageUrl,
+    WebImage(
+        url = imageUrl,
         contentDescription = stringResource(Res.string.desc_embed_image),
-        imageLoader = LocalYapImageLoader.current,
         contentScale = ContentScale.Inside,
-        onState = { if (it is AsyncImagePainter.State.Error) failed = true },
+        onError = {
+            failed = true
+            onFailed()
+        },
         modifier = Modifier
             .clip(RoundedCornerShape(YapRadius.sm))
             .widthIn(max = InlineImageMaxWidth)
             .heightIn(max = InlineImageMaxHeight)
-            .clickable { openUrl(imageUrl) },
+            .clickable { openUrl(linkUrl) },
     )
 }
 
@@ -177,12 +185,11 @@ private fun PageCard(page: PagePreview) {
 
 @Composable
 private fun PageImage(imageUrl: String, modifier: Modifier, onFailed: () -> Unit) {
-    AsyncImage(
-        model = imageUrl,
+    WebImage(
+        url = imageUrl,
         contentDescription = null,
-        imageLoader = LocalYapImageLoader.current,
         contentScale = ContentScale.Crop,
-        onState = { if (it is AsyncImagePainter.State.Error) onFailed() },
+        onError = onFailed,
         modifier = modifier.clip(RoundedCornerShape(YapRadius.sm)),
     )
 }

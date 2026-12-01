@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -100,71 +101,77 @@ fun SettingsModal(
     val colors = yapColors
     var section by remember { mutableStateOf(Section.Account) }
     var pushed by remember { mutableStateOf(false) }
-    // The reset confirmation lives at overlay level: the pane sits inside scrollable content, which has unbounded height.
+    // Dialogs live at overlay level: the pane sits inside scrollable content, which has unbounded height.
+    // Panes hand theirs to [overlay] through [SettingsDialog].
     var showReset by remember { mutableStateOf(false) }
     var resetTyped by remember { mutableStateOf("") }
+    val overlay = remember { SettingsOverlayHost() }
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
     ScrimOverlay(onDismiss = onClose) {
-        BoxWithConstraints(
-            Modifier.fillMaxSize().focusRequester(focusRequester).focusable(),
-            contentAlignment = Alignment.Center,
-        ) {
-            val compact = maxWidth < COMPACT_WIDTH
-            val showingPane = !compact || pushed
-            val panelModifier = if (maxHeight < 600.dp) {
-                Modifier.fillMaxSize()
-            } else {
-                Modifier.width((maxWidth - 80.dp).coerceIn(320.dp, 1400.dp))
-                    .height((maxHeight - 80.dp).coerceIn(400.dp, 945.dp))
-                    .clip(RoundedCornerShape(YapRadius.md))
-            }
-            Column(
-                panelModifier.background(colors.bgChat)
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { },
+        CompositionLocalProvider(LocalSettingsOverlay provides overlay) {
+            BoxWithConstraints(
+                Modifier.fillMaxSize().focusRequester(focusRequester).focusable(),
+                contentAlignment = Alignment.Center,
             ) {
-                SettingsHeader(
-                    title = stringResource(if (compact && pushed) section.label else Res.string.settings_title),
-                    onBack = if (compact && pushed) ({ pushed = false }) else null,
-                    onClose = onClose,
-                )
-                Row(Modifier.weight(1f).fillMaxWidth()) {
-                    if (!compact || !pushed) {
-                        SettingsNav(
-                            selected = section,
-                            onSelect = {
-                                section = it
-                                pushed = true
-                            },
-                            modifier = if (compact) Modifier.fillMaxSize() else Modifier.width(253.dp).fillMaxHeight(),
-                        )
-                    }
-                    if (showingPane) {
-                        SettingsPane(
-                            section,
-                            session,
-                            runtime,
-                            onResetRequest = { showReset = true },
-                            modifier = Modifier.weight(1f).fillMaxHeight(),
-                        )
+                val compact = maxWidth < COMPACT_WIDTH
+                val showingPane = !compact || pushed
+                val panelModifier = if (maxHeight < 600.dp) {
+                    Modifier.fillMaxSize()
+                } else {
+                    Modifier.width((maxWidth - 80.dp).coerceIn(320.dp, 1400.dp))
+                        .height((maxHeight - 80.dp).coerceIn(400.dp, 945.dp))
+                        .clip(RoundedCornerShape(YapRadius.md))
+                }
+                Column(
+                    panelModifier.background(colors.bgChat)
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { },
+                ) {
+                    SettingsHeader(
+                        title = stringResource(if (compact && pushed) section.label else Res.string.settings_title),
+                        onBack = if (compact && pushed) ({ pushed = false }) else null,
+                        onClose = onClose,
+                    )
+                    Row(Modifier.weight(1f).fillMaxWidth()) {
+                        if (!compact || !pushed) {
+                            SettingsNav(
+                                selected = section,
+                                onSelect = {
+                                    section = it
+                                    pushed = true
+                                },
+                                modifier = if (compact) Modifier.fillMaxSize() else Modifier.width(253.dp)
+                                    .fillMaxHeight(),
+                            )
+                        }
+                        if (showingPane) {
+                            SettingsPane(
+                                section,
+                                session,
+                                runtime,
+                                onResetRequest = { showReset = true },
+                                modifier = Modifier.weight(1f).fillMaxHeight(),
+                            )
+                        }
                     }
                 }
             }
-        }
-        if (showReset) {
-            ConfirmDialog(
-                title = stringResource(Res.string.settings_reset_title),
-                body = stringResource(Res.string.settings_reset_warning),
-                confirmLabel = stringResource(Res.string.common_reset),
-                onConfirm = {
-                    showReset = false
-                    session.resetAndReboot()
-                },
-                onCancel = { showReset = false },
-                requireTypedText = RESET_CONFIRM_TOKEN,
-                typedText = resetTyped,
-                onTypedTextChange = { resetTyped = it },
-            )
+            if (showReset) {
+                ConfirmDialog(
+                    title = stringResource(Res.string.settings_reset_title),
+                    body = stringResource(Res.string.settings_reset_warning),
+                    confirmLabel = stringResource(Res.string.common_reset),
+                    onConfirm = {
+                        showReset = false
+                        session.resetAndReboot()
+                    },
+                    onCancel = { showReset = false },
+                    requireTypedText = RESET_CONFIRM_TOKEN,
+                    typedText = resetTyped,
+                    onTypedTextChange = { resetTyped = it },
+                )
+            }
+            overlay.dialog?.invoke()
         }
     }
 }

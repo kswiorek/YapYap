@@ -84,6 +84,7 @@ kotlin {
             // Images for attachments and link embeds (docs/gui/11-files-and-embeds.md §2).
             implementation(libs.coil.compose)
             implementation(libs.coil.network.ktor3)
+            implementation(libs.compose.media.player)
             implementation(libs.ktor.client.core)
         }
         commonTest.dependencies {
@@ -96,6 +97,8 @@ kotlin {
                 implementation(libs.compose.uiToolingPreview)
                 implementation(libs.androidx.activity.compose)
                 implementation(libs.ktor.client.okhttp)
+                // Animated GIF/WebP through Coil on Android; the other targets animate through Skia.
+                implementation(libs.coil.gif)
             }
         }
         jvmMain.dependencies {

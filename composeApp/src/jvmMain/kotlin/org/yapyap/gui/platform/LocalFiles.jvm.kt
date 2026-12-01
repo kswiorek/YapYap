@@ -1,6 +1,10 @@
 package org.yapyap.gui.platform
 
 import androidx.compose.foundation.draganddrop.dragAndDropTarget
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draganddrop.DragAndDropEvent
@@ -64,28 +68,41 @@ actual suspend fun pickFiles(): List<LocalFile> {
     return withContext(Dispatchers.IO) { picked.map { it.toLocalFile() } }
 }
 
+/**
+ * One target for the element's lifetime. Showing the drop overlay recomposes the chat mid-drag; a
+ * target rebuilt then is not the one the drag entered, so the first drop was lost and the overlay
+ * stayed until a second drag.
+ */
 @OptIn(ExperimentalComposeUiApi::class)
-actual fun Modifier.fileDropTarget(onHover: (Boolean) -> Unit, onDrop: (List<LocalFile>) -> Unit): Modifier =
-    dragAndDropTarget(
-        shouldStartDragAndDrop = { it.dragData() is DragData.FilesList },
-        target = object : DragAndDropTarget {
-            override fun onEntered(event: DragAndDropEvent) = onHover(true)
+@Composable
+actual fun Modifier.fileDropTarget(onHover: (Boolean) -> Unit, onDrop: (List<LocalFile>) -> Unit): Modifier {
+    val currentOnHover by rememberUpdatedState(onHover)
+    val currentOnDrop by rememberUpdatedState(onDrop)
+    val target = remember {
+        object : DragAndDropTarget {
+            override fun onEntered(event: DragAndDropEvent) = currentOnHover(true)
 
-            override fun onExited(event: DragAndDropEvent) = onHover(false)
+            override fun onExited(event: DragAndDropEvent) = currentOnHover(false)
 
-            override fun onEnded(event: DragAndDropEvent) = onHover(false)
+            override fun onEnded(event: DragAndDropEvent) = currentOnHover(false)
 
             override fun onDrop(event: DragAndDropEvent): Boolean {
+                currentOnHover(false)
                 val files = (event.dragData() as? DragData.FilesList)?.readFiles().orEmpty()
                     .map { File(URI(it)) }
                     .filter { it.isFile }
                     .map { it.toLocalFile() }
                 if (files.isEmpty()) return false
-                onDrop(files)
+                currentOnDrop(files)
                 return true
             }
-        },
-    )
+        }
+    }
+    return dragAndDropTarget(shouldStartDragAndDrop = ::carriesFiles, target = target)
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+private fun carriesFiles(event: DragAndDropEvent): Boolean = event.dragData() is DragData.FilesList
 
 private fun FileSource.localFile(): File = when (this) {
     is FileSource.LocalPath -> File(path.toString())

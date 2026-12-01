@@ -105,6 +105,34 @@ class StorageSummaryTest {
     }
 
     @Test
+    fun filterStoredFiles_imagesKind_keepsGifs() {
+        val gif = file("a", mimeType = "image/gif")
+        val document = file("b", mimeType = "application/pdf")
+
+        val kept = filterStoredFiles(listOf(gif, document), StoredFilesFilter(kind = KindFilter.Images), me)
+
+        assertEquals(listOf(gif), kept)
+    }
+
+    @Test
+    fun filterStoredFiles_imagesKind_dropsVideos() {
+        val video = file("a", mimeType = "video/mp4")
+
+        val kept = filterStoredFiles(listOf(video), StoredFilesFilter(kind = KindFilter.Images), me)
+
+        assertEquals(emptyList(), kept)
+    }
+
+    @Test
+    fun filterStoredFiles_otherKind_keepsVideos() {
+        val video = file("a", mimeType = "video/webm")
+
+        val kept = filterStoredFiles(listOf(video), StoredFilesFilter(kind = KindFilter.Other), me)
+
+        assertEquals(listOf(video), kept)
+    }
+
+    @Test
     fun filterStoredFiles_otherKind_keepsEverythingThatIsNotAnInlineImage() {
         val image = file("a", mimeType = "image/jpeg")
         val document = file("b", mimeType = "application/pdf")

@@ -84,7 +84,7 @@ class FilesControllerTest {
     }
 
     @Test
-    fun unwatch_keepsTheStateUntilTheLastViewStops() = runTest {
+    fun unwatch_lastView_keepsTheLastState() = runTest {
         val files = FakeFileTransferService()
         val controller = started(files)
         controller.watch(fileA)
@@ -92,10 +92,28 @@ class FilesControllerTest {
         runCurrent()
 
         controller.unwatch(fileA)
-        assertEquals(FileState.NotDownloaded, controller.states.value[fileA])
         controller.unwatch(fileA)
-        assertNull(controller.states.value[fileA])
+
+        assertEquals(FileState.NotDownloaded, controller.states.value[fileA])
         assertEquals(1, files.reads[fileA])
+    }
+
+    @Test
+    fun watch_afterUnwatch_showsTheLastStateWhileReadingAgain() = runTest {
+        val files = FakeFileTransferService()
+        val controller = started(files)
+        controller.watch(fileA)
+        runCurrent()
+        controller.unwatch(fileA)
+        files.states[fileA] = FileState.Failed
+
+        controller.watch(fileA)
+        assertEquals(FileState.NotDownloaded, controller.states.value[fileA])
+        advanceTimeBy(1.seconds)
+        runCurrent()
+
+        assertEquals(FileState.Failed, controller.states.value[fileA])
+        assertEquals(2, files.reads[fileA])
     }
 
     @Test

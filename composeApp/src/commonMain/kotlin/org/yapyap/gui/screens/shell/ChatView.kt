@@ -54,7 +54,7 @@ import org.yapyap.gui.files.OutgoingRow
 import org.yapyap.gui.files.OutgoingSendRow
 import org.yapyap.gui.files.rememberFileActions
 import org.yapyap.gui.media.Lightbox
-import org.yapyap.gui.media.LightboxImage
+import org.yapyap.gui.media.LightboxMedia
 import org.yapyap.gui.media.LocalOpenLightbox
 import org.yapyap.gui.mentions.MentionMatcher
 import org.yapyap.gui.platform.fileDropTarget
@@ -133,6 +133,7 @@ fun ChatView(
 
     var composer by remember(roomId) { mutableStateOf(initialDraft) }
     val listState = rememberLazyListState()
+    val rowHeights = remember(roomId) { RowHeights() }
     var pinnedToBottom by remember(roomId) { mutableStateOf(true) }
 
     suspend fun scrollToEnd() {
@@ -159,7 +160,7 @@ fun ChatView(
 
     val rows = remember(ui.items) { groupItems(ui.items) }
 
-    var lightbox by remember(roomId) { mutableStateOf<LightboxImage?>(null) }
+    var lightbox by remember(roomId) { mutableStateOf<LightboxMedia?>(null) }
     var dropHovered by remember(roomId) { mutableStateOf(false) }
     val fileActions = rememberFileActions(onError)
 
@@ -184,16 +185,19 @@ fun ChatView(
                             modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
                         ) {
                             items(rows, key = { it.key }) { row ->
-                                MessageGroup(
-                                    row = row,
-                                    names = names,
-                                    availability = availability,
-                                    localId = localId,
-                                    timestamps24h = chatPrefs.timestamps24h,
-                                    onAuthorClick = onAuthorClick,
-                                    onRoomRef = onRoomRef,
-                                    onError = onError,
-                                )
+                                // Rows load media on their own; a row scrolled back in keeps its height meanwhile.
+                                Box(Modifier.holdRowHeight(row.key, rowHeights)) {
+                                    MessageGroup(
+                                        row = row,
+                                        names = names,
+                                        availability = availability,
+                                        localId = localId,
+                                        timestamps24h = chatPrefs.timestamps24h,
+                                        onAuthorClick = onAuthorClick,
+                                        onRoomRef = onRoomRef,
+                                        onError = onError,
+                                    )
+                                }
                             }
                             items(ui.sends, key = { "send:${it.sendId}" }) { send ->
                                 OutgoingSendRow(

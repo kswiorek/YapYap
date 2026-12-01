@@ -7,6 +7,8 @@
     <string name="settings_text_images">Text &amp; images</string>
     <string name="settings_embeds">Show embeds and link previews</string>
     <string name="settings_embeds_desc">Off shows plain links and fetches nothing</string>
+    <string name="settings_embed_gif_pages">Show GIF links as GIFs</string>
+    <string name="settings_embed_gif_pages_desc">Links to GIF sites such as Tenor play as the GIF instead of a page card</string>
     <string name="settings_embed_cache_size">Preview cache size</string>
     <string name="settings_embed_cache_size_desc">Images kept on this device for previews</string>
     <string name="settings_embed_retention">Keep cached previews for</string>

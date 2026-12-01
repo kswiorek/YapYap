@@ -46,8 +46,13 @@ provided through a composition local:
   §7b's single `gui-cache/embeds/` folder in two; the retention sweep (§6.5) covers both.
 - `resetApp()` already deletes every child of the data directory, `gui-cache/` included. The loader
   must be shut down before the reset runs, or Windows keeps the cache files open.
-- **Animation:** Coil animates GIFs on Android only. On the desktop the first frame is the floor (§7b): never a fake
-  animation. The M5 spike checks whether the Skia path can play them.
+- **Animation:** GIFs play inline, looping, on every platform. The desktop decodes them frame by frame with Skia's
+  `Codec` into one working bitmap, so memory is one frame, with no new dependency. Link embeds animate on the desktop
+  too: once Coil has the image in its disk cache, `WebImage` checks the cached bytes (`isAnimatedSignature`: a GIF, or a
+  WebP whose header sets the animation flag) and Skia plays that same cache entry, so nothing is downloaded twice.
+  Android uses Coil's `coil-gif`
+  decoder (`AnimatedImageDecoder` on API 28+, `GifDecoder` below), registered through `addPlatformDecoders()`. iOS
+  draws the first frame only, as the iOS GUI is a stub. Details in §3.4 and §6.3.
 
 ## 3. File state in the GUI
 
@@ -60,7 +65,7 @@ A shell-scoped controller (it lives as long as the runtime, beside `RoomsControl
 class FilesController(scope: CoroutineScope, private val files: FileTransferService) {
     val states: StateFlow<Map<FileId, FileState>>
     fun watch(fileId: FileId)    // ref-counted; the first watch reads fileState
-    fun unwatch(fileId: FileId)  // the last unwatch drops the entry
+    fun unwatch(fileId: FileId)  // the last unwatch keeps the entry among the 256 most recent
     fun download(fileId: FileId) / cancel(fileId: FileId) / delete(fileId: FileId)  // runCatching → toast
 }
 ```
@@ -72,24 +77,30 @@ class FilesController(scope: CoroutineScope, private val files: FileTransferServ
   before its first read. A change during that read is therefore re-read and never lost.
 - A composable watches with `DisposableEffect(fileId)` and renders `states[fileId]`. A missing entry
   is the first read in flight and renders as the plain card.
+- **Recently shown files keep their state.** The last unwatch keeps the file's last state, for up to 256 files, and the
+  next watch re-reads it, so a message scrolled back into view shows its media at once instead of a card first. The
+  row's height is held by the list itself (§3.3).
 
 ### 3.2 What each state renders
 
 The attachment metadata (`MessageAttachment`) is always known; the state decides the rest:
 
-| `FileState`                | Image (`image/png`, `jpeg`, `webp`, `gif`, `bmp`)                          | Any other file            |
-|----------------------------|----------------------------------------------------------------------------|---------------------------|
-| `Available`                | inline image (§3.3); click → lightbox                                      | card + Open + Save a copy |
-| `Receiving(r, t, stalled)` | card + progress bar `r / t` + Cancel; "Waiting for a source…" when stalled | same                      |
-| `Requesting(false)`        | card + "Requesting…" (indeterminate) + Cancel                              | same                      |
-| `Requesting(true)`         | card + "No one online has this file yet" + Cancel                          | same                      |
-| `NotDownloaded`            | card + Download                                                            | same                      |
-| `NoSpace`                  | card + "Not enough space" + Download                                       | same                      |
-| `Failed`                   | card + "Download failed" + Download                                        | same                      |
+| `FileState`                | Image (`image/png`, `jpeg`, `webp`, `bmp`)                                 | GIF (`image/gif`)                              | Video (`mp4`, `webm`, `quicktime`, `x-matroska`)        | Any other file            |
+|----------------------------|----------------------------------------------------------------------------|------------------------------------------------|---------------------------------------------------------|---------------------------|
+| `Available`                | inline image (§3.3); click → lightbox                                      | plays inline, looping (§3.4); click → lightbox | poster, then inline player (§3.4); full view → lightbox | card + Open + Save a copy |
+| `Receiving(r, t, stalled)` | card + progress bar `r / t` + Cancel; "Waiting for a source…" when stalled | same                                           | same                                                    | same                      |
+| `Requesting(false)`        | card + "Requesting…" (indeterminate) + Cancel                              | same                                           | same                                                    | same                      |
+| `Requesting(true)`         | card + "No one online has this file yet" + Cancel                          | same                                           | same                                                    | same                      |
+| `NotDownloaded`            | card + Download                                                            | same                                           | same                                                    | same                      |
+| `NoSpace`                  | card + "Not enough space" + Download                                       | same                                           | same                                                    | same                      |
+| `Failed`                   | card + "Download failed" + Download                                        | same                                           | same                                                    | same                      |
 
-The `when` over `FileState` is exhaustive with no `else`, so a new state breaks the GUI build (`gui-boundary.md`). When
-an image cannot be decoded (corrupt, or a format Skia lacks, such as HEIC),
-it falls back to the Available file card: never a broken-image glyph.
+The `when` over `FileState` is exhaustive with no `else`, so a new state breaks the GUI build (`gui-boundary.md`).
+
+Every state other than `Available` draws the same card for a GIF or a video as for any other file. `AttachmentView`
+picks the kind first: a video is `Other` when `videoPlaybackAvailable()` is false. When an image or GIF cannot be
+decoded (corrupt, or a format Skia lacks, such as HEIC), or a video's player reports an error, the kind becomes
+`Other` and the Available file card replaces the media: never a broken-image glyph.
 
 ### 3.3 Inline images
 
@@ -97,19 +108,86 @@ it falls back to the Available file card: never a broken-image glyph.
   Compact width uses the full column width with the same height cap.
 - **The size is unknown until the file is here.** The attachment carries no width or height, so an
   image that arrives replaces its card and the row grows. A pinned-to-bottom list stays pinned;
-  otherwise the jump is accepted. Discord avoids this with dimensions in the metadata, which would be a
+  otherwise the jump is accepted the first time. Discord avoids this with dimensions in the metadata, which would be a
   core and wire change (§9).
+- **The chat list holds row heights** (`holdRowHeight`, `RowHeights` in `gui/screens/shell/`). A lazy list drops a
+  row that scrolls out and composes it afresh when it comes back, and everything the row loads on its own (an image,
+  a GIF's first frame, a video's poster, a link preview, a file's state) starts small and grows under the scroll.
+  Each message row therefore keeps the last height it had at this width, for 1.5 s after it is composed, until its
+  content is that tall again; then it follows the content. The scroll position no longer depends on what loads, for
+  any kind of content. A row seen for the first time still grows once.
 - On hover (desktop): the file name, the size, and Open and Save a copy buttons in the corner.
 - Several image attachments on one message stack in their order. A grid is deferred.
 - `//TODO [File GUI]: reserve the image box from width/height once MessageAttachment carries them (§9.3)`
   goes on `InlineImage`.
 
-### 3.4 Lightbox (W22)
+### 3.4 Inline GIFs and videos
 
-W22 becomes real: a 92 % scrim, the image at fit-to-window, the name and size, Open, Save a copy, and
-close on Esc or a scrim click. Only the one image: there is no next or previous.
+**GIFs** (`MediaKind.Animated`, `image/gif`) play inline on their own, looping, with no controls, in the same box as an
+image (§3.3). A click opens the lightbox, which plays them too.
 
-### 3.5 Platform actions
+- **Desktop:** `AnimatedImage` decodes the GIF frame by frame with Skia's `Codec` into one working bitmap, so memory is
+  one frame. The file is read into memory once, to open the codec. A frame delay under 20 ms is shown as 100 ms. The
+  animation stops when the GIF leaves composition.
+- **Desktop errors:** a GIF that cannot be decoded before its first frame falls back to the file card. A decode error
+  after that keeps the last frame on screen.
+- **Android:** Coil's `coil-gif` decoder, registered by `addPlatformDecoders()`, plays the GIF through the same loader.
+- **iOS:** the first frame only.
+- The files page thumbnail is a still image through the loader, so a GIF there does not animate.
+
+**Videos** (`MediaKind.Video`: `video/mp4`, `video/webm`, `video/quicktime`, `video/x-matroska`) get a light inline
+player.
+
+- The video's shape comes from its container header, read once per video (`readVideoShape`, §7). MP4 and MOV: the
+  first track header with a picture size (`tkhd`), and its matrix's quarter turn. WebM and MKV: the first `Video`
+  element's display size, else its pixel size, never turned. The shape is kept in memory beside the posters, 32 at
+  most. The header is read in a few small reads. Until it is read, the box is 16:9; only when the header cannot be
+  read does the box wait for the poster's shape.
+- Before it plays, a video shows its first frame behind a play button (`VideoPoster`). The first time a video is shown,
+  a muted player opens it playing (opened paused, the desktop backend never hands over a frame), its picture is drawn
+  through a graphics layer and snapshotted as soon as the layer holds a frame (about 0.4 s), then the player is paused
+  and released, since even a paused player copies a frame on every tick. A video that draws nothing within 3 s keeps a
+  black poster. One capture runs at a time. The player that plays the video is built only on the first click.
+- A phone video stored as a landscape frame plus a rotation is turned upright by the GUI (`Modifier.turned`), since
+  GStreamer does not apply the rotation. The poster is captured upright.
+- Posters are kept in memory only, 32 at most with the oldest dropped, and never written to disk, as §2 rejects
+  thumbnail files. A player error during capture shows the file card.
+- On the first click, `VideoPlayer` opens the file and starts playback. The poster and the player take the header's
+  shape at a fixed height of 300 dp, the width follows the aspect ratio, and only a video too wide for the 400 dp cap
+  gets narrower and shorter.
+- The player reports its size only once, as it opens, and keeps 16:9 when the decoder has not reported it yet. The
+  surface draws with `FillBounds`, so the picture fills the box even while the player's own value is stale. If the
+  player's shape differs from the header's frame shape by more than 2 % once open, the player opens the file once more,
+  at the same position, so it decodes at the right size.
+- The control bar shows while the pointer is over the video and while it is paused. The seek slider has its own
+  full-width row above the buttons: play or pause, position and duration, mute, and full view. Below 220 dp wide the
+  time text is hidden, so a narrow portrait video keeps a usable bar. A click on the picture toggles play and pause.
+  While paused, a play button shows in the centre.
+- **Full view** pauses the inline player and opens the lightbox at the same position (§3.5). When the lightbox closes,
+  the inline video shows its poster (its first frame) again.
+- The hover panel (name, size, Open, Save a copy) shows over a poster. It is hidden while the video plays, which keeps
+  its own control bar.
+- **Library:** ComposeMediaPlayer 0.10.0 (`io.github.kdroidfilter:composemediaplayer`, MIT). The 0.10.x line is the last
+  built on Kotlin 2.3 and Compose 1.10. Backends: GStreamer on Linux, Media Foundation on Windows, AVPlayer on macOS and
+  iOS, Media3 on Android.
+- **Linux needs GStreamer installed on the host, with codecs such as H.264.** Without it, videos show as file cards.
+- **Fallback:** `videoPlaybackAvailable()` loads the desktop native bridge class (Linux, macOS or Windows) once per
+  process. If that fails, or the OS is none of these, a video shows as the file card (Open, Save a copy). A player error
+  after play does the same. Android and iOS report the player as available.
+
+### 3.5 Lightbox (W22)
+
+W22 shows one item: an image, a GIF or a video (`LightboxMedia`, with its kind and, for a video, a start position). It
+is fit to the window over a 92 % scrim, with the name and size, Open, Save a copy, and close on Esc or a scrim click.
+There is still no next or previous.
+
+- A GIF plays looping, as it does inline.
+- A video starts at the inline player's position (`startAt`, on the 0 to 1000 scale) once its media is open. It has the
+  control bar of §3.4 without the full-view button. A playback error here is not reported; Open still works.
+- The lightbox video uses the same `VideoPlayer` as the inline one, so it takes the same header shape, turn and reopen
+  rule (§3.4).
+
+### 3.6 Platform actions
 
 These are new `expect` functions in `org.yapyap.gui.platform`:
 
@@ -133,7 +211,9 @@ the mobile actions are stubs.
   `autoDownloadMaxBytes` default.
 - **Drag and drop (W23).** On the desktop, dropping files onto the chat shows W23's overlay (72 %
   scrim, "Drop to attach") and adds the dropped files to the same tray, through Compose's
-  `dragAndDropTarget`. Mobile has no drop target.
+  `dragAndDropTarget`. `Modifier.fileDropTarget` is `@Composable` and keeps one drop target for the element's
+  lifetime. Showing the overlay recomposes the chat mid-drag; a target rebuilt then is not the one the drag entered,
+  so the first drop was lost and the overlay stayed until a second drag. Mobile has no drop target.
 - **Sending.** `sendMessage(roomId, Message(text, pickedFiles))`. `Preparing(sendId)` clears the tray
   at once. A send with files skips the optimistic text row: the preparing row (below) replaces it.
 - **The preparing row.** `ChatController` reads `messaging.outgoingSends` for this room and shows each
@@ -160,8 +240,9 @@ that replaces the chat, like Friends (W24); see §9.
 - **Header:** "Files on this device", the storage the copies use (the sum of `totalBytes` over rows
   with `storage == COPY`, plus the received bytes of rows still arriving), and the row count.
 - **Filters:** room (from `origin.roomId`; "Not sent yet" for a null origin), kind (Images / Other),
-  and "Sent by me" / "Received".
-- **Row:** a 40 dp thumbnail (an Available image, through the same loader) or the file icon, then:
+  and "Sent by me" / "Received". Images cover still images and GIFs; videos fall under Other, with all other files.
+- **Row:** a 40 dp thumbnail (an Available image or GIF, through the same loader; a GIF thumbnail is a still) or the
+  file icon, then:
     - the name and the size;
     - a storage badge, `Copy` or `Linked` for REFERENCE;
     - the origin as "from Alice in #room · 3 Nov", which opens the room (§5.3);
@@ -173,6 +254,9 @@ that replaces the chat, like Friends (W24); see §9.
       not be able to get it from anyone else";
     - REFERENCE: "Your original file isn't touched; YapYap stops sharing it";
     - a COPY: "Frees {size}".
+
+  The confirmation is drawn through `SettingsDialog`, at settings overlay level. A dialog drawn in place landed below
+  the last row of the list, out of sight in a small window.
 - **Refresh:** read `storedFiles()` when the page opens, and re-read it on any `fileChanges`
   (debounced 500 ms) while it is open. The core sends one full list; nothing pages.
 
@@ -225,10 +309,19 @@ There is one Ktor `HttpClient` for embeds. It is not Tor and not core, as §7b d
 
 ### 6.3 Rendering
 
-- **Image URL:** the same inline image as an attachment (§3.3), and a click opens the lightbox.
+- **Image URL:** `WebImage` at the inline size (up to 400 × 300 dp, `ContentScale.Inside`). A click opens the URL in the
+  browser. A GIF or animated WebP plays here on the desktop (§2).
 - **Page:** a card with a 4 dp left bar, the site name (12 muted), the title as a link (14 medium),
-  the description (3 lines max), and `og:image` as a thumbnail at the right, or as a large image when
-  `og:image:width` is 400 or more.
+  the description (3 lines max), and `og:image` as an 80 dp square at the right, or as a large image when
+  `og:image:width` is 400 or more. Both page images are `WebImage`, so an animated one plays on the desktop as §2 says.
+- **GIF pages:** a link to a GIF site such as Tenor renders like an image link, not as a card. The rule is that
+  `PagePreview.playerCard` is true and the page image's path (query and fragment ignored) ends in `.gif`
+  (`PagePreview.isGifPage`). `playerCard` is true for `twitter:card` = `player` (trimmed, any case) or an `og:video`,
+  `og:video:url` or `og:video:secure_url` meta. The GIF is the page's image, at the same size caps and animated
+  as in the first bullet, and a click opens the page, not the image. If the image fails to load, the normal page
+  card shows instead. A stored page preview whose `playerCard` is null (written before the field existed) counts as
+  stale and is read from the web again, so old Tenor links turn into GIFs without waiting for the sweep.
+  `EmbedPrefs.gifPagesAsGifs` (default true) turns the rule off, which brings back the page card.
 - **States:** loading is a skeleton of the card's final size with no fake text. Failed or offline
   collapses to the plain link that is already in the text. There is no error card, because the link
   is right there.
@@ -244,6 +337,7 @@ These go in the Chat pane, under a new "Text & images" heading:
 - Cache size limit: 64 / 256 / 512 MB / 1 GB chips, writing `cacheMaxBytes`.
 - Keep cached previews for: 7 / 30 / 90 days, writing `cacheRetentionDays`.
 - "Clear cached previews", with the honest note "Previews are cached unencrypted on this device."
+- "Show GIF links as GIFs": `gifPagesAsGifs` (§6.3).
 - "Previews per message": 1 / 3 / 5 / 10 chips, writing `maxPerMessage`.
 - "Keep a copy of files up to": the same chip style, writing `FilePrefs.keepCopyMaxBytes` (§4).
 
@@ -257,7 +351,14 @@ otherwise by mtime. Size stays Coil's LRU. This is §7b's "~80 lines of GC".
 ## 7. Code layout
 
 - `gui/media/`: `ImageLoading` (the loader, `LocalYapImageLoader` and the `FileSource` mapper),
-  `Lightbox` (W22, opened through `LocalOpenLightbox`), `MediaKind` (the MIME to kind mapping).
+  `Lightbox` (W22, opened through `LocalOpenLightbox`, takes `LightboxMedia`), `MediaKind` (the MIME to kind mapping),
+  `AnimatedImage` (GIFs, §3.4), `VideoPlayer` (the inline and lightbox player), `VideoPoster` (the first-frame poster,
+  §3.4), `VideoShape` (`VideoShape`, the `ByteSource` reads, `containerShape` for MP4/MOV and WebM/MKV, and the
+  `expect` `readVideoShape`; the desktop actual is `VideoShape.jvm.kt`, §3.4), `WebImage` (the link-embed image,
+  `expect`, with `isAnimatedSignature` and `ANIMATED_SIGNATURE_BYTES`; the desktop actual is `WebImage.jvm.kt`, §2),
+  `VideoSupport` (`videoPlaybackAvailable`, `playerUri`) and
+  `PlatformDecoders` (`addPlatformDecoders`).
+- `gui/screens/settings/`: `SettingsOverlay` (`SettingsDialog`, the overlay-level dialog slot of §5.2).
 - `gui/files/`: `FilesController` (`LocalFilesController`), `AttachmentView` (inline image and file card,
   which replace `FileCard`), `AttachmentPresentation` (the pure §3.2 table), `FileActions` (open and
   save a copy, with toasts), `AttachTray`, `OutgoingSendRow`, `ByteSizes` (`formatBytes`), and the
@@ -265,8 +366,8 @@ otherwise by mtime. Size stays Coil's LRU. This is §7b's "~80 lines of GC".
 - `gui/embeds/`: `EmbedExtractor` (pure), `OgParser` (pure), `EmbedHttp` (the client with the rules in
   §6.2), `EmbedPreviews` (one preview per URL, the sidecar JSON, clear and the sweep;
   `LocalEmbedPreviews`), `MessageEmbeds` (`selectEmbeds`, pure; the "+N more previews" button) and
-  `EmbedCard`.
-- `gui/platform/`: the `expect`/`actual` functions in §3.5, plus `Modifier.fileDropTarget` for W23.
+  `EmbedCard` (a GIF page renders as the bare image, §6.3).
+- `gui/platform/`: the `expect`/`actual` file functions (`LocalFiles`), plus `Modifier.fileDropTarget` for W23 (§4).
 - `Capabilities`: `attachments`, `inlinePreviews` and `embeds` are true.
 - `UiPreferences` gains `files: FilePrefs(keepCopyMaxBytes = 250 MB)` and
   `EmbedPrefs.maxPerMessage = 5`. Both have defaults, so old prefs files decode unchanged. Views
@@ -275,6 +376,8 @@ otherwise by mtime. Size stays Coil's LRU. This is §7b's "~80 lines of GC".
   newest that targets CMP 1.9 and Kotlin 2.3), `ktor-client-core` 3.4.2 and the engines (`ktor-client-java` on the JVM,
   `-okhttp` on Android, `-darwin` on iOS), and `ktor-client-mock`
   for tests.
+- **Media** (`libs.versions.toml`): `coil-gif` (Coil's GIF decoders, Android) and `composemediaplayer` 0.10.0 (the
+  inline video player, §3.4).
 
 ## 8. Tests
 
@@ -282,7 +385,7 @@ Common unit tests, all pure or run against a hand-written `FakeFileTransferServi
 public GUI API):
 
 - **`FilesController`:** conflation (100 changes, few reads); no lost change when one arrives during
-  the first read; unwatch drops the entry; ref-counting.
+  the first read; the last unwatch keeps the last state, re-read on the next watch; ref-counting.
 - **The §3.2 state × kind table:** table-driven, over a pure `attachmentPresentation(state, mime)`.
 - **`StorageSummary`:** the COPY sum, arriving bytes, the room and kind filters, and a null origin.
 - **The `ChatController` preparing row:** `Preparing` → `Sent` acknowledges only once the message
@@ -292,6 +395,9 @@ public GUI API):
 - **`OgParser`:** golden files with hostile input: malformed HTML, entities, a missing head, a
   `</head>` past the cap, and huge attribute values.
 - **The sweep:** the age cutoff over a fake clock and a temp folder (JVM).
+- **`containerShape`** (`VideoShapeTest`, over in-memory bytes the test builds): MP4 and MOV track headers (version 0
+  and 1, the matrix's quarter turns, audio tracks skipped, an `mdat` before or after the moov); WebM and MKV `Video`
+  sizes (display over pixel size, unknown-size Segment, a Cluster before Tracks); garbage, empty and truncated input.
 - **Not unit-tested:** the redirect, content-type and byte-cap rules sit in `EmbedFetcher`. They get a
   JVM test against Ktor's `MockEngine`.
 
@@ -306,3 +412,12 @@ public GUI API):
    message (§6.1).
 5. **Jump to message from the files page** is deferred; this pass opens the room (§5.3).
 6. **Drag and drop (W23)** is in this pass, on the desktop (§4).
+7. **Media like Discord (1 December 2026).** GIFs autoplay inline, looping, with no controls. Videos get a light inline
+   player with a poster, a control bar and a full view; both open the lightbox (§3.4, §3.5). The desktop plays GIFs
+   with Skia's `Codec` and videos with ComposeMediaPlayer, which needs GStreamer on Linux. A video the native player
+   cannot play shows as a file card. The files page counts GIFs as images and videos as Other (§5.2). A video poster is
+   the video's first frame, captured
+   once and kept in memory only, and link embeds animate GIFs and animated WebPs on the desktop from Coil's cache (§3.4,
+   §6.3).
+   Like Discord, a link to a GIF site such as Tenor shows as the bare GIF, controlled by a setting that is on by default
+   (§6.3).

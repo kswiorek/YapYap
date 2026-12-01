@@ -12,7 +12,14 @@ data class PagePreview(
     val description: String?,
     val imageUrl: String?,
     val imageWidth: Int?,
-)
+    /** The page is set up as a media player; null only for a preview stored before this field existed. */
+    val playerCard: Boolean? = null,
+) {
+    /** A GIF site's page (Tenor, Giphy): a player card whose image is a `.gif`, shown as the bare GIF (§6.3). */
+    val isGifPage: Boolean
+        get() = playerCard == true && imageUrl?.substringBefore('#')?.substringBefore('?')
+            ?.endsWith(".gif", ignoreCase = true) == true
+}
 
 private const val MAX_TITLE = 256
 private const val MAX_DESCRIPTION = 1000
@@ -23,6 +30,7 @@ private val attribute = Regex("""([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"
 private val titleTag = Regex("""<title\b[^>]*>([\s\S]*?)</title>""", RegexOption.IGNORE_CASE)
 private val entity = Regex("""&(#[xX][0-9a-fA-F]{1,6}|#[0-9]{1,7}|amp|lt|gt|quot|apos);""")
 private val whitespace = Regex("""\s+""")
+private val videoKeys = listOf("og:video", "og:video:url", "og:video:secure_url")
 
 /**
  * A strict scan of a page's `<head>` for Open Graph metadata (docs/gui/11-files-and-embeds.md §6.2):
@@ -48,6 +56,8 @@ object OgParser {
             (meta["og:image"] ?: meta["twitter:image"] ?: meta["itemprop:image"])?.let { absoluteWebUrl(it, pageUrl) }
         val siteName = meta["og:site_name"]?.let { tidy(it, MAX_OTHER) }
         val imageWidth = meta["og:image:width"]?.trim()?.toIntOrNull()?.takeIf { it > 0 }
+        val playerCard = meta["twitter:card"]?.trim()?.equals("player", ignoreCase = true) == true ||
+                videoKeys.any { it in meta }
 
         if (title.isNullOrEmpty() && description.isNullOrEmpty() && imageUrl == null) return null
         return PagePreview(
@@ -57,6 +67,7 @@ object OgParser {
             description = description?.ifEmpty { null },
             imageUrl = imageUrl,
             imageWidth = imageWidth,
+            playerCard = playerCard,
         )
     }
 

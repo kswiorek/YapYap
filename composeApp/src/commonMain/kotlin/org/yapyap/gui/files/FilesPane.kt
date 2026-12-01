@@ -42,8 +42,9 @@ import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapChipChoice
 import org.yapyap.gui.media.LocalYapImageLoader
-import org.yapyap.gui.media.MediaKind
+import org.yapyap.gui.media.isImage
 import org.yapyap.gui.media.mediaKind
+import org.yapyap.gui.screens.settings.SettingsDialog
 import org.yapyap.gui.screens.shell.monthRes
 import org.yapyap.gui.session.ToastKind
 import org.yapyap.gui.session.YapSession
@@ -199,16 +200,18 @@ fun FilesPane(session: YapSession, runtime: OrchestratorRuntime) {
     }
 
     pendingDelete?.let { file ->
-        ConfirmDialog(
-            title = stringResource(Res.string.files_delete_title),
-            body = deleteBody(file, sentByMe = localId != null && file.origin?.senderAccountId == localId),
-            confirmLabel = stringResource(Res.string.files_action_delete),
-            onConfirm = {
-                pendingDelete = null
-                filesController.delete(file.fileId)
-            },
-            onCancel = { pendingDelete = null },
-        )
+        SettingsDialog {
+            ConfirmDialog(
+                title = stringResource(Res.string.files_delete_title),
+                body = deleteBody(file, sentByMe = localId != null && file.origin?.senderAccountId == localId),
+                confirmLabel = stringResource(Res.string.files_action_delete),
+                onConfirm = {
+                    pendingDelete = null
+                    filesController.delete(file.fileId)
+                },
+                onCancel = { pendingDelete = null },
+            )
+        }
     }
 }
 
@@ -320,7 +323,7 @@ private fun FileThumbnail(file: StoredFile, source: FileSource?) {
         Modifier.size(40.dp).clip(RoundedCornerShape(YapRadius.sm)).background(colors.modSubtle),
         contentAlignment = Alignment.Center,
     ) {
-        if (source != null && !decodeFailed && mediaKind(file.mimeType) == MediaKind.Image) {
+        if (source != null && !decodeFailed && mediaKind(file.mimeType).isImage) {
             AsyncImage(
                 model = source,
                 contentDescription = file.fileName,

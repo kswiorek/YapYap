@@ -1,5 +1,6 @@
 package org.yapyap.gui.platform
 
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import org.yapyap.orchestrator.file.FileSource
 
@@ -11,6 +12,7 @@ actual suspend fun saveFileCopy(source: FileSource, suggestedName: String): Bool
 
 actual suspend fun pickFiles(): List<LocalFile> = unsupported()
 
+@Composable
 actual fun Modifier.fileDropTarget(onHover: (Boolean) -> Unit, onDrop: (List<LocalFile>) -> Unit): Modifier = this
 
 private fun unsupported(): Nothing = throw UnsupportedOperationException("Files are not available on this device yet")

@@ -5,11 +5,14 @@ import io.ktor.client.engine.mock.*
 import io.ktor.client.request.*
 import io.ktor.http.*
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.buffered
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.files.SystemTemporaryDirectory
+import kotlinx.io.writeString
 import okio.FileSystem
 import okio.Path.Companion.toPath
+import org.yapyap.gui.identity.sha256Hex
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -71,7 +74,19 @@ class EmbedPreviewsTest {
         val previews =
             previews { respond("<head><meta property=\"og:title\" content=\"Hi\"></head>", HttpStatusCode.OK, html) }
         val result = previews.preview("https://a.example/p")
-        assertEquals(EmbedPreview.Page(PagePreview("https://a.example/p", null, "Hi", null, null, null)), result)
+        assertEquals(
+            EmbedPreview.Page(
+                PagePreview(
+                    "https://a.example/p",
+                    null,
+                    "Hi",
+                    null,
+                    null,
+                    null,
+                    playerCard = false
+                )
+            ), result
+        )
     }
 
     @Test
@@ -194,6 +209,24 @@ class EmbedPreviewsTest {
         val page = (previews.preview("https://a.example/p") as EmbedPreview.Page).page
         assertEquals("Early", page.title)
         assertEquals(null, page.description)
+    }
+
+    @Test
+    fun preview_storedPageWithoutPlayerCard_isReadAgain() = runTest {
+        val previews = previews { respond("<title>T</title>", HttpStatusCode.OK, html) }
+        val sidecar = Path(root, "embed-meta", sha256Hex("https://a.example/p") + ".json")
+        SystemFileSystem.createDirectories(Path(root, "embed-meta"))
+        val old = """{"storedAtMillis":${
+            clock.now().toEpochMilliseconds()
+        },"preview":{"type":"org.yapyap.gui.embeds.EmbedPreview.Page","page":{"url":"https://a.example/p","siteName":null,"title":"Old","description":null,"imageUrl":null,"imageWidth":null}}}"""
+        SystemFileSystem.sink(sidecar).buffered().use { it.writeString(old) }
+
+        val result = previews.preview("https://a.example/p")
+
+        assertEquals(1, requests.size)
+        assertEquals(false, (result as EmbedPreview.Page).page.playerCard)
+        previews.preview("https://a.example/p")
+        assertEquals(1, requests.size)
     }
 
     @Test

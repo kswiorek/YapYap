@@ -21,10 +21,26 @@ class AttachmentPresentationTest {
     }
 
     @Test
-    fun attachmentPresentation_availableImage_isInlineImage() {
+    fun attachmentPresentation_availableImage_isMediaImage() {
         assertEquals(
-            AttachmentPresentation.Image(source),
+            AttachmentPresentation.Media(source, MediaKind.Image),
             attachmentPresentation(FileState.Available(source), MediaKind.Image),
+        )
+    }
+
+    @Test
+    fun attachmentPresentation_availableAnimated_isMediaAnimated() {
+        assertEquals(
+            AttachmentPresentation.Media(source, MediaKind.Animated),
+            attachmentPresentation(FileState.Available(source), MediaKind.Animated),
+        )
+    }
+
+    @Test
+    fun attachmentPresentation_availableVideo_isMediaVideo() {
+        assertEquals(
+            AttachmentPresentation.Media(source, MediaKind.Video),
+            attachmentPresentation(FileState.Available(source), MediaKind.Video),
         )
     }
 

@@ -18,7 +18,8 @@ enum class CardAction { Open, SaveCopy, Download, Cancel }
 
 /** What an attachment shows for its [FileState] (docs/gui/11-files-and-embeds.md §3.2). */
 sealed interface AttachmentPresentation {
-    data class Image(val source: FileSource) : AttachmentPresentation
+    /** Drawn inline as [kind] (an image, a GIF or a video), never [MediaKind.Other]. */
+    data class Media(val source: FileSource, val kind: MediaKind) : AttachmentPresentation
 
     /** [source] is set when the file is on this device, for [CardAction.Open] and [CardAction.SaveCopy]. */
     data class Card(
@@ -32,7 +33,7 @@ sealed interface AttachmentPresentation {
 fun attachmentPresentation(state: FileState?, kind: MediaKind): AttachmentPresentation = when (state) {
     null -> AttachmentPresentation.Card(CardStatus.None, emptyList())
     is FileState.Available -> when (kind) {
-        MediaKind.Image -> AttachmentPresentation.Image(state.source)
+        MediaKind.Image, MediaKind.Animated, MediaKind.Video -> AttachmentPresentation.Media(state.source, kind)
         MediaKind.Other -> AttachmentPresentation.Card(
             CardStatus.None,
             listOf(CardAction.Open, CardAction.SaveCopy),

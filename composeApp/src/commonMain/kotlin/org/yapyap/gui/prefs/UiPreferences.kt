@@ -95,6 +95,8 @@ data class ChatPrefs(
 data class EmbedPrefs(
     /** Global kill-switch for link previews (fetch nothing, render plain links). */
     val previewsEnabled: Boolean = true,
+    /** A link to a GIF site such as Tenor shows as the bare animated GIF instead of a page card. */
+    val gifPagesAsGifs: Boolean = true,
     /** Max bytes for the GUI-owned embed cache. */
     val cacheMaxBytes: Long = 256L * 1024 * 1024,
     /** Max age (days) for cached embed entries before the startup sweep drops them. */

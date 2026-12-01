@@ -38,11 +38,15 @@ import compose.icons.fontawesomeicons.solid.FileAlt
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
-import org.yapyap.gui.media.LightboxImage
+import org.yapyap.gui.media.AnimatedImage
+import org.yapyap.gui.media.LightboxMedia
 import org.yapyap.gui.media.LocalOpenLightbox
 import org.yapyap.gui.media.LocalYapImageLoader
 import org.yapyap.gui.media.MediaKind
+import org.yapyap.gui.media.VideoPlayer
+import org.yapyap.gui.media.VideoPoster
 import org.yapyap.gui.media.mediaKind
+import org.yapyap.gui.media.videoPlaybackAvailable
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -61,6 +65,7 @@ import yapyap.composeapp.generated.resources.attachment_unavailable
 import yapyap.composeapp.generated.resources.attachment_waiting_source
 import yapyap.composeapp.generated.resources.desc_attachment
 import yapyap.composeapp.generated.resources.desc_image_preview
+import yapyap.composeapp.generated.resources.desc_video_preview
 
 val InlineImageMaxWidth = 400.dp
 val InlineImageMaxHeight = 300.dp
@@ -82,11 +87,15 @@ fun AttachmentView(
     val state = states[fileId]
     val actions = rememberFileActions(onError)
     var decodeFailed by remember(fileId) { mutableStateOf(false) }
-    val kind = if (decodeFailed) MediaKind.Other else mediaKind(attachment.mimeType)
+    val kind = when {
+        decodeFailed -> MediaKind.Other
+        else -> mediaKind(attachment.mimeType).let { if (it == MediaKind.Video && !videoPlaybackAvailable()) MediaKind.Other else it }
+    }
     when (val presentation = attachmentPresentation(state, kind)) {
-        is AttachmentPresentation.Image -> InlineImage(
+        is AttachmentPresentation.Media -> InlineMedia(
             attachment = attachment,
             source = presentation.source,
+            kind = presentation.kind,
             actions = actions,
             onDecodeFailed = { decodeFailed = true },
             modifier = modifier,
@@ -109,59 +118,110 @@ fun AttachmentView(
 }
 
 //TODO [File GUI]: reserve the image box from width/height once MessageAttachment carries them (docs/gui/11-files-and-embeds.md §9.3)
+/**
+ * An image, GIF or video in the message. Images and GIFs open the lightbox on click; a GIF plays
+ * on its own with no controls. A video shows its first frame behind a play button ([VideoPoster]);
+ * the player that plays it is only built once the user clicks.
+ */
 @Composable
-private fun InlineImage(
+private fun InlineMedia(
     attachment: MessageAttachment,
     source: FileSource,
+    kind: MediaKind,
     actions: FileActions,
     onDecodeFailed: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = yapColors
     val openLightbox = LocalOpenLightbox.current
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
+    val boxed = Modifier.widthIn(max = InlineImageMaxWidth).heightIn(max = InlineImageMaxHeight)
+    val openFull = { startAt: Float ->
+        openLightbox(LightboxMedia(attachment.fileName, attachment.totalBytes, source, kind, startAt))
+    }
+    var playing by remember(source) { mutableStateOf(false) }
     Box(modifier.clip(RoundedCornerShape(YapRadius.sm)).hoverable(hover)) {
-        AsyncImage(
-            model = source,
-            contentDescription = stringResource(Res.string.desc_image_preview, attachment.fileName),
-            imageLoader = LocalYapImageLoader.current,
-            contentScale = ContentScale.Inside,
-            onState = { if (it is AsyncImagePainter.State.Error) onDecodeFailed() },
-            modifier = Modifier
-                .widthIn(max = InlineImageMaxWidth)
-                .heightIn(max = InlineImageMaxHeight)
-                .clickable { openLightbox(LightboxImage(attachment.fileName, attachment.totalBytes, source)) },
-        )
-        if (hovered) {
-            Column(
-                Modifier.align(Alignment.TopEnd).padding(6.dp)
-                    .clip(RoundedCornerShape(YapRadius.sm))
-                    .background(colors.bgApp.copy(alpha = 0.85f))
-                    .padding(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                BasicText(
-                    attachment.fileName,
-                    style = yapType.bodySmMedium.copy(color = colors.textStrong),
-                    maxLines = 1,
+        when (kind) {
+            MediaKind.Image -> AsyncImage(
+                model = source,
+                contentDescription = stringResource(Res.string.desc_image_preview, attachment.fileName),
+                imageLoader = LocalYapImageLoader.current,
+                contentScale = ContentScale.Inside,
+                onState = { if (it is AsyncImagePainter.State.Error) onDecodeFailed() },
+                modifier = boxed.clickable { openFull(0f) },
+            )
+
+            MediaKind.Animated -> AnimatedImage(
+                source = source,
+                contentDescription = stringResource(Res.string.desc_image_preview, attachment.fileName),
+                contentScale = ContentScale.Inside,
+                onError = onDecodeFailed,
+                modifier = boxed.clickable { openFull(0f) },
+            )
+
+            MediaKind.Video -> if (playing) {
+                VideoPlayer(
+                    source = source,
+                    onError = onDecodeFailed,
+                    onFullView = { position ->
+                        playing = false
+                        openFull(position)
+                    },
+                    modifier = boxed,
                 )
-                BasicText(formatBytes(attachment.totalBytes), style = yapType.bodyXs.copy(color = colors.textMuted))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    YapButton(
-                        stringResource(Res.string.attachment_open),
-                        onClick = { actions.open(source) },
-                        variant = YapButtonVariant.Secondary,
-                        compact = true,
-                    )
-                    YapButton(
-                        stringResource(Res.string.attachment_save_copy),
-                        onClick = { actions.saveCopy(source, attachment.fileName) },
-                        variant = YapButtonVariant.Secondary,
-                        compact = true,
-                    )
-                }
+            } else {
+                VideoPoster(
+                    source = source,
+                    contentDescription = stringResource(Res.string.desc_video_preview, attachment.fileName),
+                    onPlay = { playing = true },
+                    onError = onDecodeFailed,
+                    modifier = boxed,
+                )
             }
+
+            MediaKind.Other -> Unit
+        }
+        // A playing video keeps its own control bar; the info panel would cover it.
+        if (hovered && !playing) {
+            MediaHoverPanel(attachment, source, actions, Modifier.align(Alignment.TopEnd))
+        }
+    }
+}
+
+@Composable
+private fun MediaHoverPanel(
+    attachment: MessageAttachment,
+    source: FileSource,
+    actions: FileActions,
+    modifier: Modifier = Modifier,
+) {
+    val colors = yapColors
+    Column(
+        modifier.padding(6.dp)
+            .clip(RoundedCornerShape(YapRadius.sm))
+            .background(colors.bgApp.copy(alpha = 0.85f))
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        BasicText(
+            attachment.fileName,
+            style = yapType.bodySmMedium.copy(color = colors.textStrong),
+            maxLines = 1,
+        )
+        BasicText(formatBytes(attachment.totalBytes), style = yapType.bodyXs.copy(color = colors.textMuted))
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            YapButton(
+                stringResource(Res.string.attachment_open),
+                onClick = { actions.open(source) },
+                variant = YapButtonVariant.Secondary,
+                compact = true,
+            )
+            YapButton(
+                stringResource(Res.string.attachment_save_copy),
+                onClick = { actions.saveCopy(source, attachment.fileName) },
+                variant = YapButtonVariant.Secondary,
+                compact = true,
+            )
         }
     }
 }

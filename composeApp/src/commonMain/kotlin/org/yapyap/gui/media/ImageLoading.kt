@@ -29,6 +29,7 @@ fun yapImageLoader(
     ImageLoader.Builder(context)
         .components {
             add(FileSourceMapper)
+            addPlatformDecoders()
             add(KtorNetworkFetcherFactory(httpClient = { http }))
         }
         .diskCache {

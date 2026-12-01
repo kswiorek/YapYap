@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
@@ -41,10 +42,16 @@ class FilesController(
 ) {
     private val _states = MutableStateFlow<Map<FileId, FileState>>(emptyMap())
 
-    /** Watched files whose state has been read; a watched file is missing until its first read. */
+    /**
+     * Watched files whose state has been read, plus the last state of up to [RETAINED_UNWATCHED]
+     * files shown recently. A watched file is missing only until its first read.
+     */
     val states: StateFlow<Map<FileId, FileState>> = _states.asStateFlow()
 
     private val watchCounts = MutableStateFlow<Map<FileId, Int>>(emptyMap())
+
+    /** Unwatched files whose last state is kept, oldest first. */
+    private val retained = MutableStateFlow<List<FileId>>(emptyList())
     private val dirty = MutableStateFlow<Set<FileId>>(emptySet())
     private val wake = Channel<Unit>(Channel.CONFLATED)
 
@@ -65,19 +72,26 @@ class FilesController(
         }
     }
 
-    /** Starts showing [fileId]; counted, so two views of one file share its state. */
+    /**
+     * Starts showing [fileId]; counted, so two views of one file share its state. A file shown
+     * recently keeps its last state while it is read again, so a message scrolled back into a list
+     * comes back at its full size: drawn as a card first, it would grow under the scroll and jump.
+     */
     fun watch(fileId: FileId) {
         val before = watchCounts.getAndUpdate { it + (fileId to (it[fileId] ?: 0) + 1) }
+        retained.update { it - fileId }
         if (fileId !in before) markDirty(fileId)
     }
 
-    /** Stops showing [fileId]; the last view to stop drops its state. */
+    /** Stops showing [fileId]; past [RETAINED_UNWATCHED] recently shown files, the oldest state is dropped. */
     fun unwatch(fileId: FileId) {
         watchCounts.update { counts ->
             val count = counts[fileId] ?: return@update counts
             if (count > 1) counts + (fileId to count - 1) else counts - fileId
         }
-        if (fileId !in watchCounts.value) _states.update { it - fileId }
+        if (fileId in watchCounts.value) return
+        val kept = retained.updateAndGet { (it - fileId + fileId).takeLast(RETAINED_UNWATCHED) }
+        _states.update { states -> states.filterKeys { it in watchCounts.value || it in kept } }
     }
 
     fun download(fileId: FileId) = act(Res.string.file_download_failed) { files.downloadFile(fileId) }
@@ -103,3 +117,6 @@ class FilesController(
         }
     }
 }
+
+/** Recently shown files whose state outlives their view; a few hundred bytes each. */
+private const val RETAINED_UNWATCHED = 256

@@ -1,5 +1,6 @@
 package org.yapyap.gui.platform
 
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import org.yapyap.orchestrator.file.FileSource
 
@@ -25,6 +26,8 @@ expect suspend fun pickFiles(): List<LocalFile>
 
 /**
  * Makes this element accept dropped files: [onHover] reports a file drag entering and leaving,
- * [onDrop] gets the dropped files. Unchanged where the platform has no file drops.
+ * [onDrop] gets the dropped files. Unchanged where the platform has no file drops. Composable so
+ * the drop target outlives recompositions: a drag in progress belongs to the target it entered.
  */
+@Composable
 expect fun Modifier.fileDropTarget(onHover: (Boolean) -> Unit, onDrop: (List<LocalFile>) -> Unit): Modifier
