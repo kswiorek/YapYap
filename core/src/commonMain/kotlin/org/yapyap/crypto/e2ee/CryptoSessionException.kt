@@ -12,8 +12,8 @@ internal sealed class CryptoSessionException(
     cause: Throwable? = null,
 ) : Exception(message, cause) {
 
-    class NoSession(peerDeviceId: PeerId, sessionEpoch: Int) :
-        CryptoSessionException("No crypto session for peer=$peerDeviceId epoch=$sessionEpoch")
+    class NoSession(peerDeviceId: PeerId) :
+        CryptoSessionException("No crypto session for peer=$peerDeviceId")
 
     class HandshakeRequired(peerDeviceId: PeerId) :
         CryptoSessionException("Handshake required for peer=$peerDeviceId")
@@ -23,12 +23,6 @@ internal sealed class CryptoSessionException(
 
     class MissingInitiatorEphemeral(peerDeviceId: PeerId) :
         CryptoSessionException("Missing initiator ephemeral key for peer=$peerDeviceId")
-
-    class MissingOfferedOpk(peerDeviceId: PeerId) :
-        CryptoSessionException("Missing offered OPK for peer=$peerDeviceId")
-
-    class OpkConsumeFailed(opkId: String) :
-        CryptoSessionException("Failed to consume one-time prekey id=$opkId")
 
     class MessageSkipExceeded(recvMessageNumber: Int, until: Int) :
         CryptoSessionException(

@@ -2,11 +2,6 @@ package org.yapyap.crypto.e2ee.manager
 
 import org.yapyap.protocol.PeerId
 
-internal enum class SessionUpgradePolicy {
-    NEVER,
-    OFFER_OPK_ON_FIRST_EPOCH1_REPLY,
-}
-
 /**
  * Boundary for 1-on-1 encrypted messaging. The wire format (SessionWireFrame + codec) is fully
  * encapsulated here: callers pass plaintext bytes and receive encoded frame bytes (and vice versa),

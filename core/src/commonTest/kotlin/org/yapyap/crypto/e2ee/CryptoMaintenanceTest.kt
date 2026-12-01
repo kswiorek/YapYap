@@ -11,7 +11,6 @@ import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
 import org.yapyap.testfixtures.FakeClock
-import org.yapyap.testfixtures.InMemoryOpkRepository
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -26,49 +25,46 @@ class CryptoMaintenanceTest {
     @Test
     fun run_bannedPeer_deletesAllItsSessions() = runTest {
         val store = MapBackedCryptoSessionStore()
-        store.save(sessionRecord(bannedPeer, sessionEpoch = 1, role = SessionRole.INITIATOR, canonical = true))
-        store.save(sessionRecord(bannedPeer, sessionEpoch = 1, role = SessionRole.RESPONDER, canonical = false))
-        store.save(sessionRecord(bannedPeer, sessionEpoch = 2, role = SessionRole.RESPONDER, canonical = true))
-        assertEquals(3, store.listByPeer(bannedPeer).size)
+        store.save(sessionRecord(bannedPeer, generation = 1, role = SessionRole.INITIATOR, canonical = true))
+        store.save(sessionRecord(bannedPeer, generation = 1, role = SessionRole.RESPONDER, canonical = false))
+        store.save(sessionRecord(bannedPeer, generation = 2, role = SessionRole.RESPONDER, canonical = true))
+        assertEquals(3, store.loadSessions(bannedPeer).size)
 
         cryptoHousekeepingFor(
             sessionStore = store,
-            opkRepository = InMemoryOpkRepository(crypto),
             clock = FakeClock(epochSeconds(0)),
             peerDirectory = FakePeerKeyDirectory(mapOf(bannedPeer to IdentityStatus.BANNED)),
         ).run()
 
-        assertTrue(store.listByPeer(bannedPeer).isEmpty())
+        assertTrue(store.loadSessions(bannedPeer).isEmpty())
     }
 
     @Test
     fun run_activePeer_keepsItsSessions() = runTest {
         val store = MapBackedCryptoSessionStore()
-        store.save(sessionRecord(bannedPeer, sessionEpoch = 1, role = SessionRole.INITIATOR, canonical = true))
-        store.save(sessionRecord(activePeer, sessionEpoch = 1, role = SessionRole.INITIATOR, canonical = true))
+        store.save(sessionRecord(bannedPeer, generation = 1, role = SessionRole.INITIATOR, canonical = true))
+        store.save(sessionRecord(activePeer, generation = 1, role = SessionRole.INITIATOR, canonical = true))
 
         cryptoHousekeepingFor(
             sessionStore = store,
-            opkRepository = InMemoryOpkRepository(crypto),
             clock = FakeClock(epochSeconds(0)),
             peerDirectory = FakePeerKeyDirectory(mapOf(bannedPeer to IdentityStatus.BANNED)),
         ).run()
 
-        assertTrue(store.listByPeer(bannedPeer).isEmpty())
-        val kept = store.listByPeer(activePeer).single()
+        assertTrue(store.loadSessions(bannedPeer).isEmpty())
+        val kept = store.loadSessions(activePeer).single()
         assertEquals(SessionStatus.ACTIVE, kept.meta.status)
         assertTrue(kept.canonical)
     }
 
     private fun sessionRecord(
         peerDeviceId: PeerId,
-        sessionEpoch: Int,
+        generation: Int,
         role: SessionRole,
         canonical: Boolean,
     ): CryptoSessionRecord =
         CryptoSessionRecord(
             peerDeviceId = peerDeviceId,
-            sessionEpoch = sessionEpoch,
             canonical = canonical,
             ratchetState = RatchetSessionState(
                 rootKey = byteArrayOf(0x10, 0x11),
@@ -84,7 +80,8 @@ class CryptoMaintenanceTest {
             ),
             meta = CryptoSessionMeta(
                 role = role,
-                x3dhMode = if (sessionEpoch == 1) X3dhMode.THREE_DH else X3dhMode.FOUR_DH,
+                x3dhMode = X3dhMode.THREE_DH,
+                sessionGeneration = generation,
                 handshakeSpkId = "spk-fixture",
                 status = SessionStatus.ACTIVE,
                 createdAt = epochSeconds(0),

@@ -111,7 +111,6 @@ import org.yapyap.routing.store.SyncAttempt
 import org.yapyap.routing.store.SyncAttemptStore
 import org.yapyap.routing.store.relayReservedBytes
 import org.yapyap.testfixtures.FakeClock
-import org.yapyap.testfixtures.InMemoryOpkRepository
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.transport.tor.RecordingTorTransport
 import org.yapyap.transport.tor.transport.TorTransport
@@ -933,7 +932,7 @@ internal class FakeIdentityResolverForRouter(
         torByPeer[deviceId] = torEndpoint
     }
 
-    override suspend fun resolvePeerPreKeyBundle(deviceId: PeerId, signedPreKeyId: SignedPreKeyId?): PeerPreKeyBundle =
+    override suspend fun resolvePeerPreKeyBundle(deviceId: PeerId): PeerPreKeyBundle =
         error("not used in test")
 
     override suspend fun getCurrentLocalSignedPreKey(): LocalSignedPreKey =
@@ -1210,19 +1209,10 @@ internal class E2eeIdentityResolverForRouter(
     }
 
     override suspend fun resolvePeerPreKeyBundle(
-        deviceId: PeerId,
-        signedPreKeyId: SignedPreKeyId?,
-    ): PeerPreKeyBundle {
+        deviceId: PeerId): PeerPreKeyBundle {
         val device = resolvePeerIdentity(deviceId)
-        val signedPreKey = when {
-            signedPreKeyId != null -> {
-                device.signedPreKey?.takeIf { it.id == signedPreKeyId }
-                    ?: error("Signed prekey not found: $signedPreKeyId")
-            }
-
-            else -> device.signedPreKey
-                ?: error("Missing signed prekey on roster for deviceId=$deviceId")
-        }
+        val signedPreKey = device.signedPreKey
+            ?: error("Missing signed prekey on roster for deviceId=$deviceId")
         require(crypto.verifyDetached(device.signingKey, signedPreKey.publicKey.bytes, signedPreKey.signature)) {
             "failed to verify signed prekey signature"
         }
@@ -1275,7 +1265,6 @@ internal fun buildE2eeRouterStack(
         localIdentity = identity,
         localKeys = identity,
         peerKeys = identity,
-        opkRepository = InMemoryOpkRepository(crypto),
         clock = clock,
         cryptoLimits = MutableStateFlow(testCryptoLimits()),
         sessionConfig = MutableStateFlow(

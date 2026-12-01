@@ -9,7 +9,6 @@ import org.yapyap.crypto.e2ee.manager.DefaultCryptoSessionManager
 import org.yapyap.crypto.e2ee.session.X3dhHandshake
 import org.yapyap.crypto.signature.DefaultSignatureProvider
 import org.yapyap.crypto.store.DefaultCryptoSessionStore
-import org.yapyap.crypto.store.DefaultOpkRepository
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
@@ -119,7 +118,6 @@ internal class NodeGraph(
     private val packetDeduplicator = DefaultPacketDeduplicator(database)
     private val packetOutbox = DefaultPacketOutbox(database)
     private val cryptoSessionStore = DefaultCryptoSessionStore(database)
-    private val opkRepository = DefaultOpkRepository(database, vault.keyStore, crypto, localDeviceId)
     private val messageRepository = DefaultMessageRepository(database)
     private val deliveryRepository = DefaultMessageDeliveryRepository(database)
     private val causalHoldRepository = DefaultCausalHoldRepository(database)
@@ -177,7 +175,6 @@ internal class NodeGraph(
         localIdentity = localIdentity,
         localKeys = localKeys,
         peerKeys = peerKeys,
-        opkRepository = opkRepository,
         cryptoLimits = config.cryptoLimits,
         sessionConfig = config.cryptoConfig,
     )
@@ -194,7 +191,7 @@ internal class NodeGraph(
     private val maintenance = MaintenanceScheduler(
         tasks = listOf(
             PacketStoreMaintenance(packetOutbox, packetDeduplicator, config.routerConfig)::run,
-            CryptoMaintenance(cryptoSessionStore, opkRepository, identityStore, config.cryptoConfig)::run,
+            CryptoMaintenance(cryptoSessionStore, identityStore, config.cryptoConfig)::run,
         ),
         config = config.orchestratorConfig,
     )

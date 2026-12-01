@@ -14,19 +14,18 @@ Primary implementation locations:
 |-----------------------|---------------------------------------------------------------------------------|
 | X3DH                  | `org.yapyap.crypto.e2ee.session.X3dhHandshake`                                  |
 | Double Ratchet        | `org.yapyap.crypto.e2ee.session.DoubleRatchetSession`                           |
-| Session bootstrap     | `org.yapyap.crypto.e2ee.session.SessionBootstrap`, `Epoch2Upgrade`              |
+| Session bootstrap     | `org.yapyap.crypto.e2ee.session.SessionBootstrap`                               |
 | Session orchestration | `org.yapyap.crypto.e2ee.manager.DefaultCryptoSessionManager`                    |
-| OPK store             | `org.yapyap.crypto.store.DefaultOpkRepository`                                  |
-| OPK offer binding     | `org.yapyap.crypto.e2ee.policy.OpkOfferBinding`                                 |
+| Simultaneous init     | `org.yapyap.crypto.e2ee.policy.SimultaneousInitPolicy`                          |
 | Crypto housekeeping   | `org.yapyap.crypto.e2ee.maintenance.CryptoMaintenance`                          |
 | Wire codec            | `org.yapyap.crypto.e2ee.session.CryptoWireCodec` (`SessionWireFrame`, …)        |
 | Envelope integration  | `org.yapyap.protection.envelope.RatchetSealer` (and the `Ratchet*Protection`s)  |
 | Persistence           | `org.yapyap.crypto.store.DefaultCryptoSessionStore`                             |
 | Peer / local keys     | `org.yapyap.crypto.identity.PeerKeys`, `LocalKeys`, `IdentityProvisioning`      |
 
-> **Design change pending (2026-12-01).** The [key lifecycle](#key-lifecycle-design-2026-12-01) section is the
-> design of record for signed-prekey rotation and one-time prekeys. It replaces the epoch-2 upgrade described under
-> [Session model](#session-model), which stays documented below until the change lands. Implementation plan:
+> **Key lifecycle in progress (2026-12-01).** The [key lifecycle](#key-lifecycle-design-2026-12-01) section is the
+> design of record for signed-prekey rotation and one-time prekeys. Built so far: banned peers are forgotten, and
+> sessions are one lane per peer (the epoch-2 upgrade is gone). Not built yet: SPK rotation and reserved OPKs. Plan:
 > [`e2ee-key-lifecycle-plan.md`](e2ee-key-lifecycle-plan.md).
 
 ---
@@ -37,7 +36,7 @@ Primary implementation locations:
 Router.sendMessage
   → RatchetMessageProtection.seal (RatchetSealer)
     → DefaultCryptoSessionManager.encryptMessage
-      → X3DH bootstrap (first contact, epoch 1)
+      → X3DH bootstrap (no active session: first contact or a new generation)
       → DoubleRatchetSession.encrypt
     → SessionWireFrame.encode → BinaryEnvelope content
   → BinaryEnvelope (MessageHeader: origin, final target) signed by the hop (HopProtection)
@@ -54,54 +53,32 @@ ACKed, not refused ([`envelope-redesign.md`](envelope-redesign.md) §3.3).
 | Layer               | Protects                                                | Observable on the wire                                |
 |---------------------|---------------------------------------------------------|-------------------------------------------------------|
 | `BinaryEnvelope`    | Routing, dedup, delivery; hop integrity (Ed25519)       | Hop header, routing header (origin, final target)     |
-| `SessionWireFrame`  | Session epoch, optional X3DH wire info                  | The envelope's content                                |
+| `SessionWireFrame`  | Session generation, optional X3DH wire info             | The envelope's content                                |
 | `RatchetCiphertext` | Message confidentiality + header integrity (AEAD + AAD) | DH pubkey, counters in ratchet header; body encrypted |
 
 ---
 
 ## Session model
 
-### Epochs
-
-YapYap uses **session epochs** per peer device pair:
-
-| Epoch | X3DH mode | Purpose                                                                                  |
-|-------|-----------|------------------------------------------------------------------------------------------|
-| **1** | 3-DH      | First contact while responder may be offline. No one-time prekey (OPK) required upfront. |
-| **2** | 4-DH      | Optional upgrade after responder offers an OPK in-band over the epoch-1 ratchet.         |
+Each peer device pair has **one session lane**. Every session in it starts with a 3-DH X3DH handshake today; the
+[reserved-OPK design](#one-time-prekeys-reserved-for-the-next-session) adds 4-DH for every session after the first.
 
 This is **not** a byte-for-byte Signal Protocol implementation. It is a serverless, offline-first adaptation for a small
 trusted mesh without a central prekey bundle server.
 
 ### Roles
 
-- **Initiator** — sends the first message in an epoch; attaches `outerHandshake` on each send until the peer has
+- **Initiator** — sends the first message of a session; attaches `outerHandshake` on each send until the peer has
   replied (`recvMessageNumber == 0` on the initiator session).
-- **Responder** — bootstraps from `outerHandshake` on first inbound message for that epoch.
+- **Responder** — bootstraps from `outerHandshake` on the first inbound message of that session. It accepts only
+  `THREE_DH` handshakes until the reserved-OPK phase lands.
 
 ### Session generation
 
-Within each `sessionEpoch`, a **`sessionGeneration`** counter distinguishes successive cryptographic sessions with the
-same peer (e.g. after idle supersede). Each generation is stored as a separate `crypto_sessions` row so superseded
-ratchet state is retained for late decrypt until pruned.
-
-### Epoch-2 upgrade flow
-
-1. Alice (initiator) sends epoch-1 message with 3-DH `outerHandshake`.
-2. Bob (responder) decrypts, bootstraps epoch 1.
-3. Bob's outbound epoch-1 messages include `InnerSessionControl.OpkOffer` (when
-   `SessionUpgradePolicy.OFFER_OPK_ON_FIRST_EPOCH1_REPLY` is enabled) — same OPK re-offered until epoch 2 is confirmed,
-   not only on the first reply.
-4. Alice decrypts the offer on the **canonical active** epoch-1 initiator session, verifies `sessionBinding`, and
-   creates a **pending** epoch-2 initiator session (`SessionStatus.PENDING`) with a fresh ephemeral key pair.
-5. Alice keeps encrypting epoch-1 until she decrypts a **subsequent** epoch-1 message from Bob (promotes pending →
-   `ACTIVE`); then outbound uses `sessionEpoch = 2` with a new 4-DH `outerHandshake`.
-6. Bob bootstraps epoch 2 on first inbound epoch-2 frame, consuming the offered OPK. If OPK bootstrap fails (missing
-   offer, consume failure, SPK mismatch), decrypt fails for that frame only and epoch-1 continues; Bob keeps re-offering
-   until upgrade succeeds.
-
-**Fail-soft OPK policy:** Bob skips `OpkOffer` attachment when OPK allocation/mark fails; Alice ignores invalid offers.
-Both sides can stay on 3-DH indefinitely.
+A **`sessionGeneration`** counter (per peer and role) distinguishes successive cryptographic sessions with the same
+peer (e.g. after idle supersede or a peer reset). Each generation is stored as a separate `crypto_sessions` row so
+superseded ratchet state is retained for late decrypt until pruned. At most one row per peer is canonical: the one
+outbound messages use.
 
 ---
 
@@ -115,12 +92,12 @@ Signal prefers 4-DH on first contact when an OPK is available from a bundle serv
 are not published in advance. Starting with 3-DH allows:
 
 - encrypted first message to an offline peer via Tor store-and-forward,
-- OPK delivery in-band once the responder is online,
-- upgrade to 4-DH without redesigning the transport layer.
+- OPKs delivered in-band once the responder is online, used for the **next** session's 4-DH handshake
+  ([design](#one-time-prekeys-reserved-for-the-next-session)).
 
 ### Cleartext `outerHandshake`
 
-X3DH public material (ephemeral key, signed prekey ID, epoch, mode) is sent in `SessionWireFrame.outerHandshake`,
+X3DH public material (ephemeral key, signed prekey ID, generation, mode) is sent in `SessionWireFrame.outerHandshake`,
 outside the ratchet ciphertext. This matches the fundamental constraint of X3DH: the responder must see DH public keys
 to derive the shared secret. The block is **not confidential**. On a direct send the hop signature is the origin's and
 covers it; on a relayed one the hop signature is the relay's, so the origin's authorship rests on the handshake and
@@ -163,19 +140,9 @@ key. The responder seeds the ratchet with its **signed prekey** (`SPK_B`) as loc
 | Initiator | X3DH `SK` | `EK_A`           | `SPK_B`                    | `EK_A` public             |
 | Responder | X3DH `SK` | `SPK_B`          | `null` until first decrypt | peer’s `EK_A` from header |
 
-Epoch-2 upgrade still uses a **fresh** ephemeral for 4-DH (
-see [Fresh ephemeral on epoch-2 upgrade](#fresh-ephemeral-on-epoch-2-upgrade)).
-
 **Tests:** `X3dhHandshakeTest.initiatorBootstrap_usesEphemeralAsLocalRatchetKey`,
 `DoubleRatchetSessionTest.firstEncrypt_ratchetHeader_matchesX3dhEphemeral`,
-`DefaultCryptoSessionManagerTest.epoch1_aliceFirstMessage_bobDecrypts`.
-
-### `SessionUpgradePolicy`
-
-`DefaultCryptoSessionManager` defaults to `SessionUpgradePolicy.NEVER`, and `NodeGraph` does not override it: the
-epoch-2 upgrade never runs in production. It is not going to be enabled; the
-[key lifecycle](#key-lifecycle-design-2026-12-01) design removes it (see
-[why](#why-the-epoch-2-upgrade-goes)).
+`DefaultCryptoSessionManagerTest.firstMessage_aliceToBob_bobDecrypts`.
 
 ---
 
@@ -196,35 +163,19 @@ Tampering with any header field causes AEAD verification failure rather than sil
 **Tests:** `DoubleRatchetSessionTest` — `decrypt_rejectsTampered*` and
 `decrypt_outOfOrder_rejectsTamperedHeaderOnSkippedMessage`.
 
-### Fresh ephemeral on epoch-2 upgrade
-
-`createEpoch2AsInitiator` generates a **new** ephemeral key pair for 4-DH. It does not reuse the epoch-1 ephemeral that
-was already sent in cleartext in the first `outerHandshake`.
-
-**Tests:** `DefaultCryptoSessionManagerTest.epoch2_aliceEncryptsBobDecrypts_afterOpkOffer` asserts epoch-2 ephemeral ≠
-epoch-1 ephemeral.
-
 ### Session lifecycle (supersede & maintenance)
 
-- **`ACTIVE` / `PENDING` / `SUPERSEDED`** — epoch-2 initiator rows start `PENDING` until promoted after the next inbound
-  epoch-1 message; `latestEncryptEpoch` counts only `ACTIVE` rows. Abandoned `PENDING` epoch-2 rows are **deleted** by
-  `DefaultCryptoHousekeeping` after `pendingEpoch2RetentionSeconds` (default 2 days, aligned with offer TTL).
-  `markSuperseded` is used after simultaneous-init tie-break, peer reset (`sessionGeneration` bump), and idle canonical
-  supersede.
-- **Canonical invariant** — at most one `ACTIVE` canonical row per `(peer, sessionEpoch)`; partial unique index in
-  `Crypto.sq`.
-- **`sessionGeneration`** — on wire (`SessionWireFrame` + `X3dhWireInfo`) and in `CryptoSessionMeta`; new bootstrap
-  bumps generation instead of overwriting superseded rows.
-- **Retention** — superseded rows kept for `supersededRetentionSeconds` from supersede time (`updatedAtEpochSeconds`
-  refreshed on `markSuperseded` / `markEpochSuperseded`), then deleted; idle canonical rows superseded after
-  `canonicalIdleSupersedeSeconds`.
-- **Epoch-1 reset** — starting a new epoch-1 generation calls `markEpochSuperseded(peer, epoch = 2)`.
-- **Epoch-2 confirmation** — `onEpoch2Confirmed` marks all epoch-1 rows `SUPERSEDED` when epoch 2 is successfully
-  decrypted: on responder bootstrap (first inbound epoch-2 frame) and on initiator decrypt of the peer's first epoch-2
-  reply. Superseded epoch-1 rows remain decryptable until retention prune.
+- **`ACTIVE` / `SUPERSEDED`** — `markSuperseded` is used after the simultaneous-init tie-break, a peer reset (inbound
+  `sessionGeneration` bump) and idle canonical supersede.
+- **Canonical invariant** — at most one canonical row per peer; partial unique index in `Crypto.sq`.
+- **`sessionGeneration`** — on wire (`SessionWireFrame` + `X3dhWireInfo`) and in `CryptoSessionMeta`; a new bootstrap
+  bumps the generation instead of overwriting superseded rows.
+- **Retention** — superseded rows are kept for `supersededSessionRetention` from supersede time (`updatedAt` is
+  refreshed on `markSuperseded`), then deleted; idle canonical rows are superseded after `canonicalIdleSupersede`.
+- **Banned peers** — `CryptoMaintenance` deletes every session of a peer whose device is `BANNED`.
 
 **Tests:** `DefaultCryptoSessionManagerTest` — simultaneous init, handshake re-attach, idle supersede,
-`sessionGeneration` round-trip, superseded late decrypt, per-generation prune, epoch-2 confirmation supersede.
+`sessionGeneration` round-trip, superseded late decrypt, per-generation prune; `CryptoMaintenanceTest`.
 
 ### Other solid foundations
 
@@ -235,13 +186,11 @@ epoch-1 ephemeral.
   `skipped_message_keys` blob (no extra DB columns)
 - Session state persistence (`crypto_sessions` table)
 - Per-peer mutex in `DefaultCryptoSessionManager`
-- OPK lifecycle (`OpkStatus`, offer TTL prune) in `DefaultOneTimePreKeyStore` + `DefaultCryptoHousekeeping`
-- `OpkOffer` session binding (`OpkOfferBinding`) + canonical-only epoch-2 upgrade
 - Envelope-level Ed25519 signing over the encrypted payload
 - Transactional ratchet decrypt — snapshot rollback on failure, deferred skipped-key removal, stale-`messageNumber`
   replay guard; inbound generation reset deferred until first decrypt succeeds
 - Wire decode bounds — `CryptoWireLimits` constants enforced in `ByteReader`/`ByteWriter` (max-size length-prefixed
-  fields), session wire / ratchet / inner control decoders, skipped-keys persistence codec; outbound checks at encrypt
+  fields), session wire / ratchet / inner plaintext decoders, skipped-keys persistence codec; outbound checks at encrypt
   and content open
 - Immutable device identity — `device_id` tied to signing key; no in-place identity key rotation; revocation = ban
   device + provision new device
@@ -259,7 +208,7 @@ Status legend: **✅ Fixed** · **🟡 Partially fixed** · **⬜ Open**
 #### 1. Simultaneous session initiation — ✅ Fixed
 
 **Problem:** If Alice and Bob each send a first message before either receives the other's, both create **initiator**
-epoch-1 sessions. When each later receives the other's first message, `bootstrapFromFrame` is skipped (session already
+sessions. When each later receives the other's first message, `bootstrapFromFrame` is skipped (session already
 exists) but the local session has the **wrong role**. Decrypt fails.
 
 **Common scenario:** Both users message each other while offline; both queues deliver "first messages" with
@@ -269,7 +218,7 @@ exists) but the local session has the **wrong role**. Decrypt fails.
 **initiator**. Rogue duplicate rows marked `SUPERSEDED` when `supersedeRogueSessionsAfterSimultaneousInit` is enabled (
 `CryptoSessionConfig`).
 
-**Test:** `DefaultCryptoSessionManagerTest.epoch1_simultaneousInit_bothDecryptAndContinue`.
+**Test:** `DefaultCryptoSessionManagerTest.simultaneousInit_bothDecryptAndContinue`.
 
 #### 2. Handshake only attached when `sendMessageNumber == 0` — ✅ Fixed
 
@@ -284,111 +233,51 @@ first `encryptMessage` call:
 handshake.
 
 **Implemented:** `shouldAttachOutboundWire` attaches `outerHandshake` while the initiator has **`recvMessageNumber == 0`
-** (peer has not yet replied on that session), for epoch 1 and 2.
+** (peer has not yet replied on that session).
 
-**Tests:** `epoch1_firstMessageLost_secondMessageStillCarriesHandshake`,
-`epoch1_message2ArrivesBeforeMessage1_bobBootstrapFromSecond`, `epoch1_stopsAttachingHandshake_afterPeerReply`.
+**Tests:** `firstMessageLost_secondMessageStillCarriesHandshake`,
+`message2ArrivesBeforeMessage1_bobBootstrapFromSecond`, `stopsAttachingHandshake_afterPeerReply`.
 
 #### 3. Wire metadata validation — ✅ Fixed
 
-**Problem:** `bootstrapFromFrame` does not cross-validate:
-
-- `frame.sessionEpoch == wire.sessionEpoch`
-- `wire.mode` consistency with `frame.sessionEpoch`
-- `signedPreKeyId` consistency against existing session meta on epoch-2 upgrade
-
 **Implemented:**
 
-- `frame.sessionEpoch == wire.sessionEpoch` — validated in `bootstrapFromFrame`.
 - `frame.sessionGeneration == wire.sessionGeneration` — validated in `bootstrapFromFrame`.
-- `wire.mode` vs epoch — enforced in `bootstrapEpoch1Responder` (`THREE_DH`) and `bootstrapEpoch2Responder` (`FOUR_DH`).
-- **Epoch-2 SPK pin** — `bootstrapEpoch2Responder` requires `wire.signedPreKeyId == epoch1.meta.handshakeSpkId` before
-  OPK consume (initiator already pins the same id via `createEpoch2AsInitiator`).
+- `wire.mode` — the responder accepts only `THREE_DH` (and `X3dhHandshake.responderCompute*` re-check the mode).
 
-**Tests:** `epoch1_bootstrap_rejectsMismatchedWireSessionEpoch`, `epoch2_bootstrap_rejectsMismatchedSignedPreKeyId`.
+**Tests:** `bootstrap_fourDhHandshake_rejectedWithHandshakeMismatch`.
 
-**Deferred:** SPK rotation policy when `wire.signedPreKeyId` refers to a retired SPK on epoch-1 bootstrap or generation
-reset (designed in [Key lifecycle](#key-lifecycle-design-2026-12-01): stale-SPK initiator reset, unknown SPK → `PERMANENT`).
+The session epoch and the epoch-2 SPK pin went with the one-lane model (key lifecycle phase 2).
+
+**Deferred:** SPK rotation policy when `wire.signedPreKeyId` refers to a retired SPK on bootstrap or generation reset
+(designed in [Key lifecycle](#key-lifecycle-design-2026-12-01): stale-SPK initiator reset, unknown SPK → `PERMANENT`).
 
 ---
 
 ### P1 — High (protocol lifecycle)
 
-#### 4. Dual-epoch overlap not managed — ✅ Fixed
+#### 4. Dual-epoch overlap — removed
 
-Epoch-2 upgrade is deferred: the initiator keeps sending epoch-1 until pending epoch-2 is promoted (after the next
-inbound epoch-1 message post-offer). `latestEncryptEpoch` returns `2` only when epoch-2 is `ACTIVE`.
+The epoch-2 lane and everything that managed its overlap with epoch 1 (`PENDING` rows, promotion, cross-epoch
+supersede, `latestEncryptEpoch`) were removed in key lifecycle phase 2: sessions are one lane per peer.
 
-**Implemented:**
+#### 5. OPK pool lifecycle — removed (redesign pending)
 
-- `markSuperseded` / `markEpochSuperseded` wired in manager; peer session prune via `DefaultCryptoHousekeeping`.
-- `loadActiveCanonical` returns only `ACTIVE` canonical rows; encrypt bootstraps a new session when canonical is
-  superseded.
-- `sessionGeneration` prevents overwriting superseded rows; late decrypt by generation.
-- Peer maintenance: idle canonical supersede + superseded retention prune (via `DefaultCryptoHousekeeping`).
-- Epoch-1 generation reset supersedes all epoch-2 rows for that peer.
-- **Epoch-2 confirmation supersede** — `onEpoch2Confirmed` calls `markEpochSuperseded(peer, epoch = 1)` once epoch 2
-  decrypt succeeds on that device (responder bootstrap or initiator first epoch-2 reply). Epoch 1 stays `ACTIVE` until
-  then so late epoch-1 delivery still works during the upgrade window; after supersede, rows are retained for
-  `supersededRetentionSeconds` (measured from supersede time) and remain decryptable until pruned.
+The epoch-2 OPK pool (`one_time_prekeys` with `ALLOCATED` → `OFFERED` → `CONSUMED`, the offer TTL prune) and the
+`OpkOffer` session binding were removed in key lifecycle phase 2. They never ran in production (the upgrade policy was
+`NEVER`). OPKs come back reserved per peer device for the next session's 4-DH handshake
+([design](#one-time-prekeys-reserved-for-the-next-session)).
 
-**Tests:** `epoch2_aliceEncryptsBobDecrypts_afterOpkOffer` (responder),
-`epoch2_confirmed_marksEpoch1SupersededOnInitiatorAfterPeerReply` (initiator),
-`epoch2_supersedeEpoch1_retentionMeasuredFromSupersedeTime`, `epoch2_encryptDeferredUntilNextInboundAfterOffer`,
-`epoch2_earlyEpoch2SendBeforePromote_recoversOnEpoch1`, `epoch2_bootstrapFailsSoft_missingOfferedOpk_staysOnEpoch1`,
-`epoch2_skipsOpkOfferWhenOpkUnavailable`.
+Review findings that motivated the redesign (2026-12-01):
 
-#### 5. OPK pool lifecycle — ✅ Fixed (offer TTL); pool provisioning deferred
-
-When Bob sends `OpkOffer`, `oneTimePreKeyStore.allocate()` creates an OPK. If Alice never upgrades (or the offer is
-lost), the OPK was previously never consumed and remained in the DB indefinitely.
-
-**Implemented:**
-
-- `OpkStatus` on `one_time_prekeys`: `ALLOCATED` → `OFFERED` → `CONSUMED`.
-- `markOffered(opkId)` when attaching `OpkOffer`; `consume(opkId)` requires `OFFERED`.
-- `offered_at_epoch_seconds` + `pruneExpiredOffers` (default retention `offeredOpkRetentionSeconds` = 2 days, aligned
-  with message lifetime).
-- `DefaultCryptoHousekeeping` prunes expired offers, clears dangling `offeredOpkId` on sessions, and runs peer session
-  maintenance.
-
-**Deferred:** bulk pool provisioning and replenish-when-low (future sprint).
-
-**Review 2026-12-01 — superseded by the [key lifecycle](#key-lifecycle-design-2026-12-01) design.** Found while
-reviewing the path (it is disabled in production, so none of these bite today):
-
-- `consume` marks a key `CONSUMED` but never deletes its private half from the keyring; `pruneExpiredOffers` only
-  removes `OFFERED` rows, so `CONSUMED` (and stranded `ALLOCATED`) keys stay forever — the key is not one-time.
-- A re-offer reuses the OPK without refreshing `offered_at`, so the key is pruned two days after its *first* offer even
-  while it is still being offered. An initiator that read a late offer builds a `PENDING` epoch-2 session, promotes it,
-  and sends 4-DH frames the responder can no longer open (`OpkConsumeFailed` → `NoSession` → silent `DEFER`). The
-  initiator never falls back to epoch 1, its session never idles while it keeps sending, and the pull path re-encrypts
-  into the same session: the initiator → responder direction is stuck.
-- `consume` commits before the session is persisted; a crash in between burns the OPK into the same stuck state.
-
-**Tests:** `DefaultOneTimePreKeyStoreJvmTest`,
-`DefaultCryptoSessionManagerTest.housekeeping_prunesExpiredOfferedOpkAndClearsSessionMeta`.
-
-#### 6. OpkOffer binding — ✅ Fixed
-
-Alice previously trusted `offer.opkPublicKey` from the decrypted control block without binding to the epoch-1 session.
-Cryptographically, 4-DH fails if wrong, but cross-session confusion was possible (e.g. late offer from a superseded
-generation).
-
-**Implemented:**
-
-- Extended `OpkOffer` with `sessionEpoch`, `sessionGeneration`, and `sessionBinding` (32-byte HKDF over handshake
-  transcript: `handshakeSpkId` + initiator ephemeral public key + ordered peer ids + epoch/generation). Uses handshake
-  material rather than ratchet root key, which diverges between initiator and responder after the first reply.
-- Responder bootstrap stores `initiatorEphemeralPublicKey` from wire for binding on the Bob side.
-- `maybeUpgradeToEpoch2` accepts offers only when decrypting on **canonical `ACTIVE` epoch-1 initiator** session with
-  matching generation and valid `sessionBinding`; invalid offers are ignored (plaintext still delivered).
-- Bob **re-offers the same OPK** on every epoch-1 outbound message until epoch-2 is confirmed (`loadOffered` +
-  `offeredOpkId` reuse), supporting out-of-order delivery and delayed upgrade.
-
-**Tests:** `DefaultCryptoSessionManagerTest` — `opkOfferBinding_matchesAcrossPeers`,
-`epoch2_reoffersSameOpkOnSubsequentMessages`, `epoch2_ignoresOfferDecryptedOnSupersededGeneration`,
-`epoch2_rejectsOfferWithInvalidBinding`; `innerPlaintext_withOpkOffer_roundTrip`.
+- `consume` marked a key `CONSUMED` but never deleted its private half from the keyring; the prune only removed
+  `OFFERED` rows, so `CONSUMED` (and stranded `ALLOCATED`) keys stayed forever — the key was not one-time.
+- A re-offer reused the OPK without refreshing `offered_at`, so the key was pruned two days after its *first* offer
+  even while still being offered. An initiator that read a late offer built a `PENDING` epoch-2 session, promoted it,
+  and sent 4-DH frames the responder could no longer open (silent `DEFER`); it never fell back, and the pull path
+  re-encrypted into the same session: the initiator → responder direction was stuck.
+- `consume` committed before the session was persisted; a crash in between burned the OPK into the same stuck state.
+- The OPK arrived only after the responder's first reply, when the ratchet had already done what an OPK is for.
 
 #### 7. Sensitive key material in persistence — 🟡 Partially fixed (persistence); RAM wipe deferred
 
@@ -627,7 +516,7 @@ needs, it is removed — and its OPK is moved to where it counts.
 - **Offer shape:** `OpkOffer(opkId, opkPublicKey)`. It arrives inside a ratchet message only Bob can produce for Alice,
   so the session binding is dropped; Alice checks that `opkId` derives from `opkPublicKey` and ignores the offer
   otherwise.
-- **One session lane per peer.** With the upgrade gone, `sessionEpoch` leaves the wire (`SessionWireFrame`,
+- **One session lane per peer** (✅ built, phase 2). With the upgrade gone, `sessionEpoch` leaves the wire (`SessionWireFrame`,
   `X3dhWireInfo`) and the schema; each generation records its `X3dhMode`. Gone with it: `SessionStatus.PENDING`,
   promotion, cross-epoch supersede, `pendingEpoch2Retention`, `offeredOpkRetention`, `SessionUpgradePolicy`,
   `OpkOfferBinding`, the epoch-2 SPK pin.
@@ -656,25 +545,23 @@ and `fileTransferTtl < supersededSessionRetention`.
 
 ## Wire format summary
 
-### `SessionWireFrame` (magic `YSW1`, version `1`)
+### `SessionWireFrame` (magic `YSW1`, version `2`)
 
-| Field               | Notes                                                    |
-|---------------------|----------------------------------------------------------|
-| `sessionEpoch`      | `1` or `2`                                               |
-| `sessionGeneration` | Monotonic per epoch; distinguishes successive bootstraps |
-| `outerHandshake`    | Optional; present on initiator sends until peer replies  |
-| `ratchet`           | `RatchetCiphertext`                                      |
+| Field               | Notes                                                             |
+|---------------------|-------------------------------------------------------------------|
+| `sessionGeneration` | Monotonic per peer and role; distinguishes successive bootstraps  |
+| `outerHandshake`    | Optional; present on initiator sends until peer replies           |
+| `ratchet`           | `RatchetCiphertext`                                               |
 
 ### `X3dhWireInfo` (inside `outerHandshake`)
 
-| Field                | Encrypted?                  |
-|----------------------|-----------------------------|
-| `ephemeralPublicKey` | No (required for X3DH)      |
-| `signedPreKeyId`     | No                          |
-| `sessionEpoch`       | No                          |
-| `sessionGeneration`  | No                          |
-| `mode`               | No (`THREE_DH` / `FOUR_DH`) |
-| `oneTimePreKeyId`    | No (epoch 2 only)           |
+| Field                | Encrypted?                                                  |
+|----------------------|-------------------------------------------------------------|
+| `ephemeralPublicKey` | No (required for X3DH)                                      |
+| `signedPreKeyId`     | No                                                          |
+| `sessionGeneration`  | No                                                          |
+| `mode`               | No (`THREE_DH`; `FOUR_DH` once reserved OPKs land)          |
+| `oneTimePreKeyId`    | No (`FOUR_DH` only)                                         |
 
 ### `RatchetCiphertext`
 
@@ -687,11 +574,9 @@ and `fileTransferTtl < supersededSessionRetention`.
 
 ### Inner plaintext (`RatchetInnerPlaintext`)
 
-| Kind          | Purpose                                                                                            |
-|---------------|----------------------------------------------------------------------------------------------------|
-| `Payload`     | Application bytes                                                                                  |
-| `WithControl` | Application bytes + optional `InnerSessionControl`                                                 |
-| `OpkOffer`    | `sessionEpoch`, `sessionGeneration`, `opkId`, `opkPublicKey`, `sessionBinding` for epoch-2 upgrade |
+| Kind      | Purpose           |
+|-----------|-------------------|
+| `Payload` | Application bytes |
 
 ---
 
@@ -699,32 +584,28 @@ and `fileTransferTtl < supersededSessionRetention`.
 
 ### Unit tests (implemented)
 
-| Test class                         | Coverage                                                                                                                                                                                                                              |
-|------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `X3dhHandshakeTest`                | 3-DH / 4-DH shared secret agreement, SPK/OPK ID mismatch rejection                                                                                                                                                                    |
-| `DoubleRatchetSessionTest`         | Round-trip, bidirectional, out-of-order, snapshot restore, skip gap limit, header/body tamper rejection                                                                                                                               |
-| `DefaultCryptoSessionManagerTest`  | Epoch-1 bootstrap, wire epoch/SPK mismatch rejection, bidirectional, out-of-order, simultaneous init, handshake re-attach, epoch-2 OPK upgrade + binding + re-offer, confirmation supersede, crypto housekeeping, `sessionGeneration` |
-| `DefaultOneTimePreKeyStoreJvmTest` | OPK allocate/offer/consume lifecycle, expired-offer prune + key deletion                                                                                                                                                              |
-| `KmpCryptoProviderTest`            | AEAD round-trip, AAD round-trip, tamper rejection                                                                                                                                                                                     |
+| Test class                        | Coverage                                                                                                                                                                       |
+|-----------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `X3dhHandshakeTest`               | 3-DH / 4-DH shared secret agreement, SPK/OPK ID mismatch rejection                                                                                                             |
+| `DoubleRatchetSessionTest`        | Round-trip, bidirectional, out-of-order, snapshot restore, skip gap limit, header/body tamper rejection                                                                         |
+| `DefaultCryptoSessionManagerTest` | Bootstrap, `FOUR_DH` rejection, bidirectional, out-of-order, simultaneous init, handshake re-attach, generation reset, idle supersede, retention prune, `sessionGeneration`    |
+| `CryptoMaintenanceTest`           | Banned peers' sessions deleted, active peers' kept                                                                                                                             |
+| `DefaultCryptoSessionStoreJvmTest`| SQL store round trip, canonical invariant, `latestGeneration`, `deletePeer`                                                                                                     |
+| `CryptoSessionLaneMigrationJvmTest` | One-lane migration: epoch columns and the OPK pool dropped, new shape stores                                                                                                 |
+| `KmpCryptoProviderTest`           | AEAD round-trip, AAD round-trip, tamper rejection                                                                                                                              |
 
 ### Integration tests (recommended backlog)
 
-| Scenario                                             | Priority | Status                                                                                                                                                                    |
-|------------------------------------------------------|----------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| Both peers send first message before any decrypt     | P0       | ✅ `epoch1_simultaneousInit_bothDecryptAndContinue`                                                                                                                        |
-| First message lost, second `encryptMessage`          | P0       | ✅ `epoch1_firstMessageLost_secondMessageStillCarriesHandshake`                                                                                                            |
-| Message 2 arrives before message 1                   | P0       | ✅ `epoch1_message2ArrivesBeforeMessage1_bobBootstrapFromSecond`                                                                                                           |
-| `wire.sessionEpoch != frame.sessionEpoch`            | P0       | ✅ `epoch1_bootstrap_rejectsMismatchedWireSessionEpoch`                                                                                                                    |
-| Epoch-2 `signedPreKeyId != epoch-1 handshakeSpkId`   | P0       | ✅ `epoch2_bootstrap_rejectsMismatchedSignedPreKeyId`                                                                                                                      |
-| Idle supersede → new generation handshake round-trip | P1       | ✅ `idleSupersede_newGenerationHandshakeRoundTrip`                                                                                                                         |
-| Superseded session still decrypts late message       | P1       | ✅ `supersededSession_stillDecryptsLateGen1Message`                                                                                                                        |
-| Prune respects retention per generation              | P1       | ✅ `peerMaintenance_pruneRespectsRetention_perGeneration`                                                                                                                  |
-| Stale `OpkOffer` from superseded generation ignored  | P1       | ✅ `epoch2_ignoresOfferDecryptedOnSupersededGeneration`                                                                                                                    |
-| Invalid `OpkOffer` session binding rejected          | P1       | ✅ `epoch2_rejectsOfferWithInvalidBinding`                                                                                                                                 |
-| Same OPK re-offered on subsequent epoch-1 messages   | P1       | ✅ `epoch2_reoffersSameOpkOnSubsequentMessages`                                                                                                                            |
-| Epoch-2 send before peer processed OpkOffer          | P1       | ✅ `epoch2_encryptDeferredUntilNextInboundAfterOffer`, `epoch2_earlyEpoch2SendBeforePromote_recoversOnEpoch1`, `epoch2_bootstrapFailsSoft_missingOfferedOpk_staysOnEpoch1` |
-| Replay old ratchet frame in new envelope             | P2       | ⬜                                                                                                                                                                         |
-| Unused OpkOffer after timeout                        | P1       | ✅ `housekeeping_prunesExpiredOfferedOpkAndClearsSessionMeta`, `DefaultOneTimePreKeyStoreJvmTest`                                                                          |
+| Scenario                                             | Priority | Status                                                     |
+|------------------------------------------------------|----------|------------------------------------------------------------|
+| Both peers send first message before any decrypt     | P0       | ✅ `simultaneousInit_bothDecryptAndContinue`                |
+| First message lost, second `encryptMessage`          | P0       | ✅ `firstMessageLost_secondMessageStillCarriesHandshake`    |
+| Message 2 arrives before message 1                   | P0       | ✅ `message2ArrivesBeforeMessage1_bobBootstrapFromSecond`   |
+| `FOUR_DH` handshake before reserved OPKs exist       | P0       | ✅ `bootstrap_fourDhHandshake_rejectedWithHandshakeMismatch` |
+| Idle supersede → new generation handshake round-trip | P1       | ✅ `idleSupersede_newGenerationHandshakeRoundTrip`          |
+| Superseded session still decrypts late message       | P1       | ✅ `supersededSession_stillDecryptsLateGen1Message`         |
+| Prune respects retention per generation              | P1       | ✅ `peerMaintenance_pruneRespectsRetention_perGeneration`   |
+| Replay old ratchet frame in new envelope             | P2       | ⬜                                                          |
 
 ---
 
@@ -765,3 +646,4 @@ and `fileTransferTtl < supersededSessionRetention`.
 | 2026-06-28 | Signal-aligned ratchet bootstrap: initiator reuses X3DH ephemeral as first sending DH key; first ratchet header matches `outerHandshake.ephemeralPublicKey`. |
 | 2026-11-13 | Documented the planned session-retention window for file transfers (Planned section above; `file/design.md` §4/§15): `supersededRetentionSeconds` → `supersededSessionRetention`, 2 d → 3 d, so ratchet-sealed file OFFERs stay decryptable across `fileTransferTtl`                       |
 | 2026-12-01 | Key lifecycle design: SPK rotation via device-authored `SetSignedPreKey` global events with a retired-key grace period; OPKs reserved per peer device for the next session's 4-DH first flight, replacing the epoch-2 upgrade (one session lane per peer); bans forget peer crypto state instead of rotating keys. OPK review findings recorded under backlog item 5; package table updated; session-retention window marked implemented. Plan: `e2ee-key-lifecycle-plan.md`. |
+| 2026-12-01 | Key lifecycle phases 1–2 built: banned peers' sessions deleted by crypto maintenance; one session lane per peer (epoch-2 upgrade, `sessionEpoch`, the OPK pool and `OpkOfferBinding` removed; wire version 2). Session model, lifecycle, backlog 3–5, wire format and test tables rewritten. |

@@ -37,7 +37,7 @@ class DefaultCryptoSessionStoreJvmTest {
     }
 
     @Test
-    fun save_load_list_latestEpoch_markSuperseded_roundTrip() = runTest {
+    fun save_load_list_markSuperseded_roundTrip() = runTest {
         connection = openMemoryDatabase()
         val db = connection!!.database
         seedLocalAccountAndDevice(db, FixtureAccountId, FixtureDevicePeerId)
@@ -45,30 +45,27 @@ class DefaultCryptoSessionStoreJvmTest {
 
         val store = DefaultCryptoSessionStore(db)
         val peer = FixtureRemotePeerId
-        val epoch1 = sampleRecord(peer, sessionEpoch = 1, status = SessionStatus.ACTIVE)
-        val epoch2 = sampleRecord(peer, sessionEpoch = 2, status = SessionStatus.ACTIVE)
+        val generation1 = sampleRecord(peer, generation = 1, status = SessionStatus.ACTIVE)
+        val generation2 = sampleRecord(peer, generation = 2, status = SessionStatus.ACTIVE)
 
-        store.save(epoch1)
-        store.save(epoch2)
+        store.save(generation1)
+        store.save(generation2)
 
-        assertNull(store.loadActiveCanonical(peer, sessionEpoch = 3))
-        assertRecordEquals(epoch1, store.loadActiveCanonical(peer, sessionEpoch = 1)!!)
-        assertRecordEquals(epoch2, store.loadActiveCanonical(peer, sessionEpoch = 2)!!)
-        assertEquals(2, store.latestEncryptEpoch(peer))
-        assertEquals(2, store.listByPeer(peer).size)
-        assertRecordEquals(epoch1, store.listByPeer(peer)[0])
-        assertRecordEquals(epoch2, store.listByPeer(peer)[1])
+        assertRecordEquals(generation2, store.loadActiveCanonical(peer)!!)
+        assertEquals(2, store.loadSessions(peer).size)
+        assertRecordEquals(generation1.copy(canonical = false), store.loadSessions(peer)[0])
+        assertRecordEquals(generation2, store.loadSessions(peer)[1])
 
-        store.markEpochSuperseded(peer, sessionEpoch = 1, updatedAt = epochSeconds(3_000L))
-        assertNull(store.loadActiveCanonical(peer, sessionEpoch = 1))
-        val superseded = store.loadSessions(peer, sessionEpoch = 1).single()
+        store.markSuperseded(peer, SessionRole.INITIATOR, sessionGeneration = 2, updatedAt = epochSeconds(3_000L))
+        assertNull(store.loadActiveCanonical(peer))
+        val superseded = store.loadSessions(peer).single { it.meta.sessionGeneration == 2 }
         assertEquals(SessionStatus.SUPERSEDED, superseded.meta.status)
         assertEquals(epochSeconds(3_000L), superseded.meta.updatedAt)
-        assertEquals(SessionStatus.ACTIVE, store.loadActiveCanonical(peer, sessionEpoch = 2)!!.meta.status)
+        assertEquals(SessionStatus.ACTIVE, store.loadSessions(peer).single { it.meta.sessionGeneration == 1 }.meta.status)
     }
 
     @Test
-    fun latestEncryptEpoch_ignoresPendingEpoch2() = runTest {
+    fun latestGeneration_perRole_returnsHighestOrNull() = runTest {
         connection = openMemoryDatabase()
         val db = connection!!.database
         seedLocalAccountAndDevice(db, FixtureAccountId, FixtureDevicePeerId)
@@ -76,11 +73,11 @@ class DefaultCryptoSessionStoreJvmTest {
 
         val store = DefaultCryptoSessionStore(db)
         val peer = FixtureRemotePeerId
-        store.save(sampleRecord(peer, sessionEpoch = 1, status = SessionStatus.ACTIVE))
-        store.save(sampleRecord(peer, sessionEpoch = 2, status = SessionStatus.PENDING))
+        store.save(sampleRecord(peer, generation = 1, status = SessionStatus.ACTIVE, role = SessionRole.INITIATOR))
+        store.save(sampleRecord(peer, generation = 3, status = SessionStatus.ACTIVE, role = SessionRole.INITIATOR))
 
-        assertEquals(1, store.latestEncryptEpoch(peer))
-        assertNull(store.loadActiveCanonical(peer, sessionEpoch = 2))
+        assertEquals(3, store.latestGeneration(peer, SessionRole.INITIATOR))
+        assertNull(store.latestGeneration(peer, SessionRole.RESPONDER))
     }
 
     @Test
@@ -94,14 +91,14 @@ class DefaultCryptoSessionStoreJvmTest {
         val peer = FixtureRemotePeerId
         val initiator = sampleRecord(
             peer,
-            sessionEpoch = 1,
+            generation = 1,
             status = SessionStatus.ACTIVE,
             role = SessionRole.INITIATOR,
             canonical = true
         )
         val responder = sampleRecord(
             peer,
-            sessionEpoch = 1,
+            generation = 1,
             status = SessionStatus.ACTIVE,
             role = SessionRole.RESPONDER,
             canonical = false
@@ -110,17 +107,17 @@ class DefaultCryptoSessionStoreJvmTest {
         store.save(initiator)
         store.save(responder)
 
-        assertEquals(2, store.loadSessions(peer, sessionEpoch = 1).size)
-        assertEquals(SessionRole.INITIATOR, store.loadActiveCanonical(peer, sessionEpoch = 1)!!.meta.role)
+        assertEquals(2, store.loadSessions(peer).size)
+        assertEquals(SessionRole.INITIATOR, store.loadActiveCanonical(peer)!!.meta.role)
 
-        store.setCanonical(peer, sessionEpoch = 1, SessionRole.INITIATOR, sessionGeneration = 1, canonical = false)
-        store.setCanonical(peer, sessionEpoch = 1, SessionRole.RESPONDER, sessionGeneration = 1, canonical = true)
-        assertEquals(SessionRole.RESPONDER, store.loadActiveCanonical(peer, sessionEpoch = 1)!!.meta.role)
+        store.setCanonical(peer, SessionRole.INITIATOR, sessionGeneration = 1, canonical = false)
+        store.setCanonical(peer, SessionRole.RESPONDER, sessionGeneration = 1, canonical = true)
+        assertEquals(SessionRole.RESPONDER, store.loadActiveCanonical(peer)!!.meta.role)
         assertFalse(
-            store.loadSessions(peer, sessionEpoch = 1).single { it.meta.role == SessionRole.INITIATOR }.canonical
+            store.loadSessions(peer).single { it.meta.role == SessionRole.INITIATOR }.canonical
         )
         assertTrue(
-            store.loadSessions(peer, sessionEpoch = 1).single { it.meta.role == SessionRole.RESPONDER }.canonical
+            store.loadSessions(peer).single { it.meta.role == SessionRole.RESPONDER }.canonical
         )
     }
 
@@ -135,7 +132,7 @@ class DefaultCryptoSessionStoreJvmTest {
         val peer = FixtureRemotePeerId
         val loneResponder = sampleRecord(
             peer,
-            sessionEpoch = 1,
+            generation = 1,
             status = SessionStatus.ACTIVE,
             role = SessionRole.RESPONDER,
             canonical = false,
@@ -143,7 +140,7 @@ class DefaultCryptoSessionStoreJvmTest {
 
         store.save(loneResponder)
 
-        val canonical = store.loadActiveCanonical(peer, sessionEpoch = 1)
+        val canonical = store.loadActiveCanonical(peer)
         assertNotNull(canonical)
         assertTrue(canonical.canonical)
         assertEquals(SessionRole.RESPONDER, canonical.meta.role)
@@ -160,14 +157,14 @@ class DefaultCryptoSessionStoreJvmTest {
         val peer = FixtureRemotePeerId
         val initiator = sampleRecord(
             peer,
-            sessionEpoch = 1,
+            generation = 1,
             status = SessionStatus.ACTIVE,
             role = SessionRole.INITIATOR,
             canonical = true
         )
         val responder = sampleRecord(
             peer,
-            sessionEpoch = 1,
+            generation = 1,
             status = SessionStatus.ACTIVE,
             role = SessionRole.RESPONDER,
             canonical = true
@@ -176,9 +173,9 @@ class DefaultCryptoSessionStoreJvmTest {
         store.save(initiator)
         store.save(responder)
 
-        val canonicalCount = store.loadSessions(peer, sessionEpoch = 1).count { it.canonical }
+        val canonicalCount = store.loadSessions(peer).count { it.canonical }
         assertEquals(1, canonicalCount)
-        assertEquals(SessionRole.RESPONDER, store.loadActiveCanonical(peer, sessionEpoch = 1)!!.meta.role)
+        assertEquals(SessionRole.RESPONDER, store.loadActiveCanonical(peer)!!.meta.role)
     }
 
     @Test
@@ -192,14 +189,14 @@ class DefaultCryptoSessionStoreJvmTest {
         val peer = FixtureRemotePeerId
         val initiator = sampleRecord(
             peer,
-            sessionEpoch = 1,
+            generation = 1,
             status = SessionStatus.ACTIVE,
             role = SessionRole.INITIATOR,
             canonical = true
         )
         val responder = sampleRecord(
             peer,
-            sessionEpoch = 1,
+            generation = 1,
             status = SessionStatus.ACTIVE,
             role = SessionRole.RESPONDER,
             canonical = false
@@ -209,7 +206,6 @@ class DefaultCryptoSessionStoreJvmTest {
 
         store.markSuperseded(
             peer,
-            sessionEpoch = 1,
             role = SessionRole.INITIATOR,
             sessionGeneration = 1,
             updatedAt = epochSeconds(2_000L),
@@ -217,13 +213,13 @@ class DefaultCryptoSessionStoreJvmTest {
 
         assertEquals(
             SessionStatus.SUPERSEDED,
-            store.loadSessions(peer, sessionEpoch = 1).single { it.meta.role == SessionRole.INITIATOR }.meta.status
+            store.loadSessions(peer).single { it.meta.role == SessionRole.INITIATOR }.meta.status
         )
         assertEquals(
             SessionStatus.ACTIVE,
-            store.loadSessions(peer, sessionEpoch = 1).single { it.meta.role == SessionRole.RESPONDER }.meta.status
+            store.loadSessions(peer).single { it.meta.role == SessionRole.RESPONDER }.meta.status
         )
-        assertNull(store.loadActiveCanonical(peer, sessionEpoch = 1))
+        assertNull(store.loadActiveCanonical(peer))
     }
 
     @Test
@@ -236,22 +232,21 @@ class DefaultCryptoSessionStoreJvmTest {
         seedPeerDevice(db, FixtureAccountId, otherPeer)
 
         val store = DefaultCryptoSessionStore(db)
-        store.save(sampleRecord(FixtureRemotePeerId, sessionEpoch = 1, status = SessionStatus.ACTIVE))
-        store.save(sampleRecord(FixtureRemotePeerId, sessionEpoch = 2, status = SessionStatus.ACTIVE))
-        store.save(sampleRecord(otherPeer, sessionEpoch = 1, status = SessionStatus.ACTIVE))
+        store.save(sampleRecord(FixtureRemotePeerId, generation = 1, status = SessionStatus.ACTIVE))
+        store.save(sampleRecord(FixtureRemotePeerId, generation = 2, status = SessionStatus.ACTIVE))
+        store.save(sampleRecord(otherPeer, generation = 1, status = SessionStatus.ACTIVE))
 
         store.deletePeer(FixtureRemotePeerId)
 
-        assertTrue(store.listByPeer(FixtureRemotePeerId).isEmpty())
-        assertNull(store.loadActiveCanonical(FixtureRemotePeerId, sessionEpoch = 1))
+        assertTrue(store.loadSessions(FixtureRemotePeerId).isEmpty())
+        assertNull(store.loadActiveCanonical(FixtureRemotePeerId))
         assertEquals(listOf(otherPeer), store.listPeerDeviceIds())
-        assertEquals(1, store.listByPeer(otherPeer).size)
-        assertEquals(1, store.listByPeer(otherPeer).single().ratchetState.skippedMessageKeys.size)
+        assertEquals(1, store.loadSessions(otherPeer).size)
+        assertEquals(1, store.loadSessions(otherPeer).single().ratchetState.skippedMessageKeys.size)
     }
 
     private fun assertRecordEquals(expected: CryptoSessionRecord, actual: CryptoSessionRecord) {
         assertEquals(expected.peerDeviceId, actual.peerDeviceId)
-        assertEquals(expected.sessionEpoch, actual.sessionEpoch)
         val expectedRatchet = expected.ratchetState
         val actualRatchet = actual.ratchetState
         assertContentEquals(expectedRatchet.rootKey, actualRatchet.rootKey)
@@ -276,7 +271,6 @@ class DefaultCryptoSessionStoreJvmTest {
         assertEquals(expectedMeta.handshakeOpkId, actualMeta.handshakeOpkId)
         assertContentEquals(expectedMeta.initiatorEphemeralPrivateKey, actualMeta.initiatorEphemeralPrivateKey)
         assertContentEquals(expectedMeta.initiatorEphemeralPublicKey, actualMeta.initiatorEphemeralPublicKey)
-        assertEquals(expectedMeta.offeredOpkId, actualMeta.offeredOpkId)
         assertEquals(expectedMeta.status, actualMeta.status)
         assertEquals(expectedMeta.createdAt, actualMeta.createdAt)
         assertEquals(expectedMeta.sessionGeneration, actualMeta.sessionGeneration)
@@ -286,21 +280,20 @@ class DefaultCryptoSessionStoreJvmTest {
 
     private fun sampleRecord(
         peerDeviceId: PeerId,
-        sessionEpoch: Int,
+        generation: Int,
         status: SessionStatus,
-        role: SessionRole = if (sessionEpoch == 1) SessionRole.INITIATOR else SessionRole.RESPONDER,
+        role: SessionRole = SessionRole.INITIATOR,
         canonical: Boolean = true,
     ): CryptoSessionRecord =
         CryptoSessionRecord(
             peerDeviceId = peerDeviceId,
-            sessionEpoch = sessionEpoch,
             canonical = canonical,
             ratchetState = RatchetSessionState(
                 rootKey = byteArrayOf(0x10, 0x11),
                 sendChainKey = byteArrayOf(0x20),
                 recvChainKey = null,
-                sendMessageNumber = sessionEpoch,
-                recvMessageNumber = sessionEpoch + 1,
+                sendMessageNumber = generation,
+                recvMessageNumber = generation + 1,
                 previousSendChainLength = 0,
                 localDhPrivateKey = byteArrayOf(0x30),
                 localDhPublicKey = byteArrayOf(0x31),
@@ -311,15 +304,15 @@ class DefaultCryptoSessionStoreJvmTest {
             ),
             meta = CryptoSessionMeta(
                 role = role,
-                x3dhMode = if (sessionEpoch == 1) X3dhMode.THREE_DH else X3dhMode.FOUR_DH,
+                x3dhMode = if (generation == 1) X3dhMode.THREE_DH else X3dhMode.FOUR_DH,
                 handshakeSpkId = "spk-fixture",
-                handshakeOpkId = if (sessionEpoch == 2) "opk-fixture" else null,
+                handshakeOpkId = if (generation == 2) "opk-fixture" else null,
                 initiatorEphemeralPrivateKey = byteArrayOf(0x60),
                 initiatorEphemeralPublicKey = byteArrayOf(0x61),
-                offeredOpkId = if (sessionEpoch == 1) "opk-offered" else null,
+                sessionGeneration = generation,
                 status = status,
-                createdAt = epochSeconds(1_000L + sessionEpoch),
-                updatedAt = epochSeconds(2_000L + sessionEpoch),
+                createdAt = epochSeconds(1_000L + generation),
+                updatedAt = epochSeconds(2_000L + generation),
             ),
         )
 }

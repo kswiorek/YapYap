@@ -3,7 +3,6 @@ package org.yapyap.crypto.e2ee
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.yapyap.crypto.e2ee.maintenance.CryptoMaintenance
 import org.yapyap.crypto.e2ee.manager.DefaultCryptoSessionManager
-import org.yapyap.crypto.e2ee.manager.SessionUpgradePolicy
 import org.yapyap.crypto.e2ee.session.CryptoLimits
 import org.yapyap.crypto.e2ee.session.CryptoWireCodec
 import org.yapyap.crypto.e2ee.session.X3dhHandshake
@@ -18,7 +17,6 @@ import org.yapyap.crypto.keys.SigningPrivateKey
 import org.yapyap.crypto.primitives.CryptoProvider
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.crypto.store.CryptoSessionStore
-import org.yapyap.crypto.store.OpkRepository
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
@@ -91,19 +89,10 @@ internal class TestIdentityResolver(
         error("not used in crypto session tests")
 
     override suspend fun resolvePeerPreKeyBundle(
-        deviceId: PeerId,
-        signedPreKeyId: SignedPreKeyId?,
-    ): PeerPreKeyBundle {
+        deviceId: PeerId): PeerPreKeyBundle {
         val device = resolvePeerIdentity(deviceId)
-        val signedPreKey = when {
-            signedPreKeyId != null -> {
-                device.signedPreKey?.takeIf { it.id == signedPreKeyId }
-                    ?: error("Signed prekey not found: $signedPreKeyId")
-            }
-
-            else -> device.signedPreKey
-                ?: error("Missing signed prekey on roster for deviceId=$deviceId")
-        }
+        val signedPreKey = device.signedPreKey
+            ?: error("Missing signed prekey on roster for deviceId=$deviceId")
         require(
             cryptoProvider.verifyDetached(
                 device.signingKey,
@@ -163,8 +152,6 @@ internal fun managerForPeer(
     local: TestPeerIdentity,
     peer: TestPeerIdentity,
     sessionStore: CryptoSessionStore,
-    oneTimePreKeyStore: OpkRepository,
-    upgradePolicy: SessionUpgradePolicy = SessionUpgradePolicy.NEVER,
     sessionConfig: CryptoSessionConfig = CryptoSessionConfig(),
     clock: FakeClock = FakeClock(epochSeconds(0)),
     cryptoLimits: CryptoLimits = testCryptoLimits(),
@@ -180,9 +167,7 @@ internal fun managerForPeer(
         localIdentity = identity,
         localKeys = identity,
         peerKeys = identity,
-        opkRepository = oneTimePreKeyStore,
         clock = clock,
-        upgradePolicy = upgradePolicy,
         sessionConfig = MutableStateFlow(sessionConfig),
         cryptoLimits = MutableStateFlow(cryptoLimits),
     )
@@ -222,14 +207,12 @@ internal class FakePeerKeyDirectory(
 
 internal fun cryptoHousekeepingFor(
     sessionStore: CryptoSessionStore,
-    opkRepository: OpkRepository,
     sessionConfig: CryptoSessionConfig = CryptoSessionConfig(),
     clock: FakeClock = FakeClock(epochSeconds(0)),
     peerDirectory: PeerKeyDirectory = FakePeerKeyDirectory(),
 ): CryptoMaintenance =
     CryptoMaintenance(
         sessionStore = sessionStore,
-        opkRepository = opkRepository,
         peerDirectory = peerDirectory,
         sessionConfig = MutableStateFlow(sessionConfig),
         clock = clock,

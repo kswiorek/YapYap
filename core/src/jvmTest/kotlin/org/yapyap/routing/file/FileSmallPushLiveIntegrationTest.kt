@@ -16,7 +16,6 @@ import org.yapyap.crypto.e2ee.CryptoSessionConfig
 import org.yapyap.crypto.e2ee.MapBackedCryptoSessionStore
 import org.yapyap.crypto.e2ee.buildTestPeerIdentity
 import org.yapyap.crypto.e2ee.manager.DefaultCryptoSessionManager
-import org.yapyap.crypto.e2ee.manager.SessionUpgradePolicy
 import org.yapyap.crypto.e2ee.session.X3dhHandshake
 import org.yapyap.crypto.e2ee.testCryptoLimits
 import org.yapyap.crypto.e2ee.testTransportLimits
@@ -71,7 +70,6 @@ import org.yapyap.routing.store.DefaultFilePullAttemptStore
 import org.yapyap.routing.store.DefaultFileSealStore
 import org.yapyap.routing.store.DefaultFileTransferStore
 import org.yapyap.testfixtures.FakeClock
-import org.yapyap.testfixtures.InMemoryOpkRepository
 import org.yapyap.testfixtures.PrintingAppLogger
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.testfixtures.importHeld
@@ -145,10 +143,8 @@ class FileSmallPushLiveIntegrationTest {
             localIdentity = identity,
             localKeys = identity,
             peerKeys = identity,
-            opkRepository = InMemoryOpkRepository(crypto),
             cryptoLimits = MutableStateFlow(testCryptoLimits()),
             clock = clock,
-            upgradePolicy = SessionUpgradePolicy.NEVER,
             sessionConfig = MutableStateFlow(CryptoSessionConfig()),
         )
 

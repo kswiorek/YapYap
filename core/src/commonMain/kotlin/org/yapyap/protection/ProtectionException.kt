@@ -144,8 +144,6 @@ internal sealed class ProtectionException(
                 is CryptoSessionException.NoSession,
                 is CryptoSessionException.HandshakeRequired,
                 is CryptoSessionException.HandshakeMismatch,
-                is CryptoSessionException.MissingOfferedOpk,
-                is CryptoSessionException.OpkConsumeFailed,
                 is CryptoSessionException.MissingInitiatorEphemeral,
                     -> SessionNotReady(error)
             }

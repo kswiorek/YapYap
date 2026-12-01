@@ -171,9 +171,7 @@ class DefaultSignatureProviderTest {
             error("not used in test")
 
         override suspend fun resolvePeerPreKeyBundle(
-            deviceId: PeerId,
-            signedPreKeyId: SignedPreKeyId?
-        ): PeerPreKeyBundle = error("not used in test")
+            deviceId: PeerId): PeerPreKeyBundle = error("not used in test")
 
         override suspend fun getCurrentLocalSignedPreKey(): LocalSignedPreKey = error("not used in test")
 

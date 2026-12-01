@@ -19,7 +19,6 @@ import org.yapyap.protocol.SealKey
 import org.yapyap.protocol.SyncId
 import org.yapyap.protocol.TransferId
 import org.yapyap.protocol.identity.EncryptionPublicKey
-import org.yapyap.protocol.identity.OneTimePreKeyId
 import org.yapyap.protocol.identity.SignedPreKeyId
 import org.yapyap.protocol.identity.SigningPublicKey
 import kotlin.time.Instant
@@ -86,14 +85,6 @@ internal class DatabaseFactory(
                     peer_device_idAdapter = PeerIdAdapter(),
                     created_at_epoch_secondsAdapter = InstantEpochSecondsAdapter,
                     updated_at_epoch_secondsAdapter = InstantEpochSecondsAdapter,
-                ),
-                one_time_prekeysAdapter = One_time_prekeys.Adapter(
-                    opk_idAdapter = OneTimePreKeyIdAdapter,
-                    public_keyAdapter = EncryptionPublicKeyAdapter,
-                    statusAdapter = EnumColumnAdapter(),
-                    device_idAdapter = PeerIdAdapter(),
-                    created_at_epoch_secondsAdapter = InstantEpochSecondsAdapter,
-                    offered_at_epoch_secondsAdapter = InstantEpochSecondsAdapter,
                 ),
                 room_membersAdapter = Room_members.Adapter(
                     roleAdapter = EnumColumnAdapter(),
@@ -281,11 +272,6 @@ internal object EncryptionPublicKeyAdapter : ColumnAdapter<EncryptionPublicKey, 
 internal object SignedPreKeyIdAdapter : ColumnAdapter<SignedPreKeyId, String> {
     override fun decode(databaseValue: String) = SignedPreKeyId(databaseValue)
     override fun encode(value: SignedPreKeyId) = value.value
-}
-
-internal object OneTimePreKeyIdAdapter : ColumnAdapter<OneTimePreKeyId, String> {
-    override fun decode(databaseValue: String) = OneTimePreKeyId(databaseValue)
-    override fun encode(value: OneTimePreKeyId) = value.value
 }
 
 internal object MessageIdAdapter : ColumnAdapter<MessageId, String> {

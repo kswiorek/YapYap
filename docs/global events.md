@@ -464,7 +464,7 @@ RbacProjector(
   maintenance sweep over `devices.status`, not through this flow — [`e2ee.md`](e2ee.md#bans-and-keys).)
 - **Commit is a merge, never a blind swap.** Preserve local-only fields:
   `is_local_account` / `is_local_device`, `reliability_score`, `last_seen_timestamp`, `push_token`,
-  and the `signed_prekeys` / `one_time_prekeys` tables. Chain-derived fields: account pub key,
+  and the `signed_prekeys` table. Chain-derived fields: account pub key,
   `role` (`AccountRole`: MEMBER / ADMIN / OWNER — owner implies admin), status, display name; device keys, account
   binding, device_type, status — and the
   onion endpoint only for fresh/provisional rows (a live-updated onion on a confirmed row is

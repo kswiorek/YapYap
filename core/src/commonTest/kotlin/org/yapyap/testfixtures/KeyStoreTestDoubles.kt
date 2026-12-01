@@ -5,13 +5,10 @@ import org.yapyap.crypto.identity.DefaultLocalKeys
 import org.yapyap.crypto.identity.DefaultPeerKeys
 import org.yapyap.crypto.identity.LocalIdentity
 import org.yapyap.crypto.identity.LocalKeys
-import org.yapyap.crypto.identity.LocalOneTimePreKey
 import org.yapyap.crypto.identity.PeerKeys
 import org.yapyap.crypto.keys.KeySlot
 import org.yapyap.crypto.primitives.CryptoProvider
 import org.yapyap.crypto.store.KeyStore
-import org.yapyap.crypto.store.OpkRepository
-import org.yapyap.crypto.store.OpkStatus
 import org.yapyap.orchestrator.identity.Account
 import org.yapyap.orchestrator.identity.AccountDevice
 import org.yapyap.orchestrator.identity.IdentityStore
@@ -24,11 +21,9 @@ import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
-import org.yapyap.protocol.identity.OneTimePreKeyId
 import org.yapyap.protocol.identity.SignedPreKey
 import org.yapyap.protocol.identity.SignedPreKeyId
 import org.yapyap.protocol.identity.SigningPublicKey
-import kotlin.time.Clock
 import kotlin.time.Instant
 
 /** In-memory [KeyStore] for unit tests. */
@@ -343,87 +338,6 @@ internal class InMemoryIdentityStore(
 
     override suspend fun isDeviceProvisional(deviceId: PeerId): Boolean =
         !devices.containsKey(deviceId.id) || provisionalDevices.contains(deviceId.id)
-}
-
-/** In-memory [OpkRepository] for unit tests. */
-internal class InMemoryOpkRepository(
-    private val crypto: CryptoProvider,
-    private val clock: Clock = Clock.System,
-) : OpkRepository {
-    private data class OpkEntry(
-        val opk: LocalOneTimePreKey,
-        var status: OpkStatus,
-        var offeredAt: Instant? = null,
-    )
-
-    private val keys = mutableMapOf<OneTimePreKeyId, OpkEntry>()
-    private var counter = 0
-
-    override suspend fun allocate(): LocalOneTimePreKey {
-        val keyPair = crypto.generateEncryptionKeyPair()
-        val id = OneTimePreKeyId("opk-test-${++counter}")
-        val opk = LocalOneTimePreKey(
-            id = id,
-            publicKey = keyPair.publicKey,
-            privateKey = keyPair.privateKey,
-        )
-        keys[id] = OpkEntry(opk = opk, status = OpkStatus.ALLOCATED)
-        return opk
-    }
-
-    override suspend fun markOffered(id: OneTimePreKeyId) {
-        val entry = keys[id] ?: error("Unknown OPK id=$id")
-        require(entry.status == OpkStatus.ALLOCATED) { "OPK $id is not ALLOCATED" }
-        entry.status = OpkStatus.OFFERED
-        entry.offeredAt = clock.now()
-    }
-
-    override suspend fun consume(id: OneTimePreKeyId): LocalOneTimePreKey? {
-        val entry = keys[id] ?: return null
-        if (entry.status != OpkStatus.OFFERED) return null
-        entry.status = OpkStatus.CONSUMED
-        return entry.opk
-    }
-
-    override suspend fun loadOffered(id: OneTimePreKeyId): LocalOneTimePreKey? {
-        val entry = keys[id] ?: return null
-        return when (entry.status) {
-            OpkStatus.ALLOCATED, OpkStatus.OFFERED -> entry.opk
-            OpkStatus.CONSUMED -> null
-        }
-    }
-
-    override suspend fun pruneExpiredOffers(cutoff: Instant): List<OneTimePreKeyId> {
-        val expired = keys.filterValues {
-            it.status == OpkStatus.OFFERED &&
-                    it.offeredAt != null &&
-                    it.offeredAt!! < cutoff
-        }.keys.toList()
-        for (id in expired) {
-            keys.remove(id)
-        }
-        return expired
-    }
-
-    override suspend fun opkIds(): List<OneTimePreKeyId> = keys.keys.sortedBy { it.value }
-
-    fun status(id: OneTimePreKeyId): OpkStatus? = keys[id]?.status
-}
-
-/** [OpkRepository] that fails allocation for fail-soft offer tests. */
-internal class FailingAllocateOpkRepository : OpkRepository {
-    override suspend fun allocate(): LocalOneTimePreKey =
-        throw IllegalStateException("OPK pool exhausted")
-
-    override suspend fun markOffered(id: OneTimePreKeyId) = Unit
-
-    override suspend fun consume(id: OneTimePreKeyId): LocalOneTimePreKey? = null
-
-    override suspend fun loadOffered(id: OneTimePreKeyId): LocalOneTimePreKey? = null
-
-    override suspend fun pruneExpiredOffers(cutoff: Instant): List<OneTimePreKeyId> = emptyList()
-
-    override suspend fun opkIds(): List<OneTimePreKeyId> = emptyList()
 }
 
 /** The crypto identity services as production wires them, over one store — for tests that exercise them together. */

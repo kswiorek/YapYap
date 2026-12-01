@@ -43,7 +43,7 @@ Small and independent; can land first.
 
 ---
 
-## Phase 2 — One session lane per peer (remove the epoch-2 upgrade)
+## Phase 2 — One session lane per peer (remove the epoch-2 upgrade) — ✅ Done (2026-12-01)
 
 No behavior change in production (the upgrade is already `NEVER`); this removes code and state before the two
 features build on the session layer.
@@ -63,7 +63,8 @@ features build on the session layer.
 - Migration: rebuild `crypto_sessions` and **delete all existing session rows** (and their skipped keys). Pre-fleet
   this costs one re-handshake per peer; in-flight ratchet frames from before the upgrade fail and the pull path
   re-delivers them.
-- `one_time_prekeys`: leave as is until phase 4.
+- `one_time_prekeys`: **dropped** (as built — it was never populated, since the upgrade policy was `NEVER` in every
+  build); phase 4 creates its new table fresh. The vault wipe no longer enumerates OPK slots.
 
 **Code**
 
@@ -78,9 +79,11 @@ features build on the session layer.
 - `SimultaneousInitPolicy`: drop epoch arguments.
 - `CryptoSessionConfig`: drop `pendingEpoch2Retention` and `offeredOpkRetention`; `CryptoMaintenance` drops the
   pending-epoch-2 delete and the offer prune.
-- Delete `OpkRepository` / `DefaultOpkRepository` and their wiring; the `one_time_prekeys` table stays untouched
-  until phase 4 rebuilds it. The vault wipe (`VaultGraph`, via `opkIds()`) still enumerates OPK ids for keyring
-  cleanup: keep that listing (move it to a small read used only by the wipe).
+- Delete `OpkRepository` / `DefaultOpkRepository` / `OpkStatus` and their wiring, the `one_time_prekeys` column
+  adapters, and the OPK listing in the vault wipe.
+- `PeerKeys.resolvePeerPreKeyBundle` loses its SPK-pin parameter (it only served the epoch-2 pin).
+- Kept for phase 4: the 4-DH primitives in `X3dhHandshake`, `LocalOneTimePreKey`, `KeySlot.OneTimePreKeyPrivate`
+  (its keyring name is a stable contract).
 - Remove the `upgradePolicy` constructor parameter from tests' `managerForPeer`.
 
 **Tests**
@@ -194,9 +197,9 @@ across a rotation.
 
 **Schema** (`Crypto.sq`, next migration)
 
-- `one_time_prekeys`: add `reserved_for TEXT AS PeerId NOT NULL`; statuses `RESERVED`, `CONSUMED` (drop
-  `ALLOCATED`/`OFFERED` and `offered_at`); partial unique index: one `RESERVED` per `reserved_for`. Migration deletes
-  existing rows and their keyring slots are left to the wipe path (they are unreachable test leftovers pre-fleet).
+- New `one_time_prekeys (opk_id PRIMARY KEY, reserved_for TEXT AS PeerId NOT NULL, public_key, status, created_at)`
+  with statuses `RESERVED`, `CONSUMED` and a partial unique index: one `RESERVED` per `reserved_for` (phase 2 dropped
+  the old table). The vault wipe enumerates its ids again for keyring cleanup.
 - New `peer_one_time_prekeys (peer_device_id PRIMARY KEY, opk_id, public_key, received_at)` — crypto-owned.
 - Guide §4: add both to the crypto rows.
 

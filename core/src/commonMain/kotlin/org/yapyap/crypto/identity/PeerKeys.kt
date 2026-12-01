@@ -31,14 +31,8 @@ internal interface PeerKeyDirectory {
 internal interface PeerKeys {
     suspend fun resolvePeerIdentity(deviceId: PeerId): DeviceIdentity
 
-    /**
-     * The peer's keys for an X3DH handshake, with its prekey signature verified. [signedPreKeyId]
-     * pins a specific prekey (epoch-2 upgrade reuses epoch 1's); null takes the active one.
-     */
-    suspend fun resolvePeerPreKeyBundle(
-        deviceId: PeerId,
-        signedPreKeyId: SignedPreKeyId? = null,
-    ): PeerPreKeyBundle
+    /** The peer's keys for an X3DH handshake (its active signed prekey), with the prekey signature verified. */
+    suspend fun resolvePeerPreKeyBundle(deviceId: PeerId): PeerPreKeyBundle
 
     /** Owning account of a device, or null when unknown. */
     suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId?
@@ -70,21 +64,10 @@ internal class DefaultPeerKeys(
         return device
     }
 
-    override suspend fun resolvePeerPreKeyBundle(
-        deviceId: PeerId,
-        signedPreKeyId: SignedPreKeyId?,
-    ): PeerPreKeyBundle {
+    override suspend fun resolvePeerPreKeyBundle(deviceId: PeerId): PeerPreKeyBundle {
         val device = resolvePeerIdentity(deviceId)
-        val signedPreKey = if (signedPreKeyId != null) {
-            val stored = directory.getSignedPreKey(signedPreKeyId)
-                ?: throw keyLookupMiss(deviceId, "signed prekey $signedPreKeyId of device $deviceId")
-            require(stored.deviceId == deviceId) {
-                "Signed prekey $signedPreKeyId does not belong to deviceId=$deviceId"
-            }
-            stored
-        } else {
-            device.signedPreKey ?: throw keyLookupMiss(deviceId, "active signed prekey of device $deviceId")
-        }
+        val signedPreKey = device.signedPreKey
+            ?: throw keyLookupMiss(deviceId, "active signed prekey of device $deviceId")
         if (!cryptoProvider.verifyDetached(device.signingKey, signedPreKey.publicKey.bytes, signedPreKey.signature)) {
             val e =
                 CryptoException.IncompleteRecord("Device ${deviceId.id} keySignature verification failed, cannot verify device identity.")
