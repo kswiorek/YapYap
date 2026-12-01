@@ -6,6 +6,7 @@ import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.SignedPreKey
@@ -21,6 +22,9 @@ internal interface PeerKeyDirectory {
 
     /** Owning account of a device, or null when unknown. */
     suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId?
+
+    /** Chain-derived status of a device (`BANNED` once a ban folds), or null when unknown. */
+    suspend fun getDeviceStatus(deviceId: PeerId): IdentityStatus?
 }
 
 /** Peers' public keys, resolved strictly: a missing record throws [CryptoException]. */

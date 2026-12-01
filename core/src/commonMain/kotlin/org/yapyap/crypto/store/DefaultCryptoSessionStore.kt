@@ -224,6 +224,12 @@ internal class DefaultCryptoSessionStore(
         }
     }
 
+    override suspend fun deletePeer(peerDeviceId: PeerId) {
+        withContext(dbDispatcher) {
+            queries.deleteCryptoSessionsByPeer(peer_device_id = peerDeviceId)
+        }
+    }
+
     override suspend fun listPeerDeviceIds(): List<PeerId> =
         withContext(dbDispatcher) {
             queries.selectDistinctPeerDeviceIds()

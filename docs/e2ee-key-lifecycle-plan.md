@@ -18,7 +18,7 @@ Ground rules for every phase:
 
 ---
 
-## Phase 1 — Forget banned peers
+## Phase 1 — Forget banned peers — ✅ Done (2026-12-01)
 
 Small and independent; can land first.
 
@@ -29,14 +29,15 @@ Small and independent; can land first.
 - `crypto/store/CryptoSessionStore` (+ `DefaultCryptoSessionStore`, `Crypto.sq`) — `deletePeer(peerDeviceId)`:
   deletes the peer's `crypto_sessions` rows (skipped keys cascade).
 - `crypto/e2ee/maintenance/CryptoMaintenance.kt` — before per-peer maintenance, for each peer in
-  `listPeerDeviceIds()` whose device is `BANNED` or has no row: `deletePeer`. (Phase 4 extends the same sweep to OPK
-  reservations and stored offers.)
+  `listPeerDeviceIds()` whose device is `BANNED`: `deletePeer`. (A session row cannot outlive its device row — the
+  `peer_device_id` foreign key — and bans never delete device rows, so there is no "unknown peer" case.) Phase 4
+  extends the same sweep to OPK reservations and stored offers.
 - `NodeGraph` — pass the directory into `CryptoMaintenance`.
 
 **Tests**
 
-- `CryptoMaintenance`: sessions of a banned peer are deleted; an active peer's are untouched; an unknown peer's are
-  deleted.
+- `CryptoMaintenance`: sessions of a banned peer are deleted; an active peer's are untouched.
+- `DefaultCryptoSessionStore.deletePeer` (JVM): the peer's sessions and skipped keys go, other peers' stay.
 
 **Done when** banned peers' sessions disappear on the next maintenance tick.
 

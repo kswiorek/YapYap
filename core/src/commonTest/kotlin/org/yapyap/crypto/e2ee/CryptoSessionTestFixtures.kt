@@ -10,6 +10,7 @@ import org.yapyap.crypto.e2ee.session.X3dhHandshake
 import org.yapyap.crypto.identity.LocalIdentity
 import org.yapyap.crypto.identity.LocalKeys
 import org.yapyap.crypto.identity.LocalSignedPreKey
+import org.yapyap.crypto.identity.PeerKeyDirectory
 import org.yapyap.crypto.identity.PeerKeys
 import org.yapyap.crypto.identity.PeerPreKeyBundle
 import org.yapyap.crypto.keys.EncryptionPrivateKey
@@ -203,15 +204,33 @@ internal fun testTransportLimits() = TransportLimits(
 
 internal fun testMessageLimits() = MessageLimits.from(testTransportLimits())
 
+/** [PeerKeyDirectory] that only answers device status: [statuses], else `ACTIVE`; holds no keys. */
+internal class FakePeerKeyDirectory(
+    private val statuses: Map<PeerId, IdentityStatus> = emptyMap(),
+) : PeerKeyDirectory {
+    override suspend fun getDeviceIdentity(deviceId: PeerId): DeviceIdentity? = null
+
+    override suspend fun getSignedPreKey(id: SignedPreKeyId): SignedPreKey? = null
+
+    override suspend fun getActiveSignedPreKeyForDevice(deviceId: PeerId): SignedPreKey? = null
+
+    override suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId? = null
+
+    override suspend fun getDeviceStatus(deviceId: PeerId): IdentityStatus? =
+        statuses[deviceId] ?: IdentityStatus.ACTIVE
+}
+
 internal fun cryptoHousekeepingFor(
     sessionStore: CryptoSessionStore,
     opkRepository: OpkRepository,
     sessionConfig: CryptoSessionConfig = CryptoSessionConfig(),
     clock: FakeClock = FakeClock(epochSeconds(0)),
+    peerDirectory: PeerKeyDirectory = FakePeerKeyDirectory(),
 ): CryptoMaintenance =
     CryptoMaintenance(
         sessionStore = sessionStore,
         opkRepository = opkRepository,
+        peerDirectory = peerDirectory,
         sessionConfig = MutableStateFlow(sessionConfig),
         clock = clock,
     )

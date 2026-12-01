@@ -53,6 +53,9 @@ internal interface CryptoSessionStore {
 
     suspend fun listPeerDeviceIds(): List<PeerId>
 
+    /** Deletes every session row (and its skipped keys) held for [peerDeviceId]. */
+    suspend fun deletePeer(peerDeviceId: PeerId)
+
     suspend fun clearOfferedOpkIds(opkIds: Collection<String>, updatedAt: Instant)
 }
 

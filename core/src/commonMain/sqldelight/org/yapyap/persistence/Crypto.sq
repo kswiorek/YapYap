@@ -127,6 +127,11 @@ deleteCryptoSessionByPeerEpochRoleAndGeneration:
 DELETE FROM crypto_sessions
 WHERE peer_device_id = ? AND session_epoch = ? AND role = ? AND session_generation = ?;
 
+-- Skipped keys go with their sessions (ON DELETE CASCADE).
+deleteCryptoSessionsByPeer:
+DELETE FROM crypto_sessions
+WHERE peer_device_id = ?;
+
 selectDistinctPeerDeviceIds:
 SELECT DISTINCT peer_device_id
 FROM crypto_sessions;

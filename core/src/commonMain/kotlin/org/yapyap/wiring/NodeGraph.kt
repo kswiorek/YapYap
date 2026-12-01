@@ -194,7 +194,7 @@ internal class NodeGraph(
     private val maintenance = MaintenanceScheduler(
         tasks = listOf(
             PacketStoreMaintenance(packetOutbox, packetDeduplicator, config.routerConfig)::run,
-            CryptoMaintenance(cryptoSessionStore, opkRepository, config.cryptoConfig)::run,
+            CryptoMaintenance(cryptoSessionStore, opkRepository, identityStore, config.cryptoConfig)::run,
         ),
         config = config.orchestratorConfig,
     )

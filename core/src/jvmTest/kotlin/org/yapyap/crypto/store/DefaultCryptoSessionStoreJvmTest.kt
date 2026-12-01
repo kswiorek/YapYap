@@ -226,6 +226,29 @@ class DefaultCryptoSessionStoreJvmTest {
         assertNull(store.loadActiveCanonical(peer, sessionEpoch = 1))
     }
 
+    @Test
+    fun deletePeer_removesSessionsAndSkippedKeys_keepsOtherPeers() = runTest {
+        connection = openMemoryDatabase()
+        val db = connection!!.database
+        val otherPeer = PeerId("fixtureotherpeeridcccccccccccccccccccccccccccccccccccccccccccccccc")
+        seedLocalAccountAndDevice(db, FixtureAccountId, FixtureDevicePeerId)
+        seedPeerDevice(db, FixtureAccountId, FixtureRemotePeerId)
+        seedPeerDevice(db, FixtureAccountId, otherPeer)
+
+        val store = DefaultCryptoSessionStore(db)
+        store.save(sampleRecord(FixtureRemotePeerId, sessionEpoch = 1, status = SessionStatus.ACTIVE))
+        store.save(sampleRecord(FixtureRemotePeerId, sessionEpoch = 2, status = SessionStatus.ACTIVE))
+        store.save(sampleRecord(otherPeer, sessionEpoch = 1, status = SessionStatus.ACTIVE))
+
+        store.deletePeer(FixtureRemotePeerId)
+
+        assertTrue(store.listByPeer(FixtureRemotePeerId).isEmpty())
+        assertNull(store.loadActiveCanonical(FixtureRemotePeerId, sessionEpoch = 1))
+        assertEquals(listOf(otherPeer), store.listPeerDeviceIds())
+        assertEquals(1, store.listByPeer(otherPeer).size)
+        assertEquals(1, store.listByPeer(otherPeer).single().ratchetState.skippedMessageKeys.size)
+    }
+
     private fun assertRecordEquals(expected: CryptoSessionRecord, actual: CryptoSessionRecord) {
         assertEquals(expected.peerDeviceId, actual.peerDeviceId)
         assertEquals(expected.sessionEpoch, actual.sessionEpoch)

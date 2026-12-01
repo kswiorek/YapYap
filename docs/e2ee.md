@@ -497,8 +497,9 @@ on ban. In-place replacement of identity keys for the same `device_id` is unsupp
 **Already implemented for crypto-session lifecycle (not identity):** `sessionGeneration` bump on idle supersede /
 inbound peer reset.
 
-**App-layer follow-up (when roster/revocation exists):** on device ban/retire, delete `crypto_sessions` for that
-`peer_device_id` and reject inbound envelopes from that `source` — routing/policy, not E2EE wire changes.
+**Ban follow-up — ✅ done:** the router rejects inbound envelopes from a banned `source`, and `CryptoMaintenance`
+deletes the `crypto_sessions` of every peer whose device is `BANNED` on its next tick
+([Bans and keys](#bans-and-keys)).
 
 ---
 
@@ -533,7 +534,8 @@ Rotating anyone's SPK changes nothing (the banned device only knew public halves
 bounded by **ban propagation**, not by key rotation.
 
 What a ban does on the crypto side: every device forgets the banned peer — its `crypto_sessions`, the OPK reserved for
-it, and any OPK it reserved for us (crypto maintenance sweeps peers whose device row is `BANNED`). The router already
+it, and any OPK it reserved for us (crypto maintenance sweeps peers whose device row is `BANNED`; the session part is
+built, the OPK part lands with the reserved-OPK phase). The router already
 drops inbound envelopes from banned sources and fan-out already excludes them.
 
 ### SPK rotation

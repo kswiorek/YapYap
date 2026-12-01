@@ -148,6 +148,10 @@ internal class MapBackedCryptoSessionStore : CryptoSessionStore {
         records.remove(SessionKey(peerDeviceId.id, sessionEpoch, role, sessionGeneration))
     }
 
+    override suspend fun deletePeer(peerDeviceId: PeerId) {
+        records.values.removeAll { it.peerDeviceId == peerDeviceId }
+    }
+
     override suspend fun listPeerDeviceIds(): List<PeerId> =
         records.values.map { it.peerDeviceId }.distinct()
 
