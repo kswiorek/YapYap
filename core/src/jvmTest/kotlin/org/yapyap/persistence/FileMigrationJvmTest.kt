@@ -42,10 +42,11 @@ private val fileTables = listOf(
 private val comparedTables = fileTables + "outbox"
 
 /**
- * Undoes 6.sqm on a store created at today's schema: drops every file table, drops the
+ * Undoes 7.sqm ([revertThreadMigration]) and 6.sqm on a store created at today's schema: drops every file table, drops the
  * outbox retry_class column, and restores the version-5 placeholders (empty).
  */
 internal fun revertFileMigration(driver: SqlDriver) {
+    revertThreadMigration(driver)
     (fileIndexes.map { "DROP INDEX $it" } + fileTables.map { "DROP TABLE $it" } + listOf(
         "ALTER TABLE outbox DROP COLUMN retry_class",
         """CREATE TABLE file_transfers (

@@ -51,6 +51,7 @@ import org.yapyap.orchestrator.store.Room
 import org.yapyap.orchestrator.store.RoomMember
 import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.orchestrator.store.StoredMessage
+import org.yapyap.orchestrator.runtime.message.ThreadSummary
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.IdentityStatus
@@ -334,7 +335,8 @@ class DefaultMessagingServiceTest {
         val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
         val picked = PickedFile("f.bin", null, FileSource.LocalPath(Path("/tmp/f.bin")), keepCopy = true)
         val text = "ten bytes!"
-        val attachmentBytes = DagPayload.Attachment.encodedSizeFor(picked.fileName, picked.mimeType)
+        val attachmentBytes =
+            DagPayload.Attachment.encodedSizeFor(picked.fileName, picked.mimeType, hasPixelSize = false)
         val outgoingAttachments = FakeOutgoingAttachments()
         val service = newService(
             pipeline,
@@ -357,7 +359,8 @@ class DefaultMessagingServiceTest {
         val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
         val picked = PickedFile("f.bin", null, FileSource.LocalPath(Path("/tmp/f.bin")), keepCopy = true)
         val text = "ten bytes!"
-        val attachmentBytes = DagPayload.Attachment.encodedSizeFor(picked.fileName, picked.mimeType)
+        val attachmentBytes =
+            DagPayload.Attachment.encodedSizeFor(picked.fileName, picked.mimeType, hasPixelSize = false)
         val outgoingAttachments = FakeOutgoingAttachments()
         val service = newService(
             pipeline,
@@ -412,7 +415,7 @@ class DefaultMessagingServiceTest {
             )
             val text = "ok"
             val budget = text.encodeToByteArray().size +
-                    DagPayload.Attachment.encodedSizeFor(picked.fileName, picked.mimeType)
+                    DagPayload.Attachment.encodedSizeFor(picked.fileName, picked.mimeType, hasPixelSize = false)
             // The premise: the estimate fits exactly, the stored metadata does not.
             assertTrue(
                 text.encodeToByteArray().size + stored.encodedSize() > budget,
@@ -1358,6 +1361,107 @@ class DefaultMessagingServiceTest {
     }
 
     @Test
+    fun openRoom_leavesThreadMessagesOut_andTheRootCarriesItsSummary() = runTest(UnconfinedTestDispatcher()) {
+        val root = dagEngine.append(roomId, MessageDraft.Text("root"))
+        clock.advanceBy(1L.seconds)
+        dagEngine.append(roomId, MessageDraft.Text("in thread", threadRoot = root.messageId, threadName = "Plans"))
+        val service = newService()
+        startStack(this, DefaultInboundMessagePipeline(router.messages, dagEngine), service)
+
+        val window = service.openRoom(roomId)
+        advanceUntilIdle()
+
+        val items = window.displayItems.value
+        assertEquals(1, items.size)
+        val shown = items.single() as MessageDisplayItem.Text
+        assertEquals("root", shown.text)
+        assertEquals(1, shown.thread?.replyCount)
+        assertEquals("Plans", shown.thread?.name)
+        window.close()
+    }
+
+    @Test
+    fun sendMessage_inAThread_landsInTheThreadWindow_andUpdatesTheRootSummary() = runTest(UnconfinedTestDispatcher()) {
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+        val root = dagEngine.append(roomId, MessageDraft.Text("root"))
+        val main = service.openRoom(roomId)
+        val thread = service.openThread(roomId, root.messageId)
+        advanceUntilIdle()
+
+        clock.advanceBy(1L.seconds)
+        service.sendMessage(roomId, Message("first reply", threadRoot = root.messageId))
+        advanceUntilIdle()
+
+        assertEquals(listOf("first reply"), thread.displayItems.value.map { (it as MessageDisplayItem.Text).text })
+        val shownRoot = main.displayItems.value.single() as MessageDisplayItem.Text
+        assertEquals(root.messageId, shownRoot.messageId)
+        assertEquals(1, shownRoot.thread?.replyCount)
+        assertEquals(listOf(root.messageId), service.threads(roomId).map { it.rootId })
+        main.close()
+        thread.close()
+    }
+
+    @Test
+    fun sendMessage_threadRootInsideAThread_postsInTheTopThread() = runTest(UnconfinedTestDispatcher()) {
+        val service = newService()
+        startStack(this, DefaultInboundMessagePipeline(router.messages, dagEngine), service)
+        val root = dagEngine.append(roomId, MessageDraft.Text("root"))
+        val inThread = dagEngine.append(roomId, MessageDraft.Text("reply", threadRoot = root.messageId))
+
+        service.sendMessage(roomId, Message("nested?", threadRoot = inThread.messageId))
+        advanceUntilIdle()
+
+        val sent = messageRepo.findAllInRoom(roomId).map { it.payload }.filterIsInstance<DagPayload.Text>()
+            .single { it.text == "nested?" }
+        assertEquals(root.messageId, sent.threadRoot)
+    }
+
+    @Test
+    fun sendMessage_replyTo_isCarriedToTheDisplayItem() = runTest(UnconfinedTestDispatcher()) {
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+        val quoted = dagEngine.append(roomId, MessageDraft.Text("quoted"))
+        val window = service.openRoom(roomId)
+        advanceUntilIdle()
+
+        clock.advanceBy(1L.seconds)
+        service.sendMessage(roomId, Message("answer", replyTo = quoted.messageId))
+        advanceUntilIdle()
+
+        val answer = window.displayItems.value.last() as MessageDisplayItem.Text
+        assertEquals(quoted.messageId, answer.replyTo)
+        window.close()
+    }
+
+    @Test
+    fun sendMessage_threadNameTooLong_isRefusedTooLarge_andAppendsNothing() = runTest(UnconfinedTestDispatcher()) {
+        val service = newService()
+        startStack(this, DefaultInboundMessagePipeline(router.messages, dagEngine), service)
+        val root = dagEngine.append(roomId, MessageDraft.Text("root"))
+
+        val result = service.sendMessage(
+            roomId,
+            Message("hi", threadRoot = root.messageId, threadName = "x".repeat(service.maxThreadNameChars + 1)),
+        )
+
+        assertEquals(SendMessageResult.Refused(SendRefusal.TooLarge), result)
+        assertEquals(1, messageRepo.findAllInRoom(roomId).size)
+    }
+
+    @Test
+    fun getMessage_neverMemberAuthor_returnsNull() = runTest(UnconfinedTestDispatcher()) {
+        val visible = seedText(remoteAccount, "member", tick = 1L)
+        val hidden = seedText(AccountId("msg-stranger"), "stranger", tick = 2L)
+        val service = newService()
+
+        assertNotNull(service.getMessage(visible.messageId))
+        assertNull(service.getMessage(hidden.messageId))
+    }
+
+    @Test
     fun roomPreview_skipsNeverMemberMessages() = runTest(UnconfinedTestDispatcher()) {
         // Negative test (d3): the newest message is VERIFIED stranger-injection
         // content — no room_members row — and must never surface as the preview.
@@ -1864,13 +1968,40 @@ private class FakeMessageRepository : MessageRepository {
         roomId: RoomId,
         limit: Int,
         cursor: MessageCursor?,
-    ): List<StoredMessage> {
-        val all = byId.values
-            .filter { row ->
-                row.payload.roomId == roomId &&
-                        row.verificationState != VerificationState.REJECTED &&
-                        isVisible(roomId, row.payload.senderAccountId, row.payload.messageId)
+    ): List<StoredMessage> = renderablePage(roomId, threadRoot = null, limit, cursor)
+
+    override suspend fun renderableThreadMessages(
+        roomId: RoomId,
+        threadRoot: MessageId,
+        limit: Int,
+        cursor: MessageCursor?,
+    ): List<StoredMessage> = renderablePage(roomId, threadRoot, limit, cursor)
+
+    override suspend fun threadSummaries(roomId: RoomId, threadRoot: MessageId?): List<ThreadSummary> =
+        renderableRows(roomId)
+            .mapNotNull { row -> (row.payload as? DagPayload.Text)?.takeIf { it.threadRoot != null } }
+            .filter { threadRoot == null || it.threadRoot == threadRoot }
+            .groupBy { it.threadRoot!! }
+            .map { (root, texts) ->
+                val ordered = texts.sortedWith(compareBy<DagPayload.Text> { it.createdAt }.thenBy { it.messageId })
+                ThreadSummary(
+                    root,
+                    ordered.firstNotNullOfOrNull { it.threadName },
+                    texts.size,
+                    ordered.last().createdAt
+                )
             }
+            .sortedByDescending { it.lastActivity }
+
+    /** Mirrors the SQL: the main chat leaves thread messages out; a thread page holds only its own. */
+    private suspend fun renderablePage(
+        roomId: RoomId,
+        threadRoot: MessageId?,
+        limit: Int,
+        cursor: MessageCursor?,
+    ): List<StoredMessage> {
+        val all = renderableRows(roomId)
+            .filter { row -> (row.payload as? DagPayload.Text)?.threadRoot == threadRoot }
             .sortedWith(
                 compareByDescending<StoredMessage> { it.payload.createdAt }
                     .thenByDescending { it.payload.messageId }
@@ -1887,6 +2018,13 @@ private class FakeMessageRepository : MessageRepository {
         }
         return filtered.take(limit)
     }
+
+    private suspend fun renderableRows(roomId: RoomId): List<StoredMessage> =
+        byId.values.filter { row ->
+            row.payload.roomId == roomId &&
+                    row.verificationState != VerificationState.REJECTED &&
+                    isVisible(roomId, row.payload.senderAccountId, row.payload.messageId)
+        }
 
     override suspend fun isRenderable(roomId: RoomId, messageId: MessageId): Boolean {
         val row = byId[messageId] ?: return false
@@ -2049,7 +2187,7 @@ private class FakeOutgoingAttachments(
     }
 
     override fun estimatedEncodedBytes(files: List<PickedFile>): Int =
-        files.sumOf { file -> DagPayload.Attachment.encodedSizeFor(file.fileName, file.mimeType) }
+        files.sumOf { file -> DagPayload.Attachment.encodedSizeFor(file.fileName, file.mimeType, hasPixelSize = false) }
 
     override suspend fun prepare(
         files: List<PickedFile>,

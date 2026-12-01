@@ -83,6 +83,7 @@ kotlin {
             implementation(libs.kotlinx.datetime)
             // Images for attachments and link embeds (docs/gui/11-files-and-embeds.md §2).
             implementation(libs.coil.compose)
+            implementation(libs.markdown.renderer)
             implementation(libs.coil.network.ktor3)
             implementation(libs.compose.media.player)
             implementation(libs.ktor.client.core)

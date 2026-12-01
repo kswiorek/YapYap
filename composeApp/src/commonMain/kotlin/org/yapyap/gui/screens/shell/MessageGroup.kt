@@ -1,0 +1,119 @@
+package org.yapyap.gui.screens.shell
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.toLocalDateTime
+import org.jetbrains.compose.resources.stringResource
+import org.yapyap.gui.theme.yapColors
+import org.yapyap.gui.theme.yapType
+import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
+import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
+import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.MessageId
+import org.yapyap.protocol.RoomId
+import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.chat_date
+import yapyap.composeapp.generated.resources.chat_date_at
+import yapyap.composeapp.generated.resources.chat_new_divider
+import yapyap.composeapp.generated.resources.chat_today_at
+import yapyap.composeapp.generated.resources.chat_yesterday_at
+import yapyap.composeapp.generated.resources.time_am
+import yapyap.composeapp.generated.resources.time_pm
+import kotlin.time.Instant
+
+/** What every message of a room needs to draw itself. */
+internal class MessageContext(
+    val names: Map<AccountId, String>,
+    val availability: Map<AccountId, AvailabilityLabel>,
+    val localId: AccountId?,
+    val roomNames: Map<RoomId, String>,
+    val timestamps24h: Boolean,
+    val quoteOf: (MessageId) -> Quote,
+)
+
+/** What a message can ask of the chat around it. */
+internal class MessageCallbacks(
+    val onAuthorClick: (AccountId) -> Unit,
+    val onRoomRef: (RoomId) -> Unit,
+    val onError: (String) -> Unit,
+    /** Shows a neutral toast, such as the "coming in a later build" of a `Soon` action. */
+    val onNotice: (String) -> Unit,
+    val onReply: (ReplyTarget) -> Unit,
+    val onCreateThread: (rootId: MessageId, suggestedName: String) -> Unit,
+    val onOpenThread: (rootId: MessageId, createName: String?) -> Unit,
+    val onJumpTo: (MessageId) -> Unit,
+)
+
+/** One chat row: a run of messages from one author, each its own hover target, or a history gap. */
+@Composable
+internal fun MessageGroup(row: ChatGroup, context: MessageContext, callbacks: MessageCallbacks) {
+    if (row.items.first() is MessageDisplayItem.Gap) {
+        GapDivider()
+        return
+    }
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        if (row.startsUnread) NewDivider()
+        // One selection per group: drag across its messages, copy with Ctrl+C.
+        SelectionContainer {
+            Column {
+                row.items.filterIsInstance<MessageDisplayItem.Text>().forEachIndexed { index, item ->
+                    MessageRow(item, showHeader = index == 0, context, callbacks)
+                }
+            }
+        }
+    }
+}
+
+/** Discord's NEW marker: a red rule across the chat with a red pill at its right end. */
+@Composable
+private fun NewDivider() {
+    val colors = yapColors
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f).height(1.dp).background(colors.danger))
+        Box(
+            Modifier.background(colors.danger, RoundedCornerShape(4.dp)).padding(horizontal = 6.dp, vertical = 1.dp),
+        ) {
+            BasicText(
+                stringResource(Res.string.chat_new_divider),
+                style = yapType.bodyXsMedium.copy(color = Color.White),
+            )
+        }
+    }
+}
+
+/** Full Discord-style group stamp ("Today at 21:07"), localized via resources. */
+@Composable
+internal fun groupStampText(t: Instant, use24h: Boolean): String {
+    val am = stringResource(Res.string.time_am)
+    val pm = stringResource(Res.string.time_pm)
+    val time = remember(t, use24h, am, pm) { formatTime(t, use24h, am, pm) }
+    return when (dayOffset(t)) {
+        0 -> stringResource(Res.string.chat_today_at, time)
+        1 -> stringResource(Res.string.chat_yesterday_at, time)
+        else -> {
+            val local = t.toLocalDateTime(TimeZone.currentSystemDefault())
+            val date = stringResource(
+                Res.string.chat_date,
+                local.day,
+                stringResource(monthRes(local.month)),
+                local.year,
+            )
+            stringResource(Res.string.chat_date_at, date, time)
+        }
+    }
+}

@@ -85,6 +85,8 @@ class PublicApiSurfaceTest {
         "org.yapyap.orchestrator.runtime.file.StoredFile",
         "org.yapyap.orchestrator.runtime.file.FileOrigin",
         "org.yapyap.orchestrator.runtime.message.MessageAttachment",
+        "org.yapyap.orchestrator.runtime.message.MediaSize",
+        "org.yapyap.orchestrator.runtime.message.ThreadSummary",
         "org.yapyap.orchestrator.file.FileSource",
         "org.yapyap.orchestrator.file.FileStorage",
         "org.yapyap.orchestrator.runtime.message.PickedFile",

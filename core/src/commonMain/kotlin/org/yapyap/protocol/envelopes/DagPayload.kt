@@ -68,6 +68,14 @@ internal sealed interface DagPayload : MessagePayload {
         }
     }
 
+    /**
+     * A chat message: its text, its attachments, and optional fields in its extension block
+     * ([WireExtensions]). [replyTo] quotes another message; [threadRoot] places the message in the
+     * thread started from that message, and [threadName] names the thread (set by the message
+     * that starts it). All three are display hints: they are not checked against the room, and
+     * the referenced message may not have arrived yet. [unknownExtensions] are fields from a newer
+     * writer, kept so the message encodes back to the bytes its author signed.
+     */
     data class Text(
         override val messageId: MessageId,
         override val roomId: RoomId,
@@ -77,12 +85,19 @@ internal sealed interface DagPayload : MessagePayload {
         override val createdAt: Instant,
         val text: String,
         val attachments: List<Attachment> = emptyList(),
+        val replyTo: MessageId? = null,
+        val threadRoot: MessageId? = null,
+        val threadName: String? = null,
+        val unknownExtensions: List<WireExtension> = emptyList(),
         override val authorSignature: ByteArray? = null,
     ) : DagPayload {
         init {
             if (authorSignature != null) {
                 require(authorSignature.isNotEmpty()) { "authorSignature must not be empty" }
             }
+            requireValidThreadName(threadName)
+            require(threadName == null || threadRoot != null) { "threadName needs a threadRoot" }
+            require(unknownExtensions.none { it.tag in KNOWN_TAGS }) { "unknown extension uses a known tag" }
         }
 
         override val payloadType: DagPayloadType = DagPayloadType.TEXT
@@ -91,34 +106,61 @@ internal sealed interface DagPayload : MessagePayload {
 
         override fun encode(): ByteArray {
             val writer = ByteWriter(256 + text.length + (authorSignature?.size ?: 4))
-            writeCommonHeader(writer)
-            writer.writeString(text)
-            writer.writeInt(attachments.size)
-            attachments.forEach { it.encode(writer) }
+            writeBody(writer)
             writer.writeNullableByteArray(authorSignature)
             return writer.toByteArray()
         }
 
         override fun encodeForAuthorSigning(): ByteArray {
             val writer = ByteWriter(256 + text.length)
+            writeBody(writer)
+            return writer.toByteArray()
+        }
+
+        private fun writeBody(writer: ByteWriter) {
             writeCommonHeader(writer)
             writer.writeString(text)
             writer.writeInt(attachments.size)
             attachments.forEach { it.encode(writer) }
-            return writer.toByteArray()
+            WireExtensions.write(writer, knownExtensions(replyTo, threadRoot, threadName), unknownExtensions)
         }
 
         companion object {
+            const val TAG_REPLY_TO: Int = 1
+            const val TAG_THREAD_ROOT: Int = 2
+            const val TAG_THREAD_NAME: Int = 3
+            private val KNOWN_TAGS = setOf(TAG_REPLY_TO, TAG_THREAD_ROOT, TAG_THREAD_NAME)
+            private const val MESSAGE_ID_BYTES = 16
+
             /**
              * Generous reserve for the fixed [Text] header bytes added by [encode] around the
              * text content: family(1) + type(1) + messageId(16) + roomId(16) + accountId(2+n)
              * + authorDeviceId(2+64) + prevIds(4+16*n) + createdAt(8) + text length
-             * prefix(2) + attachment count(4) + authorSignature(1+4+64).
+             * prefix(2) + attachment count(4) + empty extension block(2) + authorSignature(1+4+64).
              * The variable `accountId` portion is the reason for the margin; the fixed
-             * portion without attachments is ~127 bytes. Attachments are bounded by the frame
-             * budget, not by a count.
+             * portion without attachments is ~129 bytes. Attachments and extension fields are
+             * bounded by the frame budget ([extensionBytesFor]), not by this reserve.
              */
             const val ENCODED_HEADER_RESERVE_BYTES: Int = 512 + 4
+
+            /** Bytes the extension fields add beyond the empty block in [ENCODED_HEADER_RESERVE_BYTES]. */
+            fun extensionBytesFor(replyTo: MessageId?, threadRoot: MessageId?, threadName: String?): Int =
+                knownExtensions(replyTo, threadRoot, threadName).sumOf { it.encodedSize }
+
+            private fun knownExtensions(
+                replyTo: MessageId?,
+                threadRoot: MessageId?,
+                threadName: String?,
+            ): List<WireExtension> = listOfNotNull(
+                replyTo?.let { WireExtension(TAG_REPLY_TO, it.value.toByteArray()) },
+                threadRoot?.let { WireExtension(TAG_THREAD_ROOT, it.value.toByteArray()) },
+                threadName?.let { WireExtension(TAG_THREAD_NAME, it.encodeToByteArray()) },
+            )
+
+            private fun WireExtension.messageId(): MessageId {
+                require(value.size == MESSAGE_ID_BYTES) { "extension $tag must hold a message id" }
+                return MessageId(Uuid.fromByteArray(value))
+            }
 
             fun decode(bytes: ByteArray): Text {
                 val reader = ByteReader(bytes)
@@ -131,8 +173,10 @@ internal sealed interface DagPayload : MessagePayload {
                     "attachment count $count exceeds the remaining frame"
                 }
                 val attachments = List(count) { Attachment.decode(reader) }
+                val extensions = WireExtensions.read(reader)
                 val authorSignature = reader.readNullableByteArray()
                 reader.requireFullyRead()
+                val byTag = extensions.associateBy { it.tag }
                 return Text(
                     messageId = header.messageId,
                     roomId = header.roomId,
@@ -142,6 +186,10 @@ internal sealed interface DagPayload : MessagePayload {
                     createdAt = header.createdAt,
                     text = text,
                     attachments = attachments,
+                    replyTo = byTag[TAG_REPLY_TO]?.messageId(),
+                    threadRoot = byTag[TAG_THREAD_ROOT]?.messageId(),
+                    threadName = byTag[TAG_THREAD_NAME]?.value?.decodeToString(),
+                    unknownExtensions = extensions.filter { it.tag !in KNOWN_TAGS },
                     authorSignature = authorSignature,
                 )
             }
@@ -161,6 +209,10 @@ internal sealed interface DagPayload : MessagePayload {
             if (prevIds != other.prevIds) return false
             if (text != other.text) return false
             if (attachments != other.attachments) return false
+            if (replyTo != other.replyTo) return false
+            if (threadRoot != other.threadRoot) return false
+            if (threadName != other.threadName) return false
+            if (unknownExtensions != other.unknownExtensions) return false
             if (!authorSignature.contentEquals(other.authorSignature)) return false
             if (payloadType != other.payloadType) return false
 
@@ -176,17 +228,39 @@ internal sealed interface DagPayload : MessagePayload {
             result = 31 * result + prevIds.hashCode()
             result = 31 * result + text.hashCode()
             result = 31 * result + attachments.hashCode()
+            result = 31 * result + (replyTo?.hashCode() ?: 0)
+            result = 31 * result + (threadRoot?.hashCode() ?: 0)
+            result = 31 * result + (threadName?.hashCode() ?: 0)
+            result = 31 * result + unknownExtensions.hashCode()
             result = 31 * result + (authorSignature?.contentHashCode() ?: 0)
             result = 31 * result + payloadType.hashCode()
             return result
         }
     }
 
+    /** A picture's width and height in pixels as shown (a rotated video's are already swapped). */
+    data class PixelSize(val width: Int, val height: Int) {
+        init {
+            require(width in 1..MAX_PIXEL_EDGE && height in 1..MAX_PIXEL_EDGE) { "pixel size ${width}x$height out of range" }
+        }
+
+        companion object {
+            const val MAX_PIXEL_EDGE: Int = 1_000_000
+        }
+    }
+
+    /**
+     * One file attached to a message, then its extension block: [pixelSize] for an image or a
+     * video, so a receiver can lay the media out before it has the file. [unknownExtensions] are
+     * fields from a newer writer, kept so the message encodes back unchanged.
+     */
     data class Attachment(
         val fileId: FileId,
         val fileName: String,
         val mimeType: String?,
         val totalBytes: Long,
+        val pixelSize: PixelSize? = null,
+        val unknownExtensions: List<WireExtension> = emptyList(),
     ) {
         init {
             require(fileName.isNotBlank()) { "fileName must not be blank" }
@@ -206,6 +280,7 @@ internal sealed interface DagPayload : MessagePayload {
                 }
             }
             require(totalBytes >= 0) { "totalBytes must be >= 0" }
+            require(unknownExtensions.none { it.tag == TAG_PIXEL_SIZE }) { "unknown extension uses a known tag" }
         }
 
         fun encode(writer: ByteWriter) {
@@ -213,20 +288,39 @@ internal sealed interface DagPayload : MessagePayload {
             writer.writeString(fileName)
             writer.writeNullableString(mimeType)
             writer.writeLong(totalBytes)
+            WireExtensions.write(writer, knownExtensions(pixelSize), unknownExtensions)
         }
 
-        fun encodedSize(): Int = encodedSizeFor(fileName, mimeType)
+        fun encodedSize(): Int =
+            encodedSizeFor(fileName, mimeType, pixelSize != null) + unknownExtensions.sumOf { it.encodedSize }
 
         companion object {
-            /** Smallest possible encoded attachment: fileId(2+64) + fileName(2+1) + null mime(2) + totalBytes(8). */
-            const val MIN_ENCODED_BYTES: Int = (2 + 64) + (2 + 1) + 2 + 8
+            const val TAG_PIXEL_SIZE: Int = 1
+            private const val PIXEL_SIZE_BYTES = 8
+
+            /**
+             * Smallest possible encoded attachment: fileId(2+64) + fileName(2+1) + null mime(2) +
+             * totalBytes(8) + empty extension block(2).
+             */
+            const val MIN_ENCODED_BYTES: Int = (2 + 64) + (2 + 1) + 2 + 8 + WireExtension.EMPTY_BLOCK_BYTES
 
             /** Encoded size from the attachment's metadata; `fileId` is a fixed 64-char string. */
-            fun encodedSizeFor(fileName: String, mimeType: String?): Int =
+            fun encodedSizeFor(fileName: String, mimeType: String?, hasPixelSize: Boolean): Int =
                 (2 + 64) +
                         (2 + fileName.encodeToByteArray().size) +
                         (mimeType?.let { 2 + it.encodeToByteArray().size } ?: 2) +
-                        8
+                        8 +
+                        WireExtension.EMPTY_BLOCK_BYTES +
+                        (if (hasPixelSize) WireExtension.ENTRY_OVERHEAD_BYTES + PIXEL_SIZE_BYTES else 0)
+
+            private fun knownExtensions(pixelSize: PixelSize?): List<WireExtension> = listOfNotNull(
+                pixelSize?.let {
+                    val writer = ByteWriter(PIXEL_SIZE_BYTES)
+                    writer.writeInt(it.width)
+                    writer.writeInt(it.height)
+                    WireExtension(TAG_PIXEL_SIZE, writer.toByteArray())
+                },
+            )
 
             fun decode(reader: ByteReader): Attachment {
                 // Length prefixes are bounded before allocation: oversized names are
@@ -235,16 +329,22 @@ internal sealed interface DagPayload : MessagePayload {
                 val fileName = reader.readBoundedString(MAX_FILE_NAME_BYTES)
                 val mimeType = reader.readBoundedNullableString(MAX_MIME_TYPE_BYTES)
                 val totalBytes = reader.readLong()
+                val extensions = WireExtensions.read(reader)
+                val pixelSize = extensions.firstOrNull { it.tag == TAG_PIXEL_SIZE }?.let {
+                    require(it.value.size == PIXEL_SIZE_BYTES) { "pixel size must be $PIXEL_SIZE_BYTES bytes" }
+                    val size = ByteReader(it.value)
+                    PixelSize(size.readInt(), size.readInt())
+                }
                 return Attachment(
                     fileId = fileId,
                     fileName = fileName,
                     mimeType = mimeType,
                     totalBytes = totalBytes,
+                    pixelSize = pixelSize,
+                    unknownExtensions = extensions.filter { it.tag != TAG_PIXEL_SIZE },
                 )
             }
         }
-
-        // FileId is a value class; default equals/hashCode suffice (fileId + strings + long).
     }
 
     data class GlobalEvent(
@@ -486,4 +586,15 @@ private fun readCommonHeader(reader: ByteReader, expected: DagPayloadType): Mess
         prevIds = List(reader.readInt()) { reader.readMessageId() },
         createdAt = Instant.fromEpochSeconds(reader.readLong()),
     )
+}
+
+/** Thread name bounds (protocol constants): a short title, never the message itself. */
+internal const val MAX_THREAD_NAME_CHARS: Int = 100
+internal const val MAX_THREAD_NAME_BYTES: Int = 400
+
+private fun requireValidThreadName(name: String?) {
+    if (name == null) return
+    require(name.isNotBlank()) { "threadName must not be blank" }
+    require(name.length <= MAX_THREAD_NAME_CHARS) { "threadName exceeds $MAX_THREAD_NAME_CHARS chars" }
+    require(name.encodeToByteArray().size <= MAX_THREAD_NAME_BYTES) { "threadName exceeds $MAX_THREAD_NAME_BYTES bytes" }
 }

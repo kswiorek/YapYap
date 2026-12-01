@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
+import compose.icons.fontawesomeicons.solid.Bell
 import compose.icons.fontawesomeicons.solid.Home
 import compose.icons.fontawesomeicons.solid.Plus
 import compose.icons.fontawesomeicons.solid.PlusCircle
@@ -40,6 +41,7 @@ import org.yapyap.gui.components.YapLogo
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.desc_inbox
 import yapyap.composeapp.generated.resources.shell_no_room_title
 
 enum class RailDestination { Home, Friends }
@@ -49,7 +51,9 @@ enum class RailDestination { Home, Friends }
 fun Rail(
     destination: RailDestination,
     onHome: () -> Unit,
+    inboxOpen: Boolean,
     onFriends: () -> Unit,
+    onInbox: () -> Unit,
     onSponsor: () -> Unit,
     onNewRoom: () -> Unit,
 ) {
@@ -59,6 +63,7 @@ fun Rail(
     ) {
         RailItem(FontAwesomeIcons.Solid.Home, destination == RailDestination.Home, onHome)
         RailItem(FontAwesomeIcons.Solid.Users, destination == RailDestination.Friends, onFriends)
+        RailItem(FontAwesomeIcons.Solid.Bell, inboxOpen, onInbox, stringResource(Res.string.desc_inbox))
         Spacer(Modifier.height(16.dp))
         RailItem(FontAwesomeIcons.Solid.Plus, false, onNewRoom)
         RailItem(FontAwesomeIcons.Solid.PlusCircle, false, onSponsor)
@@ -67,7 +72,7 @@ fun Rail(
 }
 
 @Composable
-private fun RailItem(icon: ImageVector, selected: Boolean, onClick: () -> Unit) {
+private fun RailItem(icon: ImageVector, selected: Boolean, onClick: () -> Unit, description: String? = null) {
     val colors = yapColors
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
@@ -93,7 +98,7 @@ private fun RailItem(icon: ImageVector, selected: Boolean, onClick: () -> Unit) 
                     ),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(icon, null, Modifier.size(20.dp), colors.textStrong)
+                Icon(icon, description, Modifier.size(20.dp), colors.textStrong)
             }
         }
     }

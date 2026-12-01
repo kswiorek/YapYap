@@ -28,6 +28,7 @@ import org.yapyap.orchestrator.store.RoomMember
 import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.orchestrator.store.StoredMessage
 import org.yapyap.orchestrator.sync.DefaultRoomVisibility
+import org.yapyap.orchestrator.runtime.message.ThreadSummary
 import org.yapyap.persistence.openMemoryDatabase
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
@@ -910,6 +911,16 @@ class FilePullCoordinatorTest {
             limit: Int,
             cursor: MessageCursor?
         ): List<StoredMessage> = error("not used")
+
+        override suspend fun renderableThreadMessages(
+            roomId: RoomId,
+            threadRoot: MessageId,
+            limit: Int,
+            cursor: MessageCursor?,
+        ): List<StoredMessage> = error("not used")
+
+        override suspend fun threadSummaries(roomId: RoomId, threadRoot: MessageId?): List<ThreadSummary> =
+            error("not used")
 
         override suspend fun isRenderable(roomId: RoomId, messageId: MessageId): Boolean = error("not used")
         override suspend fun findAllInRoom(roomId: RoomId): List<StoredMessage> = error("not used")

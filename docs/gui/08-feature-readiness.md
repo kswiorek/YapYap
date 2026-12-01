@@ -32,24 +32,25 @@ data class Capabilities(
     // READY today
     val roomChat: Boolean = true,
     val typing: Boolean = true,
-    val attachmentCards: Boolean = true,   // metadata only
+    val attachmentCards: Boolean = true,
+    val mentions: Boolean = true,
+    val attachments: Boolean = true,
+    val embeds: Boolean = true,
+    val inlinePreviews: Boolean = true,
+    val replies: Boolean = true,
+    val threads: Boolean = true,
+    /** Over the loaded messages only, until the core can search the whole history. */
+    val search: Boolean = true,
     // STUB today
     val realAvatars: Boolean = false,
     val avatarsUpload: Boolean = false,
-    val attachments: Boolean = false,      // send + download bytes
-    val inlinePreviews: Boolean = false,
     val reactions: Boolean = false,
     val gifs: Boolean = false,
     val stickers: Boolean = false,
     val customEmoji: Boolean = false,
-    val embeds: Boolean = false,
-    val mentions: Boolean = false,
     val messageEditing: Boolean = false,
     val messageDeletion: Boolean = false,
-    val replies: Boolean = false,
-    val threads: Boolean = false,
     val pins: Boolean = false,
-    val search: Boolean = false,
     val friends: Boolean = false,
     val guilds: Boolean = false,
     val categories: Boolean = false,
@@ -87,38 +88,38 @@ Defaults reflect **today**; screens read the flag and choose `RealThing()` vs `S
 
 ### Messages
 
-| Feature                       | State               | Alpha behaviour                                                                | Stub content                           | Seam                           |
-|-------------------------------|---------------------|--------------------------------------------------------------------------------|----------------------------------------|--------------------------------|
-| Text                          | **READY**           | Links + inline code; parser is minimal                                         | —                                      | `MessageBody`                  |
-| Attachment card               | **READY**           | Name, size, icon; no download                                                  | —                                      | `FileCard`                     |
-| Attachment send/download      | **READY** (desktop) | Picker, drop and paste send; cards download and open                           | —                                      | `FileTransferService`          |
-| Inline previews (image/video) | **READY** (desktop) | Images render inline; other files stay cards                                   | —                                      | `PreviewRenderer`              |
-| Reactions                     | **STUB**            | Reaction row reserved, 0 dp; hover toolbar has one disabled-with-`Soon` action | Empty state inside the reaction popout | `ReactionRow`, `MessageAction` |
-| Replies                       | **STUB**            | `Reply` menu item with `Soon`                                                  | —                                      | Message header slot            |
-| Threads                       | **STUB**            | "Open thread" item with `Soon`                                                 | —                                      | Rooms with `parentRoomId`      |
-| Edits / deletes               | **STUB**            | `Edit`/`Delete` menu items with `Soon`                                         | —                                      | sealed `MessageDisplayItem`    |
-| Pins                          | **STUB**            | Header overflow → "Pinned messages" opens stub page                            | Stub page W26                          | `PinnedStore`                  |
-| Search                        | **STUB**            | Header search icon opens stub panel                                            | Stub panel W20                         | `SearchService`                |
-| Mentions                      | **STUB**            | Mention rows hidden; `@` autocomplete shows `Soon`                             | —                                      | Annotations                    |
-| GIFs / stickers               | **STUB**            | Composer buttons hidden until the popout stubs exist                           | Stub popouts W19 sibling tabs          | Picker tabs                    |
-| Custom emoji                  | **STUB**            | Emoji picker exists, single "Emoji" tab                                        | Second tab "Server" with `Soon`        | Picker tabs                    |
-| Embeds / link previews        | **READY** (desktop) | Linked images and OG cards under the message; per-embed hide                   | —                                      | `EmbedRenderer`                |
+| Feature                       | State                       | Alpha behaviour                                                                                                      | Stub content                           | Seam                            |
+|-------------------------------|-----------------------------|----------------------------------------------------------------------------------------------------------------------|----------------------------------------|---------------------------------|
+| Text                          | **READY**                   | Links + inline code; parser is minimal                                                                               | —                                      | `MessageBody`                   |
+| Attachment card               | **READY**                   | Name, size, icon, state; download, open, save a copy                                                                 | —                                      | `AttachmentView`                |
+| Attachment send/download      | **READY** (desktop)         | Picker, drop and paste send; cards download and open                                                                 | —                                      | `FileTransferService`           |
+| Inline previews (image/video) | **READY** (desktop)         | Images and GIFs inline (GIFs animate), videos with a light player; lightbox                                          | —                                      | `AttachmentView`, `Lightbox`    |
+| Reactions                     | **STUB**                    | Reaction row reserved, 0 dp; hover toolbar has one disabled-with-`Soon` action                                       | Empty state inside the reaction popout | `ReactionRow`, `MessageAction`  |
+| Replies                       | **READY**                   | Reply from the toolbar/menu; quoted preview above the message                                                        | —                                      | `Message.replyTo`               |
+| Threads                       | **READY**                   | Thread chip under the root; W27 panel lists and opens threads                                                        | —                                      | `openThread`, `threads`         |
+| Edits / deletes               | **STUB**                    | `Edit`/`Delete` menu items with `Soon`                                                                               | —                                      | sealed `MessageDisplayItem`     |
+| Pins                          | **STUB**                    | Header overflow → "Pinned messages" opens stub page                                                                  | Stub page W26                          | `PinnedStore`                   |
+| Search                        | **READY** (loaded messages) | Header search field opens the W20 panel; matches the messages the room has loaded, newest first, click scrolls to it | — (older history is not searched)      | `searchMessages`, `SearchPanel` |
+| Mentions                      | **READY**                   | Id-based pills; `@`/`#` autocomplete in the composer; highlight and dot                                              | —                                      | `MentionMatcher`                |
+| GIFs / stickers               | **STUB**                    | Composer buttons hidden until the popout stubs exist                                                                 | Stub popouts W19 sibling tabs          | Picker tabs                     |
+| Custom emoji                  | **STUB**                    | Unicode emoji picker and `:shortcode:` completion; no server emoji                                                   | Second tab "Server" with `Soon`        | Picker tabs                     |
+| Embeds / link previews        | **READY** (desktop)         | Linked images and OG cards under the message; per-embed hide                                                         | —                                      | `EmbedRenderer`                 |
 
 ### Presence & social
 
-| Feature                               | State            | Alpha behaviour                                                   | Stub content                         | Seam                            |
-|---------------------------------------|------------------|-------------------------------------------------------------------|--------------------------------------|---------------------------------|
-| Presence (online/offline/unknown)     | **READY**        | Real                                                              | —                                    | `AvailabilityLabel`             |
-| Idle / DND / custom status / activity | **STUB**         | Dot renders only the three real states; status line says "Online" | Status picker lists them with `Soon` | Enum mapping in one place       |
-| Typing                                | **READY**        | Real                                                              | —                                    | —                               |
-| Unread / read state                   | **STUB** (local) | Local `lastReadAt`, dot only                                      | —                                    | `ReadStateStore` → remote later |
-| Mention badges                        | **STUB**         | Badge slot exists, always 0                                       | —                                    | `RoomRow(mentionCount)`         |
-| Friends                               | **STUB**         | Rail/menu entry opens W24                                         | Stub page with the real 4 tabs       | `FriendsService`                |
-| Add friend / requests                 | **STUB**         | Tab exists inside W24                                             | Empty state + `Soon` input           | `FriendsService`                |
-| Blocking                              | **STUB**         | Member menu item with `Soon`                                      | —                                    | `ModerationService`             |
-| Notifications (desktop)               | **READY**        | Local desktop notifications                                       | —                                    | `NotificationSink`              |
-| Notifications (push / background)     | **STUB**         | —                                                                 | Settings row with `Soon`             | Push pipeline                   |
-| Notification sounds                   | **STUB**         | —                                                                 | Sound rows with `Soon`               | `SoundPlayer`                   |
+| Feature                               | State               | Alpha behaviour                                                   | Stub content                         | Seam                            |
+|---------------------------------------|---------------------|-------------------------------------------------------------------|--------------------------------------|---------------------------------|
+| Presence (online/offline/unknown)     | **READY**           | Real                                                              | —                                    | `AvailabilityLabel`             |
+| Idle / DND / custom status / activity | **STUB**            | Dot renders only the three real states; status line says "Online" | Status picker lists them with `Soon` | Enum mapping in one place       |
+| Typing                                | **READY**           | Real                                                              | —                                    | —                               |
+| Unread / read state                   | **STUB** (local)    | Local `lastReadAt`, dot only                                      | —                                    | `ReadStateStore` → remote later |
+| Mention badges                        | **STUB**            | Badge slot exists, always 0                                       | —                                    | `RoomRow(mentionCount)`         |
+| Friends                               | **STUB**            | Rail/menu entry opens W24                                         | Stub page with the real 4 tabs       | `FriendsService`                |
+| Add friend / requests                 | **STUB**            | Tab exists inside W24                                             | Empty state + `Soon` input           | `FriendsService`                |
+| Blocking                              | **STUB**            | Member menu item with `Soon`                                      | —                                    | `ModerationService`             |
+| Notifications (desktop)               | **READY**           | Local desktop notifications                                       | —                                    | `NotificationSink`              |
+| Notifications (push / background)     | **STUB**            | —                                                                 | Settings row with `Soon`             | Push pipeline                   |
+| Notification sounds                   | **READY** (desktop) | Bundled chime, on/off in Notifications                            | —                                    | `NotificationSound`             |
 
 ### Structure
 

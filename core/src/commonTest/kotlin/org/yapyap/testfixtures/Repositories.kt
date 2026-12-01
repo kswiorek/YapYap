@@ -20,6 +20,7 @@ import org.yapyap.orchestrator.store.Room
 import org.yapyap.orchestrator.store.RoomMember
 import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.orchestrator.store.StoredMessage
+import org.yapyap.orchestrator.runtime.message.ThreadSummary
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.IdentityStatus
@@ -201,13 +202,40 @@ internal class FakeMessageRepository : MessageRepository {
         roomId: RoomId,
         limit: Int,
         cursor: MessageCursor?,
-    ): List<StoredMessage> {
-        val all = byId.values
-            .filter { row ->
-                row.payload.roomId == roomId &&
-                        row.verificationState != VerificationState.REJECTED &&
-                        isVisible(roomId, row.payload.senderAccountId, row.payload.messageId)
+    ): List<StoredMessage> = renderablePage(roomId, threadRoot = null, limit, cursor)
+
+    override suspend fun renderableThreadMessages(
+        roomId: RoomId,
+        threadRoot: MessageId,
+        limit: Int,
+        cursor: MessageCursor?,
+    ): List<StoredMessage> = renderablePage(roomId, threadRoot, limit, cursor)
+
+    override suspend fun threadSummaries(roomId: RoomId, threadRoot: MessageId?): List<ThreadSummary> =
+        renderableRows(roomId)
+            .mapNotNull { row -> (row.payload as? DagPayload.Text)?.takeIf { it.threadRoot != null } }
+            .filter { threadRoot == null || it.threadRoot == threadRoot }
+            .groupBy { it.threadRoot!! }
+            .map { (root, texts) ->
+                val ordered = texts.sortedWith(compareBy<DagPayload.Text> { it.createdAt }.thenBy { it.messageId })
+                ThreadSummary(
+                    root,
+                    ordered.firstNotNullOfOrNull { it.threadName },
+                    texts.size,
+                    ordered.last().createdAt
+                )
             }
+            .sortedByDescending { it.lastActivity }
+
+    /** Mirrors the SQL: the main chat leaves thread messages out; a thread page holds only its own. */
+    private suspend fun renderablePage(
+        roomId: RoomId,
+        threadRoot: MessageId?,
+        limit: Int,
+        cursor: MessageCursor?,
+    ): List<StoredMessage> {
+        val all = renderableRows(roomId)
+            .filter { row -> (row.payload as? DagPayload.Text)?.threadRoot == threadRoot }
             .sortedWith(
                 compareByDescending<StoredMessage> { it.payload.createdAt }
                     .thenByDescending { it.payload.messageId }
@@ -224,6 +252,13 @@ internal class FakeMessageRepository : MessageRepository {
         }
         return filtered.take(limit)
     }
+
+    private suspend fun renderableRows(roomId: RoomId): List<StoredMessage> =
+        byId.values.filter { row ->
+            row.payload.roomId == roomId &&
+                    row.verificationState != VerificationState.REJECTED &&
+                    isVisible(roomId, row.payload.senderAccountId, row.payload.messageId)
+        }
 
     override suspend fun isRenderable(roomId: RoomId, messageId: MessageId): Boolean {
         val row = byId[messageId] ?: return false

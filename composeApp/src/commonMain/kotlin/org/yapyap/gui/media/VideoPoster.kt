@@ -98,6 +98,7 @@ fun RememberVideoShape(source: FileSource) {
  * first time a video is shown, a muted player opens it, its first drawn frame is snapshotted, and
  * the player is released, since even a paused player copies a frame on every tick. [onError] fires
  * if the player cannot open it; a video that draws nothing in time keeps a black poster.
+ * [fallbackAspect] is the shape the message gave, used until the header is read.
  */
 @Composable
 fun VideoPoster(
@@ -106,10 +107,11 @@ fun VideoPoster(
     onPlay: () -> Unit,
     onError: () -> Unit,
     modifier: Modifier = Modifier,
+    fallbackAspect: Float? = null,
 ) {
     RememberVideoShape(source)
     val poster = posters[source]
-    val aspect = videoAspect(source) ?: DEFAULT_VIDEO_ASPECT
+    val aspect = videoAspect(source) ?: fallbackAspect ?: DEFAULT_VIDEO_ASPECT
     Box(
         modifier
             .aspectRatio(aspect, matchHeightConstraintsFirst = true)

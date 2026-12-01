@@ -744,6 +744,7 @@ class OutgoingAttachmentsTest {
             again.encodedSize() < DagPayload.Attachment.encodedSizeFor(
                 "a-much-longer-picked-name-for-the-same-bytes.bin",
                 "application/x-a-much-longer-type",
+                hasPixelSize = false,
             ),
             "the picked metadata would have estimated more bytes than the stored one encodes",
         )

@@ -35,6 +35,7 @@ sealed interface ShellDialog {
     data object CreateRoom : ShellDialog
     data object QuickSwitcher : ShellDialog
     data object Sponsor : ShellDialog
+    data object EditProfile : ShellDialog
     data object ConfirmCancelOnboarding : ShellDialog
     data class AddMembers(val roomId: RoomId) : ShellDialog
     data class ManageMember(val roomId: RoomId, val accountId: AccountId) : ShellDialog
@@ -88,6 +89,12 @@ fun ShellOverlays(
             },
             onClose = close,
         )
+
+        ShellDialog.EditProfile -> if (local == null) {
+            LaunchedEffect(dialog) { close() }
+        } else {
+            ProfileEditorModal(local, onDismiss = close)
+        }
 
         ShellDialog.Sponsor -> SponsorDialog(runtime = runtime, session = session, onDismiss = close)
         ShellDialog.ConfirmCancelOnboarding -> ConfirmDialog(

@@ -24,6 +24,9 @@ internal sealed interface MessageDraft {
     data class Text(
         val text: String,
         val attachments: List<DagPayload.Attachment> = emptyList(),
+        val replyTo: MessageId? = null,
+        val threadRoot: MessageId? = null,
+        val threadName: String? = null,
     ) : MessageDraft
     data class GlobalEvent(val event: GlobalEventPayload) : MessageDraft
 

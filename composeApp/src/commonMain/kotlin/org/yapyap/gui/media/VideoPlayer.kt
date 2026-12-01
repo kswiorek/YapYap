@@ -76,7 +76,8 @@ private const val SHAPE_TOLERANCE = 0.02f
  * hovered or paused (play/pause, position, time, mute and, when [onFullView] is set, full view).
  * It opens [source] when composed and releases the native player when it leaves composition.
  * [startAt] seeks there once the media is open (0..[VIDEO_POSITION_MAX]); [onError] fires once
- * if the player cannot open or decode it.
+ * if the player cannot open or decode it. [fallbackAspect] is the shape the message gave, used
+ * until the header is read.
  */
 @Composable
 fun VideoPlayer(
@@ -85,6 +86,7 @@ fun VideoPlayer(
     modifier: Modifier = Modifier,
     startAt: Float = 0f,
     onFullView: ((position: Float) -> Unit)? = null,
+    fallbackAspect: Float? = null,
 ) {
     val state = remember(source) { createVideoPlayerState() }
     DisposableEffect(state) { onDispose { state.dispose() } }
@@ -114,6 +116,7 @@ fun VideoPlayer(
         modifier
             .aspectRatio(
                 videoAspect(source)
+                    ?: fallbackAspect
                     ?: state.aspectRatio.takeIf { state.hasMedia && it.isFinite() && it > 0f }
                     ?: DEFAULT_VIDEO_ASPECT,
                 matchHeightConstraintsFirst = true,

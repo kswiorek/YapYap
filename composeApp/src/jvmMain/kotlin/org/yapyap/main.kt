@@ -45,6 +45,8 @@ import org.yapyap.gui.platform.loadAppIcon
 import org.yapyap.gui.session.DESKTOP_ARGS_USAGE
 import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.session.parseDesktopArgs
+import org.yapyap.gui.session.JvmNotificationSound
+import org.yapyap.gui.session.JvmTaskbarBadge
 import org.yapyap.gui.session.platformNotificationSink
 import org.yapyap.gui.session.resolveDataDirectory
 import org.yapyap.gui.session.runGuarded
@@ -104,6 +106,8 @@ fun main(args: Array<String>) {
         loopback = cli.loopback,
         keyringNamespace = cli.keyringNamespace,
         notificationSink = platformNotificationSink(),
+        notificationSound = JvmNotificationSound(),
+        taskbarBadge = JvmTaskbarBadge(),
         readPrefs = prefs::read,
         writePrefs = prefs::write,
     )

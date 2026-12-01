@@ -1,15 +1,23 @@
 package org.yapyap.gui.media
 
 import org.yapyap.orchestrator.file.FileSource
+import org.yapyap.orchestrator.runtime.message.MediaSize
 
 /**
- * How a video's picture is stored and shown. [frameAspect] is the decoded frame's width / height;
- * [quarterTurns] (0..3) turns it clockwise for display, as phones record portrait video as a
+ * How a video's picture is stored and shown. [frameWidth] and [frameHeight] are the decoded frame's
+ * pixels; [quarterTurns] (0..3) turns it clockwise for display, as phones record portrait video as a
  * landscape frame plus a rotation the player does not apply.
  */
-data class VideoShape(val frameAspect: Float, val quarterTurns: Int) {
+data class VideoShape(val frameWidth: Int, val frameHeight: Int, val quarterTurns: Int) {
+    /** The decoded frame's width / height. */
+    val frameAspect: Float get() = frameWidth.toFloat() / frameHeight
+
     /** Width / height as shown, after the turn. */
     val displayAspect: Float get() = if (quarterTurns % 2 == 1) 1f / frameAspect else frameAspect
+
+    /** The size in pixels as shown, after the turn. */
+    val displaySize: MediaSize
+        get() = if (quarterTurns % 2 == 1) MediaSize(frameHeight, frameWidth) else MediaSize(frameWidth, frameHeight)
 }
 
 /**
@@ -88,7 +96,7 @@ private class Mp4(private val bytes: ByteSource) {
             a < 0 -> 2
             else -> 0
         }
-        return VideoShape(width.toFloat() / height, turns)
+        return VideoShape(width.toInt(), height.toInt(), turns)
     }
 
     private companion object {
@@ -142,7 +150,8 @@ private class Mkv(private val bytes: ByteSource) {
         val (width, height) = display ?: values[PIXEL_WIDTH]?.let { w -> values[PIXEL_HEIGHT]?.let { h -> w to h } }
         ?: return null
         if (width <= 0 || height <= 0) return null
-        return VideoShape(width.toFloat() / height, quarterTurns = 0)
+        if (width > Int.MAX_VALUE || height > Int.MAX_VALUE) return null
+        return VideoShape(width.toInt(), height.toInt(), quarterTurns = 0)
     }
 
     private class Vint(val value: Long, val length: Int)

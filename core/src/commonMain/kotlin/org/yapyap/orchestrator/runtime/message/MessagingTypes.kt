@@ -19,6 +19,11 @@ public sealed interface MessageDisplayItem {
      * A message: its text and the files attached to it. [text] may be empty when the message only
      * carries files. Whether an attachment is on this device is not part of the message: read it
      * per file from `FileTransferService.fileState`.
+     *
+     * [replyTo] is the message this one quotes; read it with [MessagingService.getMessage], which
+     * returns null when it is unknown here or not visible. [threadRoot] is set on a message inside
+     * a thread, and [threadName] on the one that started it. [thread] is set on a room window's
+     * message that has a thread: its reply count and latest activity.
      */
     public data class Text(
         override val messageId: MessageId,
@@ -26,6 +31,10 @@ public sealed interface MessageDisplayItem {
         override val timestamp: Instant,
         val text: String,
         val attachments: List<MessageAttachment>,
+        val replyTo: MessageId? = null,
+        val threadRoot: MessageId? = null,
+        val threadName: String? = null,
+        val thread: ThreadSummary? = null,
     ) : MessageDisplayItem
 
     public data class Gap(
@@ -45,6 +54,27 @@ public data class MessageAttachment(
     val fileName: String,
     val mimeType: String?,
     val totalBytes: Long,
+    /** The picture's size as shown, when the sender gave it (images and videos). */
+    val mediaSize: MediaSize? = null,
+)
+
+/** A picture's width and height in pixels as shown; a rotated video's are already swapped. */
+public data class MediaSize(val width: Int, val height: Int) {
+    init {
+        require(width > 0 && height > 0) { "media size ${width}x$height must be positive" }
+    }
+}
+
+/**
+ * A thread in a room: [rootId] is the message it was started from (which may not be visible or
+ * may not have arrived), [name] its title when the starter gave one, [replyCount] the visible
+ * messages in it and [lastActivity] the newest one's time.
+ */
+public data class ThreadSummary(
+    val rootId: MessageId,
+    val name: String?,
+    val replyCount: Int,
+    val lastActivity: Instant,
 )
 
 public data class Message(
@@ -61,6 +91,15 @@ public data class Message(
      * a preparing item with per-file progress from `outgoingSends`.
      */
     val pickedFiles: List<PickedFile> = emptyList(),
+    /** The message this one quotes, shown above it. */
+    val replyTo: MessageId? = null,
+    /**
+     * The thread to post in, by the message it was started from. A message inside a thread names
+     * its thread's root instead, so threads stay one level deep.
+     */
+    val threadRoot: MessageId? = null,
+    /** The title of a new thread; only with [threadRoot]. At most [MessagingService.maxThreadNameChars]. */
+    val threadName: String? = null,
 )
 
 /** A GUI-picked file to attach to a message send. */
@@ -73,6 +112,8 @@ public data class PickedFile(
      * The GUI owns the "keep a copy" checkbox and its default; the core takes the choice.
      */
     val keepCopy: Boolean,
+    /** An image's or video's size as shown, read by the GUI, so receivers can lay it out before the file arrives. */
+    val mediaSize: MediaSize? = null,
 )
 
 /**

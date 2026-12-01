@@ -37,6 +37,10 @@ CREATE TABLE messages (
     -- a node advertises and builds only on what it has folded and trusted
     -- (verify-then-advertise, never the reverse).
     ancestry_complete INTEGER AS Boolean NOT NULL,
+    -- Text extension fields mirrored from the payload for lookups; the payload stays the source of truth.
+    reply_to TEXT AS MessageId,
+    thread_root TEXT AS MessageId,
+    thread_name TEXT,
     FOREIGN KEY (room_id) REFERENCES rooms(room_id)
 );
 
@@ -65,6 +69,12 @@ CREATE INDEX messages_room_display_order_idx ON messages(
     message_id DESC
 );
 CREATE INDEX causal_hold_orphan_idx ON causal_hold(orphaned_message_id);
+CREATE INDEX messages_thread_display_order_idx ON messages(
+    room_id,
+    thread_root,
+    created_at_epoch_seconds DESC,
+    message_id DESC
+);
 
 -- Paginated room view, ordered newest -> oldest by (createdAtEpochSeconds, messageId).
 -- Pass null cursor values to read the latest page; pass the oldest row of the previous page to load older.
@@ -86,8 +96,9 @@ LIMIT :limit;
 -- is rooted at a chainable removal node, so only ancestry-complete history is
 -- reachable from it. Orphans from ACTIVE authors still render (sprint-2 gap UX).
 -- The cursor always sits on a returned (renderable) row, so pagination is hole-free.
--- KEEP IN SYNC with selectIsRenderable (same CTE + visibility predicate;
--- SQLDelight has no query fragments).
+-- The room's main chat only: messages inside a thread are read by selectRenderableThreadPageDesc.
+-- KEEP IN SYNC with selectIsRenderable, selectRenderableThreadPageDesc and selectThreadSummaries
+-- (same CTE + visibility predicate; SQLDelight has no query fragments).
 selectRenderablePageDesc:
 WITH RECURSIVE
 removed(account, node) AS (
@@ -102,6 +113,7 @@ era(account, node) AS (
 )
 SELECT m.* FROM messages m
 WHERE m.room_id = :roomId
+  AND m.thread_root IS NULL
   AND m.verification_state != 'REJECTED'
   AND ((:cursorCreated IS NULL AND :cursorMessageId IS NULL) OR
        (m.created_at_epoch_seconds, m.message_id) <
@@ -112,6 +124,69 @@ WHERE m.room_id = :roomId
                   WHERE era.account = m.sender_account_id AND era.node = m.message_id))
 ORDER BY m.created_at_epoch_seconds DESC, m.message_id DESC
 LIMIT :limit;
+
+-- One thread's renderable page: the messages posted in the thread started from :threadRoot,
+-- same order, cursor and visibility as selectRenderablePageDesc — KEEP IN SYNC.
+selectRenderableThreadPageDesc:
+WITH RECURSIVE
+removed(account, node) AS (
+    SELECT account_id, removal_node_id FROM room_members
+    WHERE room_id = :roomId AND status = 'REMOVED' AND removal_node_id IS NOT NULL
+),
+era(account, node) AS (
+    SELECT account, node FROM removed
+    UNION
+    SELECT era.account, mp.parent_id
+    FROM message_parents mp JOIN era ON mp.message_id = era.node
+)
+SELECT m.* FROM messages m
+WHERE m.room_id = :roomId
+  AND m.thread_root = :threadRoot
+  AND m.verification_state != 'REJECTED'
+  AND ((:cursorCreated IS NULL AND :cursorMessageId IS NULL) OR
+       (m.created_at_epoch_seconds, m.message_id) <
+       (:cursorCreated, :cursorMessageId))
+  AND (m.sender_account_id IN (SELECT account_id FROM room_members
+                               WHERE room_id = :roomId AND status = 'ACTIVE')
+       OR EXISTS (SELECT 1 FROM era
+                  WHERE era.account = m.sender_account_id AND era.node = m.message_id))
+ORDER BY m.created_at_epoch_seconds DESC, m.message_id DESC
+LIMIT :limit;
+
+-- The room's threads with their visible message count, newest activity and title (the earliest
+-- visible message in the thread that names it). Same visibility as selectRenderablePageDesc —
+-- KEEP IN SYNC. :threadRoot narrows it to one thread; null lists them all.
+selectThreadSummaries:
+WITH RECURSIVE
+removed(account, node) AS (
+    SELECT account_id, removal_node_id FROM room_members
+    WHERE room_id = :roomId AND status = 'REMOVED' AND removal_node_id IS NOT NULL
+),
+era(account, node) AS (
+    SELECT account, node FROM removed
+    UNION
+    SELECT era.account, mp.parent_id
+    FROM message_parents mp JOIN era ON mp.message_id = era.node
+)
+SELECT m.thread_root AS thread_root,
+       COUNT(*) AS reply_count,
+       MAX(m.created_at_epoch_seconds) AS last_activity,
+       (SELECT n.thread_name FROM messages n
+        WHERE n.room_id = :roomId AND n.thread_root = m.thread_root AND n.thread_name IS NOT NULL
+          AND n.verification_state != 'REJECTED'
+        ORDER BY n.created_at_epoch_seconds, n.message_id
+        LIMIT 1) AS thread_name
+FROM messages m
+WHERE m.room_id = :roomId
+  AND m.thread_root IS NOT NULL
+  AND (:threadRoot IS NULL OR m.thread_root = :threadRoot)
+  AND m.verification_state != 'REJECTED'
+  AND (m.sender_account_id IN (SELECT account_id FROM room_members
+                               WHERE room_id = :roomId AND status = 'ACTIVE')
+       OR EXISTS (SELECT 1 FROM era
+                  WHERE era.account = m.sender_account_id AND era.node = m.message_id))
+GROUP BY m.thread_root
+ORDER BY last_activity DESC;
 
 -- Single-message render check for the live ingest path (window inserts and the
 -- incoming-message event never go through a page query). Same CTE + visibility
@@ -153,8 +228,11 @@ INSERT OR IGNORE INTO messages (
     payload_type,
     message_payload,
     is_orphaned,
-    ancestry_complete
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    ancestry_complete,
+    reply_to,
+    thread_root,
+    thread_name
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 selectMessageById:
 SELECT * FROM messages WHERE message_id = ?;

@@ -1,5 +1,6 @@
 package org.yapyap.gui.media
 
+import org.yapyap.orchestrator.runtime.message.MediaSize
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -13,6 +14,31 @@ class VideoShapeTest {
         assertEquals(16f / 9f, shape.frameAspect, ASPECT_TOLERANCE)
         assertEquals(0, shape.quarterTurns)
         assertEquals(16f / 9f, shape.displayAspect, ASPECT_TOLERANCE)
+    }
+
+    @Test
+    fun containerShape_mp4_keepsFramePixels() {
+        val shape = shapeOf(mp4(moov = moov(tkhd(1920, 1080))))
+
+        assertEquals(1920, shape.frameWidth)
+        assertEquals(1080, shape.frameHeight)
+        assertEquals(MediaSize(1920, 1080), shape.displaySize)
+    }
+
+    @Test
+    fun containerShape_turnedMp4_displaySizeSwapsWidthAndHeight() {
+        val shape = shapeOf(mp4(moov = moov(tkhd(1920, 1080, a = 0, b = UNIT, c = -UNIT, d = 0))))
+
+        assertEquals(MediaSize(1080, 1920), shape.displaySize)
+    }
+
+    @Test
+    fun containerShape_webmDisplaySize_isTheDisplaySizeInPixels() {
+        val video = pixelSize(640, 360) + ebml(DISPLAY_WIDTH, uint16(800)) + ebml(DISPLAY_HEIGHT, uint16(600))
+
+        val shape = shapeOf(webm(tracks = ebml(TRACKS, ebml(TRACK_ENTRY, ebml(VIDEO, video)))))
+
+        assertEquals(MediaSize(800, 600), shape.displaySize)
     }
 
     @Test

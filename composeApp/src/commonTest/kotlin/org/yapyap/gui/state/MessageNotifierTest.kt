@@ -12,6 +12,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.yapyap.gui.prefs.UiPreferences
 import org.yapyap.gui.session.NotificationSink
+import org.yapyap.gui.session.NotificationSound
 import org.yapyap.orchestrator.runtime.identity.AccountAvailability
 import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
@@ -43,11 +44,21 @@ class MessageNotifierTest {
     private val prefs = MutableStateFlow(UiPreferences.DEFAULT)
     private val focused = MutableStateFlow(false)
     private val sink = RecordingNotificationSink()
+    private val sound = RecordingNotificationSound()
 
     private class RecordingNotificationSink : NotificationSink {
         val shown = Channel<Pair<String, String>>(Channel.UNLIMITED)
         override fun notify(title: String, body: String) {
             shown.trySend(title to body)
+        }
+    }
+
+    private class RecordingNotificationSound : NotificationSound {
+        var plays = 0
+            private set
+
+        override fun play() {
+            plays++
         }
     }
 
@@ -84,6 +95,7 @@ class MessageNotifierTest {
             prefs = prefs,
             windowFocused = focused,
             sink = sink,
+            sound = sound,
         ).start()
         runCurrent()
     }
@@ -158,6 +170,32 @@ class MessageNotifierTest {
         start()
         deliver(text = "  ")
         assertNothingNotifiedBeforeProbe()
+    }
+
+    @Test
+    fun message_withSoundOn_playsSoundWithNotification() = runTest {
+        start()
+        deliver()
+        nextNotification()
+        assertEquals(1, sound.plays)
+    }
+
+    @Test
+    fun message_withSoundOff_notifiesWithoutPlayingSound() = runTest {
+        prefs.value = prefs.value.copy(notifications = prefs.value.notifications.copy(sound = false))
+        start()
+        deliver()
+        nextNotification()
+        assertEquals(0, sound.plays)
+    }
+
+    @Test
+    fun message_desktopNotificationsOff_playsNoSound() = runTest {
+        prefs.value = prefs.value.copy(notifications = prefs.value.notifications.copy(desktopNotifications = false))
+        start()
+        deliver()
+        assertNothingNotifiedBeforeProbe()
+        assertEquals(1, sound.plays, "only the probe, sent after the preference was restored, plays")
     }
 
     @Test

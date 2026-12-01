@@ -185,12 +185,13 @@ ciphertext) is the origin's, unchanged.
 `DagPayload.Text` carries an `attachments` list. Each entry is deliberately minimal: everything a receiver needs
 to render the message and decide to REQUEST, and nothing more.
 
-| Field        | Notes                                                            |
-|--------------|------------------------------------------------------------------|
-| `fileId`     | the content hash, which is also the integrity check              |
-| `fileName`   | display                                                          |
-| `mimeType`   | display and preview                                              |
-| `totalBytes` | display, the receiver's completeness oracle, and its space check |
+| Field        | Notes                                                                                                                            |
+|--------------|----------------------------------------------------------------------------------------------------------------------------------|
+| `fileId`     | the content hash, which is also the integrity check                                                                              |
+| `fileName`   | display                                                                                                                          |
+| `mimeType`   | display and preview                                                                                                              |
+| `totalBytes` | display, the receiver's completeness oracle, and its space check                                                                 |
+| `pixelSize`  | optional, in the entry's extension block: an image's or video's size as shown, so a receiver lays it out before the file arrives |
 
 **The message is notification only.** It has no key and no transfer parameters; those travel only with
 transfers (§3.3).
@@ -202,9 +203,15 @@ transfers (§3.3).
   is bounded too. The decoder rejects a count larger than the remaining bytes can hold at the minimum encoded size,
   which stops a preallocation attack without a count constant.
 - The list is always encoded (a count, then the entries) between the text and the author signature, and it is
-  part of the signed bytes. `PAYLOAD_HEADER_VERSION` went to 3 with it: a breaking change made plainly while every
-  install was a test install. From the first real deployment on, a layout change needs a decoder for the
-  previous version.
+  part of the signed bytes.
+- **Fields are added as extension tags, not positions.** The message and each attachment end with an extension block
+  (`protocol/envelopes/WireExtensions.kt`): an entry count (u16), then per entry a tag (u16), a value length (u16) and
+  the value, tags strictly ascending. A reader keeps the tags it does not know (`unknownExtensions`) and writes them
+  back unchanged, so the encoding is canonical and an older client still verifies, stores and serves a newer
+  message. Known tags: on the message `1` reply-to and `2` thread root (a 16-byte message id each) and `3` thread name
+  (UTF-8, at most 100 chars / 400 bytes, only with a thread root); on an attachment `1` pixel size (two u32). A known
+  tag with a malformed value rejects the message. Adding the block itself was the last positional change, made
+  plainly while every install was a test install.
 
 ### 3.2 The FILE headers
 

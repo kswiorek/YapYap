@@ -110,6 +110,9 @@ internal class DefaultDagEngine(
                 createdAt = createdAt,
                 text = draft.text,
                 attachments = draft.attachments,
+                replyTo = draft.replyTo,
+                threadRoot = draft.threadRoot,
+                threadName = draft.threadName,
             )
 
             is MessageDraft.GlobalEvent -> DagPayload.GlobalEvent(

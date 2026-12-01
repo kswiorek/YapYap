@@ -6,6 +6,7 @@ import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.orchestrator.dag.VerificationState
+import org.yapyap.orchestrator.runtime.message.ThreadSummary
 import org.yapyap.persistence.Messages
 import org.yapyap.persistence.YapYapDatabase
 import org.yapyap.persistence.databaseDispatcher
@@ -121,6 +122,23 @@ internal interface MessageRepository {
     ): List<StoredMessage>
 
     /**
+     * One thread's renderable page: the messages posted in the thread started from [threadRoot],
+     * with the same order, cursor and render policy as [renderableMessagesInRoom].
+     */
+    suspend fun renderableThreadMessages(
+        roomId: RoomId,
+        threadRoot: MessageId,
+        limit: Int,
+        cursor: MessageCursor? = null,
+    ): List<StoredMessage>
+
+    /**
+     * The threads of [roomId] counted over their renderable messages, latest activity first;
+     * [threadRoot] narrows it to that one thread.
+     */
+    suspend fun threadSummaries(roomId: RoomId, threadRoot: MessageId? = null): List<ThreadSummary>
+
+    /**
      * Single-message render check for paths that never go through a page query
      * (live window inserts, the incoming-message event). Same predicate as
      * [renderableMessagesInRoom] — a missing row reads as not renderable.
@@ -178,6 +196,9 @@ internal class DefaultMessageRepository(
                 message_payload = payload.encode(),
                 is_orphaned = isOrphaned,
                 ancestry_complete = ancestryComplete,
+                reply_to = (payload as? DagPayload.Text)?.replyTo,
+                thread_root = (payload as? DagPayload.Text)?.threadRoot,
+                thread_name = (payload as? DagPayload.Text)?.threadName,
             )
             val inserted = queries.selectMessageById(payload.messageId).executeAsOneOrNull() != null
             if (inserted) {
@@ -384,6 +405,36 @@ internal class DefaultMessageRepository(
                 ),
             )
             rows
+        }
+
+    override suspend fun renderableThreadMessages(
+        roomId: RoomId,
+        threadRoot: MessageId,
+        limit: Int,
+        cursor: MessageCursor?,
+    ): List<StoredMessage> =
+        withContext(dbDispatcher) {
+            queries.selectRenderableThreadPageDesc(
+                roomId = roomId,
+                threadRoot = threadRoot,
+                cursorCreated = cursor?.createdAt,
+                cursorMessageId = cursor?.messageId,
+                limit = limit.toLong(),
+            ).executeAsList().map { it.toRow() }
+        }
+
+    override suspend fun threadSummaries(roomId: RoomId, threadRoot: MessageId?): List<ThreadSummary> =
+        withContext(dbDispatcher) {
+            queries.selectThreadSummaries(roomId = roomId, threadRoot = threadRoot).executeAsList().mapNotNull { row ->
+                val root = row.thread_root ?: return@mapNotNull null
+                val last = row.last_activity ?: return@mapNotNull null
+                ThreadSummary(
+                    rootId = root,
+                    name = row.thread_name,
+                    replyCount = row.reply_count.toInt(),
+                    lastActivity = last,
+                )
+            }
         }
 
     override suspend fun isRenderable(roomId: RoomId, messageId: MessageId): Boolean =

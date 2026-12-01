@@ -115,6 +115,8 @@ internal class DatabaseFactory(
                     verification_stateAdapter = EnumColumnAdapter(),
                     author_device_idAdapter = PeerIdAdapter(),
                     sender_account_idAdapter = AccountIdAdapter(),
+                    reply_toAdapter = MessageIdAdapter,
+                    thread_rootAdapter = MessageIdAdapter,
                 ),
                 message_attachmentsAdapter = Message_attachments.Adapter(
                     message_idAdapter = MessageIdAdapter,

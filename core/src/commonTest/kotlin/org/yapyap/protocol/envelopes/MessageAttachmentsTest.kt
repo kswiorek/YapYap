@@ -73,7 +73,7 @@ class MessageAttachmentsTest {
             "encodedSizeFor must match the encoder's output",
         )
         assertEquals(
-            DagPayload.Attachment.encodedSizeFor(attachment.fileName, attachment.mimeType),
+            DagPayload.Attachment.encodedSizeFor(attachment.fileName, attachment.mimeType, hasPixelSize = false),
             attachment.encodedSize(),
         )
     }

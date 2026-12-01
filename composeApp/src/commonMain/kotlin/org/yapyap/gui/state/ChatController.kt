@@ -14,6 +14,7 @@ import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.getString
 import org.yapyap.gui.copy.RefusalText
 import org.yapyap.gui.files.AttachedFile
+import org.yapyap.gui.media.readMediaSize
 import org.yapyap.gui.platform.LocalFile
 import org.yapyap.gui.platform.pickFiles
 import org.yapyap.gui.session.runGuarded
@@ -27,6 +28,7 @@ import org.yapyap.orchestrator.runtime.message.RoomMessageWindow
 import org.yapyap.orchestrator.runtime.message.SendMessageResult
 import org.yapyap.orchestrator.runtime.message.SendRefusal
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.chat_load_older_failed
@@ -48,6 +50,7 @@ data class PendingMessage(
     val text: String,
     val state: PendingState,
     val at: Instant,
+    val replyTo: MessageId? = null,
 )
 
 data class ChatUiState(
@@ -62,6 +65,11 @@ data class ChatUiState(
     val sendError: String? = null,
     val openError: String? = null,
     val typingNames: List<String> = emptyList(),
+    /**
+     * Quoted messages fetched for replies the window does not hold; a null value is a message that
+     * is unknown here or hidden. An id that is not a key is still being fetched.
+     */
+    val quotes: Map<MessageId, MessageDisplayItem.Text?> = emptyMap(),
 )
 
 /**
@@ -88,7 +96,9 @@ class ChatController(
     private var typingJob: Job? = null
     private var windowJob: Job? = null
     private val pickedBySend = mutableMapOf<Uuid, List<PickedFile>>()
+    private val replyBySend = mutableMapOf<Uuid, MessageId?>()
     private val acknowledging = mutableSetOf<Uuid>()
+    private val quoteRequested = mutableSetOf<MessageId>()
 
     fun start() {
         // The window lives exactly as long as this job: cancelling it (dispose, or the
@@ -157,11 +167,23 @@ class ChatController(
     }
 
     /**
-     * Sends [text] with the tray's files. [onAccepted] runs once the text no longer needs to stay in
+     * Fetches the message [id] a reply quotes, once; [loaded] are the window's items, which already
+     * hold it when it is recent. The result lands in [ChatUiState.quotes].
+     */
+    fun requestQuote(id: MessageId, loaded: Collection<MessageDisplayItem>) {
+        if (loaded.any { it.messageId == id } || !quoteRequested.add(id)) return
+        scope.launch {
+            val found = runGuarded { messaging.getMessage(id) }.getOrNull() as? MessageDisplayItem.Text
+            _state.update { it.copy(quotes = it.quotes + (id to found)) }
+        }
+    }
+
+    /**
+     * Sends [text] with the tray's files, as a reply to [replyTo] when set. [onAccepted] runs once the text no longer needs to stay in
      * the composer: at once for a text-only send (its row carries the text and a retry), after the
      * service takes it for a send with files. A refusal leaves the text with the caller.
      */
-    fun send(text: String, maxBytes: Int, onAccepted: () -> Unit = {}) {
+    fun send(text: String, maxBytes: Int, replyTo: MessageId? = null, onAccepted: () -> Unit = {}) {
         val body = text.trimEnd()
         val attached = _state.value.tray
         if (body.isBlank() && attached.isEmpty()) return
@@ -171,23 +193,31 @@ class ChatController(
             return
         }
         if (attached.isNotEmpty()) {
-            sendWithFiles(body, attached.map { it.toPicked() }, attached.mapTo(mutableSetOf()) { it.key }, onAccepted)
+            sendWithFiles(
+                body, attached.map { it.toPicked() }, attached.mapTo(mutableSetOf()) { it.key }, replyTo, onAccepted,
+            )
         } else {
             val key = Uuid.random().toString()
             _state.update {
                 it.copy(
-                    pending = it.pending + PendingMessage(key, body, PendingState.Sending, Instant.DISTANT_PAST),
+                    pending = it.pending + PendingMessage(
+                        key,
+                        body,
+                        PendingState.Sending,
+                        Instant.DISTANT_PAST,
+                        replyTo
+                    ),
                     sendError = null,
                 )
             }
             onAccepted()
-            scope.launch { sendPending(key, body) }
+            scope.launch { sendPending(key, body, replyTo) }
         }
         onComposerTyped()
     }
 
-    private suspend fun sendPending(key: String, body: String) {
-        val result = runGuarded { messaging.sendMessage(roomId, Message(body)) }.getOrElse {
+    private suspend fun sendPending(key: String, body: String, replyTo: MessageId?) {
+        val result = runGuarded { messaging.sendMessage(roomId, Message(body, replyTo = replyTo)) }.getOrElse {
             markFailed(key, getString(Res.string.chat_send_failed))
             return
         }
@@ -204,7 +234,7 @@ class ChatController(
     fun retryPending(key: String, maxBytes: Int) {
         val p = _state.value.pending.firstOrNull { it.localKey == key } ?: return
         _state.update { it.copy(pending = it.pending.filter { row -> row.localKey != key }) }
-        send(p.text, maxBytes)
+        send(p.text, maxBytes, p.replyTo)
     }
 
     /** Opens the system file picker and adds what the user chose to the tray. */
@@ -220,12 +250,16 @@ class ChatController(
 
     /** Adds [files] to the tray; "Keep a copy" starts on for files up to [keepCopyMaxBytes]. */
     fun attach(files: List<LocalFile>, keepCopyMaxBytes: Long) {
-        _state.update {
-            it.copy(
-                tray = it.tray + files.map { file ->
-                    AttachedFile(Uuid.random().toString(), file, keepCopy = file.sizeBytes <= keepCopyMaxBytes)
-                },
-            )
+        val added = files.map { file ->
+            AttachedFile(Uuid.random().toString(), file, keepCopy = file.sizeBytes <= keepCopyMaxBytes)
+        }
+        _state.update { it.copy(tray = it.tray + added) }
+        // A picture's size is read off the UI thread; a file sent before it is read goes without one.
+        added.forEach { attached ->
+            scope.launch {
+                val size = readMediaSize(attached.file.source, attached.file.mimeType) ?: return@launch
+                _state.update { s -> s.copy(tray = s.tray.map { if (it.key == attached.key) it.copy(mediaSize = size) else it }) }
+            }
         }
     }
 
@@ -241,13 +275,15 @@ class ChatController(
     fun retrySend(sendId: Uuid) {
         val send = _state.value.sends.firstOrNull { it.sendId == sendId } ?: return
         val picked = pickedBySend[sendId] ?: return
+        val replyTo = replyBySend[sendId]
         dismissSend(sendId)
-        sendWithFiles(send.content, picked, emptySet())
+        sendWithFiles(send.content, picked, emptySet(), replyTo)
     }
 
     /** Removes a send's report; while it is still preparing this cancels it. */
     fun dismissSend(sendId: Uuid) {
         pickedBySend.remove(sendId)
+        replyBySend.remove(sendId)
         // A failed acknowledge leaves the report in place, where the user can dismiss it again.
         scope.launch { runGuarded { messaging.acknowledgeSend(sendId) } }
     }
@@ -272,16 +308,19 @@ class ChatController(
         text: String,
         picked: List<PickedFile>,
         trayKeys: Set<String>,
+        replyTo: MessageId?,
         onAccepted: () -> Unit = {},
     ) {
         scope.launch {
-            val result = runGuarded { messaging.sendMessage(roomId, Message(text, picked)) }.getOrElse {
+            val result =
+                runGuarded { messaging.sendMessage(roomId, Message(text, picked, replyTo = replyTo)) }.getOrElse {
                 showSendError(getString(Res.string.chat_send_failed))
                 return@launch
             }
             when (result) {
                 is SendMessageResult.Preparing -> {
                     pickedBySend[result.sendId] = picked
+                    replyBySend[result.sendId] = replyTo
                     dropFromTray(trayKeys)
                     onAccepted()
                 }
@@ -339,4 +378,4 @@ class ChatController(
     }
 }
 
-private fun AttachedFile.toPicked() = PickedFile(file.name, file.mimeType, file.source, keepCopy)
+private fun AttachedFile.toPicked() = PickedFile(file.name, file.mimeType, file.source, keepCopy, mediaSize)
