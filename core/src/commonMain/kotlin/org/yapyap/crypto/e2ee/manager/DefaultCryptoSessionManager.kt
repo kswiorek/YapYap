@@ -12,19 +12,24 @@ import org.yapyap.crypto.e2ee.session.CryptoSessionRecord
 import org.yapyap.crypto.e2ee.session.CryptoWireCodec
 import org.yapyap.crypto.e2ee.session.DoubleRatchetSession
 import org.yapyap.crypto.e2ee.session.LoadedSession
+import org.yapyap.crypto.e2ee.session.OpkOffer
 import org.yapyap.crypto.e2ee.session.RatchetCiphertext
 import org.yapyap.crypto.e2ee.session.RatchetInnerPlaintext
 import org.yapyap.crypto.e2ee.session.SessionBootstrap
 import org.yapyap.crypto.e2ee.session.SessionRole
 import org.yapyap.crypto.e2ee.session.SessionWireFrame
 import org.yapyap.crypto.e2ee.session.X3dhHandshake
+import org.yapyap.crypto.e2ee.session.X3dhMode
 import org.yapyap.crypto.e2ee.session.X3dhWireInfo
 import org.yapyap.crypto.identity.LocalIdentity
 import org.yapyap.crypto.identity.LocalKeys
 import org.yapyap.crypto.identity.PeerKeys
 import org.yapyap.crypto.primitives.CryptoProvider
 import org.yapyap.crypto.store.CryptoSessionStore
+import org.yapyap.crypto.store.OneTimePreKeyStore
+import org.yapyap.crypto.store.PeerOneTimePreKeyStore
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.identity.OneTimePreKeyId
 import kotlin.time.Clock
 
 internal class DefaultCryptoSessionManager(
@@ -34,6 +39,8 @@ internal class DefaultCryptoSessionManager(
     private val localIdentity: LocalIdentity,
     private val localKeys: LocalKeys,
     private val peerKeys: PeerKeys,
+    private val oneTimePreKeys: OneTimePreKeyStore,
+    private val peerOneTimePreKeys: PeerOneTimePreKeyStore,
     private val cryptoLimits: StateFlow<CryptoLimits>,
     private val clock: Clock = Clock.System,
     private val sessionConfig: StateFlow<CryptoSessionConfig>,
@@ -49,6 +56,8 @@ internal class DefaultCryptoSessionManager(
         sessionStore = sessionStore,
         localKeys = localKeys,
         peerKeys = peerKeys,
+        oneTimePreKeys = oneTimePreKeys,
+        peerOneTimePreKeys = peerOneTimePreKeys,
         clock = clock,
     )
 
@@ -95,7 +104,9 @@ internal class DefaultCryptoSessionManager(
             outerHandshake = sessionBootstrap.buildOutboundWire(remoteDeviceId, loaded.meta)
         }
 
-        val ratchet = loaded.session.encrypt(codec.encode(RatchetInnerPlaintext.Payload(bytes)))
+        // Every message offers the key we reserved for this peer's next bootstrap to us.
+        val inner = RatchetInnerPlaintext.WithOpkOffer(bytes, oneTimePreKeys.offerFor(remoteDeviceId))
+        val ratchet = loaded.session.encrypt(codec.encode(inner))
         persist(remoteDeviceId, loaded.session, loaded.meta)
 
         return SessionWireFrame(
@@ -110,18 +121,52 @@ internal class DefaultCryptoSessionManager(
         frame: SessionWireFrame,
     ): ByteArray {
         val canonicalRecord = sessionStore.loadActiveCanonical(remoteDeviceId)
-        if (SimultaneousInitPolicy.shouldBootstrapFromInboundHandshake(frame, canonicalRecord)) {
-            return decryptFromInboundHandshake(remoteDeviceId, frame, canonicalRecord)
+        val inner = if (SimultaneousInitPolicy.shouldBootstrapFromInboundHandshake(frame, canonicalRecord)) {
+            decryptFromInboundHandshake(remoteDeviceId, frame, canonicalRecord)
+        } else {
+            decryptWithExistingSession(remoteDeviceId, frame)
         }
-        return decryptWithExistingSession(remoteDeviceId, frame)
+        if (inner is RatchetInnerPlaintext.WithOpkOffer) {
+            acceptOpkOffer(remoteDeviceId, inner.offer)
+        }
+        return inner.bytes
+    }
+
+    /**
+     * Keeps the peer's offer for our next bootstrap to it. When our current session is an unreplied
+     * 4-DH one built on a different key, the peer does not hold that key any more (a reservation
+     * changes only when used), so the session can never be opened: start the next generation.
+     */
+    private suspend fun acceptOpkOffer(remoteDeviceId: PeerId, offer: OpkOffer) {
+        if (crypto.oneTimePreKeyIdFromPublicKey(offer.publicKey) != offer.id) return
+        val canonical = sessionStore.loadActiveCanonical(remoteDeviceId)
+        if (canonical != null &&
+            canonical.meta.role == SessionRole.INITIATOR &&
+            canonical.meta.x3dhMode == X3dhMode.FOUR_DH &&
+            canonical.ratchetState.recvMessageNumber == 0 &&
+            canonical.meta.handshakeOpkId != offer.id.value
+        ) {
+            sessionStore.markSuperseded(remoteDeviceId, canonical.meta.role, canonical.meta.sessionGeneration, clock.now())
+        }
+        peerOneTimePreKeys.store(remoteDeviceId, offer)
     }
 
     private suspend fun decryptFromInboundHandshake(
         remoteDeviceId: PeerId,
         frame: SessionWireFrame,
         canonicalRecord: CryptoSessionRecord?,
-    ): ByteArray {
-        val bootstrapped = sessionBootstrap.bootstrapFromFrame(remoteDeviceId, frame)
+    ): RatchetInnerPlaintext {
+        val bootstrapped = try {
+            sessionBootstrap.bootstrapFromFrame(remoteDeviceId, frame)
+        } catch (error: CryptoSessionException.UnknownOneTimePreKey) {
+            // A second copy of a 4-DH first flight we already opened: its key is consumed, but the
+            // session it opened is stored — decrypt there (a replay is then acked as a duplicate).
+            val opened = sessionStore.loadSessions(remoteDeviceId).any {
+                it.meta.role == SessionRole.RESPONDER && it.meta.sessionGeneration == frame.sessionGeneration
+            }
+            if (!opened) throw error
+            return decryptWithExistingSession(remoteDeviceId, frame)
+        }
         val inner = decryptRatchet(bootstrapped.session, frame.ratchet)
 
         SimultaneousInitPolicy.handleInboundGenerationReset(
@@ -160,7 +205,11 @@ internal class DefaultCryptoSessionManager(
             bootstrapped.session,
             bootstrapped.meta,
             canonical = responderIsCanonical || canonicalRecord == null,
+            consumedOneTimePreKey = bootstrapped.meta.handshakeOpkId?.let { OneTimePreKeyId(it) },
         )
+        if (bootstrapped.meta.handshakeOpkId != null) {
+            oneTimePreKeys.finishConsumed()
+        }
         if (!responderIsCanonical && canonicalRecord != null &&
             canonicalRecord.meta.sessionGeneration == frame.sessionGeneration &&
             sessionConfig.value.supersedeRogueSessionsAfterSimultaneousInit
@@ -172,13 +221,13 @@ internal class DefaultCryptoSessionManager(
                 clock.now(),
             )
         }
-        return inner.bytes
+        return inner
     }
 
     private suspend fun decryptWithExistingSession(
         remoteDeviceId: PeerId,
         frame: SessionWireFrame,
-    ): ByteArray {
+    ): RatchetInnerPlaintext {
         val records = sessionStore.loadSessions(remoteDeviceId)
             .filter { it.meta.sessionGeneration == frame.sessionGeneration }
         records.find { it.ratchetState.remoteDhPublicKey.contentEquals(frame.ratchet.dhPublicKey) }
@@ -191,7 +240,7 @@ internal class DefaultCryptoSessionManager(
             )
             val inner = tryDecryptRatchet(loaded.session, frame.ratchet) ?: continue
             persist(remoteDeviceId, loaded.session, loaded.meta, canonical = record.canonical)
-            return inner.bytes
+            return inner
         }
         throw CryptoSessionException.NoSession(remoteDeviceId)
     }
@@ -226,11 +275,11 @@ internal class DefaultCryptoSessionManager(
         remoteDeviceId: PeerId,
         frame: SessionWireFrame,
         record: CryptoSessionRecord,
-    ): ByteArray {
+    ): RatchetInnerPlaintext {
         val session = DoubleRatchetSession.fromState(crypto, record.ratchetState)
         val inner = decryptRatchet(session, frame.ratchet)
         persist(remoteDeviceId, session, record.meta, canonical = record.canonical)
-        return inner.bytes
+        return inner
     }
 
     private suspend fun decryptRatchet(
@@ -262,6 +311,7 @@ internal class DefaultCryptoSessionManager(
         session: DoubleRatchetSession,
         meta: CryptoSessionMeta,
         canonical: Boolean = true,
+        consumedOneTimePreKey: OneTimePreKeyId? = null,
     ) {
         val now = clock.now()
         sessionStore.save(
@@ -271,6 +321,7 @@ internal class DefaultCryptoSessionManager(
                 meta = meta.copy(updatedAt = now),
                 canonical = canonical,
             ),
+            consumedOneTimePreKey,
         )
     }
 

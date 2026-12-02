@@ -11,6 +11,7 @@ import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.crypto.store.BootstrapSessionStore
 import org.yapyap.crypto.store.DefaultKeyStore
 import org.yapyap.crypto.store.DefaultMasterKeyProvider
+import org.yapyap.crypto.store.DefaultOneTimePreKeyStore
 import org.yapyap.orchestrator.boot.BootConfig
 import org.yapyap.orchestrator.boot.BootDiagnoser
 import org.yapyap.orchestrator.boot.Node
@@ -82,12 +83,14 @@ internal class VaultGraph private constructor(
         NodeGraph(this, bootConfig, platform, layout, localIdentity.getLocalDeviceId(), scope)
 
     /**
-     * Prekey slots the OS keyring cannot enumerate (`spk-*` ids), read from the database while
-     * it is still open, for the wipe.
+     * Prekey slots the OS keyring cannot enumerate (`spk-*`/`opk-*` ids), read from the database
+     * while it is still open, for the wipe.
      */
     suspend fun prekeySlots(): List<KeySlot> {
         val localDeviceId = identityStore.getLocalDeviceIdentity()?.deviceId ?: return emptyList()
-        return identityStore.getSignedPreKeyIds(localDeviceId).map { KeySlot.SignedPreKeyPrivate(it) }
+        val oneTimePreKeys = DefaultOneTimePreKeyStore(database, keyStore, cryptoProvider)
+        return identityStore.getSignedPreKeyIds(localDeviceId).map { KeySlot.SignedPreKeyPrivate(it) } +
+                oneTimePreKeys.ids().map { KeySlot.OneTimePreKeyPrivate(it) }
     }
 
     override fun close() {

@@ -13,6 +13,7 @@ import org.yapyap.persistence.SelectCryptoSessionsByPeerWithKeys
 import org.yapyap.persistence.YapYapDatabase
 import org.yapyap.persistence.databaseDispatcher
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.identity.OneTimePreKeyId
 import kotlin.time.Instant
 
 internal class DefaultCryptoSessionStore(
@@ -33,7 +34,7 @@ internal class DefaultCryptoSessionStore(
                 .toRecords(peerDeviceId)
         }
 
-    override suspend fun save(record: CryptoSessionRecord) {
+    override suspend fun save(record: CryptoSessionRecord, consumedOneTimePreKey: OneTimePreKeyId?) {
         withContext(dbDispatcher) {
             if (record.canonical && record.meta.status == SessionStatus.ACTIVE) {
                 demoteOtherCanonicalSessions(
@@ -73,6 +74,7 @@ internal class DefaultCryptoSessionStore(
                     created_at_epoch_seconds = meta.createdAt,
                     updated_at_epoch_seconds = meta.updatedAt,
                 )
+                consumedOneTimePreKey?.let { queries.markOneTimePreKeyConsumed(it) }
                 queries.deleteCryptoSessionSkippedKeysBySession(session_id = sid)
                 for ((keyId, messageKey) in ratchet.skippedMessageKeys) {
                     queries.insertCryptoSessionSkippedKey(

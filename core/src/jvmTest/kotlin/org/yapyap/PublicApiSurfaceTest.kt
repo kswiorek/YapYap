@@ -116,6 +116,7 @@ class PublicApiSurfaceTest {
         "org.yapyap.protocol.SyncPayloadType",
         "org.yapyap.protocol.envelopes.PacketNackReason",
         "org.yapyap.crypto.identity.SignedPreKeyStatus",
+        "org.yapyap.crypto.store.OpkStatus",
         "org.yapyap.crypto.e2ee.session.SessionRole",
         "org.yapyap.crypto.e2ee.session.SessionStatus",
         "org.yapyap.crypto.e2ee.session.X3dhMode",

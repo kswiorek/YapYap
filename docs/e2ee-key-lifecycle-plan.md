@@ -195,7 +195,14 @@ across a rotation.
 
 ---
 
-## Phase 4 — OPKs reserved for the next session
+## Phase 4 — OPKs reserved for the next session — ✅ Done (2026-12-02)
+
+As built, where it differs from the plan below: the store reserves through `offerFor(peer): OpkOffer`, which reads
+only the database row once a key is reserved (it runs on every encrypt; the keyring is touched only when reserving
+and when a bootstrap needs the private half); `findReserved` drops a reservation whose keyring half is missing, so a
+fresh key gets offered and the initiator's stale-offer rule recovers; consumption rides on
+`CryptoSessionStore.save(record, consumedOneTimePreKey)`; `RatchetInnerPlaintext.ENCODED_OVERHEAD` grew to 141 bytes
+(the worst-case offer), so the derived max inner plaintext shrank by 136 bytes.
 
 **Wire**
 

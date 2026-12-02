@@ -1,0 +1,23 @@
+-- E2EE key lifecycle phase 4 (docs/e2ee-key-lifecycle-plan.md): one-time prekeys reserved per
+-- peer device for its next 4-DH handshake to us, and the offers peers reserved for us. Both
+-- tables are new (phase 2 dropped the old OPK pool).
+CREATE TABLE one_time_prekeys (
+    opk_id TEXT NOT NULL PRIMARY KEY,
+    reserved_for TEXT NOT NULL,
+    public_key BLOB NOT NULL,
+    status TEXT NOT NULL,
+    created_at_epoch_seconds INTEGER NOT NULL,
+    FOREIGN KEY (reserved_for) REFERENCES devices(device_id)
+);
+
+CREATE UNIQUE INDEX one_time_prekeys_one_reserved_per_peer
+ON one_time_prekeys(reserved_for)
+WHERE status = 'RESERVED';
+
+CREATE TABLE peer_one_time_prekeys (
+    peer_device_id TEXT NOT NULL PRIMARY KEY,
+    opk_id TEXT NOT NULL,
+    public_key BLOB NOT NULL,
+    received_at_epoch_seconds INTEGER NOT NULL,
+    FOREIGN KEY (peer_device_id) REFERENCES devices(device_id)
+);

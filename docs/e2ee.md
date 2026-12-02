@@ -23,9 +23,10 @@ Primary implementation locations:
 | Persistence           | `org.yapyap.crypto.store.DefaultCryptoSessionStore`                             |
 | Peer / local keys     | `org.yapyap.crypto.identity.PeerKeys`, `LocalKeys`, `IdentityProvisioning`      |
 
-> **Key lifecycle in progress (2026-12-01).** The [key lifecycle](#key-lifecycle-design-2026-12-01) section is the
-> design of record for signed-prekey rotation and one-time prekeys. Built so far: banned peers are forgotten,
-> sessions are one lane per peer (the epoch-2 upgrade is gone), and SPK rotation. Not built yet: reserved OPKs. Plan:
+> **Key lifecycle built (2026-12-02).** The [key lifecycle](#key-lifecycle-design-2026-12-01) section is the
+> design of record for signed-prekey rotation and one-time prekeys, and all of it is built: banned peers are
+> forgotten, sessions are one lane per peer (the epoch-2 upgrade is gone), SPKs rotate, and OPKs are reserved per
+> peer for the next session's 4-DH handshake. Plan and as-built notes:
 > [`e2ee-key-lifecycle-plan.md`](e2ee-key-lifecycle-plan.md).
 
 ---
@@ -60,8 +61,9 @@ ACKed, not refused ([`envelope-redesign.md`](envelope-redesign.md) §3.3).
 
 ## Session model
 
-Each peer device pair has **one session lane**. Every session in it starts with a 3-DH X3DH handshake today; the
-[reserved-OPK design](#one-time-prekeys-reserved-for-the-next-session) adds 4-DH for every session after the first.
+Each peer device pair has **one session lane**. The first session between two devices starts with a 3-DH X3DH
+handshake; every later one is 4-DH, using the one-time prekey the peer
+[reserved for us](#one-time-prekeys-reserved-for-the-next-session) (3-DH again only if we hold no offer).
 
 This is **not** a byte-for-byte Signal Protocol implementation. It is a serverless, offline-first adaptation for a small
 trusted mesh without a central prekey bundle server.
@@ -70,8 +72,8 @@ trusted mesh without a central prekey bundle server.
 
 - **Initiator** — sends the first message of a session; attaches `outerHandshake` on each send until the peer has
   replied (`recvMessageNumber == 0` on the initiator session).
-- **Responder** — bootstraps from `outerHandshake` on the first inbound message of that session. It accepts only
-  `THREE_DH` handshakes until the reserved-OPK phase lands.
+- **Responder** — bootstraps from `outerHandshake` on the first inbound message of that session. A `FOUR_DH`
+  handshake must name a one-time prekey we still hold reserved for that peer.
 
 ### Session generation
 
@@ -243,9 +245,8 @@ handshake.
 **Implemented:**
 
 - `frame.sessionGeneration == wire.sessionGeneration` — validated in `bootstrapFromFrame`.
-- `wire.mode` — the responder accepts only `THREE_DH` (and `X3dhHandshake.responderCompute*` re-check the mode).
-
-**Tests:** `bootstrap_fourDhHandshake_rejectedWithHandshakeMismatch`.
+- `wire.mode` — `X3dhHandshake.responderCompute*` re-check the mode; a `FOUR_DH` handshake must name a one-time
+  prekey reserved for its sender (`UnknownOneTimePreKey` → `PERMANENT` otherwise).
 
 The session epoch and the epoch-2 SPK pin went with the one-lane model (key lifecycle phase 2).
 
@@ -395,8 +396,8 @@ deletes the `crypto_sessions` of every peer whose device is `BANNED` on its next
 
 ## Key lifecycle (design, 2026-12-01)
 
-Design of record for signed-prekey (SPK) rotation and one-time prekeys (OPKs). Not built yet; the plan is
-[`e2ee-key-lifecycle-plan.md`](e2ee-key-lifecycle-plan.md). Device identity keys stay immutable (they *are* the
+Design of record for signed-prekey (SPK) rotation and one-time prekeys (OPKs), built in four phases
+([`e2ee-key-lifecycle-plan.md`](e2ee-key-lifecycle-plan.md)). Device identity keys stay immutable (they *are* the
 identity); only prekeys rotate.
 
 ### What each key protects
@@ -424,8 +425,7 @@ Rotating anyone's SPK changes nothing (the banned device only knew public halves
 bounded by **ban propagation**, not by key rotation.
 
 What a ban does on the crypto side: every device forgets the banned peer — its `crypto_sessions`, the OPK reserved for
-it, and any OPK it reserved for us (crypto maintenance sweeps peers whose device row is `BANNED`; the session part is
-built, the OPK part lands with the reserved-OPK phase). The router already
+it, and any OPK it reserved for us (crypto maintenance sweeps peers whose device row is `BANNED`). The router already
 drops inbound envelopes from banned sources and fan-out already excludes them.
 
 ### SPK rotation
@@ -498,6 +498,12 @@ needs, it is removed — and its OPK is moved to where it counts.
 
 #### Design
 
+✅ Built (key lifecycle phase 4): `OneTimePreKeyStore` / `PeerOneTimePreKeyStore` (crypto/store), the
+`WithOpkOffer` inner plaintext, 4-DH bootstrap on both sides, consumption in the session's own transaction, the
+stale-offer reset and the duplicate-first-flight fallback. As built, the reservation's public half is read from the
+database on every encrypt (the keyring is touched only to reserve and to bootstrap), and a reservation whose keyring
+half is missing is dropped so a fresh one is offered.
+
 **Use the offered OPK for the next session's first flight**, not to upgrade the current one.
 
 - **Responder (Bob):** keeps exactly **one OPK reserved per peer device** he has a session with —
@@ -565,7 +571,7 @@ and `fileTransferTtl < supersededSessionRetention`.
 | `ephemeralPublicKey` | No (required for X3DH)                                      |
 | `signedPreKeyId`     | No                                                          |
 | `sessionGeneration`  | No                                                          |
-| `mode`               | No (`THREE_DH`; `FOUR_DH` once reserved OPKs land)          |
+| `mode`               | No (`THREE_DH` first contact; `FOUR_DH` after)              |
 | `oneTimePreKeyId`    | No (`FOUR_DH` only)                                         |
 
 ### `RatchetCiphertext`
@@ -579,9 +585,10 @@ and `fileTransferTtl < supersededSessionRetention`.
 
 ### Inner plaintext (`RatchetInnerPlaintext`)
 
-| Kind      | Purpose           |
-|-----------|-------------------|
-| `Payload` | Application bytes |
+| Kind           | Purpose                                                                                          |
+|----------------|--------------------------------------------------------------------------------------------------|
+| `Payload`      | Application bytes                                                                                |
+| `WithOpkOffer` | Application bytes + the sender's OPK reserved for us (`opkId`, `opkPublicKey`); sent on every message |
 
 ---
 
@@ -652,3 +659,4 @@ and `fileTransferTtl < supersededSessionRetention`.
 | 2026-11-13 | Documented the planned session-retention window for file transfers (Planned section above; `file/design.md` §4/§15): `supersededRetentionSeconds` → `supersededSessionRetention`, 2 d → 3 d, so ratchet-sealed file OFFERs stay decryptable across `fileTransferTtl`                       |
 | 2026-12-01 | Key lifecycle design: SPK rotation via device-authored `SetSignedPreKey` global events with a retired-key grace period; OPKs reserved per peer device for the next session's 4-DH first flight, replacing the epoch-2 upgrade (one session lane per peer); bans forget peer crypto state instead of rotating keys. OPK review findings recorded under backlog item 5; package table updated; session-retention window marked implemented. Plan: `e2ee-key-lifecycle-plan.md`. |
 | 2026-12-01 | Key lifecycle phases 1–2 built: banned peers' sessions deleted by crypto maintenance; one session lane per peer (epoch-2 upgrade, `sessionEpoch`, the OPK pool and `OpkOfferBinding` removed; wire version 2). Session model, lifecycle, backlog 3–5, wire format and test tables rewritten. |
+| 2026-12-02 | Key lifecycle phases 3–4 built: SPK rotation (`SetSignedPreKey`, `SignedPreKeyStatus`, rotation + publisher, stale-SPK reset, `UnknownSignedPreKey`); OPKs reserved per peer for the next session's 4-DH handshake (`WithOpkOffer`, two crypto stores, atomic consumption, stale-offer reset, `UnknownOneTimePreKey`). |

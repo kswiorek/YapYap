@@ -7,6 +7,7 @@ import org.yapyap.crypto.e2ee.manager.DefaultCryptoSessionManager
 import org.yapyap.crypto.e2ee.session.CryptoSessionMeta
 import org.yapyap.crypto.e2ee.session.CryptoSessionRecord
 import org.yapyap.crypto.e2ee.session.DoubleRatchetSession
+import org.yapyap.crypto.e2ee.session.OpkOffer
 import org.yapyap.crypto.e2ee.session.RatchetCiphertext
 import org.yapyap.crypto.e2ee.session.RatchetInnerPlaintext
 import org.yapyap.crypto.e2ee.session.RatchetSessionState
@@ -17,15 +18,22 @@ import org.yapyap.crypto.e2ee.session.X3dhHandshake
 import org.yapyap.crypto.e2ee.session.X3dhMode
 import org.yapyap.crypto.e2ee.session.X3dhWireInfo
 import org.yapyap.crypto.identity.PeerPreKeyBundle
+import org.yapyap.crypto.primitives.CryptoProvider
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.crypto.store.CryptoSessionStore
+import org.yapyap.crypto.store.OneTimePreKeyStore
+import org.yapyap.crypto.store.OpkStatus
+import org.yapyap.protocol.PeerId
 import org.yapyap.testfixtures.FakeClock
+import org.yapyap.testfixtures.InMemoryOneTimePreKeyStore
+import org.yapyap.testfixtures.InMemoryPeerOneTimePreKeyStore
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -798,6 +806,190 @@ class DefaultCryptoSessionManagerTest {
         assertNotNull(remaining.singleOrNull { it.meta.sessionGeneration == 3 })
     }
 
+    private class Side(
+        val identity: TestPeerIdentity,
+        val oneTimePreKeys: InMemoryOneTimePreKeyStore,
+        val peerOneTimePreKeys: InMemoryPeerOneTimePreKeyStore,
+        val store: MapBackedCryptoSessionStore,
+        val manager: DefaultCryptoSessionManager,
+    ) {
+        val id: PeerId get() = identity.device.deviceId
+    }
+
+    private suspend fun sideFor(
+        local: TestPeerIdentity,
+        peer: TestPeerIdentity,
+        exposeOneTimePreKeys: (InMemoryOneTimePreKeyStore) -> OneTimePreKeyStore = { it },
+    ): Side {
+        val opks = InMemoryOneTimePreKeyStore(crypto)
+        val peerOpks = InMemoryPeerOneTimePreKeyStore()
+        val store = MapBackedCryptoSessionStore(opks)
+        return Side(
+            identity = local,
+            oneTimePreKeys = opks,
+            peerOneTimePreKeys = peerOpks,
+            store = store,
+            manager = managerForPeer(
+                crypto = crypto,
+                local = local,
+                peer = peer,
+                sessionStore = store,
+                oneTimePreKeys = exposeOneTimePreKeys(opks),
+                peerOneTimePreKeys = peerOpks,
+            ),
+        )
+    }
+
+    private suspend fun aliceAndBob(forgedBobOffers: Boolean = false): Pair<Side, Side> {
+        val alicePeer = buildTestPeerIdentity(crypto, "alice")
+        val bobPeer = buildTestPeerIdentity(crypto, "bob")
+        val bob = if (forgedBobOffers) {
+            sideFor(bobPeer, alicePeer) { ForgedOfferOneTimePreKeyStore(it, crypto) }
+        } else {
+            sideFor(bobPeer, alicePeer)
+        }
+        return sideFor(alicePeer, bobPeer) to bob
+    }
+
+    private fun frameOf(bytes: ByteArray): SessionWireFrame = codec.decodeSessionWireFrame(bytes)
+
+    private suspend fun firstRoundTrip(alice: Side, bob: Side) {
+        bob.manager.decryptMessage(alice.id, alice.manager.encryptMessage(bob.id, byteArrayOf(1)))
+        alice.manager.decryptMessage(bob.id, bob.manager.encryptMessage(alice.id, byteArrayOf(2)))
+    }
+
+    @Test
+    fun firstContact_isThreeDh_andTheReplyCarriesAnOfferTheInitiatorStores() = runTest {
+        val (alice, bob) = aliceAndBob()
+
+        val firstBytes = alice.manager.encryptMessage(bob.id, byteArrayOf(1))
+        val first = frameOf(firstBytes)
+        assertEquals(X3dhMode.THREE_DH, first.outerHandshake?.mode)
+        assertNull(first.outerHandshake?.oneTimePreKeyId)
+        bob.manager.decryptMessage(alice.id, firstBytes)
+        assertEquals(alice.oneTimePreKeys.reservedIdFor(bob.id), bob.peerOneTimePreKeys.peek(alice.id)?.id)
+        assertNull(alice.peerOneTimePreKeys.peek(bob.id))
+
+        alice.manager.decryptMessage(bob.id, bob.manager.encryptMessage(alice.id, byteArrayOf(2)))
+
+        val offered = assertNotNull(alice.peerOneTimePreKeys.peek(bob.id))
+        assertEquals(bob.oneTimePreKeys.reservedIdFor(alice.id), offered.id)
+        assertEquals(crypto.oneTimePreKeyIdFromPublicKey(offered.publicKey), offered.id)
+    }
+
+    @Test
+    fun encrypt_repeatedMessagesToAPeer_offerTheSameReservedKey() = runTest {
+        val (alice, bob) = aliceAndBob()
+        firstRoundTrip(alice, bob)
+        val firstOffer = bob.peerOneTimePreKeys.peek(alice.id)
+
+        bob.manager.decryptMessage(alice.id, alice.manager.encryptMessage(bob.id, byteArrayOf(3)))
+
+        assertEquals(firstOffer, bob.peerOneTimePreKeys.peek(alice.id))
+        assertEquals(1, alice.oneTimePreKeys.privateKeyIds.size)
+    }
+
+    @Test
+    fun encrypt_afterSupersede_bootstrapsFourDhOnThePeersOffer_andThePeerConsumesTheKey() = runTest {
+        val (alice, bob) = aliceAndBob()
+        firstRoundTrip(alice, bob)
+        val offeredKey = assertNotNull(alice.peerOneTimePreKeys.peek(bob.id)).id
+        alice.store.markSuperseded(bob.id, SessionRole.INITIATOR, 1, epochSeconds(1))
+
+        val bytes = alice.manager.encryptMessage(bob.id, byteArrayOf(3))
+
+        val frame = frameOf(bytes)
+        assertEquals(2, frame.sessionGeneration)
+        assertEquals(X3dhMode.FOUR_DH, frame.outerHandshake?.mode)
+        assertEquals(offeredKey.value, frame.outerHandshake?.oneTimePreKeyId)
+        assertNull(alice.peerOneTimePreKeys.peek(bob.id))
+        assertContentEquals(byteArrayOf(3), bob.manager.decryptMessage(alice.id, bytes))
+        assertNull(bob.oneTimePreKeys.statusOf(offeredKey))
+        assertTrue(offeredKey !in bob.oneTimePreKeys.privateKeyIds)
+
+        alice.manager.decryptMessage(bob.id, bob.manager.encryptMessage(alice.id, byteArrayOf(4)))
+        val nextOffer = assertNotNull(alice.peerOneTimePreKeys.peek(bob.id))
+        assertNotEquals(offeredKey, nextOffer.id)
+        assertEquals(nextOffer.id, bob.oneTimePreKeys.reservedIdFor(alice.id))
+    }
+
+    @Test
+    fun decrypt_duplicateFourDhFirstFlight_isReplayNotUnknownOneTimePreKey() = runTest {
+        val (alice, bob) = aliceAndBob()
+        firstRoundTrip(alice, bob)
+        alice.store.markSuperseded(bob.id, SessionRole.INITIATOR, 1, epochSeconds(1))
+        val bytes = alice.manager.encryptMessage(bob.id, byteArrayOf(3))
+        assertEquals(X3dhMode.FOUR_DH, frameOf(bytes).outerHandshake?.mode)
+        bob.manager.decryptMessage(alice.id, bytes)
+
+        assertFailsWith<CryptoSessionException.Replay> {
+            bob.manager.decryptMessage(alice.id, bytes)
+        }
+    }
+
+    @Test
+    fun decrypt_fourDhNamingAKeyReservedForAnotherDevice_throwsUnknownOneTimePreKey() = runTest {
+        val (alice, bob) = aliceAndBob()
+        val reservedForCarol = bob.oneTimePreKeys.offerFor(PeerId("carol-device"))
+        alice.peerOneTimePreKeys.store(bob.id, reservedForCarol)
+        val bytes = alice.manager.encryptMessage(bob.id, byteArrayOf(1))
+        assertEquals(X3dhMode.FOUR_DH, frameOf(bytes).outerHandshake?.mode)
+
+        assertFailsWith<CryptoSessionException.UnknownOneTimePreKey> {
+            bob.manager.decryptMessage(alice.id, bytes)
+        }
+        assertEquals(OpkStatus.RESERVED, bob.oneTimePreKeys.statusOf(reservedForCarol.id))
+        assertTrue(bob.store.loadSessions(alice.id).isEmpty())
+    }
+
+    @Test
+    fun decrypt_fourDhNamingAnUnknownKey_throwsUnknownOneTimePreKey() = runTest {
+        val (alice, bob) = aliceAndBob()
+        val stranger = crypto.generateEncryptionKeyPair()
+        alice.peerOneTimePreKeys.store(
+            bob.id,
+            OpkOffer(crypto.oneTimePreKeyIdFromPublicKey(stranger.publicKey), stranger.publicKey),
+        )
+        val bytes = alice.manager.encryptMessage(bob.id, byteArrayOf(1))
+
+        assertFailsWith<CryptoSessionException.UnknownOneTimePreKey> {
+            bob.manager.decryptMessage(alice.id, bytes)
+        }
+        assertTrue(bob.store.loadSessions(alice.id).isEmpty())
+    }
+
+    @Test
+    fun decrypt_offerDifferentFromTheKeyAnUnrepliedFourDhSessionUsed_supersedesItAndTheNextMessageUsesTheNewKey() = runTest {
+        val (alice, bob) = aliceAndBob()
+        firstRoundTrip(alice, bob)
+        val lostKey = assertNotNull(alice.peerOneTimePreKeys.peek(bob.id)).id
+        alice.store.markSuperseded(bob.id, SessionRole.INITIATOR, 1, epochSeconds(1))
+        val unreplied = frameOf(alice.manager.encryptMessage(bob.id, byteArrayOf(3)))
+        assertEquals(lostKey.value, unreplied.outerHandshake?.oneTimePreKeyId)
+        bob.oneTimePreKeys.lose(lostKey)
+
+        alice.manager.decryptMessage(bob.id, bob.manager.encryptMessage(alice.id, byteArrayOf(4)))
+
+        val replacement = assertNotNull(alice.peerOneTimePreKeys.peek(bob.id))
+        assertNotEquals(lostKey, replacement.id)
+        assertEquals(SessionStatus.SUPERSEDED, alice.store.loadSessions(bob.id).single { it.meta.sessionGeneration == 2 }.meta.status)
+        val nextBytes = alice.manager.encryptMessage(bob.id, byteArrayOf(5))
+        val next = frameOf(nextBytes)
+        assertEquals(3, next.sessionGeneration)
+        assertEquals(X3dhMode.FOUR_DH, next.outerHandshake?.mode)
+        assertEquals(replacement.id.value, next.outerHandshake?.oneTimePreKeyId)
+        assertContentEquals(byteArrayOf(5), bob.manager.decryptMessage(alice.id, nextBytes))
+    }
+
+    @Test
+    fun decrypt_offerWhoseIdDoesNotDeriveFromItsKey_isIgnored() = runTest {
+        val (alice, bob) = aliceAndBob(forgedBobOffers = true)
+
+        firstRoundTrip(alice, bob)
+
+        assertNull(alice.peerOneTimePreKeys.peek(bob.id))
+    }
+
     private fun managerOver(
         identity: TestIdentityResolver,
         sessionStore: CryptoSessionStore,
@@ -809,6 +1001,8 @@ class DefaultCryptoSessionManagerTest {
         localIdentity = identity,
         localKeys = identity,
         peerKeys = identity,
+        oneTimePreKeys = InMemoryOneTimePreKeyStore(crypto),
+        peerOneTimePreKeys = InMemoryPeerOneTimePreKeyStore(),
         clock = clock,
         sessionConfig = MutableStateFlow(CryptoSessionConfig()),
         cryptoLimits = MutableStateFlow(testCryptoLimits()),
@@ -951,4 +1145,16 @@ class DefaultCryptoSessionManagerTest {
             remoteDhPublicKey = byteArrayOf(0x32),
             skippedMessageKeys = emptyMap(),
         )
+}
+
+/** Reserves keys like [inner] but offers an id that does not derive from the offered public key. */
+private class ForgedOfferOneTimePreKeyStore(
+    private val inner: InMemoryOneTimePreKeyStore,
+    private val crypto: CryptoProvider,
+) : OneTimePreKeyStore by inner {
+    override suspend fun offerFor(peerDeviceId: PeerId): OpkOffer {
+        val real = inner.offerFor(peerDeviceId)
+        val other = crypto.generateEncryptionKeyPair().publicKey
+        return OpkOffer(real.id, other)
+    }
 }

@@ -23,6 +23,7 @@ import kotlin.test.assertTrue
  * (set from each device's ACTIVE prekey).
  */
 internal fun revertSignedPreKeyStatusMigration(driver: SqlDriver) {
+    revertOneTimePreKeyMigration(driver)
     listOf(
         "PRAGMA foreign_keys = OFF",
         """CREATE TABLE devices_v8 (

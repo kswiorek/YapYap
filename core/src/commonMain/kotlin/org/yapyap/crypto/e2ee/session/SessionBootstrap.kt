@@ -6,7 +6,10 @@ import org.yapyap.crypto.identity.PeerKeys
 import org.yapyap.crypto.keys.EncryptionKeyPair
 import org.yapyap.crypto.primitives.CryptoProvider
 import org.yapyap.crypto.store.CryptoSessionStore
+import org.yapyap.crypto.store.OneTimePreKeyStore
+import org.yapyap.crypto.store.PeerOneTimePreKeyStore
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.identity.OneTimePreKeyId
 import org.yapyap.protocol.identity.SignedPreKeyId
 import kotlin.time.Clock
 
@@ -21,24 +24,39 @@ internal class SessionBootstrap(
     private val sessionStore: CryptoSessionStore,
     private val localKeys: LocalKeys,
     private val peerKeys: PeerKeys,
+    private val oneTimePreKeys: OneTimePreKeyStore,
+    private val peerOneTimePreKeys: PeerOneTimePreKeyStore,
     private val clock: Clock,
 ) {
 
+    /**
+     * A new initiator session on the peer's current signed prekey: 4-DH with the one-time prekey
+     * the peer reserved for us when we hold one (used once, then dropped), else 3-DH.
+     */
     suspend fun bootstrapInitiator(peerDeviceId: PeerId, sessionGeneration: Int): LoadedSession {
         val remote = peerKeys.resolvePeerPreKeyBundle(peerDeviceId)
+        val offer = peerOneTimePreKeys.take(peerDeviceId)
         val ephemeral = crypto.generateEncryptionKeyPair()
-        val result = x3dh.initiatorCompute3Dh(
-            localIdentityKey = localKeys.localDeviceEncryptionKey(),
-            remote = remote,
-            ephemeral = ephemeral,
-        )
+        val localIdentityKey = localKeys.localDeviceEncryptionKey()
+        val result = if (offer == null) {
+            x3dh.initiatorCompute3Dh(localIdentityKey = localIdentityKey, remote = remote, ephemeral = ephemeral)
+        } else {
+            x3dh.initiatorCompute4Dh(
+                localIdentityKey = localIdentityKey,
+                remote = remote,
+                ephemeral = ephemeral,
+                oneTimePreKeyPublicKey = offer.publicKey,
+                oneTimePreKeyId = offer.id.value,
+            )
+        }
         val session = DoubleRatchetSession.createInitiator(crypto, result.ratchetBootstrap)
         zeroizeInitiatorEphemeralMaterial(ephemeral, result)
         val now = clock.now()
         val meta = CryptoSessionMeta(
             role = SessionRole.INITIATOR,
-            x3dhMode = X3dhMode.THREE_DH,
+            x3dhMode = result.wire.mode,
             handshakeSpkId = remote.signedPreKey.id.value,
+            handshakeOpkId = offer?.id?.value,
             initiatorEphemeralPublicKey = result.ephemeralKeyPair.publicKey.bytes,
             sessionGeneration = sessionGeneration,
             createdAt = now,
@@ -55,12 +73,7 @@ internal class SessionBootstrap(
                 "sessionGeneration mismatch: frame=${frame.sessionGeneration}, wire=${wire.sessionGeneration}",
             )
         }
-        return when (wire.mode) {
-            X3dhMode.THREE_DH -> bootstrapResponder(peerDeviceId, wire)
-            X3dhMode.FOUR_DH -> throw CryptoSessionException.HandshakeMismatch(
-                "FOUR_DH handshakes are not accepted yet",
-            )
-        }
+        return bootstrapResponder(peerDeviceId, wire)
     }
 
     fun buildOutboundWire(peerDeviceId: PeerId, meta: CryptoSessionMeta): X3dhWireInfo {
@@ -75,22 +88,44 @@ internal class SessionBootstrap(
         )
     }
 
+    /**
+     * A responder session from the peer's handshake. A 4-DH handshake must name a one-time prekey
+     * still reserved for that peer; the caller saves the session with that key as consumed.
+     */
     private suspend fun bootstrapResponder(peerDeviceId: PeerId, wire: X3dhWireInfo): LoadedSession {
         val localSpk = localKeys.findLocalSignedPreKey(SignedPreKeyId(wire.signedPreKeyId))
             ?: throw CryptoSessionException.UnknownSignedPreKey(wire.signedPreKeyId)
         val remoteIk = peerKeys.resolvePeerIdentity(peerDeviceId).encryptionKey
-        val result = x3dh.responderCompute3Dh(
-            localIdentityKey = localKeys.localDeviceEncryptionKey(),
-            localSignedPreKey = localSpk,
-            remoteIdentityKey = remoteIk,
-            wire = wire,
-        )
+        val localIdentityKey = localKeys.localDeviceEncryptionKey()
+        val result = when (wire.mode) {
+            X3dhMode.THREE_DH -> x3dh.responderCompute3Dh(
+                localIdentityKey = localIdentityKey,
+                localSignedPreKey = localSpk,
+                remoteIdentityKey = remoteIk,
+                wire = wire,
+            )
+
+            X3dhMode.FOUR_DH -> {
+                val opkId = wire.oneTimePreKeyId
+                    ?: throw CryptoSessionException.HandshakeMismatch("FOUR_DH handshake without a one-time prekey id")
+                val opk = oneTimePreKeys.findReserved(OneTimePreKeyId(opkId), peerDeviceId)
+                    ?: throw CryptoSessionException.UnknownOneTimePreKey(opkId)
+                x3dh.responderCompute4Dh(
+                    localIdentityKey = localIdentityKey,
+                    localSignedPreKey = localSpk,
+                    oneTimePreKey = opk,
+                    remoteIdentityKey = remoteIk,
+                    wire = wire,
+                )
+            }
+        }
         val session = DoubleRatchetSession.createResponder(crypto, result.ratchetBootstrap)
         val now = clock.now()
         val meta = CryptoSessionMeta(
             role = SessionRole.RESPONDER,
-            x3dhMode = X3dhMode.THREE_DH,
+            x3dhMode = wire.mode,
             handshakeSpkId = localSpk.id.value,
+            handshakeOpkId = if (wire.mode == X3dhMode.FOUR_DH) wire.oneTimePreKeyId else null,
             initiatorEphemeralPublicKey = wire.ephemeralPublicKey,
             sessionGeneration = wire.sessionGeneration,
             createdAt = now,

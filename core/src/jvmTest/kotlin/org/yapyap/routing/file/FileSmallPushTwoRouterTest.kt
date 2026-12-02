@@ -71,6 +71,8 @@ import org.yapyap.routing.store.DefaultFileSealStore
 import org.yapyap.routing.store.DefaultFileTransferStore
 import org.yapyap.routing.store.FileSealStatus
 import org.yapyap.testfixtures.FakeClock
+import org.yapyap.testfixtures.InMemoryOneTimePreKeyStore
+import org.yapyap.testfixtures.InMemoryPeerOneTimePreKeyStore
 import org.yapyap.testfixtures.PrintingAppLogger
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.testfixtures.importHeld
@@ -151,17 +153,22 @@ class FileSmallPushTwoRouterTest {
 
         fun sessionManager(
             identity: E2eeIdentityResolverForRouter,
-        ) = DefaultCryptoSessionManager(
-            crypto = crypto,
-            x3dh = X3dhHandshake(crypto),
-            sessionStore = MapBackedCryptoSessionStore(),
-            localIdentity = identity,
-            localKeys = identity,
-            peerKeys = identity,
-            cryptoLimits = MutableStateFlow(testCryptoLimits()),
-            clock = clock,
-            sessionConfig = MutableStateFlow(CryptoSessionConfig()),
-        )
+        ): DefaultCryptoSessionManager {
+            val oneTimePreKeys = InMemoryOneTimePreKeyStore(crypto)
+            return DefaultCryptoSessionManager(
+                crypto = crypto,
+                x3dh = X3dhHandshake(crypto),
+                sessionStore = MapBackedCryptoSessionStore(oneTimePreKeys),
+                oneTimePreKeys = oneTimePreKeys,
+                peerOneTimePreKeys = InMemoryPeerOneTimePreKeyStore(),
+                localIdentity = identity,
+                localKeys = identity,
+                peerKeys = identity,
+                cryptoLimits = MutableStateFlow(testCryptoLimits()),
+                clock = clock,
+                sessionConfig = MutableStateFlow(CryptoSessionConfig()),
+            )
+        }
 
         fun protection(
             manager: DefaultCryptoSessionManager,

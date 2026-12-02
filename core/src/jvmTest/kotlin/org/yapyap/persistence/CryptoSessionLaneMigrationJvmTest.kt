@@ -130,9 +130,12 @@ class CryptoSessionLaneMigrationJvmTest {
             assertEquals(emptyList(), rows(driver, "SELECT session_id FROM crypto_sessions", columns = 1))
             assertEquals(emptyList(), rows(driver, "SELECT session_id FROM crypto_session_skipped_keys", columns = 1))
             assertEquals(
-                emptyList(),
-                rows(driver, "SELECT name FROM sqlite_master WHERE name LIKE 'one_time_prekeys%'", columns = 1),
+                listOf("one_time_prekeys", "one_time_prekeys_one_reserved_per_peer"),
+                rows(driver, "SELECT name FROM sqlite_master WHERE name LIKE 'one_time_prekeys%' ORDER BY name", columns = 1)
+                    .map { it[0] },
             )
+            assertFalse("device_id" in rows(driver, "PRAGMA table_info(one_time_prekeys)", columns = 6).map { it[1] })
+            assertEquals(emptyList(), rows(driver, "SELECT opk_id FROM one_time_prekeys", columns = 1))
             assertEquals(emptyList(), rows(driver, "PRAGMA foreign_key_check", columns = 4), "foreign_key_check")
 
             val store = DefaultCryptoSessionStore(connection.database)

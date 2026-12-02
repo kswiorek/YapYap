@@ -6,10 +6,17 @@ import org.yapyap.crypto.e2ee.session.SessionStatus
 import org.yapyap.crypto.store.CryptoSessionCanonicalInvariant
 import org.yapyap.crypto.store.CryptoSessionStore
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.identity.OneTimePreKeyId
+import org.yapyap.testfixtures.InMemoryOneTimePreKeyStore
 import kotlin.time.Instant
 
-/** In-memory [org.yapyap.crypto.store.CryptoSessionStore] for unit tests. */
-internal class MapBackedCryptoSessionStore : CryptoSessionStore {
+/**
+ * In-memory [org.yapyap.crypto.store.CryptoSessionStore] for unit tests. A save naming a consumed
+ * one-time prekey marks it consumed in [oneTimePreKeys], as the SQL-backed store does.
+ */
+internal class MapBackedCryptoSessionStore(
+    private val oneTimePreKeys: InMemoryOneTimePreKeyStore? = null,
+) : CryptoSessionStore {
     private val records = mutableMapOf<SessionKey, CryptoSessionRecord>()
 
     override suspend fun loadActiveCanonical(peerDeviceId: PeerId): CryptoSessionRecord? =
@@ -27,7 +34,7 @@ internal class MapBackedCryptoSessionStore : CryptoSessionStore {
             .sortedWith(compareBy({ it.meta.sessionGeneration }, { it.meta.role.name }))
             .map { copyRecord(it) }
 
-    override suspend fun save(record: CryptoSessionRecord) {
+    override suspend fun save(record: CryptoSessionRecord, consumedOneTimePreKey: OneTimePreKeyId?) {
         if (record.canonical && record.meta.status == SessionStatus.ACTIVE) {
             demoteOtherCanonicalSessions(
                 record.peerDeviceId,
@@ -36,6 +43,7 @@ internal class MapBackedCryptoSessionStore : CryptoSessionStore {
             )
         }
         records[sessionKey(record)] = copyRecord(record)
+        consumedOneTimePreKey?.let { oneTimePreKeys?.markConsumed(it) }
         CryptoSessionCanonicalInvariant.ensure(record.peerDeviceId, this)
     }
 

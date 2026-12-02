@@ -18,6 +18,8 @@ import org.yapyap.crypto.keys.SigningPrivateKey
 import org.yapyap.crypto.primitives.CryptoProvider
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.crypto.store.CryptoSessionStore
+import org.yapyap.crypto.store.OneTimePreKeyStore
+import org.yapyap.crypto.store.PeerOneTimePreKeyStore
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
@@ -30,6 +32,8 @@ import org.yapyap.routing.router.DeviceDirectory
 import org.yapyap.routing.router.DeviceRouteStore
 import org.yapyap.routing.router.TransportLimits
 import org.yapyap.testfixtures.FakeClock
+import org.yapyap.testfixtures.InMemoryOneTimePreKeyStore
+import org.yapyap.testfixtures.InMemoryPeerOneTimePreKeyStore
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.wiring.MessageLimits
 
@@ -181,6 +185,8 @@ internal fun managerForPeer(
     sessionConfig: CryptoSessionConfig = CryptoSessionConfig(),
     clock: FakeClock = FakeClock(epochSeconds(0)),
     cryptoLimits: CryptoLimits = testCryptoLimits(),
+    oneTimePreKeys: OneTimePreKeyStore = InMemoryOneTimePreKeyStore(crypto),
+    peerOneTimePreKeys: PeerOneTimePreKeyStore = InMemoryPeerOneTimePreKeyStore(),
 ): DefaultCryptoSessionManager {
     val identity = TestIdentityResolver(
         local = local,
@@ -193,6 +199,8 @@ internal fun managerForPeer(
         localIdentity = identity,
         localKeys = identity,
         peerKeys = identity,
+        oneTimePreKeys = oneTimePreKeys,
+        peerOneTimePreKeys = peerOneTimePreKeys,
         clock = clock,
         sessionConfig = MutableStateFlow(sessionConfig),
         cryptoLimits = MutableStateFlow(cryptoLimits),
@@ -237,11 +245,15 @@ internal fun cryptoHousekeepingFor(
     clock: FakeClock = FakeClock(epochSeconds(0)),
     peerDirectory: PeerKeyDirectory = FakePeerKeyDirectory(),
     signedPreKeyRotation: SignedPreKeyRotation = RecordingSignedPreKeyRotation(),
+    oneTimePreKeys: OneTimePreKeyStore = InMemoryOneTimePreKeyStore(DefaultCryptoProvider()),
+    peerOneTimePreKeys: PeerOneTimePreKeyStore = InMemoryPeerOneTimePreKeyStore(),
 ): CryptoMaintenance =
     CryptoMaintenance(
         sessionStore = sessionStore,
         peerDirectory = peerDirectory,
         signedPreKeyRotation = signedPreKeyRotation,
+        oneTimePreKeys = oneTimePreKeys,
+        peerOneTimePreKeys = peerOneTimePreKeys,
         sessionConfig = MutableStateFlow(sessionConfig),
         clock = clock,
     )

@@ -6,6 +6,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.io.files.Path
 import org.yapyap.crypto.e2ee.maintenance.CryptoMaintenance
 import org.yapyap.crypto.identity.DefaultSignedPreKeyRotation
+import org.yapyap.crypto.store.DefaultOneTimePreKeyStore
+import org.yapyap.crypto.store.DefaultPeerOneTimePreKeyStore
 import org.yapyap.crypto.e2ee.manager.DefaultCryptoSessionManager
 import org.yapyap.crypto.e2ee.session.X3dhHandshake
 import org.yapyap.crypto.signature.DefaultSignatureProvider
@@ -170,6 +172,8 @@ internal class NodeGraph(
     )
 
     // Crypto and envelope protection
+    private val oneTimePreKeys = DefaultOneTimePreKeyStore(database, vault.keyStore, crypto)
+    private val peerOneTimePreKeys = DefaultPeerOneTimePreKeyStore(database)
     private val cryptoSessionManager = DefaultCryptoSessionManager(
         crypto = crypto,
         x3dh = X3dhHandshake(crypto),
@@ -177,6 +181,8 @@ internal class NodeGraph(
         localIdentity = localIdentity,
         localKeys = localKeys,
         peerKeys = peerKeys,
+        oneTimePreKeys = oneTimePreKeys,
+        peerOneTimePreKeys = peerOneTimePreKeys,
         cryptoLimits = config.cryptoLimits,
         sessionConfig = config.cryptoConfig,
     )
@@ -269,7 +275,14 @@ internal class NodeGraph(
     private val maintenance = MaintenanceScheduler(
         tasks = listOf(
             PacketStoreMaintenance(packetOutbox, packetDeduplicator, config.routerConfig)::run,
-            CryptoMaintenance(cryptoSessionStore, identityStore, signedPreKeyRotation, config.cryptoConfig)::run,
+            CryptoMaintenance(
+                sessionStore = cryptoSessionStore,
+                peerDirectory = identityStore,
+                signedPreKeyRotation = signedPreKeyRotation,
+                oneTimePreKeys = oneTimePreKeys,
+                peerOneTimePreKeys = peerOneTimePreKeys,
+                sessionConfig = config.cryptoConfig,
+            )::run,
             SignedPreKeyPublisher(signedPreKeyRotation, globalEventProjector, identityStore)::run,
         ),
         config = config.orchestratorConfig,

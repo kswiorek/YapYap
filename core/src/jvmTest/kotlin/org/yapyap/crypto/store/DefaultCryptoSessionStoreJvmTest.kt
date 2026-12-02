@@ -8,6 +8,7 @@ import org.yapyap.crypto.e2ee.session.RatchetSkippedKeyId
 import org.yapyap.crypto.e2ee.session.SessionRole
 import org.yapyap.crypto.e2ee.session.SessionStatus
 import org.yapyap.crypto.e2ee.session.X3dhMode
+import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.persistence.DatabaseConnection
 import org.yapyap.persistence.FixtureAccountId
 import org.yapyap.persistence.FixtureDevicePeerId
@@ -16,11 +17,13 @@ import org.yapyap.persistence.openMemoryDatabase
 import org.yapyap.persistence.seedLocalAccountAndDevice
 import org.yapyap.persistence.seedPeerDevice
 import org.yapyap.protocol.PeerId
+import org.yapyap.testfixtures.InMemoryKeyStore
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -62,6 +65,59 @@ class DefaultCryptoSessionStoreJvmTest {
         assertEquals(SessionStatus.SUPERSEDED, superseded.meta.status)
         assertEquals(epochSeconds(3_000L), superseded.meta.updatedAt)
         assertEquals(SessionStatus.ACTIVE, store.loadSessions(peer).single { it.meta.sessionGeneration == 1 }.meta.status)
+    }
+
+    @Test
+    fun save_withConsumedOneTimePreKey_marksItConsumedWithTheSession() = runTest {
+        connection = openMemoryDatabase()
+        val db = connection!!.database
+        seedLocalAccountAndDevice(db, FixtureAccountId, FixtureDevicePeerId)
+        seedPeerDevice(db, FixtureAccountId, FixtureRemotePeerId)
+        val keyStore = InMemoryKeyStore()
+        val oneTimePreKeys = DefaultOneTimePreKeyStore(db, keyStore, DefaultCryptoProvider())
+        val store = DefaultCryptoSessionStore(db)
+        val peer = FixtureRemotePeerId
+        val offer = oneTimePreKeys.offerFor(peer)
+
+        store.save(sampleRecord(peer, generation = 1, status = SessionStatus.ACTIVE), offer.id)
+
+        assertEquals(1, store.loadSessions(peer).size)
+        assertNull(oneTimePreKeys.findReserved(offer.id, peer))
+        assertEquals(listOf(offer.id), oneTimePreKeys.ids())
+        oneTimePreKeys.finishConsumed()
+        assertTrue(oneTimePreKeys.ids().isEmpty())
+    }
+
+    @Test
+    fun save_withoutConsumedOneTimePreKey_leavesTheReservation() = runTest {
+        connection = openMemoryDatabase()
+        val db = connection!!.database
+        seedLocalAccountAndDevice(db, FixtureAccountId, FixtureDevicePeerId)
+        seedPeerDevice(db, FixtureAccountId, FixtureRemotePeerId)
+        val oneTimePreKeys = DefaultOneTimePreKeyStore(db, InMemoryKeyStore(), DefaultCryptoProvider())
+        val store = DefaultCryptoSessionStore(db)
+        val peer = FixtureRemotePeerId
+        val offer = oneTimePreKeys.offerFor(peer)
+
+        store.save(sampleRecord(peer, generation = 1, status = SessionStatus.ACTIVE))
+
+        assertEquals(offer.id, oneTimePreKeys.findReserved(offer.id, peer)?.id)
+    }
+
+    @Test
+    fun save_failingSessionWrite_doesNotConsumeTheOneTimePreKey() = runTest {
+        connection = openMemoryDatabase()
+        val db = connection!!.database
+        seedLocalAccountAndDevice(db, FixtureAccountId, FixtureDevicePeerId)
+        seedPeerDevice(db, FixtureAccountId, FixtureRemotePeerId)
+        val oneTimePreKeys = DefaultOneTimePreKeyStore(db, InMemoryKeyStore(), DefaultCryptoProvider())
+        val store = DefaultCryptoSessionStore(db)
+        val offer = oneTimePreKeys.offerFor(FixtureRemotePeerId)
+        val unknownPeer = PeerId("fixtureunknownpeeriddddddddddddddddddddddddddddddddddddddddd")
+
+        assertFails { store.save(sampleRecord(unknownPeer, generation = 1, status = SessionStatus.ACTIVE), offer.id) }
+
+        assertEquals(offer.id, oneTimePreKeys.findReserved(offer.id, FixtureRemotePeerId)?.id)
     }
 
     @Test

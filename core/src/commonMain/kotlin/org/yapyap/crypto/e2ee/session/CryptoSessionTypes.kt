@@ -1,6 +1,8 @@
 package org.yapyap.crypto.e2ee.session
 
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.identity.EncryptionPublicKey
+import org.yapyap.protocol.identity.OneTimePreKeyId
 import kotlin.time.Instant
 
 /**
@@ -15,6 +17,8 @@ internal object CryptoWireLimits {
     const val MAX_DH_PUBLIC_KEY_BYTES: Int = 64
     const val MAX_X3DH_EPHEMERAL_KEY_BYTES: Int = 64
     const val MAX_STRING_ID_BYTES: Int = 256
+    const val MAX_OPK_ID_BYTES: Int = 64
+    const val MAX_OPK_PUBLIC_KEY_BYTES: Int = 64
     const val MAX_SKIPPED_KEYS_COUNT: Int = 256
 
     fun requireDhPublicKeySize(size: Int) {
@@ -26,6 +30,16 @@ internal object CryptoWireLimits {
     fun requireX3dhEphemeralKeySize(size: Int) {
         require(size in 1..MAX_X3DH_EPHEMERAL_KEY_BYTES) {
             "X3DH ephemeral key size $size exceeds max $MAX_X3DH_EPHEMERAL_KEY_BYTES"
+        }
+    }
+
+    fun requireOpkIdSize(size: Int) {
+        require(size in 1..MAX_OPK_ID_BYTES) { "OPK id size $size exceeds max $MAX_OPK_ID_BYTES" }
+    }
+
+    fun requireOpkPublicKeySize(size: Int) {
+        require(size in 1..MAX_OPK_PUBLIC_KEY_BYTES) {
+            "OPK public key size $size exceeds max $MAX_OPK_PUBLIC_KEY_BYTES"
         }
     }
 
@@ -60,11 +74,31 @@ internal sealed interface RatchetInnerPlaintext {
 
     data class Payload(override val bytes: ByteArray) : RatchetInnerPlaintext
 
+    /** Application bytes plus the sender's one-time prekey reserved for our next handshake to it. */
+    data class WithOpkOffer(
+        override val bytes: ByteArray,
+        val offer: OpkOffer,
+    ) : RatchetInnerPlaintext
+
     companion object {
-        /** Bytes added by the wire codec around the application plaintext: kind(1) + length prefix(4). */
-        const val ENCODED_OVERHEAD: Int = 5
+        /**
+         * Bytes added by the wire codec around the application plaintext, worst case (an OPK offer
+         * attached): kind(1) + length prefix(4) + opkId(4 + 64) + opkPublicKey(4 + 64).
+         */
+        const val ENCODED_OVERHEAD: Int = 141
     }
 }
+
+/**
+ * A one-time prekey the sender reserved for the receiving device (docs/e2ee.md "One-time
+ * prekeys"): the receiver uses it for its next session bootstrap to the sender (4-DH). It arrives
+ * inside an authenticated ratchet message, so it carries no signature; the receiver only checks
+ * that [id] derives from [publicKey].
+ */
+internal data class OpkOffer(
+    val id: OneTimePreKeyId,
+    val publicKey: EncryptionPublicKey,
+)
 
 internal data class CryptoSessionRecord(
     val peerDeviceId: PeerId,
