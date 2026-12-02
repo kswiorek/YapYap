@@ -41,10 +41,8 @@ allocated, and the body decoder must consume exactly `bodyLength` bytes.
   a PING carries at most `MAX_PING_ROOMS` rooms and a room starts with at most `MAX_ROOM_CREATED_MEMBERS` members;
   `ByteReader.readCount` checks a count against its bound and the remaining bytes before allocating. Senders cap their
   own lists at the same bounds.
-- No layout older than this one is readable. Nothing migrates or resets old rows automatically: a pre-release
-  database written before node format 1 (its DAG rows, and any queued or deduplicated old-layout envelopes) does
-  not decode and must be deleted by hand before first start. The migration only adds columns, and the reprojector
-  only revisits rows that still decode.
+- No layout older than this one is readable. The schema has no migrations yet: a database written by an
+  earlier schema version is refused at open and the app's data has to be cleared, so no old-layout rows survive.
 
 ### Bodies this device cannot read
 
@@ -63,7 +61,7 @@ around an event the device cannot interpret could silently change identity or me
 ## 3. Transient bytes
 
 Outbox, dedup and file-transfer rows hold short-lived envelopes, not history. A breaking wire change may clear
-them in its migration; the pull path recovers anything lost. Only signed history needs decoders kept forever.
+them (once migrations exist, in its migration); the pull path recovers anything lost. Only signed history needs decoders kept forever.
 
 ## 4. Projections and reprojection
 
@@ -82,7 +80,7 @@ plus `message_attachments` and `message_fts` (§5).
   both use it, so a row is never projected two ways.
 - `CURRENT_PROJECTION_VERSION` is bumped whenever the projection changes (a new column, a decoder fix, a new body
   decoder that can read rows previously `UNREADABLE`).
-- SQL migrations only change shape: new columns are added nullable / defaulted, with `projection_version` left
+- SQL migrations (once they exist) only change shape: new columns are added nullable / defaulted, with `projection_version` left
   behind. They never try to decode blobs.
 - At node start the `MessageReprojector` (orchestrator, started by the node graph before the router) re-decodes every row with
   `projection_version < CURRENT_PROJECTION_VERSION` in batches, one transaction per batch, and rewrites its
@@ -122,5 +120,5 @@ CREATE VIRTUAL TABLE message_fts USING fts5(
 - Cost: the member-era walk of the visibility rule covers only REMOVED members of rooms that hold a match, not every
   removed member of every room.
 - Every platform's SQLite driver must provide FTS5 (desktop SQLCipher does; the Android and iOS drivers must be
-  built with it) or the schema and migration fail at open.
+  built with it) or the schema fails at open.
 - The index lives inside the SQLCipher database: plaintext exists only encrypted at rest.

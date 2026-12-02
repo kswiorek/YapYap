@@ -2,6 +2,8 @@ package org.yapyap.orchestrator.identity
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
+import org.yapyap.crypto.identity.SignedPreKeyStatus
+import org.yapyap.crypto.identity.StoredSignedPreKey
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
@@ -21,12 +23,14 @@ import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.SignedPreKey
 import org.yapyap.protocol.identity.SignedPreKeyId
 import org.yapyap.protocol.identity.SigningPublicKey
+import kotlin.time.Clock
 import kotlin.time.Instant
 
 internal class DefaultIdentityStore(
     private val database: YapYapDatabase,
     private val deviceType: DeviceType,
     private val defaults: DeviceRecordDefaults = DeviceRecordDefaults(),
+    private val clock: Clock = Clock.System,
     private val dbDispatcher: CoroutineDispatcher = databaseDispatcher,
 ) : IdentityStore {
 
@@ -112,7 +116,6 @@ internal class DefaultIdentityStore(
                     signing_pub_key = signingPublicKey,
                     encryption_pub_key = encryptionPublicKey,
                     status = status,
-                    current_signed_prekey_id = existing?.current_signed_prekey_id,
                     provisional = false,
                 )
                 if (existing?.is_local_device == true) {
@@ -215,7 +218,6 @@ internal class DefaultIdentityStore(
                     signing_pub_key = existing.signing_pub_key,
                     encryption_pub_key = existing.encryption_pub_key,
                     status = IdentityStatus.BANNED,
-                    current_signed_prekey_id = existing.current_signed_prekey_id,
                     provisional = false,
                 )
             }
@@ -309,10 +311,9 @@ internal class DefaultIdentityStore(
                     signing_pub_key = identity.signingKey,
                     encryption_pub_key = identity.encryptionKey,
                     status = IdentityStatus.ACTIVE,
-                    current_signed_prekey_id = identity.signedPreKey?.id,
                     provisional = provisional,
                 )
-                identity.signedPreKey?.let { spk -> persistSignedPreKey(spk, createdAt = Instant.DISTANT_PAST) }
+                identity.signedPreKey?.let { spk -> activateSignedPreKeyLocked(spk, isLocal = true) }
             }
             AppLog.info(
                 component = LogComponent.DATABASE,
@@ -459,10 +460,9 @@ internal class DefaultIdentityStore(
                     signing_pub_key = identity.signingKey,
                     encryption_pub_key = identity.encryptionKey,
                     status = IdentityStatus.ACTIVE,
-                    current_signed_prekey_id = null,
                     provisional = provisional,
                 )
-                identity.signedPreKey?.let { spk -> persistSignedPreKey(spk, createdAt = Instant.DISTANT_PAST) }
+                identity.signedPreKey?.let { spk -> activateSignedPreKeyLocked(spk, isLocal = false) }
             }
         }
     }
@@ -488,10 +488,9 @@ internal class DefaultIdentityStore(
                     signing_pub_key = identity.signingKey,
                     encryption_pub_key = identity.encryptionKey,
                     status = IdentityStatus.ACTIVE,
-                    current_signed_prekey_id = null,
                     provisional = true,
                 )
-                identity.signedPreKey?.let { spk -> persistSignedPreKey(spk, createdAt = Instant.DISTANT_PAST) }
+                identity.signedPreKey?.let { spk -> activateSignedPreKeyLocked(spk, isLocal = false) }
             }
             AppLog.info(
                 component = LogComponent.DATABASE,
@@ -517,31 +516,66 @@ internal class DefaultIdentityStore(
             database.identityQueries.selectSignedPreKeyIdsForDevice(deviceId).executeAsList()
         }
 
-    override suspend fun insertSignedPreKey(spk: SignedPreKey, createdAt: Instant) {
+    override suspend fun insertPendingSignedPreKey(spk: SignedPreKey, createdAt: Instant) {
         withContext(dbDispatcher) {
             database.identityQueries.insertSignedPreKey(
                 spk_id = spk.id,
                 device_id = spk.deviceId,
                 public_key = spk.publicKey,
                 signature = spk.signature,
-                is_active = true,
+                status = SignedPreKeyStatus.PENDING,
                 created_at_epoch_seconds = createdAt,
+                activated_at_epoch_seconds = null,
+                retired_at_epoch_seconds = null,
+                published_at_epoch_seconds = null,
             )
         }
     }
 
-    override suspend fun upsertDeviceSignedPreKey(spk: SignedPreKey) {
+    override suspend fun getLocalSignedPreKeys(): List<StoredSignedPreKey> =
         withContext(dbDispatcher) {
-            database.transaction {
-                database.identityQueries.deactivateSignedPreKeysForDevice(spk.deviceId)
-                persistSignedPreKey(spk, createdAt = Instant.DISTANT_PAST)
+            val local = database.identityQueries.selectLocalDevice().executeAsOneOrNull()
+                ?: return@withContext emptyList()
+            database.identityQueries.selectSignedPreKeysForDevice(local.device_id).executeAsList().map {
+                StoredSignedPreKey(
+                    preKey = it.toSignedPreKey(),
+                    status = it.status,
+                    createdAt = it.created_at_epoch_seconds,
+                    activatedAt = it.activated_at_epoch_seconds,
+                    retiredAt = it.retired_at_epoch_seconds,
+                    publishedAt = it.published_at_epoch_seconds,
+                )
             }
-            AppLog.info(
-                component = LogComponent.DATABASE,
-                event = LogEvent.IDENTITY_DEVICE_RECORD_CREATED,
-                message = "Updated device signed prekey",
-                fields = mapOf("deviceId" to spk.deviceId, "signedPreKeyId" to spk.id),
-            )
+        }
+
+    override suspend fun markSignedPreKeyPublished(id: SignedPreKeyId, publishedAt: Instant) {
+        withContext(dbDispatcher) {
+            database.identityQueries.markSignedPreKeyPublished(publishedAt = publishedAt, spkId = id)
+        }
+    }
+
+    override suspend fun deleteLocalSignedPreKey(id: SignedPreKeyId) {
+        withContext(dbDispatcher) {
+            database.identityQueries.deleteSignedPreKey(id)
+        }
+    }
+
+    override suspend fun setDeviceSignedPreKey(spk: SignedPreKey) {
+        withContext(dbDispatcher) {
+            var changed = false
+            database.transaction {
+                val device = database.identityQueries.selectDeviceById(spk.deviceId).executeAsOneOrNull()
+                    ?: return@transaction
+                changed = activateSignedPreKeyLocked(spk, isLocal = device.is_local_device)
+            }
+            if (changed) {
+                AppLog.info(
+                    component = LogComponent.DATABASE,
+                    event = LogEvent.IDENTITY_DEVICE_RECORD_CREATED,
+                    message = "Updated device signed prekey",
+                    fields = mapOf("deviceId" to spk.deviceId, "signedPreKeyId" to spk.id),
+                )
+            }
         }
     }
 
@@ -602,22 +636,45 @@ internal class DefaultIdentityStore(
         }
 
 
-    /** Stores [spk] as the device's active prekey. Must run on [dbDispatcher]. */
-    private fun persistSignedPreKey(spk: SignedPreKey, createdAt: Instant) {
-        database.identityQueries.insertSignedPreKey(
+    /**
+     * Makes [spk] the device's ACTIVE prekey; returns false when it already was. This device's
+     * previous ACTIVE row is RETIRED (kept for the grace period) and a matching PENDING row is
+     * promoted; a peer keeps only its current row. Must run inside a transaction on [dbDispatcher].
+     */
+    private fun activateSignedPreKeyLocked(spk: SignedPreKey, isLocal: Boolean): Boolean {
+        val queries = database.identityQueries
+        val active = queries.selectActiveSignedPreKeyForDevice(spk.deviceId).executeAsOneOrNull()
+        if (active?.spk_id == spk.id) return false
+        val now = clock.now()
+        if (isLocal) {
+            active?.let { queries.retireSignedPreKey(retiredAt = now, spkId = it.spk_id) }
+            if (queries.selectSignedPreKeyById(spk.id).executeAsOneOrNull() != null) {
+                queries.activateSignedPreKey(activatedAt = now, spkId = spk.id)
+                return true
+            }
+            // The chain names a prekey of ours we no longer hold (its row is gone, so its private
+            // half most likely too): handshakes against it will DEFER until the next rotation.
+            AppLog.warn(
+                component = LogComponent.DATABASE,
+                event = LogEvent.KEY_LOOKUP_MISS,
+                message = "Chain activated a local signed prekey with no stored row",
+                fields = mapOf("deviceId" to spk.deviceId, "signedPreKeyId" to spk.id),
+            )
+        } else {
+            queries.deleteSignedPreKeysForDevice(spk.deviceId)
+        }
+        queries.insertSignedPreKey(
             spk_id = spk.id,
             device_id = spk.deviceId,
             public_key = spk.publicKey,
             signature = spk.signature,
-            is_active = true,
-            // Chain-derived SPKs carry no timestamp (AddDevice has none). Nothing reads peer
-            // SPK age; local rotation is clock-driven on its own rows.
-            created_at_epoch_seconds = createdAt,
+            status = SignedPreKeyStatus.ACTIVE,
+            created_at_epoch_seconds = now,
+            activated_at_epoch_seconds = now,
+            retired_at_epoch_seconds = null,
+            published_at_epoch_seconds = null,
         )
-        database.identityQueries.updateDeviceCurrentSignedPreKey(
-            current_signed_prekey_id = spk.id,
-            device_id = spk.deviceId,
-        )
+        return true
     }
 
     private fun Accounts.toIdentity(): AccountIdentity =

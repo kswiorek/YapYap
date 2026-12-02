@@ -4,12 +4,15 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.io.files.Path
+import org.yapyap.crypto.e2ee.CryptoPeerLocks
 import org.yapyap.crypto.e2ee.maintenance.CryptoMaintenance
+import org.yapyap.crypto.identity.DefaultSignedPreKeyRotation
+import org.yapyap.crypto.store.DefaultOneTimePreKeyStore
+import org.yapyap.crypto.store.DefaultPeerOneTimePreKeyStore
 import org.yapyap.crypto.e2ee.manager.DefaultCryptoSessionManager
 import org.yapyap.crypto.e2ee.session.X3dhHandshake
 import org.yapyap.crypto.signature.DefaultSignatureProvider
 import org.yapyap.crypto.store.DefaultCryptoSessionStore
-import org.yapyap.crypto.store.DefaultOpkRepository
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
@@ -37,6 +40,7 @@ import org.yapyap.orchestrator.file.receive.ReceivePaths
 import org.yapyap.orchestrator.fold.global.DefaultGlobalEventProjector
 import org.yapyap.orchestrator.fold.room.DefaultRoomEventProjector
 import org.yapyap.orchestrator.maintenance.MaintenanceScheduler
+import org.yapyap.orchestrator.runtime.identity.SignedPreKeyPublisher
 import org.yapyap.orchestrator.onboarding.DefaultOnboardingProvider
 import org.yapyap.orchestrator.onboarding.DefaultRecoveryResponder
 import org.yapyap.orchestrator.onboarding.LocalSetup
@@ -120,7 +124,6 @@ internal class NodeGraph(
     private val packetDeduplicator = DefaultPacketDeduplicator(database)
     private val packetOutbox = DefaultPacketOutbox(database)
     private val cryptoSessionStore = DefaultCryptoSessionStore(database)
-    private val opkRepository = DefaultOpkRepository(database, vault.keyStore, crypto, localDeviceId)
     private val messageRepository = DefaultMessageRepository(database)
     private val deliveryRepository = DefaultMessageDeliveryRepository(database)
     private val causalHoldRepository = DefaultCausalHoldRepository(database)
@@ -171,6 +174,9 @@ internal class NodeGraph(
     )
 
     // Crypto and envelope protection
+    private val cryptoPeerLocks = CryptoPeerLocks()
+    private val oneTimePreKeys = DefaultOneTimePreKeyStore(database, vault.keyStore, crypto)
+    private val peerOneTimePreKeys = DefaultPeerOneTimePreKeyStore(database)
     private val cryptoSessionManager = DefaultCryptoSessionManager(
         crypto = crypto,
         x3dh = X3dhHandshake(crypto),
@@ -178,9 +184,11 @@ internal class NodeGraph(
         localIdentity = localIdentity,
         localKeys = localKeys,
         peerKeys = peerKeys,
-        opkRepository = opkRepository,
+        oneTimePreKeys = oneTimePreKeys,
+        peerOneTimePreKeys = peerOneTimePreKeys,
         cryptoLimits = config.cryptoLimits,
         sessionConfig = config.cryptoConfig,
+        peerLocks = cryptoPeerLocks,
     )
     private val signatureProvider = DefaultSignatureProvider(localKeys, peerKeys, crypto)
     private val ratchet = RatchetSealer(cryptoSessionManager)
@@ -190,14 +198,6 @@ internal class NodeGraph(
         message = RatchetMessageProtection(ratchet),
         bootstrap = BootstrapProtection(crypto, vault.bootstrapSessionStore),
         file = RatchetFileProtection(ratchet, crypto),
-    )
-
-    private val maintenance = MaintenanceScheduler(
-        tasks = listOf(
-            PacketStoreMaintenance(packetOutbox, packetDeduplicator, config.routerConfig)::run,
-            CryptoMaintenance(cryptoSessionStore, opkRepository, config.cryptoConfig)::run,
-        ),
-        config = config.orchestratorConfig,
     )
 
     // Router, with the orchestrator-side content it advertises and serves
@@ -269,6 +269,30 @@ internal class NodeGraph(
         roomRepository = roomRepository,
         messageCarrier = router.messages,
         cryptoProvider = crypto,
+    )
+
+    // Maintenance (after the projector: signed-prekey rotation publishes through it)
+    private val signedPreKeyRotation = DefaultSignedPreKeyRotation(
+        store = identityStore,
+        provisioning = vault.identityProvisioning,
+        keyStore = vault.keyStore,
+        config = config.cryptoConfig,
+    )
+    private val maintenance = MaintenanceScheduler(
+        tasks = listOf(
+            PacketStoreMaintenance(packetOutbox, packetDeduplicator, config.routerConfig)::run,
+            CryptoMaintenance(
+                sessionStore = cryptoSessionStore,
+                peerDirectory = identityStore,
+                signedPreKeyRotation = signedPreKeyRotation,
+                oneTimePreKeys = oneTimePreKeys,
+                peerOneTimePreKeys = peerOneTimePreKeys,
+                sessionConfig = config.cryptoConfig,
+                peerLocks = cryptoPeerLocks,
+            )::run,
+            SignedPreKeyPublisher(signedPreKeyRotation, globalEventProjector, identityStore)::run,
+        ),
+        config = config.orchestratorConfig,
     )
 
     // Room membership plane: sole writer of chain-derived chat-room membership.

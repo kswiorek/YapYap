@@ -26,6 +26,7 @@ import org.yapyap.protocol.envelopes.Invite
 import org.yapyap.protocol.envelopes.RecoveryRequest
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
+import org.yapyap.protocol.identity.SignedPreKey
 import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.testfixtures.FakeIdentityResolver
@@ -63,6 +64,7 @@ private class RecordingProjector : GlobalEventProjector {
         removedSuccessors += successorAccountId
     }
 
+    override suspend fun publishSetSignedPreKey(spk: SignedPreKey) = Unit
     override suspend fun publishRemoveDevice(targetDeviceId: PeerId) {
         if (frontierUnavailable) throw DagException.FrontierUnavailable(RoomId.GLOBAL)
         removedDevices += targetDeviceId
@@ -88,7 +90,7 @@ private class FakeProvisioning : IdentityProvisioning {
     override suspend fun importLocalAccountFromRecovery(recoveryKey: String): AccountIdentity =
         error("not used")
 
-    override suspend fun provisionSignedPreKey(): LocalSignedPreKey = error("not used")
+    override suspend fun provisionPendingSignedPreKey(): LocalSignedPreKey = error("not used")
 }
 
 class DefaultAccountServiceTest {

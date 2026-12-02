@@ -29,8 +29,9 @@ internal interface LocalIdentity {
 }
 
 /**
- * The local identity rows. Written only during setup (identity provisioning) and by boot's rebind
- * repair; the fold keeps the chain-derived columns current through its own writer.
+ * The local identity rows. Written during setup (identity provisioning), by signed-prekey rotation
+ * (pending rows, publication, deletion after the grace period) and by boot's rebind repair; the
+ * fold keeps the chain-derived columns current through its own writer.
  */
 internal interface LocalIdentityStore {
     suspend fun getLocalDeviceIdentity(): DeviceIdentity?
@@ -45,8 +46,17 @@ internal interface LocalIdentityStore {
         provisional: Boolean = true,
     )
 
-    /** Stores one of our own prekeys as active (rotation does not yet retire the previous one). */
-    suspend fun insertSignedPreKey(spk: SignedPreKey, createdAt: Instant)
+    /** Stores one of our own prekeys as unpublished ([SignedPreKeyStatus.PENDING]); the fold activates it. */
+    suspend fun insertPendingSignedPreKey(spk: SignedPreKey, createdAt: Instant)
+
+    /** This device's signed prekeys in every state, with their rotation timestamps. */
+    suspend fun getLocalSignedPreKeys(): List<StoredSignedPreKey>
+
+    /** Records that the `SetSignedPreKey` for our pending prekey [id] was appended to the chain. */
+    suspend fun markSignedPreKeyPublished(id: SignedPreKeyId, publishedAt: Instant)
+
+    /** Deletes one of our own prekey rows (a retired key past its grace period). */
+    suspend fun deleteLocalSignedPreKey(id: SignedPreKeyId)
 
     /** All signed-prekey ids registered for a device (keystore cleanup at wipe). */
     suspend fun getSignedPreKeyIds(deviceId: PeerId): List<SignedPreKeyId>

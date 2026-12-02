@@ -399,8 +399,8 @@ internal class TestPeerKeys(
     override suspend fun localAccountSigningKey(): SigningPrivateKey =
         error("no account key in tests")
 
-    override suspend fun getCurrentLocalSignedPreKey(): LocalSignedPreKey = localSpk
-    override suspend fun resolveLocalSignedPreKey(id: SignedPreKeyId): LocalSignedPreKey = localSpk
+    override suspend fun findLocalSignedPreKey(id: SignedPreKeyId): LocalSignedPreKey? =
+        localSpk.takeIf { it.id == id }
 }
 
 /** In-memory packet outbox mirroring the SQL semantics the transfer engine relies on. */

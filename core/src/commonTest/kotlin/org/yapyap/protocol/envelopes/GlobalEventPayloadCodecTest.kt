@@ -2,6 +2,7 @@ package org.yapyap.protocol.envelopes
 
 import kotlinx.coroutines.test.runTest
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
+import org.yapyap.protocol.ByteWriter
 import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.identity.SigningPublicKey
@@ -125,5 +126,62 @@ class GlobalEventPayloadCodecTest {
                 event.signedPreKeySignature!!,
             ),
         )
+    }
+
+    private fun rawSetSignedPreKey(publicKey: ByteArray, signature: ByteArray): ByteArray {
+        val writer = ByteWriter(1 + 8 + publicKey.size + signature.size)
+        writer.writeByte(GlobalEventKind.SET_SIGNED_PRE_KEY.wireValue)
+        writer.writeByteArray(publicKey)
+        writer.writeByteArray(signature)
+        return writer.toByteArray()
+    }
+
+    @Test
+    fun setSignedPreKey_encodeDecode_roundTrip() = runTest {
+        val spk = crypto.generateEncryptionKeyPair()
+        val signing = crypto.generateSigningKeyPair()
+        val original = GlobalEventPayload.SetSignedPreKey(
+            publicKey = spk.publicKey.bytes,
+            signature = crypto.signDetached(signing.privateKey, spk.publicKey.bytes),
+        )
+        val decoded = GlobalEventPayload.SetSignedPreKey.decode(original.encode())
+        assertEquals(original, decoded)
+        assertEquals(GlobalEventKind.SET_SIGNED_PRE_KEY, decoded.kind)
+        assertEquals(original, GlobalEventPayload.decode(original.encode()))
+    }
+
+    @Test
+    fun setSignedPreKey_init_rejectsEmptyOrOversizeFields() {
+        val ok = ByteArray(32) { 1 }
+        assertFailsWith<IllegalArgumentException> { GlobalEventPayload.SetSignedPreKey(ByteArray(0), ok) }
+        assertFailsWith<IllegalArgumentException> { GlobalEventPayload.SetSignedPreKey(ok, ByteArray(0)) }
+        val tooLong = ByteArray(GlobalEventPayload.SetSignedPreKey.MAX_KEY_BYTES + 1)
+        assertFailsWith<IllegalArgumentException> { GlobalEventPayload.SetSignedPreKey(tooLong, ok) }
+        assertFailsWith<IllegalArgumentException> { GlobalEventPayload.SetSignedPreKey(ok, tooLong) }
+    }
+
+    @Test
+    fun setSignedPreKey_decode_rejectsOversizeAndEmptyFields() {
+        val ok = ByteArray(32) { 1 }
+        val tooLong = ByteArray(GlobalEventPayload.SetSignedPreKey.MAX_KEY_BYTES + 1)
+        assertFailsWith<IllegalArgumentException> {
+            GlobalEventPayload.SetSignedPreKey.decode(rawSetSignedPreKey(tooLong, ok))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            GlobalEventPayload.SetSignedPreKey.decode(rawSetSignedPreKey(ok, tooLong))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            GlobalEventPayload.SetSignedPreKey.decode(rawSetSignedPreKey(ByteArray(0), ok))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            GlobalEventPayload.SetSignedPreKey.decode(rawSetSignedPreKey(ok, ByteArray(0)))
+        }
+    }
+
+    @Test
+    fun setSignedPreKey_decode_rejectsTrailingBytes() {
+        val ok = ByteArray(32) { 1 }
+        val bytes = GlobalEventPayload.SetSignedPreKey(ok, ok).encode() + byteArrayOf(0)
+        assertFailsWith<IllegalArgumentException> { GlobalEventPayload.SetSignedPreKey.decode(bytes) }
     }
 }

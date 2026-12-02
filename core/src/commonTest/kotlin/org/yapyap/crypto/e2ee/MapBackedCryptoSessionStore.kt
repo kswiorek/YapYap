@@ -6,47 +6,63 @@ import org.yapyap.crypto.e2ee.session.SessionStatus
 import org.yapyap.crypto.store.CryptoSessionCanonicalInvariant
 import org.yapyap.crypto.store.CryptoSessionStore
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.identity.OneTimePreKeyId
+import org.yapyap.testfixtures.InMemoryOneTimePreKeyStore
 import kotlin.time.Instant
 
-/** In-memory [org.yapyap.crypto.store.CryptoSessionStore] for unit tests. */
-internal class MapBackedCryptoSessionStore : CryptoSessionStore {
+/**
+ * In-memory [org.yapyap.crypto.store.CryptoSessionStore] for unit tests. A save naming a consumed
+ * one-time prekey marks it consumed in [oneTimePreKeys], as the SQL-backed store does.
+ */
+internal class MapBackedCryptoSessionStore(
+    private val oneTimePreKeys: InMemoryOneTimePreKeyStore? = null,
+) : CryptoSessionStore {
     private val records = mutableMapOf<SessionKey, CryptoSessionRecord>()
+    private val initiatorGenerationMarks = mutableMapOf<String, Int>()
 
-    override suspend fun loadActiveCanonical(peerDeviceId: PeerId, sessionEpoch: Int): CryptoSessionRecord? =
-        records.values
+    /** Number of [loadSessions] and [loadActiveCanonical] calls, for tests asserting a path does not read. */
+    var loadCount: Int = 0
+        private set
+
+    /** Number of [save] calls. */
+    var saveCount: Int = 0
+        private set
+
+    override suspend fun loadActiveCanonical(peerDeviceId: PeerId): CryptoSessionRecord? {
+        loadCount++
+        return records.values
             .firstOrNull {
                 it.peerDeviceId == peerDeviceId &&
-                        it.sessionEpoch == sessionEpoch &&
                         it.canonical &&
                         it.meta.status == SessionStatus.ACTIVE
             }
             ?.let { copyRecord(it) }
+    }
 
-    override suspend fun loadSessions(peerDeviceId: PeerId, sessionEpoch: Int): List<CryptoSessionRecord> =
-        records.values
-            .filter { it.peerDeviceId == peerDeviceId && it.sessionEpoch == sessionEpoch }
+    override suspend fun loadSessions(peerDeviceId: PeerId): List<CryptoSessionRecord> {
+        loadCount++
+        return records.values
+            .filter { it.peerDeviceId == peerDeviceId }
             .sortedWith(compareBy({ it.meta.sessionGeneration }, { it.meta.role.name }))
             .map { copyRecord(it) }
+    }
 
-    override suspend fun save(record: CryptoSessionRecord) {
-        if (record.canonical &&
-            (record.meta.status == SessionStatus.ACTIVE || record.meta.status == SessionStatus.PENDING)
-        ) {
+    override suspend fun save(record: CryptoSessionRecord, consumedOneTimePreKey: OneTimePreKeyId?) {
+        saveCount++
+        if (record.canonical && record.meta.status == SessionStatus.ACTIVE) {
             demoteOtherCanonicalSessions(
                 record.peerDeviceId,
-                record.sessionEpoch,
                 exceptRole = record.meta.role,
                 exceptGeneration = record.meta.sessionGeneration,
             )
         }
-        val key = sessionKey(record)
-        records[key] = copyRecord(record)
-        CryptoSessionCanonicalInvariant.ensure(record.peerDeviceId, record.sessionEpoch, this)
+        records[sessionKey(record)] = copyRecord(record)
+        consumedOneTimePreKey?.let { oneTimePreKeys?.markConsumed(it) }
+        CryptoSessionCanonicalInvariant.ensure(record.peerDeviceId, this)
     }
 
     override suspend fun setCanonical(
         peerDeviceId: PeerId,
-        sessionEpoch: Int,
         role: SessionRole,
         sessionGeneration: Int,
         canonical: Boolean,
@@ -54,25 +70,22 @@ internal class MapBackedCryptoSessionStore : CryptoSessionStore {
         if (canonical) {
             demoteOtherCanonicalSessions(
                 peerDeviceId,
-                sessionEpoch,
                 exceptRole = role,
                 exceptGeneration = sessionGeneration,
             )
         }
-        val key = SessionKey(peerDeviceId.id, sessionEpoch, role, sessionGeneration)
+        val key = SessionKey(peerDeviceId.id, role, sessionGeneration)
         val existing = records[key] ?: return
         records[key] = existing.copy(canonical = canonical)
     }
 
     private fun demoteOtherCanonicalSessions(
         peerDeviceId: PeerId,
-        sessionEpoch: Int,
         exceptRole: SessionRole,
         exceptGeneration: Int,
     ) {
         for ((key, session) in records) {
             if (session.peerDeviceId == peerDeviceId &&
-                session.sessionEpoch == sessionEpoch &&
                 (session.meta.role != exceptRole || session.meta.sessionGeneration != exceptGeneration) &&
                 session.canonical
             ) {
@@ -81,38 +94,27 @@ internal class MapBackedCryptoSessionStore : CryptoSessionStore {
         }
     }
 
-    override suspend fun latestEncryptEpoch(peerDeviceId: PeerId): Int? =
+    override suspend fun latestGeneration(peerDeviceId: PeerId, role: SessionRole): Int? =
         records.values
-            .filter { it.peerDeviceId == peerDeviceId && it.meta.status == SessionStatus.ACTIVE }
-            .maxOfOrNull { it.sessionEpoch }
-
-    override suspend fun latestGeneration(
-        peerDeviceId: PeerId,
-        sessionEpoch: Int,
-        role: SessionRole,
-    ): Int? =
-        records.values
-            .filter {
-                it.peerDeviceId == peerDeviceId &&
-                        it.sessionEpoch == sessionEpoch &&
-                        it.meta.role == role
-            }
+            .filter { it.peerDeviceId == peerDeviceId && it.meta.role == role }
             .maxOfOrNull { it.meta.sessionGeneration }
 
-    override suspend fun listByPeer(peerDeviceId: PeerId): List<CryptoSessionRecord> =
-        records.values
-            .filter { it.peerDeviceId == peerDeviceId }
-            .map { copyRecord(it) }
-            .sortedWith(compareBy({ it.sessionEpoch }, { it.meta.sessionGeneration }, { it.meta.role.name }))
+    override suspend fun nextInitiatorGeneration(peerDeviceId: PeerId): Int {
+        val stored = records.values
+            .filter { it.peerDeviceId == peerDeviceId && it.meta.role == SessionRole.INITIATOR }
+            .maxOfOrNull { it.meta.sessionGeneration } ?: 0
+        val next = maxOf(initiatorGenerationMarks[peerDeviceId.id] ?: 0, stored) + 1
+        initiatorGenerationMarks[peerDeviceId.id] = next
+        return next
+    }
 
     override suspend fun markSuperseded(
         peerDeviceId: PeerId,
-        sessionEpoch: Int,
         role: SessionRole,
         sessionGeneration: Int,
         updatedAt: Instant,
     ) {
-        val key = SessionKey(peerDeviceId.id, sessionEpoch, role, sessionGeneration)
+        val key = SessionKey(peerDeviceId.id, role, sessionGeneration)
         val record = records[key] ?: return
         records[key] = record.copy(
             meta = record.meta.copy(
@@ -122,54 +124,25 @@ internal class MapBackedCryptoSessionStore : CryptoSessionStore {
         )
     }
 
-    override suspend fun markEpochSuperseded(
-        peerDeviceId: PeerId,
-        sessionEpoch: Int,
-        updatedAt: Instant,
-    ) {
-        for ((key, record) in records) {
-            if (record.peerDeviceId == peerDeviceId && record.sessionEpoch == sessionEpoch) {
-                records[key] = record.copy(
-                    meta = record.meta.copy(
-                        status = SessionStatus.SUPERSEDED,
-                        updatedAt = updatedAt,
-                    ),
-                )
-            }
-        }
-    }
-
     override suspend fun deleteSession(
         peerDeviceId: PeerId,
-        sessionEpoch: Int,
         role: SessionRole,
         sessionGeneration: Int,
     ) {
-        records.remove(SessionKey(peerDeviceId.id, sessionEpoch, role, sessionGeneration))
+        records.remove(SessionKey(peerDeviceId.id, role, sessionGeneration))
+    }
+
+    override suspend fun deletePeer(peerDeviceId: PeerId) {
+        records.values.removeAll { it.peerDeviceId == peerDeviceId }
+        initiatorGenerationMarks.remove(peerDeviceId.id)
     }
 
     override suspend fun listPeerDeviceIds(): List<PeerId> =
         records.values.map { it.peerDeviceId }.distinct()
 
-    override suspend fun clearOfferedOpkIds(opkIds: Collection<String>, updatedAt: Instant) {
-        if (opkIds.isEmpty()) return
-        val targetIds = opkIds.toSet()
-        for ((key, record) in records) {
-            val offeredOpkId = record.meta.offeredOpkId ?: continue
-            if (offeredOpkId !in targetIds) continue
-            records[key] = record.copy(
-                meta = record.meta.copy(
-                    offeredOpkId = null,
-                    updatedAt = updatedAt,
-                ),
-            )
-        }
-    }
-
     private fun sessionKey(record: CryptoSessionRecord): SessionKey =
         SessionKey(
             peerId = record.peerDeviceId.id,
-            epoch = record.sessionEpoch,
             role = record.meta.role,
             generation = record.meta.sessionGeneration,
         )
@@ -194,7 +167,6 @@ internal class MapBackedCryptoSessionStore : CryptoSessionStore {
 
     private data class SessionKey(
         val peerId: String,
-        val epoch: Int,
         val role: SessionRole,
         val generation: Int,
     )

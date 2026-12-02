@@ -68,7 +68,6 @@ internal class DatabaseFactory(
                     statusAdapter = EnumColumnAdapter(),
                     signing_pub_keyAdapter = SigningPublicKeyAdapter,
                     encryption_pub_keyAdapter = EncryptionPublicKeyAdapter,
-                    current_signed_prekey_idAdapter = SignedPreKeyIdAdapter,
                 ),
                 device_routesAdapter = Device_routes.Adapter(
                     device_idAdapter = PeerIdAdapter(),
@@ -87,13 +86,21 @@ internal class DatabaseFactory(
                     created_at_epoch_secondsAdapter = InstantEpochSecondsAdapter,
                     updated_at_epoch_secondsAdapter = InstantEpochSecondsAdapter,
                 ),
+                crypto_session_generationsAdapter = Crypto_session_generations.Adapter(
+                    peer_device_idAdapter = PeerIdAdapter(),
+                ),
                 one_time_prekeysAdapter = One_time_prekeys.Adapter(
                     opk_idAdapter = OneTimePreKeyIdAdapter,
+                    reserved_forAdapter = PeerIdAdapter(),
                     public_keyAdapter = EncryptionPublicKeyAdapter,
                     statusAdapter = EnumColumnAdapter(),
-                    device_idAdapter = PeerIdAdapter(),
                     created_at_epoch_secondsAdapter = InstantEpochSecondsAdapter,
-                    offered_at_epoch_secondsAdapter = InstantEpochSecondsAdapter,
+                ),
+                peer_one_time_prekeysAdapter = Peer_one_time_prekeys.Adapter(
+                    peer_device_idAdapter = PeerIdAdapter(),
+                    opk_idAdapter = OneTimePreKeyIdAdapter,
+                    public_keyAdapter = EncryptionPublicKeyAdapter,
+                    received_at_epoch_secondsAdapter = InstantEpochSecondsAdapter,
                 ),
                 room_membersAdapter = Room_members.Adapter(
                     roleAdapter = EnumColumnAdapter(),
@@ -162,7 +169,11 @@ internal class DatabaseFactory(
                     spk_idAdapter = SignedPreKeyIdAdapter,
                     public_keyAdapter = EncryptionPublicKeyAdapter,
                     device_idAdapter = PeerIdAdapter(),
+                    statusAdapter = EnumColumnAdapter(),
                     created_at_epoch_secondsAdapter = InstantEpochSecondsAdapter,
+                    activated_at_epoch_secondsAdapter = InstantEpochSecondsAdapter,
+                    retired_at_epoch_secondsAdapter = InstantEpochSecondsAdapter,
+                    published_at_epoch_secondsAdapter = InstantEpochSecondsAdapter,
                 ),
                 pending_sync_candidate_accountsAdapter = Pending_sync_candidate_accounts.Adapter(
                     sync_idAdapter = SyncIdAdapter,

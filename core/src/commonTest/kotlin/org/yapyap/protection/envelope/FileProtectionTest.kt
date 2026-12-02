@@ -3,8 +3,8 @@ package org.yapyap.protection.envelope
 import kotlinx.coroutines.test.runTest
 import org.yapyap.crypto.e2ee.MapBackedCryptoSessionStore
 import org.yapyap.crypto.e2ee.buildTestPeerIdentity
-import org.yapyap.crypto.e2ee.manager.SessionUpgradePolicy
 import org.yapyap.crypto.e2ee.managerForPeer
+import org.yapyap.crypto.e2ee.session.SessionRole
 import org.yapyap.crypto.e2ee.session.SessionStatus
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.protection.ProtectionDisposition
@@ -15,7 +15,7 @@ import org.yapyap.protocol.ContentId
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.envelopes.ByteRange
 import org.yapyap.protocol.envelopes.FileRequest
-import org.yapyap.testfixtures.InMemoryOpkRepository
+import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -176,19 +176,16 @@ class FileProtectionTest {
             local = senderPeer,
             peer = receiverPeer,
             sessionStore = MapBackedCryptoSessionStore(),
-            oneTimePreKeyStore = InMemoryOpkRepository(crypto),
         )
         val receiverSession = managerForPeer(
             crypto = crypto,
             local = receiverPeer,
             peer = senderPeer,
             sessionStore = receiverStore,
-            oneTimePreKeyStore = InMemoryOpkRepository(crypto),
-            upgradePolicy = SessionUpgradePolicy.OFFER_OPK_ON_FIRST_EPOCH1_REPLY,
         )
         val senderProtection = RatchetFileProtection(RatchetSealer(senderSession), crypto)
         val receiverProtection = RatchetFileProtection(RatchetSealer(receiverSession), crypto)
-        // Epoch 1 alive both ways, then seal under it.
+        // Session alive both ways, then seal under it.
         receiverSession.decryptMessage(
             senderPeer.device.deviceId,
             senderSession.encryptMessage(receiverPeer.device.deviceId, byteArrayOf(1)),
@@ -199,17 +196,14 @@ class FileProtectionTest {
         )
         val seal = org.yapyap.protection.sampleFileSeal(senderProtection.generateSealKey())
         val sealed = senderProtection.seal(seal, receiverPeer.device.deviceId)
-        // Promote the sender to epoch 2 and deliver there: the receiver's epoch 1
-        // goes SUPERSEDED, like a seal held past a rotation.
-        senderSession.decryptMessage(
-            receiverPeer.device.deviceId,
-            receiverSession.encryptMessage(senderPeer.device.deviceId, byteArrayOf(50)),
-        )
-        receiverSession.decryptMessage(
+        // The receiver's session is superseded, like a seal held past a rotation.
+        receiverStore.markSuperseded(
             senderPeer.device.deviceId,
-            senderSession.encryptMessage(receiverPeer.device.deviceId, byteArrayOf(3)),
+            SessionRole.RESPONDER,
+            sessionGeneration = 1,
+            updatedAt = epochSeconds(0),
         )
-        val superseded = receiverStore.loadSessions(senderPeer.device.deviceId, sessionEpoch = 1).single()
+        val superseded = receiverStore.loadSessions(senderPeer.device.deviceId).single()
         assertEquals(SessionStatus.SUPERSEDED, superseded.meta.status)
         // Still decryptable within retention.
         val opened = receiverProtection.openSeal(sealed, senderPeer.device.deviceId)

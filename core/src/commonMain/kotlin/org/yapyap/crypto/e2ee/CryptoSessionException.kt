@@ -12,8 +12,8 @@ internal sealed class CryptoSessionException(
     cause: Throwable? = null,
 ) : Exception(message, cause) {
 
-    class NoSession(peerDeviceId: PeerId, sessionEpoch: Int) :
-        CryptoSessionException("No crypto session for peer=$peerDeviceId epoch=$sessionEpoch")
+    class NoSession(peerDeviceId: PeerId) :
+        CryptoSessionException("No crypto session for peer=$peerDeviceId")
 
     class HandshakeRequired(peerDeviceId: PeerId) :
         CryptoSessionException("Handshake required for peer=$peerDeviceId")
@@ -21,14 +21,16 @@ internal sealed class CryptoSessionException(
     class HandshakeMismatch(detail: String) :
         CryptoSessionException("Handshake mismatch: $detail")
 
+    /** The handshake names a signed prekey of ours that we do not hold (deleted after its grace period, or never ours). */
+    class UnknownSignedPreKey(signedPreKeyId: String) :
+        CryptoSessionException("Unknown local signed prekey id=$signedPreKeyId")
+
+    /** A 4-DH handshake names a one-time prekey we do not hold reserved for its sender. */
+    class UnknownOneTimePreKey(oneTimePreKeyId: String) :
+        CryptoSessionException("Unknown or not reserved one-time prekey id=$oneTimePreKeyId")
+
     class MissingInitiatorEphemeral(peerDeviceId: PeerId) :
         CryptoSessionException("Missing initiator ephemeral key for peer=$peerDeviceId")
-
-    class MissingOfferedOpk(peerDeviceId: PeerId) :
-        CryptoSessionException("Missing offered OPK for peer=$peerDeviceId")
-
-    class OpkConsumeFailed(opkId: String) :
-        CryptoSessionException("Failed to consume one-time prekey id=$opkId")
 
     class MessageSkipExceeded(recvMessageNumber: Int, until: Int) :
         CryptoSessionException(

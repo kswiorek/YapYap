@@ -7,6 +7,7 @@ import kotlinx.coroutines.internal.SynchronizedObject
 import kotlinx.coroutines.internal.synchronized
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.yapyap.crypto.e2ee.CryptoPeerLocks
 import org.yapyap.crypto.CryptoException
 import org.yapyap.crypto.e2ee.CryptoSessionConfig
 import org.yapyap.crypto.e2ee.MapBackedCryptoSessionStore
@@ -111,7 +112,8 @@ import org.yapyap.routing.store.SyncAttempt
 import org.yapyap.routing.store.SyncAttemptStore
 import org.yapyap.routing.store.relayReservedBytes
 import org.yapyap.testfixtures.FakeClock
-import org.yapyap.testfixtures.InMemoryOpkRepository
+import org.yapyap.testfixtures.InMemoryOneTimePreKeyStore
+import org.yapyap.testfixtures.InMemoryPeerOneTimePreKeyStore
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.transport.tor.RecordingTorTransport
 import org.yapyap.transport.tor.transport.TorTransport
@@ -933,14 +935,13 @@ internal class FakeIdentityResolverForRouter(
         torByPeer[deviceId] = torEndpoint
     }
 
-    override suspend fun resolvePeerPreKeyBundle(deviceId: PeerId, signedPreKeyId: SignedPreKeyId?): PeerPreKeyBundle =
+    override suspend fun resolvePeerPreKeyBundle(deviceId: PeerId): PeerPreKeyBundle =
         error("not used in test")
 
-    override suspend fun getCurrentLocalSignedPreKey(): LocalSignedPreKey =
-        error("FakeIdentityResolverForRouter: signed prekey not stubbed")
+    override suspend fun currentSignedPreKeyId(deviceId: PeerId): SignedPreKeyId? =
+        error("not used")
 
-    override suspend fun resolveLocalSignedPreKey(id: SignedPreKeyId): LocalSignedPreKey =
-        error("FakeIdentityResolverForRouter: signed prekey not stubbed")
+    override suspend fun findLocalSignedPreKey(id: SignedPreKeyId): LocalSignedPreKey? = error("FakeIdentityResolverForRouter: signed prekey not stubbed")
 
     override suspend fun getAllActiveDeviceIds(): List<PeerId> =
         getAllPeers().filter { getDeviceStatus(it) != IdentityStatus.BANNED }
@@ -1210,31 +1211,21 @@ internal class E2eeIdentityResolverForRouter(
     }
 
     override suspend fun resolvePeerPreKeyBundle(
-        deviceId: PeerId,
-        signedPreKeyId: SignedPreKeyId?,
-    ): PeerPreKeyBundle {
+        deviceId: PeerId): PeerPreKeyBundle {
         val device = resolvePeerIdentity(deviceId)
-        val signedPreKey = when {
-            signedPreKeyId != null -> {
-                device.signedPreKey?.takeIf { it.id == signedPreKeyId }
-                    ?: error("Signed prekey not found: $signedPreKeyId")
-            }
-
-            else -> device.signedPreKey
-                ?: error("Missing signed prekey on roster for deviceId=$deviceId")
-        }
+        val signedPreKey = device.signedPreKey
+            ?: error("Missing signed prekey on roster for deviceId=$deviceId")
         require(crypto.verifyDetached(device.signingKey, signedPreKey.publicKey.bytes, signedPreKey.signature)) {
             "failed to verify signed prekey signature"
         }
         return PeerPreKeyBundle(identityKey = device.encryptionKey, signedPreKey = signedPreKey)
     }
 
-    override suspend fun getCurrentLocalSignedPreKey(): LocalSignedPreKey = local.signedPreKey
+    override suspend fun currentSignedPreKeyId(deviceId: PeerId): SignedPreKeyId? =
+        resolvePeerIdentity(deviceId).signedPreKey?.id
 
-    override suspend fun resolveLocalSignedPreKey(id: SignedPreKeyId): LocalSignedPreKey {
-        require(id == local.signedPreKey.id) { "Signed prekey not found: $id" }
-        return local.signedPreKey
-    }
+    override suspend fun findLocalSignedPreKey(id: SignedPreKeyId): LocalSignedPreKey? =
+        local.signedPreKey.takeIf { it.id == id }
 
     override suspend fun getAllActiveDeviceIds(): List<PeerId> =
         getAllPeers().filter { getDeviceStatus(it) != IdentityStatus.BANNED }
@@ -1268,19 +1259,22 @@ internal fun buildE2eeRouterStack(
         torByPeer = torByPeer,
         crypto = crypto,
     )
+    val oneTimePreKeys = InMemoryOneTimePreKeyStore(crypto)
     val sessionManager = DefaultCryptoSessionManager(
         crypto = crypto,
         x3dh = X3dhHandshake(crypto),
-        sessionStore = MapBackedCryptoSessionStore(),
+        sessionStore = MapBackedCryptoSessionStore(oneTimePreKeys),
         localIdentity = identity,
         localKeys = identity,
         peerKeys = identity,
-        opkRepository = InMemoryOpkRepository(crypto),
+        oneTimePreKeys = oneTimePreKeys,
+        peerOneTimePreKeys = InMemoryPeerOneTimePreKeyStore(),
         clock = clock,
         cryptoLimits = MutableStateFlow(testCryptoLimits()),
         sessionConfig = MutableStateFlow(
             CryptoSessionConfig()
-        )
+        ),
+        peerLocks = CryptoPeerLocks(),
     )
     val signatureProvider = DefaultSignatureProvider(identity, identity, crypto)
     val ratchet = RatchetSealer(sessionManager)

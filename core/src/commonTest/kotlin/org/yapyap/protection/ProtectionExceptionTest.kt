@@ -28,6 +28,24 @@ class ProtectionExceptionTest {
     }
 
     @Test
+    fun mapCryptoSessionException_unknownSignedPreKeyIsPermanentViolation() {
+        val mapped = ProtectionException.mapCryptoSessionException(
+            CryptoSessionException.UnknownSignedPreKey("spk-gone"),
+        )
+        assertIs<ProtectionException.SessionViolation>(mapped)
+        assertEquals(ProtectionDisposition.PERMANENT, mapped.disposition)
+    }
+
+    @Test
+    fun mapCryptoSessionException_unknownOneTimePreKeyIsPermanentViolation() {
+        val mapped = ProtectionException.mapCryptoSessionException(
+            CryptoSessionException.UnknownOneTimePreKey("yapyap:opk-gone"),
+        )
+        assertIs<ProtectionException.SessionViolation>(mapped)
+        assertEquals(ProtectionDisposition.PERMANENT, mapped.disposition)
+    }
+
+    @Test
     fun mapCryptoSessionException_replayIsDuplicate() {
         val mapped = ProtectionException.mapCryptoSessionException(
             CryptoSessionException.Replay(messageNumber = 3),
@@ -49,7 +67,7 @@ class ProtectionExceptionTest {
     @Test
     fun mapCryptoSessionException_noSessionIsDeferred() {
         val mapped = ProtectionException.mapCryptoSessionException(
-            CryptoSessionException.NoSession(PeerId("peer-a"), sessionEpoch = 1),
+            CryptoSessionException.NoSession(PeerId("peer-a")),
         )
         assertIs<ProtectionException.SessionNotReady>(mapped)
         assertEquals(ProtectionDisposition.DEFER, mapped.disposition)

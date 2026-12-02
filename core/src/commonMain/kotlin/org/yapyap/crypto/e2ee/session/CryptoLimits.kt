@@ -16,15 +16,11 @@ import org.yapyap.crypto.primitives.DefaultCryptoProvider
  * Enforcement lives in [CryptoWireCodec]: encoding a too-large value throws [IllegalArgumentException]
  * (programming error), decoding a peer-sent oversized value throws
  * [org.yapyap.crypto.e2ee.CryptoSessionException.OversizedFrame].
- *
- * [maxInnerControlBytes] is not derived from transport capacity; control blocks (OPK offers)
- * are structurally tiny and kept at a fixed, generous cap.
  */
 internal data class CryptoLimits(
     val maxSessionWireFrameBytes: Int,
     val maxInnerPlaintextBytes: Int,
     val maxRatchetBodyBytes: Int,
-    val maxInnerControlBytes: Int = 4 * 1024,
 ) {
     companion object {
         /**

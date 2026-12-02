@@ -5,13 +5,13 @@ import org.yapyap.crypto.identity.DefaultLocalKeys
 import org.yapyap.crypto.identity.DefaultPeerKeys
 import org.yapyap.crypto.identity.LocalIdentity
 import org.yapyap.crypto.identity.LocalKeys
-import org.yapyap.crypto.identity.LocalOneTimePreKey
 import org.yapyap.crypto.identity.PeerKeys
+import org.yapyap.crypto.identity.SignedPreKeyStatus
+import org.yapyap.crypto.identity.StoredSignedPreKey
 import org.yapyap.crypto.keys.KeySlot
 import org.yapyap.crypto.primitives.CryptoProvider
+import org.yapyap.crypto.store.KeyLookup
 import org.yapyap.crypto.store.KeyStore
-import org.yapyap.crypto.store.OpkRepository
-import org.yapyap.crypto.store.OpkStatus
 import org.yapyap.orchestrator.identity.Account
 import org.yapyap.orchestrator.identity.AccountDevice
 import org.yapyap.orchestrator.identity.IdentityStore
@@ -24,7 +24,6 @@ import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
-import org.yapyap.protocol.identity.OneTimePreKeyId
 import org.yapyap.protocol.identity.SignedPreKey
 import org.yapyap.protocol.identity.SignedPreKeyId
 import org.yapyap.protocol.identity.SigningPublicKey
@@ -35,15 +34,28 @@ import kotlin.time.Instant
 internal class InMemoryKeyStore : KeyStore {
     private val keys = mutableMapOf<KeySlot, ByteArray>()
 
+    /** Simulates a locked or unreachable keyring: reads miss as [KeyLookup.Unavailable] and deletes fail. */
+    var unavailable: Boolean = false
+
+    /** Simulates a keyring that answers reads but refuses deletes. */
+    var failDeletes: Boolean = false
+
     override suspend fun putKey(slot: KeySlot, key: ByteArray) {
         keys[slot] = key.copyOf()
     }
 
     override suspend fun getKey(slot: KeySlot): ByteArray? =
-        keys[slot]?.copyOf()
+        if (unavailable) null else keys[slot]?.copyOf()
 
-    override suspend fun deleteKey(slot: KeySlot) {
+    override suspend fun lookupKey(slot: KeySlot): KeyLookup {
+        if (unavailable) return KeyLookup.Unavailable
+        return keys[slot]?.let { KeyLookup.Found(it.copyOf()) } ?: KeyLookup.Absent
+    }
+
+    override suspend fun deleteKey(slot: KeySlot): Boolean {
+        if (unavailable || failDeletes) return false
         keys.remove(slot)
+        return true
     }
 
     override suspend fun deleteAll() {
@@ -57,6 +69,7 @@ internal class InMemoryKeyStore : KeyStore {
 internal class InMemoryIdentityStore(
     private val defaultLocalTor: TorEndpoint = TorEndpoint(onionAddress = "unknown.onion", port = 80),
     private val defaultLocalDeviceType: DeviceType = DeviceType.DESKTOP,
+    private val clock: Clock = Clock.System,
 ) : IdentityStore {
 
     val accounts = mutableMapOf<String, AccountIdentity>()
@@ -69,8 +82,7 @@ internal class InMemoryIdentityStore(
     var localDevice: DeviceIdentity? = null
     var localAccount: AccountIdentity? = null
     var localRole: AccountRole = AccountRole.MEMBER
-    private val signedPreKeys = mutableMapOf<SignedPreKeyId, SignedPreKey>()
-    private val activeSignedPreKeyByDevice = mutableMapOf<String, SignedPreKeyId>()
+    private val signedPreKeys = mutableMapOf<SignedPreKeyId, StoredSignedPreKey>()
     private val deviceToAccount = mutableMapOf<String, String>()
     private val peersForAccount = mutableMapOf<String, MutableSet<String>>()
     private val torForDevice = mutableMapOf<String, TorEndpoint>()
@@ -169,8 +181,7 @@ internal class InMemoryIdentityStore(
 
     override suspend fun getDeviceIdentity(deviceId: PeerId): DeviceIdentity? =
         devices[deviceId.id]?.let { device ->
-            val activeSpkId = activeSignedPreKeyByDevice[deviceId.id]
-            val activeSpk = activeSpkId?.let { signedPreKeys[it] } ?: device.signedPreKey
+            val activeSpk = getActiveSignedPreKeyForDevice(deviceId) ?: device.signedPreKey
             if (activeSpk == device.signedPreKey) device else device.copy(signedPreKey = activeSpk)
         }
 
@@ -187,9 +198,7 @@ internal class InMemoryIdentityStore(
         deviceToAccount[identity.deviceId.id] = accountId.id
         peersForAccount.getOrPut(accountId.id) { mutableSetOf() }.add(identity.deviceId.id)
         torForDevice[identity.deviceId.id] = defaultLocalTor
-        identity.signedPreKey?.let { spk ->
-            persistSignedPreKey(spk)
-        }
+        identity.signedPreKey?.let { spk -> activateSignedPreKey(spk, isLocal = true) }
     }
 
     override suspend fun getLocalDeviceIdentity(): DeviceIdentity? = localDevice
@@ -213,9 +222,7 @@ internal class InMemoryIdentityStore(
         deviceToAccount[identity.deviceId.id] = accountId.id
         peersForAccount.getOrPut(accountId.id) { mutableSetOf() }.add(identity.deviceId.id)
         torForDevice[identity.deviceId.id] = torEndpoint
-        identity.signedPreKey?.let { spk ->
-            persistSignedPreKey(spk)
-        }
+        identity.signedPreKey?.let { spk -> activateSignedPreKey(spk, isLocal = false) }
     }
 
     override suspend fun insertLocalAccount(
@@ -295,30 +302,77 @@ internal class InMemoryIdentityStore(
     override suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId? =
         deviceToAccount[deviceId.id]?.let { AccountId(it) }
 
-    override suspend fun getSignedPreKey(id: SignedPreKeyId): SignedPreKey? = signedPreKeys[id]
+    override suspend fun getSignedPreKey(id: SignedPreKeyId): SignedPreKey? = signedPreKeys[id]?.preKey
 
     override suspend fun getSignedPreKeyIds(deviceId: PeerId): List<SignedPreKeyId> =
-        signedPreKeys.values.filter { it.deviceId == deviceId }.map { it.id }.sortedBy { it.value }
+        signedPreKeys.values.filter { it.preKey.deviceId == deviceId }.map { it.preKey.id }.sortedBy { it.value }
 
     override suspend fun getActiveSignedPreKeyForDevice(deviceId: PeerId): SignedPreKey? =
-        activeSignedPreKeyByDevice[deviceId.id]?.let { signedPreKeys[it]!! }
+        signedPreKeys.values.firstOrNull { it.preKey.deviceId == deviceId && it.status == SignedPreKeyStatus.ACTIVE }
+            ?.preKey
 
-    override suspend fun insertSignedPreKey(spk: SignedPreKey, createdAt: Instant) {
-        signedPreKeys[spk.id] = spk
-        activeSignedPreKeyByDevice[spk.deviceId.id] = spk.id
+    override suspend fun insertPendingSignedPreKey(spk: SignedPreKey, createdAt: Instant) {
+        signedPreKeys[spk.id] = StoredSignedPreKey(
+            preKey = spk,
+            status = SignedPreKeyStatus.PENDING,
+            createdAt = createdAt,
+            activatedAt = null,
+            retiredAt = null,
+            publishedAt = null,
+        )
     }
 
-    override suspend fun upsertDeviceSignedPreKey(spk: SignedPreKey) {
-        val existing = devices[spk.deviceId.id] ?: error("Device not found: ${spk.deviceId}")
-        devices[spk.deviceId.id] = existing.copy(signedPreKey = spk)
-        persistSignedPreKey(spk)
+    override suspend fun getLocalSignedPreKeys(): List<StoredSignedPreKey> {
+        val local = localDevice?.deviceId ?: return emptyList()
+        return signedPreKeys.values.filter { it.preKey.deviceId == local }
     }
 
-    private fun persistSignedPreKey(signedPreKey: SignedPreKey) {
-        signedPreKeys[signedPreKey.id] = signedPreKey
-        activeSignedPreKeyByDevice[signedPreKey.deviceId.id] = signedPreKey.id
+    override suspend fun markSignedPreKeyPublished(id: SignedPreKeyId, publishedAt: Instant) {
+        val row = signedPreKeys[id] ?: return
+        if (row.status == SignedPreKeyStatus.PENDING) signedPreKeys[id] = row.copy(publishedAt = publishedAt)
     }
 
+    override suspend fun deleteLocalSignedPreKey(id: SignedPreKeyId) {
+        signedPreKeys.remove(id)
+    }
+
+    override suspend fun setDeviceSignedPreKey(spk: SignedPreKey) {
+        val existing = devices[spk.deviceId.id] ?: return
+        val isLocal = localDevice?.deviceId == spk.deviceId
+        if (!activateSignedPreKey(spk, isLocal)) return
+        val updated = existing.copy(signedPreKey = spk)
+        devices[spk.deviceId.id] = updated
+        if (isLocal) localDevice = updated
+    }
+
+    /** Mirrors `DefaultIdentityStore`: a local device retires its old ACTIVE row, a peer keeps only its current one. */
+    private fun activateSignedPreKey(spk: SignedPreKey, isLocal: Boolean): Boolean {
+        val active = signedPreKeys.values.firstOrNull {
+            it.preKey.deviceId == spk.deviceId && it.status == SignedPreKeyStatus.ACTIVE
+        }
+        if (active?.preKey?.id == spk.id) return false
+        val now = clock.now()
+        if (isLocal) {
+            active?.let {
+                signedPreKeys[it.preKey.id] = it.copy(status = SignedPreKeyStatus.RETIRED, retiredAt = now)
+            }
+            signedPreKeys[spk.id]?.let {
+                signedPreKeys[spk.id] = it.copy(status = SignedPreKeyStatus.ACTIVE, activatedAt = now)
+                return true
+            }
+        } else {
+            signedPreKeys.values.removeAll { it.preKey.deviceId == spk.deviceId }
+        }
+        signedPreKeys[spk.id] = StoredSignedPreKey(
+            preKey = spk,
+            status = SignedPreKeyStatus.ACTIVE,
+            createdAt = now,
+            activatedAt = now,
+            retiredAt = null,
+            publishedAt = null,
+        )
+        return true
+    }
 
     override suspend fun seedProvisionalPeerDevice(
         accountId: AccountId,
@@ -343,87 +397,6 @@ internal class InMemoryIdentityStore(
 
     override suspend fun isDeviceProvisional(deviceId: PeerId): Boolean =
         !devices.containsKey(deviceId.id) || provisionalDevices.contains(deviceId.id)
-}
-
-/** In-memory [OpkRepository] for unit tests. */
-internal class InMemoryOpkRepository(
-    private val crypto: CryptoProvider,
-    private val clock: Clock = Clock.System,
-) : OpkRepository {
-    private data class OpkEntry(
-        val opk: LocalOneTimePreKey,
-        var status: OpkStatus,
-        var offeredAt: Instant? = null,
-    )
-
-    private val keys = mutableMapOf<OneTimePreKeyId, OpkEntry>()
-    private var counter = 0
-
-    override suspend fun allocate(): LocalOneTimePreKey {
-        val keyPair = crypto.generateEncryptionKeyPair()
-        val id = OneTimePreKeyId("opk-test-${++counter}")
-        val opk = LocalOneTimePreKey(
-            id = id,
-            publicKey = keyPair.publicKey,
-            privateKey = keyPair.privateKey,
-        )
-        keys[id] = OpkEntry(opk = opk, status = OpkStatus.ALLOCATED)
-        return opk
-    }
-
-    override suspend fun markOffered(id: OneTimePreKeyId) {
-        val entry = keys[id] ?: error("Unknown OPK id=$id")
-        require(entry.status == OpkStatus.ALLOCATED) { "OPK $id is not ALLOCATED" }
-        entry.status = OpkStatus.OFFERED
-        entry.offeredAt = clock.now()
-    }
-
-    override suspend fun consume(id: OneTimePreKeyId): LocalOneTimePreKey? {
-        val entry = keys[id] ?: return null
-        if (entry.status != OpkStatus.OFFERED) return null
-        entry.status = OpkStatus.CONSUMED
-        return entry.opk
-    }
-
-    override suspend fun loadOffered(id: OneTimePreKeyId): LocalOneTimePreKey? {
-        val entry = keys[id] ?: return null
-        return when (entry.status) {
-            OpkStatus.ALLOCATED, OpkStatus.OFFERED -> entry.opk
-            OpkStatus.CONSUMED -> null
-        }
-    }
-
-    override suspend fun pruneExpiredOffers(cutoff: Instant): List<OneTimePreKeyId> {
-        val expired = keys.filterValues {
-            it.status == OpkStatus.OFFERED &&
-                    it.offeredAt != null &&
-                    it.offeredAt!! < cutoff
-        }.keys.toList()
-        for (id in expired) {
-            keys.remove(id)
-        }
-        return expired
-    }
-
-    override suspend fun opkIds(): List<OneTimePreKeyId> = keys.keys.sortedBy { it.value }
-
-    fun status(id: OneTimePreKeyId): OpkStatus? = keys[id]?.status
-}
-
-/** [OpkRepository] that fails allocation for fail-soft offer tests. */
-internal class FailingAllocateOpkRepository : OpkRepository {
-    override suspend fun allocate(): LocalOneTimePreKey =
-        throw IllegalStateException("OPK pool exhausted")
-
-    override suspend fun markOffered(id: OneTimePreKeyId) = Unit
-
-    override suspend fun consume(id: OneTimePreKeyId): LocalOneTimePreKey? = null
-
-    override suspend fun loadOffered(id: OneTimePreKeyId): LocalOneTimePreKey? = null
-
-    override suspend fun pruneExpiredOffers(cutoff: Instant): List<OneTimePreKeyId> = emptyList()
-
-    override suspend fun opkIds(): List<OneTimePreKeyId> = emptyList()
 }
 
 /** The crypto identity services as production wires them, over one store — for tests that exercise them together. */

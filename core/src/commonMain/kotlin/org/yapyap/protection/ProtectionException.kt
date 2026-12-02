@@ -135,6 +135,8 @@ internal sealed class ProtectionException(
                 is CryptoSessionException.Replay -> Duplicate(error)
                 is CryptoSessionException.MessageSkipExceeded,
                 is CryptoSessionException.OversizedFrame,
+                is CryptoSessionException.UnknownSignedPreKey,
+                is CryptoSessionException.UnknownOneTimePreKey,
                     -> SessionViolation(error)
 
                 is CryptoSessionException.SupersededDhChain -> SessionGap(error)
@@ -144,8 +146,6 @@ internal sealed class ProtectionException(
                 is CryptoSessionException.NoSession,
                 is CryptoSessionException.HandshakeRequired,
                 is CryptoSessionException.HandshakeMismatch,
-                is CryptoSessionException.MissingOfferedOpk,
-                is CryptoSessionException.OpkConsumeFailed,
                 is CryptoSessionException.MissingInitiatorEphemeral,
                     -> SessionNotReady(error)
             }

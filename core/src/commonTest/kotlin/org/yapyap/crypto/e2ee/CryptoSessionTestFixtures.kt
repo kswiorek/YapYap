@@ -3,21 +3,23 @@ package org.yapyap.crypto.e2ee
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.yapyap.crypto.e2ee.maintenance.CryptoMaintenance
 import org.yapyap.crypto.e2ee.manager.DefaultCryptoSessionManager
-import org.yapyap.crypto.e2ee.manager.SessionUpgradePolicy
 import org.yapyap.crypto.e2ee.session.CryptoLimits
 import org.yapyap.crypto.e2ee.session.CryptoWireCodec
 import org.yapyap.crypto.e2ee.session.X3dhHandshake
 import org.yapyap.crypto.identity.LocalIdentity
 import org.yapyap.crypto.identity.LocalKeys
 import org.yapyap.crypto.identity.LocalSignedPreKey
+import org.yapyap.crypto.identity.PeerKeyDirectory
 import org.yapyap.crypto.identity.PeerKeys
 import org.yapyap.crypto.identity.PeerPreKeyBundle
+import org.yapyap.crypto.identity.SignedPreKeyRotation
 import org.yapyap.crypto.keys.EncryptionPrivateKey
 import org.yapyap.crypto.keys.SigningPrivateKey
 import org.yapyap.crypto.primitives.CryptoProvider
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.crypto.store.CryptoSessionStore
-import org.yapyap.crypto.store.OpkRepository
+import org.yapyap.crypto.store.OneTimePreKeyStore
+import org.yapyap.crypto.store.PeerOneTimePreKeyStore
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
@@ -30,6 +32,8 @@ import org.yapyap.routing.router.DeviceDirectory
 import org.yapyap.routing.router.DeviceRouteStore
 import org.yapyap.routing.router.TransportLimits
 import org.yapyap.testfixtures.FakeClock
+import org.yapyap.testfixtures.InMemoryOneTimePreKeyStore
+import org.yapyap.testfixtures.InMemoryPeerOneTimePreKeyStore
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.wiring.MessageLimits
 
@@ -42,9 +46,16 @@ internal data class TestPeerIdentity(
 
 internal class TestIdentityResolver(
     private val local: TestPeerIdentity,
-    private val peers: Map<PeerId, TestPeerIdentity>,
+    peers: Map<PeerId, TestPeerIdentity>,
     private val cryptoProvider: CryptoProvider = DefaultCryptoProvider(),
+    private val retiredLocalSignedPreKeys: List<LocalSignedPreKey> = emptyList(),
 ) : LocalIdentity, LocalKeys, PeerKeys, DeviceDirectory, DeviceRouteStore {
+    private val peers = peers.toMutableMap()
+
+    /** The peer's record as the chain now shows it, e.g. after it rotated its signed prekey. */
+    fun replacePeer(peer: TestPeerIdentity) {
+        peers[peer.device.deviceId] = peer
+    }
 
     override suspend fun getLocalDeviceIdentity(): DeviceIdentity = local.device
 
@@ -90,19 +101,10 @@ internal class TestIdentityResolver(
         error("not used in crypto session tests")
 
     override suspend fun resolvePeerPreKeyBundle(
-        deviceId: PeerId,
-        signedPreKeyId: SignedPreKeyId?,
-    ): PeerPreKeyBundle {
+        deviceId: PeerId): PeerPreKeyBundle {
         val device = resolvePeerIdentity(deviceId)
-        val signedPreKey = when {
-            signedPreKeyId != null -> {
-                device.signedPreKey?.takeIf { it.id == signedPreKeyId }
-                    ?: error("Signed prekey not found: $signedPreKeyId")
-            }
-
-            else -> device.signedPreKey
-                ?: error("Missing signed prekey on roster for deviceId=$deviceId")
-        }
+        val signedPreKey = device.signedPreKey
+            ?: error("Missing signed prekey on roster for deviceId=$deviceId")
         require(
             cryptoProvider.verifyDetached(
                 device.signingKey,
@@ -115,12 +117,11 @@ internal class TestIdentityResolver(
         return PeerPreKeyBundle(identityKey = device.encryptionKey, signedPreKey = signedPreKey)
     }
 
-    override suspend fun getCurrentLocalSignedPreKey(): LocalSignedPreKey = local.signedPreKey
+    override suspend fun currentSignedPreKeyId(deviceId: PeerId): SignedPreKeyId? =
+        peers[deviceId]?.device?.signedPreKey?.id
 
-    override suspend fun resolveLocalSignedPreKey(id: SignedPreKeyId): LocalSignedPreKey {
-        require(id == local.signedPreKey.id) { "Signed prekey not found: $id" }
-        return local.signedPreKey
-    }
+    override suspend fun findLocalSignedPreKey(id: SignedPreKeyId): LocalSignedPreKey? =
+        (listOf(local.signedPreKey) + retiredLocalSignedPreKeys).firstOrNull { it.id == id }
 
     override suspend fun getAllActiveDeviceIds(): List<PeerId> =
         getAllPeers().filter { getDeviceStatus(it) != IdentityStatus.BANNED }
@@ -130,6 +131,25 @@ internal class TestIdentityResolver(
 
 
     override suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint? = resolveTorEndpointForDevice(deviceId)
+}
+
+/** [peer] with a freshly generated signed prekey (same device keys), as after an SPK rotation. */
+internal suspend fun rotateTestPeerSignedPreKey(
+    crypto: CryptoProvider,
+    peer: TestPeerIdentity,
+    label: String,
+): TestPeerIdentity {
+    val spk = crypto.generateEncryptionKeyPair()
+    val signedPreKey = SignedPreKey(
+        id = SignedPreKeyId("spk-$label"),
+        deviceId = peer.device.deviceId,
+        publicKey = spk.publicKey,
+        signature = crypto.signDetached(peer.signingPrivateKey, spk.publicKey.bytes),
+    )
+    return peer.copy(
+        device = peer.device.copy(signedPreKey = signedPreKey),
+        signedPreKey = LocalSignedPreKey(signedPreKey, spk.privateKey),
+    )
 }
 
 internal suspend fun buildTestPeerIdentity(
@@ -162,11 +182,11 @@ internal fun managerForPeer(
     local: TestPeerIdentity,
     peer: TestPeerIdentity,
     sessionStore: CryptoSessionStore,
-    oneTimePreKeyStore: OpkRepository,
-    upgradePolicy: SessionUpgradePolicy = SessionUpgradePolicy.NEVER,
     sessionConfig: CryptoSessionConfig = CryptoSessionConfig(),
     clock: FakeClock = FakeClock(epochSeconds(0)),
     cryptoLimits: CryptoLimits = testCryptoLimits(),
+    oneTimePreKeys: OneTimePreKeyStore = InMemoryOneTimePreKeyStore(crypto),
+    peerOneTimePreKeys: PeerOneTimePreKeyStore = InMemoryPeerOneTimePreKeyStore(),
 ): DefaultCryptoSessionManager {
     val identity = TestIdentityResolver(
         local = local,
@@ -179,11 +199,12 @@ internal fun managerForPeer(
         localIdentity = identity,
         localKeys = identity,
         peerKeys = identity,
-        opkRepository = oneTimePreKeyStore,
+        oneTimePreKeys = oneTimePreKeys,
+        peerOneTimePreKeys = peerOneTimePreKeys,
         clock = clock,
-        upgradePolicy = upgradePolicy,
         sessionConfig = MutableStateFlow(sessionConfig),
         cryptoLimits = MutableStateFlow(cryptoLimits),
+        peerLocks = CryptoPeerLocks(),
     )
 }
 
@@ -203,15 +224,58 @@ internal fun testTransportLimits() = TransportLimits(
 
 internal fun testMessageLimits() = MessageLimits.from(testTransportLimits())
 
+/** [PeerKeyDirectory] that only answers device status: [statuses], else `ACTIVE`; holds no keys. */
+internal class FakePeerKeyDirectory(
+    private val statuses: Map<PeerId, IdentityStatus> = emptyMap(),
+) : PeerKeyDirectory {
+    override suspend fun getDeviceIdentity(deviceId: PeerId): DeviceIdentity? = null
+
+    override suspend fun getSignedPreKey(id: SignedPreKeyId): SignedPreKey? = null
+
+    override suspend fun getActiveSignedPreKeyForDevice(deviceId: PeerId): SignedPreKey? = null
+
+    override suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId? = null
+
+    override suspend fun getDeviceStatus(deviceId: PeerId): IdentityStatus? =
+        statuses[deviceId] ?: IdentityStatus.ACTIVE
+}
+
 internal fun cryptoHousekeepingFor(
     sessionStore: CryptoSessionStore,
-    opkRepository: OpkRepository,
     sessionConfig: CryptoSessionConfig = CryptoSessionConfig(),
     clock: FakeClock = FakeClock(epochSeconds(0)),
+    peerDirectory: PeerKeyDirectory = FakePeerKeyDirectory(),
+    signedPreKeyRotation: SignedPreKeyRotation = RecordingSignedPreKeyRotation(),
+    oneTimePreKeys: OneTimePreKeyStore = InMemoryOneTimePreKeyStore(DefaultCryptoProvider()),
+    peerOneTimePreKeys: PeerOneTimePreKeyStore = InMemoryPeerOneTimePreKeyStore(),
+    peerLocks: CryptoPeerLocks = CryptoPeerLocks(),
 ): CryptoMaintenance =
     CryptoMaintenance(
         sessionStore = sessionStore,
-        opkRepository = opkRepository,
+        peerDirectory = peerDirectory,
+        signedPreKeyRotation = signedPreKeyRotation,
+        oneTimePreKeys = oneTimePreKeys,
+        peerOneTimePreKeys = peerOneTimePreKeys,
         sessionConfig = MutableStateFlow(sessionConfig),
+        peerLocks = peerLocks,
         clock = clock,
     )
+
+/** [SignedPreKeyRotation] that returns [due] and records what the caller reported. */
+internal class RecordingSignedPreKeyRotation(
+    var due: SignedPreKey? = null,
+) : SignedPreKeyRotation {
+    val published = mutableListOf<SignedPreKeyId>()
+    var pruneCalls = 0
+        private set
+
+    override suspend fun dueForPublication(): SignedPreKey? = due
+
+    override suspend fun markPublished(id: SignedPreKeyId) {
+        published += id
+    }
+
+    override suspend fun pruneRetired() {
+        pruneCalls++
+    }
+}

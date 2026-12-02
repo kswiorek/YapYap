@@ -61,6 +61,11 @@ internal data class FoldDevice(
     val branch1: Boolean,
     /** Defining `AddDevice` node (commit material source). */
     val nodeId: MessageId,
+    /**
+     * Node carrying the device's current signed prekey: the last valid `SetSignedPreKey` in
+     * canonical order, else the defining `AddDevice` when it carries the SPK trio, else null.
+     */
+    val signedPreKeyNodeId: MessageId?,
 )
 
 internal data class FoldOutput(
@@ -450,7 +455,27 @@ internal suspend fun replayFold(
                     addedBy = authorId,
                     branch1 = event.keySignature == null,
                     nodeId = id,
+                    signedPreKeyNodeId = if (spkPub != null) id else null,
                 )
+                verdicts[id] = VerificationState.VERIFIED
+            }
+
+            is GlobalEventPayload.SetSignedPreKey -> {
+                // The author is the subject. A ban seal already voided it above; here it needs
+                // a live shadow device, a key of the same encoding as the device's own encryption
+                // key (anything else would fail every peer's X3DH to it), and a valid device-key
+                // signature over the new prekey.
+                val authorEncryptionKey = shadowAuthor?.let { author ->
+                    (nodes[author.nodeId]?.event as? GlobalEventPayload.AddDevice)?.encryptionPublicKey
+                }
+                if (shadowAuthor == null || shadowAuthor.status != IdentityStatus.ACTIVE ||
+                    authorEncryptionKey == null || event.publicKey.size != authorEncryptionKey.size ||
+                    !crypto.verifyBinding(authorKey, event.publicKey, event.signature)
+                ) {
+                    verdicts[id] = VerificationState.VERIFIED
+                    continue
+                }
+                devices[authorId] = shadowAuthor.copy(signedPreKeyNodeId = id)
                 verdicts[id] = VerificationState.VERIFIED
             }
 

@@ -11,6 +11,7 @@ import org.yapyap.crypto.identity.LocalKeys
 import org.yapyap.crypto.identity.LocalSignedPreKey
 import org.yapyap.crypto.identity.PeerKeys
 import org.yapyap.crypto.identity.PeerPreKeyBundle
+import org.yapyap.crypto.identity.SignedPreKeyStatus
 import org.yapyap.crypto.keys.EncryptionPrivateKey
 import org.yapyap.crypto.keys.SigningPrivateKey
 import org.yapyap.crypto.primitives.CryptoProvider
@@ -21,6 +22,7 @@ import org.yapyap.orchestrator.dag.IngestResult
 import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.identity.IdentityReader
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.AccountRole
 import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.MessageId
@@ -225,14 +227,13 @@ private class TestIdentities : LocalIdentity, LocalKeys, PeerKeys, DeviceDirecto
     override suspend fun getAllPeerDevicesForAccount(accountId: AccountId): List<PeerId> = error("not used")
     override suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId? = error("not used")
     override suspend fun upsertPeerTorEndpoint(deviceId: PeerId, torEndpoint: TorEndpoint) = error("not used")
-    override suspend fun resolvePeerPreKeyBundle(deviceId: PeerId, signedPreKeyId: SignedPreKeyId?): PeerPreKeyBundle =
+    override suspend fun resolvePeerPreKeyBundle(deviceId: PeerId): PeerPreKeyBundle =
         error("not used")
 
-    override suspend fun getCurrentLocalSignedPreKey(): LocalSignedPreKey =
+    override suspend fun currentSignedPreKeyId(deviceId: PeerId): SignedPreKeyId? =
         error("not used")
 
-    override suspend fun resolveLocalSignedPreKey(id: SignedPreKeyId): LocalSignedPreKey =
-        error("not used")
+    override suspend fun findLocalSignedPreKey(id: SignedPreKeyId): LocalSignedPreKey? = error("not used")
 
     suspend fun getAllPeers(): List<PeerId> = error("not used")
 
@@ -2482,5 +2483,104 @@ class DefaultGlobalEventProjectorTest {
             assertEquals(verdictsBefore, verdictsAfter, "seed $seed")
             assertEquals(seenSize, h.seen.size, "seed $seed")
         }
+    }
+
+    private suspend fun rotatedSpkFor(crypto: CryptoProvider, device: TestDevice): SignedPreKey {
+        val pair = crypto.generateEncryptionKeyPair()
+        return SignedPreKey(
+            id = crypto.signedPreKeyIdFromPublicKey(pair.publicKey),
+            deviceId = device.deviceId,
+            publicKey = pair.publicKey,
+            signature = crypto.signDetached(SigningPrivateKey(device.signingPrivate), pair.publicKey.bytes),
+        )
+    }
+
+    @Test
+    fun set_signed_prekey_peer_rotation_replaces_stored_spk() = runTest {
+        val h = newHarness()
+        h.startIn(backgroundScope)
+        h.genesis()
+        runCurrent()
+
+        val newcomerAccount = newAccount(h.crypto, "newcomer")
+        val newcomer = newDevice(h.crypto, newcomerAccount, "newcomer-device")
+        val initial = spkFor(h.crypto, newcomer)
+        h.tickTo(11_000L)
+        h.projector.publishSponsoredNewAccount(
+            inviteWithSpk(newcomer, newcomerAccount, initial, bindingSig(h.crypto, newcomerAccount, newcomer)),
+            grantAdmin = false,
+        )
+        runCurrent()
+        assertEquals(initial.id, h.identityRepo.getActiveSignedPreKeyForDevice(newcomer.deviceId)?.id)
+
+        val rotated = rotatedSpkFor(h.crypto, newcomer)
+        h.become(newcomer, admin = false)
+        h.tickTo(12_000L)
+        h.projector.publishSetSignedPreKey(rotated)
+        runCurrent()
+
+        val active = assertNotNull(h.identityRepo.getActiveSignedPreKeyForDevice(newcomer.deviceId))
+        assertEquals(rotated.id, active.id)
+        assertEquals(rotated.publicKey, active.publicKey)
+        assertEquals(listOf(rotated.id), h.identityRepo.getSignedPreKeyIds(newcomer.deviceId))
+        assertEquals(rotated.id, h.identityRepo.getDeviceIdentity(newcomer.deviceId)?.signedPreKey?.id)
+    }
+
+    @Test
+    fun set_signed_prekey_with_bad_signature_keeps_current_spk() = runTest {
+        val h = newHarness()
+        h.startIn(backgroundScope)
+        h.genesis()
+        runCurrent()
+
+        val newcomerAccount = newAccount(h.crypto, "newcomer")
+        val newcomer = newDevice(h.crypto, newcomerAccount, "newcomer-device")
+        val initial = spkFor(h.crypto, newcomer)
+        h.tickTo(11_000L)
+        h.projector.publishSponsoredNewAccount(
+            inviteWithSpk(newcomer, newcomerAccount, initial, bindingSig(h.crypto, newcomerAccount, newcomer)),
+            grantAdmin = false,
+        )
+        runCurrent()
+
+        val genuine = rotatedSpkFor(h.crypto, newcomer)
+        val forged = SignedPreKey(
+            id = genuine.id,
+            deviceId = genuine.deviceId,
+            publicKey = genuine.publicKey,
+            signature = genuine.signature.copyOf().also { it[0] = (it[0].toInt() xor 0xff).toByte() },
+        )
+        h.become(newcomer, admin = false)
+        h.tickTo(12_000L)
+        h.projector.publishSetSignedPreKey(forged)
+        runCurrent()
+
+        assertEquals(initial.id, h.identityRepo.getActiveSignedPreKeyForDevice(newcomer.deviceId)?.id)
+    }
+
+    @Test
+    fun set_signed_prekey_local_rotation_retires_old_and_activates_pending() = runTest {
+        val h = newHarness()
+        val initial = spkFor(h.crypto, h.oldPhone)
+        h.identityRepo.insertLocalAccount(toAccountRecord(h.account), AccountRole.OWNER, provisional = false)
+        h.identityRepo.insertLocalDevice(
+            h.account.accountId,
+            toDeviceRecord(h.oldPhone).copy(signedPreKey = initial),
+            provisional = false,
+        )
+        h.startIn(backgroundScope)
+        h.genesis()
+        runCurrent()
+
+        val rotated = rotatedSpkFor(h.crypto, h.oldPhone)
+        h.identityRepo.insertPendingSignedPreKey(rotated, epochSeconds(10_500L))
+        h.tickTo(11_000L)
+        h.projector.publishSetSignedPreKey(rotated)
+        runCurrent()
+
+        val byId = h.identityRepo.getLocalSignedPreKeys().associateBy { it.preKey.id }
+        assertEquals(SignedPreKeyStatus.RETIRED, byId.getValue(initial.id).status)
+        assertEquals(SignedPreKeyStatus.ACTIVE, byId.getValue(rotated.id).status)
+        assertEquals(rotated.id, h.identityRepo.getActiveSignedPreKeyForDevice(h.oldPhone.deviceId)?.id)
     }
 }

@@ -142,11 +142,18 @@ private fun genWorld(seed: Int): FuzzWorld {
     // Honest ban with full ancestry.
     emit(banner, GlobalEventPayload.RemoveDevice(fuzzDevice(attacker)), frontier())
 
+    // The honest devices rotate their prekeys with full ancestry.
+    for (d in 0 until nDevices) {
+        if (r.nextBoolean()) {
+            emit(d, GlobalEventPayload.SetSignedPreKey(fuzzKey(d, 7), fuzzKey(d, 8)), frontier())
+        }
+    }
+
     // 0..4 forgeries with small stale ancestries (backdated/concurrent).
     val stalePool = order.toList()
     repeat(r.nextInt(5)) {
         val stale = stalePool.shuffled(r).take(r.nextInt(stalePool.size + 1)).toSet()
-        when (r.nextInt(110)) {
+        when (r.nextInt(120)) {
             // Counter-ban of the banner by the attacker.
             in 0 until 40 -> emit(attacker, GlobalEventPayload.RemoveDevice(fuzzDevice(banner)), stale)
             // Third-party ban by attacker.
@@ -183,6 +190,13 @@ private fun genWorld(seed: Int): FuzzWorld {
                 val anc = if (r.nextBoolean()) stale else frontier()
                 emit(author, GlobalEventPayload.RemoveAccount(target, succ), anc)
             }
+            // Signed-prekey rotation forged by any device on a stale ancestry: it must never
+            // change who is banned or who owns the network.
+            in 110 until 120 -> emit(
+                r.nextInt(nDevices),
+                GlobalEventPayload.SetSignedPreKey(fuzzKey(r.nextInt(50), 5), fuzzKey(r.nextInt(50), 6)),
+                stale,
+            )
             // Sibling-revenge: attacker bans a same-account device.
             else -> {
                 val sibs = (0 until nDevices).filter {
@@ -241,6 +255,12 @@ class AbstractFoldDynamicsFuzzTest {
             }
             if (result.output.accounts[fuzzAccount(0)]?.role != AccountRole.OWNER) {
                 fail("seed $seed: genesis account lost the OWNER role")
+            }
+            for ((deviceId, device) in result.output.devices) {
+                val spkNode = device.signedPreKeyNodeId?.let { world.nodes.getValue(it) } ?: continue
+                if (spkNode.event is GlobalEventPayload.SetSignedPreKey && spkNode.authorDeviceId != deviceId) {
+                    fail("seed $seed: device $deviceId took a signed prekey rotated by ${spkNode.authorDeviceId}")
+                }
             }
         }
         println("dynamics-fuzz: $seeds seeds, oscillations=$oscillations maxWalks=$maxWalks")

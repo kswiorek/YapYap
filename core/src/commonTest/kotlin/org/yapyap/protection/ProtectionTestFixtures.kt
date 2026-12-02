@@ -43,7 +43,6 @@ import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.SignedPreKeyId
 import org.yapyap.routing.router.DeviceDirectory
 import org.yapyap.routing.router.DeviceRouteStore
-import org.yapyap.testfixtures.InMemoryOpkRepository
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.uuid.Uuid
 
@@ -145,14 +144,12 @@ internal suspend fun sampleRatchetPair(crypto: DefaultCryptoProvider): RatchetPa
         local = senderPeer,
         peer = receiverPeer,
         sessionStore = MapBackedCryptoSessionStore(),
-        oneTimePreKeyStore = InMemoryOpkRepository(crypto),
     )
     val receiverSession = managerForPeer(
         crypto = crypto,
         local = receiverPeer,
         peer = senderPeer,
         sessionStore = MapBackedCryptoSessionStore(),
-        oneTimePreKeyStore = InMemoryOpkRepository(crypto),
     )
     return RatchetPair(
         sender = RatchetSealer(senderSession),
@@ -246,12 +243,13 @@ internal class FakeIdentityResolverForProtection(
 
     override suspend fun upsertPeerTorEndpoint(deviceId: PeerId, torEndpoint: TorEndpoint) = error("not used")
 
-    override suspend fun resolvePeerPreKeyBundle(deviceId: PeerId, signedPreKeyId: SignedPreKeyId?): PeerPreKeyBundle =
+    override suspend fun resolvePeerPreKeyBundle(deviceId: PeerId): PeerPreKeyBundle =
         error("not used in test")
 
-    override suspend fun getCurrentLocalSignedPreKey(): LocalSignedPreKey = error("not used")
+    override suspend fun currentSignedPreKeyId(deviceId: PeerId): SignedPreKeyId? =
+        error("not used")
 
-    override suspend fun resolveLocalSignedPreKey(id: SignedPreKeyId): LocalSignedPreKey = error("not used")
+    override suspend fun findLocalSignedPreKey(id: SignedPreKeyId): LocalSignedPreKey? = error("not used")
 
     override suspend fun getAllActiveDeviceIds(): List<PeerId> = peerRecords.keys.toList()
 

@@ -84,8 +84,12 @@ internal interface IdentityWriter {
     /** Status flip to BANNED, keys stay resolvable. No-op when the row is absent. */
     suspend fun tombstoneDevice(deviceId: PeerId)
 
-    /** Makes [spk] the device's only active prekey. */
-    suspend fun upsertDeviceSignedPreKey(spk: SignedPreKey)
+    /**
+     * Makes [spk] the device's ACTIVE prekey (the fold's current one). For this device the
+     * previous ACTIVE key is RETIRED, for a peer it is replaced. No-op when already ACTIVE or when
+     * the device row is absent.
+     */
+    suspend fun setDeviceSignedPreKey(spk: SignedPreKey)
 }
 
 /**

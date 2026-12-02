@@ -44,6 +44,7 @@ Related: [`guide.md`](guide.md), [`e2ee.md`](e2ee.md), [`ban diagram.mmd`](ban d
 | `RemoveAdmin`   | target account_id                                                                                                                                                                                                                  | Owner irrevocable (§3)                                                     |
 | `RemoveAccount` | target account_id, optional successor (owner handover)                                                                                                                                                                             | Removes all its devices; owner's own leave requires a valid successor (§3) |
 | `RemoveDevice`  | target device_id                                                                                                                                                                                                                   | Owner's devices unbannable by admins (§3)                                  |
+| `SetSignedPreKey`| signed prekey pub key + device-key signature over it (the author device is the subject; SPK id derives from the key)                                                                                                               | Device-authored SPK rotation (docs/e2ee.md "SPK rotation")                 |
 
 Codec style mirrors `SystemPayload` (sealed interface, kind byte, encode/decode per type).
 
@@ -278,7 +279,9 @@ complete. A second `RemoveDevice(D)` can never kill a survivor — killing E alw
 `RemoveDevice(E)`. The add-spam race terminates for the same reason: adds synced pre-ban are
 visible and cascade-bannable in one selection; adds in flight or forged post-ban are auto-cut
 on arrival, everywhere, forever. Pre-ban-active puppets can read traffic during their active
-window — bounded by the sprint-5b key rotation, not by control-plane rules.
+window — bounded by ban propagation (each sender stops encrypting to a device once its fold
+commits the ban; per-device-pair E2EE leaves the banned device no key to the rest), not by
+control-plane rules or key rotation ([`e2ee.md`](e2ee.md#bans-and-keys)).
 
 **Self-removal seals too.** Otherwise the discard-old-phone-then-stolen flow reopens the attack
 through self-removal (a thief backdates an add positioned before the self-removal). An honest
@@ -367,8 +370,8 @@ revoked principal's entire legitimate subtree. (Landed: `DagException.FrontierUn
 
 **Residual (accepted):** pre-ban-active puppets and pre-demotion backdated grants that *did*
 sync into the seal survive as auditable log entries with no effect beyond what their authors
-could honestly have done at that position; living admins revoke/re-grant, and the sprint-5b
-key rotation bounds the data-exposure window. No data loss at the storage/sync layer (store-don't-drop; re-added devices
+could honestly have done at that position; living admins revoke/re-grant, and ban propagation
+bounds the data-exposure window ([`e2ee.md`](e2ee.md#bans-and-keys)). No data loss at the storage/sync layer (store-don't-drop; re-added devices
 sync full history); readable *decrypted* history on a
 fresh E2EE device is a key-sharing question (see [`e2ee.md`](e2ee.md)), separate from
 revocation semantics.
@@ -458,10 +461,15 @@ RbacProjector(
   `AccountRemoved`, `AdminGranted`, `AdminRevoked`, `OwnerTransferred` (owner handover: the
   successor also emits `AdminGranted`; the genesis commit from an empty baseline is silent).
   Consumers: banned-source check, sprint 4d socket
-  firewall, sprint 5b key rotations, UI, and (once wired) the pending-reverify trigger.
+  firewall, UI, and (once wired) the pending-reverify trigger. (Crypto forgets banned peers by a
+  maintenance sweep over `devices.status`, not through this flow — [`e2ee.md`](e2ee.md#bans-and-keys).)
+- **Signed prekeys follow the fold.** `SetSignedPreKey` is valid iff its author device is ACTIVE
+  and not cut off by a ban seal at that position and the signature verifies; the last valid one in
+  canonical order (else the defining `AddDevice`'s SPK trio) is the device's current SPK, which the
+  commit writes through `IdentityWriter.setDeviceSignedPreKey` ([`e2ee.md`](e2ee.md#spk-rotation)).
 - **Commit is a merge, never a blind swap.** Preserve local-only fields:
   `is_local_account` / `is_local_device`, `reliability_score`, `last_seen_timestamp`, `push_token`,
-  and the `signed_prekeys` / `one_time_prekeys` tables. Chain-derived fields: account pub key,
+  and the `signed_prekeys` table. Chain-derived fields: account pub key,
   `role` (`AccountRole`: MEMBER / ADMIN / OWNER — owner implies admin), status, display name; device keys, account
   binding, device_type, status — and the
   onion endpoint only for fresh/provisional rows (a live-updated onion on a confirmed row is
@@ -667,7 +675,6 @@ are REJECTED:
 - **Not yet wired (land with the projector)**: the `stateChanges.DeviceAdded` →
   `reverifyPendingFor` hook, the boot sweep (`reverifyAllPending` once after the first fold),
   and the still-active branch-1 subtree query for the cascade-ban UI (ban-first-then-query, §3).
-- SPK rotation / handshake edge cases (see [`e2ee.md`](e2ee.md)).
 - Relay eviction policy for banned devices' queued packets (§5 — decide when implementing 4d).
 - Push notifications (deferred project-wide).
 

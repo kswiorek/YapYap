@@ -1,22 +1,35 @@
 package org.yapyap.crypto.e2ee.manager
 
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import org.yapyap.crypto.e2ee.CryptoPeerLocks
 import org.yapyap.crypto.e2ee.CryptoSessionConfig
 import org.yapyap.crypto.e2ee.CryptoSessionException
 import org.yapyap.crypto.e2ee.policy.SimultaneousInitPolicy
-import org.yapyap.crypto.e2ee.session.*
+import org.yapyap.crypto.e2ee.session.CryptoLimits
+import org.yapyap.crypto.e2ee.session.CryptoSessionMeta
+import org.yapyap.crypto.e2ee.session.CryptoSessionRecord
+import org.yapyap.crypto.e2ee.session.CryptoWireCodec
+import org.yapyap.crypto.e2ee.session.DoubleRatchetSession
+import org.yapyap.crypto.e2ee.session.LoadedSession
+import org.yapyap.crypto.e2ee.session.OpkOffer
+import org.yapyap.crypto.e2ee.session.RatchetCiphertext
+import org.yapyap.crypto.e2ee.session.RatchetInnerPlaintext
+import org.yapyap.crypto.e2ee.session.SessionBootstrap
+import org.yapyap.crypto.e2ee.session.SessionRole
+import org.yapyap.crypto.e2ee.session.SessionStatus
+import org.yapyap.crypto.e2ee.session.SessionWireFrame
+import org.yapyap.crypto.e2ee.session.X3dhHandshake
+import org.yapyap.crypto.e2ee.session.X3dhMode
+import org.yapyap.crypto.e2ee.session.X3dhWireInfo
 import org.yapyap.crypto.identity.LocalIdentity
 import org.yapyap.crypto.identity.LocalKeys
 import org.yapyap.crypto.identity.PeerKeys
 import org.yapyap.crypto.primitives.CryptoProvider
-import org.yapyap.logging.AppLog
-import org.yapyap.logging.LogComponent
-import org.yapyap.logging.LogEvent
 import org.yapyap.crypto.store.CryptoSessionStore
-import org.yapyap.crypto.store.OpkRepository
+import org.yapyap.crypto.store.OneTimePreKeyStore
+import org.yapyap.crypto.store.PeerOneTimePreKeyStore
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.identity.OneTimePreKeyId
 import kotlin.time.Clock
 
 internal class DefaultCryptoSessionManager(
@@ -26,16 +39,15 @@ internal class DefaultCryptoSessionManager(
     private val localIdentity: LocalIdentity,
     private val localKeys: LocalKeys,
     private val peerKeys: PeerKeys,
-    private val opkRepository: OpkRepository,
+    private val oneTimePreKeys: OneTimePreKeyStore,
+    private val peerOneTimePreKeys: PeerOneTimePreKeyStore,
     private val cryptoLimits: StateFlow<CryptoLimits>,
     private val clock: Clock = Clock.System,
-    private val upgradePolicy: SessionUpgradePolicy = SessionUpgradePolicy.NEVER,
     private val sessionConfig: StateFlow<CryptoSessionConfig>,
+    private val peerLocks: CryptoPeerLocks,
 ) : CryptoSessionManager {
 
     private val codec = CryptoWireCodec(cryptoLimits)
-
-    private val peerLocks = PeerLockRegistry()
 
     private val sessionBootstrap = SessionBootstrap(
         crypto = crypto,
@@ -43,18 +55,9 @@ internal class DefaultCryptoSessionManager(
         sessionStore = sessionStore,
         localKeys = localKeys,
         peerKeys = peerKeys,
-        opkRepository = opkRepository,
+        oneTimePreKeys = oneTimePreKeys,
+        peerOneTimePreKeys = peerOneTimePreKeys,
         clock = clock,
-    )
-
-    private val epoch2Upgrade = Epoch2Upgrade(
-        crypto = crypto,
-        sessionStore = sessionStore,
-        localIdentity = localIdentity,
-        opkRepository = opkRepository,
-        sessionBootstrap = sessionBootstrap,
-        clock = clock,
-        upgradePolicy = upgradePolicy,
     )
 
     override suspend fun encryptMessage(
@@ -81,51 +84,31 @@ internal class DefaultCryptoSessionManager(
         require(bytes.size <= cryptoLimits.value.maxInnerPlaintextBytes) {
             "inner plaintext size ${bytes.size} exceeds max ${cryptoLimits.value.maxInnerPlaintextBytes}"
         }
-        val epoch = sessionStore.latestEncryptEpoch(remoteDeviceId) ?: 1
-        var loaded = loadCanonicalSession(remoteDeviceId, epoch)
+        var loaded = loadCanonicalSession(remoteDeviceId)
+        if (loaded != null && SimultaneousInitPolicy.shouldAttachOutboundWire(loaded) &&
+            handshakeSignedPreKeyIsStale(remoteDeviceId, loaded.meta)
+        ) {
+            // The peer rotated before replying: our handshake names a prekey it is retiring.
+            // Start the next generation on its current prekey (docs/e2ee.md "SPK rotation").
+            sessionStore.markSuperseded(remoteDeviceId, loaded.meta.role, loaded.meta.sessionGeneration, clock.now())
+            loaded = null
+        }
         var outerHandshake: X3dhWireInfo? = null
 
         if (loaded == null) {
-            // Live session-state condition (epoch-2 rows exist but none is active-canonical),
-            // not a programming error — typed so it maps to SessionNotReady (DEFER), never PERMANENT.
-            if (epoch != 1) throw CryptoSessionException.HandshakeRequired(remoteDeviceId)
-            val generation = nextSessionGeneration(remoteDeviceId, epoch, SessionRole.INITIATOR)
-            if (generation > 1) {
-                sessionStore.markEpochSuperseded(
-                    remoteDeviceId,
-                    sessionEpoch = 2,
-                    updatedAt = clock.now(),
-                )
-            }
-            loaded = sessionBootstrap.bootstrapEpoch1Initiator(remoteDeviceId, generation)
-            outerHandshake = sessionBootstrap.buildOutboundWire(
-                peerDeviceId = remoteDeviceId,
-                meta = loaded.meta,
-                epoch = 1,
-                mode = X3dhMode.THREE_DH,
-            )
-        } else if (SimultaneousInitPolicy.shouldAttachOutboundWire(loaded, epoch)) {
-            outerHandshake = sessionBootstrap.buildOutboundWire(
-                peerDeviceId = remoteDeviceId,
-                meta = loaded.meta,
-                epoch = epoch,
-                mode = if (epoch == 1) X3dhMode.THREE_DH else X3dhMode.FOUR_DH,
-                oneTimePreKeyId = loaded.meta.handshakeOpkId,
-            )
+            val generation = sessionStore.nextInitiatorGeneration(remoteDeviceId)
+            loaded = sessionBootstrap.bootstrapInitiator(remoteDeviceId, generation)
+            outerHandshake = sessionBootstrap.buildOutboundWire(remoteDeviceId, loaded.meta)
+        } else if (SimultaneousInitPolicy.shouldAttachOutboundWire(loaded)) {
+            outerHandshake = sessionBootstrap.buildOutboundWire(remoteDeviceId, loaded.meta)
         }
 
-        val innerToEncrypt = epoch2Upgrade.maybeAttachOpkOffer(remoteDeviceId, epoch, loaded, bytes)
-        if (innerToEncrypt is RatchetInnerPlaintext.WithControl &&
-            innerToEncrypt.control is InnerSessionControl.OpkOffer
-        ) {
-            loaded.meta = loaded.meta.copy(offeredOpkId = innerToEncrypt.control.opkId)
-        }
-
-        val ratchet = loaded.session.encrypt(codec.encode(innerToEncrypt))
-        persist(remoteDeviceId, epoch, loaded.session, loaded.meta)
+        // Every message offers the key we reserved for this peer's next bootstrap to us.
+        val inner = RatchetInnerPlaintext.WithOpkOffer(bytes, oneTimePreKeys.offerFor(remoteDeviceId))
+        val ratchet = loaded.session.encrypt(codec.encode(inner))
+        persist(remoteDeviceId, loaded.session, loaded.meta)
 
         return SessionWireFrame(
-            sessionEpoch = epoch,
             sessionGeneration = loaded.meta.sessionGeneration,
             outerHandshake = outerHandshake,
             ratchet = ratchet,
@@ -136,122 +119,95 @@ internal class DefaultCryptoSessionManager(
         remoteDeviceId: PeerId,
         frame: SessionWireFrame,
     ): ByteArray {
-        val canonicalRecord = sessionStore.loadActiveCanonical(remoteDeviceId, frame.sessionEpoch)
-        val hadPendingEpoch2 = sessionBootstrap.loadPendingEpoch2Initiator(remoteDeviceId) != null
-
-        if (SimultaneousInitPolicy.shouldBootstrapFromInboundHandshake(frame, canonicalRecord)) {
-            decryptFromInboundHandshake(remoteDeviceId, frame, canonicalRecord, hadPendingEpoch2)?.let { return it }
+        val latestResponderGeneration = sessionStore.latestGeneration(remoteDeviceId, SessionRole.RESPONDER)
+        val inner = if (SimultaneousInitPolicy.shouldBootstrapFromInboundHandshake(frame, latestResponderGeneration)) {
+            decryptFromInboundHandshake(remoteDeviceId, frame, sessionStore.loadActiveCanonical(remoteDeviceId))
+        } else {
+            decryptWithExistingSession(remoteDeviceId, frame)
         }
-
-        return decryptWithExistingSession(remoteDeviceId, frame, hadPendingEpoch2)
+        if (inner is RatchetInnerPlaintext.WithOpkOffer) {
+            acceptOpkOffer(remoteDeviceId, inner.offer)
+        }
+        return inner.bytes
     }
 
+    /**
+     * Keeps the peer's offer for our next bootstrap to it (docs/e2ee.md "One-time prekeys").
+     * - The same offer again (every message carries it) costs one lookup and changes nothing.
+     * - An offer one of our stored initiator sessions already used is ignored: copies of a consumed
+     *   offer still in flight, or an older one delivered late, must not be stored again. Any such
+     *   copy is younger than the content lifetime, and superseded sessions outlive that
+     *   (`supersededSessionRetention`), so the session that used it is still stored.
+     * - When our current session is an unreplied 4-DH one built on a different key, the peer no
+     *   longer holds that key (a reservation changes only when used), so the session can never be
+     *   opened: start the next generation.
+     */
+    private suspend fun acceptOpkOffer(remoteDeviceId: PeerId, offer: OpkOffer) {
+        if (peerOneTimePreKeys.latestOfferId(remoteDeviceId) == offer.id) return
+        if (crypto.oneTimePreKeyIdFromPublicKey(offer.publicKey) != offer.id) return
+        val sessions = sessionStore.loadSessions(remoteDeviceId)
+        if (sessions.any { it.meta.role == SessionRole.INITIATOR && it.meta.handshakeOpkId == offer.id.value }) return
+        val canonical = sessions.firstOrNull { it.canonical && it.meta.status == SessionStatus.ACTIVE }
+        if (canonical != null &&
+            canonical.meta.role == SessionRole.INITIATOR &&
+            canonical.meta.x3dhMode == X3dhMode.FOUR_DH &&
+            canonical.ratchetState.recvMessageNumber == 0
+        ) {
+            sessionStore.markSuperseded(remoteDeviceId, canonical.meta.role, canonical.meta.sessionGeneration, clock.now())
+        }
+        peerOneTimePreKeys.store(remoteDeviceId, offer)
+    }
+
+    /**
+     * Opens the peer's new session from its handshake. The new responder session becomes canonical
+     * unless this is a simultaneous start (our own initiator session is still unreplied) that the
+     * device-id tie-break gives to our initiator. An established initiator session of ours is one
+     * the peer abandoned by starting its own, so it is superseded.
+     */
     private suspend fun decryptFromInboundHandshake(
         remoteDeviceId: PeerId,
         frame: SessionWireFrame,
         canonicalRecord: CryptoSessionRecord?,
-        hadPendingEpoch2: Boolean,
-    ): ByteArray? {
-        val bootstrapped = try {
-            sessionBootstrap.bootstrapFromFrame(remoteDeviceId, frame)
-        } catch (error: Exception) {
-            if (!epoch2Upgrade.isEpoch2OpkBootstrapFailure(frame, error)) {
-                throw error
-            }
-            AppLog.debug(
-                component = LogComponent.CRYPTO,
-                event = LogEvent.EPOCH_2_BOOTSTRAP_FAIL,
-                message = "Deferred epoch-2 bootstrap; continuing on epoch-1",
-                fields = mapOf(
-                    "peerDeviceId" to remoteDeviceId,
-                    "reason" to (error.message ?: error::class.simpleName.orEmpty()),
-                ),
-            )
-            return null
-        }
-
+    ): RatchetInnerPlaintext {
+        val bootstrapped = sessionBootstrap.bootstrapFromFrame(remoteDeviceId, frame)
         val inner = decryptRatchet(bootstrapped.session, frame.ratchet)
 
-        SimultaneousInitPolicy.handleInboundGenerationReset(
-            sessionStore = sessionStore,
-            clock = clock,
-            remoteDeviceId = remoteDeviceId,
-            frame = frame,
-            canonicalRecord = canonicalRecord,
-        )
+        SimultaneousInitPolicy.supersedeAbandonedResponderSessions(sessionStore, clock, remoteDeviceId, frame)
 
-        val localDeviceId = localIdentity.getLocalDeviceId()
-        val responderIsCanonical = SimultaneousInitPolicy.inboundResponderSessionIsCanonical(
-            localDeviceId,
-            remoteDeviceId,
-        )
-        if (responderIsCanonical && canonicalRecord != null &&
-            canonicalRecord.meta.sessionGeneration == frame.sessionGeneration
-        ) {
-            sessionStore.setCanonical(
-                remoteDeviceId,
-                frame.sessionEpoch,
-                SessionRole.INITIATOR,
-                canonicalRecord.meta.sessionGeneration,
-                canonical = false,
-            )
-            if (sessionConfig.value.supersedeRogueSessionsAfterSimultaneousInit) {
-                sessionStore.markSuperseded(
-                    remoteDeviceId,
-                    frame.sessionEpoch,
-                    SessionRole.INITIATOR,
-                    canonicalRecord.meta.sessionGeneration,
-                    clock.now(),
-                )
+        val simultaneous = SimultaneousInitPolicy.isSimultaneousInit(canonicalRecord)
+        val responderIsCanonical = !simultaneous ||
+                SimultaneousInitPolicy.inboundResponderSessionIsCanonical(localIdentity.getLocalDeviceId(), remoteDeviceId)
+        val ourInitiator = canonicalRecord?.takeIf { it.meta.role == SessionRole.INITIATOR }
+        if (ourInitiator != null && responderIsCanonical) {
+            sessionStore.setCanonical(remoteDeviceId, SessionRole.INITIATOR, ourInitiator.meta.sessionGeneration, canonical = false)
+            if (!simultaneous || sessionConfig.value.supersedeRogueSessionsAfterSimultaneousInit) {
+                sessionStore.markSuperseded(remoteDeviceId, SessionRole.INITIATOR, ourInitiator.meta.sessionGeneration, clock.now())
             }
         }
         persist(
             remoteDeviceId,
-            frame.sessionEpoch,
             bootstrapped.session,
             bootstrapped.meta,
-            canonical = responderIsCanonical || canonicalRecord == null,
+            canonical = responderIsCanonical,
+            consumedOneTimePreKey = bootstrapped.meta.handshakeOpkId?.let { OneTimePreKeyId(it) },
         )
-        if (!responderIsCanonical && canonicalRecord != null &&
-            canonicalRecord.meta.sessionGeneration == frame.sessionGeneration &&
-            sessionConfig.value.supersedeRogueSessionsAfterSimultaneousInit
-        ) {
-            sessionStore.markSuperseded(
-                remoteDeviceId,
-                frame.sessionEpoch,
-                SessionRole.RESPONDER,
-                frame.sessionGeneration,
-                clock.now(),
-            )
+        if (bootstrapped.meta.handshakeOpkId != null) {
+            oneTimePreKeys.finishConsumed()
         }
-        if (frame.sessionEpoch == 2) {
-            epoch2Upgrade.onEpoch2Confirmed(remoteDeviceId)
+        if (!responderIsCanonical && sessionConfig.value.supersedeRogueSessionsAfterSimultaneousInit) {
+            sessionStore.markSuperseded(remoteDeviceId, SessionRole.RESPONDER, frame.sessionGeneration, clock.now())
         }
-        epoch2Upgrade.maybeUpgradeToEpoch2(
-            remoteDeviceId = remoteDeviceId,
-            frame = frame,
-            record = CryptoSessionRecord(
-                peerDeviceId = remoteDeviceId,
-                sessionEpoch = frame.sessionEpoch,
-                ratchetState = bootstrapped.session.snapshot(),
-                meta = bootstrapped.meta,
-                canonical = responderIsCanonical || canonicalRecord == null,
-            ),
-            inner = inner,
-        )
-        epoch2Upgrade.maybePromoteEpoch2ForEncrypt(remoteDeviceId, frame, hadPendingEpoch2)
-        return inner.bytes
+        return inner
     }
 
     private suspend fun decryptWithExistingSession(
         remoteDeviceId: PeerId,
         frame: SessionWireFrame,
-        hadPendingEpoch2: Boolean,
-    ): ByteArray {
-        val records = sessionStore.loadSessions(remoteDeviceId, frame.sessionEpoch)
+    ): RatchetInnerPlaintext {
+        val records = sessionStore.loadSessions(remoteDeviceId)
             .filter { it.meta.sessionGeneration == frame.sessionGeneration }
         records.find { it.ratchetState.remoteDhPublicKey.contentEquals(frame.ratchet.dhPublicKey) }
-            ?.let { return decryptAndPersist(remoteDeviceId, frame, it, hadPendingEpoch2) }
+            ?.let { return decryptAndPersist(remoteDeviceId, frame, it) }
 
         for (record in records.sortedBy { it.meta.status }) {
             val loaded = LoadedSession(
@@ -259,9 +215,10 @@ internal class DefaultCryptoSessionManager(
                 meta = record.meta,
             )
             val inner = tryDecryptRatchet(loaded.session, frame.ratchet) ?: continue
-            return finalizeDecrypt(remoteDeviceId, frame, record, loaded, inner, hadPendingEpoch2)
+            persist(remoteDeviceId, loaded.session, loaded.meta, canonical = record.canonical)
+            return inner
         }
-        throw CryptoSessionException.NoSession(remoteDeviceId, frame.sessionEpoch)
+        throw CryptoSessionException.NoSession(remoteDeviceId)
     }
 
     private suspend fun tryDecryptRatchet(
@@ -294,36 +251,11 @@ internal class DefaultCryptoSessionManager(
         remoteDeviceId: PeerId,
         frame: SessionWireFrame,
         record: CryptoSessionRecord,
-        hadPendingEpoch2: Boolean,
-    ): ByteArray {
-        val loaded = LoadedSession(
-            session = DoubleRatchetSession.fromState(crypto, record.ratchetState),
-            meta = record.meta,
-        )
-        val inner = decryptRatchet(loaded.session, frame.ratchet)
-        return finalizeDecrypt(remoteDeviceId, frame, record, loaded, inner, hadPendingEpoch2)
-    }
-
-    private suspend fun finalizeDecrypt(
-        remoteDeviceId: PeerId,
-        frame: SessionWireFrame,
-        record: CryptoSessionRecord,
-        loaded: LoadedSession,
-        inner: RatchetInnerPlaintext,
-        hadPendingEpoch2: Boolean,
-    ): ByteArray {
-        persist(remoteDeviceId, frame.sessionEpoch, loaded.session, loaded.meta, canonical = record.canonical)
-        if (frame.sessionEpoch == 2) {
-            epoch2Upgrade.onEpoch2Confirmed(remoteDeviceId)
-        }
-        epoch2Upgrade.maybeUpgradeToEpoch2(
-            remoteDeviceId = remoteDeviceId,
-            frame = frame,
-            record = record.copy(ratchetState = loaded.session.snapshot()),
-            inner = inner,
-        )
-        epoch2Upgrade.maybePromoteEpoch2ForEncrypt(remoteDeviceId, frame, hadPendingEpoch2)
-        return inner.bytes
+    ): RatchetInnerPlaintext {
+        val session = DoubleRatchetSession.fromState(crypto, record.ratchetState)
+        val inner = decryptRatchet(session, frame.ratchet)
+        persist(remoteDeviceId, session, record.meta, canonical = record.canonical)
+        return inner
     }
 
     private suspend fun decryptRatchet(
@@ -334,14 +266,13 @@ internal class DefaultCryptoSessionManager(
         return codec.decodeRatchetInnerPlaintext(plaintext)
     }
 
-    private suspend fun nextSessionGeneration(
-        peerDeviceId: PeerId,
-        sessionEpoch: Int,
-        role: SessionRole,
-    ): Int = (sessionStore.latestGeneration(peerDeviceId, sessionEpoch, role) ?: 0) + 1
+    private suspend fun handshakeSignedPreKeyIsStale(peerDeviceId: PeerId, meta: CryptoSessionMeta): Boolean {
+        val current = peerKeys.currentSignedPreKeyId(peerDeviceId) ?: return false
+        return current.value != meta.handshakeSpkId
+    }
 
-    private suspend fun loadCanonicalSession(peerDeviceId: PeerId, sessionEpoch: Int): LoadedSession? {
-        val record = sessionStore.loadActiveCanonical(peerDeviceId, sessionEpoch) ?: return null
+    private suspend fun loadCanonicalSession(peerDeviceId: PeerId): LoadedSession? {
+        val record = sessionStore.loadActiveCanonical(peerDeviceId) ?: return null
         return LoadedSession(
             session = DoubleRatchetSession.fromState(crypto, record.ratchetState),
             meta = record.meta,
@@ -350,32 +281,20 @@ internal class DefaultCryptoSessionManager(
 
     private suspend fun persist(
         peerDeviceId: PeerId,
-        sessionEpoch: Int,
         session: DoubleRatchetSession,
         meta: CryptoSessionMeta,
         canonical: Boolean = true,
+        consumedOneTimePreKey: OneTimePreKeyId? = null,
     ) {
         val now = clock.now()
         sessionStore.save(
             CryptoSessionRecord(
                 peerDeviceId = peerDeviceId,
-                sessionEpoch = sessionEpoch,
                 ratchetState = session.snapshot(),
                 meta = meta.copy(updatedAt = now),
                 canonical = canonical,
             ),
+            consumedOneTimePreKey,
         )
-    }
-
-    private class PeerLockRegistry {
-        private val registryMutex = Mutex()
-        private val locks = mutableMapOf<String, Mutex>()
-
-        suspend fun <T> withPeerLock(peerDeviceId: PeerId, block: suspend () -> T): T {
-            val mutex = registryMutex.withLock {
-                locks.getOrPut(peerDeviceId.id) { Mutex() }
-            }
-            return mutex.withLock { block() }
-        }
     }
 }

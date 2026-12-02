@@ -66,7 +66,6 @@ class CryptoWireLimitsTest {
         val alice = DoubleRatchetSession.createInitiator(crypto, aliceBootstrap)
         val ratchet = alice.encrypt(byteArrayOf(1, 2, 3))
         val original = SessionWireFrame(
-            sessionEpoch = 1,
             sessionGeneration = 1,
             outerHandshake = null,
             ratchet = ratchet,

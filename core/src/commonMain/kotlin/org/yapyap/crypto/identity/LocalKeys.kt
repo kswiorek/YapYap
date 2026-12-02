@@ -20,10 +20,12 @@ internal interface LocalKeys {
     /** Only the account's first device holds the account key; any later device throws here. */
     suspend fun localAccountSigningKey(): SigningPrivateKey
 
-    suspend fun getCurrentLocalSignedPreKey(): LocalSignedPreKey
-
-    /** Resolves a local SPK by wire id (supports archived keys after rotation). */
-    suspend fun resolveLocalSignedPreKey(id: SignedPreKeyId): LocalSignedPreKey
+    /**
+     * One of this device's signed prekeys by wire id, in any state (a retired key still opens
+     * handshakes during its grace period). Null when no such prekey of ours is stored — the key
+     * was deleted or never ours. Throws when the row exists but its private half is missing.
+     */
+    suspend fun findLocalSignedPreKey(id: SignedPreKeyId): LocalSignedPreKey?
 }
 
 internal class DefaultLocalKeys(
@@ -44,21 +46,10 @@ internal class DefaultLocalKeys(
     override suspend fun localAccountSigningKey(): SigningPrivateKey =
         SigningPrivateKey(localPrivateKey(KeySlot.AccountSigningPrivate))
 
-    override suspend fun getCurrentLocalSignedPreKey(): LocalSignedPreKey {
-        val device = localIdentity.getLocalDeviceIdentity()
-        val activeId = directory.getActiveSignedPreKeyForDevice(device.deviceId)?.id
-            ?: device.signedPreKey?.id
-            ?: throw keyLookupMiss(device.deviceId, "active signed prekey of local device")
-        return resolveLocalSignedPreKey(activeId)
-    }
-
-    override suspend fun resolveLocalSignedPreKey(id: SignedPreKeyId): LocalSignedPreKey {
+    override suspend fun findLocalSignedPreKey(id: SignedPreKeyId): LocalSignedPreKey? {
         val device = localIdentity.getLocalDeviceId()
-        val stored = directory.getSignedPreKey(id)
-            ?: throw keyLookupMiss(device, "signed prekey $id of local device")
-        require(stored.deviceId == device) {
-            "Signed prekey $id does not belong to local device $device"
-        }
+        val stored = directory.getSignedPreKey(id) ?: return null
+        if (stored.deviceId != device) return null
         // The DB row never carries private material — attach the keystore key so
         // responder paths (X3DH bootstrap) can actually decrypt with it.
         val privateKey = privateKeyStore.getKey(KeySlot.SignedPreKeyPrivate(id))

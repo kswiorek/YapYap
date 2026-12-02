@@ -3,7 +3,6 @@ package org.yapyap.crypto.identity
 
 import org.yapyap.crypto.CryptoException
 import org.yapyap.crypto.keys.KeySlot
-import org.yapyap.crypto.keys.SPK_ID_PREFIX
 import org.yapyap.crypto.keys.SigningPrivateKey
 import org.yapyap.crypto.primitives.CryptoProvider
 import org.yapyap.crypto.store.KeyStore
@@ -16,7 +15,6 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.SignedPreKey
-import org.yapyap.protocol.identity.SignedPreKeyId
 import kotlin.time.Clock
 
 internal class DefaultIdentityProvisioning(
@@ -69,9 +67,7 @@ internal class DefaultIdentityProvisioning(
 
     private suspend fun newSignedPreKey(deviceId: PeerId, signingKey: SigningPrivateKey): LocalSignedPreKey {
         val spkPair = cryptoProvider.generateEncryptionKeyPair()
-        val spkId = SignedPreKeyId(
-            SPK_ID_PREFIX + cryptoProvider.toHex(cryptoProvider.sha256(spkPair.publicKey.bytes).copyOf(SPK_ID_BYTES)),
-        )
+        val spkId = cryptoProvider.signedPreKeyIdFromPublicKey(spkPair.publicKey)
         val signature = cryptoProvider.signDetached(signingKey, spkPair.publicKey.bytes)
         return LocalSignedPreKey(
             preKey = SignedPreKey(
@@ -84,10 +80,10 @@ internal class DefaultIdentityProvisioning(
         )
     }
 
-    override suspend fun provisionSignedPreKey(): LocalSignedPreKey {
+    override suspend fun provisionPendingSignedPreKey(): LocalSignedPreKey {
         val spk = newSignedPreKey(localIdentity.getLocalDeviceId(), localKeys.localDeviceSigningKey())
         keyStore.putKey(KeySlot.SignedPreKeyPrivate(spk.id), spk.privateKey.bytes)
-        publicKeyRepository.insertSignedPreKey(spk.preKey, createdAt = clock.now())
+        publicKeyRepository.insertPendingSignedPreKey(spk.preKey, createdAt = clock.now())
         return spk
     }
 
@@ -171,9 +167,5 @@ internal class DefaultIdentityProvisioning(
             fields = mapOf("accountId" to accountId, "displayName" to material.displayName),
         )
         return accountRecord
-    }
-
-    companion object {
-        private const val SPK_ID_BYTES = 8
     }
 }

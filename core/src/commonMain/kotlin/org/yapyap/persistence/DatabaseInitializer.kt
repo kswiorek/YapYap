@@ -10,54 +10,40 @@ import org.yapyap.logging.LogEvent
 internal class DatabaseInitializer(
     private val schema: SqlSchema<QueryResult.Value<Unit>>,
 ) {
-    /** Brings the schema up to date; true when the schema was created (the store was new). */
+    /**
+     * Creates the schema in a new store; true when it did (the store was new).
+     *
+     * The schema has no migrations yet: a store written by any other schema version is
+     * refused, and the app's data has to be cleared before it starts again.
+     */
     fun initialize(driver: SqlDriver): Boolean {
         setForeignKeys(driver, enabled = true)
 
         val currentVersion = readUserVersion(driver)
         val targetVersion = schema.version
 
-        return when {
-            currentVersion == 0L -> {
-                schema.create(driver)
-                setUserVersion(driver, targetVersion)
-                AppLog.info(
-                    component = LogComponent.DATABASE,
-                    event = LogEvent.DATABASE_INITIALIZED,
-                    message = "Database schema created",
-                    fields = mapOf("fromVersion" to currentVersion, "toVersion" to targetVersion),
-                )
-                true
-            }
-
-            currentVersion < targetVersion -> {
-                // SQLite's table-rebuild procedure: migrations may drop and recreate a table
-                // other tables reference, so they run with foreign keys off and the result is
-                // checked before they are back on.
-                setForeignKeys(driver, enabled = false)
-                schema.migrate(driver, currentVersion, targetVersion)
-                checkForeignKeys(driver)
-                setForeignKeys(driver, enabled = true)
-                setUserVersion(driver, targetVersion)
-                AppLog.info(
-                    component = LogComponent.DATABASE,
-                    event = LogEvent.DATABASE_MIGRATED,
-                    message = "Database schema migrated",
-                    fields = mapOf("fromVersion" to currentVersion, "toVersion" to targetVersion),
-                )
-                false
-            }
-
-            else -> {
-                AppLog.debug(
-                    component = LogComponent.DATABASE,
-                    event = LogEvent.DATABASE_INITIALIZED,
-                    message = "Database schema already up to date",
-                    fields = mapOf("version" to currentVersion),
-                )
-                false
-            }
+        if (currentVersion == 0L) {
+            schema.create(driver)
+            setUserVersion(driver, targetVersion)
+            AppLog.info(
+                component = LogComponent.DATABASE,
+                event = LogEvent.DATABASE_INITIALIZED,
+                message = "Database schema created",
+                fields = mapOf("version" to targetVersion),
+            )
+            return true
         }
+        check(currentVersion == targetVersion) {
+            "The database was written by schema version $currentVersion, this build uses " +
+                "$targetVersion and has no migration between them: clear the app's data"
+        }
+        AppLog.debug(
+            component = LogComponent.DATABASE,
+            event = LogEvent.DATABASE_INITIALIZED,
+            message = "Database schema already up to date",
+            fields = mapOf("version" to currentVersion),
+        )
+        return false
     }
 
     private fun readUserVersion(driver: SqlDriver): Long {
@@ -83,26 +69,6 @@ internal class DatabaseInitializer(
             parameters = 0,
             binders = null,
         )
-    }
-
-    /** Fails the migration when it left a row pointing at a missing parent. */
-    private fun checkForeignKeys(driver: SqlDriver) {
-        val violations = driver.executeQuery(
-            identifier = null,
-            sql = "PRAGMA foreign_key_check",
-            mapper = { cursor ->
-                val tables = mutableListOf<String>()
-                while (cursor.next().value) tables += cursor.getString(0).orEmpty()
-                QueryResult.Value(tables)
-            },
-            parameters = 0,
-            binders = null,
-        ).value
-        check(violations.isEmpty()) {
-            "Migration left foreign key violations in: ${
-                violations.distinct().joinToString()
-            }"
-        }
     }
 
     private fun setUserVersion(driver: SqlDriver, version: Long) {

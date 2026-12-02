@@ -364,6 +364,58 @@ internal sealed interface GlobalEventPayload {
         }
     }
 
+    /**
+     * Rotates the author device's signed prekey (docs/e2ee.md "SPK rotation"). The author IS the
+     * subject — no target field. Valid iff the author device is ACTIVE and unsealed at that fold
+     * position and [signature] (the device signing key over [publicKey], the layout provisioning
+     * signs) verifies. The last valid one in canonical order is the device's current SPK; the
+     * SPK id is not carried, it derives from [publicKey].
+     */
+    data class SetSignedPreKey(
+        val publicKey: ByteArray,
+        val signature: ByteArray,
+    ) : GlobalEventPayload {
+        override val kind: GlobalEventKind = GlobalEventKind.SET_SIGNED_PRE_KEY
+
+        init {
+            require(publicKey.size in 1..MAX_KEY_BYTES) { "publicKey size ${publicKey.size} out of range" }
+            require(signature.size in 1..MAX_KEY_BYTES) { "signature size ${signature.size} out of range" }
+        }
+
+        override fun encode(): ByteArray {
+            val writer = ByteWriter(1 + 8 + publicKey.size + signature.size)
+            writer.writeByte(kind.wireValue)
+            writer.writeByteArray(publicKey, MAX_KEY_BYTES)
+            writer.writeByteArray(signature, MAX_KEY_BYTES)
+            return writer.toByteArray()
+        }
+
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other == null || this::class != other::class) return false
+            other as SetSignedPreKey
+            return publicKey.contentEquals(other.publicKey) && signature.contentEquals(other.signature)
+        }
+
+        override fun hashCode(): Int = 31 * publicKey.contentHashCode() + signature.contentHashCode()
+
+        companion object {
+            /** Generous cap for a DER-encoded public key or a detached signature. */
+            const val MAX_KEY_BYTES: Int = 256
+
+            fun decode(bytes: ByteArray): SetSignedPreKey {
+                val reader = ByteReader(bytes)
+                require(GlobalEventKind.fromWireValue(reader.readByte()) == GlobalEventKind.SET_SIGNED_PRE_KEY) {
+                    "Expected SET_SIGNED_PRE_KEY event kind"
+                }
+                val publicKey = reader.readByteArray(MAX_KEY_BYTES)
+                val signature = reader.readByteArray(MAX_KEY_BYTES)
+                reader.requireFullyRead()
+                return SetSignedPreKey(publicKey, signature)
+            }
+        }
+    }
+
     companion object {
         fun decode(bytes: ByteArray): GlobalEventPayload {
             val kind = GlobalEventKind.fromWireValue(ByteReader(bytes).readByte())
@@ -374,6 +426,7 @@ internal sealed interface GlobalEventPayload {
                 GlobalEventKind.REMOVE_ADMIN -> RemoveAdmin.decode(bytes)
                 GlobalEventKind.REMOVE_ACCOUNT -> RemoveAccount.decode(bytes)
                 GlobalEventKind.REMOVE_DEVICE -> RemoveDevice.decode(bytes)
+                GlobalEventKind.SET_SIGNED_PRE_KEY -> SetSignedPreKey.decode(bytes)
             }
         }
     }
@@ -385,7 +438,8 @@ internal enum class GlobalEventKind(val wireValue: Byte) {
     GRANT_ADMIN(3),
     REMOVE_ADMIN(4),
     REMOVE_ACCOUNT(5),
-    REMOVE_DEVICE(6);
+    REMOVE_DEVICE(6),
+    SET_SIGNED_PRE_KEY(7);
 
     companion object {
         fun fromWireValue(value: Byte): GlobalEventKind =
