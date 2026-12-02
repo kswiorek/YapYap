@@ -46,6 +46,9 @@ internal sealed interface RoomEventPayload {
         init {
             require(roomType != RoomType.GLOBAL_CONTROL) { "chat rooms must not use GLOBAL_CONTROL" }
             require(roomType != RoomType.UNKNOWN) { "room type UNKNOWN is local-only" }
+            require(initialMemberIds.size <= MAX_ROOM_CREATED_MEMBERS) {
+                "a room starts with at most $MAX_ROOM_CREATED_MEMBERS members"
+            }
         }
 
         override fun encode(): ByteArray {
@@ -65,7 +68,7 @@ internal sealed interface RoomEventPayload {
                 require(RoomEventKind.fromWireValue(reader.readByte()) == RoomEventKind.ROOM_CREATED) {
                     "Expected ROOM_CREATED event kind"
                 }
-                val members = List(reader.readInt()) { AccountId(reader.readString()) }
+                val members = List(reader.readCount(MAX_ROOM_CREATED_MEMBERS, 2)) { AccountId(reader.readString()) }
                 val roomName = reader.readString()
                 val roomType = RoomType.fromWireValue(reader.readByte())
                 val spaceId = reader.readNullableUuid()

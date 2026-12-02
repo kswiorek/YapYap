@@ -17,7 +17,7 @@ actual suspend fun readVideoShape(source: FileSource): VideoShape? = when (sourc
     is FileSource.ContentUri -> null
 }
 
-private class FileBytes(private val file: RandomAccessFile) : ByteSource {
+internal class FileBytes(private val file: RandomAccessFile) : ByteSource {
     override val size: Long = file.length()
 
     override fun read(offset: Long, length: Int): ByteArray {

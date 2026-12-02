@@ -52,7 +52,12 @@ internal class DefaultKeyStore(
         return decode(encoded)
     }
 
-    override suspend fun deleteKey(slot: KeySlot) {
+    override suspend fun lookupKey(slot: KeySlot): KeyLookup {
+        getKey(slot)?.let { return KeyLookup.Found(it) }
+        return if (keyringAnswers(slot)) KeyLookup.Absent else KeyLookup.Unavailable
+    }
+
+    override suspend fun deleteKey(slot: KeySlot): Boolean {
         val deleted = withContext(Dispatchers.IO) {
             sessionFactory.open().use { session ->
                 runCatching {
@@ -68,9 +73,19 @@ internal class DefaultKeyStore(
                 message = "Deleted key from keyring",
                 fields = mapOf("slot" to slot.keyringName),
             )
+            return true
         }
+        // Keyring backends report "no such entry" and "cannot reach the keyring" the same way.
+        return lookupKey(slot) == KeyLookup.Absent
     }
 
+    /**
+     * Whether the keyring is answering, judged by reading a slot that exists whenever this store is
+     * in use (the database master key). Backends throw alike for a missing entry and an unreachable
+     * keyring, so a miss on [slot] means "absent" only when this read succeeds.
+     */
+    private suspend fun keyringAnswers(slot: KeySlot): Boolean =
+        slot != KeySlot.DatabaseMasterKey && getKey(KeySlot.DatabaseMasterKey) != null
 
     override suspend fun deleteAll() {
         // Well-known slots only — OS keyrings cannot be enumerated. Prekey slots are

@@ -37,6 +37,15 @@ class ProtectionExceptionTest {
     }
 
     @Test
+    fun mapCryptoSessionException_unknownOneTimePreKeyIsPermanentViolation() {
+        val mapped = ProtectionException.mapCryptoSessionException(
+            CryptoSessionException.UnknownOneTimePreKey("yapyap:opk-gone"),
+        )
+        assertIs<ProtectionException.SessionViolation>(mapped)
+        assertEquals(ProtectionDisposition.PERMANENT, mapped.disposition)
+    }
+
+    @Test
     fun mapCryptoSessionException_replayIsDuplicate() {
         val mapped = ProtectionException.mapCryptoSessionException(
             CryptoSessionException.Replay(messageNumber = 3),

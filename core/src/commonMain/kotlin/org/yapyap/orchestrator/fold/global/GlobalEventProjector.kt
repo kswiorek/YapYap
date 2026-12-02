@@ -489,7 +489,7 @@ internal class DefaultGlobalEventProjector(
             senderAccountId = payload.senderAccountId,
             prevIds = payload.prevIds,
             authorSignature = payload.authorSignature,
-            signingBytes = (payload as? DagPayload.GlobalEvent)?.encodeForAuthorSigning()
+            signingBytes = (payload as? DagPayload.GlobalEvent)?.signedBytes()
                 ?: ByteArray(0),
             event = event,
             derivationOk = derivationOk,

@@ -4,8 +4,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.io.files.Path
+import org.yapyap.crypto.e2ee.CryptoPeerLocks
 import org.yapyap.crypto.e2ee.maintenance.CryptoMaintenance
 import org.yapyap.crypto.identity.DefaultSignedPreKeyRotation
+import org.yapyap.crypto.store.DefaultOneTimePreKeyStore
+import org.yapyap.crypto.store.DefaultPeerOneTimePreKeyStore
 import org.yapyap.crypto.e2ee.manager.DefaultCryptoSessionManager
 import org.yapyap.crypto.e2ee.session.X3dhHandshake
 import org.yapyap.crypto.signature.DefaultSignatureProvider
@@ -48,6 +51,7 @@ import org.yapyap.orchestrator.store.DefaultMessageDeliveryRepository
 import org.yapyap.orchestrator.store.DefaultMessageRepository
 import org.yapyap.orchestrator.store.DefaultPendingSyncRepository
 import org.yapyap.orchestrator.store.DefaultRoomRepository
+import org.yapyap.orchestrator.store.MessageReprojector
 import org.yapyap.orchestrator.sync.DefaultFrontierSnapshotProvider
 import org.yapyap.orchestrator.sync.DefaultRoomVisibility
 import org.yapyap.orchestrator.sync.DefaultSyncCoordinator
@@ -170,6 +174,9 @@ internal class NodeGraph(
     )
 
     // Crypto and envelope protection
+    private val cryptoPeerLocks = CryptoPeerLocks()
+    private val oneTimePreKeys = DefaultOneTimePreKeyStore(database, vault.keyStore, crypto)
+    private val peerOneTimePreKeys = DefaultPeerOneTimePreKeyStore(database)
     private val cryptoSessionManager = DefaultCryptoSessionManager(
         crypto = crypto,
         x3dh = X3dhHandshake(crypto),
@@ -177,8 +184,11 @@ internal class NodeGraph(
         localIdentity = localIdentity,
         localKeys = localKeys,
         peerKeys = peerKeys,
+        oneTimePreKeys = oneTimePreKeys,
+        peerOneTimePreKeys = peerOneTimePreKeys,
         cryptoLimits = config.cryptoLimits,
         sessionConfig = config.cryptoConfig,
+        peerLocks = cryptoPeerLocks,
     )
     private val signatureProvider = DefaultSignatureProvider(localKeys, peerKeys, crypto)
     private val ratchet = RatchetSealer(cryptoSessionManager)
@@ -233,6 +243,8 @@ internal class NodeGraph(
     )
 
     // History, folds and sync
+    // Rewrites the projection of stored messages written by older projection code (docs/message-storage.md §4).
+    private val messageReprojector = MessageReprojector(messageRepository)
     private val dagEngine = DefaultDagEngine(
         messageRepository = messageRepository,
         causalHoldRepository = causalHoldRepository,
@@ -269,7 +281,15 @@ internal class NodeGraph(
     private val maintenance = MaintenanceScheduler(
         tasks = listOf(
             PacketStoreMaintenance(packetOutbox, packetDeduplicator, config.routerConfig)::run,
-            CryptoMaintenance(cryptoSessionStore, identityStore, signedPreKeyRotation, config.cryptoConfig)::run,
+            CryptoMaintenance(
+                sessionStore = cryptoSessionStore,
+                peerDirectory = identityStore,
+                signedPreKeyRotation = signedPreKeyRotation,
+                oneTimePreKeys = oneTimePreKeys,
+                peerOneTimePreKeys = peerOneTimePreKeys,
+                sessionConfig = config.cryptoConfig,
+                peerLocks = cryptoPeerLocks,
+            )::run,
             SignedPreKeyPublisher(signedPreKeyRotation, globalEventProjector, identityStore)::run,
         ),
         config = config.orchestratorConfig,
@@ -401,6 +421,9 @@ internal class NodeGraph(
     override suspend fun start(onProgress: (BootProgress) -> Unit) {
         onProgress(BootProgress(BootPhase.ROUTER, 0, 0))
         maintenance.start(scope)
+        // Background scan of the stored history; every row ingest writes from here on is already current,
+        // so nothing it must catch up on depends on the router, the pipeline or the DAG engine.
+        messageReprojector.start(scope)
         // The receive engine recovers before routing accepts FILE envelopes: ingest defers until done.
         fileReceiveEngine.start(scope)
         outgoingAttachments.start(scope)

@@ -17,6 +17,7 @@ import org.yapyap.orchestrator.store.Gap
 import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.orchestrator.store.StoredMessage
+import org.yapyap.protocol.MAX_WIRE_ID_LIST
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
@@ -75,7 +76,7 @@ internal class DefaultDagEngine(
         val createdAt = clock.now()
         val frontier = messageRepository.findRoomFrontier(roomId)
         val prevIds: List<MessageId> = if (frontier.isNotEmpty()) {
-            frontier.map { it.payload.messageId }
+            frontier.map { it.payload.messageId }.take(MAX_WIRE_ID_LIST) // wire decode bound; surplus tips merge in later
         } else if (messageRepository.hasMessages(roomId)) {
             AppLog.warn(
                 component = LogComponent.DAG,
@@ -110,6 +111,9 @@ internal class DefaultDagEngine(
                 createdAt = createdAt,
                 text = draft.text,
                 attachments = draft.attachments,
+                replyTo = draft.replyTo,
+                threadRoot = draft.threadRoot,
+                threadName = draft.threadName,
             )
 
             is MessageDraft.GlobalEvent -> DagPayload.GlobalEvent(
@@ -345,7 +349,7 @@ internal class DefaultDagEngine(
         return structuralCheck(payload) ?: when (signatureProvider.classifyMessageAuthorship(
             accountId = payload.senderAccountId,
             authorDeviceId = payload.authorDeviceId,
-            signedBytes = payload.encodeForAuthorSigning(),
+            signedBytes = payload.signedBytes(),
             signature = payload.authorSignature,
         )) {
             AuthorshipOutcome.VALID -> VerificationState.VERIFIED

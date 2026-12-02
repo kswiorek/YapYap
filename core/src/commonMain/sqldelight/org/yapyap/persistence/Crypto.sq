@@ -4,6 +4,9 @@ import org.yapyap.crypto.e2ee.session.SessionRole;
 import org.yapyap.crypto.e2ee.session.SessionStatus;
 import org.yapyap.crypto.e2ee.session.X3dhMode;
 import org.yapyap.protocol.PeerId;
+import org.yapyap.crypto.store.OpkStatus;
+import org.yapyap.protocol.identity.EncryptionPublicKey;
+import org.yapyap.protocol.identity.OneTimePreKeyId;
 
 -- One session lane per peer device; successive sessions differ by (role, session_generation).
 CREATE TABLE crypto_sessions (
@@ -112,3 +115,119 @@ WHERE peer_device_id = ?;
 selectDistinctPeerDeviceIds:
 SELECT DISTINCT peer_device_id
 FROM crypto_sessions;
+
+-- The highest initiator generation this device ever used per peer. Rows are pruned, so the
+-- stored sessions alone could hand out a generation the peer still holds a responder row for.
+CREATE TABLE crypto_session_generations (
+    peer_device_id TEXT AS PeerId NOT NULL PRIMARY KEY,
+    last_initiator_generation INTEGER NOT NULL,
+    FOREIGN KEY (peer_device_id) REFERENCES devices(device_id)
+);
+
+selectLastInitiatorGeneration:
+SELECT last_initiator_generation
+FROM crypto_session_generations
+WHERE peer_device_id = ?;
+
+upsertLastInitiatorGeneration:
+INSERT OR REPLACE INTO crypto_session_generations (peer_device_id, last_initiator_generation)
+VALUES (?, ?);
+
+deleteSessionGenerations:
+DELETE FROM crypto_session_generations
+WHERE peer_device_id = ?;
+
+-- This device's one-time prekeys, each reserved for one peer device's next 4-DH handshake to us
+-- (docs/e2ee.md "One-time prekeys"): at most one RESERVED per peer. CONSUMED rows exist only
+-- between the bootstrap that used the key and the keyring delete that follows it. Private halves
+-- live in the keyring.
+CREATE TABLE one_time_prekeys (
+    opk_id TEXT AS OneTimePreKeyId NOT NULL PRIMARY KEY,
+    reserved_for TEXT AS PeerId NOT NULL,
+    public_key BLOB AS EncryptionPublicKey NOT NULL,
+    status TEXT AS OpkStatus NOT NULL,
+    created_at_epoch_seconds INTEGER AS Instant NOT NULL,
+    FOREIGN KEY (reserved_for) REFERENCES devices(device_id)
+);
+
+CREATE UNIQUE INDEX one_time_prekeys_one_reserved_per_peer
+ON one_time_prekeys(reserved_for)
+WHERE status = 'RESERVED';
+
+insertOneTimePreKey:
+INSERT INTO one_time_prekeys (opk_id, reserved_for, public_key, status, created_at_epoch_seconds)
+VALUES (?, ?, ?, 'RESERVED', ?);
+
+selectReservedOneTimePreKeyForPeer:
+SELECT *
+FROM one_time_prekeys
+WHERE reserved_for = ? AND status = 'RESERVED';
+
+selectOneTimePreKeyById:
+SELECT *
+FROM one_time_prekeys
+WHERE opk_id = ?;
+
+markOneTimePreKeyConsumed:
+UPDATE one_time_prekeys
+SET status = 'CONSUMED'
+WHERE opk_id = ? AND status = 'RESERVED';
+
+changedRows:
+SELECT changes();
+
+selectConsumedOneTimePreKeyIds:
+SELECT opk_id
+FROM one_time_prekeys
+WHERE status = 'CONSUMED';
+
+selectOneTimePreKeyIdsForPeer:
+SELECT opk_id
+FROM one_time_prekeys
+WHERE reserved_for = ?;
+
+selectAllOneTimePreKeyIds:
+SELECT opk_id
+FROM one_time_prekeys;
+
+selectDistinctReservedPeers:
+SELECT DISTINCT reserved_for
+FROM one_time_prekeys;
+
+deleteOneTimePreKey:
+DELETE FROM one_time_prekeys
+WHERE opk_id = ?;
+
+-- The latest one-time prekey each peer device reserved for us, used once by our next session
+-- bootstrap to it (4-DH). The row stays after use, marked taken, so the copies of that offer
+-- still in flight are recognised and ignored.
+CREATE TABLE peer_one_time_prekeys (
+    peer_device_id TEXT AS PeerId NOT NULL PRIMARY KEY,
+    opk_id TEXT AS OneTimePreKeyId NOT NULL,
+    public_key BLOB AS EncryptionPublicKey NOT NULL,
+    received_at_epoch_seconds INTEGER AS Instant NOT NULL,
+    taken INTEGER AS Boolean NOT NULL DEFAULT 0,
+    FOREIGN KEY (peer_device_id) REFERENCES devices(device_id)
+);
+
+upsertPeerOneTimePreKey:
+INSERT OR REPLACE INTO peer_one_time_prekeys (peer_device_id, opk_id, public_key, received_at_epoch_seconds, taken)
+VALUES (?, ?, ?, ?, 0);
+
+markPeerOneTimePreKeyTaken:
+UPDATE peer_one_time_prekeys
+SET taken = 1
+WHERE peer_device_id = ?;
+
+selectPeerOneTimePreKey:
+SELECT *
+FROM peer_one_time_prekeys
+WHERE peer_device_id = ?;
+
+deletePeerOneTimePreKey:
+DELETE FROM peer_one_time_prekeys
+WHERE peer_device_id = ?;
+
+selectPeersWithOneTimePreKeys:
+SELECT peer_device_id
+FROM peer_one_time_prekeys;

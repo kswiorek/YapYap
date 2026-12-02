@@ -4,6 +4,8 @@ import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.crypto.e2ee.CryptoSessionException
 import org.yapyap.protocol.ByteReader
 import org.yapyap.protocol.ByteWriter
+import org.yapyap.protocol.identity.EncryptionPublicKey
+import org.yapyap.protocol.identity.OneTimePreKeyId
 
 private val SESSION_WIRE_MAGIC = byteArrayOf(
     'Y'.code.toByte(),
@@ -14,6 +16,7 @@ private val SESSION_WIRE_MAGIC = byteArrayOf(
 private const val SESSION_WIRE_VERSION: Byte = 2
 
 private const val INNER_KIND_APPLICATION: Byte = 0
+private const val INNER_KIND_WITH_OPK_OFFER: Byte = 1
 
 /**
  * Encodes/decodes the crypto session wire formats (SessionWireFrame, RatchetCiphertext,
@@ -148,6 +151,22 @@ internal class CryptoWireCodec(
                     writeByteArray(plaintext.bytes, limitsSnapshot.maxInnerPlaintextBytes)
                 }.toByteArray()
             }
+
+            is RatchetInnerPlaintext.WithOpkOffer -> {
+                require(plaintext.bytes.size <= limitsSnapshot.maxInnerPlaintextBytes) {
+                    "inner plaintext size ${plaintext.bytes.size} exceeds max ${limitsSnapshot.maxInnerPlaintextBytes}"
+                }
+                val idBytes = plaintext.offer.id.value.encodeToByteArray()
+                val keyBytes = plaintext.offer.publicKey.bytes
+                CryptoWireLimits.requireOpkIdSize(idBytes.size)
+                CryptoWireLimits.requireOpkPublicKeySize(keyBytes.size)
+                ByteWriter(RatchetInnerPlaintext.ENCODED_OVERHEAD + plaintext.bytes.size).apply {
+                    writeByte(INNER_KIND_WITH_OPK_OFFER.toInt())
+                    writeByteArray(plaintext.bytes, limitsSnapshot.maxInnerPlaintextBytes)
+                    writeByteArray(idBytes, CryptoWireLimits.MAX_OPK_ID_BYTES)
+                    writeByteArray(keyBytes, CryptoWireLimits.MAX_OPK_PUBLIC_KEY_BYTES)
+                }.toByteArray()
+            }
         }
     }
 
@@ -160,6 +179,24 @@ internal class CryptoWireCodec(
                 val app = readBounded(reader, limitsSnapshot.maxInnerPlaintextBytes)
                 reader.requireFullyRead()
                 RatchetInnerPlaintext.Payload(app)
+            }
+
+            INNER_KIND_WITH_OPK_OFFER -> {
+                val app = readBounded(reader, limitsSnapshot.maxInnerPlaintextBytes)
+                val idBytes = readBounded(reader, CryptoWireLimits.MAX_OPK_ID_BYTES)
+                val keyBytes = readBounded(reader, CryptoWireLimits.MAX_OPK_PUBLIC_KEY_BYTES)
+                reader.requireFullyRead()
+                // The frame is authentic (the ratchet opened it); only the offer is unusable, and
+                // an invalid offer is ignored, never the message it rides on.
+                val id = idBytes.decodeToString()
+                if (id.isBlank() || keyBytes.isEmpty()) {
+                    RatchetInnerPlaintext.Payload(app)
+                } else {
+                    RatchetInnerPlaintext.WithOpkOffer(
+                        bytes = app,
+                        offer = OpkOffer(OneTimePreKeyId(id), EncryptionPublicKey(keyBytes)),
+                    )
+                }
             }
 
             else -> error("unsupported inner plaintext kind: ${bytes[0]}")

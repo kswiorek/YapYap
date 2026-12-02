@@ -121,13 +121,19 @@ Evidence:
 ### Pre-fleet schema/wire changes are made plainly (no version negotiation)
 
 While no fleet exists (the files branch resets every database on merge), wire and schema changes are made plainly: no
-version negotiation, no decoders for old layouts; `6.sq` remains the whole migration. Old nodes failing decode on a new
+version negotiation, no decoders for old layouts (the envelope v2 change landed as `6.sq`, the whole migration of its
+time: schema history, not a current rule). Old nodes failing decode on a new
 payload type NACK `DECODE_FAILED` without storing — acceptable pre-fleet; bump nothing, document it.
+
+**Exception: DAG nodes.** Signed history is permanent, so every DAG node layout shipped from format version 1
+on stays decodable (a layout change is a new body version with its decoder kept). Only
+transient rows (outbox, dedup, file transfers) may be reset by a breaking change. See `docs/message-storage.md` §2.
 
 Sources: docs (envelope-redesign.md intro; room events.md §2) · confidence 84.
 Evidence:
 
 - envelope-redesign.md (intro): "The `files` branch resets every database when it merges, so wire and schema changes are
-  made plainly: no version negotiation, no decoders for old layouts, and `6.sq` remains the whole migration."
+  made plainly: no version negotiation, no decoders for old layouts, and `6.sq` remains the whole migration." (historical wording for
+  the envelope v2 change; the schema has since been consolidated and numbered migrations are currently absent)
 - room events.md §2 (Protocol note): "old nodes fail decode on the new payload type and NACK `DECODE_FAILED` without
   storing — acceptable pre-fleet; bump nothing, document it."

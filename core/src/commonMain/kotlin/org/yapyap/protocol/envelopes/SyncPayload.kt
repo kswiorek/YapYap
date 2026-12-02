@@ -2,6 +2,7 @@ package org.yapyap.protocol.envelopes
 
 import org.yapyap.protocol.ByteReader
 import org.yapyap.protocol.ByteWriter
+import org.yapyap.protocol.MAX_WIRE_ID_LIST
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.MessagePayloadFamily
 import org.yapyap.protocol.RoomId
@@ -73,8 +74,8 @@ internal sealed interface SyncPayload : MessagePayload {
                 }
                 val roomId = RoomId(reader.readUuid())
                 val syncId = SyncId(reader.readUuid())
-                val missingIds = List(reader.readInt()) { reader.readMessageId() }
-                val knownIds = List(reader.readInt()) { reader.readMessageId() }
+                val missingIds = reader.readMessageIdList(MAX_WIRE_ID_LIST)
+                val knownIds = reader.readMessageIdList(MAX_WIRE_ID_LIST)
                 reader.requireFullyRead()
                 return Request(
                     roomId = roomId,

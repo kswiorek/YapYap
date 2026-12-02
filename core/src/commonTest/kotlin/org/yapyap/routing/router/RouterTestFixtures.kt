@@ -7,6 +7,7 @@ import kotlinx.coroutines.internal.SynchronizedObject
 import kotlinx.coroutines.internal.synchronized
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.yapyap.crypto.e2ee.CryptoPeerLocks
 import org.yapyap.crypto.CryptoException
 import org.yapyap.crypto.e2ee.CryptoSessionConfig
 import org.yapyap.crypto.e2ee.MapBackedCryptoSessionStore
@@ -111,6 +112,8 @@ import org.yapyap.routing.store.SyncAttempt
 import org.yapyap.routing.store.SyncAttemptStore
 import org.yapyap.routing.store.relayReservedBytes
 import org.yapyap.testfixtures.FakeClock
+import org.yapyap.testfixtures.InMemoryOneTimePreKeyStore
+import org.yapyap.testfixtures.InMemoryPeerOneTimePreKeyStore
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.transport.tor.RecordingTorTransport
 import org.yapyap.transport.tor.transport.TorTransport
@@ -1256,18 +1259,22 @@ internal fun buildE2eeRouterStack(
         torByPeer = torByPeer,
         crypto = crypto,
     )
+    val oneTimePreKeys = InMemoryOneTimePreKeyStore(crypto)
     val sessionManager = DefaultCryptoSessionManager(
         crypto = crypto,
         x3dh = X3dhHandshake(crypto),
-        sessionStore = MapBackedCryptoSessionStore(),
+        sessionStore = MapBackedCryptoSessionStore(oneTimePreKeys),
         localIdentity = identity,
         localKeys = identity,
         peerKeys = identity,
+        oneTimePreKeys = oneTimePreKeys,
+        peerOneTimePreKeys = InMemoryPeerOneTimePreKeyStore(),
         clock = clock,
         cryptoLimits = MutableStateFlow(testCryptoLimits()),
         sessionConfig = MutableStateFlow(
             CryptoSessionConfig()
-        )
+        ),
+        peerLocks = CryptoPeerLocks(),
     )
     val signatureProvider = DefaultSignatureProvider(identity, identity, crypto)
     val ratchet = RatchetSealer(sessionManager)

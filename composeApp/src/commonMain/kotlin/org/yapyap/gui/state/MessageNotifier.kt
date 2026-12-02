@@ -8,6 +8,7 @@ import org.jetbrains.compose.resources.getString
 import org.yapyap.gui.markdown.DiscordMarkdownTransformer
 import org.yapyap.gui.prefs.UiPreferences
 import org.yapyap.gui.session.NotificationSink
+import org.yapyap.gui.session.NotificationSound
 import org.yapyap.gui.session.YapSession
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.orchestrator.runtime.identity.AccountView
@@ -15,6 +16,7 @@ import org.yapyap.orchestrator.runtime.message.IncomingMessageEvent
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.orchestrator.runtime.room.RoomDetails
 import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.chat_unreadable_message
 import yapyap.composeapp.generated.resources.files_unknown_sender
 import yapyap.composeapp.generated.resources.notify_sent_file
 import yapyap.composeapp.generated.resources.notify_title
@@ -23,6 +25,7 @@ import yapyap.composeapp.generated.resources.room_empty_title
 /**
  * Raises a system notification for each incoming message from someone else, unless the room is
  * muted, desktop notifications are off, or the window has focus (and "notify when focused" is off).
+ * The bundled sound plays with each raised notification, only while the sound preference is on.
  */
 class MessageNotifier(
     private val scope: CoroutineScope,
@@ -33,6 +36,7 @@ class MessageNotifier(
     private val prefs: StateFlow<UiPreferences>,
     private val windowFocused: StateFlow<Boolean>,
     private val sink: NotificationSink,
+    private val sound: NotificationSound,
 ) {
     constructor(scope: CoroutineScope, runtime: OrchestratorRuntime, session: YapSession) : this(
         scope = scope,
@@ -43,6 +47,7 @@ class MessageNotifier(
         prefs = session.prefsController.prefs,
         windowFocused = session.windowFocused,
         sink = session.notificationSink,
+        sound = session.notificationSound,
     )
 
     fun start() {
@@ -63,6 +68,8 @@ class MessageNotifier(
             ?.let { roomTitle(it, names, localId) }
             .orEmpty()
             .ifBlank { getString(Res.string.room_empty_title) }
+        // Requested before the notification is raised, so the sound is already requested when its text is seen.
+        if (current.notifications.sound) sound.play()
         sink.notify(getString(Res.string.notify_title, sender, room), body)
     }
 
@@ -71,6 +78,7 @@ class MessageNotifier(
             if (item.attachments.isEmpty()) null else getString(Res.string.notify_sent_file)
         }
 
+        is MessageDisplayItem.Unreadable -> getString(Res.string.chat_unreadable_message)
         is MessageDisplayItem.Gap -> null
     }
 }

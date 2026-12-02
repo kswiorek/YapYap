@@ -6,28 +6,49 @@ import org.yapyap.crypto.e2ee.session.SessionStatus
 import org.yapyap.crypto.store.CryptoSessionCanonicalInvariant
 import org.yapyap.crypto.store.CryptoSessionStore
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.identity.OneTimePreKeyId
+import org.yapyap.testfixtures.InMemoryOneTimePreKeyStore
 import kotlin.time.Instant
 
-/** In-memory [org.yapyap.crypto.store.CryptoSessionStore] for unit tests. */
-internal class MapBackedCryptoSessionStore : CryptoSessionStore {
+/**
+ * In-memory [org.yapyap.crypto.store.CryptoSessionStore] for unit tests. A save naming a consumed
+ * one-time prekey marks it consumed in [oneTimePreKeys], as the SQL-backed store does.
+ */
+internal class MapBackedCryptoSessionStore(
+    private val oneTimePreKeys: InMemoryOneTimePreKeyStore? = null,
+) : CryptoSessionStore {
     private val records = mutableMapOf<SessionKey, CryptoSessionRecord>()
+    private val initiatorGenerationMarks = mutableMapOf<String, Int>()
 
-    override suspend fun loadActiveCanonical(peerDeviceId: PeerId): CryptoSessionRecord? =
-        records.values
+    /** Number of [loadSessions] and [loadActiveCanonical] calls, for tests asserting a path does not read. */
+    var loadCount: Int = 0
+        private set
+
+    /** Number of [save] calls. */
+    var saveCount: Int = 0
+        private set
+
+    override suspend fun loadActiveCanonical(peerDeviceId: PeerId): CryptoSessionRecord? {
+        loadCount++
+        return records.values
             .firstOrNull {
                 it.peerDeviceId == peerDeviceId &&
                         it.canonical &&
                         it.meta.status == SessionStatus.ACTIVE
             }
             ?.let { copyRecord(it) }
+    }
 
-    override suspend fun loadSessions(peerDeviceId: PeerId): List<CryptoSessionRecord> =
-        records.values
+    override suspend fun loadSessions(peerDeviceId: PeerId): List<CryptoSessionRecord> {
+        loadCount++
+        return records.values
             .filter { it.peerDeviceId == peerDeviceId }
             .sortedWith(compareBy({ it.meta.sessionGeneration }, { it.meta.role.name }))
             .map { copyRecord(it) }
+    }
 
-    override suspend fun save(record: CryptoSessionRecord) {
+    override suspend fun save(record: CryptoSessionRecord, consumedOneTimePreKey: OneTimePreKeyId?) {
+        saveCount++
         if (record.canonical && record.meta.status == SessionStatus.ACTIVE) {
             demoteOtherCanonicalSessions(
                 record.peerDeviceId,
@@ -36,6 +57,7 @@ internal class MapBackedCryptoSessionStore : CryptoSessionStore {
             )
         }
         records[sessionKey(record)] = copyRecord(record)
+        consumedOneTimePreKey?.let { oneTimePreKeys?.markConsumed(it) }
         CryptoSessionCanonicalInvariant.ensure(record.peerDeviceId, this)
     }
 
@@ -77,6 +99,15 @@ internal class MapBackedCryptoSessionStore : CryptoSessionStore {
             .filter { it.peerDeviceId == peerDeviceId && it.meta.role == role }
             .maxOfOrNull { it.meta.sessionGeneration }
 
+    override suspend fun nextInitiatorGeneration(peerDeviceId: PeerId): Int {
+        val stored = records.values
+            .filter { it.peerDeviceId == peerDeviceId && it.meta.role == SessionRole.INITIATOR }
+            .maxOfOrNull { it.meta.sessionGeneration } ?: 0
+        val next = maxOf(initiatorGenerationMarks[peerDeviceId.id] ?: 0, stored) + 1
+        initiatorGenerationMarks[peerDeviceId.id] = next
+        return next
+    }
+
     override suspend fun markSuperseded(
         peerDeviceId: PeerId,
         role: SessionRole,
@@ -103,6 +134,7 @@ internal class MapBackedCryptoSessionStore : CryptoSessionStore {
 
     override suspend fun deletePeer(peerDeviceId: PeerId) {
         records.values.removeAll { it.peerDeviceId == peerDeviceId }
+        initiatorGenerationMarks.remove(peerDeviceId.id)
     }
 
     override suspend fun listPeerDeviceIds(): List<PeerId> =

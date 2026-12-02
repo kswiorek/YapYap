@@ -46,7 +46,11 @@ fun NotificationsPane(session: YapSession) {
     SettingsRow(
         stringResource(Res.string.settings_sound),
         stringResource(Res.string.settings_sound_desc)
-    ) { SoonChip() }
+    ) {
+        YapSwitch(notifications.sound, { v ->
+            session.prefsController.update { it.copy(notifications = it.notifications.copy(sound = v)) }
+        })
+    }
     SettingsRow(
         stringResource(Res.string.settings_badges),
         stringResource(Res.string.settings_badges_desc)

@@ -25,6 +25,10 @@ internal sealed class CryptoSessionException(
     class UnknownSignedPreKey(signedPreKeyId: String) :
         CryptoSessionException("Unknown local signed prekey id=$signedPreKeyId")
 
+    /** A 4-DH handshake names a one-time prekey we do not hold reserved for its sender. */
+    class UnknownOneTimePreKey(oneTimePreKeyId: String) :
+        CryptoSessionException("Unknown or not reserved one-time prekey id=$oneTimePreKeyId")
+
     class MissingInitiatorEphemeral(peerDeviceId: PeerId) :
         CryptoSessionException("Missing initiator ephemeral key for peer=$peerDeviceId")
 

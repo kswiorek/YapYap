@@ -104,7 +104,11 @@ internal class DefaultOutgoingAttachments(
 
     override fun estimatedEncodedBytes(files: List<PickedFile>): Int =
         files.sumOf {
-            DagPayload.Attachment.encodedSizeFor(displayFileName(it.fileName), displayMimeType(it.mimeType))
+            DagPayload.Attachment.encodedSizeFor(
+                displayFileName(it.fileName),
+                displayMimeType(it.mimeType),
+                hasPixelSize = it.mediaSize != null,
+            )
         }
 
     override suspend fun prepare(
@@ -192,6 +196,7 @@ internal class DefaultOutgoingAttachments(
                 fileName = descriptor.fileName,
                 mimeType = descriptor.mimeType,
                 totalBytes = descriptor.totalBytes,
+                pixelSize = picked.mediaSize?.let { DagPayload.PixelSize(it.width, it.height) },
             )
             // Pin, re-check and record atomically with respect to cancellation: once pinned, the
             // attachment must be in the cleanup list before the child can be cancelled.

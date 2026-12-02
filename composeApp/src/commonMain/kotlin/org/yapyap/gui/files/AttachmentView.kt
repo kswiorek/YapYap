@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
@@ -117,11 +118,11 @@ fun AttachmentView(
     }
 }
 
-//TODO [File GUI]: reserve the image box from width/height once MessageAttachment carries them (docs/gui/11-files-and-embeds.md §9.3)
 /**
  * An image, GIF or video in the message. Images and GIFs open the lightbox on click; a GIF plays
  * on its own with no controls. A video shows its first frame behind a play button ([VideoPoster]);
- * the player that plays it is only built once the user clicks.
+ * the player that plays it is only built once the user clicks. When the message carries the
+ * picture's size, the box has its final size from the first frame, before anything is decoded.
  */
 @Composable
 private fun InlineMedia(
@@ -136,6 +137,11 @@ private fun InlineMedia(
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     val boxed = Modifier.widthIn(max = InlineImageMaxWidth).heightIn(max = InlineImageMaxHeight)
+    val density = LocalDensity.current.density
+    val reserved = attachment.mediaSize?.let { size ->
+        boxed.size(reservedImageBox(size, density, InlineImageMaxWidth, InlineImageMaxHeight))
+    } ?: boxed
+    val fallbackAspect = attachment.mediaSize?.aspect()
     val openFull = { startAt: Float ->
         openLightbox(LightboxMedia(attachment.fileName, attachment.totalBytes, source, kind, startAt))
     }
@@ -148,7 +154,7 @@ private fun InlineMedia(
                 imageLoader = LocalYapImageLoader.current,
                 contentScale = ContentScale.Inside,
                 onState = { if (it is AsyncImagePainter.State.Error) onDecodeFailed() },
-                modifier = boxed.clickable { openFull(0f) },
+                modifier = reserved.clickable { openFull(0f) },
             )
 
             MediaKind.Animated -> AnimatedImage(
@@ -156,7 +162,7 @@ private fun InlineMedia(
                 contentDescription = stringResource(Res.string.desc_image_preview, attachment.fileName),
                 contentScale = ContentScale.Inside,
                 onError = onDecodeFailed,
-                modifier = boxed.clickable { openFull(0f) },
+                modifier = reserved.clickable { openFull(0f) },
             )
 
             MediaKind.Video -> if (playing) {
@@ -168,6 +174,7 @@ private fun InlineMedia(
                         openFull(position)
                     },
                     modifier = boxed,
+                    fallbackAspect = fallbackAspect,
                 )
             } else {
                 VideoPoster(
@@ -176,6 +183,7 @@ private fun InlineMedia(
                     onPlay = { playing = true },
                     onError = onDecodeFailed,
                     modifier = boxed,
+                    fallbackAspect = fallbackAspect,
                 )
             }
 

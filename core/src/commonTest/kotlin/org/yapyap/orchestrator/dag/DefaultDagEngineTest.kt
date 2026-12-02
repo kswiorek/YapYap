@@ -2,14 +2,17 @@
 
 import kotlinx.coroutines.test.runTest
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
+import org.yapyap.crypto.signature.SignatureProvider
 import org.yapyap.orchestrator.store.MessageCursor
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.ByteWriter
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.GlobalEventPayload
+import org.yapyap.protocol.envelopes.encodeNode
 import org.yapyap.protocol.envelopes.RoomEventPayload
 import org.yapyap.testfixtures.FakeCausalHoldRepository
 import org.yapyap.testfixtures.FakeClock
@@ -26,6 +29,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -472,6 +476,87 @@ class DefaultDagEngineTest {
     }
 
     @Test
+    fun ingest_receivedNode_verifiesOverReceivedBytesNotReEncoding() = runTest {
+        val original = DagPayload.Text(
+            messageId = MessageId(Uuid.random()),
+            roomId = roomId,
+            senderAccountId = remoteAccount,
+            authorDeviceId = remoteDeviceId,
+            authorSignature = byteArrayOf(0x01, 0x02, 0x03),
+            prevIds = listOf(MessageId(Uuid.random())),
+            createdAt = clock.now(),
+            text = "hi",
+            replyTo = MessageId(Uuid.random()),
+            threadRoot = MessageId(Uuid.random()),
+            threadName = "~~~",
+        )
+        // Invalid UTF-8 in the thread name: the current codec would write it back differently.
+        val received = original.encode()
+        val nameAt = (0..received.size - 3).first { received[it] == '~'.code.toByte() && received[it + 1] == received[it] }
+        repeat(3) { received[nameAt + it] = 0xFF.toByte() }
+        val recording = RecordingSignatureProvider()
+        val recordingEngine = DefaultDagEngine(
+            messageRepository = messageRepo,
+            causalHoldRepository = causalHoldRepo,
+            roomRepository = roomRepo,
+            localIdentity = identityResolver,
+            signatureProvider = recording,
+            cryptoProvider = DefaultCryptoProvider(),
+            clock = clock,
+        )
+        val decoded = DagPayload.decode(received)
+
+        recordingEngine.ingest(decoded)
+
+        val signatureField = ByteWriter(16).also { it.writeNullableByteArray(decoded.authorSignature) }.toByteArray().size
+        assertContentEquals(received.copyOfRange(0, received.size - signatureField), recording.signedBytes.single())
+        assertFalse(recording.signedBytes.single().contentEquals((decoded as DagPayload.Text).copy().encodeForAuthorSigning()))
+        assertContentEquals(received, messageRepo.findById(decoded.messageId)!!.payload.encode())
+    }
+
+    @Test
+    fun ingest_opaqueNode_isStoredVerifiedAndChainableLikeText() = runTest {
+        val first = dagEngine.append(roomId, MessageDraft.Text("first"))
+        val newerWriter = DagPayload.Text(
+            messageId = MessageId(Uuid.random()),
+            roomId = roomId,
+            senderAccountId = remoteAccount,
+            authorDeviceId = remoteDeviceId,
+            authorSignature = byteArrayOf(0x01, 0x02, 0x03),
+            prevIds = listOf(first.messageId),
+            createdAt = clock.now(),
+            text = "unused",
+        )
+        val received = newerWriter.encodeNode(bodyVersion = 2, body = byteArrayOf(9, 8, 7))
+        val recording = RecordingSignatureProvider()
+        val recordingEngine = DefaultDagEngine(
+            messageRepository = messageRepo,
+            causalHoldRepository = causalHoldRepo,
+            roomRepository = roomRepo,
+            localIdentity = identityResolver,
+            signatureProvider = recording,
+            cryptoProvider = DefaultCryptoProvider(),
+            clock = clock,
+        )
+        val decoded = DagPayload.decode(received)
+        assertIs<DagPayload.Opaque>(decoded)
+
+        val result = recordingEngine.ingest(decoded)
+
+        assertTrue(result is IngestResult.Inserted)
+        assertEquals(VerificationState.VERIFIED, result.verificationState)
+        val stored = messageRepo.findById(decoded.messageId)!!
+        assertEquals(VerificationState.VERIFIED, stored.verificationState)
+        assertFalse(stored.isOrphaned)
+        assertIs<DagPayload.Opaque>(stored.payload)
+        assertContentEquals(received, stored.payload.encode())
+        val signatureField = ByteWriter(16).also { it.writeNullableByteArray(decoded.authorSignature) }.toByteArray().size
+        assertContentEquals(received.copyOfRange(0, received.size - signatureField), recording.signedBytes.single())
+        // It is on the chainable frontier: the next local message builds on it.
+        assertEquals(listOf(decoded.messageId), dagEngine.append(roomId, MessageDraft.Text("next")).prevIds)
+    }
+
+    @Test
     fun append_setsAuthorDeviceIdAndSignature() = runTest {
         val payload = dagEngine.append(roomId, MessageDraft.Text("hello"))
 
@@ -745,5 +830,24 @@ class DefaultDagEngineTest {
         dagEngine.ingest(payload)
 
         assertTrue(RoomId.GLOBAL !in roomRepo.roomsOfPeer(testDeviceId))
+    }
+}
+
+/** Accepts every signature and records the bytes each verification was asked to check. */
+private class RecordingSignatureProvider : SignatureProvider {
+    val signedBytes = mutableListOf<ByteArray>()
+
+    override suspend fun sign(message: ByteArray): ByteArray = byteArrayOf(0x01, 0x02, 0x03)
+
+    override suspend fun verify(deviceId: PeerId, message: ByteArray, signature: ByteArray): Boolean = true
+
+    override suspend fun verifyMessageAuthorship(
+        accountId: AccountId,
+        authorDeviceId: PeerId,
+        signedBytes: ByteArray,
+        signature: ByteArray,
+    ): Boolean {
+        this.signedBytes += signedBytes
+        return true
     }
 }

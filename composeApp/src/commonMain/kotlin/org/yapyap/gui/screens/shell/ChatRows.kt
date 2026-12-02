@@ -4,11 +4,19 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.MessageId
 
 private const val GROUP_WINDOW_MS = 5 * 60 * 1000L
 
-/** Consecutive messages of one [author] shown under one header, or a single history gap. */
-data class ChatGroup(val author: AccountId, val items: List<MessageDisplayItem>) {
+/**
+ * Consecutive messages of one [author] shown under one header, or a single history gap. A group
+ * with [startsUnread] opens with the NEW divider: its first message is the first one unread.
+ */
+data class ChatGroup(
+    val author: AccountId,
+    val items: List<MessageDisplayItem>,
+    val startsUnread: Boolean = false,
+) {
     /**
      * LazyColumn keys must be unique. A gap shares its orphan message's id (it stands for that
      * message's missing predecessor), so gap rows need a prefix of their own.
@@ -22,16 +30,20 @@ data class ChatGroup(val author: AccountId, val items: List<MessageDisplayItem>)
 
 /**
  * Discord-style grouping: messages join under one author header; a gap of more than five minutes,
- * another author or a day change starts a new group, and a history gap is a group of its own.
+ * another author or a day change starts a new group, and a history gap is a group of its own. A
+ * reply starts a group too (it carries its quote above the header), and so does [firstUnread],
+ * which the NEW divider precedes.
  */
-fun groupItems(items: List<MessageDisplayItem>): List<ChatGroup> {
+fun groupItems(items: List<MessageDisplayItem>, firstUnread: MessageId? = null): List<ChatGroup> {
     val out = mutableListOf<ChatGroup>()
     var lastDayEpoch: Int? = null
     var current: MutableList<MessageDisplayItem>? = null
+    var currentUnread = false
     var lastAt = 0L
     fun flush() {
-        current?.let { out += ChatGroup(it.first().accountId, it) }
+        current?.let { out += ChatGroup(it.first().accountId, it, currentUnread) }
         current = null
+        currentUnread = false
     }
 
     val tz = TimeZone.currentSystemDefault()
@@ -48,14 +60,30 @@ fun groupItems(items: List<MessageDisplayItem>): List<ChatGroup> {
         }
         val at = item.timestamp.toEpochMilliseconds()
         val group = current
-        if (group != null && item.accountId == group.first().accountId && at - lastAt <= GROUP_WINDOW_MS) {
+        val unread = item.messageId == firstUnread
+        val isReply = item is MessageDisplayItem.Text && item.replyTo != null
+        if (group != null && !unread && !isReply && item.accountId == group.first().accountId &&
+            at - lastAt <= GROUP_WINDOW_MS
+        ) {
             group += item
         } else {
             flush()
             current = mutableListOf(item)
+            currentUnread = unread
         }
         lastAt = at
     }
     flush()
     return out
+}
+
+/**
+ * The first message another account sent after [lastReadAtMillis], where the NEW divider goes; null
+ * when nothing is unread or the room was never read (no baseline to divide at).
+ */
+fun firstUnreadId(items: List<MessageDisplayItem>, lastReadAtMillis: Long, localId: AccountId?): MessageId? {
+    if (lastReadAtMillis <= 0L) return null
+    return items.firstOrNull {
+        it is MessageDisplayItem.Text && it.accountId != localId && it.timestamp.toEpochMilliseconds() > lastReadAtMillis
+    }?.messageId
 }

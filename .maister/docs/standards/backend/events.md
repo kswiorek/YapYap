@@ -223,7 +223,8 @@ Evidence:
 ### Fold commit is a merge, never a blind swap
 
 Projection commits preserve local-only fields (`is_local_account` / `is_local_device`, `reliability_score`,
-`last_seen_timestamp`, `push_token`, and the `signed_prekeys` / `one_time_prekeys` tables); chain-derived fields are
+`last_seen_timestamp`, `push_token`, and the local `signed_prekeys` rows: the device's own unpublished or retired
+prekeys, as `LocalIdentityStore` writes them); chain-derived fields are
 overwritten. A live-updated onion endpoint on a confirmed row is preserved (Tor rotation has no chain event; the fold
 must not clobber it). The `rooms` row is merged; `room_members` is fully recomputed per commit — via targeted update,
 never `INSERT OR REPLACE`, which would clobber local-only columns. Absence from the fold output is ambiguous
@@ -233,8 +234,10 @@ Sources: docs (global events.md §7; room events.md §5) · confidence 90.
 Evidence:
 
 - global events.md §7: "**Commit is a merge, never a blind swap.** Preserve local-only fields: `is_local_account` /
-  `is_local_device`, `reliability_score`, `last_seen_timestamp`, `push_token`, and the `signed_prekeys` /
-  `one_time_prekeys` tables."
+  `is_local_device`, `reliability_score`, `last_seen_timestamp`, `push_token`, and the `signed_prekeys` table."
+- e2ee.md (SPK rotation): `signed_prekeys` keeps a single writer for chain-derived rows (the global fold); a rotating
+  device's own unpublished row is written by `LocalIdentityStore`. `one_time_prekeys` and `peer_one_time_prekeys` are
+  crypto-owned (guide.md §4), not projected state, so the fold neither writes nor preserves them.
 - global events.md §7: "**Absence is ambiguous; the fold disambiguates.** … a gap must never cause (a) [unverifiable] to
   be treated as (b) [invalidated]."
 - room events.md §5: "Commit is a merge for the `rooms` row … and a recompute for `room_members` … via a targeted

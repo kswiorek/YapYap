@@ -1,0 +1,147 @@
+package org.yapyap.protocol.envelopes
+
+import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.ByteReader
+import org.yapyap.protocol.ByteWriter
+import org.yapyap.protocol.MAX_PING_ROOMS
+import org.yapyap.protocol.MAX_ROOM_CREATED_MEMBERS
+import org.yapyap.protocol.MAX_WIRE_ID_LIST
+import org.yapyap.protocol.MessageId
+import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.SyncId
+import org.yapyap.testfixtures.epochSeconds
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.uuid.Uuid
+
+/** Count prefixes from the wire are bounded before anything is allocated: huge, negative and past-the-frame counts are decode errors. */
+class DecodeBoundsTest {
+    private fun id() = MessageId(Uuid.random())
+
+    private fun ByteArray.withIntAt(offset: Int, value: Int): ByteArray {
+        val out = copyOf()
+        for (i in 0 until 4) out[offset + i] = (value ushr (24 - 8 * i)).toByte()
+        return out
+    }
+
+    private fun assertEveryBadCountFails(bytes: ByteArray, countOffset: Int, decode: (ByteArray) -> Any) {
+        for (bad in listOf(Int.MAX_VALUE, 0x10000000, -1, Int.MIN_VALUE, MAX_WIRE_ID_LIST + 1)) {
+            assertFailsWith<IllegalArgumentException>("count $bad") { decode(bytes.withIntAt(countOffset, bad)) }
+        }
+    }
+
+    // --- ByteReader
+
+    @Test
+    fun readMessageIdList_validCount_readsIds() {
+        val ids = List(3) { id() }
+        val writer = ByteWriter(64)
+        writer.writeInt(ids.size)
+        ids.forEach { writer.writeMessageId(it) }
+
+        assertEquals(ids, ByteReader(writer.toByteArray()).readMessageIdList(MAX_WIRE_ID_LIST))
+    }
+
+    @Test
+    fun readMessageIdList_countAboveMax_fails() {
+        val writer = ByteWriter(64)
+        writer.writeInt(3)
+        repeat(3) { writer.writeMessageId(id()) }
+
+        assertFailsWith<IllegalArgumentException> { ByteReader(writer.toByteArray()).readMessageIdList(2) }
+    }
+
+    @Test
+    fun readMessageIdList_negativeCount_fails() {
+        val writer = ByteWriter(8)
+        writer.writeInt(-5)
+
+        assertFailsWith<IllegalArgumentException> { ByteReader(writer.toByteArray()).readMessageIdList(10) }
+    }
+
+    @Test
+    fun readMessageIdList_countPastTheRemainingBytes_failsWithoutAllocating() {
+        val writer = ByteWriter(32)
+        writer.writeInt(MAX_WIRE_ID_LIST)
+        writer.writeMessageId(id())
+
+        assertFailsWith<IllegalArgumentException> { ByteReader(writer.toByteArray()).readMessageIdList(MAX_WIRE_ID_LIST) }
+    }
+
+    // --- per site
+
+    @Test
+    fun syncRequestDecode_missingIdCountOutOfBounds_fails() {
+        val bytes = SyncPayload.Request(RoomId(Uuid.random()), SyncId(Uuid.random()), listOf(id()), listOf(id())).encode()
+
+        assertEveryBadCountFails(bytes, countOffset = 2 + 16 + 16) { SyncPayload.Request.decode(it) }
+    }
+
+    @Test
+    fun syncRequestDecode_knownIdCountOutOfBounds_fails() {
+        val bytes = SyncPayload.Request(RoomId(Uuid.random()), SyncId(Uuid.random()), listOf(id()), listOf(id())).encode()
+
+        assertEveryBadCountFails(bytes, countOffset = 2 + 16 + 16 + 4 + 16) { SyncPayload.Request.decode(it) }
+    }
+
+    @Test
+    fun pingDecode_roomCountOutOfBounds_fails() {
+        val bytes = SystemPayload.Ping(Uuid.random(), false, 0.5, listOf(RoomId(Uuid.random()) to listOf(id()))).encode()
+        val countOffset = 1 + 16 + 1 + 1
+
+        for (bad in listOf(Int.MAX_VALUE, -1, MAX_PING_ROOMS + 1)) {
+            assertFailsWith<IllegalArgumentException>("rooms $bad") {
+                SystemPayload.Ping.decode(bytes.withIntAt(countOffset, bad))
+            }
+        }
+    }
+
+    @Test
+    fun pingDecode_tipCountOutOfBounds_fails() {
+        val bytes = SystemPayload.Ping(Uuid.random(), false, 0.5, listOf(RoomId(Uuid.random()) to listOf(id()))).encode()
+
+        assertEveryBadCountFails(bytes, countOffset = 1 + 16 + 1 + 1 + 4 + 16) { SystemPayload.Ping.decode(it) }
+    }
+
+    @Test
+    fun roomCreatedDecode_memberCountOutOfBounds_fails() {
+        val bytes = RoomEventPayload.RoomCreated(listOf(AccountId("a")), "room", RoomType.TEXT_CHANNEL, null).encode()
+
+        for (bad in listOf(Int.MAX_VALUE, -1, MAX_ROOM_CREATED_MEMBERS + 1)) {
+            assertFailsWith<IllegalArgumentException>("members $bad") {
+                RoomEventPayload.RoomCreated.decode(bytes.withIntAt(1, bad))
+            }
+        }
+    }
+
+    @Test
+    fun roomCreated_moreMembersThanTheBound_isRejectedAtConstruction() {
+        val members = List(MAX_ROOM_CREATED_MEMBERS + 1) { AccountId("m$it") }
+
+        assertFailsWith<IllegalArgumentException> {
+            RoomEventPayload.RoomCreated(members, "room", RoomType.TEXT_CHANNEL, null)
+        }
+    }
+
+    @Test
+    fun dagFrameDecode_prevIdCountOutOfBounds_fails() {
+        val account = AccountId("author-account")
+        val device = PeerId("author-device")
+        val node = DagPayload.Text(
+            messageId = id(),
+            roomId = RoomId(Uuid.random()),
+            senderAccountId = account,
+            authorDeviceId = device,
+            prevIds = listOf(id()),
+            createdAt = epochSeconds(1_700_000_042L),
+            text = "hi",
+            authorSignature = byteArrayOf(1, 2, 3),
+        )
+        val countOffset = 1 + 1 + 1 + 16 + 16 + 2 + account.id.length + 2 + device.id.length
+
+        assertEveryBadCountFails(node.encode(), countOffset) { DagPayload.decode(it) }
+    }
+}

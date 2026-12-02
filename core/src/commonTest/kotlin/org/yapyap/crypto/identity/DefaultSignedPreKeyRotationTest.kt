@@ -187,4 +187,25 @@ class DefaultSignedPreKeyRotationTest {
         assertEquals(mapOf(next.id to SignedPreKeyStatus.ACTIVE), rig.statuses())
         assertNotNull(rig.keys.getKey(KeySlot.SignedPreKeyPrivate(next.id)))
     }
+
+    @Test
+    fun pruneRetired_keyringDeleteFails_keepsTheRowAndFinishesOnALaterRun() = runTest {
+        val rig = rig()
+        rig.clock.advanceBy(31.days)
+        val next = assertNotNull(rig.rotation.dueForPublication())
+        rig.store.setDeviceSignedPreKey(next)
+        rig.clock.advanceBy(8.days)
+        rig.keys.failDeletes = true
+
+        rig.rotation.pruneRetired()
+
+        assertEquals(SignedPreKeyStatus.RETIRED, rig.statuses()[rig.activeId])
+        assertNotNull(rig.keys.getKey(KeySlot.SignedPreKeyPrivate(rig.activeId)))
+
+        rig.keys.failDeletes = false
+        rig.rotation.pruneRetired()
+
+        assertNull(rig.statuses()[rig.activeId])
+        assertNull(rig.keys.getKey(KeySlot.SignedPreKeyPrivate(rig.activeId)))
+    }
 }

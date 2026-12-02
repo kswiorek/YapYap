@@ -106,10 +106,15 @@ decoded (corrupt, or a format Skia lacks, such as HEIC), or a video's player rep
 
 - The image fits inside a 400 × 300 dp box on the desktop and keeps its aspect ratio. It has radius 8 (`YapRadius`).
   Compact width uses the full column width with the same height cap.
-- **The size is unknown until the file is here.** The attachment carries no width or height, so an
-  image that arrives replaces its card and the row grows. A pinned-to-bottom list stays pinned;
-  otherwise the jump is accepted the first time. Discord avoids this with dimensions in the metadata, which would be a
-  core and wire change (§9).
+- **The box is reserved from the message.** The sender reads an image's or video's size once, when the file is
+  attached (`readMediaSize`, off the UI thread: the image header for PNG, GIF, JPEG, WebP and BMP; the container
+  header for videos, with a rotated video's width and height already swapped), and sends it as
+  `PickedFile.mediaSize`; `MessageAttachment.mediaSize` carries it to the receiver. `AttachmentView` sizes the
+  image or GIF box from it (`reservedImageBox`: natural size at the screen density, scaled down to the caps, aspect
+  kept), and the video poster and player take its aspect until their own header is read. The row has its final height
+  from the first frame. A failed read or an unreadable format means no size and the old behaviour: the row grows when
+  the image loads. The size is the stored pixels (no EXIF turn). Desktop reads it; Android and iOS send none yet.
+  The card shown while the file is not here (§3.2) does not reserve the box.
 - **The chat list holds row heights** (`holdRowHeight`, `RowHeights` in `gui/screens/shell/`). A lazy list drops a
   row that scrolls out and composes it afresh when it comes back, and everything the row loads on its own (an image,
   a GIF's first frame, a video's poster, a link preview, a file's state) starts small and grows under the scroll.
@@ -118,8 +123,6 @@ decoded (corrupt, or a format Skia lacks, such as HEIC), or a video's player rep
   any kind of content. A row seen for the first time still grows once.
 - On hover (desktop): the file name, the size, and Open and Save a copy buttons in the corner.
 - Several image attachments on one message stack in their order. A grid is deferred.
-- `//TODO [File GUI]: reserve the image box from width/height once MessageAttachment carries them (§9.3)`
-  goes on `InlineImage`.
 
 ### 3.4 Inline GIFs and videos
 
@@ -406,8 +409,8 @@ public GUI API):
 1. **The files page** is a Settings section (§5.1).
 2. **"Keep a copy" defaults** to on up to a GUI setting, `keepCopyMaxBytes`, and off above it. The GUI
    does not read the core config for it; its default matches `autoDownloadMaxBytes`'s 250 MB (§4).
-3. **Image dimensions in `MessageAttachment`** come later. A TODO on `InlineImage` marks the spot (§3.3); for now an
-   arriving image makes its row grow.
+3. **Image dimensions in `MessageAttachment`** (done): the sender measures when attaching and the message carries
+   `mediaSize`; the receiver reserves the box from it (§3.3).
 4. **Embeds per message** are a GUI setting (default 5), with a "+N more previews" button on the
    message (§6.1).
 5. **Jump to message from the files page** is deferred; this pass opens the room (§5.3).

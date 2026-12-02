@@ -121,10 +121,13 @@ action is a **stub** rather than an omission.
    `11-files-and-embeds.md`](11-files-and-embeds.md)); mobile file actions are stubs.
 2. **Room rename.** `RoomDetails.name` is readable; `RoomService` has no rename. The "Edit group"
    entry renders as a stub action (`Soon`) until this exists.
-3. **Message search.** `openRoom` windows are paginated; there's no query API. v1 search filters
-   only loaded messages and must say so ("Search loaded messages").
-4. **Mention notifications.** No mention event/annotation — see §3 of `05-settings.md`.
-5. **Reactions, GIFs, embeds** — planned; stubs only (`08-feature-readiness.md`).
+3. **Message search — partly closed.** The GUI searches the messages its window has loaded and says so ("results cover
+   only loaded messages"). A whole-history query is a `TODO [Search]` in `MessagingService`.
+4. **Mentions — closed GUI-side.** Mentions are id tokens in the text (`07-implementation-plan.md` §7); highlight,
+   dot and desktop notification are local. A protocol-level mention annotation stays possible later.
+5. **Replies and threads — closed.** `Message.replyTo`/`threadRoot`/`threadName` ride the text message's
+   extension block (`docs/file/design.md` §3.1); `openThread`, `threads` and `getMessage` serve them.
+6. **Reactions, edits, deletes, pins** — new event types with authority rules; stubs only (`08-feature-readiness.md`).
 
 Everything else in this pack is implementable against the current runtime.
 

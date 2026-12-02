@@ -17,6 +17,10 @@ data class Capabilities(
     val attachments: Boolean = true,
     val embeds: Boolean = true,
     val inlinePreviews: Boolean = true,
+    val replies: Boolean = true,
+    val threads: Boolean = true,
+    /** Over the loaded messages only, until the core can search the whole history. */
+    val search: Boolean = true,
     // STUB today
     val realAvatars: Boolean = false,
     val avatarsUpload: Boolean = false,
@@ -26,10 +30,7 @@ data class Capabilities(
     val customEmoji: Boolean = false,
     val messageEditing: Boolean = false,
     val messageDeletion: Boolean = false,
-    val replies: Boolean = false,
-    val threads: Boolean = false,
     val pins: Boolean = false,
-    val search: Boolean = false,
     val friends: Boolean = false,
     val guilds: Boolean = false,
     val categories: Boolean = false,

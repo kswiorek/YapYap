@@ -39,12 +39,15 @@ import org.yapyap.orchestrator.store.CausalHoldRepository
 import org.yapyap.orchestrator.store.MessageCursor
 import org.yapyap.orchestrator.store.MessageDeliveryRepository
 import org.yapyap.orchestrator.store.MessageRepository
+import org.yapyap.orchestrator.store.MessageSearchQuery
 import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.MAX_THREAD_NAME_BYTES
+import org.yapyap.protocol.envelopes.MAX_THREAD_NAME_CHARS
 import org.yapyap.routing.router.AccountPushReport
 import org.yapyap.routing.router.MessageCarrier
 import org.yapyap.routing.router.TypingIndicatorEvent
@@ -78,14 +81,19 @@ internal class DefaultMessagingService(
 
     override val maxTextMessageBytes: Int get() = maxTextBytes.value
 
+    override val maxThreadNameChars: Int get() = MAX_THREAD_NAME_CHARS
+
     private val sends = OutgoingSends()
     override val outgoingSends: StateFlow<Map<Uuid, OutgoingSend>> = sends.sends
 
+    /** A room's main chat ([threadRoot] null) or one of its threads. */
+    private data class WindowKey(val roomId: RoomId, val threadRoot: MessageId?)
+
     /**
-     * Map of open windows per room. Guarded by [windowsMapMutex].
+     * Map of open windows per room and thread. Guarded by [windowsMapMutex].
      */
     private val windowsMapMutex = Mutex()
-    private val openWindows = mutableMapOf<RoomId, DefaultRoomMessageWindow>()
+    private val openWindows = mutableMapOf<WindowKey, DefaultRoomMessageWindow>()
 
     // --- Typing: outbound announcements -------------------------------------------------
 
@@ -284,6 +292,15 @@ internal class DefaultMessagingService(
             return SendMessageResult.Refused(SendRefusal.NotMember)
         }
 
+        val threadName = message.threadName?.trim()?.takeIf { it.isNotEmpty() }
+        require(threadName == null || message.threadRoot != null) { "threadName needs a threadRoot" }
+        if (threadName != null &&
+            (threadName.length > MAX_THREAD_NAME_CHARS || threadName.encodeToByteArray().size > MAX_THREAD_NAME_BYTES)
+        ) {
+            return SendMessageResult.Refused(SendRefusal.TooLarge)
+        }
+        val links = TextLinks(message.replyTo, message.threadRoot?.let { topThreadRoot(it) }, threadName)
+
         val textBytes = message.content.encodeToByteArray()
         if (textBytes.size > maxTextMessageBytes) {
             AppLog.warn(
@@ -301,7 +318,7 @@ internal class DefaultMessagingService(
 
         // The frame budget is text plus every attachment's encoded size; names/MIME types are
         // trimmed and the fileId width is fixed, so this needs no hashing.
-        val attachmentBytes = outgoingAttachments.estimatedEncodedBytes(message.pickedFiles)
+        val attachmentBytes = outgoingAttachments.estimatedEncodedBytes(message.pickedFiles) + links.encodedBytes
         if (textBytes.size + attachmentBytes > maxContentBytes.value) {
             AppLog.warn(
                 component = LogComponent.MESSAGING,
@@ -318,7 +335,7 @@ internal class DefaultMessagingService(
         }
 
         if (message.pickedFiles.isEmpty()) {
-            return when (val sent = sendText(roomId, message.content, emptyList(), localAccountId)) {
+            return when (val sent = sendText(roomId, message.content, emptyList(), links, localAccountId)) {
                 is TextSend.Sent -> SendMessageResult.Sent(sent.fanout)
                 is TextSend.Refused -> SendMessageResult.Refused(sent.reason)
             }
@@ -334,7 +351,7 @@ internal class DefaultMessagingService(
             files = message.pickedFiles.map { OutgoingFile(it.fileName, 0L, 0L, null) },
             state = OutgoingSendState.Preparing,
         )
-        sends.launch(scope, report) { runFileSend(sendId, roomId, message, localAccountId) }
+        sends.launch(scope, report) { runFileSend(sendId, roomId, message, links, localAccountId) }
         return SendMessageResult.Preparing(sendId)
     }
 
@@ -347,6 +364,7 @@ internal class DefaultMessagingService(
         sendId: Uuid,
         roomId: RoomId,
         message: Message,
+        links: TextLinks,
         localAccountId: AccountId,
     ) {
         val prepared = try {
@@ -388,7 +406,8 @@ internal class DefaultMessagingService(
         }
         // The stored descriptor owns the name/MIME type on the wire, which may differ from the
         // picked display metadata the pre-import estimate used; re-check the real encoded size.
-        val encodedBytes = message.content.encodeToByteArray().size + attachments.sumOf { it.encodedSize() }
+        val encodedBytes = message.content.encodeToByteArray().size + attachments.sumOf { it.encodedSize() } +
+                links.encodedBytes
         if (encodedBytes > maxContentBytes.value) {
             AppLog.warn(
                 component = LogComponent.MESSAGING,
@@ -405,7 +424,7 @@ internal class DefaultMessagingService(
             return
         }
         val sent = try {
-            sendText(roomId, message.content, attachments, localAccountId)
+            sendText(roomId, message.content, attachments, links, localAccountId)
         } catch (e: CancellationException) {
             withContext(NonCancellable) { outgoingAttachments.release(attachments) }
             throw e
@@ -436,6 +455,15 @@ internal class DefaultMessagingService(
 
     override suspend fun acknowledgeSend(sendId: Uuid) = sends.acknowledge(sendId)
 
+    /** A send's reply and thread fields, checked and normalised by [sendMessage]. */
+    private data class TextLinks(val replyTo: MessageId?, val threadRoot: MessageId?, val threadName: String?) {
+        val encodedBytes: Int get() = DagPayload.Text.extensionBytesFor(replyTo, threadRoot, threadName)
+    }
+
+    /** The thread to post in for [threadRoot]: a message inside a thread stands for its thread's root. */
+    private suspend fun topThreadRoot(threadRoot: MessageId): MessageId =
+        (messageRepository.findById(threadRoot)?.payload as? DagPayload.Text)?.threadRoot ?: threadRoot
+
     private sealed interface TextSend {
         data class Sent(val messageId: MessageId, val fanout: FanoutReport) : TextSend
         data class Refused(val reason: SendRefusal) : TextSend
@@ -445,10 +473,14 @@ internal class DefaultMessagingService(
         roomId: RoomId,
         content: String,
         wireAttachments: List<DagPayload.Attachment>,
+        links: TextLinks,
         localAccountId: AccountId,
     ): TextSend {
         val payload = try {
-            dagEngine.append(roomId, MessageDraft.Text(content, wireAttachments))
+            dagEngine.append(
+                roomId,
+                MessageDraft.Text(content, wireAttachments, links.replyTo, links.threadRoot, links.threadName),
+            )
         } catch (_: DagException.FrontierUnavailable) {
             AppLog.warn(
                 component = LogComponent.MESSAGING,
@@ -513,28 +545,49 @@ internal class DefaultMessagingService(
     }
 
     override suspend fun getMessage(messageId: MessageId): MessageDisplayItem? {
-        // Single-message fetch for a GUI-held id (the GUI only holds ids it
-        // rendered, so no render-policy filtering here by design).
+        // Replies and thread roots point at any id, so the render policy applies here too.
         val payload = messageRepository.findById(messageId)?.payload ?: return null
+        if (!messageRepository.isRenderable(payload.roomId, messageId)) return null
         return payload.toDisplayItem()
     }
 
-    override suspend fun openRoom(roomId: RoomId, initialPageSize: Int): RoomMessageWindow {
+    override suspend fun search(query: String, roomId: RoomId?, limit: Int): List<MessageSearchHit> {
+        require(limit in 1..MessageSearchQuery.MAX_LIMIT) { "limit must be in 1..${MessageSearchQuery.MAX_LIMIT}" }
+        return messageRepository.searchRenderable(query, roomId, limit).mapNotNull { stored ->
+            val item = stored.payload.toDisplayItem() as? MessageDisplayItem.Text ?: return@mapNotNull null
+            MessageSearchHit(stored.payload.roomId, item)
+        }
+    }
+
+    override suspend fun openRoom(roomId: RoomId, initialPageSize: Int): RoomMessageWindow =
+        openWindow(WindowKey(roomId, threadRoot = null), initialPageSize)
+
+    override suspend fun openThread(roomId: RoomId, threadRoot: MessageId, initialPageSize: Int): RoomMessageWindow =
+        openWindow(WindowKey(roomId, threadRoot), initialPageSize)
+
+    override suspend fun threads(roomId: RoomId): List<ThreadSummary> = messageRepository.threadSummaries(roomId)
+
+    private suspend fun openWindow(key: WindowKey, initialPageSize: Int): RoomMessageWindow {
         windowsMapMutex.withLock {
-            check(openWindows[roomId] == null) {
-                "Room $roomId is already open; close it first"
+            check(openWindows[key] == null) {
+                "Room ${key.roomId} (thread ${key.threadRoot}) is already open; close it first"
             }
             val window =
-                DefaultRoomMessageWindow(roomId, initialPageSize, serviceScope ?: error("MessagingService not started"))
-            openWindows[roomId] = window
+                DefaultRoomMessageWindow(key, initialPageSize, serviceScope ?: error("MessagingService not started"))
+            openWindows[key] = window
             return window
         }
     }
 
     private suspend fun notifyWindowsNewItem(result: IngestResult, item: MessageDisplayItem) {
         val payload = result.payload
-        val roomId = payload.roomId
-        val window = windowsMapMutex.withLock { openWindows[roomId] } ?: return
+        val threadRoot = (payload as? DagPayload.Text)?.threadRoot
+        val (window, mainWindow) = windowsMapMutex.withLock {
+            openWindows[WindowKey(payload.roomId, threadRoot)] to openWindows[WindowKey(payload.roomId, null)]
+        }
+        // A message in a thread changes its root's summary in the main chat.
+        if (threadRoot != null) mainWindow?.refreshThread(threadRoot)
+        if (window == null) return
         val orphanGap: MessageDisplayItem.Gap? = (result as? IngestResult.BecameOrphan)?.let {
             MessageDisplayItem.Gap(
                 messageId = payload.messageId,
@@ -551,8 +604,11 @@ internal class DefaultMessagingService(
      * (e.g. PENDING) message is removed from the GUI.
      */
     private suspend fun notifyWindowsRejected(change: VerificationStateChange) {
-        val window = windowsMapMutex.withLock { openWindows[change.roomId] } ?: return
-        window.onItemRejected(change.messageId)
+        val windows = windowsMapMutex.withLock { openWindows.filterKeys { it.roomId == change.roomId }.values.toList() }
+        if (windows.isEmpty()) return
+        windows.forEach { it.onItemRejected(change.messageId) }
+        val threadRoot = (messageRepository.findById(change.messageId)?.payload as? DagPayload.Text)?.threadRoot
+        if (threadRoot != null) windows.forEach { it.refreshThread(threadRoot) }
     }
 
     /**
@@ -622,8 +678,18 @@ internal class DefaultMessagingService(
                     fileName = it.fileName,
                     mimeType = it.mimeType,
                     totalBytes = it.totalBytes,
+                    mediaSize = it.pixelSize?.let { size -> MediaSize(size.width, size.height) },
                 )
             },
+            replyTo = replyTo,
+            threadRoot = threadRoot,
+            threadName = threadName,
+        )
+
+        is DagPayload.Opaque -> MessageDisplayItem.Unreadable(
+            messageId = messageId,
+            accountId = senderAccountId,
+            timestamp = createdAt,
         )
 
         is DagPayload.GlobalEvent,
@@ -631,10 +697,11 @@ internal class DefaultMessagingService(
     }
 
     private inner class DefaultRoomMessageWindow(
-        private val roomId: RoomId,
+        private val key: WindowKey,
         private val initialPageSize: Int,
         scope: CoroutineScope,
     ) : RoomMessageWindow {
+        private val roomId: RoomId = key.roomId
 
         private val _displayItems = MutableStateFlow<List<MessageDisplayItem>>(emptyList())
         override val displayItems: StateFlow<List<MessageDisplayItem>> = _displayItems.asStateFlow()
@@ -666,13 +733,14 @@ internal class DefaultMessagingService(
             // DagEngine returns newest -> oldest; display is oldest -> newest.
             // The page is renderable-first (docs/room events.md §3): hidden rows
             // never leave the DB, so the cursor always sits on a rendered row.
-            val page = messageRepository.renderableMessagesInRoom(roomId, initialPageSize).map { it.payload }
+            val page = loadPage(initialPageSize, cursor = null)
             if (page.isEmpty()) {
                 _hasMoreOlder.value = false
                 return
             }
             val gapsByOrphanId = causalHoldRepository.findByRoom(roomId)
                 .groupBy(keySelector = { it.orphanedMessageId }, valueTransform = { it.missingPrevId })
+            val summaries = threadSummaries()
             windowMutex.withLock {
                 val oldest = page.last()
                 oldestCursor = MessageCursor(
@@ -680,7 +748,7 @@ internal class DefaultMessagingService(
                     messageId = oldest.messageId,
                 )
                 _hasMoreOlder.value = page.size >= initialPageSize
-                _displayItems.value = buildDisplayList(page.asReversed(), gapsByOrphanId)
+                _displayItems.value = buildDisplayList(page.asReversed(), gapsByOrphanId, summaries)
             }
         }
 
@@ -688,8 +756,7 @@ internal class DefaultMessagingService(
             if (closed) return 0
             val cursor = windowMutex.withLock { oldestCursor } ?: return 0
 
-            val page = messageRepository.renderableMessagesInRoom(roomId, pageSize, cursor = cursor)
-                .map { it.payload }
+            val page = loadPage(pageSize, cursor)
             if (page.isEmpty()) {
                 _hasMoreOlder.value = false
                 return 0
@@ -697,6 +764,7 @@ internal class DefaultMessagingService(
 
             val gapsByOrphanId = causalHoldRepository.findByRoom(roomId)
                 .groupBy(keySelector = { it.orphanedMessageId }, valueTransform = { it.missingPrevId })
+            val summaries = threadSummaries()
             return windowMutex.withLock {
                 val oldest = page.last()
                 oldestCursor = MessageCursor(
@@ -705,10 +773,36 @@ internal class DefaultMessagingService(
                 )
                 _hasMoreOlder.value = page.size >= pageSize
 
-                val olderItems = buildDisplayList(page.asReversed(), gapsByOrphanId)
+                val olderItems = buildDisplayList(page.asReversed(), gapsByOrphanId, summaries)
                 _displayItems.value = olderItems + _displayItems.value
 
                 page.size
+            }
+        }
+
+        /** Newest first: the room's main chat, or the thread's messages. */
+        private suspend fun loadPage(limit: Int, cursor: MessageCursor?): List<DagPayload> {
+            val rows = if (key.threadRoot == null) {
+                messageRepository.renderableMessagesInRoom(roomId, limit, cursor)
+            } else {
+                messageRepository.renderableThreadMessages(roomId, key.threadRoot, limit, cursor)
+            }
+            return rows.map { it.payload }
+        }
+
+        /** The main chat's thread summaries by root, read for each page it builds. */
+        private suspend fun threadSummaries(): Map<MessageId, ThreadSummary> =
+            if (key.threadRoot != null) emptyMap() else messageRepository.threadSummaries(roomId)
+                .associateBy { it.rootId }
+
+        /** Re-reads [threadRoot]'s summary onto its root message, when this main chat shows it. */
+        suspend fun refreshThread(threadRoot: MessageId) {
+            if (closed || key.threadRoot != null) return
+            val summary = messageRepository.threadSummaries(roomId, threadRoot).firstOrNull()
+            windowMutex.withLock {
+                _displayItems.value = _displayItems.value.map { item ->
+                    if (item is MessageDisplayItem.Text && item.messageId == threadRoot) item.copy(thread = summary) else item
+                }
             }
         }
 
@@ -716,8 +810,8 @@ internal class DefaultMessagingService(
             if (closed) return
             closed = true
             windowsMapMutex.withLock {
-                if (openWindows[roomId] === this) {
-                    openWindows.remove(roomId)
+                if (openWindows[key] === this) {
+                    openWindows.remove(key)
                 }
             }
         }
@@ -771,6 +865,9 @@ internal class DefaultMessagingService(
             }
         }
 
+        private fun MessageDisplayItem.withThread(summary: ThreadSummary?): MessageDisplayItem =
+            if (summary != null && this is MessageDisplayItem.Text) copy(thread = summary) else this
+
         /**
          * True if `this` is strictly newer than [other] per the composite display order
          * `(createdAt, messageId)`.
@@ -783,10 +880,11 @@ internal class DefaultMessagingService(
         private fun buildDisplayList(
             messages: List<DagPayload>,
             gapsByOrphanId: Map<MessageId, List<MessageId>>,
+            summaries: Map<MessageId, ThreadSummary>,
         ): List<MessageDisplayItem> {
             val items = mutableListOf<MessageDisplayItem>()
             for (msg in messages) {
-                val item = msg.toDisplayItem() ?: continue
+                val item = msg.toDisplayItem()?.withThread(summaries[msg.messageId]) ?: continue
                 // An orphan's gap goes right before it: what's missing is its predecessor.
                 val orphanedGap = gapsByOrphanId[msg.messageId]
                 if (orphanedGap != null) {

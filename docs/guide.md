@@ -120,7 +120,7 @@ lose the boundary that matters most here: who knows about devices and packets, a
 - **protection** — the hop layer (`HopProtection`: every envelope is signed by the device that sends it,
   relays included, and verified by the device that receives it) and each family's content protection (encrypt, decrypt;
   file seals and chunk AEAD). Used by the router; built on crypto.
-- **persistence** — the database only: SQLDelight schema (`.sq`), migrations (`.sqm`), driver and column
+- **persistence** — the database only: SQLDelight schema (`.sq`), driver and column
   adapters, and the generated queries. It is infrastructure, not a layer. Stores — interface and SQL
   implementation — live with the layer that owns their tables: `crypto/store`, `routing/store`,
   `orchestrator/store`, `orchestrator/identity` (§4). So do the types a column maps to (`OpkStatus` in
@@ -176,8 +176,8 @@ read-only interfaces that the *reading* layer declares (the router's `DeviceDire
 | Tables                                                               | Owner          | Writers                                                                                                                                                                                                         |
 |----------------------------------------------------------------------|----------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `accounts`, `devices`, `signed_prekeys`                              | orchestrator   | the global fold (`IdentityWriter`); intro seeding of provisional rows (`ProvisionalIdentitySeeder`, onboarding only); this device's own rows and prekeys at setup and rotation (`LocalIdentityStore`: provisioning, pending/published/deleted prekeys) |
-| `crypto_sessions`, `crypto_session_skipped_keys`                     | crypto         | the session manager and crypto maintenance (which also forgets banned peers)                                                                                                                                    |
-| `messages`, `message_parents`, `causal_hold`, `message_attachments`  | orchestrator   | the DAG engine (`message_attachments`: the file serve gate's index plus the attachment's file name, MIME type and total bytes, per [`file/design.md`](file/design.md) §9)                                       |
+| `crypto_sessions`, `crypto_session_skipped_keys`, `crypto_session_generations`, `one_time_prekeys`, `peer_one_time_prekeys` | crypto | the session manager (`crypto_session_generations`: its initiator generation high-water mark), the one-time prekey stores and crypto maintenance (which also forgets banned peers) |
+| `messages`, `message_parents`, `causal_hold`, `message_attachments`, `message_fts`  | orchestrator   | the DAG engine (`message_fts`: the full-text search index, written only with the projection; `message_attachments`: the file serve gate's index plus the attachment's file name, MIME type and total bytes, per [`file/design.md`](file/design.md) §9); the message reprojector rewrites the projected columns of `messages` and the `message_attachments` and `message_fts` rows ([`message-storage.md`](message-storage.md) §4) |
 | `message_deliveries`                                                 | orchestrator   | the delivery tracker                                                                                                                                                                                            |
 | `rooms`, `room_members`                                              | orchestrator   | the room fold; GLOBAL membership: the global fold (the GLOBAL room itself is seeded by the schema)                                                                                                              |
 | `pending_syncs`, `pending_sync_candidate_accounts`                   | orchestrator   | the sync coordinator                                                                                                                                                                                            |
@@ -206,9 +206,10 @@ Rules:
   `PeerKeyDirectory`, `DeviceDirectory`.
 - Each `.sq` file's generated `*Queries` is used only in its owner's package; `ArchitectureTest` checks it.
   Adding a table means adding a row here and an owner there in the same change.
-- Schema changes ship with a migration; the database is the only thing that has to survive a rewrite.
-  Migrations run with foreign keys off and are checked with `foreign_key_check` before they come back on, so a
-  table can be rebuilt in place (SQLite's procedure for changes `ALTER TABLE` can't make).
+- For now the schema has no migrations: schema changes edit the `.sq` files directly, and the database
+  initializer only creates the schema in a new store (development stores are cleared by hand). Migrations
+  (`.sqm`, run with foreign keys off and checked with `foreign_key_check`) come back later, once stores have to
+  survive an upgrade; from then on the database is the only thing that has to survive a rewrite.
 
 ### Data types
 
@@ -331,6 +332,9 @@ never a loss.
 - Every envelope is signed by its hop's source. A known source's signature is checked before dedup and
   before any handler; a packet that fails it is dropped unanswered. Only BOOTSTRAP (its content carries its
   own authentication) and the bootstrap dispositions below get through from a source we have no key for.
+- A DAG node's bytes are fixed by its author (see `docs/message-storage.md` §1): a decoded `DagPayload`
+  remembers its received bytes, `encode()` returns them verbatim (storage, sync and relaying never re-encode),
+  and author signatures are verified over `signedBytes()`, the received bytes before the signature field.
 - The sender owns a message until it decrypts on the receiver: there is no inbound hold queue; the sender's
   outbox retry is the only recovery path for undecryptable packets.
 - A received NACK's meaning is a pure function of its reason, decided in one place in the router. Terminal
@@ -396,9 +400,6 @@ Not done yet:
 - Mobile: push and background behavior, network monitoring on Android/iOS.
 - `file/design.md` rewritten on seals and hops ([`envelope-redesign.md`](envelope-redesign.md) is the
   newer decision where they differ).
-- Key lifecycle: signed-prekey rotation and one-time prekeys reserved for the next session's
-  4-DH handshake, replacing the epoch-2 upgrade (designed in [`e2ee.md`](e2ee.md); plan in
-  [`e2ee-key-lifecycle-plan.md`](e2ee-key-lifecycle-plan.md)).
 - Metadata minimization beyond the current observability profiles (desirable, not a v1 blocker).
 
 ## 9. Writing new code
@@ -413,7 +414,8 @@ Not done yet:
    Use the typed keys, ids and entities (§4, data types), not raw bytes and strings.
 4. **Wire it in the composition root**, with constructor-injected interfaces.
 5. **Wire types go in `protocol`.** A new envelope or payload gets a codec with round-trip tests and an
-   observability profile if it adds routing metadata.
+   observability profile if it adds routing metadata. A DAG body layout change is a new body
+   version with its decoder kept (`docs/message-storage.md` §2).
 6. **Respect the delivery contract** (§6): never ACK before handling, never NACK a `DEFER`, never delete on an
    unknown reason.
 7. **Keep the docs honest.** A change that moves a rule in this guide updates the guide in the same change;

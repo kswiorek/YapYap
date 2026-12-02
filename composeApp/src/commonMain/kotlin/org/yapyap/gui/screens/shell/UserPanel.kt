@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.Cog
+import compose.icons.fontawesomeicons.solid.Pen
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.Avatar
 import org.yapyap.gui.components.StatusDot
@@ -28,13 +29,15 @@ import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.desc_edit_profile
 import yapyap.composeapp.generated.resources.desc_settings
 
-/** Footer of the room pane: the local account's name and presence, and the settings button. */
+/** Footer of the room pane: the local account's name and presence, and the edit-profile and settings buttons. */
 @Composable
 fun UserPanel(
     local: AccountView?,
     onSettings: () -> Unit,
+    onEditProfile: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = yapColors
@@ -69,6 +72,13 @@ fun UserPanel(
             }
         } else {
             Spacer(Modifier.weight(1f))
+        }
+        if (local != null) {
+            YapIconButton(
+                FontAwesomeIcons.Solid.Pen,
+                stringResource(Res.string.desc_edit_profile),
+                onEditProfile,
+            )
         }
         YapIconButton(
             FontAwesomeIcons.Solid.Cog,

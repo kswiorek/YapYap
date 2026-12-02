@@ -35,6 +35,8 @@ import kotlinx.coroutines.launch
 import kotlinx.io.files.Path
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.StubPage
+import org.yapyap.gui.composer.MentionCandidate
+import org.yapyap.gui.composer.RoomCandidate
 import org.yapyap.gui.embeds.EmbedPreviews
 import org.yapyap.gui.embeds.LocalEmbedPreviews
 import org.yapyap.gui.embeds.embedHttpClient
@@ -54,6 +56,8 @@ import org.yapyap.gui.state.ReadStateStore
 import org.yapyap.gui.state.RoomListItem
 import org.yapyap.gui.state.RoomMembersController
 import org.yapyap.gui.state.RoomsController
+import org.yapyap.gui.state.TaskbarBadgeController
+import org.yapyap.gui.state.ThreadsController
 import org.yapyap.gui.state.roomKey
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.orchestrator.LocalTransportStatus
@@ -61,12 +65,15 @@ import org.yapyap.orchestrator.OnboardingState
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
+import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.orchestrator.runtime.room.RoomDetails
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.RoomMemberStatus
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.stub_friends_body
 import yapyap.composeapp.generated.resources.stub_friends_headline
+import yapyap.composeapp.generated.resources.room_unknown_user
 import yapyap.composeapp.generated.resources.stub_friends_title
 import yapyap.composeapp.generated.resources.toast_invite_copied
 import yapyap.composeapp.generated.resources.toast_onboarding_cancel_failed
@@ -129,6 +136,8 @@ private fun ShellContent(
     LaunchedEffect(roomsController) { roomsController.start() }
     val notifier = remember(runtime) { MessageNotifier(scope, runtime, session) }
     LaunchedEffect(notifier) { notifier.start() }
+    val taskbarBadge = remember(runtime) { TaskbarBadgeController(scope, roomsController.items, session.taskbarBadge) }
+    LaunchedEffect(taskbarBadge) { taskbarBadge.start() }
     val members = remember(runtime) {
         RoomMembersController(scope, runtime) { text, kind -> session.showToast(text, kind) }
     }
@@ -141,9 +150,30 @@ private fun ShellContent(
     val availability = remember(accounts) { accounts.associate { it.accountId to it.availability.label } }
     val accountMap = remember(accounts) { accounts.associateBy { it.accountId } }
 
+    val unknownUser = stringResource(Res.string.room_unknown_user)
+    val roomRefs = remember(items) { items.map { RoomCandidate(it.details.roomId, it.title) } }
     var selectedId by remember { mutableStateOf<RoomId?>(null) }
     val selectedItem = remember(items, selectedId) { items.firstOrNull { it.details.roomId == selectedId } }
     val selected = selectedItem?.details?.roomId
+    val mentionMembers = remember(selectedItem, names, unknownUser) {
+        selectedItem?.details?.members.orEmpty().filter { it.status == RoomMemberStatus.ACTIVE }
+            .map { MentionCandidate(it.accountId, names[it.accountId] ?: unknownUser) }
+    }
+    val roomNames = remember(roomRefs) { roomRefs.associate { it.roomId to it.name } }
+    val threadsController = remember(selected) {
+        selected?.let { room ->
+            ThreadsController(scope, runtime.messaging, room) {
+                session.showToast(
+                    it,
+                    ToastKind.Error
+                )
+            }
+        }
+    }
+    DisposableEffect(threadsController) {
+        threadsController?.start()
+        onDispose { threadsController?.dispose() }
+    }
     var destination by remember { mutableStateOf(RailDestination.Home) }
     var dialog by remember { mutableStateOf<ShellDialog?>(null) }
     // Member panel visibility: a manual toggle wins, but it resets whenever the window crosses
@@ -151,6 +181,10 @@ private fun ShellContent(
     var rightOverride by remember { mutableStateOf<Boolean?>(null) }
     // A username click in chat opens that account's profile in the panel.
     var profileId by remember(selected) { mutableStateOf<AccountId?>(null) }
+    var panel by remember(selected) { mutableStateOf(SidePanelKind.Members) }
+    var loadedItems by remember(selected) { mutableStateOf<List<MessageDisplayItem>>(emptyList()) }
+    var jump by remember(selected) { mutableStateOf<MessageJump?>(null) }
+    var inboxOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(selected, selectedItem?.preview?.timestamp) {
         selected?.let { store.markRead(it, Clock.System.now().toEpochMilliseconds()) }
@@ -227,20 +261,59 @@ private fun ShellContent(
         val wide = maxWidth >= WIDE_BREAKPOINT
         LaunchedEffect(wide) { rightOverride = null }
         val showRight = rightOverride ?: wide
+        val closePanel = { rightOverride = false; profileId = null }
+
+        // A header button opens its panel, or closes it when it is already the one showing.
+        fun togglePanel(kind: SidePanelKind) {
+            if (showRight && panel == kind && (kind != SidePanelKind.Members || profileId == null)) {
+                closePanel()
+            } else {
+                panel = kind
+                profileId = null
+                rightOverride = true
+            }
+        }
         val rightPanel: @Composable (RoomDetails) -> Unit = { details ->
-            RightPanel(
-                details = details,
-                accounts = accountMap,
-                localId = localId,
-                onClose = { rightOverride = false; profileId = null },
-                focusAccountId = profileId,
-                onAddMembers = { dialog = ShellDialog.AddMembers(details.roomId) },
-                onManageMember = { dialog = ShellDialog.ManageMember(details.roomId, it) },
-                onCopyRoomId = {
-                    copyToClipboard(details.roomId.value.toString())
-                    session.showToast(roomCopiedMsg, ToastKind.Success)
-                },
-            )
+            when (panel) {
+                SidePanelKind.Members -> RightPanel(
+                    details = details,
+                    accounts = accountMap,
+                    localId = localId,
+                    onClose = closePanel,
+                    focusAccountId = profileId,
+                    onAddMembers = { dialog = ShellDialog.AddMembers(details.roomId) },
+                    onManageMember = { dialog = ShellDialog.ManageMember(details.roomId, it) },
+                    onCopyRoomId = {
+                        copyToClipboard(details.roomId.value.toString())
+                        session.showToast(roomCopiedMsg, ToastKind.Success)
+                    },
+                )
+
+                SidePanelKind.Search -> SearchPanel(
+                    items = loadedItems,
+                    names = names,
+                    timestamps24h = prefs.chat.timestamps24h,
+                    onJump = { jump = MessageJump(it) },
+                    onClose = closePanel,
+                )
+
+                SidePanelKind.Pinned -> PinnedPanel(onClose = closePanel)
+                SidePanelKind.Threads -> threadsController?.let {
+                    ThreadsPanel(
+                        controller = it,
+                        names = names,
+                        roomNames = roomNames,
+                        chatPrefs = prefs.chat,
+                        maxBytes = runtime.messaging.maxTextMessageBytes,
+                        maxNameChars = runtime.messaging.maxThreadNameChars,
+                        mentionMembers = mentionMembers,
+                        roomRefs = roomRefs,
+                        onRoomRef = { room -> selectedId = room },
+                        onError = { message -> session.showToast(message, ToastKind.Error) },
+                        onClose = closePanel,
+                    )
+                }
+            }
         }
         Column(Modifier.fillMaxSize()) {
             TransportBanner(transportStatus)
@@ -253,7 +326,9 @@ private fun ShellContent(
                 Rail(
                     destination = destination,
                     onHome = { destination = RailDestination.Home },
+                    inboxOpen = inboxOpen,
                     onFriends = { destination = RailDestination.Friends },
+                    onInbox = { inboxOpen = !inboxOpen },
                     onSponsor = { dialog = ShellDialog.Sponsor },
                     onNewRoom = { dialog = ShellDialog.CreateRoom },
                 )
@@ -275,6 +350,7 @@ private fun ShellContent(
                             onNewRoom = { dialog = ShellDialog.CreateRoom },
                             onFind = { dialog = ShellDialog.QuickSwitcher },
                             onSettings = { dialog = ShellDialog.Settings },
+                            onEditProfile = { dialog = ShellDialog.EditProfile },
                         )
                         Box(Modifier.weight(1f).fillMaxHeight()) {
                             if (selectedItem == null) {
@@ -291,12 +367,30 @@ private fun ShellContent(
                                     maxBytes = runtime.messaging.maxTextMessageBytes,
                                     keepCopyMaxBytes = prefs.files.keepCopyMaxBytes,
                                     onError = { session.showToast(it, ToastKind.Error) },
+                                    onNotice = { session.showToast(it, ToastKind.Info) },
+                                    lastReadAt = prefs.lastReadAt[roomKey(roomId)] ?: 0L,
                                     onRoomRef = { selectedId = it },
-                                    onOpenMembers = { profileId = null; rightOverride = !showRight },
+                                    activePanel = panel.takeIf { showRight },
+                                    onOpenThreads = { togglePanel(SidePanelKind.Threads) },
+                                    onOpenThread = { root, name ->
+                                        threadsController?.openThread(root, name)
+                                        panel = SidePanelKind.Threads
+                                        profileId = null
+                                        rightOverride = true
+                                    },
+                                    onOpenPinned = { togglePanel(SidePanelKind.Pinned) },
+                                    onOpenMembers = { togglePanel(SidePanelKind.Members) },
+                                    onOpenSearch = { togglePanel(SidePanelKind.Search) },
                                     onLeave = { dialog = ShellDialog.LeaveRoom(roomId) },
                                     onCloseView = { selectedId = null },
-                                    onAuthorClick = { profileId = it; rightOverride = true },
+                                    onAuthorClick = {
+                                        panel = SidePanelKind.Members; profileId = it; rightOverride = true
+                                    },
+                                    jumpTo = jump,
+                                    onLoadedItems = { loadedItems = it },
                                     chatPrefs = prefs.chat,
+                                    mentionMembers = mentionMembers,
+                                    roomRefs = roomRefs,
                                     trailingOverlay = {
                                         if (!wide && showRight) {
                                             Box(
@@ -319,6 +413,7 @@ private fun ShellContent(
                 }
             }
         }
+        if (inboxOpen) InboxPopout(onDismiss = { inboxOpen = false })
     }
 
     val inviteBytes = pendingInvite
@@ -361,6 +456,7 @@ private fun RoomPane(
     onNewRoom: () -> Unit,
     onFind: () -> Unit,
     onSettings: () -> Unit,
+    onEditProfile: () -> Unit,
 ) {
     val colors = yapColors
     Column(Modifier.width(ROOM_PANE_WIDTH).fillMaxHeight().background(colors.bgApp)) {
@@ -377,6 +473,6 @@ private fun RoomPane(
             )
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(colors.borderNormal))
-        UserPanel(local, onSettings = onSettings)
+        UserPanel(local, onSettings = onSettings, onEditProfile = onEditProfile)
     }
 }

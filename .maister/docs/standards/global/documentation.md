@@ -44,15 +44,13 @@ Evidence:
 
 guide.md §8 carries an explicit working/not-done list; consult it before building on a documented surface. Not done yet
 includes: GUI file actions on mobile (the desktop file screens are built), file-transfer
-soak and test matrix, audio/video media tracks, mobile push/background behavior, signed-prekey rotation and remaining
-epoch lifecycle work, metadata minimization beyond current observability profiles (desirable, not a v1 blocker).
+soak and test matrix, audio/video media tracks, mobile push/background behavior, metadata minimization beyond current observability profiles (desirable, not a v1 blocker).
 
 Sources: docs (guide.md §8) · confidence 88.
 Evidence:
 
 - guide.md §8: "Not done yet: - GUI file surface (progress, accept/decline, open: the core's `FileTransferService` has
-  them, no screen calls them yet) … - Audio/video media (session contracts exist; media tracks do not). - Signed-prekey
-  rotation and the remaining epoch lifecycle work … - Metadata minimization beyond the current observability profiles
+  them, no screen calls them yet) … - Audio/video media (session contracts exist; media tracks do not). - Metadata minimization beyond the current observability profiles
   (desirable, not a v1 blocker)."
 
 ### AI assistants ground in .maister docs and run maister workflows via the skill tool

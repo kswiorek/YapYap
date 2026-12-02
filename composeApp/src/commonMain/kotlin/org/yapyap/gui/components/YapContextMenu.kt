@@ -1,0 +1,114 @@
+package org.yapyap.gui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
+import org.yapyap.gui.theme.YapRadius
+import org.yapyap.gui.theme.yapColors
+import org.yapyap.gui.theme.yapType
+
+/** One row of a [YapContextMenu]. A [danger] row is red; a [trailing] chip (such as `Soon`) sits at its end. */
+class ContextMenuItem(
+    val icon: ImageVector,
+    val label: String,
+    val danger: Boolean = false,
+    val trailing: (@Composable () -> Unit)? = null,
+    val onClick: () -> Unit,
+)
+
+/**
+ * A right-click menu at [offset] from its parent's top-left: icon rows that highlight on hover,
+ * close on a pick, an outside click or Esc. A null entry in [items] draws a divider.
+ */
+@Composable
+fun YapContextMenu(offset: IntOffset, items: List<ContextMenuItem?>, onDismiss: () -> Unit) {
+    Popup(offset = offset, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
+        FloatingSurface(Modifier.width(IntrinsicSize.Max).widthIn(min = 188.dp, max = 280.dp)) {
+            Column(Modifier.padding(6.dp)) {
+                items.forEach { item ->
+                    if (item == null) {
+                        Spacer(
+                            Modifier.padding(horizontal = 4.dp, vertical = 4.dp).fillMaxWidth().height(1.dp)
+                                .background(yapColors.borderNormal),
+                        )
+                    } else {
+                        MenuRow(item) {
+                            onDismiss()
+                            item.onClick()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MenuRow(item: ContextMenuItem, onPick: () -> Unit) {
+    val colors = yapColors
+    val hover = remember { MutableInteractionSource() }
+    val hovered by hover.collectIsHoveredAsState()
+    val tint = when {
+        item.danger && hovered -> Color.White
+        item.danger -> colors.danger
+        hovered -> colors.textStrong
+        else -> colors.textDefault
+    }
+    val background = when {
+        !hovered -> Color.Transparent
+        item.danger -> colors.danger
+        else -> colors.brand
+    }
+    Row(
+        Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(YapRadius.sm))
+            .background(background)
+            .hoverable(hover)
+            .clickable(interactionSource = hover, indication = null, role = Role.Button, onClick = onPick)
+            .padding(horizontal = 8.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BasicText(
+            item.label,
+            style = yapType.bodySmMedium.copy(color = if (hovered && !item.danger) Color.White else tint),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        item.trailing?.let {
+            Spacer(Modifier.width(8.dp))
+            it()
+        }
+        Spacer(Modifier.width(12.dp))
+        Icon(item.icon, null, Modifier.size(14.dp), if (hovered && !item.danger) Color.White else tint)
+    }
+}

@@ -43,13 +43,13 @@ class MessageAttachmentsTest {
     @Test
     fun roundTrip_zeroAttachments() {
         val original = text(emptyList())
-        assertEquals(original, DagPayload.Text.decode(original.encode()))
+        assertEquals(original, decodeNode<DagPayload.Text>(original.encode()))
     }
 
     @Test
     fun roundTrip_oneAttachment() {
         val original = text(listOf(attachment(0)))
-        assertEquals(original, DagPayload.Text.decode(original.encode()))
+        assertEquals(original, decodeNode<DagPayload.Text>(original.encode()))
     }
 
     @Test
@@ -58,7 +58,7 @@ class MessageAttachmentsTest {
         // limit still round-trips as long as its encoded size fits.
         val list = (0 until 40).map { attachment(it) }
         val original = text(list)
-        assertEquals(original, DagPayload.Text.decode(original.encode()))
+        assertEquals(original, decodeNode<DagPayload.Text>(original.encode()))
     }
 
     @Test
@@ -73,7 +73,7 @@ class MessageAttachmentsTest {
             "encodedSizeFor must match the encoder's output",
         )
         assertEquals(
-            DagPayload.Attachment.encodedSizeFor(attachment.fileName, attachment.mimeType),
+            DagPayload.Attachment.encodedSizeFor(attachment.fileName, attachment.mimeType, hasPixelSize = false),
             attachment.encodedSize(),
         )
     }
@@ -89,7 +89,7 @@ class MessageAttachmentsTest {
         bytes[countOffset + 1] = (claimed ushr 16).toByte()
         bytes[countOffset + 2] = (claimed ushr 8).toByte()
         bytes[countOffset + 3] = claimed.toByte()
-        assertFailsWith<IllegalArgumentException> { DagPayload.Text.decode(bytes) }
+        assertFailsWith<IllegalArgumentException> { decodeNode<DagPayload.Text>(bytes) }
     }
 
     @Test
@@ -103,12 +103,12 @@ class MessageAttachmentsTest {
     }
 
     @Test
-    fun rejects_version2Payload() {
+    fun rejects_unknownPayloadFamily() {
         val original = text(emptyList())
         val bytes = original.encode().copyOf()
-        // Header version is the first byte.
-        bytes[0] = 2
-        assertFailsWith<IllegalArgumentException> {
+        // The family is the first byte.
+        bytes[0] = 0x7f
+        assertFailsWith<IllegalStateException> {
             MessagePayload.decode(bytes)
         }
     }

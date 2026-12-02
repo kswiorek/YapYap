@@ -5,6 +5,7 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
@@ -67,5 +68,61 @@ class ChatRowsTest {
         assertEquals(3, rows.size)
         assertEquals(listOf<MessageDisplayItem>(gap), rows[1].items)
         assertEquals(listOf<MessageDisplayItem>(orphan), rows[2].items)
+    }
+
+    private fun reply(author: AccountId, secondsAgo: Int, to: MessageId) =
+        MessageDisplayItem.Text(
+            MessageId(Uuid.random()), author, now - secondsAgo.seconds, "re", emptyList(), replyTo = to,
+        )
+
+    @Test
+    fun replyFromTheSameAuthorWithinWindow_startsANewGroup() {
+        val quoted = text(bob, secondsAgo = 30)
+        val rows = groupItems(listOf(quoted, text(alice, secondsAgo = 20), reply(alice, 10, quoted.messageId)))
+
+        assertEquals(listOf(1, 1, 1), rows.map { it.items.size })
+    }
+
+    @Test
+    fun messageAfterAReply_joinsTheReplysGroup() {
+        val quoted = text(bob, secondsAgo = 30)
+        val rows = groupItems(listOf(quoted, reply(alice, 20, quoted.messageId), text(alice, secondsAgo = 10)))
+
+        assertEquals(listOf(1, 2), rows.map { it.items.size })
+    }
+
+    @Test
+    fun firstUnread_startsAGroupMarkedUnread() {
+        val a = text(alice, secondsAgo = 30)
+        val b = text(alice, secondsAgo = 20)
+        val rows = groupItems(listOf(a, b), firstUnread = b.messageId)
+
+        assertEquals(listOf(false, true), rows.map { it.startsUnread })
+        assertEquals(listOf(1, 1), rows.map { it.items.size })
+    }
+
+    @Test
+    fun firstUnreadId_isTheFirstMessageFromOthersAfterTheReadMark() {
+        val old = text(bob, secondsAgo = 100)
+        val mine = text(alice, secondsAgo = 40)
+        val unread = text(bob, secondsAgo = 30)
+        val readAt = (now - 50.seconds).toEpochMilliseconds()
+
+        assertEquals(unread.messageId, firstUnreadId(listOf(old, mine, unread, text(bob, 10)), readAt, alice))
+    }
+
+    @Test
+    fun firstUnreadId_withoutAReadMarkOrNewMessages_isNull() {
+        val items = listOf(text(bob, secondsAgo = 100))
+
+        assertNull(firstUnreadId(items, lastReadAtMillis = 0, localId = alice))
+        assertNull(firstUnreadId(items, lastReadAtMillis = now.toEpochMilliseconds(), localId = alice))
+    }
+
+    @Test
+    fun firstUnreadId_ignoresTheOwnMessages() {
+        val items = listOf(text(alice, secondsAgo = 10))
+
+        assertNull(firstUnreadId(items, (now - 60.seconds).toEpochMilliseconds(), alice))
     }
 }

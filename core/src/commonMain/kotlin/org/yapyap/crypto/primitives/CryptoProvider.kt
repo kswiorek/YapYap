@@ -2,12 +2,14 @@ package org.yapyap.crypto.primitives
 
 import org.yapyap.crypto.keys.EncryptionKeyPair
 import org.yapyap.crypto.keys.EncryptionPrivateKey
+import org.yapyap.crypto.keys.OPK_ID_PREFIX
 import org.yapyap.crypto.keys.SPK_ID_PREFIX
 import org.yapyap.crypto.keys.SigningKeyPair
 import org.yapyap.crypto.keys.SigningPrivateKey
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.identity.EncryptionPublicKey
+import org.yapyap.protocol.identity.OneTimePreKeyId
 import org.yapyap.protocol.identity.SignedPreKeyId
 import org.yapyap.protocol.identity.SigningPublicKey
 import kotlin.uuid.Uuid
@@ -45,7 +47,11 @@ internal interface CryptoProvider {
 
     /** A signed prekey's id: derived from its public key, so it is never carried where the key is. */
     suspend fun signedPreKeyIdFromPublicKey(publicKey: EncryptionPublicKey): SignedPreKeyId =
-        SignedPreKeyId(SPK_ID_PREFIX + toHex(sha256(publicKey.bytes).copyOf(SPK_ID_BYTES)))
+        SignedPreKeyId(SPK_ID_PREFIX + toHex(sha256(publicKey.bytes).copyOf(PREKEY_ID_BYTES)))
+
+    /** A one-time prekey's id: derived from its public key, so an offer cannot pair an id with another key. */
+    suspend fun oneTimePreKeyIdFromPublicKey(publicKey: EncryptionPublicKey): OneTimePreKeyId =
+        OneTimePreKeyId(OPK_ID_PREFIX + toHex(sha256(publicKey.bytes).copyOf(PREKEY_ID_BYTES)))
 
     /**
      * Pure truncation: 32-byte (or longer) digest -> 128-bit [Uuid].
@@ -89,5 +95,5 @@ internal interface CryptoProvider {
     suspend fun privateEncryptionKeyToPublicKey(privateKey: EncryptionPrivateKey): EncryptionPublicKey
 }
 
-/** Truncated digest length of a signed-prekey id. */
-private const val SPK_ID_BYTES: Int = 8
+/** Truncated digest length of a prekey id. */
+private const val PREKEY_ID_BYTES: Int = 8

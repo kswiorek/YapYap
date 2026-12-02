@@ -33,6 +33,8 @@ class YapSession(
     val loopback: LoopbackTransport = LoopbackTransport.NONE,
     val keyringNamespace: String? = null,
     val notificationSink: NotificationSink = NotificationSink.NoOp,
+    val notificationSound: NotificationSound = NotificationSound.NoOp,
+    val taskbarBadge: TaskbarBadge = TaskbarBadge.NoOp,
     readPrefs: () -> String?,
     writePrefs: (String) -> Unit,
 ) {

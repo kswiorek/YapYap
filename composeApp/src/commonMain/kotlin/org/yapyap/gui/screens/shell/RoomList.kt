@@ -48,6 +48,7 @@ import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
 import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.chat_unreadable_message
 import yapyap.composeapp.generated.resources.desc_new_room
 import yapyap.composeapp.generated.resources.roomlist_dm
 import yapyap.composeapp.generated.resources.roomlist_empty_action
@@ -201,6 +202,7 @@ private fun RoomRow(
                     ?.let { stringResource(Res.string.roomlist_sent_file, it.fileName) }
                     ?: DiscordMarkdownTransformer.stripToPlain(p.text)
 
+                is MessageDisplayItem.Unreadable -> stringResource(Res.string.chat_unreadable_message)
                 is MessageDisplayItem.Gap -> stringResource(Res.string.roomlist_gap_preview)
                 null -> if (isGroup) {
                     pluralStringResource(

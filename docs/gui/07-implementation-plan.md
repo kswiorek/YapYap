@@ -145,39 +145,43 @@ Compose dependency) or pin an older renderer release aligned to 1.10. Voyager li
 
 ## 5. Markdown — Discord dialect on a ready-made parser
 
-Parser/renderer: `multiplatform-markdown-renderer` (async `rememberMarkdownState`,
-cache by content hash so message rows parse once per text change). Everything standard (bold/italic/combinations,
-strikethrough via GFM, lists incl. 2-space indentation, autolinks,
-masked links, inline code, escapes, fenced code, headers, quotes) = library behavior styled
-to `YapColors`/`YapType`.
+Parser/renderer: `multiplatform-markdown-renderer` 0.40.0 (the newest built against Kotlin 2.3; GFM flavour over
+`org.jetbrains:markdown`), parsed in composition (`immediate = true`: a message is short, and an async parse would
+draw the row empty first and make it grow). Emphasis, strikethrough, lists, autolinks, masked links, inline code,
+escapes, fenced code, headers and quotes are library behaviour, styled to `YapColors`/`YapType`
+(`screens/shell/MessageMarkdown.kt`).
 
 Our layer in `org.yapyap.gui.markdown`:
 
-1. **`DiscordMarkdownTransformer`** (pre-parser string pass, **code-aware**: mask
-   `` ` ``-spans and ``` ``` ```-blocks first, transform, restore — spoilers/mentions are
-   negated inside code, per Discord):
-    - `__underline__` → underline sentinels (**CommonMark would read `__` as bold** — must rewrite)
-    - `||spoilers||` → spoiler sentinels
-    - `<t:unixSeconds:style>` → timestamp sentinels
-    - `>>>` (quote-to-end) → expand to per-line `>`
-    - `-# subtext` → `######` (renderer maps h6 → subtext style)
-    - `:shortcodes:` → emoji chars (shared table with the picker)
-    - Sentinel chars are private-use-area; **strip unknown PUA from input first** so nobody can forge them
-2. **Custom components/spans** (MarkdownComponents overrides): spoiler (tap-to-reveal +
-   respects "Show spoiler content" pref), timestamp chip (all styles `t T d D f F R`; `R`
-   relative on a refresh tick), mention pill (§7), code blocks on `#242429` inset with
-   language label, quote accent bars, Discord header sizes (h1 big / h2 / h3 small),
-   link color + underline pref.
-3. Room-list previews and notification snippets render **stripped plain text** with mention
-   ids substituted to display names. `Copy text` copies raw source (ids included) — matches Discord.
+1. **`DiscordMarkdownTransformer`** (a string pass before the parser, **code-aware**: code is masked first, so
+   nothing below touches it, and restored last):
+    - Code blocks follow Discord's rule: three backticks anywhere, on one line or many, with an optional language
+      word on the first line. They become canonical fences on their own lines, so ```` ```code``` ```` on one line
+      shows its code.
+    - CommonMark-only syntax is escaped so it shows as typed: `![images]`, raw HTML, setext headings and `---`
+      rules, `####`+ headings, four-space indented code (the indent stays, as no-break spaces), GFM tables,
+      reference definitions, `+` and `1)` lists, and `>` without a space.
+    - Discord-only syntax becomes private-use sentinels the parser reads as text: `__underline__`, `||spoilers||`,
+      and tokens for `@<AccountId>`, `@everyone`, `#<RoomId>` and `<t:unix:style>`. `>>>` quotes to the end,
+      `-# subtext` becomes `######` (drawn as subtext). Private-use characters in the input are dropped first, so
+      nobody can forge a sentinel.
+2. **`withDiscordSpans`** runs on each text block the library built: it drops the sentinels and applies underline,
+   the spoiler (hidden until clicked, per message) and the token runs (mention pills, a clickable room reference by
+   name, timestamps in every style `t T d D f F R`). The library's own spans keep their places.
+3. **Rendering:** custom components for paragraphs and headings (our span pass), code blocks (the code background
+   with a border, sideways scroll, the language label, a copy button on hover) and a source-text fallback for any
+   escaped block that gets through. Links open on click only for `http`, `https` and `mailto`; right-click on a link
+   offers Open link / Copy link. Each message group is one `SelectionContainer`, so text can be selected and copied.
+4. Room-list previews and notification snippets render **stripped plain text**. `Copy text` copies the raw source (ids
+   included), matching Discord.
 
 Supported grammar (from the live support article + Discord timestamp syntax):
 
 | Category          | Syntax                                                                                                                                    |
 |-------------------|-------------------------------------------------------------------------------------------------------------------------------------------|
 | Emphasis          | `**bold**`, `*italic*` / `_italic_`, `***bold italic***`, `__underline__`, `~~strikethrough~~`, all `__**…**__` combinations, `\` escapes |
-| Structure         | `# ## ###` headers, `-#` subtext, `-`/`*`/`1.` lists + 2-space indent, `>` / `>>>` block quotes (nested)                                  |
-| Code              | `` `inline` `` + ``` ``` ``` fenced blocks with language label; syntax highlighting optional M4 stretch                                   |
+| Structure         | `# ## ###` headers, `-#` subtext, `-`/`*`/`1.` lists + 2-space indent, `>` / `>>>` block quotes                                           |
+| Code              | `` `inline` `` + ``` ``` ``` blocks (one line or many) with language label and copy; syntax highlighting optional M4 stretch              |
 | Links             | bare-URL autolinks, `[masked links](url)`                                                                                                 |
 | Extras            | `\|\|spoilers\|\|`, `<t:unix:style>` dates, `:shortcodes:`                                                                                |
 | Mentions/channels | `@<AccountId>` / `@everyone` / `#<RoomId>` — §7                                                                                           |
@@ -307,6 +311,16 @@ force-disabled; honest loading/failed/offline states; no fake thumbnails or anim
 
 ## 8. Milestones
 
+Status (1 December 2026):
+
+| Milestone | State                                                                                                                                                                                                                                      |
+|-----------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| M1        | Done.                                                                                                                                                                                                                                      |
+| M2        | Done.                                                                                                                                                                                                                                      |
+| M3        | Done except the Voice room stub (W29, left for the A/V work). Beyond the plan: replies and threads are real (§10.12), search is real over loaded messages.                                                                                 |
+| M4        | Desktop notification sound and taskbar badge done; packaging targets exist; Android/iOS compile. Open: the compact/mobile shell (drawer, bottom nav, sheets, long-press), syntax highlighting, the two-orchestrator integration test (§9). |
+| M5        | Done, plus attachments ([`11-files-and-embeds.md`](11-files-and-embeds.md)).                                                                                                                                                               |
+
 **M1 — Bring-up.**
 Theme in place; `YapSession` + platform entry points (desktop/Android/iOS); custom title bar
 
@@ -380,8 +394,9 @@ everything to plain links.
 5. **Mentions** — upgraded from STUB (per `08-feature-readiness.md` §2) to a real GUI-side
    feature with id-based tokens (§7); notification/badge behavior is local, mobile push deferred.
 6. **Device names** — new display-only feature not in the pack (§6).
-7. **File send/download, room rename, message search** — stubs exactly as the pack documents (runtime gaps listed in
-   `06-yapyap-mapping.md` §4).
+7. **File send/download** is real on the desktop ([`11-files-and-embeds.md`](11-files-and-embeds.md)). **Message
+   search** is real over the loaded messages only, and says so; a whole-history search needs a core query
+   (`MessagingService` TODO). **Room rename** stays a stub (runtime gap in `06-yapyap-mapping.md` §4).
 8. **Inline embeds (linked images/GIFs, page previews)** — **upgraded from STUB to a real
    GUI feature**: the owner re-cut the concern boundary (core delivers messages/files/
    metadata; displaying public web data is the GUI's, fetched directly over the normal
@@ -393,6 +408,9 @@ everything to plain links.
 10. **`RoomType.UNKNOWN`** — filtered per `RoomService.rooms` docs.
 11. **Avatars/banners** — deterministic generated (pack-approved temporary pixel source);
     geometry final per `08-feature-readiness.md` §2.
+12. **Replies and threads** — upgraded from STUB to real: both are fields in the text message's extension block
+    (`docs/file/design.md` §3.1), so they need no new event types. Threads live in the room's own history and
+    encryption; the core indexes them (`openThread`, `threads`) and leaves them out of the main chat window.
 
 ## 11. Handoff notes
 

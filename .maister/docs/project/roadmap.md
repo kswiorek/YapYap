@@ -33,7 +33,8 @@
 
 - [ ] **Mobile behaviors** — push notifications, background behavior, network monitoring on Android/iOS (guide §8 "not
   done"); re-enable ProGuard/R8 (currently disabled, documented reflection issues)
-- [ ] **E2EE backlog** (`docs/e2ee.md`) — signed-prekey rotation, epoch lifecycle work
+- [x] **E2EE key lifecycle** (`docs/e2ee.md`) — signed-prekey rotation and one-time prekeys reserved per peer, merged
+  2026-12-02 (replaces the epoch-2 upgrade)
 - [ ] **Docs drift fixes** — `docs/e2ee.md` still references old `org.yapyap.backend.*` package paths; README transport
   section is a TODO; README (20–40) vs guide (~10–20) user-count reconciliation (project docs here use 20–40 per owner
   decision)

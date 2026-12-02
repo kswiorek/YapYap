@@ -6,6 +6,8 @@ import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.orchestrator.dag.VerificationState
+import org.yapyap.orchestrator.runtime.message.ThreadSummary
+import org.yapyap.persistence.MessageIdAdapter
 import org.yapyap.persistence.Messages
 import org.yapyap.persistence.YapYapDatabase
 import org.yapyap.persistence.databaseDispatcher
@@ -121,6 +123,33 @@ internal interface MessageRepository {
     ): List<StoredMessage>
 
     /**
+     * One thread's renderable page: the messages posted in the thread started from [threadRoot],
+     * with the same order, cursor and render policy as [renderableMessagesInRoom].
+     */
+    suspend fun renderableThreadMessages(
+        roomId: RoomId,
+        threadRoot: MessageId,
+        limit: Int,
+        cursor: MessageCursor? = null,
+    ): List<StoredMessage>
+
+    /**
+     * The threads of [roomId] counted over their renderable messages, latest activity first;
+     * [threadRoot] narrows it to that one thread.
+     */
+    suspend fun threadSummaries(roomId: RoomId, threadRoot: MessageId? = null): List<ThreadSummary>
+
+    /**
+     * Full-text search (docs/message-storage.md §5) over the renderable messages of all chat rooms, or of
+     * [roomId] only: [query] is what the user typed (never FTS syntax; it is cut into prefix-matched terms,
+     * all of which must match), results are best match first, then newest. Same render policy as
+     * [renderableMessagesInRoom]. Empty for a [query] without a term. [limit] must be in
+     * `1..MessageSearchQuery.MAX_LIMIT` (SQLite reads a negative LIMIT as unbounded); only the first
+     * `MessageSearchQuery.MAX_TERMS` terms of [query] count.
+     */
+    suspend fun searchRenderable(query: String, roomId: RoomId?, limit: Int): List<StoredMessage>
+
+    /**
      * Single-message render check for paths that never go through a page query
      * (live window inserts, the incoming-message event). Same predicate as
      * [renderableMessagesInRoom] — a missing row reads as not renderable.
@@ -157,7 +186,7 @@ internal interface MessageRepository {
 internal class DefaultMessageRepository(
     database: YapYapDatabase,
     private val dbDispatcher: CoroutineDispatcher = databaseDispatcher,
-) : MessageRepository {
+) : MessageRepository, MessageProjectionStore {
     private val queries = database.messageQueries
 
     override suspend fun insert(
@@ -166,6 +195,7 @@ internal class DefaultMessageRepository(
         ancestryComplete: Boolean,
         verificationState: VerificationState,
     ): Boolean = withContext(dbDispatcher) {
+        val projection = MessageProjection.of(payload)
         queries.transactionWithResult {
             queries.insertMessage(
                 message_id = payload.messageId,
@@ -178,10 +208,17 @@ internal class DefaultMessageRepository(
                 message_payload = payload.encode(),
                 is_orphaned = isOrphaned,
                 ancestry_complete = ancestryComplete,
+                reply_to = projection.replyTo,
+                thread_root = projection.threadRoot,
+                thread_name = projection.threadName,
+                decode_state = projection.decodeState,
+                projection_version = CURRENT_PROJECTION_VERSION.toLong(),
+                body_text = projection.bodyText,
             )
             val inserted = queries.selectMessageById(payload.messageId).executeAsOneOrNull() != null
             if (inserted) {
-                insertAttachmentRows(payload.messageId, (payload as? DagPayload.Text)?.attachments)
+                insertAttachmentRows(payload.messageId, projection.attachments)
+                insertSearchRow(payload.messageId, projection)
                 AppLog.debug(
                     component = LogComponent.DATABASE,
                     event = LogEvent.MESSAGE_INSERTED,
@@ -243,11 +280,53 @@ internal class DefaultMessageRepository(
             }
         }
 
+    override suspend fun findStaleProjections(after: MessageId?, limit: Int): List<StaleProjection> =
+        withContext(dbDispatcher) {
+            queries.selectStaleProjections(
+                currentVersion = CURRENT_PROJECTION_VERSION.toLong(),
+                after = after,
+                limit = limit.toLong(),
+            ).executeAsList().map { StaleProjection(it.message_id, it.message_payload) }
+        }
+
+    override suspend fun rewriteProjections(payloads: List<DagPayload>) {
+        withContext(dbDispatcher) {
+            queries.transaction {
+                queries.deleteMessageFts(payloads.map { MessageIdAdapter.encode(it.messageId) })
+                for (payload in payloads) {
+                    val projection = MessageProjection.of(payload)
+                    queries.updateProjection(
+                        decode_state = projection.decodeState,
+                        projection_version = CURRENT_PROJECTION_VERSION.toLong(),
+                        body_text = projection.bodyText,
+                        reply_to = projection.replyTo,
+                        thread_root = projection.threadRoot,
+                        thread_name = projection.threadName,
+                        message_id = payload.messageId,
+                    )
+                    queries.deleteMessageAttachments(payload.messageId)
+                    insertAttachmentRows(payload.messageId, projection.attachments)
+                    insertSearchRow(payload.messageId, projection)
+                }
+            }
+        }
+    }
+
+    private fun insertSearchRow(messageId: MessageId, projection: MessageProjection) {
+        val document = projection.searchDocument ?: return
+        queries.insertMessageFts(
+            message_id = MessageIdAdapter.encode(messageId),
+            body = document.body,
+            thread_name = document.threadName,
+            file_names = document.fileNames,
+        )
+    }
+
     private fun insertAttachmentRows(
         messageId: MessageId,
-        attachments: List<DagPayload.Attachment>?,
+        attachments: List<DagPayload.Attachment>,
     ) {
-        attachments?.forEach { attachment ->
+        attachments.forEach { attachment ->
             queries.insertMessageAttachment(
                 message_id = messageId,
                 file_id = attachment.fileId,
@@ -385,6 +464,45 @@ internal class DefaultMessageRepository(
             )
             rows
         }
+
+    override suspend fun renderableThreadMessages(
+        roomId: RoomId,
+        threadRoot: MessageId,
+        limit: Int,
+        cursor: MessageCursor?,
+    ): List<StoredMessage> =
+        withContext(dbDispatcher) {
+            queries.selectRenderableThreadPageDesc(
+                roomId = roomId,
+                threadRoot = threadRoot,
+                cursorCreated = cursor?.createdAt,
+                cursorMessageId = cursor?.messageId,
+                limit = limit.toLong(),
+            ).executeAsList().map { it.toRow() }
+        }
+
+    override suspend fun threadSummaries(roomId: RoomId, threadRoot: MessageId?): List<ThreadSummary> =
+        withContext(dbDispatcher) {
+            queries.selectThreadSummaries(roomId = roomId, threadRoot = threadRoot).executeAsList().mapNotNull { row ->
+                val root = row.thread_root ?: return@mapNotNull null
+                val last = row.last_activity ?: return@mapNotNull null
+                ThreadSummary(
+                    rootId = root,
+                    name = row.thread_name,
+                    replyCount = row.reply_count.toInt(),
+                    lastActivity = last,
+                )
+            }
+        }
+
+    override suspend fun searchRenderable(query: String, roomId: RoomId?, limit: Int): List<StoredMessage> {
+        require(limit in 1..MessageSearchQuery.MAX_LIMIT) { "limit must be in 1..${MessageSearchQuery.MAX_LIMIT}" }
+        val match = MessageSearchQuery.matchOf(query) ?: return emptyList()
+        return withContext(dbDispatcher) {
+            queries.searchRenderable(roomId = roomId, match = match, limit = limit.toLong())
+                .executeAsList().map { it.toRow() }
+        }
+    }
 
     override suspend fun isRenderable(roomId: RoomId, messageId: MessageId): Boolean =
         withContext(dbDispatcher) {

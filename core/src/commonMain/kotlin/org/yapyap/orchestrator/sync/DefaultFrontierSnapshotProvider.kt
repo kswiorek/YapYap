@@ -3,6 +3,8 @@ package org.yapyap.orchestrator.sync
 import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.MAX_PING_ROOMS
+import org.yapyap.protocol.MAX_WIRE_ID_LIST
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
@@ -21,8 +23,9 @@ internal class DefaultFrontierSnapshotProvider(
         val own = roomRepository.roomsOfPeer(localDeviceId).toSet()
         return roomRepository.roomsOfAccount(account)
             .filter { it in own }
+            .take(MAX_PING_ROOMS)
             .map { roomId ->
-                roomId to messageRepository.findRoomFrontier(roomId).map { it.payload.messageId }
+                roomId to messageRepository.findRoomFrontier(roomId).map { it.payload.messageId }.take(MAX_WIRE_ID_LIST)
             }
     }
 }

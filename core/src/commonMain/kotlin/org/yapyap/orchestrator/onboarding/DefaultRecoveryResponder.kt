@@ -7,6 +7,7 @@ import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.identity.IdentityReader
 import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.protocol.DeviceType
+import org.yapyap.protocol.MAX_WIRE_ID_LIST
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.Intro
 import org.yapyap.protocol.envelopes.RecoveryRequest
@@ -62,7 +63,7 @@ internal class DefaultRecoveryResponder(
                 device = ownDevice,
                 deviceType = localDeviceType,
                 torEndpoint = torEndpoint,
-                dagHeadTipIds = messageRepository.findRoomFrontier(RoomId.GLOBAL)
+                dagHeadTipIds = messageRepository.findRoomFrontier(RoomId.GLOBAL).take(MAX_WIRE_ID_LIST)
                     .map { it.payload.messageId },
             ),
             target = request.device.deviceId,

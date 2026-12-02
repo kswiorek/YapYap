@@ -24,7 +24,10 @@ internal interface SignedPreKeyRotation {
     /** Records that the `SetSignedPreKey` for [id] was appended. */
     suspend fun markPublished(id: SignedPreKeyId)
 
-    /** Deletes retired prekeys (keyring entry, then row) past `retiredSignedPreKeyRetention`. */
+    /**
+     * Deletes retired prekeys past `retiredSignedPreKeyRetention`: keyring entry, then row — the row
+     * only once the key is confirmed gone, so a failed delete is retried on the next tick.
+     */
     suspend fun pruneRetired()
 }
 
@@ -57,7 +60,8 @@ internal class DefaultSignedPreKeyRotation(
         for (key in store.getLocalSignedPreKeys()) {
             val retiredAt = key.retiredAt ?: continue
             if (key.status != SignedPreKeyStatus.RETIRED || retiredAt >= cutoff) continue
-            keyStore.deleteKey(KeySlot.SignedPreKeyPrivate(key.preKey.id))
+            // The row is the only record of the slot: keep it until the key is confirmed gone.
+            if (!keyStore.deleteKey(KeySlot.SignedPreKeyPrivate(key.preKey.id))) continue
             store.deleteLocalSignedPreKey(key.preKey.id)
         }
     }

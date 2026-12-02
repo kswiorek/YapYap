@@ -12,6 +12,9 @@ public interface MessagingService {
     /** Max text length in bytes that [sendMessage] will accept. Derived from transport limits. */
     public val maxTextMessageBytes: Int
 
+    /** Max length in characters of [Message.threadName]; a longer one is refused as [SendRefusal.TooLarge]. */
+    public val maxThreadNameChars: Int
+
     public val incomingMessageEvents: Flow<IncomingMessageEvent>
 
     /**
@@ -52,14 +55,42 @@ public interface MessagingService {
      */
     public suspend fun acknowledgeSend(sendId: Uuid)
 
-    /** Lookup of a single message by id, mapped to its GUI display item (null when unknown or not displayable). */
+    /**
+     * Lookup of a single message by id, mapped to its GUI display item: a reply's quoted message,
+     * a thread's root. Null when it is unknown here, not displayable, or hidden by the room's
+     * render policy (docs/room events.md §3).
+     */
     public suspend fun getMessage(messageId: MessageId): MessageDisplayItem?
 
     /**
-     * Open a room for viewing. Returns a paginated window.
+     * Open a room for viewing. Returns a paginated window of the room's main chat: messages inside
+     * a thread are left out, and a message a thread was started from carries its
+     * [MessageDisplayItem.Text.thread] summary, kept current as the thread grows.
      * Caller must call [RoomMessageWindow.close] when navigating away.
      */
     public suspend fun openRoom(roomId: RoomId, initialPageSize: Int = 100): RoomMessageWindow
+
+    /**
+     * Open one thread of [roomId] for viewing: a paginated window of the messages posted in the
+     * thread started from [threadRoot], without the root itself (read it with [getMessage]).
+     * Each thread can be open once at a time, next to the room's own window. Caller must call
+     * [RoomMessageWindow.close] when navigating away.
+     */
+    public suspend fun openThread(roomId: RoomId, threadRoot: MessageId, initialPageSize: Int = 100): RoomMessageWindow
+
+    /** The threads of [roomId], latest activity first (the GUI re-reads on [incomingMessageEvents]). */
+    public suspend fun threads(roomId: RoomId): List<ThreadSummary>
+
+    /**
+     * Full-text search over the text, thread names and attachment file names of every message the local
+     * account may see: all rooms, or only [roomId]. [query] is plain user input, never a query language:
+     * it is cut into words, each matched as a word prefix (`zol` finds `żółw`; diacritics and case are
+     * ignored) and all of them must match. Best match first, then newest; at most [limit] hits. Same
+     * render policy as the room windows (docs/room events.md §3), so a hidden message is never a hit.
+     * Empty for input without a letter or digit. [limit] must be in `1..200` (else
+     * [IllegalArgumentException]); only the first 16 words of [query] count.
+     */
+    public suspend fun search(query: String, roomId: RoomId? = null, limit: Int = 50): List<MessageSearchHit>
 
     /**
      * Latest visible message of [roomId] for the room list (docs/room events.md

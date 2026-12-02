@@ -19,7 +19,11 @@ Evidence:
 - guide.md §4 rules: "Adding a table means adding a row here and an owner there in the same change."
 - guide.md §9 step 3: "Write only tables your layer owns; read others through a read-only view your layer declares."
 - Ownership table (excerpt): accounts/devices/signed_prekeys → orchestrator (global fold `IdentityWriter`);
-  one_time_prekeys/crypto_sessions → crypto; messages/message_parents/causal_hold → orchestrator (DAG engine);
+  crypto_sessions/crypto_session_skipped_keys/crypto_session_generations/one_time_prekeys/peer_one_time_prekeys →
+  crypto (the session manager, the one-time prekey stores and crypto maintenance, which also forgets banned peers);
+  messages/message_parents/causal_hold/message_attachments/message_fts → orchestrator (DAG engine; `message_fts`, the
+  full-text search index, is written only with the projection, and the message reprojector rewrites the projected
+  columns and the attachment and FTS rows);
   rooms/room_members → orchestrator (room fold); pending_syncs → orchestrator (sync coordinator);
   sync_attempts/sync_declined_devices → routing (message pull processor); device_routes/outbox/dedup → routing (router);
   file seal/transfer tables split per envelope-redesign.md §5.
