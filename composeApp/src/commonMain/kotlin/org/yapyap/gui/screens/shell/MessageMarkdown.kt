@@ -68,12 +68,14 @@ import org.yapyap.gui.markdown.DiscordMarkdownTransformer
 import org.yapyap.gui.markdown.DiscordSpanStyles
 import org.yapyap.gui.markdown.TokenRun
 import org.yapyap.gui.markdown.withDiscordSpans
+import org.yapyap.gui.markdown.withSearchHighlight
 import org.yapyap.gui.prefs.LocalUiPreferences
 import org.yapyap.gui.screens.setup.copyToClipboard
 import org.yapyap.gui.theme.YapColors
 import org.yapyap.gui.theme.YapType
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
+import org.yapyap.orchestrator.runtime.message.SearchTerms
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
 import yapyap.composeapp.generated.resources.Res
@@ -85,8 +87,6 @@ import yapyap.composeapp.generated.resources.mention_unknown_room
 import kotlin.math.roundToInt
 import kotlin.uuid.Uuid
 import androidx.compose.runtime.collectAsState
-import androidx.compose.material3.Icon
-import androidx.compose.foundation.layout.size
 
 /** Link schemes a message may open; any other link stays text that can still be copied. */
 private val OPENABLE_SCHEMES = setOf("http", "https", "mailto")
@@ -97,11 +97,15 @@ fun isOpenableUrl(url: String): Boolean = url.substringBefore(':', "").lowercase
 /** The Discord spans for the message being drawn, so every text block of it shares them. */
 private val LocalDiscordSpans = staticCompositionLocalOf<DiscordSpanStyles> { error("No Discord spans provided") }
 
+/** The search words marked in every text block of the message being drawn, null outside a search. */
+private val LocalSearchHighlight = staticCompositionLocalOf<SearchTerms?> { null }
+
 /**
  * A message's text as Discord would draw it: [DiscordMarkdownTransformer] adapts it to the
  * markdown library, which parses and lays out the blocks; every text block then gets the
  * Discord-only spans ([withDiscordSpans]) and right-click on a link opens Open / Copy.
- * [names] and [roomNames] resolve mention and room tokens; [onRoomRef] opens a referenced room.
+ * [names] and [roomNames] resolve mention and room tokens; [onRoomRef] opens a referenced room;
+ * [highlight] marks where a search matched in the drawn text.
  */
 @Composable
 fun MessageMarkdown(
@@ -110,6 +114,7 @@ fun MessageMarkdown(
     roomNames: Map<RoomId, String>,
     onRoomRef: (RoomId) -> Unit,
     modifier: Modifier = Modifier,
+    highlight: SearchTerms? = null,
 ) {
     val colors = yapColors
     val prefs by LocalUiPreferences.current.prefs.collectAsState()
@@ -128,7 +133,7 @@ fun MessageMarkdown(
     }
     val type = yapType
     val typography = remember(colors, type) { messageTypography(colors, type) }
-    CompositionLocalProvider(LocalDiscordSpans provides spans) {
+    CompositionLocalProvider(LocalDiscordSpans provides spans, LocalSearchHighlight provides highlight) {
         Markdown(
             content = transformed,
             colors = DefaultMarkdownColors(
@@ -173,6 +178,7 @@ private val messageComponents = markdownComponents(
 private fun DiscordText(model: MarkdownComponentModel, style: TextStyle, contentType: IElementType? = null) {
     val colors = yapColors
     val spans = LocalDiscordSpans.current
+    val highlight = LocalSearchHighlight.current
     val node = contentType?.let { model.node.findChildOfType(it) } ?: model.node
     val settings = remember(colors) {
         DefaultAnnotatorSettings(
@@ -188,12 +194,12 @@ private fun DiscordText(model: MarkdownComponentModel, style: TextStyle, content
             },
         )
     }
-    val text = remember(model.content, node, style, spans, settings) {
+    val text = remember(model.content, node, style, spans, settings, highlight, colors) {
         buildAnnotatedString {
             pushStyle(style.toSpanStyle())
             buildMarkdownAnnotatedString(model.content, node, settings)
             pop()
-        }.withDiscordSpans(spans)
+        }.withDiscordSpans(spans).let { if (highlight == null) it else it.withSearchHighlight(highlight, colors) }
     }
     RichText(text, style)
 }

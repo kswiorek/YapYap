@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,7 +19,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -53,11 +51,13 @@ import org.yapyap.gui.composer.RoomCandidate
 import org.yapyap.gui.prefs.ChatPrefs
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.gui.state.OpenThreadState
+import org.yapyap.gui.state.QuoteCache
 import org.yapyap.gui.state.ThreadListEntry
 import org.yapyap.gui.state.ThreadsController
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
+import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
@@ -76,8 +76,8 @@ import yapyap.composeapp.generated.resources.threads_panel_title
 import yapyap.composeapp.generated.resources.threads_root_unavailable
 import yapyap.composeapp.generated.resources.threads_unnamed
 
-/** How close to the first row the list scrolls before the thread loads older messages. */
-private const val LOAD_OLDER_THRESHOLD = 3
+/** How close to the first or last row the list scrolls before the thread loads older or newer messages. */
+private const val LOAD_MORE_THRESHOLD = 3
 
 /**
  * W27: the room's threads, or one open thread with its composer. The open thread's window closes when
@@ -86,15 +86,22 @@ private const val LOAD_OLDER_THRESHOLD = 3
 @Composable
 fun ThreadsPanel(
     controller: ThreadsController,
+    quotes: QuoteCache,
     names: Map<AccountId, String>,
+    availability: Map<AccountId, AvailabilityLabel>,
+    localId: AccountId?,
     roomNames: Map<RoomId, String>,
     chatPrefs: ChatPrefs,
     maxBytes: Int,
     maxNameChars: Int,
     mentionMembers: List<MentionCandidate>,
     roomRefs: List<RoomCandidate>,
+    onAuthorClick: (AccountId) -> Unit,
     onRoomRef: (RoomId) -> Unit,
     onError: (String) -> Unit,
+    onNotice: (String) -> Unit,
+    /** Shows a message of the room's main chat, which a reply in the thread quoted. */
+    onOpenInChat: (MessageId) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -107,8 +114,8 @@ fun ThreadsPanel(
         }
     } else {
         ThreadView(
-            open, controller, names, roomNames, chatPrefs, maxBytes, maxNameChars, mentionMembers, roomRefs,
-            onRoomRef, onError, onClose, modifier,
+            open, controller, quotes, names, availability, localId, roomNames, chatPrefs, maxBytes, maxNameChars,
+            mentionMembers, roomRefs, onAuthorClick, onRoomRef, onError, onNotice, onOpenInChat, onClose, modifier,
         )
     }
 }
@@ -187,7 +194,7 @@ private fun ThreadRow(entry: ThreadListEntry, names: Map<AccountId, String>, use
 
 /** The thread's name, else the first line of the message that started it. */
 @Composable
-private fun threadTitle(name: String?, root: MessageDisplayItem?): String {
+internal fun threadTitle(name: String?, root: MessageDisplayItem?): String {
     val excerpt = (root as? MessageDisplayItem.Text)?.text?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim()
     return name?.takeIf { it.isNotBlank() } ?: excerpt ?: stringResource(Res.string.threads_unnamed)
 }
@@ -196,29 +203,89 @@ private fun threadTitle(name: String?, root: MessageDisplayItem?): String {
 private fun ThreadView(
     open: OpenThreadState,
     controller: ThreadsController,
+    quotes: QuoteCache,
     names: Map<AccountId, String>,
+    availability: Map<AccountId, AvailabilityLabel>,
+    localId: AccountId?,
     roomNames: Map<RoomId, String>,
     chatPrefs: ChatPrefs,
     maxBytes: Int,
     maxNameChars: Int,
     mentionMembers: List<MentionCandidate>,
     roomRefs: List<RoomCandidate>,
+    onAuthorClick: (AccountId) -> Unit,
     onRoomRef: (RoomId) -> Unit,
     onError: (String) -> Unit,
+    onNotice: (String) -> Unit,
+    onOpenInChat: (MessageId) -> Unit,
     onClose: () -> Unit,
     modifier: Modifier,
 ) {
     val colors = yapColors
     val listState = rememberLazyListState()
     var composer by remember(open.rootId) { mutableStateOf("") }
+    var replyTarget by remember(open.rootId) { mutableStateOf<ReplyTarget?>(null) }
     val title = threadTitle(open.name ?: (open.root as? MessageDisplayItem.Text)?.threadName, open.root)
+    val atPresent = !open.hasMoreNewer
+    val rows = remember(open.items) { groupItems(open.items) }
+    val rootGroup = remember(open.root) { open.root?.let { ChatGroup(it.accountId, listOf(it)) } }
 
-    LaunchedEffect(open.rootId, open.items.size) {
-        // New replies keep the view at the newest one; the root header is row 0.
-        runGuarded { listState.scrollToItem(maxOf(0, listState.layoutInfo.totalItemsCount - 1)) }
+    LaunchedEffect(open.rootId, open.items.size, atPresent) {
+        // New replies keep the view at the newest one, unless a jump is under way or the newest are not loaded.
+        if (atPresent && open.scrollTarget == null) {
+            runGuarded { listState.scrollToItem(maxOf(0, listState.layoutInfo.totalItemsCount - 1)) }
+        }
+    }
+    // The thread's window loads its page at once, so the target is in the first rows that arrive; when it
+    // is not, the window could not open around it and shows the latest replies instead.
+    LaunchedEffect(open.scrollTarget, rows) {
+        val target = open.scrollTarget ?: return@LaunchedEffect
+        // The root header is list row 0, the replies follow it.
+        val row = when {
+            target == open.rootId -> 0
+            rows.isEmpty() -> return@LaunchedEffect
+            else -> rows.indexOfFirst { group -> group.items.any { it.messageId == target } }
+                .let { if (it >= 0) it + 1 else rows.size }
+        }
+        runGuarded { listState.scrollToItem(row) }
+        controller.scrolled()
     }
     LaunchedEffect(listState, open.rootId) {
-        snapshotFlow { listState.firstVisibleItemIndex }.collectLatest { if (it < LOAD_OLDER_THRESHOLD) controller.loadOlder() }
+        snapshotFlow {
+            Triple(
+                listState.firstVisibleItemIndex,
+                listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index,
+                listState.layoutInfo.totalItemsCount,
+            )
+        }.collectLatest { (first, last, total) ->
+            if (first < LOAD_MORE_THRESHOLD) controller.loadOlder()
+            if (last != null && last >= total - LOAD_MORE_THRESHOLD) controller.loadNewer()
+        }
+    }
+
+    val quoteOf = rememberQuoteOf(quotes, listOfNotNull(open.root) + open.items)
+    val context = remember(names, availability, localId, roomNames, chatPrefs.timestamps24h, quoteOf, open.highlighted) {
+        MessageContext(
+            names, availability, localId, roomNames, chatPrefs.timestamps24h, quoteOf,
+            surface = MessageSurface.Thread, flashed = open.highlighted,
+        )
+    }
+    val callbacks = remember(open.rootId, controller, onAuthorClick, onRoomRef, onError, onNotice, onOpenInChat) {
+        MessageCallbacks(
+            onAuthorClick = onAuthorClick,
+            onRoomRef = onRoomRef,
+            onError = onError,
+            onNotice = onNotice,
+            // A reply here quotes a message of this thread, of the main chat, or of another thread.
+            onOpen = { item ->
+                when (val root = item.threadRoot) {
+                    open.rootId -> controller.jumpTo(item.messageId)
+                    null -> onOpenInChat(item.messageId)
+                    else -> controller.openThread(root, null, item.messageId)
+                }
+            },
+            onReply = { replyTarget = it },
+        )
     }
 
     Column(modifier.background(colors.bgApp).fillMaxHeight().width(SIDE_PANEL_WIDTH)) {
@@ -241,24 +308,36 @@ private fun ThreadView(
             YapIconButton(FontAwesomeIcons.Solid.Times, stringResource(Res.string.desc_close_panel), onClose)
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(colors.borderNormal))
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().background(colors.bgChat), state = listState) {
-            item(key = "root") {
-                Column {
-                    ThreadMessage(open.root, names, roomNames, chatPrefs.timestamps24h, onRoomRef, onError)
-                    Box(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(1.dp).background(colors.borderNormal)
-                    )
-                    if (open.items.isEmpty() && !open.openFailed) {
-                        BasicText(
-                            stringResource(Res.string.threads_no_replies),
-                            style = yapType.bodySm.copy(color = colors.textMuted),
-                            modifier = Modifier.padding(16.dp),
-                        )
+        Box(Modifier.weight(1f).fillMaxWidth().background(colors.bgChat)) {
+            LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), state = listState) {
+                item(key = "root") {
+                    Column {
+                        if (rootGroup != null) {
+                            MessageGroup(rootGroup, context, callbacks)
+                        } else {
+                            BasicText(
+                                stringResource(Res.string.threads_root_unavailable),
+                                style = yapType.bodySm.copy(color = colors.textMuted),
+                                modifier = Modifier.padding(vertical = 16.dp),
+                            )
+                        }
+                        Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(1.dp).background(colors.borderNormal))
+                        if (open.items.isEmpty() && !open.openFailed) {
+                            BasicText(
+                                stringResource(Res.string.threads_no_replies),
+                                style = yapType.bodySm.copy(color = colors.textMuted),
+                                modifier = Modifier.padding(vertical = 16.dp),
+                            )
+                        }
                     }
                 }
+                items(rows, key = { it.key }) { row -> MessageGroup(row, context, callbacks) }
             }
-            items(open.items, key = { it.messageId.value.toString() }) {
-                ThreadMessage(it, names, roomNames, chatPrefs.timestamps24h, onRoomRef, onError)
+            if (!atPresent) {
+                JumpToPresent(
+                    onClick = controller::jumpToPresent,
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
+                )
             }
         }
         if (open.naming) {
@@ -278,57 +357,17 @@ private fun ThreadView(
             sendWithEnter = chatPrefs.sendWithEnter,
             onSend = {
                 val sent = composer
-                controller.send(sent, maxBytes) { if (composer == sent) composer = "" }
+                controller.send(sent, maxBytes, replyTarget?.messageId) {
+                    if (composer == sent) composer = ""
+                    replyTarget = null
+                }
             },
+            reply = replyTarget,
+            onCancelReply = { replyTarget = null },
             onAttach = {},
             members = mentionMembers,
             rooms = roomRefs,
             modifier = Modifier.fillMaxWidth().padding(12.dp),
         )
-    }
-}
-
-/** One message of the thread (or its root): avatar, name, time and body; [item] null is a root that is not available. */
-@Composable
-private fun ThreadMessage(
-    item: MessageDisplayItem?,
-    names: Map<AccountId, String>,
-    roomNames: Map<RoomId, String>,
-    use24h: Boolean,
-    onRoomRef: (RoomId) -> Unit,
-    onError: (String) -> Unit,
-) {
-    val colors = yapColors
-    if (item == null) {
-        BasicText(
-            stringResource(Res.string.threads_root_unavailable),
-            style = yapType.bodySm.copy(color = colors.textMuted),
-            modifier = Modifier.padding(16.dp),
-        )
-        return
-    }
-    val name = names[item.accountId] ?: stringResource(Res.string.room_unknown_user)
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Avatar(item.accountId, name, size = 32.dp)
-        Column(Modifier.weight(1f).padding(start = 12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                BasicText(
-                    name,
-                    style = yapType.bodyMdMedium.copy(color = colors.textStrong),
-                    modifier = Modifier.weight(1f, fill = false),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.width(8.dp))
-                BasicText(
-                    groupStampText(item.timestamp, use24h),
-                    style = yapType.bodyXs.copy(color = colors.textMuted),
-                    maxLines = 1,
-                )
-            }
-            SelectionContainer {
-                MessageBody(item, names, onRoomRef, onError, Modifier.padding(top = 2.dp), roomNames)
-            }
-        }
     }
 }

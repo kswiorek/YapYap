@@ -39,7 +39,6 @@ data class Capabilities(
     val inlinePreviews: Boolean = true,
     val replies: Boolean = true,
     val threads: Boolean = true,
-    /** Over the loaded messages only, until the core can search the whole history. */
     val search: Boolean = true,
     // STUB today
     val realAvatars: Boolean = false,
@@ -99,7 +98,7 @@ Defaults reflect **today**; screens read the flag and choose `RealThing()` vs `S
 | Threads                       | **READY**                   | Thread chip under the root; W27 panel lists and opens threads                                                        | —                                      | `openThread`, `threads`         |
 | Edits / deletes               | **STUB**                    | `Edit`/`Delete` menu items with `Soon`                                                                               | —                                      | sealed `MessageDisplayItem`     |
 | Pins                          | **STUB**                    | Header overflow → "Pinned messages" opens stub page                                                                  | Stub page W26                          | `PinnedStore`                   |
-| Search                        | **READY** (loaded messages) | Header search field opens the W20 panel; matches the messages the room has loaded, newest first, click scrolls to it | — (older history is not searched)      | `searchMessages`, `SearchPanel` |
+| Search                        | **READY**                   | Header search field opens the W20 panel; pages the whole history of this room or all rooms, newest first, full messages with matches highlighted; a hit opens around the message in its room or thread | —                                      | `search`, `SearchController`, `SearchPanel` |
 | Mentions                      | **READY**                   | Id-based pills; `@`/`#` autocomplete in the composer; highlight and dot                                              | —                                      | `MentionMatcher`                |
 | GIFs / stickers               | **STUB**                    | Composer buttons hidden until the popout stubs exist                                                                 | Stub popouts W19 sibling tabs          | Picker tabs                     |
 | Custom emoji                  | **STUB**                    | Unicode emoji picker and `:shortcode:` completion; no server emoji                                                   | Second tab "Server" with `Soon`        | Picker tabs                     |

@@ -111,7 +111,8 @@ CREATE VIRTUAL TABLE message_fts USING fts5(
   given a trailing `*`, joined with AND.
 - Results pass the same render-visibility predicate as the room pages (removed members only inside their member
   era, rejected rows never; never-members never), per room, so hidden rows never leave the database. Rooms whose
-  genesis has not folded (`UNKNOWN`) are left out, as in the room list. Order: bm25, then newest.
+  genesis has not folded (`UNKNOWN`) are left out, as in the room list. Order: newest first, paged with the
+  same `(created_at, message_id)` keyset cursor as the room pages, so a page never shifts as new messages arrive.
 - Only readable `TEXT` nodes have a row; events and unreadable nodes are not indexed. A new message is inserted
   without a delete (it has no row yet); reprojection deletes a whole batch's rows in one statement, because
   `message_id` is `UNINDEXED` and a delete scans the table.
@@ -122,3 +123,7 @@ CREATE VIRTUAL TABLE message_fts USING fts5(
 - Every platform's SQLite driver must provide FTS5 (desktop SQLCipher does; the Android and iOS drivers must be
   built with it) or the schema fails at open.
 - The index lives inside the SQLCipher database: plaintext exists only encrypted at rest.
+- Each result page carries the query's `SearchTerms`: the GUI finds the match ranges in the text it actually
+  shows (rendered markdown, file names) with `SearchTerms.find`, which applies the same rule as the index
+  (word prefix, case, `ł`-style folding, and the accented Latin letters `remove_diacritics 2` unaccents). The
+  core decides what matches; how a match looks is the GUI's.

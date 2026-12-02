@@ -26,7 +26,6 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertTrue
 import kotlin.uuid.Uuid
 
 /**
@@ -105,8 +104,13 @@ class MessageSearchJvmTest {
         return node
     }
 
-    private suspend fun search(query: String, inRoom: RoomId? = null, limit: Int = 50): List<MessageId> =
-        messages.searchRenderable(query, inRoom, limit).map { it.payload.messageId }
+    private suspend fun search(
+        query: String,
+        inRoom: RoomId? = null,
+        limit: Int = 50,
+        after: MessageCursor? = null,
+    ): List<MessageId> =
+        messages.searchRenderable(query, inRoom, after, limit).map { it.payload.messageId }
 
     private fun ftsRowCount(): Long =
         db.messageQueries.let {
@@ -252,17 +256,38 @@ class MessageSearchJvmTest {
     }
 
     @Test
-    fun search_betterMatchFirst_thenNewest_andLimitApplies() = runTest {
+    fun search_newestFirst_regardlessOfHowWellItMatches_andLimitApplies() = runTest {
         open()
         val older = store(text("needle", at = 1L))
-        val newer = store(text("needle", at = 2L))
         val weaker = store(text("needle ".padEnd(300, 'x') + " tail with many other words around", at = 3L))
+        val newer = store(text("needle", at = 2L))
 
-        val all = search("needle")
-        assertEquals(setOf(older.messageId, newer.messageId, weaker.messageId), all.toSet())
-        assertTrue(all.indexOf(newer.messageId) < all.indexOf(older.messageId), "equal relevance: newest first")
+        assertEquals(listOf(weaker.messageId, newer.messageId, older.messageId), search("needle"))
         assertEquals(1, search("needle", limit = 1).size)
     }
+
+    @Test
+    fun search_withCursor_continuesStrictlyAfterThePreviousPage_untilItRunsOut() = runTest {
+        open()
+        val stored = (1L..5L).map { store(text("needle", at = it)) }.reversed()
+
+        val first = messages.searchRenderable("needle", null, null, 2)
+        val second = messages.searchRenderable("needle", null, first.last().cursor(), 2)
+        val third = messages.searchRenderable("needle", null, second.last().cursor(), 2)
+
+        assertEquals(stored.map { it.messageId }, (first + second + third).map { it.payload.messageId })
+        assertEquals(1, third.size)
+    }
+
+    @Test
+    fun search_cursorOnTheOldestHit_returnsNothing() = runTest {
+        open()
+        val only = store(text("needle", at = 1L))
+
+        assertEquals(emptyList(), search("needle", after = MessageCursor(only.createdAt, only.messageId)))
+    }
+
+    private fun StoredMessage.cursor() = MessageCursor(payload.createdAt, payload.messageId)
 
     @Test
     fun search_maliciousInput_neverThrowsAndNeverMatchesSyntax() = runTest {

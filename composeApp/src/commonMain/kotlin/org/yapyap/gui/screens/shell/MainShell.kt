@@ -52,10 +52,12 @@ import org.yapyap.gui.session.ToastKind
 import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.gui.state.MessageNotifier
+import org.yapyap.gui.state.QuoteCache
 import org.yapyap.gui.state.ReadStateStore
 import org.yapyap.gui.state.RoomListItem
 import org.yapyap.gui.state.RoomMembersController
 import org.yapyap.gui.state.RoomsController
+import org.yapyap.gui.state.SearchController
 import org.yapyap.gui.state.TaskbarBadgeController
 import org.yapyap.gui.state.ThreadsController
 import org.yapyap.gui.state.roomKey
@@ -71,6 +73,7 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberStatus
 import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.chat_message_unavailable
 import yapyap.composeapp.generated.resources.stub_friends_body
 import yapyap.composeapp.generated.resources.stub_friends_headline
 import yapyap.composeapp.generated.resources.room_unknown_user
@@ -174,6 +177,11 @@ private fun ShellContent(
         threadsController?.start()
         onDispose { threadsController?.dispose() }
     }
+    val quotes = remember(runtime) { QuoteCache(scope, runtime.messaging) }
+    val searchController = remember(runtime) {
+        SearchController(scope, runtime.messaging) { session.showToast(it, ToastKind.Error) }
+    }
+    LaunchedEffect(searchController, selected) { searchController.setRoom(selected) }
     var destination by remember { mutableStateOf(RailDestination.Home) }
     var dialog by remember { mutableStateOf<ShellDialog?>(null) }
     // Member panel visibility: a manual toggle wins, but it resets whenever the window crosses
@@ -182,8 +190,35 @@ private fun ShellContent(
     // A username click in chat opens that account's profile in the panel.
     var profileId by remember(selected) { mutableStateOf<AccountId?>(null) }
     var panel by remember(selected) { mutableStateOf(SidePanelKind.Members) }
-    var loadedItems by remember(selected) { mutableStateOf<List<MessageDisplayItem>>(emptyList()) }
     var jump by remember(selected) { mutableStateOf<MessageJump?>(null) }
+    // A message to show waits here until its room is the selected one, then opens in its chat or thread.
+    var pendingOpen by remember { mutableStateOf<MessageToOpen?>(null) }
+    LaunchedEffect(pendingOpen, selected, threadsController) {
+        val open = pendingOpen ?: return@LaunchedEffect
+        if (open.roomId != selected || threadsController == null) return@LaunchedEffect
+        val root = open.item.threadRoot
+        if (root == null) {
+            jump = MessageJump(open.item.messageId)
+            // The panel resets with the room; the panel the message was opened from stays in view next to it.
+            open.panel?.let {
+                panel = it
+                profileId = null
+                rightOverride = true
+            }
+        } else {
+            threadsController.openThread(root, null, anchor = open.item.messageId)
+            panel = SidePanelKind.Threads
+            profileId = null
+            rightOverride = true
+        }
+        pendingOpen = null
+    }
+    fun openMessage(roomId: RoomId, item: MessageDisplayItem.Text, panel: SidePanelKind?) {
+        pendingOpen = MessageToOpen(roomId, item, panel)
+        if (roomId != selected) selectedId = roomId
+        destination = RailDestination.Home
+    }
+    val unavailableMsg = stringResource(Res.string.chat_message_unavailable)
     var inboxOpen by remember { mutableStateOf(false) }
 
     LaunchedEffect(selected, selectedItem?.preview?.timestamp) {
@@ -290,10 +325,16 @@ private fun ShellContent(
                 )
 
                 SidePanelKind.Search -> SearchPanel(
-                    items = loadedItems,
+                    controller = searchController,
+                    quotes = quotes,
                     names = names,
+                    availability = availability,
+                    localId = localId,
+                    roomNames = roomNames,
                     timestamps24h = prefs.chat.timestamps24h,
-                    onJump = { jump = MessageJump(it) },
+                    onOpen = { hit -> openMessage(hit.roomId, hit.item, SidePanelKind.Search) },
+                    onRoomRef = { room -> selectedId = room },
+                    onError = { message -> session.showToast(message, ToastKind.Error) },
                     onClose = closePanel,
                 )
 
@@ -301,15 +342,23 @@ private fun ShellContent(
                 SidePanelKind.Threads -> threadsController?.let {
                     ThreadsPanel(
                         controller = it,
+                        quotes = quotes,
                         names = names,
+                        availability = availability,
+                        localId = localId,
                         roomNames = roomNames,
                         chatPrefs = prefs.chat,
                         maxBytes = runtime.messaging.maxTextMessageBytes,
                         maxNameChars = runtime.messaging.maxThreadNameChars,
                         mentionMembers = mentionMembers,
                         roomRefs = roomRefs,
+                        onAuthorClick = { account ->
+                            panel = SidePanelKind.Members; profileId = account; rightOverride = true
+                        },
                         onRoomRef = { room -> selectedId = room },
                         onError = { message -> session.showToast(message, ToastKind.Error) },
+                        onNotice = { message -> session.showToast(message, ToastKind.Info) },
+                        onOpenInChat = { id -> jump = MessageJump(id) },
                         onClose = closePanel,
                     )
                 }
@@ -359,6 +408,7 @@ private fun ShellContent(
                                 val roomId = selectedItem.details.roomId
                                 ChatView(
                                     runtime = runtime,
+                                    quotes = quotes,
                                     roomId = roomId,
                                     title = selectedItem.title,
                                     localId = localId,
@@ -372,8 +422,8 @@ private fun ShellContent(
                                     onRoomRef = { selectedId = it },
                                     activePanel = panel.takeIf { showRight },
                                     onOpenThreads = { togglePanel(SidePanelKind.Threads) },
-                                    onOpenThread = { root, name ->
-                                        threadsController?.openThread(root, name)
+                                    onOpenThread = { root, name, anchor ->
+                                        threadsController?.openThread(root, name, anchor)
                                         panel = SidePanelKind.Threads
                                         profileId = null
                                         rightOverride = true
@@ -387,7 +437,6 @@ private fun ShellContent(
                                         panel = SidePanelKind.Members; profileId = it; rightOverride = true
                                     },
                                     jumpTo = jump,
-                                    onLoadedItems = { loadedItems = it },
                                     chatPrefs = prefs.chat,
                                     mentionMembers = mentionMembers,
                                     roomRefs = roomRefs,
@@ -441,6 +490,13 @@ private fun ShellContent(
             destination = RailDestination.Home
         },
         onRoomLeft = { if (selectedId == it) selectedId = null },
+        onOpenMessage = { roomId, messageId ->
+            // Only the message knows its thread, so it is read before it opens.
+            scope.launch {
+                val item = runGuarded { runtime.messaging.getMessage(messageId) }.getOrNull() as? MessageDisplayItem.Text
+                if (item == null) session.showToast(unavailableMsg, ToastKind.Error) else openMessage(roomId, item, null)
+            }
+        },
         onCancelOnboardingConfirmed = cancelOnboarding,
     )
 }
@@ -476,3 +532,6 @@ private fun RoomPane(
         UserPanel(local, onSettings = onSettings, onEditProfile = onEditProfile)
     }
 }
+
+/** A message to show once [roomId] is selected; [panel] is the side panel to keep open next to the chat. */
+private class MessageToOpen(val roomId: RoomId, val item: MessageDisplayItem.Text, val panel: SidePanelKind?)

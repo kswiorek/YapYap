@@ -23,6 +23,7 @@ import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
+import org.yapyap.orchestrator.runtime.message.SearchTerms
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
@@ -36,7 +37,7 @@ import yapyap.composeapp.generated.resources.time_am
 import yapyap.composeapp.generated.resources.time_pm
 import kotlin.time.Instant
 
-/** What every message of a room needs to draw itself. */
+/** What every message of a [surface] needs to draw itself. */
 internal class MessageContext(
     val names: Map<AccountId, String>,
     val availability: Map<AccountId, AvailabilityLabel>,
@@ -44,19 +45,25 @@ internal class MessageContext(
     val roomNames: Map<RoomId, String>,
     val timestamps24h: Boolean,
     val quoteOf: (MessageId) -> Quote,
+    val surface: MessageSurface = MessageSurface.Chat,
+    /** The words of the search whose result is drawn; marked in the text and file names. */
+    val highlight: SearchTerms? = null,
+    /** The message a jump just landed on: its row is tinted until the owner clears it. */
+    val flashed: MessageId? = null,
 )
 
-/** What a message can ask of the chat around it. */
+/** What a message can ask of the view around it; the callbacks a surface does not offer an action for keep their no-op defaults. */
 internal class MessageCallbacks(
     val onAuthorClick: (AccountId) -> Unit,
     val onRoomRef: (RoomId) -> Unit,
     val onError: (String) -> Unit,
     /** Shows a neutral toast, such as the "coming in a later build" of a `Soon` action. */
     val onNotice: (String) -> Unit,
-    val onReply: (ReplyTarget) -> Unit,
-    val onCreateThread: (rootId: MessageId, suggestedName: String) -> Unit,
-    val onOpenThread: (rootId: MessageId, createName: String?) -> Unit,
-    val onJumpTo: (MessageId) -> Unit,
+    /** Shows a message in its place: scrolls to it, or opens its chat or thread. */
+    val onOpen: (MessageDisplayItem.Text) -> Unit,
+    val onReply: (ReplyTarget) -> Unit = {},
+    val onCreateThread: (rootId: MessageId, suggestedName: String) -> Unit = { _, _ -> },
+    val onOpenThread: (rootId: MessageId, createName: String?) -> Unit = { _, _ -> },
 )
 
 /** One chat row: a run of messages from one author, each its own hover target, or a history gap. */

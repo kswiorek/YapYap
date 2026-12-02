@@ -216,7 +216,7 @@ Flow (a modal on desktop, full-screen on mobile):
 |------------------------|--------------------------------------------------------|
 | `Ctrl/Cmd + K`         | Quick switcher (room search, fuzzy)                    |
 | `Ctrl/Cmd + N`         | New room                                               |
-| `Ctrl/Cmd + F`         | Search in room *(stub: filters loaded messages)*       |
+| `Ctrl/Cmd + F`         | Search in room                                         |
 | `Esc`                  | Close top overlay / clear composer / exit search       |
 | `Alt + ↑ / ↓`          | Previous / next room                                   |
 | `Ctrl/Cmd + Shift + M` | Toggle mute **[L]**                                    |

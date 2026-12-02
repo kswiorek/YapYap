@@ -46,6 +46,7 @@ import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Regular
 import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.regular.Smile
+import compose.icons.fontawesomeicons.solid.ArrowRight
 import compose.icons.fontawesomeicons.solid.Comments
 import compose.icons.fontawesomeicons.solid.Copy
 import compose.icons.fontawesomeicons.solid.EllipsisH
@@ -76,6 +77,7 @@ import yapyap.composeapp.generated.resources.msg_action_copy_text
 import yapyap.composeapp.generated.resources.msg_action_create_thread
 import yapyap.composeapp.generated.resources.msg_action_delete
 import yapyap.composeapp.generated.resources.msg_action_edit
+import yapyap.composeapp.generated.resources.msg_action_jump
 import yapyap.composeapp.generated.resources.msg_action_more
 import yapyap.composeapp.generated.resources.msg_action_pin
 import yapyap.composeapp.generated.resources.msg_action_reply
@@ -93,7 +95,8 @@ private val MenuWidthEstimate = 220.dp
 /**
  * One message as its own hover and right-click target: the author header and avatar on the first
  * message of a group, the reply quote above it, the thread chip below, a floating toolbar on hover
- * and the action menu on right-click or the toolbar's More.
+ * and the action menu on right-click or the toolbar's More. The [MessageContext.surface] picks what
+ * is offered: a search result has no toolbar or thread chip, and a click on it opens the message.
  */
 @Composable
 internal fun MessageRow(
@@ -114,9 +117,11 @@ internal fun MessageRow(
     val soonText = stringResource(Res.string.msg_action_soon)
     val mentionedMe = context.localId != null && MentionMatcher.mentionsMe(item.text, context.localId)
     val active = hovered || menuAt != null
+    val surface = context.surface
+    val toolbarActions = remember(surface) { messageToolbarActions(surface) }
     val background = when {
         active -> colors.modHover
-        mentionedMe -> colors.mentionRowBg
+        mentionedMe || item.messageId == context.flashed -> colors.mentionRowBg
         else -> Color.Transparent
     }
 
@@ -135,6 +140,7 @@ internal fun MessageRow(
 
             MessageAction.CopyText -> copyToClipboard(item.text)
             MessageAction.CopyId -> copyToClipboard(item.messageId.value.toString())
+            MessageAction.Jump -> callbacks.onOpen(item)
             MessageAction.More -> openMenuFromToolbar()
             MessageAction.AddReaction, MessageAction.Edit, MessageAction.Pin, MessageAction.Delete ->
                 callbacks.onNotice(soonText)
@@ -145,13 +151,18 @@ internal fun MessageRow(
         Modifier.fillMaxWidth().heightIn(min = 28.dp)
             .background(background)
             .hoverable(hover)
+            .then(if (surface == MessageSurface.Search) Modifier.clickable { callbacks.onOpen(item) } else Modifier)
             .onSizeChanged { width = it.width }
             .onMessageSecondaryPress { menuAt = IntOffset(it.x.roundToInt(), it.y.roundToInt()) },
     ) {
         Column(Modifier.fillMaxWidth().padding(top = if (showHeader) 2.dp else 1.dp, bottom = 1.dp)) {
             item.replyTo?.let { quoted ->
                 DisableSelection {
-                    ReplyPreview(context.quoteOf(quoted), context.names, callbacks.onJumpTo)
+                    ReplyPreview(
+                        context.quoteOf(quoted),
+                        context.names,
+                        onJump = callbacks.onOpen.takeIf { surface != MessageSurface.Search },
+                    )
                 }
             }
             Row(Modifier.fillMaxWidth()) {
@@ -174,9 +185,9 @@ internal fun MessageRow(
                     }
                     MessageBody(
                         item, context.names, callbacks.onRoomRef, callbacks.onError,
-                        Modifier.padding(top = 2.dp, end = 24.dp), context.roomNames,
+                        Modifier.padding(top = 2.dp, end = 24.dp), context.roomNames, context.highlight,
                     )
-                    item.thread?.let { thread ->
+                    item.thread?.takeIf { surface == MessageSurface.Chat }?.let { thread ->
                         DisableSelection {
                             ThreadChip(
                                 thread,
@@ -189,10 +200,10 @@ internal fun MessageRow(
                 }
             }
         }
-        if (active) {
+        if (active && toolbarActions.isNotEmpty()) {
             DisableSelection {
                 MessageToolbar(
-                    messageToolbarActions,
+                    toolbarActions,
                     onAction = ::perform,
                     modifier = Modifier.align(Alignment.TopEnd).padding(top = 1.dp, end = 12.dp),
                 )
@@ -201,7 +212,7 @@ internal fun MessageRow(
         menuAt?.let { at ->
             YapContextMenu(
                 offset = at,
-                items = messageMenuActions(own, item.text.isNotEmpty()).map { action ->
+                items = messageMenuActions(surface, own, item.text.isNotEmpty()).map { action ->
                     action?.let {
                         ContextMenuItem(
                             it.icon(),
@@ -306,6 +317,7 @@ private fun MessageAction.icon(): ImageVector = when (this) {
     MessageAction.More -> FontAwesomeIcons.Solid.EllipsisH
     MessageAction.CopyText -> FontAwesomeIcons.Solid.Copy
     MessageAction.CopyId -> FontAwesomeIcons.Solid.Hashtag
+    MessageAction.Jump -> FontAwesomeIcons.Solid.ArrowRight
     MessageAction.Edit -> FontAwesomeIcons.Solid.Pen
     MessageAction.Pin -> FontAwesomeIcons.Solid.Thumbtack
     MessageAction.Delete -> FontAwesomeIcons.Solid.Trash
@@ -320,6 +332,7 @@ private fun MessageAction.label(): String = stringResource(
         MessageAction.More -> Res.string.msg_action_more
         MessageAction.CopyText -> Res.string.msg_action_copy_text
         MessageAction.CopyId -> Res.string.msg_action_copy_id
+        MessageAction.Jump -> Res.string.msg_action_jump
         MessageAction.Edit -> Res.string.msg_action_edit
         MessageAction.Pin -> Res.string.msg_action_pin
         MessageAction.Delete -> Res.string.msg_action_delete

@@ -17,6 +17,7 @@ import org.yapyap.gui.state.RoomMembersController
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
@@ -59,12 +60,20 @@ fun ShellOverlays(
     local: AccountView?,
     onOpenRoom: (RoomId) -> Unit,
     onRoomLeft: (RoomId) -> Unit,
+    /** Shows a message of a room, as the files page's origin link asks; the dialog is closed first. */
+    onOpenMessage: (RoomId, MessageId) -> Unit,
     onCancelOnboardingConfirmed: () -> Unit,
 ) {
     val close = { onDialog(null) }
     when (dialog) {
         null -> Unit
-        ShellDialog.Settings -> SettingsModal(session, runtime, onClose = close)
+        ShellDialog.Settings -> SettingsModal(
+            session, runtime, onClose = close,
+            onOpenMessage = { roomId, messageId ->
+                close()
+                onOpenMessage(roomId, messageId)
+            },
+        )
         ShellDialog.CreateRoom -> {
             val creating by members.creating.collectAsState()
             CreateRoomDialog(

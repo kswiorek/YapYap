@@ -10,6 +10,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Path
@@ -20,6 +24,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.Avatar
+import org.yapyap.gui.state.QuoteCache
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
@@ -38,29 +43,47 @@ sealed interface Quote {
     /** Unknown here or hidden. */
     data object Missing : Quote
 
-    /** [loadedInChat] is true when the message is in the chat window, so the preview can scroll to it. */
-    data class Found(val item: MessageDisplayItem.Text, val loadedInChat: Boolean) : Quote
+    data class Found(val item: MessageDisplayItem.Text) : Quote
 }
 
-/** The quote of [id]: the chat window's own copy first, then what the controller [fetched]. */
+/** The quote of [id]: the view's own [loaded] copy first, then what the [QuoteCache] [fetched]. */
 fun resolveQuote(
     id: MessageId,
     loaded: Map<MessageId, MessageDisplayItem>,
     fetched: Map<MessageId, MessageDisplayItem.Text?>,
 ): Quote {
-    (loaded[id] as? MessageDisplayItem.Text)?.let { return Quote.Found(it, loadedInChat = true) }
+    (loaded[id] as? MessageDisplayItem.Text)?.let { return Quote.Found(it) }
     if (id !in fetched) return Quote.Loading
-    return fetched[id]?.let { Quote.Found(it, loadedInChat = false) } ?: Quote.Missing
+    return fetched[id]?.let { Quote.Found(it) } ?: Quote.Missing
+}
+
+/**
+ * The resolver of the quotes of [shown]: it asks [cache] for every quoted message [shown] does not
+ * hold, and answers with what has arrived so far.
+ */
+@Composable
+internal fun rememberQuoteOf(cache: QuoteCache, shown: List<MessageDisplayItem>): (MessageId) -> Quote {
+    val fetched by cache.fetched.collectAsState()
+    val byId = remember(shown) { shown.associateBy { it.messageId } }
+    LaunchedEffect(byId) {
+        shown.forEach { item ->
+            if (item is MessageDisplayItem.Text) item.replyTo?.takeIf { it !in byId }?.let(cache::request)
+        }
+    }
+    return remember(byId, fetched) { { id -> resolveQuote(id, byId, fetched) } }
 }
 
 private val ConnectorWidth = 56.dp
 
-/** The line above a reply: a curved connector down to the avatar, then the quoted author and a one-line excerpt. */
+/**
+ * The line above a reply: a curved connector down to the avatar, then the quoted author and a one-line
+ * excerpt. A click calls [onJump] with the quoted message; null leaves the line inert.
+ */
 @Composable
 internal fun ReplyPreview(
     quote: Quote,
     names: Map<AccountId, String>,
-    onJump: (MessageId) -> Unit,
+    onJump: ((MessageDisplayItem.Text) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val colors = yapColors
@@ -90,7 +113,7 @@ internal fun ReplyPreview(
                 val author = names[quote.item.accountId] ?: stringResource(Res.string.room_unknown_user)
                 val excerpt = quoteExcerpt(quote.item.text).ifEmpty { stringResource(Res.string.reply_attachment_only) }
                 Row(
-                    Modifier.weight(1f).clickable(enabled = quote.loadedInChat) { onJump(quote.item.messageId) },
+                    Modifier.weight(1f).clickable(enabled = onJump != null) { onJump?.invoke(quote.item) },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Avatar(quote.item.accountId, author, size = 16.dp)

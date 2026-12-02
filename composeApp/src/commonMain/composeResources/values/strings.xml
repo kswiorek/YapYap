@@ -376,15 +376,16 @@
     <!-- Side panels, inbox, profile editor -->
     <string name="search_placeholder">Search</string>
     <string name="search_panel_title">Search</string>
-    <string name="search_loaded_note">Results cover only the messages loaded in this room so far. Scroll up to load older ones.</string>
-    <string name="search_prompt_headline">Search this room</string>
-    <string name="search_prompt_body">Type a word or phrase to find it in the loaded messages.</string>
+    <string name="search_scope_room">This room</string>
+    <string name="search_scope_all">All rooms</string>
+    <string name="search_prompt_headline">Search messages</string>
+    <string name="search_prompt_body">Type a word or phrase to find it in the history.</string>
+    <string name="search_searching">Searching…</string>
     <string name="search_none_headline">No matches</string>
-    <string name="search_none_body">None of the loaded messages contain \"%1$s\".</string>
-    <plurals name="search_result_count">
-        <item quantity="one">%1$d result</item>
-        <item quantity="other">%1$d results</item>
-    </plurals>
+    <string name="search_none_body">No message contains \"%1$s\".</string>
+    <string name="search_loading_more">Loading more results…</string>
+    <string name="search_failed">Couldn\'t search the messages.</string>
+    <string name="search_in_thread">in thread %1$s</string>
     <string name="threads_panel_title">Threads</string>
     <string name="threads_empty_headline">No threads yet</string>
     <string name="threads_empty_body">Start a thread from a message to keep a side conversation together.</string>
@@ -439,6 +440,7 @@
     <string name="msg_action_more">More</string>
     <string name="msg_action_copy_text">Copy text</string>
     <string name="msg_action_copy_id">Copy message ID</string>
+    <string name="msg_action_jump">Jump to message</string>
     <string name="msg_action_edit">Edit message</string>
     <string name="msg_action_pin">Pin message</string>
     <string name="msg_action_delete">Delete message</string>

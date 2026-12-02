@@ -551,29 +551,52 @@ internal class DefaultMessagingService(
         return payload.toDisplayItem()
     }
 
-    override suspend fun search(query: String, roomId: RoomId?, limit: Int): List<MessageSearchHit> {
+    override suspend fun search(
+        query: String,
+        roomId: RoomId?,
+        after: SearchCursor?,
+        limit: Int,
+    ): MessageSearchPage {
         require(limit in 1..MessageSearchQuery.MAX_LIMIT) { "limit must be in 1..${MessageSearchQuery.MAX_LIMIT}" }
-        return messageRepository.searchRenderable(query, roomId, limit).mapNotNull { stored ->
+        val rows = messageRepository.searchRenderable(
+            query = query,
+            roomId = roomId,
+            cursor = after?.let { MessageCursor(it.createdAt, it.messageId) },
+            limit = limit,
+        )
+        val hits = rows.mapNotNull { stored ->
             val item = stored.payload.toDisplayItem() as? MessageDisplayItem.Text ?: return@mapNotNull null
             MessageSearchHit(stored.payload.roomId, item)
         }
+        // A full page may have more behind it; the cursor sits on the last row SQL returned, hit or not.
+        val next = rows.takeIf { it.size == limit }?.last()?.payload?.let { SearchCursor(it.createdAt, it.messageId) }
+        return MessageSearchPage(hits, next, SearchTerms.of(query))
     }
 
-    override suspend fun openRoom(roomId: RoomId, initialPageSize: Int): RoomMessageWindow =
-        openWindow(WindowKey(roomId, threadRoot = null), initialPageSize)
+    override suspend fun openRoom(roomId: RoomId, initialPageSize: Int, anchor: MessageId?): RoomMessageWindow =
+        openWindow(WindowKey(roomId, threadRoot = null), initialPageSize, anchor)
 
-    override suspend fun openThread(roomId: RoomId, threadRoot: MessageId, initialPageSize: Int): RoomMessageWindow =
-        openWindow(WindowKey(roomId, threadRoot), initialPageSize)
+    override suspend fun openThread(
+        roomId: RoomId,
+        threadRoot: MessageId,
+        initialPageSize: Int,
+        anchor: MessageId?,
+    ): RoomMessageWindow = openWindow(WindowKey(roomId, threadRoot), initialPageSize, anchor)
 
     override suspend fun threads(roomId: RoomId): List<ThreadSummary> = messageRepository.threadSummaries(roomId)
 
-    private suspend fun openWindow(key: WindowKey, initialPageSize: Int): RoomMessageWindow {
+    private suspend fun openWindow(key: WindowKey, initialPageSize: Int, anchor: MessageId?): RoomMessageWindow {
         windowsMapMutex.withLock {
             check(openWindows[key] == null) {
                 "Room ${key.roomId} (thread ${key.threadRoot}) is already open; close it first"
             }
             val window =
-                DefaultRoomMessageWindow(key, initialPageSize, serviceScope ?: error("MessagingService not started"))
+                DefaultRoomMessageWindow(
+                    key,
+                    initialPageSize,
+                    anchor,
+                    serviceScope ?: error("MessagingService not started"),
+                )
             openWindows[key] = window
             return window
         }
@@ -698,7 +721,8 @@ internal class DefaultMessagingService(
 
     private inner class DefaultRoomMessageWindow(
         private val key: WindowKey,
-        private val initialPageSize: Int,
+        initialPageSize: Int,
+        initialAnchor: MessageId?,
         scope: CoroutineScope,
     ) : RoomMessageWindow {
         private val roomId: RoomId = key.roomId
@@ -709,85 +733,168 @@ internal class DefaultMessagingService(
         private val _hasMoreOlder = MutableStateFlow(false)
         override val hasMoreOlder: StateFlow<Boolean> = _hasMoreOlder.asStateFlow()
 
+        private val _hasMoreNewer = MutableStateFlow(false)
+        override val hasMoreNewer: StateFlow<Boolean> = _hasMoreNewer.asStateFlow()
+
         @Volatile
         private var closed = false
 
         /**
-         * Cursor of the oldest currently-loaded row; the next page is loaded strictly below it.
-         * Guarded by [windowMutex].
+         * Cursors of the oldest and newest currently-loaded rows; the next older page is loaded strictly
+         * below [oldestCursor], the next newer one strictly above [newestCursor]. Guarded by [windowMutex].
          */
         private var oldestCursor: MessageCursor? = null
+        private var newestCursor: MessageCursor? = null
 
         /**
-         * Serializes read-modify-write of [_displayItems] / [oldestCursor] between
-         * [loadOlder] (caller coroutine) and [onNewItem] (pipeline collector coroutine).
+         * Bumped by every reload. A load reads it before its query and applies its page only if it is
+         * unchanged, so a reload always wins over a page that was in flight. Guarded by [windowMutex].
+         */
+        private var generation = 0
+
+        /**
+         * Bumped by every live change ([onNewItem], [onItemRejected]). A load that ends at the present reads
+         * again when it changed during its query: the change was applied to (or skipped past) the list the
+         * load is about to replace. Guarded by [windowMutex].
+         */
+        private var liveChanges = 0
+
+        /**
+         * Serializes read-modify-write of [_displayItems] / the cursors between [loadOlder], [loadNewer],
+         * [jumpTo] (caller coroutines) and [onNewItem] (pipeline collector coroutine). Held only to plan and
+         * apply a load, never across its queries.
          */
         private val windowMutex = Mutex()
 
         init {
             // Load asynchronously; displayItems starts empty and populates once loaded.
-            scope.launch { loadInitial() }
+            scope.launch {
+                if (!reload(initialAnchor, initialPageSize)) reload(anchor = null, initialPageSize)
+            }
         }
 
-        private suspend fun loadInitial() {
-            // DagEngine returns newest -> oldest; display is oldest -> newest.
-            // The page is renderable-first (docs/room events.md §3): hidden rows
-            // never leave the DB, so the cursor always sits on a rendered row.
-            val page = loadPage(initialPageSize, cursor = null)
-            if (page.isEmpty()) {
-                _hasMoreOlder.value = false
-                return
-            }
-            val gapsByOrphanId = causalHoldRepository.findByRoom(roomId)
-                .groupBy(keySelector = { it.orphanedMessageId }, valueTransform = { it.missingPrevId })
-            val summaries = threadSummaries()
-            windowMutex.withLock {
-                val oldest = page.last()
-                oldestCursor = MessageCursor(
-                    createdAt = oldest.createdAt,
-                    messageId = oldest.messageId,
-                )
-                _hasMoreOlder.value = page.size >= initialPageSize
-                _displayItems.value = buildDisplayList(page.asReversed(), gapsByOrphanId, summaries)
-            }
+        /**
+         * Replaces the window's content with the page around [anchor], or the latest page when it is null.
+         * False, with the window untouched, when [anchor] is not a message of this window.
+         */
+        private suspend fun reload(anchor: MessageId?, pageSize: Int): Boolean {
+            val anchorPayload = anchor?.let { anchorPayloadOrNull(it) ?: return false }
+            val half = maxOf(pageSize / 2, 1)
+            do {
+                val (gen, changes) = windowMutex.withLock { ++generation to liveChanges }
+                val older: List<DagPayload>
+                val newer: List<DagPayload>
+                val hasMoreOlder: Boolean
+                val hasMoreNewer: Boolean
+                if (anchorPayload == null) {
+                    older = loadOlderPage(pageSize, cursor = null)
+                    newer = emptyList()
+                    hasMoreOlder = older.size >= pageSize
+                    hasMoreNewer = false
+                } else {
+                    older = loadOlderPage(half, anchorPayload.cursor())
+                    newer = loadNewerPage(half, anchorPayload.cursor())
+                    hasMoreOlder = older.size >= half
+                    hasMoreNewer = newer.size >= half
+                }
+                // Display order: oldest -> newest.
+                val payloads = older.asReversed() + listOfNotNull(anchorPayload) + newer
+                val items = buildItems(payloads)
+                val stale = windowMutex.withLock {
+                    if (gen != generation) return true
+                    if (!hasMoreNewer && liveChanges != changes) return@withLock true
+                    oldestCursor = payloads.firstOrNull()?.cursor()
+                    newestCursor = payloads.lastOrNull()?.cursor()
+                    _hasMoreOlder.value = hasMoreOlder
+                    _hasMoreNewer.value = hasMoreNewer
+                    _displayItems.value = items
+                    false
+                }
+            } while (stale)
+            return true
         }
+
+        /** The anchor's payload when it is a displayed, renderable message of exactly this window, else null. */
+        private suspend fun anchorPayloadOrNull(anchor: MessageId): DagPayload? {
+            val payload = messageRepository.findById(anchor)?.payload ?: return null
+            val inWindow = payload.roomId == roomId && (payload as? DagPayload.Text)?.threadRoot == key.threadRoot
+            val shown = payload.toDisplayItem() != null && messageRepository.isRenderable(roomId, anchor)
+            return payload.takeIf { inWindow && shown }
+        }
+
+        override suspend fun jumpTo(anchor: MessageId?, pageSize: Int): Boolean = !closed && reload(anchor, pageSize)
 
         override suspend fun loadOlder(pageSize: Int): Int {
             if (closed) return 0
-            val cursor = windowMutex.withLock { oldestCursor } ?: return 0
+            val (gen, cursor) = windowMutex.withLock { generation to oldestCursor }
+            if (cursor == null) return 0
 
-            val page = loadPage(pageSize, cursor)
-            if (page.isEmpty()) {
-                _hasMoreOlder.value = false
-                return 0
-            }
-
-            val gapsByOrphanId = causalHoldRepository.findByRoom(roomId)
-                .groupBy(keySelector = { it.orphanedMessageId }, valueTransform = { it.missingPrevId })
-            val summaries = threadSummaries()
+            val page = loadOlderPage(pageSize, cursor)
+            val items = buildItems(page.asReversed())
             return windowMutex.withLock {
-                val oldest = page.last()
-                oldestCursor = MessageCursor(
-                    createdAt = oldest.createdAt,
-                    messageId = oldest.messageId,
-                )
+                if (gen != generation) return@withLock 0
+                page.lastOrNull()?.let { oldestCursor = it.cursor() }
                 _hasMoreOlder.value = page.size >= pageSize
-
-                val olderItems = buildDisplayList(page.asReversed(), gapsByOrphanId, summaries)
-                _displayItems.value = olderItems + _displayItems.value
-
+                _displayItems.value = items + _displayItems.value
                 page.size
             }
         }
 
-        /** Newest first: the room's main chat, or the thread's messages. */
-        private suspend fun loadPage(limit: Int, cursor: MessageCursor?): List<DagPayload> {
+        override suspend fun loadNewer(pageSize: Int): Int {
+            var loaded = 0
+            do {
+                if (closed) return loaded
+                val (gen, cursor, changes) = windowMutex.withLock { Triple(generation, newestCursor, liveChanges) }
+                if (cursor == null || !_hasMoreNewer.value) return loaded
+
+                val page = loadNewerPage(pageSize, cursor)
+                val items = buildItems(page)
+                val again = windowMutex.withLock {
+                    if (gen != generation) return loaded
+                    page.lastOrNull()?.let { newestCursor = it.cursor() }
+                    _displayItems.value += items
+                    loaded += page.size
+                    val atPresent = page.size < pageSize
+                    // A message that arrived during the query was skipped as past the loaded range: read on.
+                    val missed = atPresent && liveChanges != changes
+                    _hasMoreNewer.value = !atPresent || missed
+                    missed
+                }
+            } while (again)
+            return loaded
+        }
+
+        /**
+         * The page strictly below [cursor] (or the latest page), newest first. The page is renderable-first
+         * (docs/room events.md §3): hidden rows never leave the DB, so the cursor always sits on a rendered row.
+         */
+        private suspend fun loadOlderPage(limit: Int, cursor: MessageCursor?): List<DagPayload> {
             val rows = if (key.threadRoot == null) {
                 messageRepository.renderableMessagesInRoom(roomId, limit, cursor)
             } else {
                 messageRepository.renderableThreadMessages(roomId, key.threadRoot, limit, cursor)
             }
             return rows.map { it.payload }
+        }
+
+        /** The page strictly above [cursor], oldest first. */
+        private suspend fun loadNewerPage(limit: Int, cursor: MessageCursor): List<DagPayload> {
+            val rows = if (key.threadRoot == null) {
+                messageRepository.renderableMessagesInRoomAfter(roomId, limit, cursor)
+            } else {
+                messageRepository.renderableThreadMessagesAfter(roomId, key.threadRoot, limit, cursor)
+            }
+            return rows.map { it.payload }
+        }
+
+        private fun DagPayload.cursor() = MessageCursor(createdAt = createdAt, messageId = messageId)
+
+        /** Display items (oldest -> newest) for [payloads], with their orphan gaps and thread summaries. */
+        private suspend fun buildItems(payloads: List<DagPayload>): List<MessageDisplayItem> {
+            if (payloads.isEmpty()) return emptyList()
+            val gapsByOrphanId = causalHoldRepository.findByRoom(roomId)
+                .groupBy(keySelector = { it.orphanedMessageId }, valueTransform = { it.missingPrevId })
+            return buildDisplayList(payloads, gapsByOrphanId, threadSummaries())
         }
 
         /** The main chat's thread summaries by root, read for each page it builds. */
@@ -823,7 +930,10 @@ internal class DefaultMessagingService(
         ) {
             if (closed) return
             windowMutex.withLock {
+                liveChanges++
                 val current = _displayItems.value.toMutableList()
+                // Past the loaded range the message is read by loadNewer, not inserted here.
+                val beyondLoaded = _hasMoreNewer.value && current.lastOrNull()?.let { item.isDisplayAfter(it) } == true
 
                 if (closedGapMissingPrevIds.isNotEmpty()) {
                     val closedSet = closedGapMissingPrevIds.toSet()
@@ -847,10 +957,10 @@ internal class DefaultMessagingService(
                 // An orphan's gap goes right before it: what's missing is its predecessor.
                 val insertIdx = current.indexOfFirst { it.isDisplayAfter(item) }
                 val toInsert = listOfNotNull(orphanGap, item)
-                if (insertIdx == -1) {
-                    current.addAll(toInsert)
-                } else {
-                    current.addAll(insertIdx, toInsert)
+                when {
+                    beyondLoaded -> Unit
+                    insertIdx == -1 -> current.addAll(toInsert)
+                    else -> current.addAll(insertIdx, toInsert)
                 }
 
                 _displayItems.value = current
@@ -861,6 +971,7 @@ internal class DefaultMessagingService(
         suspend fun onItemRejected(messageId: MessageId) {
             if (closed) return
             windowMutex.withLock {
+                liveChanges++
                 _displayItems.value = _displayItems.value.filterNot { it.messageId == messageId }
             }
         }

@@ -19,7 +19,7 @@ data class Capabilities(
     val inlinePreviews: Boolean = true,
     val replies: Boolean = true,
     val threads: Boolean = true,
-    /** Over the loaded messages only, until the core can search the whole history. */
+    /** Full-history search, one room or all of them, in pages. */
     val search: Boolean = true,
     // STUB today
     val realAvatars: Boolean = false,

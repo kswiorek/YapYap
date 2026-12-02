@@ -204,4 +204,93 @@ class ThreadsControllerTest {
 
         assertFalse(controller.state.value.open!!.naming)
     }
+
+    @Test
+    fun openThread_withAnchor_opensAroundItAndTargetsIt() = runTest {
+        val messaging = FakeMessagingService()
+        val controller = started(messaging)
+        val anchor = MessageId(Uuid.random())
+
+        controller.openThread(root, null, anchor)
+        runCurrent()
+
+        assertEquals(listOf<MessageId?>(anchor), messaging.threadAnchors)
+        assertEquals(anchor, controller.state.value.open?.scrollTarget)
+        assertEquals(anchor, controller.state.value.open?.highlighted)
+    }
+
+    @Test
+    fun openThread_withoutAnchor_targetsNothing() = runTest {
+        val messaging = FakeMessagingService()
+        val controller = started(messaging)
+
+        controller.openThread(root, null)
+        runCurrent()
+
+        assertEquals(listOf<MessageId?>(null), messaging.threadAnchors)
+        assertNull(controller.state.value.open?.scrollTarget)
+    }
+
+    @Test
+    fun jumpTo_loadedReply_onlyScrollsToIt() = runTest {
+        val messaging = FakeMessagingService()
+        val controller = started(messaging)
+        controller.openThread(root, null)
+        runCurrent()
+        val reply = text()
+        messaging.threadWindow.items.value = listOf(reply)
+        runCurrent()
+
+        controller.jumpTo(reply.messageId)
+        runCurrent()
+
+        assertEquals(emptyList(), messaging.threadWindow.jumps)
+        assertEquals(reply.messageId, controller.state.value.open?.scrollTarget)
+    }
+
+    @Test
+    fun jumpTo_replyNotLoaded_reloadsTheThreadAroundIt() = runTest {
+        val messaging = FakeMessagingService()
+        val controller = started(messaging)
+        controller.openThread(root, null)
+        runCurrent()
+        val older = MessageId(Uuid.random())
+
+        controller.jumpTo(older)
+        runCurrent()
+
+        assertEquals(listOf<MessageId?>(older), messaging.threadWindow.jumps)
+        assertEquals(older, controller.state.value.open?.scrollTarget)
+    }
+
+    @Test
+    fun jumpTo_messageTheThreadCannotShow_reportsIt() = runTest {
+        val messaging = FakeMessagingService()
+        messaging.threadWindow.jumpResult = false
+        val controller = started(messaging)
+        controller.openThread(root, null)
+        runCurrent()
+
+        controller.jumpTo(MessageId(Uuid.random()))
+        runCurrent()
+
+        assertEquals(1, errors.size)
+        assertNull(controller.state.value.open?.scrollTarget)
+    }
+
+    @Test
+    fun send_withAReplyTarget_passesItToTheService() = runTest {
+        val messaging = FakeMessagingService()
+        val controller = started(messaging)
+        messaging.sendResult = { SendMessageResult.Preparing(Uuid.random()) }
+        controller.openThread(root, null)
+        runCurrent()
+        val quoted = MessageId(Uuid.random())
+
+        controller.send("hi", 1000, quoted)
+        runCurrent()
+
+        assertEquals(quoted, messaging.sent.single().replyTo)
+        assertEquals(root, messaging.sent.single().threadRoot)
+    }
 }
