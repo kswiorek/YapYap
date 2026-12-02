@@ -81,8 +81,16 @@ public interface MessagingService {
     /** The threads of [roomId], latest activity first (the GUI re-reads on [incomingMessageEvents]). */
     public suspend fun threads(roomId: RoomId): List<ThreadSummary>
 
-    // TODO [Search]: a query over the room's whole history (a full-text index over the decrypted
-    //  text, render policy applied); until then the GUI searches only the messages its window loaded.
+    /**
+     * Full-text search over the text, thread names and attachment file names of every message the local
+     * account may see: all rooms, or only [roomId]. [query] is plain user input, never a query language:
+     * it is cut into words, each matched as a word prefix (`zol` finds `żółw`; diacritics and case are
+     * ignored) and all of them must match. Best match first, then newest; at most [limit] hits. Same
+     * render policy as the room windows (docs/room events.md §3), so a hidden message is never a hit.
+     * Empty for input without a letter or digit. [limit] must be in `1..200` (else
+     * [IllegalArgumentException]); only the first 16 words of [query] count.
+     */
+    public suspend fun search(query: String, roomId: RoomId? = null, limit: Int = 50): List<MessageSearchHit>
 
     /**
      * Latest visible message of [roomId] for the room list (docs/room events.md

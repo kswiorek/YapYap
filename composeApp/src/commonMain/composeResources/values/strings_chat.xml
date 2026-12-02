@@ -6,5 +6,6 @@
     <string name="chat_picker_failed">Couldn\'t open the file picker.</string>
     <string name="chat_load_older_failed">Couldn\'t load older messages.</string>
     <string name="chat_gap_not_loaded">messages not loaded</string>
+    <string name="chat_unreadable_message">Message from a newer version of YapYap</string>
     <string name="mention_unknown_name">unknown</string>
 </resources>

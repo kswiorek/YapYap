@@ -1,0 +1,126 @@
+# Message storage: signed bytes, versioned decoders, projections, search
+
+This document is the design of record for how DAG nodes (`DagPayload`: chat text, room events, global events)
+are kept on disk, decoded across wire-format changes, projected into columns and searched. It replaces the
+pre-fleet rule "no decoders for old layouts" for DAG nodes: signed history is permanent, so every layout shipped
+from the first release on stays decodable (pre-release layouts are not: test databases are cleared).
+
+## 1. The rule: bytes are the truth, columns are a cache
+
+A DAG node is authored and signed once. Its bytes never change after that, and every device that holds it keeps,
+verifies and forwards **exactly those bytes**:
+
+- A decoded `DagPayload` remembers the bytes it was decoded from. `encode()` returns them unchanged;
+  only a node built locally (or changed with `copy`/`withSignature`) is encoded by the current codec.
+- The author signature covers a **byte range of the received bytes** (everything before the signature
+  field), never a re-encoding. `DagPayload.signedBytes()` returns that range; verification (DAG engine, global
+  fold) uses it.
+- `messages.message_payload` stores the received bytes. Sync serving and relaying send them unchanged.
+
+Everything else in a `messages` row (and `message_attachments`, `message_fts`) is a **projection**: what the
+current code reads out of the bytes. It can be thrown away and rebuilt at any time (§4).
+
+## 2. Wire layout of a DAG node
+
+```
+family | formatVersion u8 (= 1) | type | header | bodyVersion u8 | bodyLength u32 | body | signature
+```
+
+The body is length-prefixed so a reader that does not know a body version can still find the signature after it.
+Any other `formatVersion` fails decode; `bodyLength` is checked against the remaining bytes before anything is
+allocated, and the body decoder must consume exactly `bodyLength` bytes.
+
+- **The header is frozen** (`messageId`, `roomId`, `senderAccountId`, `authorDeviceId`, `prevIds`, `createdAt`):
+  never changed again. It is everything the DAG, sync and signature verification need.
+- **The body is versioned per node type.** Every body decoder ever shipped is kept (`v1` = the first,
+  `TEXT`: text, attachments, extension block; events: the event bytes) and converts into the current model. A
+  field added later goes into the body's extension block (`WireExtensions`) with no version bump; a version bump
+  is only for a layout change.
+- New nodes are always written with the newest body version.
+- Count prefixes are decode bounds: every id list (`prevIds`, sync ids, frontier tips) is at most `MAX_WIRE_ID_LIST` (256),
+  a PING carries at most `MAX_PING_ROOMS` rooms and a room starts with at most `MAX_ROOM_CREATED_MEMBERS` members;
+  `ByteReader.readCount` checks a count against its bound and the remaining bytes before allocating. Senders cap their
+  own lists at the same bounds.
+- No layout older than this one is readable. Nothing migrates or resets old rows automatically: a pre-release
+  database written before node format 1 (its DAG rows, and any queued or deduplicated old-layout envelopes) does
+  not decode and must be deleted by hand before first start. The migration only adds columns, and the reprojector
+  only revisits rows that still decode.
+
+### Bodies this device cannot read
+
+A format-1 `TEXT` node whose body version is newer than this device knows is not refused: its header is
+readable, so it is stored, verified, placed in the DAG, advertised and served like any other node, as
+`DagPayload.Opaque` with `decode_state = 'UNREADABLE'`. The GUI shows it as a message from a newer version. When
+an upgrade adds the decoder, reprojection (§4) turns it into a real message.
+
+An unreadable message's thread placement is unknown: only the frozen header is readable, so its `thread_root`
+is null and it shows in the main chat, even if its author posted it inside a thread. It moves into its thread
+when an upgrade makes it readable and reprojection (§4) rewrites the row.
+
+Unreadable **event** bodies (`GLOBAL_EVENT`, `ROOM_EVENT`) are still rejected with `DECODE_FAILED`: folding
+around an event the device cannot interpret could silently change identity or membership state.
+
+## 3. Transient bytes
+
+Outbox, dedup and file-transfer rows hold short-lived envelopes, not history. A breaking wire change may clear
+them in its migration; the pull path recovers anything lost. Only signed history needs decoders kept forever.
+
+## 4. Projections and reprojection
+
+Projected columns on `messages`:
+
+| Column               | Meaning                                                                           |
+|----------------------|-----------------------------------------------------------------------------------|
+| `decode_state`       | `DECODED` or `UNREADABLE`                                                         |
+| `projection_version` | the projection code version that last wrote this row's projected columns         |
+| `body_text`          | the text of a `TEXT` node (null otherwise)                                        |
+| `reply_to`, `thread_root`, `thread_name` | text extension fields                                         |
+
+plus `message_attachments` and `message_fts` (§5).
+
+- One function (`MessageProjection`) computes a row's projection from its `DagPayload`. Insert and reprojection
+  both use it, so a row is never projected two ways.
+- `CURRENT_PROJECTION_VERSION` is bumped whenever the projection changes (a new column, a decoder fix, a new body
+  decoder that can read rows previously `UNREADABLE`).
+- SQL migrations only change shape: new columns are added nullable / defaulted, with `projection_version` left
+  behind. They never try to decode blobs.
+- At node start the `MessageReprojector` (orchestrator, started by the node graph before the router) re-decodes every row with
+  `projection_version < CURRENT_PROJECTION_VERSION` in batches, one transaction per batch, and rewrites its
+  projected columns, attachments and search rows. It runs in the background; rows it has not reached yet keep
+  their old projection. A row whose bytes do not decode is logged and left alone (store-don't-drop); the scan pages
+  by `message_id`, so it moves past such a row instead of looping on it. Rows ingested after start are written at
+  the current version, so the scan never races ingest.
+
+## 5. Search
+
+`message_fts` is an FTS5 table holding its own copy of the searchable text (not external-content: `messages` has a
+TEXT primary key, so its implicit rowid may change on `VACUUM`):
+
+```sql
+CREATE VIRTUAL TABLE message_fts USING fts5(
+    message_id UNINDEXED, body, thread_name, file_names,
+    tokenize = 'unicode61 remove_diacritics 2', prefix = '2 3'
+);
+```
+
+- Written only by the projection, in the same transaction as the row's other projected columns.
+- `unicode61 remove_diacritics 2` drops accents (`ż`, `ó`, `ć`) and the prefix indexes make `term*` cheap (FTS5
+  has no Polish stemmer; prefix queries stand in). It does not fold stroked letters such as `ł` (not an accented
+  `l`), so the projection stores, and the query matches, text folded by `MessageSearchQuery.fold` (lowercase,
+  `ł ø đ ħ ŧ` to their base letters): that is how `zolw` finds `żółw`. The folded copy lives only in
+  `message_fts`; the displayed text is never touched.
+- User input is never passed to `MATCH` as FTS syntax: it is folded and split into terms at everything that is not a letter, digit or combining mark, each quoted and
+  given a trailing `*`, joined with AND.
+- Results pass the same render-visibility predicate as the room pages (removed members only inside their member
+  era, rejected rows never; never-members never), per room, so hidden rows never leave the database. Rooms whose
+  genesis has not folded (`UNKNOWN`) are left out, as in the room list. Order: bm25, then newest.
+- Only readable `TEXT` nodes have a row; events and unreadable nodes are not indexed. A new message is inserted
+  without a delete (it has no row yet); reprojection deletes a whole batch's rows in one statement, because
+  `message_id` is `UNINDEXED` and a delete scans the table.
+- Input bounds: `limit` must be in `1..200` (SQLite reads a negative `LIMIT` as unbounded) and only the first 16
+  terms of a query count, so one search cannot return or match without bound.
+- Cost: the member-era walk of the visibility rule covers only REMOVED members of rooms that hold a match, not every
+  removed member of every room.
+- Every platform's SQLite driver must provide FTS5 (desktop SQLCipher does; the Android and iOS drivers must be
+  built with it) or the schema and migration fail at open.
+- The index lives inside the SQLCipher database: plaintext exists only encrypted at rest.

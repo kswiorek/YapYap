@@ -16,6 +16,7 @@ import org.yapyap.orchestrator.runtime.message.IncomingMessageEvent
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.orchestrator.runtime.room.RoomDetails
 import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.chat_unreadable_message
 import yapyap.composeapp.generated.resources.files_unknown_sender
 import yapyap.composeapp.generated.resources.notify_sent_file
 import yapyap.composeapp.generated.resources.notify_title
@@ -77,6 +78,7 @@ class MessageNotifier(
             if (item.attachments.isEmpty()) null else getString(Res.string.notify_sent_file)
         }
 
+        is MessageDisplayItem.Unreadable -> getString(Res.string.chat_unreadable_message)
         is MessageDisplayItem.Gap -> null
     }
 }

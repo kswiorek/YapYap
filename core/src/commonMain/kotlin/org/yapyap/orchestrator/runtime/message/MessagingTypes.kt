@@ -37,6 +37,17 @@ public sealed interface MessageDisplayItem {
         val thread: ThreadSummary? = null,
     ) : MessageDisplayItem
 
+    /**
+     * A message from a newer version of the app whose body this device cannot read yet. It is part of
+     * the conversation (it has a sender and a time) but has no content to show; it becomes a [Text]
+     * once an upgrade can read it.
+     */
+    public data class Unreadable(
+        override val messageId: MessageId,
+        override val accountId: AccountId,
+        override val timestamp: Instant,
+    ) : MessageDisplayItem
+
     public data class Gap(
         override val messageId: MessageId,
         override val accountId: AccountId,
@@ -44,6 +55,15 @@ public sealed interface MessageDisplayItem {
         val missingPrevIds: List<MessageId>,
     ) : MessageDisplayItem
 }
+
+/**
+ * One result of [MessagingService.search]: the matching message, shown in [roomId]. Open the message in
+ * context from [MessageDisplayItem.Text.threadRoot] (its thread) or the room's main chat.
+ */
+public data class MessageSearchHit(
+    val roomId: RoomId,
+    val item: MessageDisplayItem.Text,
+)
 
 /**
  * One file attached to a message: what the message itself says about it (design §3.1), never

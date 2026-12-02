@@ -1,0 +1,15 @@
+-- Whether this device could read the message body, and the projection version and body text of each row
+-- (docs/message-storage.md §2, §4). projection_version 0 makes the reprojector rewrite existing rows, but only rows
+-- that still decode: pre-release databases written before node format 1 must be reset by hand, because their DAG
+-- rows (and queued old-layout envelopes) do not decode under the new codec and nothing here removes them.
+-- Runs with foreign keys off (see DatabaseInitializer).
+ALTER TABLE messages ADD COLUMN decode_state TEXT NOT NULL DEFAULT 'DECODED';
+ALTER TABLE messages ADD COLUMN projection_version INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE messages ADD COLUMN body_text TEXT;
+
+-- Full-text index of message text, thread names and attachment file names (docs/message-storage.md §5).
+-- Empty until the reprojector (projection_version 0 < current) indexes the existing rows.
+CREATE VIRTUAL TABLE message_fts USING fts5(
+    message_id UNINDEXED, body, thread_name, file_names,
+    tokenize = 'unicode61 remove_diacritics 2', prefix = '2 3'
+);

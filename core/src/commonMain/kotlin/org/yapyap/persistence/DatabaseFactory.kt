@@ -113,6 +113,7 @@ internal class DatabaseFactory(
                     room_idAdapter = RoomIdAdapter(),
                     created_at_epoch_secondsAdapter = InstantEpochSecondsAdapter,
                     verification_stateAdapter = EnumColumnAdapter(),
+                    decode_stateAdapter = EnumColumnAdapter(),
                     author_device_idAdapter = PeerIdAdapter(),
                     sender_account_idAdapter = AccountIdAdapter(),
                     reply_toAdapter = MessageIdAdapter,

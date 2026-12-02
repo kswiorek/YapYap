@@ -38,6 +38,7 @@ import org.yapyap.orchestrator.runtime.message.IncomingMessageEvent
 import org.yapyap.orchestrator.runtime.message.Message
 import org.yapyap.orchestrator.runtime.message.MessageAttachment
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
+import org.yapyap.orchestrator.runtime.message.MessageSearchHit
 import org.yapyap.orchestrator.runtime.message.OutgoingSendState
 import org.yapyap.orchestrator.runtime.message.PickedFile
 import org.yapyap.orchestrator.runtime.message.SendMessageResult
@@ -46,7 +47,9 @@ import org.yapyap.orchestrator.store.AttachmentOrigin
 import org.yapyap.orchestrator.store.CausalHoldRepository
 import org.yapyap.orchestrator.store.Gap
 import org.yapyap.orchestrator.store.MessageCursor
+import org.yapyap.orchestrator.store.MessageProjection
 import org.yapyap.orchestrator.store.MessageRepository
+import org.yapyap.orchestrator.store.MessageSearchQuery
 import org.yapyap.orchestrator.store.Room
 import org.yapyap.orchestrator.store.RoomMember
 import org.yapyap.orchestrator.store.RoomRepository
@@ -81,6 +84,7 @@ import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -1462,6 +1466,49 @@ class DefaultMessagingServiceTest {
     }
 
     @Test
+    fun search_mapsHitsToDisplayItems_inRoom_andSkipsHiddenOnes() = runTest(UnconfinedTestDispatcher()) {
+        val older = seedText(remoteAccount, "the needle in a haystack", tick = 1L)
+        val newer = seedText(remoteAccount, "another needle", tick = 2L)
+        seedText(remoteAccount, "hay only", tick = 3L)
+        seedText(AccountId("msg-stranger"), "stranger needle", tick = 4L)
+        seedText(remoteAccount, "rejected needle", tick = 5L, state = VerificationState.REJECTED)
+        val service = newService()
+
+        val hits = service.search("needle", roomId)
+
+        assertEquals(listOf(newer.messageId, older.messageId), hits.map { it.item.messageId })
+        assertEquals(roomId, hits.first().roomId)
+        assertEquals(
+            MessageSearchHit(
+                roomId,
+                MessageDisplayItem.Text(
+                    messageId = older.messageId,
+                    accountId = remoteAccount,
+                    timestamp = older.createdAt,
+                    text = "the needle in a haystack",
+                    attachments = emptyList(),
+                ),
+            ),
+            hits.last(),
+        )
+        assertEquals(1, service.search("needle", roomId, limit = 1).size)
+        assertEquals(hits, service.search("needle"))
+        assertEquals(emptyList(), service.search("   "))
+        assertEquals(emptyList(), service.search("needle", RoomId(Uuid.random())))
+    }
+
+    @Test
+    fun search_limitOutsideTheAllowedRange_isRejected() = runTest(UnconfinedTestDispatcher()) {
+        seedText(remoteAccount, "needle", tick = 1L)
+        val service = newService()
+
+        for (bad in listOf(-1, 0, 201)) {
+            assertFailsWith<IllegalArgumentException>("limit $bad") { service.search("needle", roomId, limit = bad) }
+        }
+        assertEquals(1, service.search("needle", roomId, limit = 200).size)
+    }
+
+    @Test
     fun roomPreview_skipsNeverMemberMessages() = runTest(UnconfinedTestDispatcher()) {
         // Negative test (d3): the newest message is VERIFIED stranger-injection
         // content — no room_members row — and must never surface as the preview.
@@ -2053,6 +2100,25 @@ private class FakeMessageRepository : MessageRepository {
             }
         }
         return messageId in seen
+    }
+
+    /** Mirrors the SQL's visibility, terms and recency order; the fake does not rank by relevance or drop accents. */
+    override suspend fun searchRenderable(query: String, roomId: RoomId?, limit: Int): List<StoredMessage> {
+        val terms = MessageSearchQuery.terms(query)
+        if (terms.isEmpty()) return emptyList()
+        val hits = mutableListOf<StoredMessage>()
+        for (row in byId.values) {
+            val document = MessageProjection.of(row.payload).searchDocument ?: continue
+            if (roomId != null && row.payload.roomId != roomId) continue
+            if (row.verificationState == VerificationState.REJECTED) continue
+            if (!isVisible(row.payload.roomId, row.payload.senderAccountId, row.payload.messageId)) continue
+            val words = MessageSearchQuery.terms("${document.body} ${document.threadName.orEmpty()} ${document.fileNames}")
+                
+            if (terms.all { term -> words.any { it.startsWith(term) } }) hits += row
+        }
+        return hits
+            .sortedWith(compareByDescending<StoredMessage> { it.payload.createdAt }.thenByDescending { it.payload.messageId })
+            .take(limit)
     }
 
     override suspend fun hasMessages(roomId: RoomId): Boolean =

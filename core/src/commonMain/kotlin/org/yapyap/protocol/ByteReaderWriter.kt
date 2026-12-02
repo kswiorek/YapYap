@@ -3,7 +3,9 @@ package org.yapyap.protocol
 import kotlin.uuid.Uuid
 
 internal class ByteReader(private val bytes: ByteArray) {
-    private var position: Int = 0
+    /** Index of the next byte to read. */
+    var position: Int = 0
+        private set
 
     /** Bytes left after the current position. */
     val remaining: Int get() = bytes.size - position
@@ -36,6 +38,28 @@ internal class ByteReader(private val bytes: ByteArray) {
     }
 
     fun readMessageId(): MessageId = MessageId(readUuid())
+
+    /**
+     * Reads a count-prefixed list of message ids. The count is checked against [max] and against
+     * the bytes actually left before anything is allocated, so a forged prefix is a decode error,
+     * never an out-of-memory.
+     */
+    fun readMessageIdList(max: Int): List<MessageId> {
+        val count = readCount(max, Uuid.SIZE_BYTES)
+        return List(count) { readMessageId() }
+    }
+
+    /**
+     * Reads an `Int` element count and validates it: non-negative, at most [max], and small enough
+     * that [count] items of at least [minItemBytes] each still fit in the remaining bytes.
+     */
+    fun readCount(max: Int, minItemBytes: Int): Int {
+        val count = readInt()
+        require(count >= 0) { "count $count is negative" }
+        require(count <= max) { "count $count exceeds max $max" }
+        require(count <= remaining / minItemBytes) { "count $count exceeds the remaining bytes" }
+        return count
+    }
 
     fun readInt(): Int {
         var value = 0
@@ -250,3 +274,12 @@ internal class ByteWriter(initialCapacity: Int) {
         buffer = buffer.copyOf(newSize)
     }
 }
+
+/** Decode bound for any frontier, parent or sync id list on the wire (tips, `prevIds`, known/missing ids). */
+internal const val MAX_WIRE_ID_LIST: Int = 256
+
+/** Decode bound for the per-room frontier entries of one PING. */
+internal const val MAX_PING_ROOMS: Int = 1024
+
+/** Decode bound for the initial member list of a ROOM_CREATED event. */
+internal const val MAX_ROOM_CREATED_MEMBERS: Int = 1024

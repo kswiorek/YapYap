@@ -2,6 +2,8 @@ package org.yapyap.protocol.envelopes
 
 import org.yapyap.protocol.ByteReader
 import org.yapyap.protocol.ByteWriter
+import org.yapyap.protocol.MAX_PING_ROOMS
+import org.yapyap.protocol.MAX_WIRE_ID_LIST
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PacketType
 import org.yapyap.protocol.RoomId
@@ -182,12 +184,12 @@ internal sealed interface SystemPayload {
                 val pingId = reader.readUuid()
                 val isReply = reader.readByte().toInt() == 1
                 val selfReportedAvailability = (reader.readByte().toInt() and 0xFF) / 255.0
-                val count = reader.readInt()
+                val count = reader.readCount(MAX_PING_ROOMS, Uuid.SIZE_BYTES + 4)
                 val roomFrontiers = List(
                     count,
                     init = {
                         val roomId = RoomId(reader.readUuid())
-                        val tips = List(reader.readInt()) { reader.readMessageId() }
+                        val tips = reader.readMessageIdList(MAX_WIRE_ID_LIST)
                         roomId to tips
                     },
                 )

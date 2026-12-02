@@ -9,6 +9,7 @@ import org.yapyap.protocol.MAX_FILE_NAME_BYTES
 import org.yapyap.protocol.MAX_FILE_NAME_CHARS
 import org.yapyap.protocol.MAX_MIME_TYPE_BYTES
 import org.yapyap.protocol.MAX_MIME_TYPE_CHARS
+import org.yapyap.protocol.MAX_WIRE_ID_LIST
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.MessagePayloadFamily
 import org.yapyap.protocol.PeerId
@@ -18,11 +19,21 @@ import kotlin.uuid.Uuid
 
 /**
  * The causal-history family: chat text, a room event or a global event. Every node shares the
- * common header; [payloadType] is its own second wire byte after the family byte.
+ * common header; [payloadType] is its own wire byte after the [FORMAT_VERSION] byte.
  *
- * [decode] reads the family and node-type bytes, then runs that node type's own decode.
+ * Wire layout (docs/message-storage.md §2):
+ * `family | formatVersion u8 | type | header | bodyVersion u8 | bodyLength u32 | body | signature`.
+ * Any other format version fails decode. New nodes are written with body version [CURRENT_BODY_VERSION];
+ * each node type decodes its body per body version.
  *
  * Delivery lifecycle and orphan flags are local DB concerns and are not on the wire.
+ *
+ * Equality: [Text], [GlobalEvent] and [RoomEvent] compare by their fields, never by wire bytes. The received
+ * bytes a decoded node keeps (so it re-encodes to exactly what its author signed) are not part of
+ * `equals`/`hashCode`, so a decoded node and a locally built node with the same fields are equal yet may
+ * encode differently when the sender's writer carried something this decoder drops. Anything that must
+ * act on wire truth (store, serve, relay, verify) uses [encode] and [signedBytes] of the node it holds,
+ * never a field-equal twin. [Opaque] has no fields to compare beyond its header, so it compares its received bytes.
  */
 internal sealed interface DagPayload : MessagePayload {
     override val family: MessagePayloadFamily get() = MessagePayloadFamily.DAG
@@ -49,21 +60,45 @@ internal sealed interface DagPayload : MessagePayload {
     val payloadType: DagPayloadType
     val authorSignature: ByteArray?
 
+    /**
+     * Encodes the node without its signature field, with the current codec (the append-time signing
+     * input): everything before the signature, including the format byte, body version and body length.
+     */
     fun encodeForAuthorSigning(): ByteArray
 
+    /**
+     * The bytes the author signature covers: for a decoded node, the received bytes before the
+     * signature field, otherwise [encodeForAuthorSigning]. Verification always uses this.
+     */
+    fun signedBytes(): ByteArray
+
+    /**
+     * A copy carrying [signature], for nodes this device built (the append path). It starts a new
+     * encoding: a decoded node's received bytes are not carried over, and [Opaque] is never re-signed
+     * (it throws), because its signed bytes belong to a writer this device cannot reproduce.
+     */
     fun withSignature(signature: ByteArray): DagPayload
 
     companion object {
-        /** Reads the family and node-type bytes, then runs the node type's own decode. */
+        /** The layout version byte after the family byte; the header and the length-prefixed body are fixed by it. */
+        const val FORMAT_VERSION: Int = 1
+
+        /** The body version every new node is written with, and the only one this device reads. */
+        const val CURRENT_BODY_VERSION: Int = 1
+
+        /** Bytes the layout adds around the header and body: format version(1) + bodyVersion(1) + bodyLength(4). */
+        const val LAYOUT_OVERHEAD_BYTES: Int = 1 + 1 + 4
+
+        /**
+         * A `TEXT` node whose body version is unknown becomes an [Opaque]
+         * node; an unknown body version of an event node fails decode.
+         */
         fun decode(bytes: ByteArray): DagPayload {
-            val reader = ByteReader(bytes)
-            require(MessagePayloadFamily.fromWireValue(reader.readByte()) == MessagePayloadFamily.DAG) {
-                "Expected DAG payload family"
-            }
-            return when (DagPayloadType.fromWireValue(reader.readByte())) {
-                DagPayloadType.TEXT -> Text.decode(bytes)
-                DagPayloadType.GLOBAL_EVENT -> GlobalEvent.decode(bytes)
-                DagPayloadType.ROOM_EVENT -> RoomEvent.decode(bytes)
+            val frame = DagFrame.read(bytes)
+            return when (frame.type) {
+                DagPayloadType.TEXT -> Text.decode(frame)
+                DagPayloadType.GLOBAL_EVENT -> GlobalEvent.decode(frame)
+                DagPayloadType.ROOM_EVENT -> RoomEvent.decode(frame)
             }
         }
     }
@@ -102,27 +137,25 @@ internal sealed interface DagPayload : MessagePayload {
 
         override val payloadType: DagPayloadType = DagPayloadType.TEXT
 
+        /** Set only by [decode]; deliberately outside the constructor so `copy` drops it. */
+        private var received: ReceivedBytes? = null
+
         override fun withSignature(signature: ByteArray): Text = copy(authorSignature = signature)
 
-        override fun encode(): ByteArray {
-            val writer = ByteWriter(256 + text.length + (authorSignature?.size ?: 4))
-            writeBody(writer)
-            writer.writeNullableByteArray(authorSignature)
-            return writer.toByteArray()
-        }
+        override fun encode(): ByteArray = received?.bytes?.copyOf() ?: encodeNode(bodyBytes(), withSignature = true)
 
-        override fun encodeForAuthorSigning(): ByteArray {
-            val writer = ByteWriter(256 + text.length)
-            writeBody(writer)
-            return writer.toByteArray()
-        }
+        override fun signedBytes(): ByteArray = received?.signedBytes() ?: encodeForAuthorSigning()
 
-        private fun writeBody(writer: ByteWriter) {
-            writeCommonHeader(writer)
+        override fun encodeForAuthorSigning(): ByteArray = encodeNode(bodyBytes(), withSignature = false)
+
+        /** Body version 1: text, attachments, extension block. */
+        private fun bodyBytes(): ByteArray {
+            val writer = ByteWriter(64 + text.length)
             writer.writeString(text)
             writer.writeInt(attachments.size)
             attachments.forEach { it.encode(writer) }
             WireExtensions.write(writer, knownExtensions(replyTo, threadRoot, threadName), unknownExtensions)
+            return writer.toByteArray()
         }
 
         companion object {
@@ -134,14 +167,15 @@ internal sealed interface DagPayload : MessagePayload {
 
             /**
              * Generous reserve for the fixed [Text] header bytes added by [encode] around the
-             * text content: family(1) + type(1) + messageId(16) + roomId(16) + accountId(2+n)
-             * + authorDeviceId(2+64) + prevIds(4+16*n) + createdAt(8) + text length
-             * prefix(2) + attachment count(4) + empty extension block(2) + authorSignature(1+4+64).
+             * text content: family(1) + format marker(1) + type(1) + messageId(16) + roomId(16) +
+             * accountId(2+n) + authorDeviceId(2+64) + prevIds(4+16*n) + createdAt(8) + body version(1) +
+             * body length(4) + text length prefix(2) + attachment count(4) + empty extension
+             * block(2) + authorSignature(1+4+64).
              * The variable `accountId` portion is the reason for the margin; the fixed
              * portion without attachments is ~129 bytes. Attachments and extension fields are
              * bounded by the frame budget ([extensionBytesFor]), not by this reserve.
              */
-            const val ENCODED_HEADER_RESERVE_BYTES: Int = 512 + 4
+            const val ENCODED_HEADER_RESERVE_BYTES: Int = 512 + 4 + LAYOUT_OVERHEAD_BYTES
 
             /** Bytes the extension fields add beyond the empty block in [ENCODED_HEADER_RESERVE_BYTES]. */
             fun extensionBytesFor(replyTo: MessageId?, threadRoot: MessageId?, threadName: String?): Int =
@@ -162,9 +196,35 @@ internal sealed interface DagPayload : MessagePayload {
                 return MessageId(Uuid.fromByteArray(value))
             }
 
-            fun decode(bytes: ByteArray): Text {
-                val reader = ByteReader(bytes)
-                val header = readCommonHeader(reader, DagPayloadType.TEXT)
+            /** Body versions this device reads; a newer one makes the node an [Opaque]. */
+            private fun readsBodyVersion(version: Int): Boolean = version == CURRENT_BODY_VERSION
+
+            internal fun decode(frame: DagFrame): DagPayload {
+                if (!readsBodyVersion(frame.bodyVersion)) return Opaque.decode(frame)
+                val body = readBodyV1(frame.body)
+                val tail = frame.readTail()
+                val byTag = body.extensions.associateBy { it.tag }
+                val header = frame.header
+                return Text(
+                    messageId = header.messageId,
+                    roomId = header.roomId,
+                    senderAccountId = header.senderAccountId,
+                    authorDeviceId = header.authorDeviceId,
+                    prevIds = header.prevIds,
+                    createdAt = header.createdAt,
+                    text = body.text,
+                    attachments = body.attachments,
+                    replyTo = byTag[TAG_REPLY_TO]?.messageId(),
+                    threadRoot = byTag[TAG_THREAD_ROOT]?.messageId(),
+                    threadName = byTag[TAG_THREAD_NAME]?.value?.decodeToString(),
+                    unknownExtensions = body.extensions.filter { it.tag !in KNOWN_TAGS },
+                    authorSignature = tail.signature,
+                ).also { it.received = ReceivedBytes(frame.bytes, tail.signedLength) }
+            }
+
+            private class BodyV1(val text: String, val attachments: List<Attachment>, val extensions: List<WireExtension>)
+
+            private fun readBodyV1(reader: ByteReader): BodyV1 {
                 val text = reader.readString()
                 val count = reader.readInt()
                 require(count >= 0) { "attachment count $count is negative" }
@@ -173,25 +233,7 @@ internal sealed interface DagPayload : MessagePayload {
                     "attachment count $count exceeds the remaining frame"
                 }
                 val attachments = List(count) { Attachment.decode(reader) }
-                val extensions = WireExtensions.read(reader)
-                val authorSignature = reader.readNullableByteArray()
-                reader.requireFullyRead()
-                val byTag = extensions.associateBy { it.tag }
-                return Text(
-                    messageId = header.messageId,
-                    roomId = header.roomId,
-                    senderAccountId = header.senderAccountId,
-                    authorDeviceId = header.authorDeviceId,
-                    prevIds = header.prevIds,
-                    createdAt = header.createdAt,
-                    text = text,
-                    attachments = attachments,
-                    replyTo = byTag[TAG_REPLY_TO]?.messageId(),
-                    threadRoot = byTag[TAG_THREAD_ROOT]?.messageId(),
-                    threadName = byTag[TAG_THREAD_NAME]?.value?.decodeToString(),
-                    unknownExtensions = extensions.filter { it.tag !in KNOWN_TAGS },
-                    authorSignature = authorSignature,
-                )
+                return BodyV1(text, attachments, WireExtensions.read(reader))
             }
         }
 
@@ -236,6 +278,65 @@ internal sealed interface DagPayload : MessagePayload {
             result = 31 * result + payloadType.hashCode()
             return result
         }
+    }
+
+    /**
+     * A `TEXT` node whose body version this device does not know (docs/message-storage.md §2). Its
+     * header is readable, so it is stored, verified, placed in the DAG, advertised and served like any
+     * other node; folds ignore it like [Text], and the GUI shows it as a message from a newer version.
+     * It exists only decoded: [encode] and [signedBytes] are the received bytes, and it is never
+     * re-signed ([withSignature] throws). Equality is received-bytes equality: unlike the field-equal
+     * node types, its fields are only the readable header, so the bytes are the only complete identity it has.
+     */
+    class Opaque(
+        override val messageId: MessageId,
+        override val roomId: RoomId,
+        override val senderAccountId: AccountId,
+        override val authorDeviceId: PeerId,
+        override val prevIds: List<MessageId>,
+        override val createdAt: Instant,
+        val bodyVersion: Int,
+        override val authorSignature: ByteArray?,
+        receivedBytes: ByteArray,
+        signedLength: Int,
+    ) : DagPayload {
+        override val payloadType: DagPayloadType = DagPayloadType.TEXT
+
+        private val received = ReceivedBytes(receivedBytes, signedLength)
+
+        override fun encode(): ByteArray = received.bytes.copyOf()
+
+        override fun signedBytes(): ByteArray = received.signedBytes()
+
+        override fun encodeForAuthorSigning(): ByteArray = signedBytes()
+
+        override fun withSignature(signature: ByteArray): DagPayload =
+            throw UnsupportedOperationException("an opaque node is never re-signed")
+
+        companion object {
+            internal fun decode(frame: DagFrame): Opaque {
+                frame.discardBody()
+                val tail = frame.readTail()
+                val header = frame.header
+                return Opaque(
+                    messageId = header.messageId,
+                    roomId = header.roomId,
+                    senderAccountId = header.senderAccountId,
+                    authorDeviceId = header.authorDeviceId,
+                    prevIds = header.prevIds,
+                    createdAt = header.createdAt,
+                    bodyVersion = frame.bodyVersion,
+                    authorSignature = tail.signature,
+                    receivedBytes = frame.bytes,
+                    signedLength = tail.signedLength,
+                )
+            }
+        }
+
+        override fun equals(other: Any?): Boolean =
+            this === other || (other is Opaque && received.bytes.contentEquals(other.received.bytes))
+
+        override fun hashCode(): Int = received.bytes.contentHashCode()
     }
 
     /** A picture's width and height in pixels as shown (a rotated video's are already swapped). */
@@ -366,33 +467,25 @@ internal sealed interface DagPayload : MessagePayload {
 
         override val payloadType: DagPayloadType = DagPayloadType.GLOBAL_EVENT
 
+        /** Set only by [decode]; deliberately outside the constructor so `copy` drops it. */
+        private var received: ReceivedBytes? = null
+
         override fun withSignature(signature: ByteArray): GlobalEvent = copy(authorSignature = signature)
 
         /** Decodes [eventBytes] into the typed control event (two-level dispatch). */
         fun decodeEvent(): GlobalEventPayload = GlobalEventPayload.decode(eventBytes)
 
-        override fun encode(): ByteArray {
-            val writer = ByteWriter(256 + eventBytes.size + (authorSignature?.size ?: 4))
-            writeCommonHeader(writer)
-            writer.writeByteArray(eventBytes)
-            writer.writeNullableByteArray(authorSignature)
-            return writer.toByteArray()
-        }
+        override fun encode(): ByteArray = received?.bytes?.copyOf() ?: encodeNode(eventBodyBytes(eventBytes), withSignature = true)
 
-        override fun encodeForAuthorSigning(): ByteArray {
-            val writer = ByteWriter(256 + eventBytes.size)
-            writeCommonHeader(writer)
-            writer.writeByteArray(eventBytes)
-            return writer.toByteArray()
-        }
+        override fun signedBytes(): ByteArray = received?.signedBytes() ?: encodeForAuthorSigning()
+
+        override fun encodeForAuthorSigning(): ByteArray = encodeNode(eventBodyBytes(eventBytes), withSignature = false)
 
         companion object {
-            fun decode(bytes: ByteArray): GlobalEvent {
-                val reader = ByteReader(bytes)
-                val header = readCommonHeader(reader, DagPayloadType.GLOBAL_EVENT)
-                val eventBytes = reader.readByteArray()
-                val authorSignature = reader.readNullableByteArray()
-                reader.requireFullyRead()
+            internal fun decode(frame: DagFrame): GlobalEvent {
+                val eventBytes = readEventBody(frame)
+                val tail = frame.readTail()
+                val header = frame.header
                 return GlobalEvent(
                     messageId = header.messageId,
                     senderAccountId = header.senderAccountId,
@@ -400,8 +493,8 @@ internal sealed interface DagPayload : MessagePayload {
                     prevIds = header.prevIds,
                     createdAt = header.createdAt,
                     eventBytes = eventBytes,
-                    authorSignature = authorSignature,
-                )
+                    authorSignature = tail.signature,
+                ).also { it.received = ReceivedBytes(frame.bytes, tail.signedLength) }
             }
         }
     }
@@ -430,25 +523,19 @@ internal sealed interface DagPayload : MessagePayload {
 
         override val payloadType: DagPayloadType = DagPayloadType.ROOM_EVENT
 
+        /** Set only by [decode]; deliberately outside the constructor so `copy` drops it. */
+        private var received: ReceivedBytes? = null
+
         override fun withSignature(signature: ByteArray): RoomEvent = copy(authorSignature = signature)
 
         /** Decodes [eventBytes] into the typed room event (two-level dispatch). */
         fun decodeEvent(): RoomEventPayload = RoomEventPayload.decode(eventBytes)
 
-        override fun encode(): ByteArray {
-            val writer = ByteWriter(256 + eventBytes.size + (authorSignature?.size ?: 4))
-            writeCommonHeader(writer)
-            writer.writeByteArray(eventBytes)
-            writer.writeNullableByteArray(authorSignature)
-            return writer.toByteArray()
-        }
+        override fun encode(): ByteArray = received?.bytes?.copyOf() ?: encodeNode(eventBodyBytes(eventBytes), withSignature = true)
 
-        override fun encodeForAuthorSigning(): ByteArray {
-            val writer = ByteWriter(256 + eventBytes.size)
-            writeCommonHeader(writer)
-            writer.writeByteArray(eventBytes)
-            return writer.toByteArray()
-        }
+        override fun signedBytes(): ByteArray = received?.signedBytes() ?: encodeForAuthorSigning()
+
+        override fun encodeForAuthorSigning(): ByteArray = encodeNode(eventBodyBytes(eventBytes), withSignature = false)
 
         /** Verify path: the bytes whose hash this node's [roomId] must be, if it is a room genesis. */
         fun genesisDerivationBytes(): ByteArray =
@@ -529,12 +616,10 @@ internal sealed interface DagPayload : MessagePayload {
                 return writer.toByteArray()
             }
 
-            fun decode(bytes: ByteArray): RoomEvent {
-                val reader = ByteReader(bytes)
-                val header = readCommonHeader(reader, DagPayloadType.ROOM_EVENT)
-                val eventBytes = reader.readByteArray()
-                val authorSignature = reader.readNullableByteArray()
-                reader.requireFullyRead()
+            internal fun decode(frame: DagFrame): RoomEvent {
+                val eventBytes = readEventBody(frame)
+                val tail = frame.readTail()
+                val header = frame.header
                 return RoomEvent(
                     messageId = header.messageId,
                     roomId = header.roomId,
@@ -543,14 +628,21 @@ internal sealed interface DagPayload : MessagePayload {
                     prevIds = header.prevIds,
                     createdAt = header.createdAt,
                     eventBytes = eventBytes,
-                    authorSignature = authorSignature,
-                )
+                    authorSignature = tail.signature,
+                ).also { it.received = ReceivedBytes(frame.bytes, tail.signedLength) }
             }
         }
     }
 }
 
-private data class MessagePayloadHeader(
+/** The exact bytes a [DagPayload] was decoded from, and how many of them precede the signature field. */
+private class ReceivedBytes(bytes: ByteArray, private val signedLength: Int) {
+    val bytes: ByteArray = bytes.copyOf()
+
+    fun signedBytes(): ByteArray = bytes.copyOfRange(0, signedLength)
+}
+
+internal data class MessagePayloadHeader(
     val messageId: MessageId,
     val roomId: RoomId,
     val senderAccountId: AccountId,
@@ -559,8 +651,84 @@ private data class MessagePayloadHeader(
     val createdAt: Instant,
 )
 
-private fun DagPayload.writeCommonHeader(writer: ByteWriter) {
+/** What follows a node's body: the author signature field and where it starts. */
+internal class DagTail(val signature: ByteArray?, val signedLength: Int)
+
+/**
+ * A received DAG node split into its frozen header and its body. [body] is a reader bounded to exactly
+ * the body's length prefix.
+ */
+internal class DagFrame private constructor(
+    val bytes: ByteArray,
+    val type: DagPayloadType,
+    val header: MessagePayloadHeader,
+    val bodyVersion: Int,
+    private val reader: ByteReader,
+    val body: ByteReader,
+) {
+    /** Skips a body this device cannot read. */
+    fun discardBody() {
+        body.readBytes(body.remaining)
+    }
+
+    /** Requires the body to be fully consumed, then reads the signature field; nothing may follow it. */
+    fun readTail(): DagTail {
+        body.requireFullyRead()
+        val signedLength = reader.position
+        val signature = reader.readNullableByteArray()
+        reader.requireFullyRead()
+        return DagTail(signature, signedLength)
+    }
+
+    companion object {
+        fun read(bytes: ByteArray): DagFrame {
+            val reader = ByteReader(bytes)
+            require(MessagePayloadFamily.fromWireValue(reader.readByte()) == MessagePayloadFamily.DAG) {
+                "Expected DAG payload family"
+            }
+            val formatVersion = reader.readUnsignedByte()
+            require(formatVersion == DagPayload.FORMAT_VERSION) { "Unsupported DAG format version $formatVersion" }
+            val type = DagPayloadType.fromWireValue(reader.readByte())
+            val header = MessagePayloadHeader(
+                messageId = reader.readMessageId(),
+                roomId = RoomId(reader.readUuid()),
+                senderAccountId = AccountId(reader.readString()),
+                authorDeviceId = reader.readPeerId(),
+                prevIds = reader.readMessageIdList(MAX_WIRE_ID_LIST),
+                createdAt = Instant.fromEpochSeconds(reader.readLong()),
+            )
+            val bodyVersion = reader.readUnsignedByte()
+            require(bodyVersion >= DagPayload.CURRENT_BODY_VERSION) { "Unsupported DAG body version $bodyVersion" }
+            val bodyLength = reader.readInt()
+            require(bodyLength in 0..reader.remaining) { "DAG body length $bodyLength exceeds the remaining frame" }
+            return DagFrame(bytes, type, header, bodyVersion, reader, ByteReader(reader.readBytes(bodyLength)))
+        }
+    }
+}
+
+/** Event body version 1: the event bytes. */
+private fun eventBodyBytes(eventBytes: ByteArray): ByteArray {
+    val writer = ByteWriter(4 + eventBytes.size)
+    writer.writeByteArray(eventBytes)
+    return writer.toByteArray()
+}
+
+/** Reads an event node's body; a body version this device does not know fails decode. */
+private fun readEventBody(frame: DagFrame): ByteArray {
+    require(frame.bodyVersion == DagPayload.CURRENT_BODY_VERSION) {
+        "Unsupported ${frame.type.name} body version ${frame.bodyVersion}"
+    }
+    return frame.body.readByteArray()
+}
+
+/**
+ * Writes this node with the current format and body version: everything up to the signature field,
+ * then the signature field when [withSignature].
+ */
+private fun DagPayload.encodeNode(body: ByteArray, withSignature: Boolean): ByteArray {
+    val writer = ByteWriter(128 + body.size + (authorSignature?.size ?: 4))
     writer.writeByte(family.wireValue.toInt())
+    writer.writeByte(DagPayload.FORMAT_VERSION)
     writer.writeByte(payloadType.wireValue.toInt())
     writer.writeMessageId(messageId)
     writer.writeUuid(roomId.value)
@@ -569,23 +737,10 @@ private fun DagPayload.writeCommonHeader(writer: ByteWriter) {
     writer.writeInt(prevIds.size)
     prevIds.forEach { writer.writeMessageId(it) }
     writer.writeLong(createdAt.epochSeconds)
-}
-
-private fun readCommonHeader(reader: ByteReader, expected: DagPayloadType): MessagePayloadHeader {
-    require(MessagePayloadFamily.fromWireValue(reader.readByte()) == MessagePayloadFamily.DAG) {
-        "Expected DAG payload family"
-    }
-    require(DagPayloadType.fromWireValue(reader.readByte()) == expected) {
-        "Expected ${expected.name} payload type"
-    }
-    return MessagePayloadHeader(
-        messageId = reader.readMessageId(),
-        roomId = RoomId(reader.readUuid()),
-        senderAccountId = AccountId(reader.readString()),
-        authorDeviceId = reader.readPeerId(),
-        prevIds = List(reader.readInt()) { reader.readMessageId() },
-        createdAt = Instant.fromEpochSeconds(reader.readLong()),
-    )
+    writer.writeByte(DagPayload.CURRENT_BODY_VERSION)
+    writer.writeByteArray(body)
+    if (withSignature) writer.writeNullableByteArray(authorSignature)
+    return writer.toByteArray()
 }
 
 /** Thread name bounds (protocol constants): a short title, never the message itself. */

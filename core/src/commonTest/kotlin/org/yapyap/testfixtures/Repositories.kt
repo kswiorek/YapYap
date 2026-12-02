@@ -15,7 +15,9 @@ import org.yapyap.orchestrator.store.CausalHoldRepository
 import org.yapyap.orchestrator.store.Gap
 import org.yapyap.orchestrator.store.MessageCursor
 import org.yapyap.orchestrator.store.MessageDeliveryRepository
+import org.yapyap.orchestrator.store.MessageProjection
 import org.yapyap.orchestrator.store.MessageRepository
+import org.yapyap.orchestrator.store.MessageSearchQuery
 import org.yapyap.orchestrator.store.Room
 import org.yapyap.orchestrator.store.RoomMember
 import org.yapyap.orchestrator.store.RoomRepository
@@ -288,6 +290,25 @@ internal class FakeMessageRepository : MessageRepository {
             }
         }
         return messageId in seen
+    }
+
+    /** Mirrors the SQL's visibility, terms and recency order; the fake does not rank by relevance or drop accents. */
+    override suspend fun searchRenderable(query: String, roomId: RoomId?, limit: Int): List<StoredMessage> {
+        val terms = MessageSearchQuery.terms(query)
+        if (terms.isEmpty()) return emptyList()
+        val hits = mutableListOf<StoredMessage>()
+        for (row in byId.values) {
+            val document = MessageProjection.of(row.payload).searchDocument ?: continue
+            if (roomId != null && row.payload.roomId != roomId) continue
+            if (row.verificationState == VerificationState.REJECTED) continue
+            if (!isVisible(row.payload.roomId, row.payload.senderAccountId, row.payload.messageId)) continue
+            val words = MessageSearchQuery.terms("${document.body} ${document.threadName.orEmpty()} ${document.fileNames}")
+                
+            if (terms.all { term -> words.any { it.startsWith(term) } }) hits += row
+        }
+        return hits
+            .sortedWith(compareByDescending<StoredMessage> { it.payload.createdAt }.thenByDescending { it.payload.messageId })
+            .take(limit)
     }
 
     override suspend fun hasMessages(roomId: RoomId): Boolean =

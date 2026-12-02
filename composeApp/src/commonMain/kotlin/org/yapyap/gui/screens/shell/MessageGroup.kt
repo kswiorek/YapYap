@@ -71,8 +71,12 @@ internal fun MessageGroup(row: ChatGroup, context: MessageContext, callbacks: Me
         // One selection per group: drag across its messages, copy with Ctrl+C.
         SelectionContainer {
             Column {
-                row.items.filterIsInstance<MessageDisplayItem.Text>().forEachIndexed { index, item ->
-                    MessageRow(item, showHeader = index == 0, context, callbacks)
+                row.items.forEachIndexed { index, item ->
+                    when (item) {
+                        is MessageDisplayItem.Text -> MessageRow(item, showHeader = index == 0, context, callbacks)
+                        is MessageDisplayItem.Unreadable -> UnreadableRow(item, showHeader = index == 0, context, callbacks)
+                        is MessageDisplayItem.Gap -> Unit
+                    }
                 }
             }
         }

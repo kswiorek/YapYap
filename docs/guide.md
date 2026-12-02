@@ -177,7 +177,7 @@ read-only interfaces that the *reading* layer declares (the router's `DeviceDire
 |----------------------------------------------------------------------|----------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `accounts`, `devices`, `signed_prekeys`                              | orchestrator   | the global fold (`IdentityWriter`); intro seeding of provisional rows (`ProvisionalIdentitySeeder`, onboarding only); this device's own rows and prekeys at setup (`LocalIdentityStore`, identity provisioning) |
 | `one_time_prekeys`, `crypto_sessions`, `crypto_session_skipped_keys` | crypto         | the session manager and its key services                                                                                                                                                                        |
-| `messages`, `message_parents`, `causal_hold`, `message_attachments`  | orchestrator   | the DAG engine (`message_attachments`: the file serve gate's index plus the attachment's file name, MIME type and total bytes, per [`file/design.md`](file/design.md) §9)                                       |
+| `messages`, `message_parents`, `causal_hold`, `message_attachments`, `message_fts`  | orchestrator   | the DAG engine (`message_fts`: the full-text search index, written only with the projection; `message_attachments`: the file serve gate's index plus the attachment's file name, MIME type and total bytes, per [`file/design.md`](file/design.md) §9); the message reprojector rewrites the projected columns of `messages` and the `message_attachments` and `message_fts` rows ([`message-storage.md`](message-storage.md) §4) |
 | `message_deliveries`                                                 | orchestrator   | the delivery tracker                                                                                                                                                                                            |
 | `rooms`, `room_members`                                              | orchestrator   | the room fold; GLOBAL membership: the global fold (the GLOBAL room itself is seeded by the schema)                                                                                                              |
 | `pending_syncs`, `pending_sync_candidate_accounts`                   | orchestrator   | the sync coordinator                                                                                                                                                                                            |
@@ -331,6 +331,9 @@ never a loss.
 - Every envelope is signed by its hop's source. A known source's signature is checked before dedup and
   before any handler; a packet that fails it is dropped unanswered. Only BOOTSTRAP (its content carries its
   own authentication) and the bootstrap dispositions below get through from a source we have no key for.
+- A DAG node's bytes are fixed by its author (see `docs/message-storage.md` §1): a decoded `DagPayload`
+  remembers its received bytes, `encode()` returns them verbatim (storage, sync and relaying never re-encode),
+  and author signatures are verified over `signedBytes()`, the received bytes before the signature field.
 - The sender owns a message until it decrypts on the receiver: there is no inbound hold queue; the sender's
   outbox retry is the only recovery path for undecryptable packets.
 - A received NACK's meaning is a pure function of its reason, decided in one place in the router. Terminal
@@ -411,7 +414,8 @@ Not done yet:
    Use the typed keys, ids and entities (§4, data types), not raw bytes and strings.
 4. **Wire it in the composition root**, with constructor-injected interfaces.
 5. **Wire types go in `protocol`.** A new envelope or payload gets a codec with round-trip tests and an
-   observability profile if it adds routing metadata.
+   observability profile if it adds routing metadata. A DAG body layout change is a new body
+   version with its decoder kept (`docs/message-storage.md` §2).
 6. **Respect the delivery contract** (§6): never ACK before handling, never NACK a `DEFER`, never delete on an
    unknown reason.
 7. **Keep the docs honest.** A change that moves a rule in this guide updates the guide in the same change;

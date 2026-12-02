@@ -39,6 +39,7 @@ import org.yapyap.orchestrator.store.CausalHoldRepository
 import org.yapyap.orchestrator.store.MessageCursor
 import org.yapyap.orchestrator.store.MessageDeliveryRepository
 import org.yapyap.orchestrator.store.MessageRepository
+import org.yapyap.orchestrator.store.MessageSearchQuery
 import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
@@ -550,6 +551,14 @@ internal class DefaultMessagingService(
         return payload.toDisplayItem()
     }
 
+    override suspend fun search(query: String, roomId: RoomId?, limit: Int): List<MessageSearchHit> {
+        require(limit in 1..MessageSearchQuery.MAX_LIMIT) { "limit must be in 1..${MessageSearchQuery.MAX_LIMIT}" }
+        return messageRepository.searchRenderable(query, roomId, limit).mapNotNull { stored ->
+            val item = stored.payload.toDisplayItem() as? MessageDisplayItem.Text ?: return@mapNotNull null
+            MessageSearchHit(stored.payload.roomId, item)
+        }
+    }
+
     override suspend fun openRoom(roomId: RoomId, initialPageSize: Int): RoomMessageWindow =
         openWindow(WindowKey(roomId, threadRoot = null), initialPageSize)
 
@@ -675,6 +684,12 @@ internal class DefaultMessagingService(
             replyTo = replyTo,
             threadRoot = threadRoot,
             threadName = threadName,
+        )
+
+        is DagPayload.Opaque -> MessageDisplayItem.Unreadable(
+            messageId = messageId,
+            accountId = senderAccountId,
+            timestamp = createdAt,
         )
 
         is DagPayload.GlobalEvent,

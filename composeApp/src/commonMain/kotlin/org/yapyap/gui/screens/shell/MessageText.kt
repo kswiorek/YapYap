@@ -45,6 +45,7 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.chat_gap_not_loaded
+import yapyap.composeapp.generated.resources.chat_unreadable_message
 import yapyap.composeapp.generated.resources.mention_unknown_name
 
 
@@ -64,6 +65,12 @@ fun MessageBody(
             MessageEmbeds(item.messageId, item.text, Modifier.padding(top = 4.dp))
             item.attachments.forEach { AttachmentView(it, onError, Modifier.padding(top = 4.dp)) }
         }
+
+        is MessageDisplayItem.Unreadable -> BasicText(
+            stringResource(Res.string.chat_unreadable_message),
+            style = yapType.bodyMd.copy(color = yapColors.textMuted, fontStyle = FontStyle.Italic),
+            modifier = modifier,
+        )
 
         is MessageDisplayItem.Gap -> GapDivider(modifier)
     }

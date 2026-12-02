@@ -35,7 +35,7 @@ class MessageEnvelopeCodecTest {
             authorSignature = testSignature,
         )
         val bytes = original.encode()
-        val decoded = DagPayload.Text.decode(bytes)
+        val decoded = decodeNode<DagPayload.Text>(bytes)
         assertMessagePayloadEquals(original, decoded)
     }
 
@@ -51,7 +51,7 @@ class MessageEnvelopeCodecTest {
             authorSignature = testSignature,
         )
         val bytes = original.encode()
-        val decoded = DagPayload.GlobalEvent.decode(bytes)
+        val decoded = decodeNode<DagPayload.GlobalEvent>(bytes)
         assertGlobalEventPayloadEquals(original, decoded)
     }
 

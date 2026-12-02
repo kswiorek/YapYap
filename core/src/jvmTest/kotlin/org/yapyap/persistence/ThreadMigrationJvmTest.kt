@@ -8,8 +8,9 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.uuid.Uuid
 
-/** Undoes 7.sqm on a store created at today's schema: the thread index and the three mirrored columns go. */
+/** Undoes 8.sqm and then 7.sqm on a store created at today's schema: the thread index and the mirrored columns go. */
 internal fun revertThreadMigration(driver: SqlDriver) {
+    revertDecodeStateMigration(driver)
     listOf(
         "DROP INDEX messages_thread_display_order_idx",
         "ALTER TABLE messages DROP COLUMN reply_to",

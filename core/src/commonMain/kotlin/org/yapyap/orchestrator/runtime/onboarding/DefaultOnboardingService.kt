@@ -10,6 +10,7 @@ import org.yapyap.orchestrator.identity.IdentityReader
 import org.yapyap.orchestrator.onboarding.OnboardingProvider
 import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.protocol.DeviceType
+import org.yapyap.protocol.MAX_WIRE_ID_LIST
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.Intro
 import org.yapyap.protocol.envelopes.Invite
@@ -94,7 +95,7 @@ internal class DefaultOnboardingService(
                 torEndpoint = torEndpoint,
                 // Re-read after publish: the head must include the newcomer's events. Non-null:
                 // publish appended above, so an empty frontier here means storage lost the rows mid-call.
-                dagHeadTipIds = messageRepository.findRoomFrontier(RoomId.GLOBAL)
+                dagHeadTipIds = messageRepository.findRoomFrontier(RoomId.GLOBAL).take(MAX_WIRE_ID_LIST)
                     .map { it.payload.messageId }
                     .ifEmpty { error("global room lost its head after publish") },
             ),

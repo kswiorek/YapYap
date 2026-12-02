@@ -20,6 +20,16 @@ public enum class VerificationState {
     REJECTED,
 }
 
+/**
+ * Whether this device could read a stored message's body (docs/message-storage.md §2). UNREADABLE is a
+ * node whose body version is newer than this device knows ([DagPayload.Opaque]); it is stored and relayed
+ * like any other node and becomes DECODED once an upgrade adds the decoder and the row is reprojected.
+ */
+public enum class DecodeState {
+    DECODED,
+    UNREADABLE,
+}
+
 internal sealed interface MessageDraft {
     data class Text(
         val text: String,

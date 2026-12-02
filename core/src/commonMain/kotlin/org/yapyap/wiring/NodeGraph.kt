@@ -47,6 +47,7 @@ import org.yapyap.orchestrator.store.DefaultMessageDeliveryRepository
 import org.yapyap.orchestrator.store.DefaultMessageRepository
 import org.yapyap.orchestrator.store.DefaultPendingSyncRepository
 import org.yapyap.orchestrator.store.DefaultRoomRepository
+import org.yapyap.orchestrator.store.MessageReprojector
 import org.yapyap.orchestrator.sync.DefaultFrontierSnapshotProvider
 import org.yapyap.orchestrator.sync.DefaultRoomVisibility
 import org.yapyap.orchestrator.sync.DefaultSyncCoordinator
@@ -242,6 +243,8 @@ internal class NodeGraph(
     )
 
     // History, folds and sync
+    // Rewrites the projection of stored messages written by older projection code (docs/message-storage.md §4).
+    private val messageReprojector = MessageReprojector(messageRepository)
     private val dagEngine = DefaultDagEngine(
         messageRepository = messageRepository,
         causalHoldRepository = causalHoldRepository,
@@ -394,6 +397,9 @@ internal class NodeGraph(
     override suspend fun start(onProgress: (BootProgress) -> Unit) {
         onProgress(BootProgress(BootPhase.ROUTER, 0, 0))
         maintenance.start(scope)
+        // Background scan of the stored history; every row ingest writes from here on is already current,
+        // so nothing it must catch up on depends on the router, the pipeline or the DAG engine.
+        messageReprojector.start(scope)
         // The receive engine recovers before routing accepts FILE envelopes: ingest defers until done.
         fileReceiveEngine.start(scope)
         outgoingAttachments.start(scope)

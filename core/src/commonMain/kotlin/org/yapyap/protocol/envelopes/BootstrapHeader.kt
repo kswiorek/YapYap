@@ -4,6 +4,7 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.ByteReader
 import org.yapyap.protocol.ByteWriter
 import org.yapyap.protocol.DeviceType
+import org.yapyap.protocol.MAX_WIRE_ID_LIST
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.identity.AccountIdentity
@@ -202,7 +203,7 @@ internal data class Intro(
     companion object {
         fun decode(reader: ByteReader): Intro {
             val prefix = reader.readBootstrapPayloadPrefix()
-            val dagHeadTipIds = List(reader.readInt()) { reader.readMessageId() }
+            val dagHeadTipIds = reader.readMessageIdList(MAX_WIRE_ID_LIST)
             reader.requireFullyRead()
             return Intro(
                 version = prefix.version,

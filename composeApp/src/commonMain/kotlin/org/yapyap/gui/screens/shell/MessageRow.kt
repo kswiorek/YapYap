@@ -68,6 +68,7 @@ import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
+import org.yapyap.protocol.AccountId
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.msg_action_add_reaction
 import yapyap.composeapp.generated.resources.msg_action_copy_id
@@ -84,6 +85,7 @@ import yapyap.composeapp.generated.resources.thread_default_name
 import yapyap.composeapp.generated.resources.time_am
 import yapyap.composeapp.generated.resources.time_pm
 import kotlin.math.roundToInt
+import kotlin.time.Instant
 
 private val ToolbarButtonSize = 24.dp
 private val MenuWidthEstimate = 220.dp
@@ -168,7 +170,7 @@ internal fun MessageRow(
                 }
                 Column(Modifier.weight(1f)) {
                     if (showHeader) {
-                        DisableSelection { MessageHeader(item, name, context, callbacks) }
+                        DisableSelection { MessageHeader(item.accountId, item.timestamp, name, context, callbacks) }
                     }
                     MessageBody(
                         item, context.names, callbacks.onRoomRef, callbacks.onError,
@@ -218,8 +220,9 @@ internal fun MessageRow(
 
 /** Name and group stamp share a flow row: the stamp drops underneath instead of crushing the name on narrow windows. */
 @Composable
-private fun MessageHeader(
-    item: MessageDisplayItem.Text,
+internal fun MessageHeader(
+    accountId: AccountId,
+    timestamp: Instant,
     name: String,
     context: MessageContext,
     callbacks: MessageCallbacks,
@@ -235,17 +238,17 @@ private fun MessageHeader(
         BasicText(
             name,
             style = yapType.bodyMdMedium.copy(
-                color = if (context.names[item.accountId] == null) colors.textMuted else colors.textStrong,
+                color = if (context.names[accountId] == null) colors.textMuted else colors.textStrong,
                 textDecoration = if (nameHovered) TextDecoration.Underline else null,
             ),
             modifier = Modifier.clickable(interactionSource = nameInteraction, indication = null) {
-                callbacks.onAuthorClick(item.accountId)
+                callbacks.onAuthorClick(accountId)
             },
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
         BasicText(
-            groupStampText(item.timestamp, context.timestamps24h),
+            groupStampText(timestamp, context.timestamps24h),
             style = yapType.bodyXs.copy(color = colors.textMuted),
             maxLines = 1,
         )

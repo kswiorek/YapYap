@@ -9,6 +9,7 @@ import org.yapyap.orchestrator.runtime.message.IncomingMessageEvent
 import org.yapyap.orchestrator.runtime.message.Message
 import org.yapyap.orchestrator.runtime.message.MessageDelivery
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
+import org.yapyap.orchestrator.runtime.message.MessageSearchHit
 import org.yapyap.orchestrator.runtime.message.MessagingService
 import org.yapyap.orchestrator.runtime.message.OutgoingSend
 import org.yapyap.orchestrator.runtime.message.RoomMessageWindow
@@ -71,6 +72,11 @@ class FakeMessagingService : MessagingService {
     }
 
     override suspend fun threads(roomId: RoomId): List<ThreadSummary> = threadList
+
+    /** Search results the GUI test wants [search] to return, whatever the query. */
+    var searchHits: List<MessageSearchHit> = emptyList()
+
+    override suspend fun search(query: String, roomId: RoomId?, limit: Int): List<MessageSearchHit> = searchHits
 
     override suspend fun roomPreview(roomId: RoomId, scanLimit: Int): RoomPreview? = null
 

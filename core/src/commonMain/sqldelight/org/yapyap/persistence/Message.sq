@@ -5,6 +5,7 @@ import org.yapyap.protocol.AccountId;
 import org.yapyap.protocol.RoomId;
 import org.yapyap.protocol.DagPayloadType;
 import org.yapyap.orchestrator.dag.VerificationState;
+import org.yapyap.orchestrator.dag.DecodeState;
 import org.yapyap.protocol.PeerId;
 import org.yapyap.protocol.FileId;
 import org.yapyap.protocol.MessageId;
@@ -41,7 +42,21 @@ CREATE TABLE messages (
     reply_to TEXT AS MessageId,
     thread_root TEXT AS MessageId,
     thread_name TEXT,
+    -- UNREADABLE: the body version is newer than this device reads (DagPayload.Opaque); see docs/message-storage.md.
+    decode_state TEXT AS DecodeState NOT NULL DEFAULT 'DECODED',
+    -- The projection code version that wrote the projected columns above (MessageProjection); rows below the
+    -- current version are rewritten by MessageReprojector. body_text is a TEXT node's text, null otherwise.
+    projection_version INTEGER NOT NULL DEFAULT 0,
+    body_text TEXT,
     FOREIGN KEY (room_id) REFERENCES rooms(room_id)
+);
+
+-- Full-text index over the searchable text of readable TEXT nodes (docs/message-storage.md §5): the
+-- projection's own copy (MessageProjection), written with the row's other projected columns and rebuildable
+-- from the payload bytes. message_id is the messages.message_id string (MessageIdAdapter form).
+CREATE VIRTUAL TABLE message_fts USING fts5(
+    message_id UNINDEXED, body, thread_name, file_names,
+    tokenize = 'unicode61 remove_diacritics 2', prefix = '2 3'
 );
 
 -- DAG parent edges. A message with no rows here is the room's DAG root (genesis).
@@ -97,7 +112,7 @@ LIMIT :limit;
 -- reachable from it. Orphans from ACTIVE authors still render (sprint-2 gap UX).
 -- The cursor always sits on a returned (renderable) row, so pagination is hole-free.
 -- The room's main chat only: messages inside a thread are read by selectRenderableThreadPageDesc.
--- KEEP IN SYNC with selectIsRenderable, selectRenderableThreadPageDesc and selectThreadSummaries
+-- KEEP IN SYNC with selectIsRenderable, selectRenderableThreadPageDesc, selectThreadSummaries and searchRenderable
 -- (same CTE + visibility predicate; SQLDelight has no query fragments).
 selectRenderablePageDesc:
 WITH RECURSIVE
@@ -188,6 +203,42 @@ WHERE m.room_id = :roomId
 GROUP BY m.thread_root
 ORDER BY last_activity DESC;
 
+-- Full-text search over the renderable messages of all chat rooms, or of one room when :roomId is set
+-- (docs/message-storage.md §5). :match is an FTS5 query built by MessageSearchQuery, never raw user input.
+-- Same visibility as selectRenderablePageDesc — KEEP IN SYNC — with the removed/era CTE keyed per room so one
+-- statement serves every room: ACTIVE authors render; REMOVED authors only inside their removal node's ancestor
+-- closure; never-members never; REJECTED never. Rooms whose genesis has not folded (UNKNOWN) are left out, as
+-- the room list does. Best bm25 match first, then newest.
+-- Cost: the era walk covers only REMOVED members of rooms that hold a match (the first removed.room_id subquery),
+-- not every removed member of every room; visibility is unchanged because a hit's room is always in that set.
+searchRenderable:
+WITH RECURSIVE
+removed(room, account, node) AS (
+    SELECT room_id, account_id, removal_node_id FROM room_members
+    WHERE (:roomId IS NULL OR room_id = :roomId) AND status = 'REMOVED' AND removal_node_id IS NOT NULL
+      AND room_id IN (SELECT hit.room_id FROM message_fts JOIN messages hit ON hit.message_id = message_fts.message_id
+                      WHERE message_fts MATCH :match)
+),
+era(room, account, node) AS (
+    SELECT room, account, node FROM removed
+    UNION
+    SELECT era.room, era.account, mp.parent_id
+    FROM message_parents mp JOIN era ON mp.message_id = era.node
+)
+SELECT m.* FROM message_fts f
+JOIN messages m ON m.message_id = f.message_id
+JOIN rooms r ON r.room_id = m.room_id
+WHERE message_fts MATCH :match
+  AND (:roomId IS NULL OR m.room_id = :roomId)
+  AND r.type != 'UNKNOWN'
+  AND m.verification_state != 'REJECTED'
+  AND (EXISTS (SELECT 1 FROM room_members rm
+               WHERE rm.room_id = m.room_id AND rm.account_id = m.sender_account_id AND rm.status = 'ACTIVE')
+       OR EXISTS (SELECT 1 FROM era
+                  WHERE era.room = m.room_id AND era.account = m.sender_account_id AND era.node = m.message_id))
+ORDER BY bm25(message_fts), m.created_at_epoch_seconds DESC, m.message_id DESC
+LIMIT :limit;
+
 -- Single-message render check for the live ingest path (window inserts and the
 -- incoming-message event never go through a page query). Same CTE + visibility
 -- predicate as selectRenderablePageDesc — KEEP IN SYNC.
@@ -231,11 +282,28 @@ INSERT OR IGNORE INTO messages (
     ancestry_complete,
     reply_to,
     thread_root,
-    thread_name
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    thread_name,
+    decode_state,
+    projection_version,
+    body_text
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 selectMessageById:
 SELECT * FROM messages WHERE message_id = ?;
+
+-- Reprojection scan (docs/message-storage.md §4): one keyset page of rows projected below :currentVersion, by message_id.
+-- Rows that fail to decode stay below the version; the cursor moves past them.
+selectStaleProjections:
+SELECT message_id, message_payload FROM messages
+WHERE projection_version < :currentVersion
+  AND (:after IS NULL OR message_id > :after)
+ORDER BY message_id
+LIMIT :limit;
+
+updateProjection:
+UPDATE messages
+SET decode_state = ?, projection_version = ?, body_text = ?, reply_to = ?, thread_root = ?, thread_name = ?
+WHERE message_id = ?;
 
 -- Chainable frontier (covering antichain): VERIFIED messages that no VERIFIED
 -- message references as a parent. Used by DagEngine.append and as the sync/ping
@@ -337,6 +405,17 @@ DELETE FROM causal_hold WHERE orphaned_message_id = ?;
 insertMessageAttachment:
 INSERT OR IGNORE INTO message_attachments (message_id, file_id, file_name, mime_type, total_bytes)
 VALUES (?, ?, ?, ?, ?);
+
+-- Search rows (message_fts): delete-then-insert per projection. message_id is UNINDEXED, so a delete scans the
+-- table: reprojection deletes a whole batch in one statement; a new message has no row to delete.
+deleteMessageFts:
+DELETE FROM message_fts WHERE message_id IN :messageIds;
+
+insertMessageFts:
+INSERT INTO message_fts (message_id, body, thread_name, file_names) VALUES (?, ?, ?, ?);
+
+deleteMessageAttachments:
+DELETE FROM message_attachments WHERE message_id = ?;
 
 selectMessageIdsByFileId:
 SELECT message_id FROM message_attachments WHERE file_id = ?;

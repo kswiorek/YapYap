@@ -67,12 +67,12 @@ class WireExtensionsTest {
             threadRoot = MessageId(Uuid.random()),
             threadName = "Release plan ✨",
         )
-        assertEquals(original, DagPayload.Text.decode(original.encode()))
+        assertEquals(original, decodeNode<DagPayload.Text>(original.encode()))
     }
 
     @Test
     fun text_noExtensions_decodesNullFields() {
-        val decoded = DagPayload.Text.decode(text().encode())
+        val decoded = decodeNode<DagPayload.Text>(text().encode())
         assertNull(decoded.replyTo)
         assertNull(decoded.threadRoot)
         assertNull(decoded.threadName)
@@ -87,7 +87,7 @@ class WireExtensionsTest {
             unknown = listOf(WireExtension(7, byteArrayOf(9, 8, 7)), WireExtension(40_000, ByteArray(0))),
         )
         val bytes = original.encode()
-        val decoded = DagPayload.Text.decode(bytes)
+        val decoded = decodeNode<DagPayload.Text>(bytes)
         assertEquals(original.unknownExtensions, decoded.unknownExtensions)
         assertContentEquals(bytes, decoded.encode())
         assertContentEquals(original.encodeForAuthorSigning(), decoded.encodeForAuthorSigning())
@@ -169,7 +169,7 @@ class WireExtensionsTest {
     @Test
     fun attachment_pixelSize_roundTrips() {
         val original = text(attachments = listOf(attachment(DagPayload.PixelSize(1920, 1080)), attachment()))
-        assertEquals(original, DagPayload.Text.decode(original.encode()))
+        assertEquals(original, decodeNode<DagPayload.Text>(original.encode()))
     }
 
     @Test
@@ -178,7 +178,7 @@ class WireExtensionsTest {
             attachments = listOf(attachment(DagPayload.PixelSize(640, 480), listOf(WireExtension(9, byteArrayOf(1))))),
         )
         val bytes = original.encode()
-        assertContentEquals(bytes, DagPayload.Text.decode(bytes).encode())
+        assertContentEquals(bytes, decodeNode<DagPayload.Text>(bytes).encode())
     }
 
     @Test

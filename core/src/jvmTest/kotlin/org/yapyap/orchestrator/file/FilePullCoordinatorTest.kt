@@ -922,6 +922,7 @@ class FilePullCoordinatorTest {
         override suspend fun threadSummaries(roomId: RoomId, threadRoot: MessageId?): List<ThreadSummary> =
             error("not used")
 
+        override suspend fun searchRenderable(query: String, roomId: RoomId?, limit: Int): List<StoredMessage> = error("not used")
         override suspend fun isRenderable(roomId: RoomId, messageId: MessageId): Boolean = error("not used")
         override suspend fun findAllInRoom(roomId: RoomId): List<StoredMessage> = error("not used")
         override suspend fun findFoldableInRoom(roomId: RoomId): List<StoredMessage> = error("not used")
