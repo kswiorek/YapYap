@@ -119,8 +119,8 @@ decrypt-and-handle; DEFER is silent (never NACKed).
 
 ## Database Schema
 
-Schema diagram: `docs/db schema.mmd`. Sources of truth are the 23 `.sq`/`.sqm` files under `core` persistence with 6
-numbered migrations. Per-table data ownership (guide §4) is enforced by `ArchitectureTest`.
+Schema diagram: `docs/db schema.mmd`. Sources of truth are the 17 `.sq` files under `core` persistence; there are currently no `.sqm`
+migrations (removed temporarily before the first release, to return later). Per-table data ownership (guide §4) is enforced by `ArchitectureTest`.
 
 ## Configuration
 

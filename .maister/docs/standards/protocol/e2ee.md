@@ -1,24 +1,29 @@
 ## E2EE
 
-The end-to-end encryption layer: X3DH epochs, Double Ratchet, session lifecycle. The authoritative source for this file
+The end-to-end encryption layer: X3DH, Double Ratchet, session lifecycle, prekey lifecycle. The authoritative source for this file
 is docs/e2ee.md, which documents the implemented design (session model, hardening, test coverage) — this is a deliberate
 serverless, offline-first adaptation of the Signal design for a small trusted mesh, not a byte-for-byte Signal Protocol
 implementation.
 
-### Epoch model: 3-DH first contact, optional in-band 4-DH upgrade
+### One session lane per peer: 3-DH first contact, 4-DH later
 
-Sessions use per-peer-device-pair epochs. Epoch 1 is 3-DH — first contact while the responder may be offline; no
-one-time prekey (OPK) required upfront. Epoch 2 is an optional 4-DH upgrade after the responder offers an OPK in-band
-over the epoch-1 ratchet. Both sides can stay on 3-DH indefinitely (fail-soft).
+Each peer device pair has exactly one session lane; there are no session epochs and no in-band upgrade. The first
+session between two devices is 3-DH (first contact while the responder may be offline; no one-time prekey needed up
+front); every later session is 4-DH when the initiator holds an offer — the one-time prekey (OPK) the peer reserved for
+it — and 3-DH again only if it holds none. `X3dhMode` is recorded per session generation and on the wire.
 
-Sources: docs (e2ee.md — Session model / Epochs) · confidence 88.
+Sources: docs (e2ee.md — Session model; Key lifecycle) · confidence 90.
 Evidence:
 
-- e2ee.md: the epoch table — epoch 1 = 3-DH "First contact while responder may be offline. No one-time prekey (OPK)
-  required upfront."; epoch 2 = 4-DH "Optional upgrade after responder offers an OPK in-band over the epoch-1 ratchet."
+- e2ee.md (Session model): "Each peer device pair has **one session lane**. The first session between two devices
+  starts with a 3-DH X3DH handshake; every later one is 4-DH, using the one-time prekey the peer reserved for us (3-DH
+  again only if we hold no offer)."
+- e2ee.md (Key lifecycle, one session lane per peer): "`sessionEpoch` leaves the wire (`SessionWireFrame`,
+  `X3dhWireInfo`) and the schema; each generation records its `X3dhMode`. Gone with it: `SessionStatus.PENDING`,
+  promotion, cross-epoch supersede, `pendingEpoch2Retention`, `offeredOpkRetention`, `SessionUpgradePolicy`,
+  `OpkOfferBinding`, the epoch-2 SPK pin."
 - e2ee.md: "This is **not** a byte-for-byte Signal Protocol implementation. It is a serverless, offline-first adaptation
   for a small trusted mesh without a central prekey bundle server."
-- e2ee.md (Fail-soft OPK policy): "Both sides can stay on 3-DH indefinitely."
 
 ### YapYap-specific HKDF labels
 
@@ -57,85 +62,109 @@ Evidence:
   ChaCha20-Poly1305 AAD" and "Tampering with any header field causes AEAD verification failure rather than silent
   corruption."
 
-### Fresh ephemeral on epoch-2 upgrade
+### Canonical session invariant, sessionGeneration and the initiator high-water mark
 
-`createEpoch2AsInitiator` generates a new ephemeral key pair for 4-DH; it must not reuse the epoch-1 ephemeral that was
-already sent in cleartext in the first `outerHandshake`.
+At most one canonical row per peer, enforced by a partial unique index in `Crypto.sq`. A `sessionGeneration` counter
+(per peer and role; on wire via `SessionWireFrame` + `X3dhWireInfo`) distinguishes successive cryptographic sessions
+with the same peer; each generation is a separate `crypto_sessions` row — a new bootstrap bumps the generation instead
+of overwriting superseded rows. A handshake's generation counts the peer's initiator sessions, so it is compared only
+with our latest RESPONDER generation for that peer. Our own initiator generations come from a per-peer high-water mark
+in `crypto_session_generations`, so pruning old rows never hands out a number the peer may still hold a responder row
+for. Superseded rows are retained for `supersededSessionRetention` from supersede time (and stay decryptable until
+pruned); idle canonical rows are superseded after `canonicalIdleSupersede`. When the peer starts a new session, our
+older RESPONDER rows are superseded.
 
-Sources: docs (e2ee.md — Fresh ephemeral on epoch-2 upgrade) · confidence 89.
+Sources: docs (e2ee.md — Session generation; Session lifecycle) · confidence 91.
 Evidence:
 
-- e2ee.md: "`createEpoch2AsInitiator` generates a **new** ephemeral key pair for 4-DH. It does not reuse the epoch-1
-  ephemeral that was already sent in cleartext in the first `outerHandshake`."
-
-### Canonical session invariant and sessionGeneration
-
-At most one ACTIVE canonical row per `(peer, sessionEpoch)`, enforced by a partial unique index in `Crypto.sq`. A
-`sessionGeneration` counter distinguishes successive cryptographic sessions with the same peer (on wire via
-`SessionWireFrame` + `X3dhWireInfo`); each generation is a separate `crypto_sessions` row — new bootstrap bumps
-generation instead of overwriting superseded rows. Epoch-2 initiator rows start PENDING until promoted; abandoned
-PENDING rows are deleted after `pendingEpoch2RetentionSeconds`; superseded rows are retained for
-`supersededRetentionSeconds` from supersede time and stay decryptable until pruned.
-
-Sources: docs (e2ee.md — Session lifecycle) · confidence 90.
-Evidence:
-
-- e2ee.md: "**Canonical invariant** — at most one `ACTIVE` canonical row per `(peer, sessionEpoch)`; partial unique
-  index in `Crypto.sq`."
-- e2ee.md: "**`sessionGeneration`** — on wire (`SessionWireFrame` + `X3dhWireInfo`) and in `CryptoSessionMeta`; new
-  bootstrap bumps generation instead of overwriting superseded rows."
-- e2ee.md: "Abandoned `PENDING` epoch-2 rows are **deleted** by `DefaultCryptoHousekeeping` after
-  `pendingEpoch2RetentionSeconds` (default 2 days, aligned with offer TTL)."
+- e2ee.md: "**Canonical invariant** — at most one canonical row per peer; partial unique index in `Crypto.sq`."
+- e2ee.md: "**`sessionGeneration`** — on wire (`SessionWireFrame` + `X3dhWireInfo`) and in `CryptoSessionMeta`; a new
+  bootstrap bumps the generation instead of overwriting superseded rows."
+- e2ee.md (Session generation): "A handshake's generation counts the **peer's** initiator sessions, so it is compared
+  only with our latest RESPONDER generation for that peer" and "Our initiator generations come from a per-peer
+  high-water mark (`crypto_session_generations`), so pruning old rows never hands out a number the peer may still hold
+  a responder row for."
+- e2ee.md: "**Retention** — superseded rows are kept for `supersededSessionRetention` from supersede time …, then
+  deleted; idle canonical rows are superseded after `canonicalIdleSupersede`."
 
 ### Handshake attaches while the peer has not replied (recvMessageNumber == 0)
 
 The initiator attaches `outerHandshake` on each send until the peer has replied (`recvMessageNumber == 0` on the
-initiator session), for epoch 1 and 2 — so a lost first message or out-of-order delivery still lets the peer bootstrap.
+initiator session), — so a lost first message or out-of-order delivery still lets the peer bootstrap.
 
 Sources: docs (e2ee.md — P0.2, Fixed) · confidence 90.
 Evidence:
 
 - e2ee.md: "`shouldAttachOutboundWire` attaches `outerHandshake` while the initiator has **`recvMessageNumber == 0`**
-  (peer has not yet replied on that session), for epoch 1 and 2."
+  (peer has not yet replied on that session)."
 
 ### Wire metadata cross-validation at bootstrap
 
-`bootstrapFromFrame` must cross-validate: `frame.sessionEpoch == wire.sessionEpoch`;
-`frame.sessionGeneration == wire.sessionGeneration`; wire mode consistency with epoch (THREE_DH for epoch 1, FOUR_DH for
-epoch 2); and the epoch-2 SPK pin — `bootstrapEpoch2Responder` requires
-`wire.signedPreKeyId == epoch1.meta.handshakeSpkId` before OPK consume.
+`bootstrapFromFrame` must cross-validate: `frame.sessionGeneration == wire.sessionGeneration`, and the handshake mode
+(`X3dhHandshake.responderCompute*` re-check it). A `FOUR_DH` handshake must name a one-time prekey reserved for its
+sender, otherwise `UnknownOneTimePreKey` (`PERMANENT`). A handshake naming a signed prekey we no longer hold (retired
+and deleted, or never ours) throws `UnknownSignedPreKey` (`PERMANENT`) — never a silent `DEFER` retried until expiry.
 
-Sources: docs (e2ee.md — P0.3, Fixed) · confidence 89.
+Sources: docs (e2ee.md — Wire metadata validation; SPK rotation) · confidence 90.
 Evidence:
 
-- e2ee.md: "`frame.sessionEpoch == wire.sessionEpoch` — validated in `bootstrapFromFrame`." plus the generation and mode
-  consistency checks.
-- e2ee.md: "**Epoch-2 SPK pin** — `bootstrapEpoch2Responder` requires
-  `wire.signedPreKeyId == epoch1.meta.handshakeSpkId` before OPK consume."
+- e2ee.md (backlog 3): "`frame.sessionGeneration == wire.sessionGeneration` — validated in `bootstrapFromFrame`";
+  "a `FOUR_DH` handshake must name a one-time prekey reserved for its sender (`UnknownOneTimePreKey` → `PERMANENT`
+  otherwise)."
+- e2ee.md (SPK rotation): "A handshake naming an SPK we do not hold … throws `CryptoSessionException.UnknownSignedPreKey`,
+  mapped to a `PERMANENT` verdict."
 
-### OPK lifecycle and offer binding
+### Signed-prekey rotation is a global event with a status lifecycle
 
-OPK state machine on `one_time_prekeys`: ALLOCATED → OFFERED → CONSUMED; consume requires OFFERED; offered OPKs are
-pruned after a TTL. The same OPK is re-offered on every epoch-1 outbound message until epoch 2 is confirmed. Upgrade
-offers are accepted only when decrypting on a canonical ACTIVE epoch-1 initiator session with matching generation and a
-valid 32-byte `sessionBinding`; invalid offers are ignored (plaintext still delivered). Fail-soft: skip the offer when
-OPK allocation/mark fails; both sides can stay on 3-DH indefinitely.
+An SPK rotates by a device-authored global event `SetSignedPreKey(publicKey, signature)` (the SPK id derives from the
+public key; the signature is the device signing key over it). The fold accepts it only if the author device is ACTIVE at
+the event's position and not cut off by a revocation seal and the signature verifies; a device's current SPK is its last
+valid `SetSignedPreKey` in canonical order, else the SPK from its `AddDevice`. `signed_prekeys.status` is PENDING →
+ACTIVE → RETIRED → deleted, with exactly one ACTIVE per device; ACTIVE is entered only when the fold commits the event,
+and `retired_at` starts the grace period (`retiredSignedPreKeyRetention` > `binaryEnvelopeLifetime` and
+`fileTransferTtl`, checked in `ConfigInvariants`). Peer rows have no grace period. An initiator whose unreplied
+handshake names a stale peer SPK supersedes the session and bootstraps a new generation on the current one.
 
-Sources: docs (e2ee.md — P1.5, P1.6) · confidence 89.
+Sources: docs (e2ee.md — Key lifecycle, SPK rotation; global events.md §7) · confidence 90.
 Evidence:
 
-- e2ee.md: "`OpkStatus` on `one_time_prekeys`: `ALLOCATED` → `OFFERED` → `CONSUMED`. … `consume(opkId)` requires
-  `OFFERED`."
-- e2ee.md: "`maybeUpgradeToEpoch2` accepts offers only when decrypting on **canonical `ACTIVE` epoch-1 initiator**
-  session with matching generation and valid `sessionBinding`; invalid offers are ignored (plaintext still delivered)."
-- e2ee.md: "Bob **re-offers the same OPK** on every epoch-1 outbound message until epoch-2 is confirmed"; "**Fail-soft
-  OPK policy:** Bob skips `OpkOffer` attachment when OPK allocation/mark fails."
+- e2ee.md: "Distribution — a global event, `SetSignedPreKey(publicKey, signature)`, authored by the device whose SPK it
+  is"; the fold rule and the state table `PENDING` / `ACTIVE` / `RETIRED` / deleted.
+- e2ee.md: "Initiator — reset on a stale SPK … it compares the session's `handshakeSpkId` with the peer's current SPK. If
+  they differ it supersedes the session and bootstraps a new generation on the current SPK."
+- e2ee.md: "`retiredSignedPreKeyRetention` > `binaryEnvelopeLifetime` and > `fileTransferTtl`".
+
+### One-time prekeys are reserved per peer device for the next session
+
+The responder keeps exactly one OPK reserved per peer device it has a session with (`one_time_prekeys.reserved_for`,
+status RESERVED, unique per peer), reserved lazily on first encrypt and attached as an `OpkOffer(opkId, opkPublicKey)`
+inside the ratchet plaintext (`WithOpkOffer`) of every outbound message until used. There is no time-based prune; a
+reservation ends only when used or when its peer is banned. Use is atomic: marking it CONSUMED and saving the
+bootstrapped session are one transaction, the keyring entry is deleted right after, and the row only once the keyring
+entry is confirmed gone. The initiator stores the latest offer per peer device in `peer_one_time_prekeys` (outside the
+session rows, so it survives session pruning), checks that `opkId` derives from `opkPublicKey`, ignores an offer any of
+its stored initiator sessions already used, and runs 4-DH with it on the next bootstrap it must perform (never on first
+contact), deleting the stored offer.
+
+Sources: docs (e2ee.md — Key lifecycle, One-time prekeys: reserved for the next session) · confidence 90.
+Evidence:
+
+- e2ee.md: "keeps exactly **one OPK reserved per peer device** he has a session with — `one_time_prekeys.reserved_for`
+  + status `RESERVED`, unique per peer"; "**No time-based prune.** The count is bounded by the network (one per peer
+  device)."
+- e2ee.md: "**Atomic use:** marking it `CONSUMED` and saving the bootstrapped session are one transaction."
+- e2ee.md: "keeps the latest offer per peer in a crypto-owned table, `peer_one_time_prekeys` (one row per peer device),
+  outside the session rows so it survives session pruning"; "Offer shape: `OpkOffer(opkId, opkPublicKey)` … Alice
+  checks that `opkId` derives from `opkPublicKey` and ignores the offer otherwise."
+- e2ee.md (failure table): an unreplied 4-DH session naming key X when an offer for a different key Y arrives is
+  superseded and a new generation bootstraps with Y.
 
 ### Simultaneous initiation resolved by device-id tie-break
 
 When both peers send a first message before either receives the other's, a lexicographic device-id tie-break decides
 roles: the lower ID becomes the canonical responder, the higher ID keeps the canonical initiator; rogue duplicate rows
-are marked SUPERSEDED.
+are marked SUPERSEDED. The tie-break decides only a true simultaneous start (our own initiator session still unreplied);
+an established initiator session of ours is one the peer abandoned and is superseded.
 
 Sources: docs (e2ee.md — P0.1, Fixed) · confidence 89.
 Evidence:
@@ -180,7 +209,7 @@ Evidence:
 are fixed at provision time and never rotated in place on an existing device record. New keys for a user mean a new
 device (new `device_id`, new roster entry, fresh X3DH sessions). Compromise is handled by banning/retiring the old
 device (sessions for that peer_device_id are pruned or wiped); in-place IK/encryption-key replacement on the same
-`device_id` is unsupported — indistinguishable from roster MITM. SPK rotation is a separate deferred concern;
+`device_id` is unsupported — indistinguishable from roster MITM. Only prekeys rotate (SPK rotation above);
 `sessionGeneration` bumps handle crypto-session lifecycle only.
 
 Sources: docs (e2ee.md — Immutable device identity; guide.md §7; global events.md §3) · confidence 92.
@@ -196,7 +225,7 @@ Evidence:
 
 ### Cleartext outerHandshake is a conscious design choice
 
-X3DH public material (ephemeral key, signed prekey ID, epoch, mode) is sent in `SessionWireFrame.outerHandshake` outside
+X3DH public material (ephemeral key, signed prekey ID, generation, mode) is sent in `SessionWireFrame.outerHandshake` outside
 the ratchet ciphertext and is not confidential — required by X3DH itself. On a direct send the origin's hop signature
 covers it; on a relayed one the origin's authorship rests on the handshake and ratchet: a frame decrypts only under keys
 derived from the origin's identity key, which a relay never holds, so tampering yields a decrypt failure, never a
@@ -209,13 +238,18 @@ Evidence:
   secret. The block is **not confidential** … a frame decrypts only under keys derived from the origin's identity key,
   which a relay never holds."
 
-### SessionUpgradePolicy gates epoch-2 in production wiring
+### Banned peers' crypto state is forgotten, with no key rotation
 
-`DefaultCryptoSessionManager` defaults to `SessionUpgradePolicy.NEVER` during early development; production wiring
-should enable `OFFER_OPK_ON_FIRST_EPOCH1_REPLY` when the upgrade path is ready.
+A ban triggers no key rotation: encryption is per device pair, so a banned device holds nothing that opens other
+devices' future traffic, and the exposure window is bounded by ban propagation. On the crypto side, crypto maintenance
+deletes the `crypto_sessions` of every peer whose device is `BANNED` on its next tick, together with the OPK reserved
+for it and any offer it made to us (`peer_one_time_prekeys`); the router already drops inbound envelopes from banned
+sources and fan-out excludes them.
 
-Sources: docs (e2ee.md — `SessionUpgradePolicy`) · confidence 84.
+Sources: docs (e2ee.md — Bans and keys; backlog 12) · confidence 90.
 Evidence:
 
-- e2ee.md: "`DefaultCryptoSessionManager` defaults to `SessionUpgradePolicy.NEVER` during early development. Production
-  wiring should enable `OFFER_OPK_ON_FIRST_EPOCH1_REPLY` when the upgrade path is ready."
+- e2ee.md (Bans and keys): "every device forgets the banned peer — its `crypto_sessions`, the OPK reserved for it, and
+  any OPK it reserved for us (crypto maintenance sweeps peers whose device row is `BANNED`)."
+- e2ee.md: "Rotating anyone's SPK changes nothing (the banned device only knew public halves). The exposure window after
+  a ban is bounded by **ban propagation**, not by key rotation."

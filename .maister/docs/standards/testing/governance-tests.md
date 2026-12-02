@@ -40,24 +40,28 @@ Evidence:
   fragments)."
 - room events.md §8 (step 5): "negative tests for the hide-policy (done-criteria d3)."
 
-### E2EE required-test matrix (tamper, reorder, race, pinning)
+### E2EE required-test matrix (tamper, reorder, race, key lifecycle)
 
-The E2EE layer's documented test coverage is normative: X3DH 3-DH/4-DH agreement and SPK/OPK mismatch rejection; ratchet
-round-trip, out-of-order, snapshot restore, header/body tamper rejection; session-manager simultaneous init, handshake
-re-attach, epoch-2 upgrade/binding/re-offer, confirmation supersede, housekeeping; OPK lifecycle and expired-offer
-prune; AEAD tamper rejection. Specific named tests are cited in the doc for each hardening behavior (e.g.
-`decrypt_rejectsTampered*`, `epoch2_bootstrap_rejectsMismatchedSignedPreKeyId`).
+The E2EE layer's documented test coverage is normative (the unit and integration tables in docs/e2ee.md): X3DH
+3-DH/4-DH agreement and SPK/OPK id mismatch rejection; ratchet round-trip, out-of-order, snapshot restore, header/body
+tamper rejection; session-manager bootstrap, `FOUR_DH` rejection without a reserved OPK, simultaneous init, handshake
+re-attach, generation reset, idle supersede, superseded late decrypt and per-generation retention prune; crypto
+maintenance forgetting banned peers; the SQL session store (canonical invariant, `latestGeneration`, `deletePeer`); AEAD
+and AAD tamper rejection. Key-lifecycle changes (SPK rotation, OPK reservation) extend this matrix in the same change.
+Specific named tests are cited in the doc for each hardening behavior (e.g. `decrypt_rejectsTampered*`,
+`simultaneousInit_bothDecryptAndContinue`, `idleSupersede_newGenerationHandshakeRoundTrip`).
 
-Sources: docs (e2ee.md — Test coverage) · confidence 87.
+Sources: docs (e2ee.md — Test coverage) · confidence 88.
 Evidence:
 
-- e2ee.md (Test coverage): "`DoubleRatchetSessionTest` | Round-trip, bidirectional, out-of-order, snapshot restore, skip
-  gap limit, header/body tamper rejection" plus the integration-test backlog table where P0/P1 rows are marked done with
-  named tests.
+- e2ee.md (Unit tests): the `X3dhHandshakeTest`, `DoubleRatchetSessionTest`, `DefaultCryptoSessionManagerTest`,
+  `CryptoMaintenanceTest`, `DefaultCryptoSessionStoreJvmTest` and `KmpCryptoProviderTest` rows.
+- e2ee.md (Integration tests): rows marked done with named tests — `simultaneousInit_bothDecryptAndContinue`,
+  `firstMessageLost_secondMessageStillCarriesHandshake`, `message2ArrivesBeforeMessage1_bobBootstrapFromSecond`,
+  `bootstrap_fourDhHandshake_rejectedWithHandshakeMismatch`, `idleSupersede_newGenerationHandshakeRoundTrip`,
+  `supersededSession_stillDecryptsLateGen1Message`, `peerMaintenance_pruneRespectsRetention_perGeneration`.
 - e2ee.md (Ratchet header AAD): "Tests: `DoubleRatchetSessionTest` — `decrypt_rejectsTampered*` and
   `decrypt_outOfOrder_rejectsTamperedHeaderOnSkippedMessage`."
-- e2ee.md (P0.3): "Tests: `epoch1_bootstrap_rejectsMismatchedWireSessionEpoch`,
-  `epoch2_bootstrap_rejectsMismatchedSignedPreKeyId`."
 
 ### Paired fold fuzzers re-run on any seal fix; extractions proven unchanged
 

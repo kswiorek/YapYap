@@ -90,7 +90,8 @@ ArchitectureTest enforcement with a debt list that only shrinks.
 
 Every table has exactly one owning layer, folds are the only writers of chain-derived state (services publish events),
 router reachability data never enters the identity model, the full IdentityStore is held only by the composition root,
-generated SQLDelight queries stay in their owner's package.
+generated SQLDelight queries stay in their owner's package; the ownership excerpt lists the crypto tables
+(crypto_session_generations, peer_one_time_prekeys) and the orchestrator's message_fts.
 
 #### Data Types (`standards/architecture/data-types.md`)
 
@@ -149,11 +150,14 @@ docs/file/orchestrator-cleanup.md + docs/file/code-review-report.md for the orch
 
 #### E2EE (`standards/protocol/e2ee.md`)
 
-Session epochs (3-DH first contact, optional in-band 4-DH upgrade), YapYap-specific HKDF labels, Signal-aligned ratchet
-bootstrap, ratchet header authenticated via AEAD AAD, canonical session invariant and sessionGeneration, handshake
-re-attach until reply, wire metadata cross-validation, OPK lifecycle, device-id tie-break for simultaneous init,
-transactional ratchet decrypt, decode bounds as protocol constants, immutable device identity, cleartext outerHandshake
-as a conscious choice.
+One session lane per peer (3-DH first contact, 4-DH once the peer's reserved one-time prekey is held; no epochs or
+in-band upgrade), YapYap-specific HKDF labels, Signal-aligned ratchet bootstrap, ratchet header authenticated via AEAD
+AAD, canonical session invariant with sessionGeneration and the crypto_session_generations initiator high-water mark,
+handshake re-attach until reply, wire metadata cross-validation (UnknownSignedPreKey/UnknownOneTimePreKey are PERMANENT),
+signed-prekey rotation via SetSignedPreKey (PENDING/ACTIVE/RETIRED, one ACTIVE per device), one-time prekeys reserved
+per peer device (one_time_prekeys.reserved_for, peer_one_time_prekeys offers), banned peers' sessions forgotten by crypto
+maintenance, device-id tie-break for simultaneous init, transactional ratchet decrypt, decode bounds as protocol
+constants, immutable device identity, cleartext outerHandshake as a conscious choice.
 
 ### Global Standards
 
@@ -289,7 +293,8 @@ The event-chain rules from docs/global events.md and docs/room events.md: GLOBAL
 identity/RBAC, canonical-order folds, authenticity-only verdicts, verificationPolicy tiers, engine as sole verdict
 writer, revocation seals the frontier, validity-paradox doctrine, self-certifying ids, removal as status flip,
 store-don't-drop, no positional checks, merge commits, render-time membership visibility in SQL, read direction, sync
-candidate rules, sibling folds with paired fuzzers, dedicated genesis method, out-of-band INVITE.
+candidate rules, sibling folds with paired fuzzers, dedicated genesis method, out-of-band INVITE; the commit merge
+preserves local signed_prekeys rows only (one_time_prekeys is crypto-owned, not fold state).
 
 #### Transport (`standards/backend/transport.md`)
 
@@ -348,7 +353,8 @@ expression-body runTest/runBlocking functions with deterministic doubles control
 #### Governance Tests (`standards/testing/governance-tests.md`)
 
 Codec round-trip tests for every new wire type, negative-test discipline for verification and visibility (per-path
-tests), the E2EE required-test matrix, paired fold fuzzers re-run on any seal fix, live integration tests opt-in via
+tests), the E2EE required-test matrix (one-lane session manager, generations, maintenance, store, AEAD; key-lifecycle
+tests extend it), paired fold fuzzers re-run on any seal fix, live integration tests opt-in via
 -PintegrationTests (WebRTC natives can be flaky). Layer and GUI-boundary governance live in architecture/dependencies.md
 and frontend/gui-boundary.md.
 
@@ -412,6 +418,8 @@ overrides them.**
 **Last Generated**: 2026-11-25 — standards-discover Phase 8 (153 standards applied from discovery findings in
 config/code/docs/external analysis; three new categories added — architecture/, protocol/, build/; web-only baseline
 files backend/api.md and frontend/css.md pruned; INDEX regenerated)
-**Last Updated**: 2026-11-30 — orchestrator file-transfer review recorded (`docs/file/code-review-report.md`); file
-code marked reviewed, GUI file surface still pending
+**Last Updated**: 2026-12-02 — e2ee-redesign (key lifecycle) and message-storage-redesign merged to master; E2EE
+standard and test matrix rewritten for the one-lane/prekey-lifecycle model, data-ownership and events excerpts fixed,
+schema counts restated (17 `.sq` files, no migrations at present, a temporary state), envelope `6.sq` wording marked as
+history
 **Maintained by**: Documentation Manager skill
