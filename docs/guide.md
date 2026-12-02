@@ -207,7 +207,7 @@ Rules:
 - Each `.sq` file's generated `*Queries` is used only in its owner's package; `ArchitectureTest` checks it.
   Adding a table means adding a row here and an owner there in the same change.
 - For now the schema has no migrations: schema changes edit the `.sq` files directly, and the database
-  initializer refuses a store written by any other schema version (the app's data is cleared instead). Migrations
+  initializer only creates the schema in a new store (development stores are cleared by hand). Migrations
   (`.sqm`, run with foreign keys off and checked with `foreign_key_check`) come back later, once stores have to
   survive an upgrade; from then on the database is the only thing that has to survive a rewrite.
 

@@ -42,7 +42,7 @@ allocated, and the body decoder must consume exactly `bodyLength` bytes.
   `ByteReader.readCount` checks a count against its bound and the remaining bytes before allocating. Senders cap their
   own lists at the same bounds.
 - No layout older than this one is readable. The schema has no migrations yet: a database written by an
-  earlier schema version is refused at open and the app's data has to be cleared, so no old-layout rows survive.
+  earlier schema version has to be cleared by hand, so no old-layout rows survive.
 
 ### Bodies this device cannot read
 

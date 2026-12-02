@@ -13,8 +13,7 @@ internal class DatabaseInitializer(
     /**
      * Creates the schema in a new store; true when it did (the store was new).
      *
-     * The schema has no migrations yet: a store written by any other schema version is
-     * refused, and the app's data has to be cleared before it starts again.
+     * The schema has no migrations yet: an existing store is opened as it is.
      */
     fun initialize(driver: SqlDriver): Boolean {
         setForeignKeys(driver, enabled = true)
@@ -32,10 +31,6 @@ internal class DatabaseInitializer(
                 fields = mapOf("version" to targetVersion),
             )
             return true
-        }
-        check(currentVersion == targetVersion) {
-            "The database was written by schema version $currentVersion, this build uses " +
-                "$targetVersion and has no migration between them: clear the app's data"
         }
         AppLog.debug(
             component = LogComponent.DATABASE,
