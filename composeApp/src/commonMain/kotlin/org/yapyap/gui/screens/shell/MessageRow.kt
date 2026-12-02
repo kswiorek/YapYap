@@ -62,6 +62,7 @@ import org.yapyap.gui.components.FloatingSurface
 import org.yapyap.gui.components.SoonChip
 import org.yapyap.gui.components.StatusDot
 import org.yapyap.gui.components.YapContextMenu
+import org.yapyap.gui.mentions.LocalReferenceNames
 import org.yapyap.gui.mentions.MentionMatcher
 import org.yapyap.gui.screens.setup.copyToClipboard
 import org.yapyap.gui.theme.YapRadius
@@ -115,6 +116,7 @@ internal fun MessageRow(
     val name = context.names[item.accountId] ?: stringResource(Res.string.room_unknown_user)
     val threadFallback = stringResource(Res.string.thread_default_name)
     val soonText = stringResource(Res.string.msg_action_soon)
+    val references = LocalReferenceNames.current
     val mentionedMe = context.localId != null && MentionMatcher.mentionsMe(item.text, context.localId)
     val active = hovered || menuAt != null
     val surface = context.surface
@@ -135,10 +137,11 @@ internal fun MessageRow(
             MessageAction.Reply -> callbacks.onReply(ReplyTarget(item.messageId, name))
             MessageAction.CreateThread -> callbacks.onCreateThread(
                 item.messageId,
-                suggestThreadName(item.text, threadFallback)
+                suggestThreadName(item.text, threadFallback, references)
             )
 
-            MessageAction.CopyText -> copyToClipboard(item.text)
+            // What the person read: references by name, never their ids.
+            MessageAction.CopyText -> copyToClipboard(references.resolve(item.text))
             MessageAction.CopyId -> copyToClipboard(item.messageId.value.toString())
             MessageAction.Jump -> callbacks.onOpen(item)
             MessageAction.More -> openMenuFromToolbar()

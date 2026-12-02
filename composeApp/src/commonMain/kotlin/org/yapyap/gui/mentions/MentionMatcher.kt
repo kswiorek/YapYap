@@ -18,9 +18,12 @@ object MentionMatcher {
     private val ROOM_REF = Regex("#[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\b")
 
     sealed interface Token {
-        data class Mention(val accountId: AccountId, val range: IntRange) : Token
-        data class Everyone(val range: IntRange) : Token
-        data class RoomRef(val roomId: RoomId, val range: IntRange) : Token
+        /** Where the token sits in the text it was found in. */
+        val range: IntRange
+
+        data class Mention(val accountId: AccountId, override val range: IntRange) : Token
+        data class Everyone(override val range: IntRange) : Token
+        data class RoomRef(val roomId: RoomId, override val range: IntRange) : Token
     }
 
     /** All mention/room tokens in [text], in order. Never throws on weird input. */
@@ -44,13 +47,7 @@ object MentionMatcher {
                 )
             }
         }
-        return out.sortedBy { rangeOf(it).first }
-    }
-
-    private fun rangeOf(t: Token): IntRange = when (t) {
-        is Token.Mention -> t.range
-        is Token.Everyone -> t.range
-        is Token.RoomRef -> t.range
+        return out.sortedBy { it.range.first }
     }
 
     /** True when [text] mentions [localId] (or contains @everyone). Self-authorship is

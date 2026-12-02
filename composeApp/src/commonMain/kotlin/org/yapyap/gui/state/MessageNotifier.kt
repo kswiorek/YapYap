@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
 import org.yapyap.gui.markdown.DiscordMarkdownTransformer
+import org.yapyap.gui.mentions.ReferenceNames
 import org.yapyap.gui.prefs.UiPreferences
 import org.yapyap.gui.session.NotificationSink
 import org.yapyap.gui.session.NotificationSound
@@ -18,9 +19,11 @@ import org.yapyap.orchestrator.runtime.room.RoomDetails
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.chat_unreadable_message
 import yapyap.composeapp.generated.resources.files_unknown_sender
+import yapyap.composeapp.generated.resources.mention_unknown_room
 import yapyap.composeapp.generated.resources.notify_sent_file
 import yapyap.composeapp.generated.resources.notify_title
 import yapyap.composeapp.generated.resources.room_empty_title
+import yapyap.composeapp.generated.resources.room_unknown_user
 
 /**
  * Raises a system notification for each incoming message from someone else, unless the room is
@@ -61,20 +64,22 @@ class MessageNotifier(
                 roomKey(event.roomId) !in current.mutedRooms &&
                 (!windowFocused.value || current.notifications.notifyWhenFocused)
         if (event.senderAccountId == localId || !audible) return
-        val body = bodyOf(event.item) ?: return
         val names = accounts.value.associate { it.accountId to it.displayName }
+        val roomTitles = rooms.value.associate { it.roomId to roomTitle(it, names, localId) }
+        val references = ReferenceNames(
+            names, roomTitles, getString(Res.string.room_unknown_user), getString(Res.string.mention_unknown_room),
+        )
+        val body = bodyOf(event.item, references) ?: return
         val sender = names[event.senderAccountId] ?: getString(Res.string.files_unknown_sender)
-        val room = rooms.value.firstOrNull { it.roomId == event.roomId }
-            ?.let { roomTitle(it, names, localId) }
-            .orEmpty()
+        val room = roomTitles[event.roomId].orEmpty()
             .ifBlank { getString(Res.string.room_empty_title) }
         // Requested before the notification is raised, so the sound is already requested when its text is seen.
         if (current.notifications.sound) sound.play()
         sink.notify(getString(Res.string.notify_title, sender, room), body)
     }
 
-    private suspend fun bodyOf(item: MessageDisplayItem): String? = when (item) {
-        is MessageDisplayItem.Text -> DiscordMarkdownTransformer.stripToPlain(item.text).trim().ifEmpty {
+    private suspend fun bodyOf(item: MessageDisplayItem, references: ReferenceNames): String? = when (item) {
+        is MessageDisplayItem.Text -> DiscordMarkdownTransformer.stripToPlain(item.text, references).trim().ifEmpty {
             if (item.attachments.isEmpty()) null else getString(Res.string.notify_sent_file)
         }
 

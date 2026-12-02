@@ -42,8 +42,14 @@ import org.yapyap.gui.embeds.LocalEmbedPreviews
 import org.yapyap.gui.embeds.embedHttpClient
 import org.yapyap.gui.files.FilesController
 import org.yapyap.gui.files.LocalFilesController
+import org.yapyap.gui.files.rememberFileActions
+import org.yapyap.gui.media.Lightbox
+import org.yapyap.gui.media.LightboxMedia
+import org.yapyap.gui.media.LocalOpenLightbox
 import org.yapyap.gui.media.LocalYapImageLoader
 import org.yapyap.gui.media.yapImageLoader
+import org.yapyap.gui.mentions.LocalReferenceNames
+import org.yapyap.gui.mentions.ReferenceNames
 import org.yapyap.gui.prefs.LocalUiPreferences
 import org.yapyap.gui.screens.setup.Base64Encoder
 import org.yapyap.gui.screens.setup.NewcomerStatusBanner
@@ -74,19 +80,25 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberStatus
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.chat_message_unavailable
+import yapyap.composeapp.generated.resources.mention_unknown_room
+import yapyap.composeapp.generated.resources.room_unknown_user
 import yapyap.composeapp.generated.resources.stub_friends_body
 import yapyap.composeapp.generated.resources.stub_friends_headline
-import yapyap.composeapp.generated.resources.room_unknown_user
 import yapyap.composeapp.generated.resources.stub_friends_title
 import yapyap.composeapp.generated.resources.toast_invite_copied
 import yapyap.composeapp.generated.resources.toast_onboarding_cancel_failed
 import yapyap.composeapp.generated.resources.toast_onboarding_cancelled
 import yapyap.composeapp.generated.resources.toast_room_copied
+import kotlin.math.roundToInt
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 
 private val WIDE_BREAKPOINT = 1150.dp
 private val ROOM_PANE_WIDTH = 300.dp
+private val RAIL_WIDTH = 72.dp
+
+/** The chat keeps at least this much room beside a docked side panel the user widens. */
+private val CHAT_MIN_WIDTH = 400.dp
 private const val RECENT_ROOMS_SHOWN = 3
 
 /** The running app: provides the shell-wide file state and image loader, then draws the shell. */
@@ -115,13 +127,21 @@ fun MainShell(
         val retention = session.prefsController.prefs.value.embeds.cacheRetentionDays.days
         imageLoader.diskCache?.let { embedPreviews.sweep(retention, it) }
     }
+    // One lightbox for the whole shell: media opens over the window from the chat, a thread or a search result.
+    var lightbox by remember { mutableStateOf<LightboxMedia?>(null) }
+    val openLightbox: (LightboxMedia) -> Unit = remember { { lightbox = it } }
+    val fileActions = rememberFileActions { session.showToast(it, ToastKind.Error) }
     CompositionLocalProvider(
         LocalFilesController provides filesController,
         LocalYapImageLoader provides imageLoader,
         LocalEmbedPreviews provides embedPreviews,
         LocalUiPreferences provides session.prefsController,
+        LocalOpenLightbox provides openLightbox,
     ) {
-        ShellContent(session, runtime, transportStatus, modifier)
+        Box(modifier.fillMaxSize()) {
+            ShellContent(session, runtime, transportStatus, Modifier.fillMaxSize())
+            lightbox?.let { Lightbox(it, fileActions, onClose = { lightbox = null }) }
+        }
     }
 }
 
@@ -163,6 +183,10 @@ private fun ShellContent(
             .map { MentionCandidate(it.accountId, names[it.accountId] ?: unknownUser) }
     }
     val roomNames = remember(roomRefs) { roomRefs.associate { it.roomId to it.name } }
+    val unknownRoom = stringResource(Res.string.mention_unknown_room)
+    val referenceNames = remember(names, roomNames, unknownUser, unknownRoom) {
+        ReferenceNames(names, roomNames, unknownUser, unknownRoom)
+    }
     val threadsController = remember(selected) {
         selected?.let { room ->
             ThreadsController(scope, runtime.messaging, room) {
@@ -278,227 +302,261 @@ private fun ShellContent(
 
     // Rail and room list have fixed widths, chat takes the rest; the member panel is docked when wide
     // and floats over the chat otherwise. Overlays are siblings below, so they never push the row.
-    BoxWithConstraints(
-        modifier.fillMaxSize().background(colors.bgApp)
-            .onPreviewKeyEvent { event ->
-                val shortcut = event.shellShortcut()
-                if (shortcut == null || overlayOpen) {
-                    false
+    // Previews and input fields show references by name: the shell knows every account and room.
+    CompositionLocalProvider(LocalReferenceNames provides referenceNames) {
+        BoxWithConstraints(
+            modifier.fillMaxSize().background(colors.bgApp)
+                .onPreviewKeyEvent { event ->
+                    val shortcut = event.shellShortcut()
+                    if (shortcut == null || overlayOpen) {
+                        false
+                    } else {
+                        runShortcut(shortcut)
+                        true
+                    }
+                }
+                .focusRequester(shellFocus)
+                .focusable(),
+        ) {
+            // One breakpoint decides docked vs overlaid panel, so the two branches are complementary.
+            val wide = maxWidth >= WIDE_BREAKPOINT
+            LaunchedEffect(wide) { rightOverride = null }
+            val showRight = rightOverride ?: wide
+            val closePanel = { rightOverride = false; profileId = null }
+            val sidePanelWidth = prefs.appearance.sidePanelWidth.dp
+            val dockedPanelMax = maxWidth - RAIL_WIDTH - ROOM_PANE_WIDTH - CHAT_MIN_WIDTH
+            val overlaidPanelMax = maxWidth - RAIL_WIDTH
+
+            // A header button opens its panel, or closes it when it is already the one showing.
+            fun togglePanel(kind: SidePanelKind) {
+                if (showRight && panel == kind && (kind != SidePanelKind.Members || profileId == null)) {
+                    closePanel()
                 } else {
-                    runShortcut(shortcut)
-                    true
+                    panel = kind
+                    profileId = null
+                    rightOverride = true
                 }
             }
-            .focusRequester(shellFocus)
-            .focusable(),
-    ) {
-        // One breakpoint decides docked vs overlaid panel, so the two branches are complementary.
-        val wide = maxWidth >= WIDE_BREAKPOINT
-        LaunchedEffect(wide) { rightOverride = null }
-        val showRight = rightOverride ?: wide
-        val closePanel = { rightOverride = false; profileId = null }
 
-        // A header button opens its panel, or closes it when it is already the one showing.
-        fun togglePanel(kind: SidePanelKind) {
-            if (showRight && panel == kind && (kind != SidePanelKind.Members || profileId == null)) {
-                closePanel()
-            } else {
-                panel = kind
-                profileId = null
-                rightOverride = true
-            }
-        }
-        val rightPanel: @Composable (RoomDetails) -> Unit = { details ->
-            when (panel) {
-                SidePanelKind.Members -> RightPanel(
-                    details = details,
-                    accounts = accountMap,
-                    localId = localId,
-                    onClose = closePanel,
-                    focusAccountId = profileId,
-                    onAddMembers = { dialog = ShellDialog.AddMembers(details.roomId) },
-                    onManageMember = { dialog = ShellDialog.ManageMember(details.roomId, it) },
-                    onCopyRoomId = {
-                        copyToClipboard(details.roomId.value.toString())
-                        session.showToast(roomCopiedMsg, ToastKind.Success)
-                    },
-                )
+            val rightPanel: @Composable (RoomDetails) -> Unit = { details ->
+                when (panel) {
+                    SidePanelKind.Members -> RightPanel(
+                        details = details,
+                        accounts = accountMap,
+                        localId = localId,
+                        onClose = closePanel,
+                        focusAccountId = profileId,
+                        onAddMembers = { dialog = ShellDialog.AddMembers(details.roomId) },
+                        onManageMember = { dialog = ShellDialog.ManageMember(details.roomId, it) },
+                        onCopyRoomId = {
+                            copyToClipboard(details.roomId.value.toString())
+                            session.showToast(roomCopiedMsg, ToastKind.Success)
+                        },
+                    )
 
-                SidePanelKind.Search -> SearchPanel(
-                    controller = searchController,
-                    quotes = quotes,
-                    names = names,
-                    availability = availability,
-                    localId = localId,
-                    roomNames = roomNames,
-                    timestamps24h = prefs.chat.timestamps24h,
-                    onOpen = { hit -> openMessage(hit.roomId, hit.item, SidePanelKind.Search) },
-                    onRoomRef = { room -> selectedId = room },
-                    onError = { message -> session.showToast(message, ToastKind.Error) },
-                    onClose = closePanel,
-                )
-
-                SidePanelKind.Pinned -> PinnedPanel(onClose = closePanel)
-                SidePanelKind.Threads -> threadsController?.let {
-                    ThreadsPanel(
-                        controller = it,
+                    SidePanelKind.Search -> SearchPanel(
+                        controller = searchController,
                         quotes = quotes,
                         names = names,
                         availability = availability,
                         localId = localId,
                         roomNames = roomNames,
-                        chatPrefs = prefs.chat,
-                        maxBytes = runtime.messaging.maxTextMessageBytes,
-                        maxNameChars = runtime.messaging.maxThreadNameChars,
-                        mentionMembers = mentionMembers,
-                        roomRefs = roomRefs,
-                        onAuthorClick = { account ->
-                            panel = SidePanelKind.Members; profileId = account; rightOverride = true
-                        },
+                        timestamps24h = prefs.chat.timestamps24h,
+                        onOpen = { hit -> openMessage(hit.roomId, hit.item, SidePanelKind.Search) },
                         onRoomRef = { room -> selectedId = room },
                         onError = { message -> session.showToast(message, ToastKind.Error) },
-                        onNotice = { message -> session.showToast(message, ToastKind.Info) },
-                        onOpenInChat = { id -> jump = MessageJump(id) },
                         onClose = closePanel,
                     )
-                }
-            }
-        }
-        Column(Modifier.fillMaxSize()) {
-            TransportBanner(transportStatus)
-            NewcomerStatusBanner(
-                state = newcomerState,
-                onShowCode = pendingInvite?.let { { showInvite = true } },
-                onCancel = { dialog = ShellDialog.ConfirmCancelOnboarding },
-            )
-            Row(Modifier.weight(1f).fillMaxWidth()) {
-                Rail(
-                    destination = destination,
-                    onHome = { destination = RailDestination.Home },
-                    inboxOpen = inboxOpen,
-                    onFriends = { destination = RailDestination.Friends },
-                    onInbox = { inboxOpen = !inboxOpen },
-                    onSponsor = { dialog = ShellDialog.Sponsor },
-                    onNewRoom = { dialog = ShellDialog.CreateRoom },
-                )
-                when (destination) {
-                    RailDestination.Friends -> StubPage(
-                        title = stringResource(Res.string.stub_friends_title),
-                        headline = stringResource(Res.string.stub_friends_headline),
-                        explanation = stringResource(Res.string.stub_friends_body),
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                    )
 
-                    RailDestination.Home -> {
-                        RoomPane(
-                            items = items,
-                            selectedId = selected,
-                            local = local,
+                    SidePanelKind.Pinned -> PinnedPanel(onClose = closePanel)
+                    SidePanelKind.Threads -> threadsController?.let {
+                        ThreadsPanel(
+                            controller = it,
+                            quotes = quotes,
+                            names = names,
                             availability = availability,
-                            onSelect = { selectedId = it },
-                            onNewRoom = { dialog = ShellDialog.CreateRoom },
-                            onFind = { dialog = ShellDialog.QuickSwitcher },
-                            onSettings = { dialog = ShellDialog.Settings },
-                            onEditProfile = { dialog = ShellDialog.EditProfile },
+                            localId = localId,
+                            roomNames = roomNames,
+                            chatPrefs = prefs.chat,
+                            maxBytes = runtime.messaging.maxTextMessageBytes,
+                            maxNameChars = runtime.messaging.maxThreadNameChars,
+                            mentionMembers = mentionMembers,
+                            roomRefs = roomRefs,
+                            onAuthorClick = { account ->
+                                panel = SidePanelKind.Members; profileId = account; rightOverride = true
+                            },
+                            onRoomRef = { room -> selectedId = room },
+                            onError = { message -> session.showToast(message, ToastKind.Error) },
+                            onNotice = { message -> session.showToast(message, ToastKind.Info) },
+                            onOpenInChat = { id -> jump = MessageJump(id) },
+                            onClose = closePanel,
                         )
-                        Box(Modifier.weight(1f).fillMaxHeight()) {
-                            if (selectedItem == null) {
-                                NoRoomSelected(items.take(RECENT_ROOMS_SHOWN).map { it.title })
-                            } else {
-                                val roomId = selectedItem.details.roomId
-                                ChatView(
-                                    runtime = runtime,
-                                    quotes = quotes,
-                                    roomId = roomId,
-                                    title = selectedItem.title,
-                                    localId = localId,
-                                    names = names,
-                                    availability = availability,
-                                    maxBytes = runtime.messaging.maxTextMessageBytes,
-                                    keepCopyMaxBytes = prefs.files.keepCopyMaxBytes,
-                                    onError = { session.showToast(it, ToastKind.Error) },
-                                    onNotice = { session.showToast(it, ToastKind.Info) },
-                                    lastReadAt = prefs.lastReadAt[roomKey(roomId)] ?: 0L,
-                                    onRoomRef = { selectedId = it },
-                                    activePanel = panel.takeIf { showRight },
-                                    onOpenThreads = { togglePanel(SidePanelKind.Threads) },
-                                    onOpenThread = { root, name, anchor ->
-                                        threadsController?.openThread(root, name, anchor)
-                                        panel = SidePanelKind.Threads
-                                        profileId = null
-                                        rightOverride = true
-                                    },
-                                    onOpenPinned = { togglePanel(SidePanelKind.Pinned) },
-                                    onOpenMembers = { togglePanel(SidePanelKind.Members) },
-                                    onOpenSearch = { togglePanel(SidePanelKind.Search) },
-                                    onLeave = { dialog = ShellDialog.LeaveRoom(roomId) },
-                                    onCloseView = { selectedId = null },
-                                    onAuthorClick = {
-                                        panel = SidePanelKind.Members; profileId = it; rightOverride = true
-                                    },
-                                    jumpTo = jump,
-                                    chatPrefs = prefs.chat,
-                                    mentionMembers = mentionMembers,
-                                    roomRefs = roomRefs,
-                                    trailingOverlay = {
-                                        if (!wide && showRight) {
-                                            Box(
-                                                Modifier.align(Alignment.TopEnd).fillMaxHeight()
-                                                    .padding(top = 8.dp, end = 8.dp)
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .background(colors.bgApp),
-                                            ) { rightPanel(selectedItem.details) }
-                                        }
-                                    },
-                                    onMarkRead = { store.markRead(roomId, Clock.System.now().toEpochMilliseconds()) },
-                                    persistDraft = { store.saveDraft(roomId, it) },
-                                    initialDraft = prefs.drafts[roomKey(roomId)] ?: "",
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            }
-                        }
-                        if (showRight && wide && selectedItem != null) rightPanel(selectedItem.details)
                     }
                 }
             }
-        }
-        if (inboxOpen) InboxPopout(onDismiss = { inboxOpen = false })
-    }
+            Column(Modifier.fillMaxSize()) {
+                TransportBanner(transportStatus)
+                NewcomerStatusBanner(
+                    state = newcomerState,
+                    onShowCode = pendingInvite?.let { { showInvite = true } },
+                    onCancel = { dialog = ShellDialog.ConfirmCancelOnboarding },
+                )
+                Row(Modifier.weight(1f).fillMaxWidth()) {
+                    Rail(
+                        destination = destination,
+                        onHome = { destination = RailDestination.Home },
+                        inboxOpen = inboxOpen,
+                        onFriends = { destination = RailDestination.Friends },
+                        onInbox = { inboxOpen = !inboxOpen },
+                        onSponsor = { dialog = ShellDialog.Sponsor },
+                        onNewRoom = { dialog = ShellDialog.CreateRoom },
+                    )
+                    when (destination) {
+                        RailDestination.Friends -> StubPage(
+                            title = stringResource(Res.string.stub_friends_title),
+                            headline = stringResource(Res.string.stub_friends_headline),
+                            explanation = stringResource(Res.string.stub_friends_body),
+                            modifier = Modifier.weight(1f).fillMaxHeight(),
+                        )
 
-    val inviteBytes = pendingInvite
-    if (showInvite && inviteBytes != null) {
-        PendingInviteOverlay(
-            inviteCode = remember(inviteBytes) { Base64Encoder.encode(inviteBytes) },
-            newcomerState = newcomerState,
-            addressPublished = transportStatus == LocalTransportStatus.Online,
-            onCancelOnboarding = { dialog = ShellDialog.ConfirmCancelOnboarding },
-            onDismiss = { showInvite = false },
-            onCopied = { session.showToast(inviteCopiedMsg, ToastKind.Success) },
+                        RailDestination.Home -> {
+                            RoomPane(
+                                items = items,
+                                selectedId = selected,
+                                local = local,
+                                availability = availability,
+                                onSelect = { selectedId = it },
+                                onNewRoom = { dialog = ShellDialog.CreateRoom },
+                                onFind = { dialog = ShellDialog.QuickSwitcher },
+                                onSettings = { dialog = ShellDialog.Settings },
+                                onEditProfile = { dialog = ShellDialog.EditProfile },
+                            )
+                            Box(Modifier.weight(1f).fillMaxHeight()) {
+                                if (selectedItem == null) {
+                                    NoRoomSelected(items.take(RECENT_ROOMS_SHOWN).map { it.title })
+                                } else {
+                                    val roomId = selectedItem.details.roomId
+                                    ChatView(
+                                        runtime = runtime,
+                                        quotes = quotes,
+                                        roomId = roomId,
+                                        title = selectedItem.title,
+                                        localId = localId,
+                                        names = names,
+                                        availability = availability,
+                                        maxBytes = runtime.messaging.maxTextMessageBytes,
+                                        keepCopyMaxBytes = prefs.files.keepCopyMaxBytes,
+                                        onError = { session.showToast(it, ToastKind.Error) },
+                                        onNotice = { session.showToast(it, ToastKind.Info) },
+                                        lastReadAt = prefs.lastReadAt[roomKey(roomId)] ?: 0L,
+                                        onRoomRef = { selectedId = it },
+                                        activePanel = panel.takeIf { showRight },
+                                        onOpenThreads = { togglePanel(SidePanelKind.Threads) },
+                                        onOpenThread = { root, name, anchor ->
+                                            threadsController?.openThread(root, name, anchor)
+                                            panel = SidePanelKind.Threads
+                                            profileId = null
+                                            rightOverride = true
+                                        },
+                                        onOpenPinned = { togglePanel(SidePanelKind.Pinned) },
+                                        onOpenMembers = { togglePanel(SidePanelKind.Members) },
+                                        onOpenSearch = { togglePanel(SidePanelKind.Search) },
+                                        onLeave = { dialog = ShellDialog.LeaveRoom(roomId) },
+                                        onCloseView = { selectedId = null },
+                                        onAuthorClick = {
+                                            panel = SidePanelKind.Members; profileId = it; rightOverride = true
+                                        },
+                                        jumpTo = jump,
+                                        chatPrefs = prefs.chat,
+                                        mentionMembers = mentionMembers,
+                                        roomRefs = roomRefs,
+                                        trailingOverlay = {
+                                            if (!wide && showRight) {
+                                                Box(
+                                                    Modifier.align(Alignment.TopEnd).fillMaxHeight()
+                                                        .padding(top = 8.dp, end = 8.dp)
+                                                        .clip(RoundedCornerShape(8.dp))
+                                                        .background(colors.bgApp)
+                                                        .then(
+                                                            if (panel == SidePanelKind.Members) {
+                                                                Modifier
+                                                            } else {
+                                                                Modifier.width(minOf(sidePanelWidth, overlaidPanelMax))
+                                                            },
+                                                        ),
+                                                ) { rightPanel(selectedItem.details) }
+                                            }
+                                        },
+                                        onMarkRead = {
+                                            store.markRead(
+                                                roomId,
+                                                Clock.System.now().toEpochMilliseconds()
+                                            )
+                                        },
+                                        persistDraft = { store.saveDraft(roomId, it) },
+                                        initialDraft = prefs.drafts[roomKey(roomId)] ?: "",
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                            }
+                            if (showRight && wide && selectedItem != null) {
+                                SidePanelDock(
+                                    width = sidePanelWidth.takeIf { panel != SidePanelKind.Members },
+                                    maxWidth = dockedPanelMax,
+                                    onResized = { width ->
+                                        session.prefsController.update {
+                                            it.copy(appearance = it.appearance.copy(sidePanelWidth = width.value.roundToInt()))
+                                        }
+                                    },
+                                ) { rightPanel(selectedItem.details) }
+                            }
+                        }
+                    }
+                }
+            }
+            if (inboxOpen) InboxPopout(onDismiss = { inboxOpen = false })
+        }
+
+        val inviteBytes = pendingInvite
+        if (showInvite && inviteBytes != null) {
+            PendingInviteOverlay(
+                inviteCode = remember(inviteBytes) { Base64Encoder.encode(inviteBytes) },
+                newcomerState = newcomerState,
+                addressPublished = transportStatus == LocalTransportStatus.Online,
+                onCancelOnboarding = { dialog = ShellDialog.ConfirmCancelOnboarding },
+                onDismiss = { showInvite = false },
+                onCopied = { session.showToast(inviteCopiedMsg, ToastKind.Success) },
+            )
+        }
+        ShellOverlays(
+            dialog = dialog,
+            onDialog = { dialog = it },
+            session = session,
+            runtime = runtime,
+            members = members,
+            items = items,
+            accounts = accounts,
+            local = local,
+            onOpenRoom = {
+                selectedId = it
+                destination = RailDestination.Home
+            },
+            onRoomLeft = { if (selectedId == it) selectedId = null },
+            onOpenMessage = { roomId, messageId ->
+                // Only the message knows its thread, so it is read before it opens.
+                scope.launch {
+                    val item =
+                        runGuarded { runtime.messaging.getMessage(messageId) }.getOrNull() as? MessageDisplayItem.Text
+                    if (item == null) session.showToast(unavailableMsg, ToastKind.Error) else openMessage(
+                        roomId,
+                        item,
+                        null
+                    )
+                }
+            },
+            onCancelOnboardingConfirmed = cancelOnboarding,
         )
     }
-    ShellOverlays(
-        dialog = dialog,
-        onDialog = { dialog = it },
-        session = session,
-        runtime = runtime,
-        members = members,
-        items = items,
-        accounts = accounts,
-        local = local,
-        onOpenRoom = {
-            selectedId = it
-            destination = RailDestination.Home
-        },
-        onRoomLeft = { if (selectedId == it) selectedId = null },
-        onOpenMessage = { roomId, messageId ->
-            // Only the message knows its thread, so it is read before it opens.
-            scope.launch {
-                val item = runGuarded { runtime.messaging.getMessage(messageId) }.getOrNull() as? MessageDisplayItem.Text
-                if (item == null) session.showToast(unavailableMsg, ToastKind.Error) else openMessage(roomId, item, null)
-            }
-        },
-        onCancelOnboardingConfirmed = cancelOnboarding,
-    )
 }
 
 /** The room list with the local user's panel pinned below it. */

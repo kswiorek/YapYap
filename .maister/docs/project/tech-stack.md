@@ -83,7 +83,12 @@ None — a distributed P2P app has no server infrastructure by design.
 
 ### CI/CD
 
-**GitHub Actions** `desktop-release.yml`: JDK 21, `jpackage` native installers on tag (Msi/Deb/Rpm/AppImage/Exe)
+**GitHub Actions** `desktop-release.yml`: JDK 21, `jpackage` native installers on tag (Msi/Deb/Rpm/AppImage/Exe).
+The desktop app itself runs and ships on the **JetBrains Runtime 25** (`compose.desktop.application.javaHome` from a
+`JvmVendorSpec.JETBRAINS` toolchain, provisioned by foojay), with **jbr-api 1.12.0** so the custom title bar can merge
+into
+the Windows frame and hand window moves to the Linux window manager; in a Wayland session it runs on JBR's
+native Wayland toolkit (`WLToolkit`).
 
 ### Hosting
 

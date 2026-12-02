@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -52,19 +53,27 @@ class ContextMenuItem(
 @Composable
 fun YapContextMenu(offset: IntOffset, items: List<ContextMenuItem?>, onDismiss: () -> Unit) {
     Popup(offset = offset, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
-        FloatingSurface(Modifier.width(IntrinsicSize.Max).widthIn(min = 188.dp, max = 280.dp)) {
-            Column(Modifier.padding(6.dp)) {
-                items.forEach { item ->
-                    if (item == null) {
-                        Spacer(
-                            Modifier.padding(horizontal = 4.dp, vertical = 4.dp).fillMaxWidth().height(1.dp)
-                                .background(yapColors.borderNormal),
-                        )
-                    } else {
-                        MenuRow(item) {
-                            onDismiss()
-                            item.onClick()
-                        }
+        // A popup is its own layout hierarchy but inherits the selection registrar of a SelectionContainer
+        // around its caller (a message group): its labels must not join that selection, or pressing one
+        // starts a selection across two hierarchies and Compose throws.
+        DisableSelection { MenuItems(items, onDismiss) }
+    }
+}
+
+@Composable
+private fun MenuItems(items: List<ContextMenuItem?>, onDismiss: () -> Unit) {
+    FloatingSurface(Modifier.width(IntrinsicSize.Max).widthIn(min = 188.dp, max = 280.dp)) {
+        Column(Modifier.padding(6.dp)) {
+            items.forEach { item ->
+                if (item == null) {
+                    Spacer(
+                        Modifier.padding(horizontal = 4.dp, vertical = 4.dp).fillMaxWidth().height(1.dp)
+                            .background(yapColors.borderNormal),
+                    )
+                } else {
+                    MenuRow(item) {
+                        onDismiss()
+                        item.onClick()
                     }
                 }
             }

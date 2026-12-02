@@ -165,7 +165,6 @@
     <string name="sponsor_title">Sponsor a newcomer</string>
     <string name="sponsor_body">Paste the invite code the newcomer's app shows. Nothing is written until the code checks out.</string>
     <string name="sponsor_hint">Paste invite code</string>
-    <string name="sponsor_preview_button">Preview</string>
     <string name="sponsor_preview_new_title">New account</string>
     <string name="sponsor_preview_new_body">%1$s wants to join the network.</string>
     <string name="sponsor_preview_device_title">New device</string>

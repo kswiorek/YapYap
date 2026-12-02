@@ -180,7 +180,8 @@ player.
 
 ### 3.5 Lightbox (W22)
 
-W22 shows one item: an image, a GIF or a video (`LightboxMedia`, with its kind and, for a video, a start position). It
+W22 shows one item: an image, a GIF or a video (`LightboxMedia`, with its kind and, for a video, a start position). The
+shell hosts the one lightbox, so media opens over the whole window from the chat, a thread or a search result. It
 is fit to the window over a 92 % scrim, with the name and size, Open, Save a copy, and close on Esc or a scrim click.
 There is still no next or previous.
 

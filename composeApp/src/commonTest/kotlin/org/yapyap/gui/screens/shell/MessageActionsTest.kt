@@ -1,5 +1,6 @@
 package org.yapyap.gui.screens.shell
 
+import org.yapyap.gui.mentions.ReferenceNames
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
@@ -87,7 +88,7 @@ class MessageActionsTest {
 
     @Test
     fun suggestThreadName_takesTheFirstFortyPlainCharacters() {
-        val name = suggestThreadName("**bold** " + "x".repeat(100), "Thread")
+        val name = suggestThreadName("**bold** " + "x".repeat(100), "Thread", ReferenceNames.NONE)
 
         assertEquals(40, name.length)
         assertTrue(name.startsWith("bold xxx"))
@@ -95,7 +96,7 @@ class MessageActionsTest {
 
     @Test
     fun suggestThreadName_withoutText_usesTheFallback() {
-        assertEquals("Thread", suggestThreadName("  ", "Thread"))
+        assertEquals("Thread", suggestThreadName("  ", "Thread", ReferenceNames.NONE))
     }
 
     @Test

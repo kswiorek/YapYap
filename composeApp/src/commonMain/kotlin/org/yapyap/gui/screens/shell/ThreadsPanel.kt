@@ -6,13 +6,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -48,6 +46,8 @@ import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.components.YapTextField
 import org.yapyap.gui.composer.MentionCandidate
 import org.yapyap.gui.composer.RoomCandidate
+import org.yapyap.gui.markdown.DiscordMarkdownTransformer
+import org.yapyap.gui.mentions.LocalReferenceNames
 import org.yapyap.gui.prefs.ChatPrefs
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.gui.state.OpenThreadState
@@ -195,8 +195,12 @@ private fun ThreadRow(entry: ThreadListEntry, names: Map<AccountId, String>, use
 /** The thread's name, else the first line of the message that started it. */
 @Composable
 internal fun threadTitle(name: String?, root: MessageDisplayItem?): String {
-    val excerpt = (root as? MessageDisplayItem.Text)?.text?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim()
-    return name?.takeIf { it.isNotBlank() } ?: excerpt ?: stringResource(Res.string.threads_unnamed)
+    val references = LocalReferenceNames.current
+    val excerpt = (root as? MessageDisplayItem.Text)?.text?.lineSequence()?.firstOrNull { it.isNotBlank() }
+        ?.let { DiscordMarkdownTransformer.stripToPlain(it, references) }
+        ?.takeIf { it.isNotBlank() }
+    return name?.takeIf { it.isNotBlank() }?.let(references::resolve) ?: excerpt
+    ?: stringResource(Res.string.threads_unnamed)
 }
 
 @Composable
@@ -229,6 +233,7 @@ private fun ThreadView(
     val atPresent = !open.hasMoreNewer
     val rows = remember(open.items) { groupItems(open.items) }
     val rootGroup = remember(open.root) { open.root?.let { ChatGroup(it.accountId, listOf(it)) } }
+    val rowHeights = remember(open.rootId) { RowHeights() }
 
     LaunchedEffect(open.rootId, open.items.size, atPresent) {
         // New replies keep the view at the newest one, unless a jump is under way or the newest are not loaded.
@@ -288,86 +293,88 @@ private fun ThreadView(
         )
     }
 
-    Column(modifier.background(colors.bgApp).fillMaxHeight().width(SIDE_PANEL_WIDTH)) {
-        Row(
-            Modifier.fillMaxWidth().height(49.dp).padding(start = 4.dp, end = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            YapIconButton(
-                FontAwesomeIcons.Solid.ArrowLeft,
-                stringResource(Res.string.desc_back),
-                controller::closeThread
-            )
-            BasicText(
-                title,
-                style = yapType.bodyMdMedium.copy(color = colors.textStrong),
-                modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            YapIconButton(FontAwesomeIcons.Solid.Times, stringResource(Res.string.desc_close_panel), onClose)
-        }
-        Box(Modifier.fillMaxWidth().height(1.dp).background(colors.borderNormal))
-        Box(Modifier.weight(1f).fillMaxWidth().background(colors.bgChat)) {
-            LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), state = listState) {
-                item(key = "root") {
-                    Column {
-                        if (rootGroup != null) {
-                            MessageGroup(rootGroup, context, callbacks)
-                        } else {
-                            BasicText(
-                                stringResource(Res.string.threads_root_unavailable),
-                                style = yapType.bodySm.copy(color = colors.textMuted),
-                                modifier = Modifier.padding(vertical = 16.dp),
-                            )
-                        }
-                        Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(1.dp).background(colors.borderNormal))
-                        if (open.items.isEmpty() && !open.openFailed) {
-                            BasicText(
-                                stringResource(Res.string.threads_no_replies),
-                                style = yapType.bodySm.copy(color = colors.textMuted),
-                                modifier = Modifier.padding(vertical = 16.dp),
-                            )
-                        }
+    MessagePane(
+        rows = rows,
+        context = context,
+        callbacks = callbacks,
+        listState = listState,
+        rowHeights = rowHeights,
+        showJumpToPresent = !atPresent,
+        onJumpToPresent = controller::jumpToPresent,
+        header = {
+            Row(
+                Modifier.fillMaxWidth().height(49.dp).padding(start = 4.dp, end = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                YapIconButton(
+                    FontAwesomeIcons.Solid.ArrowLeft,
+                    stringResource(Res.string.desc_back),
+                    controller::closeThread,
+                )
+                BasicText(
+                    title,
+                    style = yapType.bodyMdMedium.copy(color = colors.textStrong),
+                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                YapIconButton(FontAwesomeIcons.Solid.Times, stringResource(Res.string.desc_close_panel), onClose)
+            }
+        },
+        listHeader = {
+            item(key = "root") {
+                Column {
+                    if (rootGroup != null) {
+                        MessageGroup(rootGroup, context, callbacks)
+                    } else {
+                        BasicText(
+                            stringResource(Res.string.threads_root_unavailable),
+                            style = yapType.bodySm.copy(color = colors.textMuted),
+                            modifier = Modifier.padding(vertical = 16.dp),
+                        )
+                    }
+                    Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(1.dp).background(colors.borderNormal))
+                    if (open.items.isEmpty() && !open.openFailed) {
+                        BasicText(
+                            stringResource(Res.string.threads_no_replies),
+                            style = yapType.bodySm.copy(color = colors.textMuted),
+                            modifier = Modifier.padding(vertical = 16.dp),
+                        )
                     }
                 }
-                items(rows, key = { it.key }) { row -> MessageGroup(row, context, callbacks) }
             }
-            if (!atPresent) {
-                JumpToPresent(
-                    onClick = controller::jumpToPresent,
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
+        },
+        bottom = {
+            if (open.naming) {
+                YapTextField(
+                    value = open.name.orEmpty(),
+                    onValueChange = { controller.setName(it.take(maxNameChars)) },
+                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp),
+                    placeholder = stringResource(Res.string.threads_name_placeholder),
                 )
             }
-        }
-        if (open.naming) {
-            YapTextField(
-                value = open.name.orEmpty(),
-                onValueChange = { controller.setName(it.take(maxNameChars)) },
-                modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp),
-                placeholder = stringResource(Res.string.threads_name_placeholder),
+            ChatComposer(
+                value = composer,
+                onValueChange = { composer = it },
+                title = stringResource(Res.string.threads_composer_title),
+                maxBytes = maxBytes,
+                showCharCount = chatPrefs.showCharCount,
+                sendWithEnter = chatPrefs.sendWithEnter,
+                onSend = {
+                    val sent = composer
+                    controller.send(sent, maxBytes, replyTarget?.messageId) {
+                        if (composer == sent) composer = ""
+                        replyTarget = null
+                    }
+                },
+                reply = replyTarget,
+                onCancelReply = { replyTarget = null },
+                onAttach = {},
+                members = mentionMembers,
+                rooms = roomRefs,
+                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp, top = 8.dp),
             )
-        }
-        ChatComposer(
-            value = composer,
-            onValueChange = { composer = it },
-            title = stringResource(Res.string.threads_composer_title),
-            maxBytes = maxBytes,
-            showCharCount = chatPrefs.showCharCount,
-            sendWithEnter = chatPrefs.sendWithEnter,
-            onSend = {
-                val sent = composer
-                controller.send(sent, maxBytes, replyTarget?.messageId) {
-                    if (composer == sent) composer = ""
-                    replyTarget = null
-                }
-            },
-            reply = replyTarget,
-            onCancelReply = { replyTarget = null },
-            onAttach = {},
-            members = mentionMembers,
-            rooms = roomRefs,
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
-        )
-    }
+        },
+        modifier = modifier.fillMaxSize(),
+    )
 }

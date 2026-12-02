@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.copy.RefusalText
 import org.yapyap.gui.markdown.DiscordMarkdownTransformer
+import org.yapyap.gui.mentions.LocalReferenceNames
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.message.OutgoingSend
@@ -113,7 +114,9 @@ fun OutgoingRow(
     details: @Composable ColumnScope.() -> Unit = {},
 ) {
     val colors = yapColors
-    val preview = remember(text) { DiscordMarkdownTransformer.stripToPlain(text).take(PREVIEW_CHARS) }
+    val references = LocalReferenceNames.current
+    val preview =
+        remember(text, references) { DiscordMarkdownTransformer.stripToPlain(text, references).take(PREVIEW_CHARS) }
     Row(modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.Top) {
         Spacer(Modifier.width(56.dp))
         Column(

@@ -9,6 +9,7 @@ import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,18 +24,27 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.awt.ComposeWindow
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isPrimaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPlacement
 import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
+import com.jetbrains.JBR
+import com.jetbrains.WindowDecorations
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.files.Path
@@ -43,10 +53,10 @@ import org.yapyap.gui.components.YapMark
 import org.yapyap.gui.platform.PrefsFile
 import org.yapyap.gui.platform.loadAppIcon
 import org.yapyap.gui.session.DESKTOP_ARGS_USAGE
-import org.yapyap.gui.session.YapSession
-import org.yapyap.gui.session.parseDesktopArgs
 import org.yapyap.gui.session.JvmNotificationSound
 import org.yapyap.gui.session.JvmTaskbarBadge
+import org.yapyap.gui.session.YapSession
+import org.yapyap.gui.session.parseDesktopArgs
 import org.yapyap.gui.session.platformNotificationSink
 import org.yapyap.gui.session.resolveDataDirectory
 import org.yapyap.gui.session.runGuarded
@@ -62,6 +72,8 @@ import yapyap.composeapp.generated.resources.window_title_local_namespace
 import java.awt.MouseInfo
 import java.awt.Point
 import java.awt.Rectangle
+import java.awt.Toolkit
+import java.awt.event.MouseEvent
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
 import java.util.concurrent.atomic.AtomicBoolean
@@ -73,22 +85,25 @@ import java.awt.Window as AwtWindow
 /**
  * Desktop entry with custom 32 dp title bar (10-windows.md §0).
  *
- * Move/resize use ABSOLUTE screen pointer coordinates
- * (`MouseInfo.getPointerInfo().location`) against AWT window bounds — the same
- * technique as JetBrains' own `UndecoratedWindowResizer`. Both sides are
- * physical screen pixels, so there is no DPI/scale factor to get wrong on any
- * OS, display server (X11/Wayland) or monitor.
+ * On the JetBrains Runtime a title-bar drag is handed to the window manager
+ * (`WindowMove` in jbr-api), so it snaps, tiles and leaves the screen like any
+ * native window. Otherwise, and for the edge resize everywhere, move/resize use
+ * ABSOLUTE screen pointer coordinates (`MouseInfo.getPointerInfo().location`)
+ * against AWT window bounds — the same technique as JetBrains' own
+ * `UndecoratedWindowResizer`. Both sides are physical screen pixels, so there is
+ * no DPI/scale factor to get wrong on any OS, display server or monitor.
+ *
+ * On Windows with the JetBrains Runtime the bar is merged into the OS frame
+ * instead ([windowsCaptionBar]): native caption buttons, Snap and resize borders.
  *
  * `--native-titlebar` skips the custom bar and uses the OS frame (native
- * caption buttons). Firefox-style "custom bar, native buttons" is not something
- * Compose Multiplatform can do: an undecorated window gets no OS buttons, and a
- * decorated one draws the OS title bar above the content — there is no API to
- * embed native caption buttons inside Compose content. Per-OS native code
- * (Windows DWM caption customization, macOS full-size content view, GTK
- * headerbar) could do it later; until then this flag is the fallback when the
- * custom buttons misbehave on a given window manager.
+ * caption buttons): the fallback when the custom bar misbehaves on a given
+ * window manager.
  */
 fun main(args: Array<String>) {
+    // Before anything touches AWT: the toolkit and the app id are read once, when AWT first loads.
+    preferWaylandToolkit()
+    if (System.getProperty("awt.app.id") == null) System.setProperty("awt.app.id", APP_ID)
     if (args.any { it == "--help" || it == "-h" }) {
         println(DESKTOP_ARGS_USAGE)
         return
@@ -127,13 +142,15 @@ fun main(args: Array<String>) {
             },
             state = windowState,
             title = title,
-            undecorated = !cli.nativeTitlebar,
+            // The Windows caption bar keeps the OS frame (JBR merges our bar into it); the custom bar elsewhere has none.
+            undecorated = !cli.nativeTitlebar && !windowsCaptionBar,
             resizable = true,
         ) {
             // Window chrome follows the same theme pref as App content (it lives
             // outside App's YapTheme, so it gets its own wrapper here).
             val uiPrefs by session.prefsController.prefs.collectAsState()
-            YapTheme(darkTheme = resolveDarkTheme(uiPrefs.appearance.theme)) {
+            val dark = resolveDarkTheme(uiPrefs.appearance.theme)
+            YapTheme(darkTheme = dark) {
                 val colors = yapColors
                 // AWT background tracks the theme: no light flash behind Compose
                 // content in either palette.
@@ -163,6 +180,17 @@ fun main(args: Array<String>) {
                     Box(Modifier.fillMaxSize().background(colors.bgApp)) {
                         App(session)
                     }
+                } else if (windowsCaptionBar) {
+                    // Windows draws the caption buttons and owns move, snap and the resize borders.
+                    val baseDensity = LocalDensity.current.density
+                    Column(Modifier.fillMaxSize().background(colors.bgApp)) {
+                        WithUiZoom(uiPrefs) {
+                            WindowsCaptionBar(window, title, dark, baseDensity)
+                        }
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            App(session)
+                        }
+                    }
                 } else {
                     val mover = remember(window) { WindowMover(window) }
                     val resizer = remember(window) { WindowResizer(window) }
@@ -177,7 +205,13 @@ fun main(args: Array<String>) {
                                     title = title,
                                     isMaximized = isMaximized,
                                     onMinimize = { windowState.isMinimized = true },
+                                    // JBR's Wayland border would take the presses at the window's corner: it is off
+                                    // while the pointer is over the caption buttons, so they reach the corner.
+                                    onCaptionHover = { inside -> if (waylandToolkit) window.isResizable = !inside },
                                     onToggleMax = {
+                                        // A frame that is not resizable pins its size limits to its size at the next
+                                        // resize, which would keep it from restoring: resizable again first.
+                                        if (waylandToolkit) window.isResizable = true
                                         windowState.placement = if (windowState.placement ==
                                             WindowPlacement.Maximized
                                         ) {
@@ -197,7 +231,9 @@ fun main(args: Array<String>) {
                             }
                         }
                         WithUiZoom(uiPrefs) {
-                            ResizeOverlay(resizer)
+                            // A maximized window has no edges to drag: the bar and content reach the screen edge.
+                            // On Wayland JBR's own border resizes natively (the app cannot move its window there).
+                            if (!isMaximized && !waylandToolkit) ResizeOverlay(resizer)
                         }
                     }
                 }
@@ -207,6 +243,45 @@ fun main(args: Array<String>) {
 }
 
 private val SHUTDOWN_TIMEOUT = 20.seconds
+
+/**
+ * In a Wayland session on the JetBrains Runtime, runs on its native Wayland toolkit instead of XWayland.
+ * XWayland places windows in whole X pixels after scaling, so with fractional scaling a maximized window can
+ * stop a fraction of a pixel short of the screen edge, where clicks fall through to the window below.
+ * An explicit `-Dawt.toolkit.name` wins (`XToolkit` opts out); another JDK has no Wayland toolkit.
+ */
+private fun preferWaylandToolkit() {
+    if (System.getProperty("awt.toolkit.name") != null) return
+    if (System.getenv("WAYLAND_DISPLAY").isNullOrEmpty()) return
+    val available = runCatching { Class.forName(WAYLAND_TOOLKIT_CLASS, false, null) }.isSuccess
+    if (available) System.setProperty("awt.toolkit.name", "WLToolkit")
+}
+
+private const val WAYLAND_TOOLKIT_CLASS = "sun.awt.wl.WLToolkit"
+
+/**
+ * The Wayland app id of the window (JBR's `awt.app.id`), which the desktop shows as the app's name and
+ * groups windows by; without it JBR falls back to the Java command line and the desktop shows "Java".
+ */
+private const val APP_ID = "YapYap"
+
+/**
+ * True on JBR's Wayland toolkit. It gives an undecorated, resizable frame its own 5 px interactive resize
+ * border on every side (hard-coded, off while maximized or not resizable), which resizes natively.
+ */
+private val waylandToolkit: Boolean by lazy { Toolkit.getDefaultToolkit().javaClass.name == WAYLAND_TOOLKIT_CLASS }
+
+private val TITLE_BAR_HEIGHT = 32.dp
+
+/**
+ * On Windows with the JetBrains Runtime the window keeps its OS frame and JBR merges our title bar into it
+ * (`WindowDecorations.CustomTitleBar`): Windows draws the caption buttons (with Snap Layouts on maximize)
+ * and owns move, Aero Snap, double-click maximize and the resize borders.
+ */
+private val windowsCaptionBar: Boolean by lazy {
+    captionPlatform == CaptionPlatform.Windows &&
+            runGuarded { JBR.isWindowDecorationsSupported() }.getOrDefault(false)
+}
 
 private val shutdownStarted = AtomicBoolean(false)
 
@@ -234,10 +309,22 @@ private fun windowTitle(loopback: LoopbackTransport, keyringNamespace: String?):
 
 private fun pointerLocation(): Point? = runGuarded { MouseInfo.getPointerInfo()?.location }.getOrNull()
 
-/** Absolute-pointer window mover. All coordinates are physical screen pixels. */
+/**
+ * Moves the window from the title bar. On the JetBrains Runtime a press hands the move to the window
+ * manager ([startNativeMove]), which then owns the drag: snapping, edge gestures and moving partly off
+ * screen work as for any native window. Elsewhere the drag moves the window itself by absolute pointer
+ * position (physical screen pixels), which window managers treat as the app placing its window.
+ */
 private class WindowMover(private val window: AwtWindow) {
     private var startPointer: Point? = null
     private var startWindow: Point? = null
+
+    /** True when the window manager takes over a move started with [startNativeMove]. */
+    val native: Boolean = runGuarded { JBR.isWindowMoveSupported() }.getOrDefault(false)
+
+    fun startNativeMove() {
+        runGuarded { JBR.getWindowMove()?.startMovingTogetherWithMouse(window, MouseEvent.BUTTON1) }
+    }
 
     fun onStart() {
         startPointer = pointerLocation()
@@ -302,45 +389,145 @@ private fun TitleBar(
     onMinimize: () -> Unit,
     onToggleMax: () -> Unit,
     onClose: () -> Unit,
+    onCaptionHover: (inside: Boolean) -> Unit,
 ) {
     val colors = yapColors
     val isMac = captionPlatform == CaptionPlatform.Mac
     Row(
-        Modifier.fillMaxWidth().height(32.dp).background(colors.bgApp)
-            .pointerInput(mover) {
-                detectDragGestures(
-                    onDragStart = { mover.onStart() },
-                    onDrag = { change, _ ->
-                        change.consume()
-                        mover.onMove()
-                    },
-                )
-            }
-            .combinedClickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onDoubleClick = onToggleMax,
-                onClick = {},
-            ),
+        Modifier.fillMaxWidth().height(TITLE_BAR_HEIGHT).background(colors.bgApp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (isMac) {
             // Traffic lights sit on the left, like every native macOS window.
             TrafficLights(onClose = onClose, onMinimize = onMinimize, onZoom = onToggleMax)
         }
+        // The drag region stops at the caption buttons, so a press on a button never starts a move.
+        Row(
+            Modifier.weight(1f).fillMaxHeight().titleBarDrag(mover, onToggleMax),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            YapMark(size = 18.dp, modifier = Modifier.padding(start = 12.dp))
+            BasicText(
+                title,
+                style = yapType.bodySmMedium.copy(color = colors.textSubtle),
+                modifier = Modifier.padding(start = 8.dp).weight(1f),
+            )
+        }
+        if (!isMac) {
+            Row(Modifier.fillMaxHeight().onHoverChange(onCaptionHover)) {
+                TitleButton(CaptionKind.Minimize, isMaximized, onMinimize)
+                TitleButton(CaptionKind.MaximizeRestore, isMaximized, onToggleMax)
+                TitleButton(CaptionKind.Close, isMaximized, onClose, hoverDanger = true)
+            }
+        }
+    }
+}
+
+/**
+ * The 32 dp bar of [windowsCaptionBar]: the mark and title, then room for the caption buttons Windows draws
+ * over its right end. [baseDensity] is the density outside the UI zoom: JBR measures the bar in window
+ * pixels, so the zoomed height and the buttons' inset convert through it.
+ */
+@Composable
+private fun WindowsCaptionBar(window: ComposeWindow, title: String, dark: Boolean, baseDensity: Float) {
+    val colors = yapColors
+    val zoom = LocalDensity.current.density / baseDensity
+    val titleBar = remember(window) { JBR.getWindowDecorations().createCustomTitleBar() }
+    var buttonsWidth by remember { mutableStateOf(0.dp) }
+    LaunchedEffect(titleBar, zoom, dark) {
+        titleBar.height = TITLE_BAR_HEIGHT.value * zoom
+        titleBar.putProperty("controls.dark", dark)
+        JBR.getWindowDecorations().setCustomTitleBar(window, titleBar)
+        buttonsWidth = (titleBar.rightInset / zoom).dp
+    }
+    Row(
+        Modifier.fillMaxWidth().height(TITLE_BAR_HEIGHT).background(colors.bgApp).nativeTitleBarHitTest(titleBar),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         YapMark(size = 18.dp, modifier = Modifier.padding(start = 12.dp))
         BasicText(
             title,
             style = yapType.bodySmMedium.copy(color = colors.textSubtle),
             modifier = Modifier.padding(start = 8.dp).weight(1f),
+            maxLines = 1,
         )
-        if (!isMac) {
-            TitleButton(CaptionKind.Minimize, isMaximized, onMinimize)
-            TitleButton(CaptionKind.MaximizeRestore, isMaximized, onToggleMax)
-            TitleButton(CaptionKind.Close, isMaximized, onClose, hoverDanger = true)
-        }
+        Spacer(Modifier.width(buttonsWidth))
     }
 }
+
+/**
+ * Tells JBR, for each pointer event over the bar, whether Windows treats the spot as title bar (drag,
+ * double-click, snap) or as content. Everything unclaimed is title bar; a press something in the bar
+ * consumed stays content until its release. JBR asks for this answer on every mouse event but exit and wheel.
+ */
+private fun Modifier.nativeTitleBarHitTest(titleBar: WindowDecorations.CustomTitleBar): Modifier =
+    pointerInput(titleBar) {
+        awaitPointerEventScope {
+            var inControl = false
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Main)
+                if (event.type == PointerEventType.Exit || event.type == PointerEventType.Scroll) continue
+                val claimed = event.changes.any { it.isConsumed }
+                if (claimed && event.type == PointerEventType.Press) inControl = true
+                titleBar.forceHitTest(claimed || inControl)
+                if (event.type == PointerEventType.Release) inControl = false
+            }
+        }
+    }
+
+/** Calls [onChange] with true when the pointer enters this element and false when it leaves. */
+private fun Modifier.onHoverChange(onChange: (Boolean) -> Unit): Modifier =
+    pointerInput(onChange) {
+        awaitPointerEventScope {
+            while (true) {
+                when (awaitPointerEvent().type) {
+                    PointerEventType.Enter -> onChange(true)
+                    PointerEventType.Exit -> onChange(false)
+                }
+            }
+        }
+    }
+
+/**
+ * Move on drag, maximize/restore on double-click. A native move starts on the press itself, and the
+ * window manager then holds the pointer until release, so the double-click is told from two presses
+ * close together rather than from a click gesture.
+ */
+private fun Modifier.titleBarDrag(mover: WindowMover, onToggleMax: () -> Unit): Modifier =
+    if (mover.native) {
+        pointerInput(mover, onToggleMax) {
+            var lastPress = 0L
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent()
+                    if (event.type != PointerEventType.Press || !event.buttons.isPrimaryPressed) continue
+                    val now = System.currentTimeMillis()
+                    if (now - lastPress <= viewConfiguration.doubleTapTimeoutMillis) {
+                        lastPress = 0L
+                        onToggleMax()
+                    } else {
+                        lastPress = now
+                        mover.startNativeMove()
+                    }
+                }
+            }
+        }
+    } else {
+        pointerInput(mover) {
+            detectDragGestures(
+                onDragStart = { mover.onStart() },
+                onDrag = { change, _ ->
+                    change.consume()
+                    mover.onMove()
+                },
+            )
+        }.combinedClickable(
+            interactionSource = null,
+            indication = null,
+            onDoubleClick = onToggleMax,
+            onClick = {},
+        )
+    }
 
 @Composable
 private fun TitleButton(
@@ -366,7 +553,7 @@ private fun TitleButton(
         else -> Color.Transparent
     }
     Box(
-        Modifier.width(if (isWin) 46.dp else 32.dp).height(32.dp)
+        Modifier.width(if (isWin) 46.dp else 32.dp).height(TITLE_BAR_HEIGHT)
             .background(if (isWin) (if (hovered) hoverBg else colors.bgApp) else Color.Transparent)
             .clickable(interactionSource = interaction, indication = null) { onClick() },
         contentAlignment = Alignment.Center,
@@ -391,13 +578,20 @@ private fun TitleButton(
     }
 }
 
-/** 6 px resize borders around the window content. */
+/**
+ * 6 px resize borders on the left, right and bottom of the window content. The side borders start below
+ * the title bar, so the caption buttons own the whole bar up to the window's corners.
+ */
 @Composable
 private fun ResizeOverlay(resizer: WindowResizer) {
     val t = 6.dp
     Box(Modifier.fillMaxSize()) {
         Edge.entries.forEach { edge ->
-            val bar = if (edge == Edge.BOTTOM) Modifier.fillMaxWidth().height(t) else Modifier.width(t).fillMaxHeight()
+            val bar = if (edge == Edge.BOTTOM) {
+                Modifier.fillMaxWidth().height(t)
+            } else {
+                Modifier.padding(top = TITLE_BAR_HEIGHT).width(t).fillMaxHeight()
+            }
             Box(
                 bar.align(edge.alignment).pointerInput(resizer) {
                     detectDragGestures(
