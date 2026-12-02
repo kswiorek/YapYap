@@ -34,6 +34,12 @@ internal interface CryptoSessionStore {
 
     suspend fun latestGeneration(peerDeviceId: PeerId, role: SessionRole): Int?
 
+    /**
+     * Reserves the generation for our next initiator session to [peerDeviceId]: one above every
+     * generation we ever used with it, remembered across pruning so a number is never reused.
+     */
+    suspend fun nextInitiatorGeneration(peerDeviceId: PeerId): Int
+
     suspend fun markSuperseded(
         peerDeviceId: PeerId,
         role: SessionRole,
@@ -49,7 +55,7 @@ internal interface CryptoSessionStore {
 
     suspend fun listPeerDeviceIds(): List<PeerId>
 
-    /** Deletes every session row (and its skipped keys) held for [peerDeviceId]. */
+    /** Deletes every session row (and its skipped keys) and the generation mark held for [peerDeviceId]. */
     suspend fun deletePeer(peerDeviceId: PeerId)
 }
 

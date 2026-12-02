@@ -1,6 +1,7 @@
 package org.yapyap.crypto.store
 
 import kotlinx.coroutines.test.runTest
+import org.yapyap.crypto.e2ee.CryptoSessionException
 import org.yapyap.crypto.e2ee.session.CryptoSessionMeta
 import org.yapyap.crypto.e2ee.session.CryptoSessionRecord
 import org.yapyap.crypto.e2ee.session.RatchetSessionState
@@ -23,6 +24,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFails
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -299,6 +301,112 @@ class DefaultCryptoSessionStoreJvmTest {
         assertEquals(listOf(otherPeer), store.listPeerDeviceIds())
         assertEquals(1, store.loadSessions(otherPeer).size)
         assertEquals(1, store.loadSessions(otherPeer).single().ratchetState.skippedMessageKeys.size)
+    }
+
+    @Test
+    fun save_withAnAlreadyConsumedOneTimePreKey_throwsUnknownOneTimePreKeyAndPersistsNothing() = runTest {
+        connection = openMemoryDatabase()
+        val db = connection!!.database
+        seedLocalAccountAndDevice(db, FixtureAccountId, FixtureDevicePeerId)
+        seedPeerDevice(db, FixtureAccountId, FixtureRemotePeerId)
+        val oneTimePreKeys = DefaultOneTimePreKeyStore(db, InMemoryKeyStore(), DefaultCryptoProvider())
+        val store = DefaultCryptoSessionStore(db)
+        val peer = FixtureRemotePeerId
+        val offer = oneTimePreKeys.offerFor(peer)
+        store.save(sampleRecord(peer, generation = 1, status = SessionStatus.ACTIVE), offer.id)
+
+        assertFailsWith<CryptoSessionException.UnknownOneTimePreKey> {
+            store.save(sampleRecord(peer, generation = 2, status = SessionStatus.ACTIVE), offer.id)
+        }
+
+        assertEquals(listOf(1), store.loadSessions(peer).map { it.meta.sessionGeneration })
+    }
+
+    @Test
+    fun save_withAnUnknownOneTimePreKey_throwsUnknownOneTimePreKeyAndPersistsNothing() = runTest {
+        connection = openMemoryDatabase()
+        val db = connection!!.database
+        seedLocalAccountAndDevice(db, FixtureAccountId, FixtureDevicePeerId)
+        seedPeerDevice(db, FixtureAccountId, FixtureRemotePeerId)
+        val crypto = DefaultCryptoProvider()
+        val store = DefaultCryptoSessionStore(db)
+        val stranger = crypto.oneTimePreKeyIdFromPublicKey(crypto.generateEncryptionKeyPair().publicKey)
+
+        assertFailsWith<CryptoSessionException.UnknownOneTimePreKey> {
+            store.save(sampleRecord(FixtureRemotePeerId, generation = 1, status = SessionStatus.ACTIVE), stranger)
+        }
+
+        assertTrue(store.loadSessions(FixtureRemotePeerId).isEmpty())
+    }
+
+    @Test
+    fun nextInitiatorGeneration_firstUse_returnsOne() = runTest {
+        connection = openMemoryDatabase()
+        val db = connection!!.database
+        seedLocalAccountAndDevice(db, FixtureAccountId, FixtureDevicePeerId)
+        seedPeerDevice(db, FixtureAccountId, FixtureRemotePeerId)
+
+        assertEquals(1, DefaultCryptoSessionStore(db).nextInitiatorGeneration(FixtureRemotePeerId))
+    }
+
+    @Test
+    fun nextInitiatorGeneration_afterTheRowsWerePruned_neverReusesANumber() = runTest {
+        connection = openMemoryDatabase()
+        val db = connection!!.database
+        seedLocalAccountAndDevice(db, FixtureAccountId, FixtureDevicePeerId)
+        seedPeerDevice(db, FixtureAccountId, FixtureRemotePeerId)
+        val store = DefaultCryptoSessionStore(db)
+        val peer = FixtureRemotePeerId
+        val first = store.nextInitiatorGeneration(peer)
+        store.save(sampleRecord(peer, generation = first, status = SessionStatus.ACTIVE, role = SessionRole.INITIATOR))
+        val second = store.nextInitiatorGeneration(peer)
+        store.save(sampleRecord(peer, generation = second, status = SessionStatus.ACTIVE, role = SessionRole.INITIATOR))
+
+        store.deleteSession(peer, SessionRole.INITIATOR, first)
+        store.deleteSession(peer, SessionRole.INITIATOR, second)
+
+        assertEquals(listOf(1, 2), listOf(first, second))
+        assertTrue(store.loadSessions(peer).isEmpty())
+        assertEquals(3, store.nextInitiatorGeneration(peer))
+    }
+
+    @Test
+    fun nextInitiatorGeneration_aboveStoredInitiatorRowsNotYetMarked_exceedsThem() = runTest {
+        connection = openMemoryDatabase()
+        val db = connection!!.database
+        seedLocalAccountAndDevice(db, FixtureAccountId, FixtureDevicePeerId)
+        seedPeerDevice(db, FixtureAccountId, FixtureRemotePeerId)
+        val store = DefaultCryptoSessionStore(db)
+        store.save(sampleRecord(FixtureRemotePeerId, generation = 5, status = SessionStatus.ACTIVE, role = SessionRole.INITIATOR))
+
+        assertEquals(6, store.nextInitiatorGeneration(FixtureRemotePeerId))
+    }
+
+    @Test
+    fun nextInitiatorGeneration_responderRows_doNotCountTowardsTheInitiatorMark() = runTest {
+        connection = openMemoryDatabase()
+        val db = connection!!.database
+        seedLocalAccountAndDevice(db, FixtureAccountId, FixtureDevicePeerId)
+        seedPeerDevice(db, FixtureAccountId, FixtureRemotePeerId)
+        val store = DefaultCryptoSessionStore(db)
+        store.save(sampleRecord(FixtureRemotePeerId, generation = 7, status = SessionStatus.ACTIVE, role = SessionRole.RESPONDER))
+
+        assertEquals(1, store.nextInitiatorGeneration(FixtureRemotePeerId))
+    }
+
+    @Test
+    fun deletePeer_clearsTheInitiatorGenerationMark() = runTest {
+        connection = openMemoryDatabase()
+        val db = connection!!.database
+        seedLocalAccountAndDevice(db, FixtureAccountId, FixtureDevicePeerId)
+        seedPeerDevice(db, FixtureAccountId, FixtureRemotePeerId)
+        val store = DefaultCryptoSessionStore(db)
+        store.nextInitiatorGeneration(FixtureRemotePeerId)
+        store.nextInitiatorGeneration(FixtureRemotePeerId)
+
+        store.deletePeer(FixtureRemotePeerId)
+
+        assertEquals(1, store.nextInitiatorGeneration(FixtureRemotePeerId))
     }
 
     private fun assertRecordEquals(expected: CryptoSessionRecord, actual: CryptoSessionRecord) {

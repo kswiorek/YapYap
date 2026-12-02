@@ -10,6 +10,7 @@ import org.yapyap.crypto.identity.SignedPreKeyStatus
 import org.yapyap.crypto.identity.StoredSignedPreKey
 import org.yapyap.crypto.keys.KeySlot
 import org.yapyap.crypto.primitives.CryptoProvider
+import org.yapyap.crypto.store.KeyLookup
 import org.yapyap.crypto.store.KeyStore
 import org.yapyap.orchestrator.identity.Account
 import org.yapyap.orchestrator.identity.AccountDevice
@@ -33,15 +34,28 @@ import kotlin.time.Instant
 internal class InMemoryKeyStore : KeyStore {
     private val keys = mutableMapOf<KeySlot, ByteArray>()
 
+    /** Simulates a locked or unreachable keyring: reads miss as [KeyLookup.Unavailable] and deletes fail. */
+    var unavailable: Boolean = false
+
+    /** Simulates a keyring that answers reads but refuses deletes. */
+    var failDeletes: Boolean = false
+
     override suspend fun putKey(slot: KeySlot, key: ByteArray) {
         keys[slot] = key.copyOf()
     }
 
     override suspend fun getKey(slot: KeySlot): ByteArray? =
-        keys[slot]?.copyOf()
+        if (unavailable) null else keys[slot]?.copyOf()
 
-    override suspend fun deleteKey(slot: KeySlot) {
+    override suspend fun lookupKey(slot: KeySlot): KeyLookup {
+        if (unavailable) return KeyLookup.Unavailable
+        return keys[slot]?.let { KeyLookup.Found(it.copyOf()) } ?: KeyLookup.Absent
+    }
+
+    override suspend fun deleteKey(slot: KeySlot): Boolean {
+        if (unavailable || failDeletes) return false
         keys.remove(slot)
+        return true
     }
 
     override suspend fun deleteAll() {

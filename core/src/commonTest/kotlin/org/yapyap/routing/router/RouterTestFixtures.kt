@@ -7,6 +7,7 @@ import kotlinx.coroutines.internal.SynchronizedObject
 import kotlinx.coroutines.internal.synchronized
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.yapyap.crypto.e2ee.CryptoPeerLocks
 import org.yapyap.crypto.CryptoException
 import org.yapyap.crypto.e2ee.CryptoSessionConfig
 import org.yapyap.crypto.e2ee.MapBackedCryptoSessionStore
@@ -1272,7 +1273,8 @@ internal fun buildE2eeRouterStack(
         cryptoLimits = MutableStateFlow(testCryptoLimits()),
         sessionConfig = MutableStateFlow(
             CryptoSessionConfig()
-        )
+        ),
+        peerLocks = CryptoPeerLocks(),
     )
     val signatureProvider = DefaultSignatureProvider(identity, identity, crypto)
     val ratchet = RatchetSealer(sessionManager)

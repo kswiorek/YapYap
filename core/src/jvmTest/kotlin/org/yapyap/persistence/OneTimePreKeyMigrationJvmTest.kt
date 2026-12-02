@@ -4,6 +4,7 @@ import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlDriver
 import kotlinx.coroutines.test.runTest
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
+import org.yapyap.crypto.store.DefaultCryptoSessionStore
 import org.yapyap.crypto.store.DefaultOneTimePreKeyStore
 import org.yapyap.crypto.store.DefaultPeerOneTimePreKeyStore
 import org.yapyap.protocol.PeerId
@@ -17,13 +18,14 @@ import kotlin.test.assertTrue
 
 /**
  * Turns a store created at today's schema back into a version-9 store: undoes 9.sqm by dropping
- * the one-time prekey tables (and with them the one-reserved-per-peer index).
+ * the one-time prekey tables and the generation marks (and with them the one-reserved-per-peer index).
  */
 internal fun revertOneTimePreKeyMigration(driver: SqlDriver) {
     listOf(
         "DROP INDEX one_time_prekeys_one_reserved_per_peer",
         "DROP TABLE one_time_prekeys",
         "DROP TABLE peer_one_time_prekeys",
+        "DROP TABLE crypto_session_generations",
         "PRAGMA user_version = 9",
     ).forEach { driver.execute(null, it, 0) }
 }
@@ -74,7 +76,7 @@ class OneTimePreKeyMigrationJvmTest {
                 rows(driver, "PRAGMA table_info(one_time_prekeys)", columns = 6).map { it[1] },
             )
             assertEquals(
-                listOf("peer_device_id", "opk_id", "public_key", "received_at_epoch_seconds"),
+                listOf("peer_device_id", "opk_id", "public_key", "received_at_epoch_seconds", "taken"),
                 rows(driver, "PRAGMA table_info(peer_one_time_prekeys)", columns = 6).map { it[1] },
             )
             assertEquals(
@@ -126,6 +128,47 @@ class OneTimePreKeyMigrationJvmTest {
             val peerOneTimePreKeys = DefaultPeerOneTimePreKeyStore(connection.database)
             peerOneTimePreKeys.store(peer, offer)
             assertNotNull(peerOneTimePreKeys.take(peer))
+        } finally {
+            connection.driver.close()
+        }
+    }
+
+    @Test
+    fun versionNineStore_withStoredSessions_seedsTheInitiatorGenerationMarkFromTheirInitiatorRows() = runTest {
+        val path = Files.createTempDirectory("yapyap-opk-migration").resolve("v.db").toString().replace('\\', '/')
+        factory(path).createConnection().let { connection ->
+            seedVersionNineStore(connection.driver)
+            fun session(peerId: PeerId, role: String, generation: Int, canonical: Int) = connection.driver.execute(
+                null,
+                "INSERT INTO crypto_sessions(session_id, peer_device_id, canonical, session_generation, root_key, " +
+                        "send_message_number, recv_message_number, previous_send_chain_length, local_dh_private_key, " +
+                        "local_dh_public_key, role, x3dh_mode, handshake_spk_id, status, created_at_epoch_seconds, " +
+                        "updated_at_epoch_seconds) VALUES ('${peerId.id}#$role#g$generation', '${peerId.id}', $canonical, " +
+                        "$generation, X'01', 0, 0, 0, X'02', X'03', '$role', 'THREE_DH', 'spk', 'ACTIVE', 1, 1)",
+                0,
+            )
+            session(peer, "INITIATOR", 1, canonical = 0)
+            session(peer, "INITIATOR", 3, canonical = 1)
+            session(peer, "RESPONDER", 5, canonical = 0)
+            session(other, "RESPONDER", 2, canonical = 1)
+            connection.driver.close()
+        }
+
+        val connection = factory(path).createConnection()
+        try {
+            val driver = connection.driver
+            assertEquals(
+                listOf(listOf(peer.id, "3")),
+                rows(
+                    driver,
+                    "SELECT peer_device_id, last_initiator_generation FROM crypto_session_generations ORDER BY peer_device_id",
+                    columns = 2,
+                ),
+            )
+            assertEquals(emptyList(), rows(driver, "PRAGMA foreign_key_check", columns = 4), "foreign_key_check")
+            val store = DefaultCryptoSessionStore(connection.database)
+            assertEquals(4, store.nextInitiatorGeneration(peer))
+            assertEquals(1, store.nextInitiatorGeneration(other))
         } finally {
             connection.driver.close()
         }

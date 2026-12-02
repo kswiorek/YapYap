@@ -1,5 +1,6 @@
 package org.yapyap.persistence
 
+import app.cash.sqldelight.TransacterImpl
 import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlDriver
 import app.cash.sqldelight.db.SqlSchema
@@ -32,13 +33,20 @@ internal class DatabaseInitializer(
 
             currentVersion < targetVersion -> {
                 // SQLite's table-rebuild procedure: migrations may drop and recreate a table
-                // other tables reference, so they run with foreign keys off and the result is
-                // checked before they are back on.
+                // other tables reference, so they run with foreign keys off (a pragma that is a
+                // no-op inside a transaction, hence set first) and the result is checked before
+                // they are back on. Migration, check and version bump commit together or not at
+                // all: a crash or a failed check leaves the store at its old version, re-runnable.
                 setForeignKeys(driver, enabled = false)
-                schema.migrate(driver, currentVersion, targetVersion)
-                checkForeignKeys(driver)
-                setForeignKeys(driver, enabled = true)
-                setUserVersion(driver, targetVersion)
+                try {
+                    object : TransacterImpl(driver) {}.transaction {
+                        schema.migrate(driver, currentVersion, targetVersion)
+                        checkForeignKeys(driver)
+                        setUserVersion(driver, targetVersion)
+                    }
+                } finally {
+                    setForeignKeys(driver, enabled = true)
+                }
                 AppLog.info(
                     component = LogComponent.DATABASE,
                     event = LogEvent.DATABASE_MIGRATED,

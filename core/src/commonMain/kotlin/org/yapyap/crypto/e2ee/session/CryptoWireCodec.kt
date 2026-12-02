@@ -186,12 +186,17 @@ internal class CryptoWireCodec(
                 val idBytes = readBounded(reader, CryptoWireLimits.MAX_OPK_ID_BYTES)
                 val keyBytes = readBounded(reader, CryptoWireLimits.MAX_OPK_PUBLIC_KEY_BYTES)
                 reader.requireFullyRead()
-                CryptoWireLimits.requireOpkIdSize(idBytes.size)
-                CryptoWireLimits.requireOpkPublicKeySize(keyBytes.size)
-                RatchetInnerPlaintext.WithOpkOffer(
-                    bytes = app,
-                    offer = OpkOffer(OneTimePreKeyId(idBytes.decodeToString()), EncryptionPublicKey(keyBytes)),
-                )
+                // The frame is authentic (the ratchet opened it); only the offer is unusable, and
+                // an invalid offer is ignored, never the message it rides on.
+                val id = idBytes.decodeToString()
+                if (id.isBlank() || keyBytes.isEmpty()) {
+                    RatchetInnerPlaintext.Payload(app)
+                } else {
+                    RatchetInnerPlaintext.WithOpkOffer(
+                        bytes = app,
+                        offer = OpkOffer(OneTimePreKeyId(id), EncryptionPublicKey(keyBytes)),
+                    )
+                }
             }
 
             else -> error("unsupported inner plaintext kind: ${bytes[0]}")

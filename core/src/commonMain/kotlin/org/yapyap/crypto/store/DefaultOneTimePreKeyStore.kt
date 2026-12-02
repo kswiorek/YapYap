@@ -2,6 +2,7 @@ package org.yapyap.crypto.store
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
+import org.yapyap.crypto.CryptoException
 import org.yapyap.crypto.e2ee.session.OpkOffer
 import org.yapyap.crypto.identity.LocalOneTimePreKey
 import org.yapyap.crypto.keys.EncryptionPrivateKey
@@ -46,14 +47,19 @@ internal class DefaultOneTimePreKeyStore(
         val row = withContext(dbDispatcher) { queries.selectOneTimePreKeyById(id).executeAsOneOrNull() }
             ?: return null
         if (row.status != OpkStatus.RESERVED || row.reserved_for != peerDeviceId) return null
-        val privateKey = keyStore.getKey(KeySlot.OneTimePreKeyPrivate(id))
-        if (privateKey == null) {
-            // A reservation whose key is gone can never open a session: drop it, so the next
-            // offer reserves a fresh key and the peer abandons the handshake built on this one.
-            withContext(dbDispatcher) { queries.deleteOneTimePreKey(id) }
-            return null
+        return when (val lookup = keyStore.lookupKey(KeySlot.OneTimePreKeyPrivate(id))) {
+            is KeyLookup.Found ->
+                LocalOneTimePreKey(id = row.opk_id, publicKey = row.public_key, privateKey = EncryptionPrivateKey(lookup.key))
+
+            KeyLookup.Absent -> {
+                // A reservation whose key is gone can never open a session: drop it, so the next
+                // offer reserves a fresh key and the peer abandons the handshake built on this one.
+                withContext(dbDispatcher) { queries.deleteOneTimePreKey(id) }
+                null
+            }
+
+            KeyLookup.Unavailable -> throw CryptoException.KeyringUnavailable("one-time prekey $id")
         }
-        return LocalOneTimePreKey(id = row.opk_id, publicKey = row.public_key, privateKey = EncryptionPrivateKey(privateKey))
     }
 
     override suspend fun finishConsumed() {
@@ -72,9 +78,13 @@ internal class DefaultOneTimePreKeyStore(
     override suspend fun ids(): List<OneTimePreKeyId> =
         withContext(dbDispatcher) { queries.selectAllOneTimePreKeyIds().executeAsList() }
 
-    /** Keyring entry first, then row: a crash in between leaves a row the next sweep finishes. */
+    /**
+     * Keyring entry first, then row — and the row only once the key is confirmed gone: the row is
+     * the only record of the slot name (keyrings cannot be enumerated), so it stays for the next
+     * sweep to retry whenever the keyring delete fails.
+     */
     private suspend fun delete(id: OneTimePreKeyId) {
-        keyStore.deleteKey(KeySlot.OneTimePreKeyPrivate(id))
+        if (!keyStore.deleteKey(KeySlot.OneTimePreKeyPrivate(id))) return
         withContext(dbDispatcher) { queries.deleteOneTimePreKey(id) }
     }
 }

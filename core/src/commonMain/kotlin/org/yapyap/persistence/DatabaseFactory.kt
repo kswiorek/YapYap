@@ -86,6 +86,9 @@ internal class DatabaseFactory(
                     created_at_epoch_secondsAdapter = InstantEpochSecondsAdapter,
                     updated_at_epoch_secondsAdapter = InstantEpochSecondsAdapter,
                 ),
+                crypto_session_generationsAdapter = Crypto_session_generations.Adapter(
+                    peer_device_idAdapter = PeerIdAdapter(),
+                ),
                 one_time_prekeysAdapter = One_time_prekeys.Adapter(
                     opk_idAdapter = OneTimePreKeyIdAdapter,
                     reserved_forAdapter = PeerIdAdapter(),

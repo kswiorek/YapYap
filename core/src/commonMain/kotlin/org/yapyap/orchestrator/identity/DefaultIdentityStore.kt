@@ -652,6 +652,14 @@ internal class DefaultIdentityStore(
                 queries.activateSignedPreKey(activatedAt = now, spkId = spk.id)
                 return true
             }
+            // The chain names a prekey of ours we no longer hold (its row is gone, so its private
+            // half most likely too): handshakes against it will DEFER until the next rotation.
+            AppLog.warn(
+                component = LogComponent.DATABASE,
+                event = LogEvent.KEY_LOOKUP_MISS,
+                message = "Chain activated a local signed prekey with no stored row",
+                fields = mapOf("deviceId" to spk.deviceId, "signedPreKeyId" to spk.id),
+            )
         } else {
             queries.deleteSignedPreKeysForDevice(spk.deviceId)
         }

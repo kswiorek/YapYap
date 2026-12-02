@@ -1,5 +1,6 @@
 package org.yapyap.crypto.e2ee
 
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.yapyap.crypto.e2ee.session.CryptoSessionMeta
 import org.yapyap.crypto.e2ee.session.CryptoSessionRecord
@@ -100,6 +101,44 @@ class CryptoMaintenanceTest {
         assertNull(peerOneTimePreKeys.peek(bannedPeer))
         assertEquals(activeReservation.id, oneTimePreKeys.reservedIdFor(activePeer))
         assertEquals(activeReservation, peerOneTimePreKeys.peek(activePeer))
+    }
+
+    @Test
+    fun run_peerWhoseLockIsHeld_waitsForItBeforeSweepingTheirSessions() = runTest {
+        val store = MapBackedCryptoSessionStore()
+        store.save(sessionRecord(bannedPeer, generation = 1, role = SessionRole.INITIATOR, canonical = true))
+        val peerLocks = CryptoPeerLocks()
+        val maintenance = cryptoHousekeepingFor(
+            sessionStore = store,
+            peerDirectory = FakePeerKeyDirectory(mapOf(bannedPeer to IdentityStatus.BANNED)),
+            peerLocks = peerLocks,
+        )
+
+        val sweep = peerLocks.withPeerLock(bannedPeer) {
+            val running = launch { maintenance.run() }
+            testScheduler.runCurrent()
+            assertEquals(1, store.loadSessions(bannedPeer).size)
+            running
+        }
+        sweep.join()
+
+        assertTrue(store.loadSessions(bannedPeer).isEmpty())
+    }
+
+    @Test
+    fun run_peerWhoseLockIsHeld_doesNotBlockOtherPeers() = runTest {
+        val store = MapBackedCryptoSessionStore()
+        store.save(sessionRecord(bannedPeer, generation = 1, role = SessionRole.INITIATOR, canonical = true))
+        val peerLocks = CryptoPeerLocks()
+        val maintenance = cryptoHousekeepingFor(
+            sessionStore = store,
+            peerDirectory = FakePeerKeyDirectory(mapOf(bannedPeer to IdentityStatus.BANNED)),
+            peerLocks = peerLocks,
+        )
+
+        peerLocks.withPeerLock(activePeer) { maintenance.run() }
+
+        assertTrue(store.loadSessions(bannedPeer).isEmpty())
     }
 
     private fun sessionRecord(

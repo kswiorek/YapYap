@@ -190,4 +190,45 @@ class GlobalFoldSetSignedPreKeyTest {
         val result = replay(world)
         assertEquals(null, result.output.devices.getValue(genesisDevice).signedPreKeyNodeId)
     }
+
+    @Test
+    fun setSignedPreKey_keyShorterThanTheDevicesEncryptionKey_isIgnored() = runTest {
+        val world = world()
+        val rotation = world.chain.append(
+            member, account, GlobalEventPayload.SetSignedPreKey(key(70).copyOf(16), validSignature),
+        )
+        val result = replay(world)
+        assertEquals(world.addMemberId, result.output.devices.getValue(member).signedPreKeyNodeId)
+        assertEquals(VerificationState.VERIFIED, result.verdicts.getValue(rotation))
+    }
+
+    @Test
+    fun setSignedPreKey_keyLongerThanTheDevicesEncryptionKey_isIgnored() = runTest {
+        val world = world()
+        val rotation = world.chain.append(
+            member, account, GlobalEventPayload.SetSignedPreKey(key(70) + byteArrayOf(1), validSignature),
+        )
+        val result = replay(world)
+        assertEquals(world.addMemberId, result.output.devices.getValue(member).signedPreKeyNodeId)
+        assertEquals(VerificationState.VERIFIED, result.verdicts.getValue(rotation))
+    }
+
+    @Test
+    fun setSignedPreKey_wrongSizedRotation_doesNotBlockALaterCorrectlySizedOne() = runTest {
+        val world = world()
+        world.chain.append(member, account, GlobalEventPayload.SetSignedPreKey(key(70).copyOf(16), validSignature))
+        val good = world.chain.append(
+            member, account, GlobalEventPayload.SetSignedPreKey(key(80), validSignature),
+        )
+        val result = replay(world)
+        assertEquals(good, result.output.devices.getValue(member).signedPreKeyNodeId)
+    }
+
+    @Test
+    fun setSignedPreKey_wrongSizedRotationOfADeviceAddedWithoutSpk_isIgnored() = runTest {
+        val world = world()
+        world.chain.append(genesisDevice, account, GlobalEventPayload.SetSignedPreKey(key(70).copyOf(16), validSignature))
+        val result = replay(world)
+        assertEquals(null, result.output.devices.getValue(genesisDevice).signedPreKeyNodeId)
+    }
 }

@@ -27,10 +27,14 @@ internal interface OneTimePreKeyStore {
      */
     suspend fun offerFor(peerDeviceId: PeerId): OpkOffer
 
-    /** The key [id] if it is still reserved for [peerDeviceId] (with its private half), else null. */
+    /**
+     * The key [id] if it is still reserved for [peerDeviceId] (with its private half), else null.
+     * A reservation whose private half is confirmed absent is dropped (null); a keyring that cannot
+     * answer throws [org.yapyap.crypto.CryptoException.KeyringUnavailable] (retry later).
+     */
     suspend fun findReserved(id: OneTimePreKeyId, peerDeviceId: PeerId): LocalOneTimePreKey?
 
-    /** Deletes the keyring entries and rows of consumed keys. */
+    /** Deletes the keyring entries and rows of consumed keys; a row stays until its key is gone. */
     suspend fun finishConsumed()
 
     /** Peers holding a reservation (banned-peer sweep). */

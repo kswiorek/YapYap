@@ -72,6 +72,10 @@ internal data class SessionWireFrame(
 internal sealed interface RatchetInnerPlaintext {
     val bytes: ByteArray
 
+    /**
+     * Application bytes alone. Every message we send carries an offer; this is what a received
+     * message decodes to when its offer is unusable (and the bare encoding stays readable).
+     */
     data class Payload(override val bytes: ByteArray) : RatchetInnerPlaintext
 
     /** Application bytes plus the sender's one-time prekey reserved for our next handshake to it. */

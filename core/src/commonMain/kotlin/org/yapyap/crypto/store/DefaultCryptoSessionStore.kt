@@ -2,6 +2,7 @@ package org.yapyap.crypto.store
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
+import org.yapyap.crypto.e2ee.CryptoSessionException
 import org.yapyap.crypto.e2ee.session.CryptoSessionMeta
 import org.yapyap.crypto.e2ee.session.CryptoSessionRecord
 import org.yapyap.crypto.e2ee.session.CryptoWireLimits
@@ -28,11 +29,13 @@ internal class DefaultCryptoSessionStore(
             .firstOrNull { it.canonical && it.meta.status == SessionStatus.ACTIVE }
 
     override suspend fun loadSessions(peerDeviceId: PeerId): List<CryptoSessionRecord> =
-        withContext(dbDispatcher) {
-            queries.selectCryptoSessionsByPeerWithKeys(peer_device_id = peerDeviceId)
-                .executeAsList()
-                .toRecords(peerDeviceId)
-        }
+        withContext(dbDispatcher) { loadSessionsLocked(peerDeviceId) }
+
+    /** Must run on [dbDispatcher]. */
+    private fun loadSessionsLocked(peerDeviceId: PeerId): List<CryptoSessionRecord> =
+        queries.selectCryptoSessionsByPeerWithKeys(peer_device_id = peerDeviceId)
+            .executeAsList()
+            .toRecords(peerDeviceId)
 
     override suspend fun save(record: CryptoSessionRecord, consumedOneTimePreKey: OneTimePreKeyId?) {
         withContext(dbDispatcher) {
@@ -74,7 +77,14 @@ internal class DefaultCryptoSessionStore(
                     created_at_epoch_seconds = meta.createdAt,
                     updated_at_epoch_seconds = meta.updatedAt,
                 )
-                consumedOneTimePreKey?.let { queries.markOneTimePreKeyConsumed(it) }
+                consumedOneTimePreKey?.let { opkId ->
+                    queries.markOneTimePreKeyConsumed(opkId)
+                    // A key opens one session only: if it was not RESERVED any more, roll the
+                    // session back with it.
+                    if (queries.changedRows().executeAsOne() != 1L) {
+                        throw CryptoSessionException.UnknownOneTimePreKey(opkId.value)
+                    }
+                }
                 queries.deleteCryptoSessionSkippedKeysBySession(session_id = sid)
                 for ((keyId, messageKey) in ratchet.skippedMessageKeys) {
                     queries.insertCryptoSessionSkippedKey(
@@ -134,6 +144,19 @@ internal class DefaultCryptoSessionStore(
             .filter { it.meta.role == role }
             .maxOfOrNull { it.meta.sessionGeneration }
 
+    override suspend fun nextInitiatorGeneration(peerDeviceId: PeerId): Int =
+        withContext(dbDispatcher) {
+            database.transactionWithResult {
+                val remembered = queries.selectLastInitiatorGeneration(peerDeviceId).executeAsOneOrNull() ?: 0L
+                val stored = loadSessionsLocked(peerDeviceId)
+                    .filter { it.meta.role == SessionRole.INITIATOR }
+                    .maxOfOrNull { it.meta.sessionGeneration.toLong() } ?: 0L
+                val next = maxOf(remembered, stored) + 1
+                queries.upsertLastInitiatorGeneration(peerDeviceId, next)
+                next.toInt()
+            }
+        }
+
     override suspend fun markSuperseded(
         peerDeviceId: PeerId,
         role: SessionRole,
@@ -167,7 +190,10 @@ internal class DefaultCryptoSessionStore(
 
     override suspend fun deletePeer(peerDeviceId: PeerId) {
         withContext(dbDispatcher) {
-            queries.deleteCryptoSessionsByPeer(peer_device_id = peerDeviceId)
+            database.transaction {
+                queries.deleteCryptoSessionsByPeer(peer_device_id = peerDeviceId)
+                queries.deleteSessionGenerations(peerDeviceId)
+            }
         }
     }
 

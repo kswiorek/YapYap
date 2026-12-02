@@ -24,7 +24,15 @@ SELECT
     spk_id, device_id, public_key, signature, 'ACTIVE', created_at_epoch_seconds,
     CAST(strftime('%s', 'now') AS INTEGER), NULL, NULL
 FROM signed_prekeys
-WHERE is_active = 1;
+WHERE is_active = 1
+  -- One ACTIVE per device (the index below): keep the newest should a device carry two.
+  AND spk_id = (
+      SELECT newest.spk_id
+      FROM signed_prekeys newest
+      WHERE newest.device_id = signed_prekeys.device_id AND newest.is_active = 1
+      ORDER BY newest.created_at_epoch_seconds DESC, newest.spk_id DESC
+      LIMIT 1
+  );
 DROP INDEX IF EXISTS signed_prekeys_device_idx;
 DROP INDEX IF EXISTS signed_prekeys_device_active_idx;
 DROP TABLE signed_prekeys;

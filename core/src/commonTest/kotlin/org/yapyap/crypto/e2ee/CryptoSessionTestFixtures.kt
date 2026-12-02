@@ -204,6 +204,7 @@ internal fun managerForPeer(
         clock = clock,
         sessionConfig = MutableStateFlow(sessionConfig),
         cryptoLimits = MutableStateFlow(cryptoLimits),
+        peerLocks = CryptoPeerLocks(),
     )
 }
 
@@ -247,6 +248,7 @@ internal fun cryptoHousekeepingFor(
     signedPreKeyRotation: SignedPreKeyRotation = RecordingSignedPreKeyRotation(),
     oneTimePreKeys: OneTimePreKeyStore = InMemoryOneTimePreKeyStore(DefaultCryptoProvider()),
     peerOneTimePreKeys: PeerOneTimePreKeyStore = InMemoryPeerOneTimePreKeyStore(),
+    peerLocks: CryptoPeerLocks = CryptoPeerLocks(),
 ): CryptoMaintenance =
     CryptoMaintenance(
         sessionStore = sessionStore,
@@ -255,6 +257,7 @@ internal fun cryptoHousekeepingFor(
         oneTimePreKeys = oneTimePreKeys,
         peerOneTimePreKeys = peerOneTimePreKeys,
         sessionConfig = MutableStateFlow(sessionConfig),
+        peerLocks = peerLocks,
         clock = clock,
     )
 

@@ -4,6 +4,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.io.files.Path
+import org.yapyap.crypto.e2ee.CryptoPeerLocks
 import org.yapyap.crypto.e2ee.maintenance.CryptoMaintenance
 import org.yapyap.crypto.identity.DefaultSignedPreKeyRotation
 import org.yapyap.crypto.store.DefaultOneTimePreKeyStore
@@ -172,6 +173,7 @@ internal class NodeGraph(
     )
 
     // Crypto and envelope protection
+    private val cryptoPeerLocks = CryptoPeerLocks()
     private val oneTimePreKeys = DefaultOneTimePreKeyStore(database, vault.keyStore, crypto)
     private val peerOneTimePreKeys = DefaultPeerOneTimePreKeyStore(database)
     private val cryptoSessionManager = DefaultCryptoSessionManager(
@@ -185,6 +187,7 @@ internal class NodeGraph(
         peerOneTimePreKeys = peerOneTimePreKeys,
         cryptoLimits = config.cryptoLimits,
         sessionConfig = config.cryptoConfig,
+        peerLocks = cryptoPeerLocks,
     )
     private val signatureProvider = DefaultSignatureProvider(localKeys, peerKeys, crypto)
     private val ratchet = RatchetSealer(cryptoSessionManager)
@@ -282,6 +285,7 @@ internal class NodeGraph(
                 oneTimePreKeys = oneTimePreKeys,
                 peerOneTimePreKeys = peerOneTimePreKeys,
                 sessionConfig = config.cryptoConfig,
+                peerLocks = cryptoPeerLocks,
             )::run,
             SignedPreKeyPublisher(signedPreKeyRotation, globalEventProjector, identityStore)::run,
         ),

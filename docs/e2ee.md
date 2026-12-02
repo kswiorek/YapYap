@@ -82,6 +82,14 @@ peer (e.g. after idle supersede or a peer reset). Each generation is stored as a
 superseded ratchet state is retained for late decrypt until pruned. At most one row per peer is canonical: the one
 outbound messages use.
 
+- A handshake's generation counts the **peer's** initiator sessions, so it is compared only with our latest
+  RESPONDER generation for that peer: a higher one starts a new session, anything else decrypts on the stored ones.
+- Our initiator generations come from a per-peer high-water mark (`crypto_session_generations`), so pruning old rows
+  never hands out a number the peer may still hold a responder row for.
+- When the peer starts a new session, our older RESPONDER rows are superseded. The device-id tie-break decides only
+  a true simultaneous start (our own initiator session still unreplied); an established initiator session of ours
+  is one the peer abandoned, and is superseded.
+
 ---
 
 ## Conscious design choices
@@ -500,9 +508,10 @@ needs, it is removed — and its OPK is moved to where it counts.
 
 ✅ Built (key lifecycle phase 4): `OneTimePreKeyStore` / `PeerOneTimePreKeyStore` (crypto/store), the
 `WithOpkOffer` inner plaintext, 4-DH bootstrap on both sides, consumption in the session's own transaction, the
-stale-offer reset and the duplicate-first-flight fallback. As built, the reservation's public half is read from the
-database on every encrypt (the keyring is touched only to reserve and to bootstrap), and a reservation whose keyring
-half is missing is dropped so a fresh one is offered.
+stale-offer reset. As built, the reservation's public half is read from the database on every encrypt (the keyring is
+touched only to reserve and to bootstrap); a reservation whose keyring half is confirmed absent is dropped so a fresh
+one is offered, while a keyring that cannot answer defers the handshake; and a consumed key's row is deleted only once
+its keyring entry is confirmed gone, so a failed delete is retried (the row is the only record of the slot).
 
 **Use the offered OPK for the next session's first flight**, not to upgrade the current one.
 
@@ -518,7 +527,9 @@ half is missing is dropped so a fresh one is offered.
   - After use he reserves a fresh key, so the offers on the new session carry the next one.
 - **Initiator (Alice):** keeps the latest offer per peer in a crypto-owned table, `peer_one_time_prekeys` (one row per
   peer device), outside the session rows so it survives session pruning. Nothing else happens on receipt — no
-  `PENDING` session, no promotion.
+  `PENDING` session, no promotion. An unchanged offer costs one lookup; a used offer stays recorded (`taken`), and an
+  offer any of her stored initiator sessions already used is ignored, so copies still in flight or delivered late
+  never bring a consumed key back.
   - The next time she must bootstrap a session to Bob (first contact excepted: idle supersede, generation reset, stale
     SPK reset, tie-break), she runs **4-DH** with Bob's current SPK and the reserved OPK, in the first flight, and
     deletes her stored offer.

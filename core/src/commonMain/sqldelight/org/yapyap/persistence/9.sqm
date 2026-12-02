@@ -1,6 +1,7 @@
 -- E2EE key lifecycle phase 4 (docs/e2ee-key-lifecycle-plan.md): one-time prekeys reserved per
--- peer device for its next 4-DH handshake to us, and the offers peers reserved for us. Both
--- tables are new (phase 2 dropped the old OPK pool).
+-- peer device for its next 4-DH handshake to us, the offers peers reserved for us, and the
+-- per-peer initiator generation high-water mark. All three tables are new (phase 2 dropped the
+-- old OPK pool); existing sessions start their mark from their stored generations.
 CREATE TABLE one_time_prekeys (
     opk_id TEXT NOT NULL PRIMARY KEY,
     reserved_for TEXT NOT NULL,
@@ -19,5 +20,17 @@ CREATE TABLE peer_one_time_prekeys (
     opk_id TEXT NOT NULL,
     public_key BLOB NOT NULL,
     received_at_epoch_seconds INTEGER NOT NULL,
+    taken INTEGER NOT NULL DEFAULT 0,
     FOREIGN KEY (peer_device_id) REFERENCES devices(device_id)
 );
+
+CREATE TABLE crypto_session_generations (
+    peer_device_id TEXT NOT NULL PRIMARY KEY,
+    last_initiator_generation INTEGER NOT NULL,
+    FOREIGN KEY (peer_device_id) REFERENCES devices(device_id)
+);
+INSERT INTO crypto_session_generations (peer_device_id, last_initiator_generation)
+SELECT peer_device_id, MAX(session_generation)
+FROM crypto_sessions
+WHERE role = 'INITIATOR'
+GROUP BY peer_device_id;

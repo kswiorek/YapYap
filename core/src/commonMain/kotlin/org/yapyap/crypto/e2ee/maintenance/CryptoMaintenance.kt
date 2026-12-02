@@ -1,6 +1,7 @@
 package org.yapyap.crypto.e2ee.maintenance
 
 import kotlinx.coroutines.flow.StateFlow
+import org.yapyap.crypto.e2ee.CryptoPeerLocks
 import org.yapyap.crypto.e2ee.CryptoSessionConfig
 import org.yapyap.crypto.e2ee.session.SessionStatus
 import org.yapyap.crypto.identity.PeerKeyDirectory
@@ -26,6 +27,7 @@ internal class CryptoMaintenance(
     private val oneTimePreKeys: OneTimePreKeyStore,
     private val peerOneTimePreKeys: PeerOneTimePreKeyStore,
     private val sessionConfig: StateFlow<CryptoSessionConfig>,
+    private val peerLocks: CryptoPeerLocks,
     private val clock: Clock = Clock.System,
 ) {
 
@@ -36,19 +38,22 @@ internal class CryptoMaintenance(
         val sessionPeers = sessionStore.listPeerDeviceIds()
         val peers = (sessionPeers + oneTimePreKeys.reservedPeers() + peerOneTimePreKeys.peers()).distinct()
         for (peerDeviceId in peers) {
-            if (peerDirectory.getDeviceStatus(peerDeviceId) == IdentityStatus.BANNED) {
-                sessionStore.deletePeer(peerDeviceId)
-                oneTimePreKeys.forgetPeer(peerDeviceId)
-                peerOneTimePreKeys.forget(peerDeviceId)
-                continue
+            // Under the peer's lock: an in-flight decrypt must not save a session back after the
+            // sweep deleted or superseded it.
+            peerLocks.withPeerLock(peerDeviceId) {
+                if (peerDirectory.getDeviceStatus(peerDeviceId) == IdentityStatus.BANNED) {
+                    sessionStore.deletePeer(peerDeviceId)
+                    oneTimePreKeys.forgetPeer(peerDeviceId)
+                    peerOneTimePreKeys.forget(peerDeviceId)
+                } else if (peerDeviceId in sessionPeers) {
+                    maintainPeerSessions(
+                        sessionStore = sessionStore,
+                        sessionConfig = sessionConfig.value,
+                        peerDeviceId = peerDeviceId,
+                        now = now,
+                    )
+                }
             }
-            if (peerDeviceId !in sessionPeers) continue
-            maintainPeerSessions(
-                sessionStore = sessionStore,
-                sessionConfig = sessionConfig.value,
-                peerDeviceId = peerDeviceId,
-                now = now,
-            )
         }
     }
 }

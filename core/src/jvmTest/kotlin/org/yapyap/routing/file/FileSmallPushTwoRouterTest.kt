@@ -12,6 +12,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.files.SystemTemporaryDirectory
+import org.yapyap.crypto.e2ee.CryptoPeerLocks
 import org.yapyap.crypto.e2ee.CryptoSessionConfig
 import org.yapyap.crypto.e2ee.MapBackedCryptoSessionStore
 import org.yapyap.crypto.e2ee.buildTestPeerIdentity
@@ -167,6 +168,7 @@ class FileSmallPushTwoRouterTest {
                 cryptoLimits = MutableStateFlow(testCryptoLimits()),
                 clock = clock,
                 sessionConfig = MutableStateFlow(CryptoSessionConfig()),
+                peerLocks = CryptoPeerLocks(),
             )
         }
 

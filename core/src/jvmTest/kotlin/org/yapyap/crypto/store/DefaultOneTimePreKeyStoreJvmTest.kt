@@ -1,6 +1,7 @@
 package org.yapyap.crypto.store
 
 import kotlinx.coroutines.test.runTest
+import org.yapyap.crypto.CryptoException
 import org.yapyap.crypto.keys.KeySlot
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.persistence.DatabaseConnection
@@ -19,6 +20,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -189,5 +191,54 @@ class DefaultOneTimePreKeyStoreJvmTest {
         f.database.cryptoQueries.markOneTimePreKeyConsumed(offer.id)
 
         assertEquals(listOf(offer.id), f.store.ids())
+    }
+
+    @Test
+    fun findReserved_keyringUnavailable_throwsKeyringUnavailableAndKeepsTheRow() = runTest {
+        val f = fixture()
+        val offer = f.store.offerFor(FixtureRemotePeerId)
+        f.keyStore.unavailable = true
+
+        assertFailsWith<CryptoException.KeyringUnavailable> { f.store.findReserved(offer.id, FixtureRemotePeerId) }
+
+        assertEquals(listOf(offer.id), f.store.ids())
+        f.keyStore.unavailable = false
+        assertEquals(offer.id, f.store.findReserved(offer.id, FixtureRemotePeerId)?.id)
+    }
+
+    @Test
+    fun finishConsumed_keyringDeleteFails_keepsTheRowAndFinishesOnALaterRun() = runTest {
+        val f = fixture()
+        val consumed = f.store.offerFor(FixtureRemotePeerId)
+        f.database.cryptoQueries.markOneTimePreKeyConsumed(consumed.id)
+        f.keyStore.failDeletes = true
+
+        f.store.finishConsumed()
+
+        assertEquals(listOf(consumed.id), f.store.ids())
+        assertNotNull(f.keyStore.getKey(KeySlot.OneTimePreKeyPrivate(consumed.id)))
+
+        f.keyStore.failDeletes = false
+        f.store.finishConsumed()
+
+        assertTrue(f.store.ids().isEmpty())
+        assertNull(f.keyStore.getKey(KeySlot.OneTimePreKeyPrivate(consumed.id)))
+    }
+
+    @Test
+    fun forgetPeer_keyringDeleteFails_keepsTheRowAndFinishesOnALaterRun() = runTest {
+        val f = fixture()
+        val offer = f.store.offerFor(FixtureRemotePeerId)
+        f.keyStore.failDeletes = true
+
+        f.store.forgetPeer(FixtureRemotePeerId)
+
+        assertEquals(listOf(offer.id), f.store.ids())
+
+        f.keyStore.failDeletes = false
+        f.store.forgetPeer(FixtureRemotePeerId)
+
+        assertTrue(f.store.ids().isEmpty())
+        assertNull(f.keyStore.getKey(KeySlot.OneTimePreKeyPrivate(offer.id)))
     }
 }

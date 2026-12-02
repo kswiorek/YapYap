@@ -6,6 +6,7 @@ import org.yapyap.crypto.e2ee.session.OpkOffer
 import org.yapyap.persistence.YapYapDatabase
 import org.yapyap.persistence.databaseDispatcher
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.identity.OneTimePreKeyId
 import kotlin.time.Clock
 
 internal class DefaultPeerOneTimePreKeyStore(
@@ -15,6 +16,9 @@ internal class DefaultPeerOneTimePreKeyStore(
 ) : PeerOneTimePreKeyStore {
 
     private val queries get() = database.cryptoQueries
+
+    override suspend fun latestOfferId(peerDeviceId: PeerId): OneTimePreKeyId? =
+        withContext(dbDispatcher) { queries.selectPeerOneTimePreKey(peerDeviceId).executeAsOneOrNull()?.opk_id }
 
     override suspend fun store(peerDeviceId: PeerId, offer: OpkOffer) {
         withContext(dbDispatcher) {
@@ -31,8 +35,9 @@ internal class DefaultPeerOneTimePreKeyStore(
         withContext(dbDispatcher) {
             database.transactionWithResult {
                 val row = queries.selectPeerOneTimePreKey(peerDeviceId).executeAsOneOrNull()
+                    ?.takeIf { !it.taken }
                     ?: return@transactionWithResult null
-                queries.deletePeerOneTimePreKey(peerDeviceId)
+                queries.markPeerOneTimePreKeyTaken(peerDeviceId)
                 OpkOffer(id = row.opk_id, publicKey = row.public_key)
             }
         }

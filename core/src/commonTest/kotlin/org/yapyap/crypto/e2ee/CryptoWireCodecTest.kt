@@ -3,6 +3,7 @@ package org.yapyap.crypto.e2ee
 import org.yapyap.crypto.e2ee.session.CryptoWireLimits
 import org.yapyap.crypto.e2ee.session.OpkOffer
 import org.yapyap.crypto.e2ee.session.RatchetInnerPlaintext
+import org.yapyap.protocol.ByteWriter
 import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.OneTimePreKeyId
 import kotlin.test.Test
@@ -120,6 +121,45 @@ class CryptoWireCodecTest {
         assertFailsWith<Exception> {
             codec.decodeRatchetInnerPlaintext(encoded.copyOf(encoded.size - 5))
         }
+    }
+
+    private fun rawOfferFrame(id: ByteArray, key: ByteArray): ByteArray =
+        ByteWriter(64).apply {
+            writeByte(1)
+            writeByteArray(byteArrayOf(5, 6, 7), 1024)
+            writeByteArray(id, CryptoWireLimits.MAX_OPK_ID_BYTES)
+            writeByteArray(key, CryptoWireLimits.MAX_OPK_PUBLIC_KEY_BYTES)
+        }.toByteArray()
+
+    @Test
+    fun withOpkOffer_decode_blankId_decodesAsPayloadKeepingTheMessage() {
+        val decoded = codec.decodeRatchetInnerPlaintext(rawOfferFrame("   ".encodeToByteArray(), ByteArray(44) { 1 }))
+
+        assertIs<RatchetInnerPlaintext.Payload>(decoded)
+        assertContentEquals(byteArrayOf(5, 6, 7), decoded.bytes)
+    }
+
+    @Test
+    fun withOpkOffer_decode_emptyId_decodesAsPayloadKeepingTheMessage() {
+        val decoded = codec.decodeRatchetInnerPlaintext(rawOfferFrame(ByteArray(0), ByteArray(44) { 1 }))
+
+        assertIs<RatchetInnerPlaintext.Payload>(decoded)
+        assertContentEquals(byteArrayOf(5, 6, 7), decoded.bytes)
+    }
+
+    @Test
+    fun withOpkOffer_decode_emptyKey_decodesAsPayloadKeepingTheMessage() {
+        val decoded = codec.decodeRatchetInnerPlaintext(rawOfferFrame("opk".encodeToByteArray(), ByteArray(0)))
+
+        assertIs<RatchetInnerPlaintext.Payload>(decoded)
+        assertContentEquals(byteArrayOf(5, 6, 7), decoded.bytes)
+    }
+
+    @Test
+    fun withOpkOffer_decode_wellFormedRawOffer_staysAnOffer() {
+        val decoded = codec.decodeRatchetInnerPlaintext(rawOfferFrame("opk".encodeToByteArray(), ByteArray(44) { 1 }))
+
+        assertIs<RatchetInnerPlaintext.WithOpkOffer>(decoded)
     }
 
     private fun writeInt(target: ByteArray, offset: Int, value: Int) {

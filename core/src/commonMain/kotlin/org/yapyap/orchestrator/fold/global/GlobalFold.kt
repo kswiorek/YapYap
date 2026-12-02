@@ -462,8 +462,14 @@ internal suspend fun replayFold(
 
             is GlobalEventPayload.SetSignedPreKey -> {
                 // The author is the subject. A ban seal already voided it above; here it needs
-                // a live shadow device and a valid device-key signature over the new prekey.
+                // a live shadow device, a key of the same encoding as the device's own encryption
+                // key (anything else would fail every peer's X3DH to it), and a valid device-key
+                // signature over the new prekey.
+                val authorEncryptionKey = shadowAuthor?.let { author ->
+                    (nodes[author.nodeId]?.event as? GlobalEventPayload.AddDevice)?.encryptionPublicKey
+                }
                 if (shadowAuthor == null || shadowAuthor.status != IdentityStatus.ACTIVE ||
+                    authorEncryptionKey == null || event.publicKey.size != authorEncryptionKey.size ||
                     !crypto.verifyBinding(authorKey, event.publicKey, event.signature)
                 ) {
                     verdicts[id] = VerificationState.VERIFIED

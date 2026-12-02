@@ -1006,6 +1006,7 @@ class DefaultCryptoSessionManagerTest {
         clock = clock,
         sessionConfig = MutableStateFlow(CryptoSessionConfig()),
         cryptoLimits = MutableStateFlow(testCryptoLimits()),
+        peerLocks = CryptoPeerLocks(),
     )
 
     @Test

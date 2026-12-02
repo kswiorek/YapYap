@@ -157,6 +157,38 @@ class SignedPreKeyStatusMigrationJvmTest {
         }
     }
 
+    @Test
+    fun versionEightStore_withTwoActiveRowsForOneDevice_keepsOnlyTheNewestOne() = runTest {
+        val path = Files.createTempDirectory("yapyap-spk-migration").resolve("v.db").toString().replace('\\', '/')
+
+        factory(path).createConnection().let { connection ->
+            seedVersionEightStore(connection.driver)
+            fun exec(sql: String) = connection.driver.execute(null, sql, 0)
+            exec("INSERT INTO signed_prekeys VALUES ('spk-peer-newer', '${peer.id}', X'18', X'19', 1, 4000)")
+            exec("INSERT INTO signed_prekeys VALUES ('spk-peer-oldest', '${peer.id}', X'1A', X'1B', 1, 100)")
+            exec("INSERT INTO signed_prekeys VALUES ('spk-tie-a', '${bare.id}', X'1C', X'1D', 1, 5000)")
+            exec("INSERT INTO signed_prekeys VALUES ('spk-tie-z', '${bare.id}', X'1E', X'1F', 1, 5000)")
+            connection.driver.close()
+        }
+
+        val connection = factory(path).createConnection()
+        try {
+            val driver = connection.driver
+            assertEquals(YapYapDatabase.Schema.version, readPragmaUserVersion(driver))
+            assertEquals(
+                listOf("spk-current", "spk-peer-newer", "spk-tie-z"),
+                rows(driver, "SELECT spk_id FROM signed_prekeys WHERE status = 'ACTIVE' ORDER BY spk_id", columns = 1).map { it[0] },
+            )
+            assertEquals(
+                3L,
+                rows(driver, "SELECT COUNT(*) FROM signed_prekeys", columns = 1).single().single().toLong(),
+            )
+            assertEquals(emptyList(), rows(driver, "PRAGMA foreign_key_check", columns = 4), "foreign_key_check")
+        } finally {
+            connection.driver.close()
+        }
+    }
+
     private fun rows(driver: SqlDriver, sql: String, columns: Int): List<List<String>> =
         driver.executeQuery(
             identifier = null,

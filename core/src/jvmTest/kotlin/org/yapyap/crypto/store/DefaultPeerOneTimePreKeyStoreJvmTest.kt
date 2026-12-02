@@ -48,14 +48,44 @@ class DefaultPeerOneTimePreKeyStoreJvmTest {
     }
 
     @Test
-    fun take_storedOffer_returnsItAndRemovesIt() = runTest {
+    fun take_storedOffer_returnsItOnceAndKeepsItsIdAsLatest() = runTest {
         val store = newStore()
         val offer = newOffer()
         store.store(FixtureRemotePeerId, offer)
 
         assertEquals(offer, store.take(FixtureRemotePeerId))
         assertNull(store.take(FixtureRemotePeerId))
-        assertTrue(store.peers().isEmpty())
+        assertEquals(offer.id, store.latestOfferId(FixtureRemotePeerId))
+        assertEquals(listOf(FixtureRemotePeerId), store.peers())
+    }
+
+    @Test
+    fun store_afterTheOfferWasTaken_makesTheNewOfferTakeable() = runTest {
+        val store = newStore()
+        store.store(FixtureRemotePeerId, newOffer())
+        store.take(FixtureRemotePeerId)
+        val fresh = newOffer()
+
+        store.store(FixtureRemotePeerId, fresh)
+
+        assertEquals(fresh.id, store.latestOfferId(FixtureRemotePeerId))
+        assertEquals(fresh, store.take(FixtureRemotePeerId))
+    }
+
+    @Test
+    fun latestOfferId_noOffer_returnsNull() = runTest {
+        assertNull(newStore().latestOfferId(FixtureRemotePeerId))
+    }
+
+    @Test
+    fun forget_takenOffer_clearsTheLatestOfferId() = runTest {
+        val store = newStore()
+        store.store(FixtureRemotePeerId, newOffer())
+        store.take(FixtureRemotePeerId)
+
+        store.forget(FixtureRemotePeerId)
+
+        assertNull(store.latestOfferId(FixtureRemotePeerId))
     }
 
     @Test
@@ -75,7 +105,7 @@ class DefaultPeerOneTimePreKeyStoreJvmTest {
     }
 
     @Test
-    fun take_onePeer_leavesTheOtherPeersOffer() = runTest {
+    fun take_onePeer_leavesTheOtherPeersOfferTakeable() = runTest {
         val store = newStore()
         val remoteOffer = newOffer()
         val otherOffer = newOffer()
@@ -83,7 +113,7 @@ class DefaultPeerOneTimePreKeyStoreJvmTest {
         store.store(otherPeer, otherOffer)
 
         assertEquals(remoteOffer, store.take(FixtureRemotePeerId))
-        assertEquals(listOf(otherPeer), store.peers())
+        assertEquals(setOf(FixtureRemotePeerId, otherPeer), store.peers().toSet())
         assertEquals(otherOffer, store.take(otherPeer))
     }
 
