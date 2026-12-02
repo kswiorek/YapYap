@@ -109,6 +109,9 @@ kotlin {
             // from the OS icon theme as SVG files — Compose can't decode those).
             // Bundled icons stay as CMP drawable resources (no dep needed there).
             implementation(libs.jsvg)
+            // JetBrains Runtime API: hands a title-bar drag to the window manager (snapping, edge
+            // gestures, moving partly off screen). Every call is guarded, so another JDK falls back.
+            implementation(libs.jbr.api)
             implementation(libs.ktor.client.java)
             // Linux desktop integration: notifications and the XDG portal file dialogs.
             implementation(libs.dbus.java.core)
@@ -161,6 +164,12 @@ if (enableAndroid) {
 compose.desktop {
     application {
         mainClass = "org.yapyap.MainKt"
+        // Run and package on the JetBrains Runtime: only it lets the custom title bar hand a drag to
+        // the window manager (WindowMove in jbr-api). Found locally or provisioned by foojay.
+        javaHome = javaToolchains.launcherFor {
+            languageVersion = JavaLanguageVersion.of(25)
+            vendor = JvmVendorSpec.JETBRAINS
+        }.get().metadata.installationPath.asFile.absolutePath
 
         buildTypes {
             // TODO: re-enable ProGuard for release builds with proper -keep rules

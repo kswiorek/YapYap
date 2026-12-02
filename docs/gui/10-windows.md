@@ -19,7 +19,22 @@ Reference: the live Discord client (screenshots in `assets/screens/`, geometry f
 └──────────────────────────────────────────────┘
 ```
 
-- The title bar is 32 dp, background `#2c2d32`, drag-to-move across its whole width.
+- The title bar is 32 dp, background `#2c2d32`, drag-to-move across its whole width except the caption buttons.
+- The desktop app runs on the JetBrains Runtime (jbr-api), which lets the OS own the window gestures:
+    - Windows: the window keeps its OS frame and the bar is merged into it (`WindowDecorations.CustomTitleBar`).
+      Windows draws the caption buttons (Snap Layouts on maximize) and owns move, Aero Snap, double-click
+      maximize and the resize borders; the bar only tells it which spots are title bar.
+    - Linux: in a Wayland session the app runs on JBR's native Wayland toolkit (`WLToolkit`, picked in `main()`
+      before AWT loads; `-Dawt.toolkit.name=XToolkit` opts out). Under XWayland, fractional scaling left a
+      maximized window a fraction of a pixel short of the screen edge, where clicks fell through to the window
+      below. A title-bar drag is handed to the compositor (`WindowMove`): snapping, edge gestures and moving
+      partly off screen behave as for a native window. JBR gives the floating window a native 5 px resize
+      border on every side; it is switched off while the pointer is over the caption buttons, so they own the
+      window's top corners. On X11 the app's own resize strips cover the left, right and bottom edges below
+      the title bar. A maximized window has no resize border.
+      The window's Wayland app id is `YapYap` (`awt.app.id`), the name the desktop shows and groups it by.
+    - On another JDK, or where the runtime reports no support, the app moves and resizes the window itself.
+      `--native-titlebar` uses the OS frame instead.
 - macOS: keep native traffic lights at the left, inset 76 dp; the rail starts below them.
 - Windows/Linux: draw minimise/maximise/close at the right, 46 × 32 hit targets, hover
   `#97979f` @ 12 %, close hover `#d22d39`.
@@ -62,8 +77,8 @@ Reference: the live Discord client (screenshots in `assets/screens/`, geometry f
 | W24  | **Friends**                     | full page (replaces chat) | fill            | —     | —                 | **stub**                |
 | W25  | **Server view**                 | shell variant             | fill            | —     | —                 | **stub**                |
 | W25b | **Server settings**             | full-window modal         | ≤1400 × ≤945    | 72 %  | ✓ Esc            | **stub**                |
-| W26  | **Pinned messages**             | right rail                | 420             | none  | ✓ close          | **stub**                |
-| W27  | **Threads**                     | right rail                | 420             | none  | ✓ close          | **stub**                |
+| W26  | **Pinned messages**             | right rail                | 340, resizable  | none  | ✓ close          | **stub**                |
+| W27  | **Threads**                     | right rail                | 340, resizable  | none  | ✓ close          | **stub**                |
 | W28  | **Inbox**                       | popout                    | 480 × 600       | none  | ✓ outside        | **stub**                |
 | W29  | **Voice room**                  | chat variant              | fill            | —     | —                 | **stub**                |
 | W30  | **Profile editor**              | full-window modal         | ≤602 × auto     | 72 %  | ✓ Esc            | **stub**                |
@@ -444,13 +459,21 @@ titles and `Soon` chips. Keeps the mental model intact for the day group adminis
 
 ### W26 — Pinned messages
 
-Right rail, 420 wide, `#2c2d32`, header `Pinned messages ( Soon )`, a 32 dp search field, then the
+Right rail, 340 wide by default and resizable like W27, `#2c2d32`, header `Pinned messages ( Soon )`, a 32 dp search
+field, then the
 empty state. Opened from the room header overflow menu.
 
 ### W27 — Threads
 
-Right rail, 420 wide, header with a back chevron + thread title placeholder, and the empty state.
-Opened from a message's `Create thread` action (stub) and from the header overflow.
+Right rail, 340 wide by default. Docked on a wide window it sits behind an 8 dp `#2c2d32` gutter that
+resizes it on drag (east-west cursor, a brand line while hovered), from 280 dp up to what leaves the chat
+400 dp; the width is a UI preference (`sidePanelWidth`) shared with the search and pinned panels. The
+members panel keeps its fixed width behind a 1 dp rule.
+
+The thread list, or an open thread: header with a back chevron, the thread title and close, then the
+same message pane as the chat (`MessagePane`: message list, jump-to-present, composer) with the root
+message above the replies. Opened from a message's `Create thread` action, its thread chip and the
+header's threads button.
 
 ### W28 — Inbox
 

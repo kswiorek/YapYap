@@ -13,35 +13,32 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.Icon
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.semantics.Role
-import compose.icons.FontAwesomeIcons
-import compose.icons.fontawesomeicons.Solid
-import compose.icons.fontawesomeicons.solid.ArrowDown
-import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import compose.icons.FontAwesomeIcons
+import compose.icons.fontawesomeicons.Solid
+import compose.icons.fontawesomeicons.solid.ArrowDown
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
@@ -50,10 +47,6 @@ import org.yapyap.gui.composer.RoomCandidate
 import org.yapyap.gui.files.AttachTray
 import org.yapyap.gui.files.OutgoingRow
 import org.yapyap.gui.files.OutgoingSendRow
-import org.yapyap.gui.files.rememberFileActions
-import org.yapyap.gui.media.Lightbox
-import org.yapyap.gui.media.LightboxMedia
-import org.yapyap.gui.media.LocalOpenLightbox
 import org.yapyap.gui.platform.fileDropTarget
 import org.yapyap.gui.prefs.ChatPrefs
 import org.yapyap.gui.session.runGuarded
@@ -219,80 +212,63 @@ fun ChatView(
         )
     }
 
-    var lightbox by remember(roomId) { mutableStateOf<LightboxMedia?>(null) }
     var dropHovered by remember(roomId) { mutableStateOf(false) }
-    val fileActions = rememberFileActions(onError)
 
     Box(
-        modifier.fillMaxSize().background(colors.bgChat)
+        modifier.fillMaxSize()
             .fileDropTarget(onHover = { dropHovered = it }, onDrop = { controller.attach(it, keepCopyMaxBytes) }),
     ) {
-        CompositionLocalProvider(LocalOpenLightbox provides { lightbox = it }) {
-            Column(Modifier.fillMaxSize()) {
+        MessagePane(
+            rows = rows,
+            context = messageContext,
+            callbacks = messageCallbacks,
+            listState = listState,
+            rowHeights = rowHeights,
+            showJumpToPresent = !pinnedToBottom || !atPresent,
+            onJumpToPresent = {
+                pinnedToBottom = true
+                if (atPresent) scope.launch { scrollToEnd() } else controller.jumpToPresent()
+            },
+            header = {
                 ChatHeader(
                     title, activePanel, onOpenThreads, onOpenPinned, onOpenMembers, onOpenSearch, onLeave, onCloseView,
                 )
-                Box(Modifier.fillMaxWidth().height(1.dp).background(colors.borderNormal))
+            },
+            empty = if (rows.isEmpty() && ui.pending.isEmpty() && ui.sends.isEmpty()) ({ EmptyRoom(title) }) else null,
+            listFooter = {
+                items(ui.sends, key = { "send:${it.sendId}" }) { send ->
+                    OutgoingSendRow(
+                        send,
+                        onCancel = { controller.dismissSend(send.sendId) },
+                        onRetry = { controller.retrySend(send.sendId) },
+                        onDismiss = { controller.dismissSend(send.sendId) },
+                    )
+                }
+                items(ui.pending, key = { "pending:${it.localKey}" }) { p ->
+                    when (val state = p.state) {
+                        PendingState.Sending -> OutgoingRow(
+                            p.text,
+                            stringResource(Res.string.chat_sending),
+                            colors.textMuted,
+                            actions = emptyList(),
+                        )
 
-                // The narrow-window member overlay renders here (trailingOverlay), not at
-                // the shell root: this Box ends exactly where the input box begins, so the
-                // panel's bottom edge always clears the composer with no measurement.
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    if (rows.isEmpty() && ui.pending.isEmpty() && ui.sends.isEmpty()) {
-                        EmptyRoom(title)
-                    } else {
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-                        ) {
-                            items(rows, key = { it.key }) { row ->
-                                // Rows load media on their own; a row scrolled back in keeps its height meanwhile.
-                                Box(Modifier.holdRowHeight(row.key, rowHeights)) {
-                                    MessageGroup(row, messageContext, messageCallbacks)
-                                }
-                            }
-                            items(ui.sends, key = { "send:${it.sendId}" }) { send ->
-                                OutgoingSendRow(
-                                    send,
-                                    onCancel = { controller.dismissSend(send.sendId) },
-                                    onRetry = { controller.retrySend(send.sendId) },
-                                    onDismiss = { controller.dismissSend(send.sendId) },
-                                )
-                            }
-                            items(ui.pending, key = { "pending:${it.localKey}" }) { p ->
-                                when (val state = p.state) {
-                                    PendingState.Sending -> OutgoingRow(
-                                        p.text,
-                                        stringResource(Res.string.chat_sending),
-                                        colors.textMuted,
-                                        actions = emptyList(),
-                                    )
-
-                                    is PendingState.Failed -> OutgoingRow(
-                                        p.text,
-                                        stringResource(Res.string.chat_not_sent, state.reason),
-                                        colors.danger,
-                                        actions = listOf(
-                                            stringResource(Res.string.chat_retry) to
-                                                    { controller.retryPending(p.localKey, maxBytes) },
-                                        ),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    if (!pinnedToBottom || !atPresent) {
-                        JumpToPresent(
-                            onClick = {
-                                pinnedToBottom = true
-                                if (atPresent) scope.launch { scrollToEnd() } else controller.jumpToPresent()
-                            },
-                            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
+                        is PendingState.Failed -> OutgoingRow(
+                            p.text,
+                            stringResource(Res.string.chat_not_sent, state.reason),
+                            colors.danger,
+                            actions = listOf(
+                                stringResource(Res.string.chat_retry) to
+                                        { controller.retryPending(p.localKey, maxBytes) },
+                            ),
                         )
                     }
-                    trailingOverlay()
                 }
-
+            },
+            // The narrow-window member overlay renders here, not at the shell root: the list area ends
+            // exactly where the composer begins, so the panel's bottom edge clears it with no measurement.
+            overlay = trailingOverlay,
+            bottom = {
                 ui.openError?.let { ErrorLine(it) }
                 ui.sendError?.let { ErrorLine(it, onDismiss = controller::dismissSendError) }
                 TypingIndicator(ui.typingNames)
@@ -326,12 +302,11 @@ fun ChatView(
                     onAttach = { controller.attachFromPicker(keepCopyMaxBytes) },
                     members = mentionMembers,
                     rooms = roomRefs,
-                    modifier = Modifier.fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, bottom = 12.dp, top = 4.dp),
+                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp, top = 4.dp),
                 )
-            }
-        }
-        lightbox?.let { Lightbox(it, fileActions, onClose = { lightbox = null }) }
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
         if (dropHovered) DropOverlay()
     }
 }

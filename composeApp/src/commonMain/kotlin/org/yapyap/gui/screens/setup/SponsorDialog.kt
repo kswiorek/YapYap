@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.InlineError
@@ -46,7 +46,6 @@ import yapyap.composeapp.generated.resources.sponsor_device_desktop
 import yapyap.composeapp.generated.resources.sponsor_device_headless
 import yapyap.composeapp.generated.resources.sponsor_grant_admin
 import yapyap.composeapp.generated.resources.sponsor_hint
-import yapyap.composeapp.generated.resources.sponsor_preview_button
 import yapyap.composeapp.generated.resources.sponsor_preview_device_body
 import yapyap.composeapp.generated.resources.sponsor_preview_device_title
 import yapyap.composeapp.generated.resources.sponsor_preview_new_body
@@ -59,8 +58,9 @@ import yapyap.composeapp.generated.resources.toast_sponsor_failed
 
 /**
  * S3 scan-mode, paste variant (camera deferred to the mobile milestone): the sponsor pastes the
- * newcomer's base64 invite code, previews what kind of newcomer it carries, optionally grants
- * admin (new accounts only; the toggle is meaningless for extra devices) and sponsors it.
+ * newcomer's base64 invite code into a masked one-line field, and it is checked at once. A code that checks out shows
+ * what kind of newcomer it carries, the admin toggle (new accounts only; it is meaningless for extra
+ * devices) and enables Sponsor.
  */
 @Composable
 fun SponsorDialog(
@@ -75,8 +75,8 @@ fun SponsorDialog(
     val addedMsg = stringResource(Res.string.toast_sponsor_added)
     val addedNoAdminMsg = stringResource(Res.string.toast_sponsor_added_no_admin)
 
-    val working = state is SponsorUiState.Inspecting || state is SponsorUiState.Submitting
-    val canSubmit = state is SponsorUiState.Previewed
+    val working = state is SponsorUiState.Submitting
+    val canSubmit = state is SponsorUiState.Checked
 
     fun submit() = controller.submit { grantAdmin, outcome ->
         val note = if (grantAdmin && !outcome.adminGranted) addedNoAdminMsg else addedMsg
@@ -104,25 +104,17 @@ fun SponsorDialog(
                 value = code,
                 onValueChange = {
                     code = it
-                    controller.codeChanged()
+                    controller.codeChanged(it)
                 },
                 placeholder = stringResource(Res.string.sponsor_hint),
-                singleLine = false,
+                // The code is pasted, never read or typed: one masked line, and a wrong one is pasted again.
+                visualTransformation = PasswordVisualTransformation(),
                 modifier = Modifier.padding(top = 12.dp),
             )
-            Row(Modifier.fillMaxWidth().padding(top = 12.dp)) {
-                Spacer(Modifier.weight(1f))
-                YapButton(
-                    stringResource(Res.string.sponsor_preview_button),
-                    onClick = { controller.inspect(code) },
-                    variant = YapButtonVariant.Secondary,
-                    enabled = code.isNotBlank() && !working,
-                )
-            }
             when (val s = state) {
                 is SponsorUiState.Idle -> SponsorErrorLine(s.error)
                 SponsorUiState.Inspecting -> Unit
-                is SponsorUiState.Previewed -> {
+                is SponsorUiState.Checked -> {
                     InvitePreview(s.invite, s.grantAdmin, controller::setGrantAdmin)
                     SponsorErrorLine(s.error)
                 }

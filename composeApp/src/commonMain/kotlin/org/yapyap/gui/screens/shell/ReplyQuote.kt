@@ -24,6 +24,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.Avatar
+import org.yapyap.gui.mentions.LocalReferenceNames
 import org.yapyap.gui.state.QuoteCache
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -111,7 +112,10 @@ internal fun ReplyPreview(
 
             is Quote.Found -> {
                 val author = names[quote.item.accountId] ?: stringResource(Res.string.room_unknown_user)
-                val excerpt = quoteExcerpt(quote.item.text).ifEmpty { stringResource(Res.string.reply_attachment_only) }
+                val excerpt = quoteExcerpt(
+                    quote.item.text,
+                    LocalReferenceNames.current
+                ).ifEmpty { stringResource(Res.string.reply_attachment_only) }
                 Row(
                     Modifier.weight(1f).clickable(enabled = onJump != null) { onJump?.invoke(quote.item) },
                     verticalAlignment = Alignment.CenterVertically,

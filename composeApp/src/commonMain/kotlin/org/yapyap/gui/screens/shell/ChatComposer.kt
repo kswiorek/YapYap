@@ -18,15 +18,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
@@ -34,11 +32,14 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
-import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.Regular
+import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.regular.Smile
 import compose.icons.fontawesomeicons.solid.Plus
 import compose.icons.fontawesomeicons.solid.Times
@@ -55,6 +56,9 @@ import org.yapyap.gui.composer.activeQuery
 import org.yapyap.gui.composer.applySuggestion
 import org.yapyap.gui.composer.insertText
 import org.yapyap.gui.composer.suggestionsFor
+import org.yapyap.gui.mentions.LocalReferenceNames
+import org.yapyap.gui.mentions.ReferenceTransformation
+import org.yapyap.gui.mentions.keepReferencesWhole
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -117,6 +121,12 @@ fun ChatComposer(
 
     fun fits(text: String) = text.encodeToByteArray().size <= maxBytes + OVERFLOW_SLACK_BYTES
 
+    // The text keeps the ids of its references; the field shows their names and edits each as one unit.
+    val referenceNames = LocalReferenceNames.current
+    val referenceStyle = SpanStyle(color = colors.mentionFg, background = colors.mentionBg)
+    val references =
+        remember(referenceNames, referenceStyle) { ReferenceTransformation(referenceNames, referenceStyle) }
+
     fun apply(edit: ComposerEdit) {
         if (!fits(edit.text)) return
         field = TextFieldValue(edit.text, TextRange(edit.cursor))
@@ -150,12 +160,14 @@ fun ChatComposer(
                 )
                 BasicTextField(
                     value = field,
-                    onValueChange = {
-                        if (fits(it.text)) {
-                            field = it
-                            if (it.text != value) onValueChange(it.text)
+                    onValueChange = { edited ->
+                        val next = keepReferencesWhole(field, edited)
+                        if (fits(next.text)) {
+                            field = next
+                            if (next.text != value) onValueChange(next.text)
                         }
                     },
+                    visualTransformation = references,
                     modifier = Modifier.weight(1f).heightIn(min = LineHeight, max = 160.dp)
                         .focusRequester(focus)
                         .onPreviewKeyEvent { ev ->

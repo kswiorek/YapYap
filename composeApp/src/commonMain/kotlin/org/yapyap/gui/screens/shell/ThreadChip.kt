@@ -28,6 +28,7 @@ import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.Comments
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.gui.mentions.LocalReferenceNames
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -68,7 +69,7 @@ internal fun ThreadChip(
         Icon(FontAwesomeIcons.Solid.Comments, null, Modifier.size(14.dp), colors.textBrand)
         Spacer(Modifier.width(8.dp))
         BasicText(
-            thread.name ?: stringResource(Res.string.thread_default_name),
+            thread.name?.let(LocalReferenceNames.current::resolve) ?: stringResource(Res.string.thread_default_name),
             style = yapType.bodySmMedium.copy(color = colors.textLink),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

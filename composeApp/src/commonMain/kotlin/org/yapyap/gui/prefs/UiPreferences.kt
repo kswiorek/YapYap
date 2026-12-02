@@ -72,6 +72,8 @@ data class AppearancePrefs(
     val theme: ThemeMode = ThemeMode.DARK,
     val messageDisplay: MessageDisplay = MessageDisplay.COZY,
     val sidebarWidth: Int = 300,
+    /** Width in dp of the search, pinned and threads panels; the user drags the gutter beside them to change it. */
+    val sidePanelWidth: Int = 340,
     /** Global interface scale in percent (75–200): applied via LocalDensity at the app root. */
     val uiZoom: Int = 100,
 )

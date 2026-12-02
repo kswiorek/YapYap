@@ -1,6 +1,7 @@
 package org.yapyap.gui.markdown
 
 import org.yapyap.gui.mentions.MentionMatcher
+import org.yapyap.gui.mentions.ReferenceNames
 
 /**
  * The Discord dialect layer (docs/gui/07-implementation-plan.md §5) in front of the markdown
@@ -178,7 +179,10 @@ object DiscordMarkdownTransformer {
         return out.append(text, pos, text.length).toString()
     }
 
-    /** Strip all Discord formatting to plain text (room-list previews, notifications, search). */
+    /** Strip all Discord formatting to plain text. References keep their ids: use the overload for anything shown. */
     fun stripToPlain(text: String): String =
         PLAIN_REWRITES.fold(text) { out, (regex, replacement) -> regex.replace(out, replacement) }.trim()
+
+    /** [text] as a person reads it in one plain line or snippet: no formatting, references by name. */
+    fun stripToPlain(text: String, references: ReferenceNames): String = references.resolve(stripToPlain(text))
 }

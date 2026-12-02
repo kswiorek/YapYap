@@ -1,6 +1,7 @@
 package org.yapyap.gui.screens.shell
 
 import org.yapyap.gui.markdown.DiscordMarkdownTransformer
+import org.yapyap.gui.mentions.ReferenceNames
 import org.yapyap.protocol.MessageId
 
 private const val THREAD_NAME_LEAD = 40
@@ -91,12 +92,12 @@ fun messageMenuActions(surface: MessageSurface, own: Boolean, hasText: Boolean):
 data class ReplyTarget(val messageId: MessageId, val authorName: String)
 
 /** A thread title suggested from a message: the start of its plain text, or [fallback] when it has none. */
-fun suggestThreadName(text: String, fallback: String): String {
-    val plain = quoteExcerpt(text)
+fun suggestThreadName(text: String, fallback: String, references: ReferenceNames): String {
+    val plain = quoteExcerpt(text, references)
     if (plain.isEmpty()) return fallback
     return plain.take(THREAD_NAME_LEAD).trimEnd()
 }
 
-/** The one-line plain text of a quoted message, for the reply preview. */
-fun quoteExcerpt(text: String): String =
-    DiscordMarkdownTransformer.stripToPlain(text).replace(Regex("\\s+"), " ").trim()
+/** The one-line plain text of a quoted message, references by name, for the reply preview. */
+fun quoteExcerpt(text: String, references: ReferenceNames): String =
+    DiscordMarkdownTransformer.stripToPlain(text, references).replace(Regex("\\s+"), " ").trim()

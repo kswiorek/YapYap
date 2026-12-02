@@ -38,6 +38,7 @@ import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.markdown.DiscordMarkdownTransformer
+import org.yapyap.gui.mentions.LocalReferenceNames
 import org.yapyap.gui.state.RoomListItem
 import org.yapyap.gui.state.roomKey
 import org.yapyap.gui.theme.YapRadius
@@ -200,7 +201,7 @@ private fun RoomRow(
                 is MessageDisplayItem.Text -> p.attachments.firstOrNull()
                     ?.takeIf { p.text.isEmpty() }
                     ?.let { stringResource(Res.string.roomlist_sent_file, it.fileName) }
-                    ?: DiscordMarkdownTransformer.stripToPlain(p.text)
+                    ?: DiscordMarkdownTransformer.stripToPlain(p.text, LocalReferenceNames.current)
 
                 is MessageDisplayItem.Unreadable -> stringResource(Res.string.chat_unreadable_message)
                 is MessageDisplayItem.Gap -> stringResource(Res.string.roomlist_gap_preview)
