@@ -31,7 +31,9 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.chat_load_newer_failed
 import yapyap.composeapp.generated.resources.chat_load_older_failed
+import yapyap.composeapp.generated.resources.chat_message_unavailable
 import yapyap.composeapp.generated.resources.chat_open_failed
 import yapyap.composeapp.generated.resources.chat_picker_failed
 import yapyap.composeapp.generated.resources.chat_send_failed
@@ -62,14 +64,16 @@ data class ChatUiState(
     val sends: List<OutgoingSend> = emptyList(),
     val hasMoreOlder: Boolean = false,
     val loadingOlder: Boolean = false,
+    /** True while the window was opened around an older message and the newer ones are not all loaded. */
+    val hasMoreNewer: Boolean = false,
+    val loadingNewer: Boolean = false,
+    /** The message a jump asked the list to scroll to; the view reports it done with [ChatController.scrolled]. */
+    val scrollTarget: MessageId? = null,
+    /** The message a jump landed on, for a few seconds. */
+    val highlighted: MessageId? = null,
     val sendError: String? = null,
     val openError: String? = null,
     val typingNames: List<String> = emptyList(),
-    /**
-     * Quoted messages fetched for replies the window does not hold; a null value is a message that
-     * is unknown here or hidden. An id that is not a key is still being fetched.
-     */
-    val quotes: Map<MessageId, MessageDisplayItem.Text?> = emptyMap(),
 )
 
 /**
@@ -98,7 +102,8 @@ class ChatController(
     private val pickedBySend = mutableMapOf<Uuid, List<PickedFile>>()
     private val replyBySend = mutableMapOf<Uuid, MessageId?>()
     private val acknowledging = mutableSetOf<Uuid>()
-    private val quoteRequested = mutableSetOf<MessageId>()
+    private var pendingJump: MessageId? = null
+    private val flash = JumpFlash(scope) { id -> _state.update { it.copy(highlighted = id) } }
 
     fun start() {
         // The window lives exactly as long as this job: cancelling it (dispose, or the
@@ -127,6 +132,7 @@ class ChatController(
                                 items = items,
                                 pending = it.pending.filter { p -> p.text !in realTexts },
                                 hasMoreOlder = w.hasMoreOlder.value,
+                                hasMoreNewer = w.hasMoreNewer.value,
                             )
                         }
                         acknowledgeLandedSends()
@@ -135,6 +141,11 @@ class ChatController(
                 launch {
                     w.hasMoreOlder.collect { hasMore -> _state.update { it.copy(hasMoreOlder = hasMore) } }
                 }
+                launch {
+                    w.hasMoreNewer.collect { hasMore -> _state.update { it.copy(hasMoreNewer = hasMore) } }
+                }
+                pendingJump?.let { jumpTo(it) }
+                pendingJump = null
                 awaitCancellation()
             } finally {
                 window = null
@@ -166,15 +177,47 @@ class ChatController(
         }
     }
 
-    /**
-     * Fetches the message [id] a reply quotes, once; [loaded] are the window's items, which already
-     * hold it when it is recent. The result lands in [ChatUiState.quotes].
-     */
-    fun requestQuote(id: MessageId, loaded: Collection<MessageDisplayItem>) {
-        if (loaded.any { it.messageId == id } || !quoteRequested.add(id)) return
+    fun loadNewer() {
+        val w = window ?: return
+        if (_state.value.loadingNewer || !_state.value.hasMoreNewer) return
+        _state.update { it.copy(loadingNewer = true) }
         scope.launch {
-            val found = runGuarded { messaging.getMessage(id) }.getOrNull() as? MessageDisplayItem.Text
-            _state.update { it.copy(quotes = it.quotes + (id to found)) }
+            runGuarded { w.loadNewer(50) }.onFailure { onError(getString(Res.string.chat_load_newer_failed)) }
+            _state.update { it.copy(loadingNewer = false) }
+        }
+    }
+
+    /**
+     * Brings the message [id] into view: a loaded message is only scrolled to, any other one reloads the
+     * window around it. The target and a short highlight land in the state; a message this room cannot
+     * show goes to [onError]. A jump asked for before the window is open waits for it.
+     */
+    fun jumpTo(id: MessageId) {
+        val w = window ?: run {
+            pendingJump = id
+            return
+        }
+        scope.launch {
+            val loaded = _state.value.items.any { it.messageId == id }
+            if (!loaded && !runGuarded { w.jumpTo(id) }.getOrDefault(false)) {
+                onError(getString(Res.string.chat_message_unavailable))
+                return@launch
+            }
+            _state.update { it.copy(scrollTarget = id) }
+            flash.show(id)
+        }
+    }
+
+    /** The view has scrolled to [ChatUiState.scrollTarget]. */
+    fun scrolled() {
+        _state.update { it.copy(scrollTarget = null) }
+    }
+
+    /** Reloads the latest messages when the window was opened around an older one. */
+    fun jumpToPresent() {
+        val w = window ?: return
+        scope.launch {
+            runGuarded { w.jumpTo(null) }.onFailure { onError(getString(Res.string.chat_load_newer_failed)) }
         }
     }
 

@@ -121,8 +121,8 @@ action is a **stub** rather than an omission.
    `11-files-and-embeds.md`](11-files-and-embeds.md)); mobile file actions are stubs.
 2. **Room rename.** `RoomDetails.name` is readable; `RoomService` has no rename. The "Edit group"
    entry renders as a stub action (`Soon`) until this exists.
-3. **Message search — partly closed.** The GUI searches the messages its window has loaded and says so ("results cover
-   only loaded messages"). A whole-history query is a `TODO [Search]` in `MessagingService`.
+3. **Message search — closed.** The panel pages through `MessagingService.search` (full history, this room or all
+   rooms, newest first); a hit opens in its room or thread around the message.
 4. **Mentions — closed GUI-side.** Mentions are id tokens in the text (`07-implementation-plan.md` §7); highlight,
    dot and desktop notification are local. A protocol-level mention annotation stays possible later.
 5. **Replies and threads — closed.** `Message.replyTo`/`threadRoot`/`threadName` ride the text message's

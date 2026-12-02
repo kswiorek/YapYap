@@ -6,8 +6,6 @@ import org.yapyap.protocol.MessageId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertIs
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
@@ -18,7 +16,7 @@ class MessageActionsTest {
 
     @Test
     fun menuActions_ofAnotherAuthor_offerNoEditOrDelete() {
-        val actions = messageMenuActions(own = false, hasText = true)
+        val actions = messageMenuActions(MessageSurface.Chat, own = false, hasText = true)
 
         assertFalse(MessageAction.Edit in actions)
         assertFalse(MessageAction.Delete in actions)
@@ -27,7 +25,7 @@ class MessageActionsTest {
 
     @Test
     fun menuActions_ofTheOwnMessage_endWithEditPinDelete() {
-        val actions = messageMenuActions(own = true, hasText = true)
+        val actions = messageMenuActions(MessageSurface.Chat, own = true, hasText = true)
 
         assertEquals(
             listOf(MessageAction.AddReaction, MessageAction.Edit, MessageAction.Pin, MessageAction.Delete),
@@ -38,7 +36,23 @@ class MessageActionsTest {
 
     @Test
     fun menuActions_ofAFileOnlyMessage_haveNoCopyText() {
-        assertFalse(MessageAction.CopyText in messageMenuActions(own = false, hasText = false))
+        assertFalse(MessageAction.CopyText in messageMenuActions(MessageSurface.Chat, own = false, hasText = false))
+    }
+
+    @Test
+    fun menuActions_inAThread_offerNoCreateThread() {
+        val actions = messageMenuActions(MessageSurface.Thread, own = false, hasText = true)
+
+        assertFalse(MessageAction.CreateThread in actions)
+        assertTrue(MessageAction.Reply in actions)
+    }
+
+    @Test
+    fun menuActions_ofASearchResult_areJumpAndCopyOnly() {
+        assertEquals(
+            listOf(MessageAction.Jump, null, MessageAction.CopyText, MessageAction.CopyId),
+            messageMenuActions(MessageSurface.Search, own = true, hasText = true),
+        )
     }
 
     @Test
@@ -51,11 +65,24 @@ class MessageActionsTest {
     }
 
     @Test
-    fun toolbarActions_areReactReplyThreadMore() {
+    fun toolbarActions_inTheChat_areReactReplyThreadMore() {
         assertEquals(
             listOf(MessageAction.AddReaction, MessageAction.Reply, MessageAction.CreateThread, MessageAction.More),
-            messageToolbarActions,
+            messageToolbarActions(MessageSurface.Chat),
         )
+    }
+
+    @Test
+    fun toolbarActions_inAThread_haveNoCreateThread() {
+        assertEquals(
+            listOf(MessageAction.AddReaction, MessageAction.Reply, MessageAction.More),
+            messageToolbarActions(MessageSurface.Thread),
+        )
+    }
+
+    @Test
+    fun toolbarActions_ofASearchResult_areNone() {
+        assertTrue(messageToolbarActions(MessageSurface.Search).isEmpty())
     }
 
     @Test
@@ -77,7 +104,7 @@ class MessageActionsTest {
 
         val quote = resolveQuote(quoted.messageId, mapOf(quoted.messageId to quoted), emptyMap())
 
-        assertEquals(Quote.Found(quoted, loadedInChat = true), quote)
+        assertEquals(Quote.Found(quoted), quote)
     }
 
     @Test
@@ -87,7 +114,7 @@ class MessageActionsTest {
 
         val found = resolveQuote(fetched.messageId, emptyMap(), mapOf(fetched.messageId to fetched, unknown to null))
 
-        assertEquals(Quote.Found(fetched, loadedInChat = false), found)
+        assertEquals(Quote.Found(fetched), found)
         assertEquals(Quote.Missing, resolveQuote(unknown, emptyMap(), mapOf(unknown to null)))
     }
 

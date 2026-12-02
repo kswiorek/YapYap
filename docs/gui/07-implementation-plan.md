@@ -317,7 +317,7 @@ Status (1 December 2026):
 |-----------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | M1        | Done.                                                                                                                                                                                                                                      |
 | M2        | Done.                                                                                                                                                                                                                                      |
-| M3        | Done except the Voice room stub (W29, left for the A/V work). Beyond the plan: replies and threads are real (§10.12), search is real over loaded messages.                                                                                 |
+| M3        | Done except the Voice room stub (W29, left for the A/V work). Beyond the plan: replies and threads are real (§10.12), search is real over the whole history.                                                                                 |
 | M4        | Desktop notification sound and taskbar badge done; packaging targets exist; Android/iOS compile. Open: the compact/mobile shell (drawer, bottom nav, sheets, long-press), syntax highlighting, the two-orchestrator integration test (§9). |
 | M5        | Done, plus attachments ([`11-files-and-embeds.md`](11-files-and-embeds.md)).                                                                                                                                                               |
 
@@ -395,8 +395,7 @@ everything to plain links.
    feature with id-based tokens (§7); notification/badge behavior is local, mobile push deferred.
 6. **Device names** — new display-only feature not in the pack (§6).
 7. **File send/download** is real on the desktop ([`11-files-and-embeds.md`](11-files-and-embeds.md)). **Message
-   search** is real over the loaded messages only, and says so; a whole-history search needs a core query
-   (`MessagingService` TODO). **Room rename** stays a stub (runtime gap in `06-yapyap-mapping.md` §4).
+   search** is real over the whole history (`MessagingService.search`, paged). **Room rename** stays a stub (runtime gap in `06-yapyap-mapping.md` §4).
 8. **Inline embeds (linked images/GIFs, page previews)** — **upgraded from STUB to a real
    GUI feature**: the owner re-cut the concern boundary (core delivers messages/files/
    metadata; displaying public web data is the GUI's, fetched directly over the normal

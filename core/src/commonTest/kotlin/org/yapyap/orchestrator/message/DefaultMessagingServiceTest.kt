@@ -41,6 +41,8 @@ import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.orchestrator.runtime.message.MessageSearchHit
 import org.yapyap.orchestrator.runtime.message.OutgoingSendState
 import org.yapyap.orchestrator.runtime.message.PickedFile
+import org.yapyap.orchestrator.runtime.message.RoomMessageWindow
+import org.yapyap.orchestrator.runtime.message.SearchTerms
 import org.yapyap.orchestrator.runtime.message.SendMessageResult
 import org.yapyap.orchestrator.runtime.message.SendRefusal
 import org.yapyap.orchestrator.store.AttachmentOrigin
@@ -1320,6 +1322,174 @@ class DefaultMessagingServiceTest {
     }
 
     // ------------------------------------------------------------------
+    // Anchored windows: opening around a message, loadNewer, jumpTo
+    // ------------------------------------------------------------------
+
+    private suspend fun seedRun(count: Int, threadRoot: MessageId? = null): List<DagPayload.Text> =
+        (1..count).map { seedText(remoteAccount, "m$it", tick = it.toLong(), threadRoot = threadRoot) }
+
+    private fun RoomMessageWindow.texts(): List<String> =
+        displayItems.value.map { (it as MessageDisplayItem.Text).text }
+
+    @Test
+    fun openRoom_withAnchor_loadsHalfAPageEachSideOfIt() = runTest(UnconfinedTestDispatcher()) {
+        val run = seedRun(10)
+        val service = newService()
+        startStack(this, DefaultInboundMessagePipeline(router.messages, dagEngine), service)
+
+        val window = service.openRoom(roomId, initialPageSize = 4, anchor = run[4].messageId)
+        advanceUntilIdle()
+
+        assertEquals(listOf("m3", "m4", "m5", "m6", "m7"), window.texts())
+        assertTrue(window.hasMoreOlder.value)
+        assertTrue(window.hasMoreNewer.value)
+    }
+
+    @Test
+    fun openRoom_withAnchorNearThePresent_hasNothingNewerOnceTheSideRunsShort() = runTest(UnconfinedTestDispatcher()) {
+        val run = seedRun(10)
+        val service = newService()
+        startStack(this, DefaultInboundMessagePipeline(router.messages, dagEngine), service)
+
+        val window = service.openRoom(roomId, initialPageSize = 4, anchor = run[8].messageId)
+        advanceUntilIdle()
+
+        assertEquals(listOf("m7", "m8", "m9", "m10"), window.texts())
+        assertFalse(window.hasMoreNewer.value)
+        assertTrue(window.hasMoreOlder.value)
+    }
+
+    @Test
+    fun openRoom_withUnknownAnchor_opensAtTheLatestMessages() = runTest(UnconfinedTestDispatcher()) {
+        seedRun(6)
+        val service = newService()
+        startStack(this, DefaultInboundMessagePipeline(router.messages, dagEngine), service)
+
+        val window = service.openRoom(roomId, initialPageSize = 4, anchor = MessageId(Uuid.random()))
+        advanceUntilIdle()
+
+        assertEquals(listOf("m3", "m4", "m5", "m6"), window.texts())
+        assertFalse(window.hasMoreNewer.value)
+    }
+
+    @Test
+    fun openRoom_withAThreadMessageAsAnchor_opensAtTheLatestMessages() = runTest(UnconfinedTestDispatcher()) {
+        val root = seedText(remoteAccount, "root", tick = 1L)
+        val reply = seedText(remoteAccount, "reply", tick = 2L, threadRoot = root.messageId)
+        seedText(remoteAccount, "after", tick = 3L)
+        val service = newService()
+        startStack(this, DefaultInboundMessagePipeline(router.messages, dagEngine), service)
+
+        val window = service.openRoom(roomId, initialPageSize = 2, anchor = reply.messageId)
+        advanceUntilIdle()
+
+        assertEquals(listOf("root", "after"), window.texts())
+        assertFalse(window.hasMoreNewer.value)
+    }
+
+    @Test
+    fun jumpTo_anAnchor_reloadsAroundIt_andNullGoesBackToTheLatest() = runTest(UnconfinedTestDispatcher()) {
+        val run = seedRun(10)
+        val service = newService()
+        startStack(this, DefaultInboundMessagePipeline(router.messages, dagEngine), service)
+        val window = service.openRoom(roomId, initialPageSize = 4)
+        advanceUntilIdle()
+
+        assertTrue(window.jumpTo(run[1].messageId, pageSize = 4))
+        assertEquals(listOf("m1", "m2", "m3", "m4"), window.texts())
+        assertFalse(window.hasMoreOlder.value)
+        assertTrue(window.hasMoreNewer.value)
+
+        assertTrue(window.jumpTo(null, pageSize = 4))
+        assertEquals(listOf("m7", "m8", "m9", "m10"), window.texts())
+        assertTrue(window.hasMoreOlder.value)
+        assertFalse(window.hasMoreNewer.value)
+    }
+
+    @Test
+    fun jumpTo_anInvalidAnchor_returnsFalseAndLeavesTheWindow() = runTest(UnconfinedTestDispatcher()) {
+        seedRun(6)
+        val hidden = seedText(remoteAccount, "rejected", tick = 7L, state = VerificationState.REJECTED)
+        val stranger = seedText(AccountId("msg-stranger"), "stranger", tick = 8L)
+        val service = newService()
+        startStack(this, DefaultInboundMessagePipeline(router.messages, dagEngine), service)
+        val window = service.openRoom(roomId, initialPageSize = 4)
+        advanceUntilIdle()
+        val before = window.displayItems.value
+
+        for (anchor in listOf(MessageId(Uuid.random()), hidden.messageId, stranger.messageId)) {
+            assertFalse(window.jumpTo(anchor))
+        }
+
+        assertEquals(before, window.displayItems.value)
+        assertFalse(window.hasMoreNewer.value)
+    }
+
+    @Test
+    fun loadNewer_appendsPagesUntilTheWindowIsAtThePresent() = runTest(UnconfinedTestDispatcher()) {
+        val run = seedRun(10)
+        val service = newService()
+        startStack(this, DefaultInboundMessagePipeline(router.messages, dagEngine), service)
+        val window = service.openRoom(roomId, initialPageSize = 2, anchor = run[1].messageId)
+        advanceUntilIdle()
+        assertEquals(listOf("m1", "m2", "m3"), window.texts())
+
+        assertEquals(4, window.loadNewer(pageSize = 4))
+        assertEquals(listOf("m1", "m2", "m3", "m4", "m5", "m6", "m7"), window.texts())
+        assertTrue(window.hasMoreNewer.value)
+
+        assertEquals(3, window.loadNewer(pageSize = 4))
+        assertEquals(10, window.displayItems.value.size)
+        assertFalse(window.hasMoreNewer.value)
+        assertEquals(0, window.loadNewer(pageSize = 4))
+    }
+
+    @Test
+    fun onNewItem_whileTheWindowHasMoreNewer_isNotInserted_andIsReadAtThePresent() = runTest(UnconfinedTestDispatcher()) {
+        val run = seedRun(6)
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+        val window = service.openRoom(roomId, initialPageSize = 2, anchor = run[1].messageId)
+        advanceUntilIdle()
+        assertEquals(listOf("m1", "m2", "m3"), window.texts())
+
+        clock.advanceBy(1L.seconds)
+        service.sendMessage(roomId, Message("live"))
+        advanceUntilIdle()
+
+        assertEquals(listOf("m1", "m2", "m3"), window.texts())
+        assertEquals(3, window.loadNewer(pageSize = 3))
+        assertEquals(1, window.loadNewer(pageSize = 4))
+        assertEquals(listOf("m1", "m2", "m3", "m4", "m5", "m6", "live"), window.texts())
+        assertFalse(window.hasMoreNewer.value)
+
+        clock.advanceBy(1L.seconds)
+        service.sendMessage(roomId, Message("later"))
+        advanceUntilIdle()
+
+        assertEquals("later", window.texts().last())
+    }
+
+    @Test
+    fun openThread_withAnchor_loadsAroundItWithinTheThread() = runTest(UnconfinedTestDispatcher()) {
+        val root = seedText(remoteAccount, "root", tick = 1L)
+        val inThread = seedRun(8, threadRoot = root.messageId)
+        val service = newService()
+        startStack(this, DefaultInboundMessagePipeline(router.messages, dagEngine), service)
+
+        val thread = service.openThread(roomId, root.messageId, initialPageSize = 4, anchor = inThread[3].messageId)
+        advanceUntilIdle()
+
+        assertEquals(listOf("m2", "m3", "m4", "m5", "m6"), thread.texts())
+        assertTrue(thread.hasMoreOlder.value)
+        assertTrue(thread.hasMoreNewer.value)
+        assertFalse(thread.jumpTo(root.messageId))
+        assertEquals(2, thread.loadNewer(pageSize = 10))
+        assertEquals("m8", thread.texts().last())
+    }
+
+    // ------------------------------------------------------------------
     // roomPreview (docs/room events.md §3: latest *visible* message)
     // ------------------------------------------------------------------
 
@@ -1328,6 +1498,7 @@ class DefaultMessagingServiceTest {
         text: String,
         tick: Long,
         state: VerificationState = VerificationState.VERIFIED,
+        threadRoot: MessageId? = null,
     ): DagPayload.Text {
         val msg = DagPayload.Text(
             messageId = MessageId(Uuid.random()),
@@ -1336,6 +1507,7 @@ class DefaultMessagingServiceTest {
             prevIds = emptyList(),
             createdAt = epochSeconds(tick),
             text = text,
+            threadRoot = threadRoot,
             authorDeviceId = PeerId("test-device"),
             authorSignature = byteArrayOf(0x01, 0x02, 0x03),
         )
@@ -1474,7 +1646,8 @@ class DefaultMessagingServiceTest {
         seedText(remoteAccount, "rejected needle", tick = 5L, state = VerificationState.REJECTED)
         val service = newService()
 
-        val hits = service.search("needle", roomId)
+        val page = service.search("needle", roomId)
+        val hits = page.hits
 
         assertEquals(listOf(newer.messageId, older.messageId), hits.map { it.item.messageId })
         assertEquals(roomId, hits.first().roomId)
@@ -1491,10 +1664,27 @@ class DefaultMessagingServiceTest {
             ),
             hits.last(),
         )
-        assertEquals(1, service.search("needle", roomId, limit = 1).size)
-        assertEquals(hits, service.search("needle"))
-        assertEquals(emptyList(), service.search("   "))
-        assertEquals(emptyList(), service.search("needle", RoomId(Uuid.random())))
+        assertNull(page.next)
+        assertEquals(SearchTerms.of("needle"), page.terms)
+        assertEquals(hits, service.search("needle").hits)
+        assertEquals(emptyList(), service.search("   ").hits)
+        assertEquals(emptyList(), service.search("needle", RoomId(Uuid.random())).hits)
+    }
+
+    @Test
+    fun search_fullPage_continuesStrictlyAfterItsCursorUntilTheLastPage() = runTest(UnconfinedTestDispatcher()) {
+        val oldest = seedText(remoteAccount, "needle one", tick = 1L)
+        val middle = seedText(remoteAccount, "needle two", tick = 2L)
+        val newest = seedText(remoteAccount, "needle three", tick = 3L)
+        val service = newService()
+
+        val first = service.search("needle", roomId, limit = 2)
+        val second = service.search("needle", roomId, after = first.next, limit = 2)
+
+        assertEquals(listOf(newest.messageId, middle.messageId), first.hits.map { it.item.messageId })
+        assertNotNull(first.next)
+        assertEquals(listOf(oldest.messageId), second.hits.map { it.item.messageId })
+        assertNull(second.next)
     }
 
     @Test
@@ -1505,7 +1695,7 @@ class DefaultMessagingServiceTest {
         for (bad in listOf(-1, 0, 201)) {
             assertFailsWith<IllegalArgumentException>("limit $bad") { service.search("needle", roomId, limit = bad) }
         }
-        assertEquals(1, service.search("needle", roomId, limit = 200).size)
+        assertEquals(1, service.search("needle", roomId, limit = 200).hits.size)
     }
 
     @Test
@@ -2024,6 +2214,19 @@ private class FakeMessageRepository : MessageRepository {
         cursor: MessageCursor?,
     ): List<StoredMessage> = renderablePage(roomId, threadRoot, limit, cursor)
 
+    override suspend fun renderableMessagesInRoomAfter(
+        roomId: RoomId,
+        limit: Int,
+        cursor: MessageCursor,
+    ): List<StoredMessage> = renderablePageAfter(roomId, threadRoot = null, limit, cursor)
+
+    override suspend fun renderableThreadMessagesAfter(
+        roomId: RoomId,
+        threadRoot: MessageId,
+        limit: Int,
+        cursor: MessageCursor,
+    ): List<StoredMessage> = renderablePageAfter(roomId, threadRoot, limit, cursor)
+
     override suspend fun threadSummaries(roomId: RoomId, threadRoot: MessageId?): List<ThreadSummary> =
         renderableRows(roomId)
             .mapNotNull { row -> (row.payload as? DagPayload.Text)?.takeIf { it.threadRoot != null } }
@@ -2066,6 +2269,21 @@ private class FakeMessageRepository : MessageRepository {
         return filtered.take(limit)
     }
 
+    private suspend fun renderablePageAfter(
+        roomId: RoomId,
+        threadRoot: MessageId?,
+        limit: Int,
+        cursor: MessageCursor,
+    ): List<StoredMessage> =
+        renderableRows(roomId)
+            .filter { row -> (row.payload as? DagPayload.Text)?.threadRoot == threadRoot }
+            .filter { row ->
+                row.payload.createdAt > cursor.createdAt ||
+                        (row.payload.createdAt == cursor.createdAt && row.payload.messageId > cursor.messageId)
+            }
+            .sortedWith(compareBy<StoredMessage> { it.payload.createdAt }.thenBy { it.payload.messageId })
+            .take(limit)
+
     private suspend fun renderableRows(roomId: RoomId): List<StoredMessage> =
         byId.values.filter { row ->
             row.payload.roomId == roomId &&
@@ -2102,8 +2320,13 @@ private class FakeMessageRepository : MessageRepository {
         return messageId in seen
     }
 
-    /** Mirrors the SQL's visibility, terms and recency order; the fake does not rank by relevance or drop accents. */
-    override suspend fun searchRenderable(query: String, roomId: RoomId?, limit: Int): List<StoredMessage> {
+    /** Mirrors the SQL's visibility, terms, newest-first order and cursor; the fake does not drop accents. */
+    override suspend fun searchRenderable(
+        query: String,
+        roomId: RoomId?,
+        cursor: MessageCursor?,
+        limit: Int,
+    ): List<StoredMessage> {
         val terms = MessageSearchQuery.terms(query)
         if (terms.isEmpty()) return emptyList()
         val hits = mutableListOf<StoredMessage>()
@@ -2118,6 +2341,10 @@ private class FakeMessageRepository : MessageRepository {
         }
         return hits
             .sortedWith(compareByDescending<StoredMessage> { it.payload.createdAt }.thenByDescending { it.payload.messageId })
+            .filter { row ->
+                cursor == null || row.payload.createdAt < cursor.createdAt ||
+                        (row.payload.createdAt == cursor.createdAt && row.payload.messageId < cursor.messageId)
+            }
             .take(limit)
     }
 

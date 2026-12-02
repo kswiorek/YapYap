@@ -1,6 +1,7 @@
 package org.yapyap.gui.files
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,6 +60,7 @@ import org.yapyap.orchestrator.runtime.file.FileOrigin
 import org.yapyap.orchestrator.runtime.file.FileState
 import org.yapyap.orchestrator.runtime.file.StoredFile
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.attachment_download
@@ -100,10 +102,11 @@ import yapyap.composeapp.generated.resources.files_unknown_sender
 
 /**
  * The Settings section listing what this device stores (docs/gui/11-files-and-embeds.md §5.2).
- * Actions go through [LocalFilesController]; platform file actions that fail become toasts.
+ * Actions go through [LocalFilesController]; platform file actions that fail become toasts. A file's
+ * origin line calls [onOpenMessage] with the message it was sent with (§5.3).
  */
 @Composable
-fun FilesPane(session: YapSession, runtime: OrchestratorRuntime) {
+fun FilesPane(session: YapSession, runtime: OrchestratorRuntime, onOpenMessage: (RoomId, MessageId) -> Unit) {
     val colors = yapColors
     val scope = rememberCoroutineScope()
     val readFailed = stringResource(Res.string.files_read_failed)
@@ -191,6 +194,7 @@ fun FilesPane(session: YapSession, runtime: OrchestratorRuntime) {
         StoredFileRow(
             file = file,
             originLine = originLine(file.origin, localId, names, roomNames),
+            onOpenOrigin = file.origin?.let { origin -> { onOpenMessage(origin.roomId, origin.messageId) } },
             onOpen = fileActions::open,
             onSave = { source -> fileActions.saveCopy(source, file.fileName) },
             onDownload = { filesController.download(file.fileId) },
@@ -233,7 +237,6 @@ private fun originLine(
     val room = roomNames[origin.roomId]?.takeIf { it.isNotBlank() } ?: stringResource(Res.string.files_unknown_room)
     val sentDate = origin.sentAt.toLocalDateTime(TimeZone.currentSystemDefault()).date
     val date = stringResource(Res.string.files_date, sentDate.day, stringResource(monthRes(sentDate.month)))
-    //TODO [File GUI]: open the origin room and jump to the message (docs/gui/11-files-and-embeds.md §5.3)
     return if (origin.senderAccountId == localId) {
         stringResource(Res.string.files_origin_own, room, date)
     } else {
@@ -246,6 +249,8 @@ private fun originLine(
 private fun StoredFileRow(
     file: StoredFile,
     originLine: String,
+    /** Opens the message the file was sent with; null for a file not sent yet. */
+    onOpenOrigin: (() -> Unit)?,
     onOpen: (FileSource) -> Unit,
     onSave: (FileSource) -> Unit,
     onDownload: () -> Unit,
@@ -273,7 +278,11 @@ private fun StoredFileRow(
                         StorageBadge(it)
                     }
                 }
-                BasicText(originLine, style = yapType.bodyXs.copy(color = colors.textMuted))
+                BasicText(
+                    originLine,
+                    style = yapType.bodyXs.copy(color = if (onOpenOrigin != null) colors.textLink else colors.textMuted),
+                    modifier = if (onOpenOrigin != null) Modifier.clickable(onClick = onOpenOrigin) else Modifier,
+                )
                 stateText(state)?.let {
                     BasicText(it, style = yapType.bodyXs.copy(color = colors.textSubtle))
                 }

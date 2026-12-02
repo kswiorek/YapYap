@@ -4,7 +4,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.orchestrator.runtime.message.SendMessageResult
 import org.yapyap.orchestrator.runtime.message.SendRefusal
 import org.yapyap.protocol.AccountId
@@ -12,8 +11,6 @@ import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNull
-import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -26,9 +23,6 @@ class ChatControllerReplyTest {
             it.start()
             runCurrent()
         }
-
-    private fun quoted() =
-        MessageDisplayItem.Text(quotedId, AccountId("bob"), Instant.fromEpochMilliseconds(0), "q", emptyList())
 
     @Test
     fun send_withAReplyTarget_passesItToTheService() = runTest {
@@ -55,39 +49,5 @@ class ChatControllerReplyTest {
         runCurrent()
 
         assertEquals(quotedId, messaging.sent.single().replyTo)
-    }
-
-    @Test
-    fun requestQuote_fetchesAMessageTheWindowLacks_once() = runTest {
-        val messaging = FakeMessagingService()
-        messaging.messages[quotedId] = quoted()
-        val controller = started(messaging)
-
-        controller.requestQuote(quotedId, emptyList())
-        controller.requestQuote(quotedId, emptyList())
-        runCurrent()
-
-        assertEquals("q", controller.state.value.quotes[quotedId]?.text)
-    }
-
-    @Test
-    fun requestQuote_ofAnUnknownMessage_recordsANullEntry() = runTest {
-        val controller = started(FakeMessagingService())
-
-        controller.requestQuote(quotedId, emptyList())
-        runCurrent()
-
-        assertEquals(true, quotedId in controller.state.value.quotes)
-        assertNull(controller.state.value.quotes[quotedId])
-    }
-
-    @Test
-    fun requestQuote_ofAMessageInTheWindow_fetchesNothing() = runTest {
-        val controller = started(FakeMessagingService())
-
-        controller.requestQuote(quotedId, listOf(quoted()))
-        runCurrent()
-
-        assertEquals(emptyMap(), controller.state.value.quotes)
     }
 }

@@ -248,7 +248,7 @@ that replaces the chat, like Friends (W24); see §9.
   file icon, then:
     - the name and the size;
     - a storage badge, `Copy` or `Linked` for REFERENCE;
-    - the origin as "from Alice in #room · 3 Nov", which opens the room (§5.3);
+    - the origin as "from Alice in #room · 3 Nov", which opens the message (§5.3);
     - the state as on the card: progress, or "Original missing" when a SOURCE_LOST file reads as
       `NotDownloaded`;
     - actions: Open and Save a copy when Available, Cancel while arriving, and Delete.
@@ -265,10 +265,11 @@ that replaces the chat, like Friends (W24); see §9.
 
 ### 5.3 Jumping to the message
 
-This pass opens the origin room only. Scrolling to the message is deferred (§9.5): it needs the
-window to page back with `loadOlder` until the `messageId` loads or `hasMoreOlder` is false, then a
-brief highlight, as a `ChatController.reveal(messageId)` with a page cap. A
-`//TODO [File GUI]: jump to the message (docs/gui/11-files-and-embeds.md §5.3)` marks the spot.
+A sent file's origin line is a link: it closes Settings, reads the message (`getMessage`, which says whether it sits
+in a thread) and opens it where it lives. A message of the main chat reloads the room's window around it
+(`RoomMessageWindow.jumpTo`), one inside a thread opens the Threads panel anchored on it
+(`openThread(..., anchor)`); either way it is highlighted for a moment. A message this device cannot show (unknown
+here, hidden) is a "not available" toast. The same path opens search hits (`MainShell.openMessage`).
 
 ## 6. Embeds (§7b, delivered here)
 
@@ -413,7 +414,7 @@ public GUI API):
    `mediaSize`; the receiver reserves the box from it (§3.3).
 4. **Embeds per message** are a GUI setting (default 5), with a "+N more previews" button on the
    message (§6.1).
-5. **Jump to message from the files page** is deferred; this pass opens the room (§5.3).
+5. **Jump to message from the files page** is done (§5.3).
 6. **Drag and drop (W23)** is in this pass, on the desktop (§4).
 7. **Media like Discord (1 December 2026).** GIFs autoplay inline, looping, with no controls. Videos get a light inline
    player with a poster, a control bar and a full view; both open the lightbox (§3.4, §3.5). The desktop plays GIFs

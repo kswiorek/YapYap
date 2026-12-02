@@ -9,11 +9,13 @@ import org.yapyap.orchestrator.runtime.message.IncomingMessageEvent
 import org.yapyap.orchestrator.runtime.message.Message
 import org.yapyap.orchestrator.runtime.message.MessageDelivery
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
-import org.yapyap.orchestrator.runtime.message.MessageSearchHit
+import org.yapyap.orchestrator.runtime.message.MessageSearchPage
 import org.yapyap.orchestrator.runtime.message.MessagingService
 import org.yapyap.orchestrator.runtime.message.OutgoingSend
 import org.yapyap.orchestrator.runtime.message.RoomMessageWindow
 import org.yapyap.orchestrator.runtime.message.RoomPreview
+import org.yapyap.orchestrator.runtime.message.SearchCursor
+import org.yapyap.orchestrator.runtime.message.SearchTerms
 import org.yapyap.orchestrator.runtime.message.ThreadSummary
 import org.yapyap.orchestrator.runtime.message.SendMessageResult
 import org.yapyap.protocol.AccountId
@@ -57,26 +59,56 @@ class FakeMessagingService : MessagingService {
     /** Serves [getMessage]; unknown ids are not available. */
     val messages = mutableMapOf<MessageId, MessageDisplayItem>()
 
-    override suspend fun getMessage(messageId: MessageId): MessageDisplayItem? = messages[messageId]
+    /** How many times [getMessage] was called. */
+    var messageReads = 0
 
-    override suspend fun openRoom(roomId: RoomId, initialPageSize: Int): RoomMessageWindow = window
+    override suspend fun getMessage(messageId: MessageId): MessageDisplayItem? {
+        messageReads++
+        return messages[messageId]
+    }
+
+    /** The anchor of each [openRoom] call. */
+    val openedAnchors = mutableListOf<MessageId?>()
+
+    override suspend fun openRoom(roomId: RoomId, initialPageSize: Int, anchor: MessageId?): RoomMessageWindow {
+        openedAnchors += anchor
+        return window
+    }
 
     /** The window [openThread] hands out and the threads [threads] lists. */
     val threadWindow = FakeWindow()
     var threadList: List<ThreadSummary> = emptyList()
     val openedThreads = mutableListOf<MessageId>()
 
-    override suspend fun openThread(roomId: RoomId, threadRoot: MessageId, initialPageSize: Int): RoomMessageWindow {
+    /** The anchor of each [openThread] call, in the order of [openedThreads]. */
+    val threadAnchors = mutableListOf<MessageId?>()
+
+    override suspend fun openThread(
+        roomId: RoomId,
+        threadRoot: MessageId,
+        initialPageSize: Int,
+        anchor: MessageId?,
+    ): RoomMessageWindow {
         openedThreads += threadRoot
+        threadAnchors += anchor
         return threadWindow
     }
 
     override suspend fun threads(roomId: RoomId): List<ThreadSummary> = threadList
 
-    /** Search results the GUI test wants [search] to return, whatever the query. */
-    var searchHits: List<MessageSearchHit> = emptyList()
+    /** What one [search] call asked for. */
+    data class SearchCall(val query: String, val roomId: RoomId?, val after: SearchCursor?)
 
-    override suspend fun search(query: String, roomId: RoomId?, limit: Int): List<MessageSearchHit> = searchHits
+    val searchCalls = mutableListOf<SearchCall>()
+
+    /** Answers each [search] call; by default a page without hits. */
+    var searchPage: (SearchCall) -> MessageSearchPage = { MessageSearchPage(emptyList(), null, SearchTerms.of(it.query)) }
+
+    override suspend fun search(query: String, roomId: RoomId?, after: SearchCursor?, limit: Int): MessageSearchPage {
+        val call = SearchCall(query, roomId, after)
+        searchCalls += call
+        return searchPage(call)
+    }
 
     override suspend fun roomPreview(roomId: RoomId, scanLimit: Int): RoomPreview? = null
 
@@ -86,8 +118,28 @@ class FakeMessagingService : MessagingService {
         val items = MutableStateFlow<List<MessageDisplayItem>>(emptyList())
         override val displayItems: StateFlow<List<MessageDisplayItem>> = items
         override val hasMoreOlder: StateFlow<Boolean> = MutableStateFlow(false)
+        val moreNewer = MutableStateFlow(false)
+        override val hasMoreNewer: StateFlow<Boolean> = moreNewer
 
         override suspend fun loadOlder(pageSize: Int): Int = 0
+
+        var newerLoads = 0
+
+        override suspend fun loadNewer(pageSize: Int): Int {
+            newerLoads++
+            return 0
+        }
+
+        /** The anchor of each [jumpTo] call; null is a jump back to the present. */
+        val jumps = mutableListOf<MessageId?>()
+
+        /** What [jumpTo] answers: false is a message that is not visible in this window. */
+        var jumpResult = true
+
+        override suspend fun jumpTo(anchor: MessageId?, pageSize: Int): Boolean {
+            jumps += anchor
+            return jumpResult
+        }
 
         var closed = 0
 

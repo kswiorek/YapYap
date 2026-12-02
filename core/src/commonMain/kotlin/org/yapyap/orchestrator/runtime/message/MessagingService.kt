@@ -65,18 +65,25 @@ public interface MessagingService {
     /**
      * Open a room for viewing. Returns a paginated window of the room's main chat: messages inside
      * a thread are left out, and a message a thread was started from carries its
-     * [MessageDisplayItem.Text.thread] summary, kept current as the thread grows.
+     * [MessageDisplayItem.Text.thread] summary, kept current as the thread grows. With an [anchor]
+     * the window opens around that message (see [RoomMessageWindow.jumpTo]); without one, or when the
+     * anchor is not a visible message of the main chat, it opens at the latest messages.
      * Caller must call [RoomMessageWindow.close] when navigating away.
      */
-    public suspend fun openRoom(roomId: RoomId, initialPageSize: Int = 100): RoomMessageWindow
+    public suspend fun openRoom(roomId: RoomId, initialPageSize: Int = 100, anchor: MessageId? = null): RoomMessageWindow
 
     /**
      * Open one thread of [roomId] for viewing: a paginated window of the messages posted in the
-     * thread started from [threadRoot], without the root itself (read it with [getMessage]).
-     * Each thread can be open once at a time, next to the room's own window. Caller must call
-     * [RoomMessageWindow.close] when navigating away.
+     * thread started from [threadRoot], without the root itself (read it with [getMessage]). [anchor]
+     * works as in [openRoom], over the thread's messages. Each thread can be open once at a time, next
+     * to the room's own window. Caller must call [RoomMessageWindow.close] when navigating away.
      */
-    public suspend fun openThread(roomId: RoomId, threadRoot: MessageId, initialPageSize: Int = 100): RoomMessageWindow
+    public suspend fun openThread(
+        roomId: RoomId,
+        threadRoot: MessageId,
+        initialPageSize: Int = 100,
+        anchor: MessageId? = null,
+    ): RoomMessageWindow
 
     /** The threads of [roomId], latest activity first (the GUI re-reads on [incomingMessageEvents]). */
     public suspend fun threads(roomId: RoomId): List<ThreadSummary>
@@ -85,12 +92,18 @@ public interface MessagingService {
      * Full-text search over the text, thread names and attachment file names of every message the local
      * account may see: all rooms, or only [roomId]. [query] is plain user input, never a query language:
      * it is cut into words, each matched as a word prefix (`zol` finds `żółw`; diacritics and case are
-     * ignored) and all of them must match. Best match first, then newest; at most [limit] hits. Same
-     * render policy as the room windows (docs/room events.md §3), so a hidden message is never a hit.
-     * Empty for input without a letter or digit. [limit] must be in `1..200` (else
-     * [IllegalArgumentException]); only the first 16 words of [query] count.
+     * ignored) and all of them must match. Newest first, one page of at most [limit] hits; pass the
+     * page's [MessageSearchPage.next] as [after] for the next one. Same render policy as the room windows
+     * (docs/room events.md §3), so a hidden message is never a hit. Empty for input without a letter or
+     * digit. [limit] must be in `1..200` (else [IllegalArgumentException]); only the first 16 words of
+     * [query] count.
      */
-    public suspend fun search(query: String, roomId: RoomId? = null, limit: Int = 50): List<MessageSearchHit>
+    public suspend fun search(
+        query: String,
+        roomId: RoomId? = null,
+        after: SearchCursor? = null,
+        limit: Int = 50,
+    ): MessageSearchPage
 
     /**
      * Latest visible message of [roomId] for the room list (docs/room events.md

@@ -49,6 +49,8 @@ import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
+import org.yapyap.protocol.MessageId
+import org.yapyap.protocol.RoomId
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.common_reset
 import yapyap.composeapp.generated.resources.desc_back
@@ -97,6 +99,8 @@ fun SettingsModal(
     session: YapSession,
     runtime: OrchestratorRuntime,
     onClose: () -> Unit,
+    /** Shows a message of a room, such as the one a stored file was sent with; the caller closes the modal. */
+    onOpenMessage: (RoomId, MessageId) -> Unit,
 ) {
     val colors = yapColors
     var section by remember { mutableStateOf(Section.Account) }
@@ -150,6 +154,7 @@ fun SettingsModal(
                                 session,
                                 runtime,
                                 onResetRequest = { showReset = true },
+                                onOpenMessage = onOpenMessage,
                                 modifier = Modifier.weight(1f).fillMaxHeight(),
                             )
                         }
@@ -243,6 +248,7 @@ private fun SettingsPane(
     session: YapSession,
     runtime: OrchestratorRuntime,
     onResetRequest: () -> Unit,
+    onOpenMessage: (RoomId, MessageId) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier.verticalScroll(rememberScrollState()).padding(24.dp)) {
@@ -252,7 +258,7 @@ private fun SettingsPane(
                 Section.Devices -> DevicesPane(session, runtime)
                 Section.Appearance -> AppearancePane(session)
                 Section.Chat -> ChatPane(session)
-                Section.Files -> FilesPane(session, runtime)
+                Section.Files -> FilesPane(session, runtime, onOpenMessage)
                 Section.Notifications -> NotificationsPane(session)
                 Section.Keybinds -> KeybindsPane()
                 Section.Members -> MembersPane(session, runtime)

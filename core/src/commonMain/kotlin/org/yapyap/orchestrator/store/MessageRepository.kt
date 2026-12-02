@@ -34,9 +34,9 @@ internal data class StoredMessage(
 /**
  * Composite cursor for stable pagination of room messages.
  *
- * Display ordering is `(createdAtEpochSeconds DESC, messageId DESC)` — a total
+ * Display ordering is `(createdAtEpochSeconds, messageId)` (pages read newest first or oldest first) — a total
  * order with no ties, so pagination is stable across live inserts and reloads. The cursor captures
- * the oldest row of the currently-loaded window so the next page begins strictly below it.
+ * a loaded row; the next page begins strictly beyond it.
  */
 internal data class MessageCursor(
     val createdAt: Instant,
@@ -123,6 +123,12 @@ internal interface MessageRepository {
     ): List<StoredMessage>
 
     /**
+     * The renderable messages of [roomId]'s main chat strictly after [cursor], oldest first (same render
+     * policy as [renderableMessagesInRoom]).
+     */
+    suspend fun renderableMessagesInRoomAfter(roomId: RoomId, limit: Int, cursor: MessageCursor): List<StoredMessage>
+
+    /**
      * One thread's renderable page: the messages posted in the thread started from [threadRoot],
      * with the same order, cursor and render policy as [renderableMessagesInRoom].
      */
@@ -131,6 +137,14 @@ internal interface MessageRepository {
         threadRoot: MessageId,
         limit: Int,
         cursor: MessageCursor? = null,
+    ): List<StoredMessage>
+
+    /** The thread's renderable messages strictly after [cursor], oldest first (see [renderableMessagesInRoomAfter]). */
+    suspend fun renderableThreadMessagesAfter(
+        roomId: RoomId,
+        threadRoot: MessageId,
+        limit: Int,
+        cursor: MessageCursor,
     ): List<StoredMessage>
 
     /**
@@ -147,7 +161,12 @@ internal interface MessageRepository {
      * `1..MessageSearchQuery.MAX_LIMIT` (SQLite reads a negative LIMIT as unbounded); only the first
      * `MessageSearchQuery.MAX_TERMS` terms of [query] count.
      */
-    suspend fun searchRenderable(query: String, roomId: RoomId?, limit: Int): List<StoredMessage>
+    suspend fun searchRenderable(
+        query: String,
+        roomId: RoomId?,
+        cursor: MessageCursor?,
+        limit: Int,
+    ): List<StoredMessage>
 
     /**
      * Single-message render check for paths that never go through a page query
@@ -465,6 +484,36 @@ internal class DefaultMessageRepository(
             rows
         }
 
+    override suspend fun renderableMessagesInRoomAfter(
+        roomId: RoomId,
+        limit: Int,
+        cursor: MessageCursor,
+    ): List<StoredMessage> =
+        withContext(dbDispatcher) {
+            queries.selectRenderablePageAsc(
+                roomId = roomId,
+                cursorCreated = cursor.createdAt,
+                cursorMessageId = cursor.messageId,
+                limit = limit.toLong(),
+            ).executeAsList().map { it.toRow() }
+        }
+
+    override suspend fun renderableThreadMessagesAfter(
+        roomId: RoomId,
+        threadRoot: MessageId,
+        limit: Int,
+        cursor: MessageCursor,
+    ): List<StoredMessage> =
+        withContext(dbDispatcher) {
+            queries.selectRenderableThreadPageAsc(
+                roomId = roomId,
+                threadRoot = threadRoot,
+                cursorCreated = cursor.createdAt,
+                cursorMessageId = cursor.messageId,
+                limit = limit.toLong(),
+            ).executeAsList().map { it.toRow() }
+        }
+
     override suspend fun renderableThreadMessages(
         roomId: RoomId,
         threadRoot: MessageId,
@@ -495,12 +544,22 @@ internal class DefaultMessageRepository(
             }
         }
 
-    override suspend fun searchRenderable(query: String, roomId: RoomId?, limit: Int): List<StoredMessage> {
+    override suspend fun searchRenderable(
+        query: String,
+        roomId: RoomId?,
+        cursor: MessageCursor?,
+        limit: Int,
+    ): List<StoredMessage> {
         require(limit in 1..MessageSearchQuery.MAX_LIMIT) { "limit must be in 1..${MessageSearchQuery.MAX_LIMIT}" }
         val match = MessageSearchQuery.matchOf(query) ?: return emptyList()
         return withContext(dbDispatcher) {
-            queries.searchRenderable(roomId = roomId, match = match, limit = limit.toLong())
-                .executeAsList().map { it.toRow() }
+            queries.searchRenderable(
+                roomId = roomId,
+                match = match,
+                cursorCreated = cursor?.createdAt,
+                cursorMessageId = cursor?.messageId,
+                limit = limit.toLong(),
+            ).executeAsList().map { it.toRow() }
         }
     }
 

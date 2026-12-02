@@ -66,6 +66,23 @@ public data class MessageSearchHit(
 )
 
 /**
+ * One page of [MessagingService.search], newest hit first. [next] continues the search after the last
+ * hit, null when there is nothing more. [terms] finds the query's words in displayed text, by the same
+ * rule the search matched with.
+ */
+public data class MessageSearchPage(
+    val hits: List<MessageSearchHit>,
+    val next: SearchCursor?,
+    val terms: SearchTerms,
+)
+
+/** Where a search page ended: the last row's position, passed back to [MessagingService.search] as is. */
+public class SearchCursor(
+    internal val createdAt: Instant,
+    internal val messageId: MessageId,
+)
+
+/**
  * One file attached to a message: what the message itself says about it (design §3.1), never
  * local state.
  */
@@ -199,8 +216,11 @@ public data class RoomPreview(
 )
 
 /**
- * A paginated window into a room's messages.
- * Created by [MessagingService.openRoom]; caller must [close] when done.
+ * A paginated window into a room's messages (its main chat or one thread), oldest→newest. It is
+ * either at the present (new messages are appended as they arrive) or opened around an older message
+ * ([hasMoreNewer]), in which case newer messages are read with [loadNewer] and arrivals past the loaded
+ * range are not shown until then. Created by [MessagingService.openRoom] / [MessagingService.openThread];
+ * caller must [close] when done.
  */
 public interface RoomMessageWindow {
     /** Current loaded messages (oldest→newest). Bind this to the GUI list. */
@@ -209,11 +229,29 @@ public interface RoomMessageWindow {
     /** Whether older messages exist beyond the currently loaded window. */
     public val hasMoreOlder: StateFlow<Boolean>
 
+    /** Whether newer messages exist beyond the currently loaded window: false while it is at the present. */
+    public val hasMoreNewer: StateFlow<Boolean>
+
     /**
      * Load the next page of older messages (prepended to [displayItems]).
      * @return Number of messages loaded (0 means no more older messages).
      */
     public suspend fun loadOlder(pageSize: Int = 50): Int
+
+    /**
+     * Load the next page of newer messages (appended to [displayItems]); the window is at the present
+     * again once a page comes back short.
+     * @return Number of messages loaded (0 means none newer).
+     */
+    public suspend fun loadNewer(pageSize: Int = 50): Int
+
+    /**
+     * Reload the window around [anchor]: the anchor with up to half of [pageSize] messages on each side.
+     * Null reloads the latest page (back to the present).
+     * @return False when [anchor] is not a visible message of this window (another room or thread, unknown,
+     * or hidden); the window is then left as it was.
+     */
+    public suspend fun jumpTo(anchor: MessageId?, pageSize: Int = 100): Boolean
 
     /** Release this window and unsubscribe from updates. */
     public suspend fun close()

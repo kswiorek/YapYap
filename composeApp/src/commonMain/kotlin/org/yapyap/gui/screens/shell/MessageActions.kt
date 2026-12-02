@@ -5,6 +5,18 @@ import org.yapyap.protocol.MessageId
 
 private const val THREAD_NAME_LEAD = 40
 
+/** Where a message is drawn; the surface decides which actions it offers and what a click on it does. */
+enum class MessageSurface {
+    /** The room's main chat. */
+    Chat,
+
+    /** An open thread: like the chat, but threads are one level deep, so nothing starts or shows a thread. */
+    Thread,
+
+    /** A search result: read-only, a click opens the message in its place. */
+    Search,
+}
+
 /** What a user can do with one message; the hover toolbar and the right-click menu both list these. */
 sealed interface MessageAction {
     /** True while the action is announced but not built: its entry carries a `Soon` chip and only toasts. */
@@ -25,6 +37,9 @@ sealed interface MessageAction {
     data object CopyText : MessageAction
     data object CopyId : MessageAction
 
+    /** Search results only: shows the message in its chat or thread. */
+    data object Jump : MessageAction
+
     data object Edit : MessageAction {
         override val soon = true
     }
@@ -39,21 +54,30 @@ sealed interface MessageAction {
     }
 }
 
-/** The actions of the toolbar that floats over a hovered message. */
-val messageToolbarActions: List<MessageAction> = listOf(
-    MessageAction.AddReaction,
-    MessageAction.Reply,
-    MessageAction.CreateThread,
-    MessageAction.More,
-)
+/** The actions of the toolbar that floats over a hovered message on [surface]; a search result has none. */
+fun messageToolbarActions(surface: MessageSurface): List<MessageAction> = when (surface) {
+    MessageSurface.Chat -> listOf(
+        MessageAction.AddReaction, MessageAction.Reply, MessageAction.CreateThread, MessageAction.More,
+    )
+
+    MessageSurface.Thread -> listOf(MessageAction.AddReaction, MessageAction.Reply, MessageAction.More)
+    MessageSurface.Search -> emptyList()
+}
 
 /**
- * The entries of a message's right-click menu; null is a divider. Editing and deleting are the
- * author's alone ([own]); a message without text ([hasText] false, files only) has nothing to copy.
+ * The entries of a message's right-click menu on [surface]; null is a divider. Editing and deleting are
+ * the author's alone ([own]); a message without text ([hasText] false, files only) has nothing to copy.
  */
-fun messageMenuActions(own: Boolean, hasText: Boolean): List<MessageAction?> = buildList {
+fun messageMenuActions(surface: MessageSurface, own: Boolean, hasText: Boolean): List<MessageAction?> = buildList {
+    if (surface == MessageSurface.Search) {
+        add(MessageAction.Jump)
+        add(null)
+        if (hasText) add(MessageAction.CopyText)
+        add(MessageAction.CopyId)
+        return@buildList
+    }
     add(MessageAction.Reply)
-    add(MessageAction.CreateThread)
+    if (surface == MessageSurface.Chat) add(MessageAction.CreateThread)
     if (hasText) add(MessageAction.CopyText)
     add(MessageAction.CopyId)
     add(null)

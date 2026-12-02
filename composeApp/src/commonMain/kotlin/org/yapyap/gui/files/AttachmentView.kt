@@ -39,6 +39,7 @@ import compose.icons.fontawesomeicons.solid.FileAlt
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
+import org.yapyap.gui.markdown.highlighted
 import org.yapyap.gui.media.AnimatedImage
 import org.yapyap.gui.media.LightboxMedia
 import org.yapyap.gui.media.LocalOpenLightbox
@@ -53,6 +54,7 @@ import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.orchestrator.runtime.message.MessageAttachment
+import org.yapyap.orchestrator.runtime.message.SearchTerms
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.attachment_cancel
 import yapyap.composeapp.generated.resources.attachment_download
@@ -77,6 +79,8 @@ fun AttachmentView(
     attachment: MessageAttachment,
     onError: (String) -> Unit,
     modifier: Modifier = Modifier,
+    /** The words of the search this message was found by; they are marked in the file name. */
+    highlight: SearchTerms? = null,
 ) {
     val files = LocalFilesController.current
     val fileId = attachment.fileId
@@ -99,12 +103,14 @@ fun AttachmentView(
             kind = presentation.kind,
             actions = actions,
             onDecodeFailed = { decodeFailed = true },
+            highlight = highlight,
             modifier = modifier,
         )
 
         is AttachmentPresentation.Card -> FileCard(
             attachment = attachment,
             presentation = presentation,
+            highlight = highlight,
             onAction = { action ->
                 when (action) {
                     CardAction.Open -> presentation.source?.let(actions::open)
@@ -131,6 +137,7 @@ private fun InlineMedia(
     kind: MediaKind,
     actions: FileActions,
     onDecodeFailed: () -> Unit,
+    highlight: SearchTerms?,
     modifier: Modifier = Modifier,
 ) {
     val openLightbox = LocalOpenLightbox.current
@@ -191,7 +198,7 @@ private fun InlineMedia(
         }
         // A playing video keeps its own control bar; the info panel would cover it.
         if (hovered && !playing) {
-            MediaHoverPanel(attachment, source, actions, Modifier.align(Alignment.TopEnd))
+            MediaHoverPanel(attachment, source, actions, highlight, Modifier.align(Alignment.TopEnd))
         }
     }
 }
@@ -201,6 +208,7 @@ private fun MediaHoverPanel(
     attachment: MessageAttachment,
     source: FileSource,
     actions: FileActions,
+    highlight: SearchTerms?,
     modifier: Modifier = Modifier,
 ) {
     val colors = yapColors
@@ -212,7 +220,7 @@ private fun MediaHoverPanel(
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         BasicText(
-            attachment.fileName,
+            highlighted(attachment.fileName, highlight, colors),
             style = yapType.bodySmMedium.copy(color = colors.textStrong),
             maxLines = 1,
         )
@@ -238,6 +246,7 @@ private fun MediaHoverPanel(
 private fun FileCard(
     attachment: MessageAttachment,
     presentation: AttachmentPresentation.Card,
+    highlight: SearchTerms?,
     onAction: (CardAction) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -265,7 +274,10 @@ private fun FileCard(
             )
         }
         Column(Modifier.padding(start = 12.dp).weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            BasicText(attachment.fileName, style = yapType.bodySmMedium.copy(color = colors.textDefault))
+            BasicText(
+                highlighted(attachment.fileName, highlight, colors),
+                style = yapType.bodySmMedium.copy(color = colors.textDefault),
+            )
             BasicText(formatBytes(attachment.totalBytes), style = yapType.bodyXs.copy(color = colors.textMuted))
             CardStatusLine(presentation.status)
         }

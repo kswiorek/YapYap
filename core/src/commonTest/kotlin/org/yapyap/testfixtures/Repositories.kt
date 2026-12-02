@@ -213,6 +213,19 @@ internal class FakeMessageRepository : MessageRepository {
         cursor: MessageCursor?,
     ): List<StoredMessage> = renderablePage(roomId, threadRoot, limit, cursor)
 
+    override suspend fun renderableMessagesInRoomAfter(
+        roomId: RoomId,
+        limit: Int,
+        cursor: MessageCursor,
+    ): List<StoredMessage> = renderablePageAfter(roomId, threadRoot = null, limit, cursor)
+
+    override suspend fun renderableThreadMessagesAfter(
+        roomId: RoomId,
+        threadRoot: MessageId,
+        limit: Int,
+        cursor: MessageCursor,
+    ): List<StoredMessage> = renderablePageAfter(roomId, threadRoot, limit, cursor)
+
     override suspend fun threadSummaries(roomId: RoomId, threadRoot: MessageId?): List<ThreadSummary> =
         renderableRows(roomId)
             .mapNotNull { row -> (row.payload as? DagPayload.Text)?.takeIf { it.threadRoot != null } }
@@ -255,6 +268,21 @@ internal class FakeMessageRepository : MessageRepository {
         return filtered.take(limit)
     }
 
+    private suspend fun renderablePageAfter(
+        roomId: RoomId,
+        threadRoot: MessageId?,
+        limit: Int,
+        cursor: MessageCursor,
+    ): List<StoredMessage> =
+        renderableRows(roomId)
+            .filter { row -> (row.payload as? DagPayload.Text)?.threadRoot == threadRoot }
+            .filter { row ->
+                row.payload.createdAt > cursor.createdAt ||
+                        (row.payload.createdAt == cursor.createdAt && row.payload.messageId > cursor.messageId)
+            }
+            .sortedWith(compareBy<StoredMessage> { it.payload.createdAt }.thenBy { it.payload.messageId })
+            .take(limit)
+
     private suspend fun renderableRows(roomId: RoomId): List<StoredMessage> =
         byId.values.filter { row ->
             row.payload.roomId == roomId &&
@@ -292,8 +320,13 @@ internal class FakeMessageRepository : MessageRepository {
         return messageId in seen
     }
 
-    /** Mirrors the SQL's visibility, terms and recency order; the fake does not rank by relevance or drop accents. */
-    override suspend fun searchRenderable(query: String, roomId: RoomId?, limit: Int): List<StoredMessage> {
+    /** Mirrors the SQL's visibility, terms, newest-first order and cursor; the fake does not drop accents. */
+    override suspend fun searchRenderable(
+        query: String,
+        roomId: RoomId?,
+        cursor: MessageCursor?,
+        limit: Int,
+    ): List<StoredMessage> {
         val terms = MessageSearchQuery.terms(query)
         if (terms.isEmpty()) return emptyList()
         val hits = mutableListOf<StoredMessage>()
@@ -308,6 +341,10 @@ internal class FakeMessageRepository : MessageRepository {
         }
         return hits
             .sortedWith(compareByDescending<StoredMessage> { it.payload.createdAt }.thenByDescending { it.payload.messageId })
+            .filter { row ->
+                cursor == null || row.payload.createdAt < cursor.createdAt ||
+                        (row.payload.createdAt == cursor.createdAt && row.payload.messageId < cursor.messageId)
+            }
             .take(limit)
     }
 

@@ -48,6 +48,26 @@ internal object MessageSearchQuery {
     fun matchOf(input: String): String? =
         terms(input).takeIf { it.isNotEmpty() }?.joinToString(" ") { "\"$it\"*" }
 
-    private fun Char.isTermChar(): Boolean =
-        isLetterOrDigit() || category == CharCategory.NON_SPACING_MARK || category == CharCategory.COMBINING_SPACING_MARK
+    /**
+     * [char] as display-text matching compares it: lowercased, stroked letters ([fold]) and the accented
+     * Latin letters the FTS tokenizer unaccents (`remove_diacritics 2`) replaced by their base letter, so a
+     * match found here is one the index made. Used by `SearchTerms`, which skips combining marks itself.
+     */
+    fun foldForMatch(char: Char): Char {
+        val lower = char.lowercaseChar()
+        return unaccentedLetters[lower] ?: accentedLetters[lower] ?: lower
+    }
+
+    private val accentedLetters: Map<Char, Char> = buildMap {
+        mapOf(
+            'a' to "àáâãäåāăą", 'c' to "çćĉċč", 'd' to "ď", 'e' to "èéêëēĕėęě", 'g' to "ĝğġģ", 'h' to "ĥ",
+            'i' to "ìíîïĩīĭįı", 'j' to "ĵ", 'k' to "ķ", 'l' to "ĺļľŀ", 'n' to "ñńņň", 'o' to "òóôõöōŏő",
+            'r' to "ŕŗř", 's' to "śŝşš", 't' to "ţť", 'u' to "ùúûüũūŭůűų", 'w' to "ŵ", 'y' to "ýÿŷ", 'z' to "źżž",
+        ).forEach { (base, accented) -> accented.forEach { put(it, base) } }
+    }
+
+    fun Char.isCombiningMark(): Boolean =
+        category == CharCategory.NON_SPACING_MARK || category == CharCategory.COMBINING_SPACING_MARK
+
+    fun Char.isTermChar(): Boolean = isLetterOrDigit() || isCombiningMark()
 }

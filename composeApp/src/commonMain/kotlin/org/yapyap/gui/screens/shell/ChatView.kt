@@ -59,11 +59,11 @@ import org.yapyap.gui.prefs.ChatPrefs
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.gui.state.ChatController
 import org.yapyap.gui.state.PendingState
+import org.yapyap.gui.state.QuoteCache
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
-import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
@@ -79,9 +79,13 @@ import yapyap.composeapp.generated.resources.chat_typing_one
 import yapyap.composeapp.generated.resources.chat_typing_two
 import yapyap.composeapp.generated.resources.drop_to_attach
 
+/** Asks the chat view to bring a message of the room into view; a new instance is a new request, even for the same id. */
+class MessageJump(val messageId: MessageId)
+
 @Composable
 fun ChatView(
     runtime: OrchestratorRuntime,
+    quotes: QuoteCache,
     roomId: RoomId,
     title: String,
     localId: AccountId?,
@@ -104,16 +108,17 @@ fun ChatView(
     modifier: Modifier = Modifier,
     chatPrefs: ChatPrefs = ChatPrefs(),
     onAuthorClick: (AccountId) -> Unit = {},
-    /** Opens the thread of [rootId]; [createName] is a suggested title when the thread does not exist yet. */
-    onOpenThread: (rootId: MessageId, createName: String?) -> Unit = { _, _ -> },
+    /**
+     * Opens the thread of `rootId`; `createName` is a suggested title when the thread does not exist yet,
+     * `anchor` a message of the thread to open it around.
+     */
+    onOpenThread: (rootId: MessageId, createName: String?, anchor: MessageId?) -> Unit = { _, _, _ -> },
     /** Shows a neutral toast. */
     onNotice: (String) -> Unit = {},
     /** When the room was last read, in epoch milliseconds, as it was when it opened; messages after it are NEW. */
     lastReadAt: Long = 0L,
-    /** Scrolls to the message of the newest request, when it is loaded. */
+    /** Brings the message of the newest request into view, wherever it is in the room's history. */
     jumpTo: MessageJump? = null,
-    /** Reports the messages the room has loaded, for the search panel. */
-    onLoadedItems: (List<MessageDisplayItem>) -> Unit = {},
     mentionMembers: List<MentionCandidate> = emptyList(),
     roomRefs: List<RoomCandidate> = emptyList(),
     trailingOverlay: @Composable BoxScope.() -> Unit = {},
@@ -142,15 +147,16 @@ fun ChatView(
     val listState = rememberLazyListState()
     val rowHeights = remember(roomId) { RowHeights() }
     var pinnedToBottom by remember(roomId) { mutableStateOf(true) }
+    // While newer messages are not loaded the list ends before the present, so it never follows the end.
+    val atPresent = !ui.hasMoreNewer
 
     suspend fun scrollToEnd() {
         runGuarded { listState.scrollToItem(maxOf(0, listState.layoutInfo.totalItemsCount - 1)) }
     }
 
-    LaunchedEffect(ui.items.size, ui.pending.size, ui.sends.size) {
-        if (pinnedToBottom && (ui.items.isNotEmpty() || ui.pending.isNotEmpty() || ui.sends.isNotEmpty())) {
-            scrollToEnd()
-        }
+    LaunchedEffect(ui.items.size, ui.pending.size, ui.sends.size, atPresent) {
+        val anything = ui.items.isNotEmpty() || ui.pending.isNotEmpty() || ui.sends.isNotEmpty()
+        if (pinnedToBottom && atPresent && ui.scrollTarget == null && anything) scrollToEnd()
         onMarkRead()
     }
     LaunchedEffect(listState) {
@@ -158,6 +164,7 @@ fun ChatView(
             .collectLatest { (first, total) ->
                 pinnedToBottom = first + listState.layoutInfo.visibleItemsInfo.size >= total - 1
                 if (first < 3) controller.loadOlder()
+                if (pinnedToBottom) controller.loadNewer()
             }
     }
     // The prefs controller debounces the writes.
@@ -176,44 +183,39 @@ fun ChatView(
         }
     }
     val rows = remember(ui.items, firstUnread) { groupItems(ui.items, firstUnread) }
-    LaunchedEffect(ui.items) { onLoadedItems(ui.items) }
-    suspend fun scrollToMessage(id: MessageId) {
-        val index = rows.indexOfFirst { group -> group.items.any { it.messageId == id } }
-        if (index >= 0) runGuarded { listState.animateScrollToItem(index) }
-    }
-    LaunchedEffect(jumpTo) {
-        jumpTo?.messageId?.let { scrollToMessage(it) }
+    LaunchedEffect(jumpTo) { jumpTo?.let { controller.jumpTo(it.messageId) } }
+    // A jump to a message that is not loaded reloads the window first: wait until its row is in the list.
+    LaunchedEffect(ui.scrollTarget, rows) {
+        val target = ui.scrollTarget ?: return@LaunchedEffect
+        val index = rows.indexOfFirst { group -> group.items.any { it.messageId == target } }
+        if (index >= 0) {
+            runGuarded { listState.scrollToItem(index) }
+            controller.scrolled()
+        }
     }
 
     var replyTarget by remember(roomId) { mutableStateOf<ReplyTarget?>(null) }
-    val itemsById = remember(ui.items) { ui.items.associateBy { it.messageId } }
-    LaunchedEffect(ui.items) {
-        ui.items.forEach {
-            if (it is MessageDisplayItem.Text) it.replyTo?.let { id ->
-                controller.requestQuote(
-                    id,
-                    itemsById.values
-                )
-            }
-        }
-    }
+    val quoteOf = rememberQuoteOf(quotes, ui.items)
     val messageContext =
-        remember(names, availability, localId, roomNames, chatPrefs.timestamps24h, itemsById, ui.quotes) {
+        remember(names, availability, localId, roomNames, chatPrefs.timestamps24h, quoteOf, ui.highlighted) {
             MessageContext(
-                names, availability, localId, roomNames, chatPrefs.timestamps24h,
-                quoteOf = { resolveQuote(it, itemsById, ui.quotes) },
+                names, availability, localId, roomNames, chatPrefs.timestamps24h, quoteOf,
+                flashed = ui.highlighted,
             )
         }
-    val messageCallbacks = remember(onAuthorClick, onRoomRef, onError, onNotice, onOpenThread, rows) {
+    val messageCallbacks = remember(onAuthorClick, onRoomRef, onError, onNotice, onOpenThread, controller) {
         MessageCallbacks(
             onAuthorClick = onAuthorClick,
             onRoomRef = onRoomRef,
             onError = onError,
             onNotice = onNotice,
+            // A message inside a thread opens that thread, anchored on it; any other one is in this chat.
+            onOpen = { item ->
+                item.threadRoot?.let { onOpenThread(it, null, item.messageId) } ?: controller.jumpTo(item.messageId)
+            },
             onReply = { replyTarget = it },
-            onCreateThread = { id, name -> onOpenThread(id, name) },
-            onOpenThread = onOpenThread,
-            onJumpTo = { id -> scope.launch { scrollToMessage(id) } },
+            onCreateThread = { id, name -> onOpenThread(id, name, null) },
+            onOpenThread = { id, name -> onOpenThread(id, name, null) },
         )
     }
 
@@ -279,11 +281,11 @@ fun ChatView(
                             }
                         }
                     }
-                    if (!pinnedToBottom) {
+                    if (!pinnedToBottom || !atPresent) {
                         JumpToPresent(
                             onClick = {
                                 pinnedToBottom = true
-                                scope.launch { scrollToEnd() }
+                                if (atPresent) scope.launch { scrollToEnd() } else controller.jumpToPresent()
                             },
                             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
                         )
@@ -334,9 +336,9 @@ fun ChatView(
     }
 }
 
-/** The pill floating over the bottom of the list while the view is scrolled away from the newest message. */
+/** The pill floating over the bottom of a message list while the view is away from the newest message. */
 @Composable
-private fun JumpToPresent(onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun JumpToPresent(onClick: () -> Unit, modifier: Modifier = Modifier) {
     val colors = yapColors
     val shape = RoundedCornerShape(percent = 50)
     Row(

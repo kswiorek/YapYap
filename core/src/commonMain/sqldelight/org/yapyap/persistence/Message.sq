@@ -112,7 +112,8 @@ LIMIT :limit;
 -- reachable from it. Orphans from ACTIVE authors still render (sprint-2 gap UX).
 -- The cursor always sits on a returned (renderable) row, so pagination is hole-free.
 -- The room's main chat only: messages inside a thread are read by selectRenderableThreadPageDesc.
--- KEEP IN SYNC with selectIsRenderable, selectRenderableThreadPageDesc, selectThreadSummaries and searchRenderable
+-- KEEP IN SYNC with selectRenderablePageAsc, selectRenderableThreadPageDesc, selectRenderableThreadPageAsc,
+-- selectIsRenderable, selectThreadSummaries and searchRenderable
 -- (same CTE + visibility predicate; SQLDelight has no query fragments).
 selectRenderablePageDesc:
 WITH RECURSIVE
@@ -140,8 +141,34 @@ WHERE m.room_id = :roomId
 ORDER BY m.created_at_epoch_seconds DESC, m.message_id DESC
 LIMIT :limit;
 
+-- Ascending counterpart of selectRenderablePageDesc: the messages strictly after the cursor row (required),
+-- oldest first — KEEP IN SYNC.
+selectRenderablePageAsc:
+WITH RECURSIVE
+removed(account, node) AS (
+    SELECT account_id, removal_node_id FROM room_members
+    WHERE room_id = :roomId AND status = 'REMOVED' AND removal_node_id IS NOT NULL
+),
+era(account, node) AS (
+    SELECT account, node FROM removed
+    UNION
+    SELECT era.account, mp.parent_id
+    FROM message_parents mp JOIN era ON mp.message_id = era.node
+)
+SELECT m.* FROM messages m
+WHERE m.room_id = :roomId
+  AND m.thread_root IS NULL
+  AND m.verification_state != 'REJECTED'
+  AND (m.created_at_epoch_seconds, m.message_id) > (:cursorCreated, :cursorMessageId)
+  AND (m.sender_account_id IN (SELECT account_id FROM room_members
+                               WHERE room_id = :roomId AND status = 'ACTIVE')
+       OR EXISTS (SELECT 1 FROM era
+                  WHERE era.account = m.sender_account_id AND era.node = m.message_id))
+ORDER BY m.created_at_epoch_seconds ASC, m.message_id ASC
+LIMIT :limit;
+
 -- One thread's renderable page: the messages posted in the thread started from :threadRoot,
--- same order, cursor and visibility as selectRenderablePageDesc — KEEP IN SYNC.
+-- same order, cursor and visibility as selectRenderablePageDesc (and selectRenderableThreadPageAsc after it) — KEEP IN SYNC.
 selectRenderableThreadPageDesc:
 WITH RECURSIVE
 removed(account, node) AS (
@@ -166,6 +193,32 @@ WHERE m.room_id = :roomId
        OR EXISTS (SELECT 1 FROM era
                   WHERE era.account = m.sender_account_id AND era.node = m.message_id))
 ORDER BY m.created_at_epoch_seconds DESC, m.message_id DESC
+LIMIT :limit;
+
+-- Ascending counterpart of selectRenderableThreadPageDesc: the messages strictly after the cursor row
+-- (required), oldest first — KEEP IN SYNC.
+selectRenderableThreadPageAsc:
+WITH RECURSIVE
+removed(account, node) AS (
+    SELECT account_id, removal_node_id FROM room_members
+    WHERE room_id = :roomId AND status = 'REMOVED' AND removal_node_id IS NOT NULL
+),
+era(account, node) AS (
+    SELECT account, node FROM removed
+    UNION
+    SELECT era.account, mp.parent_id
+    FROM message_parents mp JOIN era ON mp.message_id = era.node
+)
+SELECT m.* FROM messages m
+WHERE m.room_id = :roomId
+  AND m.thread_root = :threadRoot
+  AND m.verification_state != 'REJECTED'
+  AND (m.created_at_epoch_seconds, m.message_id) > (:cursorCreated, :cursorMessageId)
+  AND (m.sender_account_id IN (SELECT account_id FROM room_members
+                               WHERE room_id = :roomId AND status = 'ACTIVE')
+       OR EXISTS (SELECT 1 FROM era
+                  WHERE era.account = m.sender_account_id AND era.node = m.message_id))
+ORDER BY m.created_at_epoch_seconds ASC, m.message_id ASC
 LIMIT :limit;
 
 -- The room's threads with their visible message count, newest activity and title (the earliest
@@ -208,7 +261,8 @@ ORDER BY last_activity DESC;
 -- Same visibility as selectRenderablePageDesc — KEEP IN SYNC — with the removed/era CTE keyed per room so one
 -- statement serves every room: ACTIVE authors render; REMOVED authors only inside their removal node's ancestor
 -- closure; never-members never; REJECTED never. Rooms whose genesis has not folded (UNKNOWN) are left out, as
--- the room list does. Best bm25 match first, then newest.
+-- the room list does. Newest first, keyset-paged like the room pages: a non-null cursor continues strictly
+-- below that row.
 -- Cost: the era walk covers only REMOVED members of rooms that hold a match (the first removed.room_id subquery),
 -- not every removed member of every room; visibility is unchanged because a hit's room is always in that set.
 searchRenderable:
@@ -232,11 +286,14 @@ WHERE message_fts MATCH :match
   AND (:roomId IS NULL OR m.room_id = :roomId)
   AND r.type != 'UNKNOWN'
   AND m.verification_state != 'REJECTED'
+  AND ((:cursorCreated IS NULL AND :cursorMessageId IS NULL) OR
+       (m.created_at_epoch_seconds, m.message_id) <
+       (:cursorCreated, :cursorMessageId))
   AND (EXISTS (SELECT 1 FROM room_members rm
                WHERE rm.room_id = m.room_id AND rm.account_id = m.sender_account_id AND rm.status = 'ACTIVE')
        OR EXISTS (SELECT 1 FROM era
                   WHERE era.room = m.room_id AND era.account = m.sender_account_id AND era.node = m.message_id))
-ORDER BY bm25(message_fts), m.created_at_epoch_seconds DESC, m.message_id DESC
+ORDER BY m.created_at_epoch_seconds DESC, m.message_id DESC
 LIMIT :limit;
 
 -- Single-message render check for the live ingest path (window inserts and the
