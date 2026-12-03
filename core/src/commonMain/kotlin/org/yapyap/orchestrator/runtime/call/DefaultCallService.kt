@@ -21,6 +21,7 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.envelopes.CallChange
 import org.yapyap.protocol.envelopes.CallFlags
 import org.yapyap.protocol.envelopes.CallPresenceState
 import org.yapyap.protocol.envelopes.CallWatch
@@ -46,6 +47,7 @@ import kotlin.time.Instant
  */
 internal class DefaultCallService(
     private val carrier: CallCarrier,
+    private val log: CallLog,
     private val localCall: LocalCallState,
     private val roomRepository: RoomRepository,
     private val roomChanges: Flow<RoomStateChange>,
@@ -129,13 +131,15 @@ internal class DefaultCallService(
             if (existing?.roomId == roomId) return JoinResult.Joined
             if (existing != null) leaveLocked()
 
-            val own = mutex.withLock {
+            val (own, first) = mutex.withLock {
                 roomTypes[roomId] = room.type
-                OwnCall(roomId = roomId, joinedAt = clock.now(), flags = selfFlagsLocked(), watching = emptyList())
+                OwnCall(roomId = roomId, joinedAt = clock.now(), flags = selfFlagsLocked(), watching = emptyList()) to
+                        remotes[roomId].isNullOrEmpty()
             }
             localCall.set(own)
             AppLog.info(LogComponent.CALLS, LogEvent.CALL_JOINED, "Joined call", mapOf("roomId" to roomId))
             announce(own, CallPresenceState.JOINED)
+            guarded("call log") { log.write(roomId, CallChange.JOINED, boundary = first) }
             refreshJob = scope?.launch { refresh(roomId) }
         }
         publish()
@@ -147,13 +151,18 @@ internal class DefaultCallService(
         publish()
     }
 
-    private suspend fun leaveLocked() {
+    /** Leaves the current call; [logged] is false once we are no longer a member and may not write in the room. */
+    private suspend fun leaveLocked(logged: Boolean = true) {
         val own = localCall.own.value ?: return
         localCall.set(null)
         refreshJob?.cancel()
         refreshJob = null
         AppLog.info(LogComponent.CALLS, LogEvent.CALL_LEFT, "Left call", mapOf("roomId" to own.roomId))
         announce(own, CallPresenceState.LEFT)
+        if (logged) {
+            val last = mutex.withLock { remotes[own.roomId].isNullOrEmpty() }
+            guarded("call log") { log.write(own.roomId, CallChange.LEFT, boundary = last) }
+        }
     }
 
     override suspend fun decline(roomId: RoomId) {
@@ -273,7 +282,9 @@ internal class DefaultCallService(
             remotes[change.roomId]?.entries?.removeAll { it.value.account == change.accountId }
         }
         val own = localCall.own.value
-        if (own?.roomId == change.roomId && change.accountId == localIdentity.getLocalAccountId()) leave()
+        if (own?.roomId == change.roomId && change.accountId == localIdentity.getLocalAccountId()) {
+            ownMutex.withLock { leaveLocked(logged = false) }
+        }
         publish()
     }
 

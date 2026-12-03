@@ -10,6 +10,7 @@ import org.yapyap.crypto.keys.SigningPrivateKey
 import org.yapyap.crypto.signature.AuthorshipOutcome
 import org.yapyap.crypto.signature.SignatureProvider
 import org.yapyap.orchestrator.dag.VerificationState
+import org.yapyap.orchestrator.runtime.message.ThreadSummary
 import org.yapyap.orchestrator.store.AttachmentOrigin
 import org.yapyap.orchestrator.store.CausalHoldRepository
 import org.yapyap.orchestrator.store.Gap
@@ -22,7 +23,6 @@ import org.yapyap.orchestrator.store.Room
 import org.yapyap.orchestrator.store.RoomMember
 import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.orchestrator.store.StoredMessage
-import org.yapyap.orchestrator.runtime.message.ThreadSummary
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.IdentityStatus
@@ -218,6 +218,10 @@ internal class FakeMessageRepository : MessageRepository {
         limit: Int,
         cursor: MessageCursor,
     ): List<StoredMessage> = renderablePageAfter(roomId, threadRoot = null, limit, cursor)
+
+    override suspend fun renderableCallNodes(roomId: RoomId): List<DagPayload.Call> =
+        renderableRows(roomId).mapNotNull { it.payload as? DagPayload.Call }
+            .sortedWith(compareBy<DagPayload.Call> { it.createdAt }.thenBy { it.messageId })
 
     override suspend fun renderableThreadMessagesAfter(
         roomId: RoomId,

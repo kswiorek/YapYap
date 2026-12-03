@@ -4,6 +4,7 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.envelopes.CallChange
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.GlobalEventPayload
 import org.yapyap.protocol.envelopes.RoomEventPayload
@@ -47,6 +48,9 @@ internal sealed interface MessageDraft {
      * engine rejects a smuggled `RoomCreated` here as a programming error.
      */
     data class RoomEvent(val event: RoomEventPayload) : MessageDraft
+
+    /** This device's own join to or leave from the room's call (docs/av/design.md §6.1). */
+    data class Call(val change: CallChange, val boundary: Boolean) : MessageDraft
 }
 
 /**

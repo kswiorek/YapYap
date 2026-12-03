@@ -54,6 +54,9 @@ fun MessageBody(
         )
 
         is MessageDisplayItem.Gap -> GapDivider(modifier)
+
+        // Call log lines are drawn with the call GUI (AV plan step 3.5).
+        is MessageDisplayItem.Call -> Unit
     }
 }
 

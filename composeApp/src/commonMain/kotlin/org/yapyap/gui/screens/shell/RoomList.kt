@@ -205,6 +205,8 @@ private fun RoomRow(
 
                 is MessageDisplayItem.Unreadable -> stringResource(Res.string.chat_unreadable_message)
                 is MessageDisplayItem.Gap -> stringResource(Res.string.roomlist_gap_preview)
+                // Never a preview: the core keeps call log lines out of previews.
+                is MessageDisplayItem.Call -> ""
                 null -> if (isGroup) {
                     pluralStringResource(
                         Res.plurals.roomlist_member_count,

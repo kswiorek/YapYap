@@ -407,8 +407,8 @@ Not done yet:
   `gui/11-files-and-embeds.md`](gui/11-files-and-embeds.md)); the core has no Android `FileAccess` yet.
 - File transfer soak and test matrix (multi-GB fetches with forced drops, receiver restarts).
 - Audio/video media: designed in [`av/design.md`](av/design.md); call presence works (`runtime.calls`: who is in
-  each room's call, ringing, join and leave), the call log (`Call` DAG nodes) is not written yet, and the
-  transport has no media tracks yet.
+  each room's call, ringing, join and leave) and so does the call log (`Call` DAG nodes, read into
+  `MessageDisplayItem.Call`); the GUI shows neither yet, and the transport has no media tracks yet.
 - Mobile: push and background behavior, network monitoring on Android/iOS.
 - `file/design.md` rewritten on seals and hops ([`envelope-redesign.md`](envelope-redesign.md) is the
   newer decision where they differ).

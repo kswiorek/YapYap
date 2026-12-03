@@ -23,6 +23,7 @@ import org.yapyap.orchestrator.runtime.account.AccountService
 import org.yapyap.orchestrator.runtime.account.DefaultAccountService
 import org.yapyap.orchestrator.runtime.admin.AdminService
 import org.yapyap.orchestrator.runtime.admin.DefaultAdminService
+import org.yapyap.orchestrator.runtime.call.CallLogWriter
 import org.yapyap.orchestrator.runtime.call.CallService
 import org.yapyap.orchestrator.runtime.call.DefaultCallService
 import org.yapyap.orchestrator.runtime.call.LocalCallState
@@ -111,6 +112,19 @@ internal class DefaultOrchestratorRuntime(
     fileAccess: FileAccess,
 ) : OrchestratorRuntime {
 
+    private val callLog = CallLogWriter(dagEngine, roomRepository, messageCarrier)
+
+    override val calls = DefaultCallService(
+        carrier = callCarrier,
+        log = callLog,
+        localCall = localCallState,
+        roomRepository = roomRepository,
+        roomChanges = roomEventProjector.stateChanges,
+        localIdentity = localIdentity,
+        config = orchestratorConfig,
+        clock = clock,
+    )
+
     override val messaging = DefaultMessagingService(
         dagEngine = dagEngine,
         messageCarrier = messageCarrier,
@@ -124,6 +138,8 @@ internal class DefaultOrchestratorRuntime(
         maxContentBytes = maxContentBytes,
         orchestratorConfig = orchestratorConfig,
         outgoingAttachments = outgoingAttachments,
+        liveCalls = calls.calls,
+        localCallNodes = callLog.appended,
     )
 
     override val files = DefaultFileTransferService(
@@ -181,16 +197,6 @@ internal class DefaultOrchestratorRuntime(
         presence = presence,
         projector = globalEventProjector,
         orchestratorConfig = orchestratorConfig,
-    )
-
-    override val calls = DefaultCallService(
-        carrier = callCarrier,
-        localCall = localCallState,
-        roomRepository = roomRepository,
-        roomChanges = roomEventProjector.stateChanges,
-        localIdentity = localIdentity,
-        config = orchestratorConfig,
-        clock = clock,
     )
 
     fun start(scope: CoroutineScope) {

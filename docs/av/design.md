@@ -164,8 +164,10 @@ A new DAG node type, `Call`, with two variants and one flag each:
 
 ### 6.2 Reading it
 
-- **A call** runs from a `Joined(first)` to the next `Left(last)`, or to the next `Joined(first)` in the room,
-  whichever comes first.
+- **A call** runs from a `Joined(first)` to the next `Left(last)`, or to the next `Joined(first)` in the room (one more
+  than 10 s later: two closer together are one call started from two devices at once), whichever
+  comes first. Closed by a `Left(last)`, it lasted until it; closed otherwise, until its latest logged leave, or
+  for an unknown time when none was logged. The reading is `CallLogReader`.
 - The GUI renders "A started the call" (the opening `Joined`), "B joined", "A left" and "Call ended · lasted
   14 min" (the closing node). Durations are differences of `createdAt`; skew between devices does not matter at
   minute precision.
@@ -186,7 +188,7 @@ edge case, since this is history for the user, not state:
 | A crashes alone                         | the next `Joined(first)` in the room                                                              | closed once anyone calls again                                  |
 | A crashes alone, nobody calls again     | the GUI: no live call in presence means the call is over                                          | "call ended" without a duration; display only                   |
 | A and B leave at the same moment        | neither saw the other gone, so no `last`; the next `Joined(first)`                                | like a lone crash; the later `Left` gives the end if both exist |
-| Two devices start at once               | two `Joined(first)` nodes                                                                         | the earlier renders as "started"                                |
+| Two devices start at once               | two `Joined(first)` nodes, the later within 10 s of the earlier                                   | the earlier renders as "started", the later as a plain join     |
 | A false `last` (partition, link not up) | a later `Left` from the hidden participant falls after the close                                  | rendered as "B left" in or after the closed call                |
 
 ## 7. Media plane

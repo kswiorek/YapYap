@@ -67,6 +67,10 @@ internal class DefaultMessagingService(
     private val maxContentBytes: StateFlow<Int>,
     private val orchestratorConfig: StateFlow<OrchestratorConfig>,
     private val outgoingAttachments: OutgoingAttachments,
+    /** Live calls by room, from presence: a logged call still open is ongoing only while its room has one. */
+    private val liveCalls: StateFlow<Map<RoomId, *>>,
+    /** `Call` nodes this device appended; peers' arrive through the pipeline. */
+    private val localCallNodes: Flow<DagPayload.Call>,
 ) : MessagingService {
 
     private val incomingMessageEventFlow = MutableSharedFlow<IncomingMessageEvent>(replay = 0, extraBufferCapacity = 64)
@@ -121,6 +125,7 @@ internal class DefaultMessagingService(
     private var subscriptionJob: Job? = null
     private var verificationStateSubscriptionJob: Job? = null
     private var typingSubscriptionJob: Job? = null
+    private var callJobs: List<Job> = emptyList()
 
     fun start(scope: CoroutineScope) {
         check(subscriptionJob == null) { "MessagingService already started" }
@@ -130,6 +135,11 @@ internal class DefaultMessagingService(
             pipeline.ingestResults.collect { result ->
                 // A REJECTED message is never shown: skip both the window insert and any notification.
                 if (result.verificationState == VerificationState.REJECTED) return@collect
+                // A call log line depends on the room's other Call nodes: the window re-reads the log.
+                if (result.payload is DagPayload.Call) {
+                    refreshCallLog(result.payload.roomId)
+                    return@collect
+                }
                 // Single displayability gate: payloads with no display item
                 // (control-plane events) stop here.
                 val item = result.payload.toDisplayItem() ?: return@collect
@@ -147,6 +157,17 @@ internal class DefaultMessagingService(
                 }
             }
         }
+        callJobs = listOf(
+            scope.launch { localCallNodes.collect { refreshCallLog(it.roomId) } },
+            scope.launch {
+                var previous = emptySet<RoomId>()
+                liveCalls.collect { calls ->
+                    val rooms = calls.keys
+                    (rooms - previous + (previous - rooms)).forEach { refreshCallLog(it) }
+                    previous = rooms
+                }
+            },
+        )
         typingSubscriptionJob = scope.launch {
             messageCarrier.typingIndicators.collect { event ->
                 runCatching { onTypingIndicatorReceived(event) }
@@ -172,6 +193,8 @@ internal class DefaultMessagingService(
         verificationStateSubscriptionJob?.join()
         typingSubscriptionJob?.cancel()
         typingSubscriptionJob?.join()
+        callJobs.forEach { it.cancel() }
+        callJobs = emptyList()
         sends.clear()
         typingSendMutex.withLock {
             typingSendJobs.values.forEach { it.cancel() }
@@ -630,7 +653,9 @@ internal class DefaultMessagingService(
         val windows = windowsMapMutex.withLock { openWindows.filterKeys { it.roomId == change.roomId }.values.toList() }
         if (windows.isEmpty()) return
         windows.forEach { it.onItemRejected(change.messageId) }
-        val threadRoot = (messageRepository.findById(change.messageId)?.payload as? DagPayload.Text)?.threadRoot
+        val payload = messageRepository.findById(change.messageId)?.payload
+        if (payload is DagPayload.Call) refreshCallLog(change.roomId)
+        val threadRoot = (payload as? DagPayload.Text)?.threadRoot
         if (threadRoot != null) windows.forEach { it.refreshThread(threadRoot) }
     }
 
@@ -689,7 +714,8 @@ internal class DefaultMessagingService(
      * (control-plane events). Exhaustive on purpose — a new payload type must
      * be handled here explicitly.
      */
-    private fun DagPayload.toDisplayItem(): MessageDisplayItem? = when (this) {
+    private fun DagPayload.toDisplayItem(calls: Map<MessageId, MessageDisplayItem.Call> = emptyMap()): MessageDisplayItem? =
+        when (this) {
         is DagPayload.Text -> MessageDisplayItem.Text(
             messageId = messageId,
             accountId = senderAccountId,
@@ -715,9 +741,25 @@ internal class DefaultMessagingService(
             timestamp = createdAt,
         )
 
+            // Only a room window reads the log a call line depends on; previews, events and search have none.
+            is DagPayload.Call -> calls[messageId]
+
         is DagPayload.GlobalEvent,
-        is DagPayload.RoomEvent,
-        is DagPayload.Call -> null
+        is DagPayload.RoomEvent -> null
+        }
+
+    /** [roomId]'s call log lines by message id (docs/av/design.md §6.2). */
+    private suspend fun callLog(roomId: RoomId): Map<MessageId, MessageDisplayItem.Call> =
+        CallLogReader.read(
+            nodes = messageRepository.renderableCallNodes(roomId),
+            local = localIdentity.getLocalAccountId(),
+            live = liveCalls.value.containsKey(roomId),
+        )
+
+    /** Re-reads [roomId]'s call log into its open main chat: call lines are not threaded. */
+    private suspend fun refreshCallLog(roomId: RoomId) {
+        val window = windowsMapMutex.withLock { openWindows[WindowKey(roomId, null)] } ?: return
+        window.refreshCalls()
     }
 
     private inner class DefaultRoomMessageWindow(
@@ -895,7 +937,30 @@ internal class DefaultMessagingService(
             if (payloads.isEmpty()) return emptyList()
             val gapsByOrphanId = causalHoldRepository.findByRoom(roomId)
                 .groupBy(keySelector = { it.orphanedMessageId }, valueTransform = { it.missingPrevId })
-            return buildDisplayList(payloads, gapsByOrphanId, threadSummaries())
+            val calls =
+                if (key.threadRoot == null && payloads.any { it is DagPayload.Call }) callLog(roomId) else emptyMap()
+            return buildDisplayList(payloads, gapsByOrphanId, threadSummaries(), calls)
+        }
+
+        /**
+         * Replaces the call lines with a fresh read of the room's call log: a new node can change other lines
+         * (a closing leave sets the opener's duration, a device's join hides its account's next one). Lines
+         * are kept within the loaded range; past it they come with [loadNewer].
+         */
+        suspend fun refreshCalls() {
+            if (closed || key.threadRoot != null) return
+            val log = callLog(roomId)
+            windowMutex.withLock {
+                liveChanges++
+                val lower = oldestCursor
+                val upper = if (_hasMoreNewer.value) newestCursor else null
+                val lines = log.values.filter { line ->
+                    (lower == null || !line.isDisplayBefore(lower)) && (upper == null || !line.isDisplayAfter(upper))
+                }
+                // Stable sort: an orphan's gap shares its message's key and stays right before it.
+                _displayItems.value = (_displayItems.value.filterNot { it is MessageDisplayItem.Call } + lines)
+                    .sortedWith { x, y -> if (x.isDisplayAfter(y)) 1 else if (y.isDisplayAfter(x)) -1 else 0 }
+            }
         }
 
         /** The main chat's thread summaries by root, read for each page it builds. */
@@ -977,6 +1042,13 @@ internal class DefaultMessagingService(
             }
         }
 
+        /** Whether `this` sorts strictly before / after [cursor] in the composite display order. */
+        private fun MessageDisplayItem.isDisplayBefore(cursor: MessageCursor): Boolean =
+            if (timestamp != cursor.createdAt) timestamp < cursor.createdAt else messageId < cursor.messageId
+
+        private fun MessageDisplayItem.isDisplayAfter(cursor: MessageCursor): Boolean =
+            if (timestamp != cursor.createdAt) timestamp > cursor.createdAt else messageId > cursor.messageId
+
         private fun MessageDisplayItem.withThread(summary: ThreadSummary?): MessageDisplayItem =
             if (summary != null && this is MessageDisplayItem.Text) copy(thread = summary) else this
 
@@ -993,10 +1065,11 @@ internal class DefaultMessagingService(
             messages: List<DagPayload>,
             gapsByOrphanId: Map<MessageId, List<MessageId>>,
             summaries: Map<MessageId, ThreadSummary>,
+            calls: Map<MessageId, MessageDisplayItem.Call>,
         ): List<MessageDisplayItem> {
             val items = mutableListOf<MessageDisplayItem>()
             for (msg in messages) {
-                val item = msg.toDisplayItem()?.withThread(summaries[msg.messageId]) ?: continue
+                val item = msg.toDisplayItem(calls)?.withThread(summaries[msg.messageId]) ?: continue
                 // An orphan's gap goes right before it: what's missing is its predecessor.
                 val orphanedGap = gapsByOrphanId[msg.messageId]
                 if (orphanedGap != null) {
