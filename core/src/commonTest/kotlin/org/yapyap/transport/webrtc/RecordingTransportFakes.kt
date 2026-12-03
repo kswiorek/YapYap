@@ -36,8 +36,10 @@ internal class RecordingWebRtcTransport : WebRtcTransport {
     private val fileChannelEventsMutable = MutableSharedFlow<WebRtcFileChannelEvent>(extraBufferCapacity = 64)
     private val outgoingSignalsMutable = MutableSharedFlow<OutgoingWebRtcSignal>(extraBufferCapacity = 64)
     private val sessionStatesMutable = MutableStateFlow<Map<PeerId, WebRtcSessionState>>(emptyMap())
+    private val remoteStreamEventsMutable = MutableSharedFlow<WebRtcRemoteStreamEvent>(extraBufferCapacity = 64)
 
     override val incomingEnvelopes = incomingEnvelopesMutable.asSharedFlow()
+    override val remoteStreamEvents = remoteStreamEventsMutable.asSharedFlow()
     override val incomingFileFrames = incomingFileFramesMutable.asSharedFlow()
     override val fileChannelEvents = fileChannelEventsMutable.asSharedFlow()
     override val outgoingSignals = outgoingSignalsMutable.asSharedFlow()
@@ -71,6 +73,20 @@ internal class RecordingWebRtcTransport : WebRtcTransport {
 
     /** Peers whose simulated envelope data channel is OPEN; only these report hasSession == true. */
     private val openChannelPeers = mutableSetOf<PeerId>()
+
+    /** Every attachTrack call as (target, source), in call order. */
+    val attachedTracks = mutableListOf<Pair<PeerId, LocalSourceId>>()
+
+    /** Every detachTrack call as (target, source), in call order. */
+    val detachedTracks = mutableListOf<Pair<PeerId, LocalSourceId>>()
+
+    override suspend fun attachTrack(target: PeerId, source: LocalSourceId) {
+        attachedTracks += target to source
+    }
+
+    override suspend fun detachTrack(target: PeerId, source: LocalSourceId) {
+        detachedTracks += target to source
+    }
 
     override suspend fun start(deviceId: PeerId) {
         startCalls.add(deviceId)

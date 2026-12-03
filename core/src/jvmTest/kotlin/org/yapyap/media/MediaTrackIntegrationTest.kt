@@ -145,7 +145,7 @@ private const val TONE_HZ = 440.0
 
 /** One side of the call: its own native stack, media service, backend, and transport. */
 private class MediaPeer(val id: PeerId, scope: CoroutineScope) {
-    val native = JvmMediaNative(PeerConnectionFactory(HeadlessAudioDeviceModule()))
+    val native = JvmMediaNative(HeadlessAudioDeviceModule())
     val media = DefaultMedia(native, scope)
     private val config = MutableStateFlow(WebRtcBackendConfig())
     val backend = DefaultWebRtcBackend(config, native.engine, networkMonitor = null, mediaTracks = media)

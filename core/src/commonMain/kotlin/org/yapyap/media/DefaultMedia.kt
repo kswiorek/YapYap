@@ -2,33 +2,75 @@ package org.yapyap.media
 
 import io.ktor.client.webrtc.*
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.InternalCoroutinesApi
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.internal.SynchronizedObject
+import kotlinx.coroutines.internal.synchronized
+import kotlinx.coroutines.launch
+import org.yapyap.logging.AppLog
+import org.yapyap.logging.LogComponent
+import org.yapyap.logging.LogEvent
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.transport.webrtc.port.MediaTracks
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.uuid.Uuid
 
 /**
  * [Media] over the platform's [MediaNative], and the registry behind the ids (docs/av/design.md §8.1): every
  * native track lives here, local sources by [LocalSourceId] and received streams by [RemoteStreamId], and the
  * layers pass only the ids. Devices are listed only while someone watches them (a headless relay never touches
- * its audio system).
+ * its audio system). Calls drive it through [CallMedia].
  *
  * Owns [native]: [close] closes the local sources, then the native stack. Remote tracks belong to their
  * connections, which free them; the transport ends each one here first ([remoteEnded]).
+ *
+ * Received audio plays only while [setReceivingAudio] allows it; a stream that arrives is switched to match,
+ * under the same lock, so it never plays in a gap.
+ *
+ * Native calls on tracks (enable, close) never run on the caller's thread: a native call can block for as long as
+ * the platform's audio system does, and the caller may be the GUI's. They run in order on one media coroutine,
+ * queued under the lock with the state change they follow, so they apply in the order of the changes.
  */
-internal class DefaultMedia(private val native: MediaNative, scope: CoroutineScope) : Media, MediaTracks,
-    AutoCloseable {
+@OptIn(InternalCoroutinesApi::class)
+internal class DefaultMedia(
+    private val native: MediaNative,
+    scope: CoroutineScope,
+    nativeContext: CoroutineContext = Dispatchers.IO,
+) : Media, MediaTracks, CallMedia, AutoCloseable {
     override val devices: StateFlow<List<MediaDevice>> =
         native.devices().stateIn(scope, SharingStarted.WhileSubscribed(), emptyList())
 
-    private val locals = MutableStateFlow<Map<LocalSourceId, WebRtcMedia.Track>>(emptyMap())
-    private val remotes = MutableStateFlow<Map<RemoteStreamId, WebRtcMedia.Track>>(emptyMap())
+    private val nativeCalls = Channel<() -> Unit>(Channel.UNLIMITED)
+
+    init {
+        scope.launch(nativeContext) {
+            for (call in nativeCalls) {
+                try {
+                    call()
+                } catch (e: Exception) {
+                    AppLog.warn(
+                        component = LogComponent.MEDIA,
+                        event = LogEvent.MEDIA_SOURCE_FAILED,
+                        message = "Native media call failed",
+                        fields = mapOf("error" to e.toString()),
+                    )
+                }
+            }
+        }
+    }
+
+    // Guards the maps and the receiving switch, and the queueing of the native calls that follow them.
+    private val lock = SynchronizedObject()
+    private val locals = mutableMapOf<LocalSourceId, WebRtcMedia.Track>()
+    private val remotes = mutableMapOf<RemoteStreamId, WebRtcMedia.Track>()
+    private var receivingAudio = false
 
     /**
      * Takes [track] in as a local source; it must be built on [native]'s factory. Closing the source closes the
@@ -36,32 +78,79 @@ internal class DefaultMedia(private val native: MediaNative, scope: CoroutineSco
      */
     fun addLocal(track: WebRtcMedia.Track): LocalSourceId {
         val id = LocalSourceId(Uuid.random())
-        locals.update { it + (id to track) }
+        synchronized(lock) { locals[id] = track }
         return id
     }
 
-    /** Closes [source]'s track; senders still holding it stop sending. */
-    fun closeLocal(source: LocalSourceId) {
-        locals.getAndUpdate { it - source }[source]?.close()
+    /** The received track behind [stream]; null once it ended. */
+    fun remoteTrack(stream: RemoteStreamId): WebRtcMedia.Track? = synchronized(lock) { remotes[stream] }
+
+    override suspend fun openMic(options: AudioOptions): LocalSourceId? {
+        val track = try {
+            native.openMic(options)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppLog.warn(
+                component = LogComponent.MEDIA,
+                event = LogEvent.MEDIA_SOURCE_FAILED,
+                message = "Microphone could not be opened",
+                fields = mapOf("error" to e.toString()),
+            )
+            return null
+        }
+        val id = addLocal(track)
+        AppLog.info(
+            component = LogComponent.MEDIA,
+            event = LogEvent.MEDIA_SOURCE_OPENED,
+            message = "Microphone opened",
+            fields = mapOf("source" to id.value),
+        )
+        return id
     }
 
-    /** The received track behind [stream]; null once it ended. */
-    fun remoteTrack(stream: RemoteStreamId): WebRtcMedia.Track? = remotes.value[stream]
+    override fun setSourceEnabled(source: LocalSourceId, enabled: Boolean) {
+        synchronized(lock) { locals[source]?.let { track -> later { track.enable(enabled) } } }
+    }
 
-    override fun local(source: LocalSourceId): WebRtcMedia.Track? = locals.value[source]
+    override fun closeSource(source: LocalSourceId) {
+        synchronized(lock) { locals.remove(source)?.let { track -> later { track.close() } } }
+    }
+
+    override fun setReceivingAudio(enabled: Boolean) {
+        synchronized(lock) {
+            receivingAudio = enabled
+            val audio = remotes.values.filter { it.kind == WebRtcMedia.TrackType.AUDIO }
+            later { audio.forEach { it.enable(enabled) } }
+        }
+    }
+
+    override fun local(source: LocalSourceId): WebRtcMedia.Track? = synchronized(lock) { locals[source] }
 
     override fun remoteAdded(track: WebRtcMedia.Track): RemoteStreamId {
         val id = RemoteStreamId(Uuid.random())
-        remotes.update { it + (id to track) }
+        synchronized(lock) {
+            remotes[id] = track
+            val enabled = receivingAudio
+            if (track.kind == WebRtcMedia.TrackType.AUDIO) later { track.enable(enabled) }
+        }
         return id
     }
 
     override fun remoteEnded(stream: RemoteStreamId) {
-        remotes.update { it - stream }
+        synchronized(lock) { remotes.remove(stream) }
     }
 
+    /** Queues a native call; under [lock], so calls keep the order of the state changes they follow. */
+    private fun later(call: () -> Unit) {
+        nativeCalls.trySend(call)
+    }
+
+    /** Closes the local sources and the native stack, after the queued calls; at node stop, never on the GUI's thread. */
     override fun close() {
-        locals.getAndUpdate { emptyMap() }.values.forEach { it.close() }
+        nativeCalls.close()
+        val open = synchronized(lock) { locals.values.toList().also { locals.clear() } }
+        open.forEach { it.close() }
         native.close()
     }
 }

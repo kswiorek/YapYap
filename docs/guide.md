@@ -76,7 +76,8 @@ lose the boundary that matters most here: who knows about devices and packets, a
 - Speaks **devices and envelopes**: `PeerId`, `BinaryEnvelope`, packet ids.
 - `Router` is only a lifecycle plus one service per concern: `messages` (`MessageCarrier`, both push and pull),
   `bootstrap` (`BootstrapCarrier`), `presence` (`Presence`), `files` (`FileCarrier`) and `calls` (`CallCarrier`:
-  call presence, handed up per sending device under an opaque handle, never a `PeerId` to address).
+  call presence, handed up per sending device under an opaque handle, never a `PeerId` to address; and which
+  local media sources go to which handles, kept applied on the WebRTC sessions).
   An orchestrator component takes the services it uses, never the whole router.
 - Fans a payload out to every device of the target account, protects it (via protection), queues it in the
   outbox, picks a link, retries, deposits relay copies, and handles ACK/NACK and dedup.
@@ -415,8 +416,9 @@ Not done yet:
 - File transfer soak and test matrix (multi-GB fetches with forced drops, receiver restarts).
 - Audio/video media: designed in [`av/design.md`](av/design.md); call presence works (`runtime.calls`: who is in
   each room's call, ringing, join and leave) and so does the call log (`Call` DAG nodes, read into
-  `MessageDisplayItem.Call`); the desktop GUI shows both behind the `voice` capability (off), and the transport
-  has no media tracks yet.
+  `MessageDisplayItem.Call`); calls carry audio (the microphone on join, mute, deafen; no device choice, volumes,
+  push-to-talk or speaking indicator yet), and the desktop GUI shows them behind the `voice` capability (on).
+  No video or screen share yet.
 - Mobile: push and background behavior, network monitoring on Android/iOS.
 - `file/design.md` rewritten on seals and hops ([`envelope-redesign.md`](envelope-redesign.md) is the
   newer decision where they differ).

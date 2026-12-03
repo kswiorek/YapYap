@@ -34,6 +34,7 @@ import org.yapyap.testfixtures.FakeRoomRepository
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
@@ -60,6 +61,7 @@ class DefaultCallServiceTest {
         val scope: TestScope,
         val clock: FakeClock,
         val carrier: RecordingCallCarrier,
+        val media: RecordingCallMedia,
         val log: RecordingCallLog,
         val rooms: FakeRoomRepository,
         val roomChanges: MutableSharedFlow<RoomStateChange>,
@@ -106,11 +108,13 @@ class DefaultCallServiceTest {
     ): Harness {
         val clock = FakeClock()
         val carrier = RecordingCallCarrier()
+        val media = RecordingCallMedia()
         val log = RecordingCallLog()
         val configFlow = MutableStateFlow(config)
         val roomChanges = MutableSharedFlow<RoomStateChange>(extraBufferCapacity = 64)
         val service = DefaultCallService(
             carrier = carrier,
+            media = media,
             log = log,
             localCall = LocalCallState(rooms, clock, configFlow),
             roomRepository = rooms,
@@ -121,7 +125,7 @@ class DefaultCallServiceTest {
         )
         service.start(backgroundScope)
         runCurrent()
-        return Harness(this, clock, carrier, log, rooms, roomChanges, configFlow, service)
+        return Harness(this, clock, carrier, media, log, rooms, roomChanges, configFlow, service)
     }
 
     private fun presence(
@@ -452,6 +456,105 @@ class DefaultCallServiceTest {
         assertEquals(1, h.service.calls.value[textRoom]!!.participants.size)
         assertTrue(bothMuted.muted)
         assertEquals(Instant.fromEpochSeconds(0), bothMuted.joinedAt)
+    }
+
+    // --- media (docs/av/design.md §12.4) -------------------------------------------------------------------
+
+    @Test
+    fun join_opensTheMicrophoneAndTurnsReceivingOn() = runTest {
+        val h = harness(standardRooms())
+
+        h.service.join(textRoom)
+        h.settle()
+
+        assertEquals(1, h.media.openedMics.size)
+        assertEquals(true, h.media.receivingAudio)
+    }
+
+    @Test
+    fun remoteJoined_routesTheMicrophoneToThatParticipantsHandle() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        val mic = h.media.openedMics.single()
+
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+
+        assertEquals(mapOf(mic to setOf(handleA)), h.carrier.lastRoutes)
+    }
+
+    @Test
+    fun remoteInAnotherRoom_isNotARouteTarget() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+
+        h.inbound(presence(peer, handleB, otherTextRoom, h.clock.now()))
+
+        assertEquals(emptyMap(), h.carrier.lastRoutes)
+    }
+
+    @Test
+    fun setMuted_disablesTheMicrophone_andUnmuteEnablesIt() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        val mic = h.media.openedMics.single()
+
+        h.service.setMuted(true)
+        assertEquals(false, h.media.enabledBySource[mic])
+
+        h.service.setMuted(false)
+        assertEquals(true, h.media.enabledBySource[mic])
+    }
+
+    @Test
+    fun setDeafened_stopsReceivingAudio() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+
+        h.service.setDeafened(true)
+
+        assertEquals(false, h.media.receivingAudio)
+    }
+
+    @Test
+    fun leave_closesTheMicrophone_clearsRoutes_andStopsReceiving() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        val mic = h.media.openedMics.single()
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+
+        h.service.leave()
+        h.settle()
+
+        assertEquals(listOf(mic), h.media.closedSources)
+        assertEquals(emptyMap(), h.carrier.lastRoutes)
+        assertEquals(false, h.media.receivingAudio)
+    }
+
+    @Test
+    fun join_withoutMicrophone_joinsWithEmptyRoutes() = runTest {
+        val h = harness(standardRooms())
+        h.media.noMic = true
+
+        val result = h.service.join(textRoom)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+
+        assertEquals(JoinResult.Joined, result)
+        assertEquals(textRoom, h.service.current.value?.roomId)
+        assertEquals(emptyMap(), h.carrier.lastRoutes)
+    }
+
+    @Test
+    fun join_anotherRoom_closesThePreviousMicrophoneAndOpensANewOne() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        val first = h.media.openedMics.single()
+
+        h.service.join(otherTextRoom)
+        h.settle()
+
+        assertEquals(listOf(first), h.media.closedSources)
+        assertEquals(2, h.media.openedMics.size)
+        assertNotEquals(first, h.media.openedMics.last())
     }
 
     // --- call log (docs/av/design.md §6.1) -----------------------------------------------------------------

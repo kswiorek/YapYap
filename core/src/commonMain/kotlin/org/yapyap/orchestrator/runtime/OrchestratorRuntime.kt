@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.crypto.identity.IdentityProvisioning
 import org.yapyap.crypto.identity.LocalIdentity
 import org.yapyap.crypto.primitives.CryptoProvider
+import org.yapyap.media.CallMedia
 import org.yapyap.media.Media
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.DagEngine
@@ -89,6 +90,7 @@ internal class DefaultOrchestratorRuntime(
     presence: Presence,
     callCarrier: CallCarrier,
     override val media: Media,
+    callMedia: CallMedia,
     localCallState: LocalCallState,
     clock: Clock,
     pipeline: InboundMessagePipeline,
@@ -121,6 +123,7 @@ internal class DefaultOrchestratorRuntime(
 
     override val calls = DefaultCallService(
         carrier = callCarrier,
+        media = callMedia,
         log = callLog,
         localCall = localCallState,
         roomRepository = roomRepository,

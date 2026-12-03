@@ -20,6 +20,8 @@ import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.protocol.PacketType
 import org.yapyap.routing.bootstrap.BootstrapService
+import org.yapyap.routing.call.CallHandles
+import org.yapyap.routing.call.CallMediaRouter
 import org.yapyap.routing.call.CallPresenceService
 import org.yapyap.routing.call.port.CallPresenceSnapshotProvider
 import org.yapyap.routing.file.FileService
@@ -257,7 +259,15 @@ internal class DefaultRouter(
 
     private val webRtcSignaler = WebRtcSignaler(ctx, envelopeDispatcher)
 
-    private val callService = CallPresenceService(ctx, lifecycle, systemSender, callPresenceSnapshotProvider)
+    private val callHandles = CallHandles()
+    private val callService = CallPresenceService(
+        ctx,
+        lifecycle,
+        systemSender,
+        callPresenceSnapshotProvider,
+        callHandles,
+        CallMediaRouter(ctx, callHandles, webRtcLinkKeeper),
+    )
 
     /**
      * The services started once the transports are up, uniformly; those owning outbox traffic

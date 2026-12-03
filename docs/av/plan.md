@@ -153,13 +153,28 @@ chosen, design §13.1).
 
 ### Features
 
-**3.9 Audio.** The mic published on join and attached to every participant device; remote audio playing out;
-`setMuted`/`setDeafened`/`setTransmitting`/`setUserVolume`/`setUserMuted` through the `CallMedia` port;
-per-user and per-device volume settings; `speaking`; `connection` per peer. GUI: call bar, mute/deafen
-buttons, input/output device and processing settings, per-user volume menu, speaking rings, push-to-talk key.
-`voice` flag on.
-Done when: a two-node desktop voice call works with echo cancellation, and the opt-in integration test covers
-mute and leave.
+**3.9a Audio path.** Split from 3.9 so a two-node call can be tried first. Done: joining opens the default
+microphone (`CallMedia.openMic`, a device with none joins listen-only) and `CallService` routes it to every other
+device in the call (`CallCarrier.setOutgoingMedia`); the router's `CallMediaRouter` keeps those routes applied on
+the WebRTC sessions, opening one where needed (explicit intent through `LinkKeeper.await`) and re-attaching after a
+session is rebuilt. Remote audio plays through the node's audio module; a node with a user gets the system's sound
+devices, a relay a headless module. Mute turns the microphone track off; deafen, and being in no call, stop
+received audio (`setReceivingAudio`, one switch in `media` for now, not per device); leaving closes the microphone.
+`MediaRole` names a source's track id (`mic`, `camera`, `screen`). `voice` flag on: the GUI from 3.5 (call strip,
+call bar, mute and deafen) drives it. Found by the two-node test (`CallAudioLiveIntegrationTest`, opt-in): both
+sides attach their microphone at once, so offers collide; a polite side's rolled-back offer could arrive after
+the exchange that replaced it (signals ride Tor or the session, unordered) and failed the session, so the
+backend now ignores an offer whose SDP session version is not newer than the applied one. A closed track a
+sender still holds is freed when the sender lets go (webrtc-java reports it, and a second dispose would crash).
+And received track ids are not the sender's (design §13.1, reopened).
+Done when: unit tests for `DefaultMedia`, `CallService` and `CallMediaRouter`, and the opt-in integration test
+covers the mic reaching the other node, mute and leave; then a manual two-node desktop call.
+
+**3.9b Audio settings and indicators.** `setTransmitting` and the push-to-talk key; `setUserVolume`/`setUserMuted`
+with per-user and per-device settings; per-device gating of received audio (only from devices in our call);
+`speaking` from the statistics parser; `connection` per peer (`CurrentCall.peers`); input/output device choice
+and processing settings. GUI: device and processing settings, per-user volume menu, speaking rings.
+Done when: those work in a two-node desktop call, with echo cancellation checked by ear.
 
 **3.10 Mic test** (design §12.4.9). `media.micTest` with the loopback call, the level meter and playback in the
 voice settings.

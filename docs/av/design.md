@@ -299,8 +299,9 @@ integration test confirms it (§14).
 - `media` implements the transport's port `MediaTracks`, as the orchestrator implements
   `FrontierSnapshotProvider`: `local(id)` for a local track by id, `remote(...)` to register an inbound track
   and get its `RemoteStreamId`;
-- `media` offers `CallMedia`, its API for `CallService`: enable or disable a local source, enable or disable a
-  remote stream or set its volume, close a source — all by id (§12.4). `media` never calls the orchestrator.
+- `media` offers `CallMedia`, its API for `CallService`: open the microphone, enable or disable a local source,
+  switch received audio on or off, enable or disable a remote stream or set its volume, close a source — all by
+  id (§12.4). `media` never calls the orchestrator.
 
 The transport takes the engine from wiring and imports nothing from `media`; `media` depends on the transport (the
 engine, the `MediaTracks` port, the statistics parser) and `protocol`; the router sees only ids, and the
@@ -555,7 +556,9 @@ public interface MicTest : AutoCloseable {
    toggles a track: it calls `setMuted`, `setDeafened`, `setTransmitting`, `setUserVolume`, `setUserMuted`, and
    `CallService` applies them through `media`'s `CallMedia` (§8.1), by id.
 2. **Publishing hands the source to the call.** After `publish`, `unpublish`, `leave` and switching calls close
-   the source through `CallMedia`. A source opened only for a preview is the GUI's to close.
+   the source through `CallMedia`. A source opened only for a preview is the GUI's to close. The microphone needs
+   no publish: joining opens it through `CallMedia` (with the saved input settings), and a device without one
+   joins listen-only.
 3. **Id lifetimes.** A `LocalSourceId` lives from `open` until it is closed. A `RemoteStreamId` lives as long as one
    inbound track: a reconnect or a new track gives a new id in `current`, and the GUI's renderer, keyed by the id,
    re-attaches. Leaving removes it. Ids are never reused.
@@ -590,8 +593,11 @@ similar extras, the voice-activity threshold (later, on `setTransmitting` and th
 
 ## 13. Open
 
-1. **Own track ids at the receiver (§7.3):** confirmed on the JVM engine by the first media integration test (a track
-   created as `mic` arrives as `mic`); to be checked again on each new platform.
+1. **Own track ids at the receiver (§7.3):** do not hold in general. A track created as `mic` arrives as `mic`
+   only when the receiver has no transceiver of its own to reuse; when both sides send audio (every call), the
+   receiver's own transceiver takes the remote m-line and keeps the random track id it was created with (seen in
+   the two-node audio test, 3.9a). Audio needs no role (one audio source per device), but camera and screen do:
+   choose another way to tell them apart before video (3.11), e.g. the m-line's `mid` announced in presence.
 2. **Desktop details to verify at the media step:** device choice through Ktor's JVM `VideoFactory` (or
    webrtc-java directly) for cameras and screens/windows, and remote audio volume in webrtc-java.
 3. **Mic test on a machine without a network interface** (§12.4.9).

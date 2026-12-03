@@ -23,4 +23,7 @@ internal class CallHandles {
 
     /** The handle already minted for [device], or null when it never sent call presence. */
     fun existingHandleOf(device: PeerId): CallHandle? = byDevice.value[device]
+
+    /** The device behind [handle], or null when this router never minted it. */
+    fun deviceOf(handle: CallHandle): PeerId? = byDevice.value.entries.firstOrNull { it.value == handle }?.key
 }

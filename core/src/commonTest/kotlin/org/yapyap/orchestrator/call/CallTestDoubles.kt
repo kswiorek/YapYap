@@ -2,14 +2,19 @@ package org.yapyap.orchestrator.call
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import org.yapyap.media.AudioOptions
+import org.yapyap.media.CallMedia
 import org.yapyap.orchestrator.runtime.call.CallLog
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.CallChange
 import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.routing.router.CallCarrier
+import org.yapyap.routing.router.CallHandle
 import org.yapyap.routing.router.CallInbound
+import kotlin.uuid.Uuid
 
 /** One `sendPresence` call as the carrier received it. */
 internal data class SentPresence(val targets: Set<AccountId>, val presence: SystemPayload.CallPresence)
@@ -21,12 +26,65 @@ internal class RecordingCallCarrier : CallCarrier {
 
     val sends = mutableListOf<SentPresence>()
 
+    /** Every [setOutgoingMedia] call, in order. */
+    val routes = mutableListOf<Map<LocalSourceId, Set<CallHandle>>>()
+
+    /** The routes the latest [setOutgoingMedia] call set; empty before any call. */
+    val lastRoutes: Map<LocalSourceId, Set<CallHandle>>
+        get() = routes.lastOrNull().orEmpty()
+
     suspend fun emit(event: CallInbound) {
         events.emit(event)
     }
 
     override suspend fun sendPresence(targets: Collection<AccountId>, presence: SystemPayload.CallPresence) {
         sends += SentPresence(targets.toSet(), presence)
+    }
+
+    override fun setOutgoingMedia(routes: Map<LocalSourceId, Set<CallHandle>>) {
+        this.routes += routes
+    }
+}
+
+/**
+ * Call-side media that records what the call service asks for. [noMic] makes [openMic] come back without a
+ * microphone, as a device with none does. [enabledBySource] holds the last enable state per source.
+ */
+internal class RecordingCallMedia : CallMedia {
+    var noMic: Boolean = false
+
+    /** Every [openMic] call, with the options it got; a call that found no microphone is still recorded. */
+    val micOptions = mutableListOf<AudioOptions>()
+
+    /** The sources [openMic] returned, in order. */
+    val openedMics = mutableListOf<LocalSourceId>()
+
+    val enabledBySource = mutableMapOf<LocalSourceId, Boolean>()
+    val closedSources = mutableListOf<LocalSourceId>()
+
+    /** The last value [setReceivingAudio] was given; null before any call. */
+    var receivingAudio: Boolean? = null
+        private set
+
+    override suspend fun openMic(options: AudioOptions): LocalSourceId? {
+        micOptions += options
+        if (noMic) return null
+        return LocalSourceId(Uuid.random()).also {
+            openedMics += it
+            enabledBySource[it] = true
+        }
+    }
+
+    override fun setSourceEnabled(source: LocalSourceId, enabled: Boolean) {
+        enabledBySource[source] = enabled
+    }
+
+    override fun closeSource(source: LocalSourceId) {
+        closedSources += source
+    }
+
+    override fun setReceivingAudio(enabled: Boolean) {
+        receivingAudio = enabled
     }
 }
 

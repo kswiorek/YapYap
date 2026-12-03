@@ -120,7 +120,7 @@ internal class NodeGraph(
     private val clock = Clock.System
 
     // The node's media stack: it owns the WebRTC engine the transport borrows, and lives until stop().
-    private val mediaNative = platform.mediaNative()
+    private val mediaNative = platform.mediaNative(withSound = bootConfig.mode == NodeMode.FULL_CLIENT)
     private val media = DefaultMedia(mediaNative, scope)
 
     // Transports
@@ -413,6 +413,7 @@ internal class NodeGraph(
             presence = router.presence,
             callCarrier = router.calls,
             media = media,
+            callMedia = media,
             localCallState = localCallState,
             clock = clock,
             pipeline = pipeline,
