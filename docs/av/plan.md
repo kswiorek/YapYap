@@ -1,7 +1,8 @@
 # AV streams — implementation plan
 
 Status: rough plan (2026-12-03); phase 1 and the phase 2 rewrite implemented on `webrtc-rewrite` (2026-12-03),
-pending the manual desktop large-file run; WebRTC health implemented. How the codebase gets from today to the AV
+pending the manual desktop large-file run; WebRTC health implemented; phase 3 steps 3.1 and 3.2 implemented on
+`av-streams` (2026-12-03). How the codebase gets from today to the AV
 design in [`design.md`](design.md).
 Three phases, each its own change that leaves the app working: a refactor that changes no behaviour, the WebRTC
 backend (rewritten without behaviour change, then made healthy), then the feature. Detail is worked out per phase when
@@ -80,11 +81,11 @@ media with no user-facing change.
 
 ### Calls without media
 
-**3.1 SIGNAL over open WebRTC links** (design §7.3). SIGNAL envelopes go over the WebRTC envelope channel when
+**3.1 SIGNAL over open WebRTC links** (design §7.3). Done. SIGNAL envelopes go over the WebRTC envelope channel when
 it is open, over Tor otherwise; an ICE restart after a drop still goes over Tor.
 Done when: renegotiation on a live session never touches Tor; the existing WebRTC tests pass.
 
-**3.2 Call wire types** (design §4.1, §6.1). The `CallPresence` SYSTEM kind (with `watching`) and its
+**3.2 Call wire types** (design §4.1, §6.1). Done. The `CallPresence` SYSTEM kind (with `watching`) and its
 `EnvelopeObservability` profile entry; the `Call` DAG node type (`Joined(first)`/`Left(last)`, one flags byte).
 Codecs only, nothing sends them yet.
 Done when: codec round-trips and decode-bounds tests pass. Docs: the guide's §6 (SYSTEM kinds, DAG node types).

@@ -13,6 +13,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.flow.update
@@ -35,11 +36,13 @@ import org.yapyap.transport.network.NetworkState
 import org.yapyap.transport.webrtc.backend.DefaultWebRtcBackend
 import org.yapyap.transport.webrtc.backend.WebRtcBackendConfig
 import org.yapyap.transport.webrtc.transport.DefaultWebRtcTransport
+import org.yapyap.transport.webrtc.types.OutgoingWebRtcSignal
 import org.yapyap.transport.webrtc.types.WebRtcFileChannelEvent
 import org.yapyap.transport.webrtc.types.WebRtcSessionPhase
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
@@ -74,13 +77,13 @@ class WebRtcInMemorySignalingIntegrationTest {
             bob.start(peerB)
 
             relayJobs += relayScope.launch {
-                alice.outgoingBootstrapSignals.collect { sig ->
-                    bob.handleBootstrapSignal(sig)
+                alice.outgoingSignals.map { it.signal }.collect { sig ->
+                    bob.handleSignal(sig)
                 }
             }
             relayJobs += relayScope.launch {
-                bob.outgoingBootstrapSignals.collect { sig ->
-                    alice.handleBootstrapSignal(sig)
+                bob.outgoingSignals.map { it.signal }.collect { sig ->
+                    alice.handleSignal(sig)
                 }
             }
 
@@ -163,13 +166,13 @@ class WebRtcInMemorySignalingIntegrationTest {
             bob.start(peerB)
 
             relayJobs += relayScope.launch {
-                alice.outgoingBootstrapSignals.collect { sig ->
-                    bob.handleBootstrapSignal(sig)
+                alice.outgoingSignals.map { it.signal }.collect { sig ->
+                    bob.handleSignal(sig)
                 }
             }
             relayJobs += relayScope.launch {
-                bob.outgoingBootstrapSignals.collect { sig ->
-                    alice.handleBootstrapSignal(sig)
+                bob.outgoingSignals.map { it.signal }.collect { sig ->
+                    alice.handleSignal(sig)
                 }
             }
 
@@ -254,13 +257,13 @@ class WebRtcInMemorySignalingIntegrationTest {
             bob.start(peerB)
 
             relayJobs += relayScope.launch {
-                alice.outgoingBootstrapSignals.collect { sig ->
-                    bob.handleBootstrapSignal(sig)
+                alice.outgoingSignals.map { it.signal }.collect { sig ->
+                    bob.handleSignal(sig)
                 }
             }
             relayJobs += relayScope.launch {
-                bob.outgoingBootstrapSignals.collect { sig ->
-                    alice.handleBootstrapSignal(sig)
+                bob.outgoingSignals.map { it.signal }.collect { sig ->
+                    alice.handleSignal(sig)
                 }
             }
 
@@ -322,13 +325,13 @@ class WebRtcInMemorySignalingIntegrationTest {
             bob.start(peerB)
 
             relayJobs += relayScope.launch {
-                alice.outgoingBootstrapSignals.collect { sig ->
-                    bob.handleBootstrapSignal(sig)
+                alice.outgoingSignals.map { it.signal }.collect { sig ->
+                    bob.handleSignal(sig)
                 }
             }
             relayJobs += relayScope.launch {
-                bob.outgoingBootstrapSignals.collect { sig ->
-                    alice.handleBootstrapSignal(sig)
+                bob.outgoingSignals.map { it.signal }.collect { sig ->
+                    alice.handleSignal(sig)
                 }
             }
 
@@ -385,8 +388,8 @@ class WebRtcInMemorySignalingIntegrationTest {
         try {
             alice.start(peerA)
             bob.start(peerB)
-            relayScope.launch { alice.outgoingBootstrapSignals.collect { bob.handleBootstrapSignal(it) } }
-            relayScope.launch { bob.outgoingBootstrapSignals.collect { alice.handleBootstrapSignal(it) } }
+            relayScope.launch { alice.outgoingSignals.map { it.signal }.collect { bob.handleSignal(it) } }
+            relayScope.launch { bob.outgoingSignals.map { it.signal }.collect { alice.handleSignal(it) } }
 
             alice.openSession(peerB)
             withTimeout(30L.seconds) {
@@ -450,22 +453,22 @@ class WebRtcInMemorySignalingIntegrationTest {
         val alice = DefaultWebRtcTransport(DefaultWebRtcBackend(config, ::testWebRtcEngine, monitor))
         val bob = DefaultWebRtcTransport(DefaultWebRtcBackend(config, ::testWebRtcEngine, networkMonitor = null))
 
-        val aliceOffers = MutableStateFlow<List<String>>(emptyList())
-        val bobAnswers = MutableStateFlow(0)
+        val aliceOffers = MutableStateFlow<List<OutgoingWebRtcSignal>>(emptyList())
+        val bobAnswers = MutableStateFlow<List<OutgoingWebRtcSignal>>(emptyList())
         val relayScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             alice.start(peerA)
             bob.start(peerB)
             relayScope.launch {
-                alice.outgoingBootstrapSignals.collect { signal ->
-                    if (signal.kind == WebRtcSignalKind.OFFER) aliceOffers.update { it + signal.payload.decodeToString() }
-                    bob.handleBootstrapSignal(signal)
+                alice.outgoingSignals.collect { outgoing ->
+                    if (outgoing.signal.kind == WebRtcSignalKind.OFFER) aliceOffers.update { it + outgoing }
+                    bob.handleSignal(outgoing.signal)
                 }
             }
             relayScope.launch {
-                bob.outgoingBootstrapSignals.collect { signal ->
-                    alice.handleBootstrapSignal(signal)
-                    if (signal.kind == WebRtcSignalKind.ANSWER) bobAnswers.update { it + 1 }
+                bob.outgoingSignals.collect { outgoing ->
+                    alice.handleSignal(outgoing.signal)
+                    if (outgoing.signal.kind == WebRtcSignalKind.ANSWER) bobAnswers.update { it + outgoing }
                 }
             }
 
@@ -489,14 +492,18 @@ class WebRtcInMemorySignalingIntegrationTest {
                     alice.sendFileFrame(channel, byteArrayOf(1))
 
                     val offersBefore = aliceOffers.value.size
-                    val answersBefore = bobAnswers.value
+                    val answersBefore = bobAnswers.value.size
                     network.value = NetworkState(online = true, generation = 1, change = NetworkChange.SWITCHED)
                     val restartOffer = aliceOffers.first { it.size > offersBefore }.last()
-                    bobAnswers.first { it > answersBefore }
+                    val restartAnswer = bobAnswers.first { it.size > answersBefore }.last()
                     assertTrue(
-                        iceUfrag(restartOffer) != iceUfrag(aliceOffers.value.first()),
+                        iceUfrag(restartOffer.signal.payload.decodeToString()) !=
+                            iceUfrag(aliceOffers.value.first().signal.payload.decodeToString()),
                         "the network change must renegotiate with fresh ICE credentials",
                     )
+                    assertFalse(aliceOffers.value.first().overSession, "a new session is signaled over Tor")
+                    assertFalse(restartOffer.overSession, "an ICE restart's offer goes over Tor")
+                    assertFalse(restartAnswer.overSession, "the answer to a remote ICE restart goes over Tor")
 
                     alice.sendFileFrame(channel, byteArrayOf(2))
                     assertEquals(listOf<Byte>(1, 2), frames.await().map { it.payload.single() })
@@ -528,8 +535,8 @@ class WebRtcInMemorySignalingIntegrationTest {
         try {
             alice.start(peerA)
             bob.start(peerB)
-            relayScope.launch { alice.outgoingBootstrapSignals.collect { bob.handleBootstrapSignal(it) } }
-            relayScope.launch { bob.outgoingBootstrapSignals.collect { alice.handleBootstrapSignal(it) } }
+            relayScope.launch { alice.outgoingSignals.map { it.signal }.collect { bob.handleSignal(it) } }
+            relayScope.launch { bob.outgoingSignals.map { it.signal }.collect { alice.handleSignal(it) } }
 
             alice.openSession(peerB)
             withTimeout(30L.seconds) {
@@ -584,21 +591,21 @@ class WebRtcInMemorySignalingIntegrationTest {
             val heldOffer = CompletableDeferred<WebRtcSignal>()
             val forwardedIce = MutableStateFlow(0)
             relayScope.launch {
-                alice.outgoingBootstrapSignals.collect { signal ->
+                alice.outgoingSignals.map { it.signal }.collect { signal ->
                     when (signal.kind) {
-                        WebRtcSignalKind.OFFER -> if (!heldOffer.complete(signal)) bob.handleBootstrapSignal(signal)
+                        WebRtcSignalKind.OFFER -> if (!heldOffer.complete(signal)) bob.handleSignal(signal)
                         WebRtcSignalKind.ICE -> {
-                            bob.handleBootstrapSignal(signal)
+                            bob.handleSignal(signal)
                             forwardedIce.update { it + 1 }
                         }
 
-                        WebRtcSignalKind.ANSWER -> bob.handleBootstrapSignal(signal)
+                        WebRtcSignalKind.ANSWER -> bob.handleSignal(signal)
                     }
                 }
             }
             relayScope.launch {
-                bob.outgoingBootstrapSignals.collect { signal ->
-                    if (signal.kind != WebRtcSignalKind.ICE) alice.handleBootstrapSignal(signal)
+                bob.outgoingSignals.map { it.signal }.collect { signal ->
+                    if (signal.kind != WebRtcSignalKind.ICE) alice.handleSignal(signal)
                 }
             }
 
@@ -607,7 +614,7 @@ class WebRtcInMemorySignalingIntegrationTest {
                 val offer = heldOffer.await()
                 forwardedIce.first { it > 0 }
                 delay(500L.milliseconds) // let the rest of Alice's candidates overtake the offer too
-                bob.handleBootstrapSignal(offer)
+                bob.handleSignal(offer)
                 alice.sessionStates.first { it[peerB]?.phase == WebRtcSessionPhase.CONNECTED }
                 bob.sessionStates.first { it[peerA]?.phase == WebRtcSessionPhase.CONNECTED }
             }

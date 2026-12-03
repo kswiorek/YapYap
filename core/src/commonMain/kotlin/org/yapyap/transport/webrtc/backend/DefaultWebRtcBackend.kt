@@ -37,6 +37,7 @@ import org.yapyap.transport.network.NetworkChange
 import org.yapyap.transport.network.NetworkMonitor
 import org.yapyap.transport.webrtc.types.FILE_CHANNEL_PREFIX
 import org.yapyap.transport.webrtc.types.FileChannelId
+import org.yapyap.transport.webrtc.types.OutgoingWebRtcSignal
 import org.yapyap.transport.webrtc.types.WebRtcEnvelopeFrame
 import org.yapyap.transport.webrtc.types.WebRtcFileChannelEvent
 import org.yapyap.transport.webrtc.types.WebRtcFileFrame
@@ -79,13 +80,13 @@ internal class DefaultWebRtcBackend(
     private val networkMonitor: NetworkMonitor?,
 ) : WebRtcBackend {
 
-    private val outgoingSignalFlow = MutableSharedFlow<WebRtcSignal>(extraBufferCapacity = 64)
+    private val outgoingSignalFlow = MutableSharedFlow<OutgoingWebRtcSignal>(extraBufferCapacity = 64)
     private val incomingDataFlow = MutableSharedFlow<WebRtcEnvelopeFrame>(extraBufferCapacity = 256)
     private val incomingFileFlow = MutableSharedFlow<WebRtcFileFrame>(extraBufferCapacity = 256)
     private val sessionEventFlow = MutableSharedFlow<WebRtcSessionEvent>(extraBufferCapacity = 64)
     private val fileChannelEventFlow = MutableSharedFlow<WebRtcFileChannelEvent>(extraBufferCapacity = 256)
 
-    override val outgoingSignals: Flow<WebRtcSignal> = outgoingSignalFlow.asSharedFlow()
+    override val outgoingSignals: Flow<OutgoingWebRtcSignal> = outgoingSignalFlow.asSharedFlow()
     override val incomingEnvelopeFrames: Flow<WebRtcEnvelopeFrame> = incomingDataFlow.asSharedFlow()
     override val incomingFileFrames: Flow<WebRtcFileFrame> = incomingFileFlow.asSharedFlow()
     override val sessionEvents: Flow<WebRtcSessionEvent> = sessionEventFlow.asSharedFlow()
@@ -129,7 +130,7 @@ internal class DefaultWebRtcBackend(
     // Ordered delivery: event handlers only trySend into a queue drained by one coroutine.
     // Each data channel's own receive buffer orders its messages; file channels feed the
     // [FileChannelInbox], so a stalled file consumer never delays envelopes.
-    private val signalQueue = Channel<WebRtcSignal>(Channel.UNLIMITED)
+    private val signalQueue = Channel<OutgoingWebRtcSignal>(Channel.UNLIMITED)
     private val sessionEventQueue = Channel<WebRtcSessionEvent>(Channel.UNLIMITED)
     private val fileEventQueue = Channel<WebRtcFileChannelEvent>(Channel.UNLIMITED)
 
@@ -465,6 +466,7 @@ internal class DefaultWebRtcBackend(
             if (!session.envelopeIsOpen()) emitSessionEvent(WebRtcSessionEvent.Connecting(remote))
 
             val offer = WebRtc.SessionDescription(WebRtc.SessionDescriptionType.OFFER, signal.payload.decodeToString())
+            if (isIceRestart(pc.remoteDescription, offer)) session.iceRestarting = true
             val answer = try {
                 pc.setRemoteDescription(offer)
                 session.remoteDescriptionApplied = true
@@ -477,6 +479,7 @@ internal class DefaultWebRtcBackend(
             }
 
             emitSignal(
+                session,
                 WebRtcSignal(
                     kind = WebRtcSignalKind.ANSWER,
                     source = local,
@@ -609,6 +612,7 @@ internal class DefaultWebRtcBackend(
         }
 
         emitSignal(
+            session,
             WebRtcSignal(
                 kind = WebRtcSignalKind.OFFER,
                 source = local,
@@ -657,6 +661,7 @@ internal class DefaultWebRtcBackend(
             message = "Restarting ICE",
             fields = mapOf("peer" to session.remotePeer, "reason" to reason),
         )
+        session.iceRestarting = true
         try {
             session.peerConnection.restartIce()
         } catch (e: Exception) {
@@ -702,6 +707,7 @@ internal class DefaultWebRtcBackend(
         session.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             pc.iceCandidates.collect { candidate ->
                 emitSignal(
+                    session,
                     WebRtcSignal(
                         kind = WebRtcSignalKind.ICE,
                         source = local,
@@ -892,6 +898,8 @@ internal class DefaultWebRtcBackend(
         session.scope.launch {
             for (message in channel.rtc) {
                 val bytes = message.binaryOrNull() ?: continue
+                // Data arriving proves the channel's path works again after an ICE restart.
+                session.iceRestarting = false
                 incomingDataFlow.emit(WebRtcEnvelopeFrame(source = session.remotePeer, payload = bytes))
             }
         }
@@ -955,14 +963,16 @@ internal class DefaultWebRtcBackend(
         }
     }
 
-    private fun emitSignal(signal: WebRtcSignal) {
+    /** Queues [signal], judging at emit time whether [session]'s own envelope channel may carry it. */
+    private fun emitSignal(session: Session, signal: WebRtcSignal) {
+        val overSession = session.canCarrySignals()
         AppLog.debug(
             component = LogComponent.WEBRTC_BACKEND,
             event = LogEvent.SIGNAL_OUTBOUND_EMITTED,
             message = "Emitting outbound WebRTC signal",
-            fields = mapOf("kind" to signal.kind.name, "target" to signal.target),
+            fields = mapOf("kind" to signal.kind.name, "target" to signal.target, "overSession" to overSession),
         )
-        signalQueue.trySend(signal)
+        signalQueue.trySend(OutgoingWebRtcSignal(signal, overSession))
     }
 
     private fun emitSessionEvent(event: WebRtcSessionEvent) {
@@ -1037,6 +1047,20 @@ internal class DefaultWebRtcBackend(
         /** The pending ICE restart of a connection that went DISCONNECTED; cancelled when it reconnects. */
         @Volatile
         var disconnectGrace: Job? = null
+
+        /**
+         * An ICE restart, ours or the remote's, that this session's envelope channel has not yet proven over:
+         * the old path may be dead, so its signals go over Tor. Cleared by the next frame the channel receives.
+         */
+        @Volatile
+        var iceRestarting: Boolean = false
+
+        /**
+         * Whether this session's own envelope channel may carry its signals (design §7.3): open, on a
+         * connected peer connection, and not in an ICE restart.
+         */
+        fun canCarrySignals(): Boolean =
+            envelopeIsOpen() && !iceRestarting && peerConnection.state.value == WebRtc.ConnectionState.CONNECTED
 
         fun track(rtc: WebRtcDataChannel, label: String): Tracked =
             Tracked(rtc, label).also { tracked -> known.update { it + (rtc to tracked) } }
@@ -1172,3 +1196,14 @@ internal fun WebRtcDataChannelOptions.fileChannel() {
 }
 
 private fun WebRtcIceServerConfig.toKtor() = WebRtc.IceServer(urls, username, password)
+
+/** An offer with ICE credentials other than the current remote description's: the remote restarts ICE. */
+private fun isIceRestart(current: WebRtc.SessionDescription?, offer: WebRtc.SessionDescription): Boolean {
+    val currentUfrag = current?.sdp?.iceUfrag() ?: return false
+    return offer.sdp.iceUfrag() != currentUfrag
+}
+
+private fun String.iceUfrag(): String? =
+    lineSequence().firstOrNull { it.startsWith(ICE_UFRAG_PREFIX) }?.removePrefix(ICE_UFRAG_PREFIX)?.trim()
+
+private const val ICE_UFRAG_PREFIX = "a=ice-ufrag:"

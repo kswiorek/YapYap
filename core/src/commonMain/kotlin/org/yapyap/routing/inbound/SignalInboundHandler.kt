@@ -41,7 +41,7 @@ internal class SignalInboundHandler(
             )
             return inboundResultForProtectionFailure(e)
         }
-        ctx.webRtcTransport.handleBootstrapSignal(signal)
+        ctx.webRtcTransport.handleSignal(signal)
         return InboundHandleResult.Success()
     }
 }

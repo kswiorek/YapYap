@@ -23,7 +23,8 @@ devices, admin chain), [`room events.md`](room%20events.md) (rooms and membershi
 - Traffic:
     - text and small images over Tor, with store-and-forward through relays when the recipient is offline;
     - a direct low-latency path over WebRTC when both sides are online;
-    - large files and audio/video over WebRTC peer-to-peer, signaled over Tor.
+    - large files and audio/video over WebRTC peer-to-peer, signaled over Tor (over the session itself once it
+      is up).
 - The GUI is Compose Multiplatform. The frontend is ordinary messenger UI; the backend is where the novel work
   is, and it is what this guide is about.
 
@@ -386,7 +387,7 @@ never a loss.
 Working:
 
 - Tor transport with long-lived streams, self-recovery and reachability checks; WebRTC data channels with
-  signaling over Tor.
+  signaling over Tor, and over the session's own channel once it is up.
 - Router: outbox with retries, relays/store-and-forward, ACK/NACK, dedup, link keeping, pings, availability.
 - 1:1 E2EE (X3DH + Double Ratchet) for messages and WebRTC signaling.
 - Global chain (accounts, devices, admin roles), rooms with a membership fold, the message DAG and sync.
@@ -403,7 +404,8 @@ Not done yet:
 - GUI file actions on mobile (open, save, pick, drop): the desktop GUI file screens are built ([
   `gui/11-files-and-embeds.md`](gui/11-files-and-embeds.md)); the core has no Android `FileAccess` yet.
 - File transfer soak and test matrix (multi-GB fetches with forced drops, receiver restarts).
-- Audio/video media: designed in [`av/design.md`](av/design.md); the transport has no media tracks yet.
+- Audio/video media: designed in [`av/design.md`](av/design.md); the call wire types (`CallPresence`, the `Call`
+  DAG node) exist but nothing sends them yet, and the transport has no media tracks yet.
 - Mobile: push and background behavior, network monitoring on Android/iOS.
 - `file/design.md` rewritten on seals and hops ([`envelope-redesign.md`](envelope-redesign.md) is the
   newer decision where they differ).

@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.WebRtcSignal
 import org.yapyap.transport.webrtc.types.FileChannelId
+import org.yapyap.transport.webrtc.types.OutgoingWebRtcSignal
 import org.yapyap.transport.webrtc.types.WebRtcEnvelopeFrame
 import org.yapyap.transport.webrtc.types.WebRtcFileChannelEvent
 import org.yapyap.transport.webrtc.types.WebRtcFileFrame
@@ -12,7 +13,7 @@ import org.yapyap.transport.webrtc.types.WebRtcReachability
 import org.yapyap.transport.webrtc.types.WebRtcSessionEvent
 
 internal interface WebRtcBackend {
-    val outgoingSignals: Flow<WebRtcSignal>
+    val outgoingSignals: Flow<OutgoingWebRtcSignal>
 
     /** Envelope frames (never file bytes): stalling file flow never blocks these. */
     val incomingEnvelopeFrames: Flow<WebRtcEnvelopeFrame>

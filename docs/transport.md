@@ -126,8 +126,13 @@ kept open in the background, and sends only use connections that are already ope
   `earlyIceWindow` (30 s, at most `earlyIceMaxPerPeer` = 32) and applied with the session that offer creates.
 - Engine limits to keep in mind: the JVM engine has no `DataChannelEvent.Error` (a failed send throws) and no
   ICE candidate pool; a channel takes `maxRetransmits` or a packet lifetime, never both (the config rejects both).
-- Signaling goes over Tor: the transport emits outgoing signals and accepts incoming ones; the router
-  protects them and carries them as envelopes. The WebRTC transport never talks to Tor itself.
+- Signaling: the transport emits outgoing signals and accepts incoming ones; the router protects them and
+  carries them as envelopes. Each outgoing signal says whether its own session can carry it (`overSession`):
+  true when the envelope channel is open, the connection is `CONNECTED` and no ICE restart is in flight. The
+  router then sends it on that envelope channel, otherwise (a new session, a failed direct send) over Tor, so
+  renegotiating a live session never waits for a Tor round trip. An ICE restart, ours or the remote's (seen as
+  an offer with new ICE credentials), keeps the session's signals on Tor until its envelope channel receives a
+  frame again: the old path may be dead. The WebRTC transport never talks to Tor itself.
 - Session state contract: the shared `SessionTransport` one (`CONNECTED` iff the envelope data channel is
   open); the backend is the single writer of state, so subscribers may treat replayed states as ground truth.
   `LinkKeeper.await` is event-driven on this stream (with a slow re-open safety net for

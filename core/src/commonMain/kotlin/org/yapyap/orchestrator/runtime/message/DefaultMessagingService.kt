@@ -716,7 +716,8 @@ internal class DefaultMessagingService(
         )
 
         is DagPayload.GlobalEvent,
-        is DagPayload.RoomEvent -> null
+        is DagPayload.RoomEvent,
+        is DagPayload.Call -> null
     }
 
     private inner class DefaultRoomMessageWindow(

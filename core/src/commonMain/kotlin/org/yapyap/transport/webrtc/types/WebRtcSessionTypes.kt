@@ -1,6 +1,7 @@
 package org.yapyap.transport.webrtc.types
 
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.envelopes.WebRtcSignal
 import org.yapyap.transport.session.SessionPhase
 import org.yapyap.transport.session.SessionStatus
 
@@ -38,3 +39,12 @@ internal sealed interface WebRtcSessionEvent {
     data class Closed(override val peer: PeerId) : WebRtcSessionEvent
     data class Failed(override val peer: PeerId, val reason: String) : WebRtcSessionEvent
 }
+
+/**
+ * A signal on its way to the peer. [overSession] says the session it belongs to can carry it on its own
+ * envelope channel (open, connected, no ICE restart in flight); otherwise it goes over Tor (design §7.3).
+ */
+internal data class OutgoingWebRtcSignal(
+    val signal: WebRtcSignal,
+    val overSession: Boolean,
+)

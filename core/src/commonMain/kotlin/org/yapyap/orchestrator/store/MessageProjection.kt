@@ -65,7 +65,7 @@ internal data class MessageProjection(
                 attachments = emptyList(),
             )
 
-            is DagPayload.GlobalEvent, is DagPayload.RoomEvent -> MessageProjection(
+            is DagPayload.GlobalEvent, is DagPayload.RoomEvent, is DagPayload.Call -> MessageProjection(
                 decodeState = DecodeState.DECODED,
                 bodyText = null,
                 replyTo = null,

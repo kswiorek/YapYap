@@ -17,6 +17,7 @@ import org.yapyap.transport.webrtc.transport.WebRtcIncomingEnvelope
 import org.yapyap.transport.webrtc.transport.WebRtcTransport
 import org.yapyap.transport.webrtc.types.FILE_CHANNEL_PREFIX
 import org.yapyap.transport.webrtc.types.FileChannelId
+import org.yapyap.transport.webrtc.types.OutgoingWebRtcSignal
 import org.yapyap.transport.webrtc.types.WebRtcEnvelopeFrame
 import org.yapyap.transport.webrtc.types.WebRtcFileChannelEvent
 import org.yapyap.transport.webrtc.types.WebRtcFileFrame
@@ -31,13 +32,13 @@ internal class RecordingWebRtcTransport : WebRtcTransport {
     private val incomingEnvelopesMutable = MutableSharedFlow<WebRtcIncomingEnvelope>(extraBufferCapacity = 64)
     private val incomingFileFramesMutable = MutableSharedFlow<WebRtcFileFrame>(extraBufferCapacity = 256)
     private val fileChannelEventsMutable = MutableSharedFlow<WebRtcFileChannelEvent>(extraBufferCapacity = 64)
-    private val outgoingBootstrapSignalsMutable = MutableSharedFlow<WebRtcSignal>(extraBufferCapacity = 64)
+    private val outgoingSignalsMutable = MutableSharedFlow<OutgoingWebRtcSignal>(extraBufferCapacity = 64)
     private val sessionStatesMutable = MutableStateFlow<Map<PeerId, WebRtcSessionState>>(emptyMap())
 
     override val incomingEnvelopes = incomingEnvelopesMutable.asSharedFlow()
     override val incomingFileFrames = incomingFileFramesMutable.asSharedFlow()
     override val fileChannelEvents = fileChannelEventsMutable.asSharedFlow()
-    override val outgoingBootstrapSignals = outgoingBootstrapSignalsMutable.asSharedFlow()
+    override val outgoingSignals = outgoingSignalsMutable.asSharedFlow()
     val reachabilityMutable = MutableStateFlow<WebRtcReachability?>(null)
     override val reachability: StateFlow<WebRtcReachability?> = reachabilityMutable.asStateFlow()
     override val sessionStates: StateFlow<Map<PeerId, WebRtcSessionState>> = sessionStatesMutable.asStateFlow()
@@ -46,8 +47,10 @@ internal class RecordingWebRtcTransport : WebRtcTransport {
     val stopCalls = mutableListOf<Unit>()
     val openSessionCalls = mutableListOf<PeerId>()
     val sendEnvelopeCalls = mutableListOf<Pair<PeerId, BinaryEnvelope>>()
+    /** One-shot: the next sendEnvelope call throws this instead of succeeding. */
+    var sendEnvelopeFailure: Exception? = null
     val closeSessionCalls = mutableListOf<PeerId>()
-    val handleBootstrapCalls = mutableListOf<WebRtcSignal>()
+    val handleSignalCalls = mutableListOf<WebRtcSignal>()
 
     val hasSessionCalls = mutableListOf<PeerId>()
     val openFileChannelCalls = mutableListOf<PeerId>()
@@ -96,6 +99,10 @@ internal class RecordingWebRtcTransport : WebRtcTransport {
 
     override suspend fun sendEnvelope(targetId: PeerId, envelope: BinaryEnvelope) {
         sendEnvelopeCalls.add(targetId to envelope)
+        sendEnvelopeFailure?.let {
+            sendEnvelopeFailure = null
+            throw it
+        }
     }
 
     override suspend fun closeSession(key: PeerId) {
@@ -103,9 +110,12 @@ internal class RecordingWebRtcTransport : WebRtcTransport {
         simulateEnvelopeChannelClosed(key)
     }
 
-    override suspend fun handleBootstrapSignal(signal: WebRtcSignal) {
-        handleBootstrapCalls.add(signal)
+    override suspend fun handleSignal(signal: WebRtcSignal) {
+        handleSignalCalls.add(signal)
     }
+
+    /** Emits [signal] as if the backend produced it. */
+    suspend fun emitOutgoingSignal(signal: OutgoingWebRtcSignal) = outgoingSignalsMutable.emit(signal)
 
     override fun hasSession(key: PeerId): Boolean {
         hasSessionCalls.add(key)
@@ -140,6 +150,9 @@ internal class RecordingWebRtcTransport : WebRtcTransport {
 
     fun tryEmitFileChannelEvent(event: WebRtcFileChannelEvent): Boolean = fileChannelEventsMutable.tryEmit(event)
 
+    fun tryEmitOutgoingSignal(outgoing: OutgoingWebRtcSignal): Boolean =
+        outgoingSignalsMutable.tryEmit(outgoing)
+
     /** Records the last-known session state for [state]'s peer, mirroring the real transport. */
     fun setSessionState(state: WebRtcSessionState) {
         sessionStatesMutable.update { it + (state.peerId to state) }
@@ -149,7 +162,7 @@ internal class RecordingWebRtcTransport : WebRtcTransport {
 /** Recording lower-level WebRTC backend. */
 internal class RecordingWebRtcBackend : WebRtcBackend {
 
-    private val outgoingSignalsMutable = MutableSharedFlow<WebRtcSignal>(extraBufferCapacity = 64)
+    private val outgoingSignalsMutable = MutableSharedFlow<OutgoingWebRtcSignal>(extraBufferCapacity = 64)
     private val incomingEnvelopeFramesMutable = MutableSharedFlow<WebRtcEnvelopeFrame>(extraBufferCapacity = 256)
     private val incomingFileFramesMutable = MutableSharedFlow<WebRtcFileFrame>(extraBufferCapacity = 256)
     private val sessionEventsMutable = MutableSharedFlow<WebRtcSessionEvent>(extraBufferCapacity = 64)

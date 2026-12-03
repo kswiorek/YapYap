@@ -99,6 +99,7 @@ internal sealed interface DagPayload : MessagePayload {
                 DagPayloadType.TEXT -> Text.decode(frame)
                 DagPayloadType.GLOBAL_EVENT -> GlobalEvent.decode(frame)
                 DagPayloadType.ROOM_EVENT -> RoomEvent.decode(frame)
+                DagPayloadType.CALL -> Call.decode(frame)
             }
         }
     }
@@ -628,6 +629,110 @@ internal sealed interface DagPayload : MessagePayload {
                     prevIds = header.prevIds,
                     createdAt = header.createdAt,
                     eventBytes = eventBytes,
+                    authorSignature = tail.signature,
+                ).also { it.received = ReceivedBytes(frame.bytes, tail.signedLength) }
+            }
+        }
+    }
+
+    /**
+     * A device's own join to / leave from the room's call; `boundary` means "first" for
+     * JOINED (the writer saw nobody else in the call: it starts a new call) and "last" for
+     * LEFT (the writer saw nobody else: the call ends here).
+     */
+    data class Call(
+        override val messageId: MessageId,
+        override val roomId: RoomId,
+        override val senderAccountId: AccountId,
+        override val authorDeviceId: PeerId,
+        override val prevIds: List<MessageId>,
+        override val createdAt: Instant,
+        val change: CallChange,
+        val boundary: Boolean,
+        override val authorSignature: ByteArray? = null,
+    ) : DagPayload {
+        init {
+            if (authorSignature != null) {
+                require(authorSignature.isNotEmpty()) { "authorSignature must not be empty" }
+            }
+        }
+
+        override val payloadType: DagPayloadType = DagPayloadType.CALL
+
+        /** Set only by [decode]; deliberately outside the constructor so `copy` drops it. */
+        private var received: ReceivedBytes? = null
+
+        override fun withSignature(signature: ByteArray): Call = copy(authorSignature = signature)
+
+        override fun encode(): ByteArray = received?.bytes?.copyOf() ?: encodeNode(callBodyBytes(), withSignature = true)
+
+        override fun signedBytes(): ByteArray = received?.signedBytes() ?: encodeForAuthorSigning()
+
+        override fun encodeForAuthorSigning(): ByteArray = encodeNode(callBodyBytes(), withSignature = false)
+
+        private fun callBodyBytes(): ByteArray {
+            val writer = ByteWriter(1)
+            var flags = 0
+            if (change == CallChange.LEFT) flags = flags or 0x01
+            if (boundary) flags = flags or 0x02
+            writer.writeByte(flags)
+            return writer.toByteArray()
+        }
+
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other == null || this::class != other::class) return false
+
+            other as Call
+
+            if (createdAt != other.createdAt) return false
+            if (messageId != other.messageId) return false
+            if (roomId != other.roomId) return false
+            if (senderAccountId != other.senderAccountId) return false
+            if (authorDeviceId != other.authorDeviceId) return false
+            if (prevIds != other.prevIds) return false
+            if (change != other.change) return false
+            if (boundary != other.boundary) return false
+            if (!authorSignature.contentEquals(other.authorSignature)) return false
+            if (payloadType != other.payloadType) return false
+
+            return true
+        }
+
+        override fun hashCode(): Int {
+            var result = createdAt.hashCode()
+            result = 31 * result + messageId.hashCode()
+            result = 31 * result + roomId.hashCode()
+            result = 31 * result + senderAccountId.hashCode()
+            result = 31 * result + authorDeviceId.hashCode()
+            result = 31 * result + prevIds.hashCode()
+            result = 31 * result + change.hashCode()
+            result = 31 * result + boundary.hashCode()
+            result = 31 * result + (authorSignature?.contentHashCode() ?: 0)
+            result = 31 * result + payloadType.hashCode()
+            return result
+        }
+
+        companion object {
+            internal fun decode(frame: DagFrame): Call {
+                require(frame.bodyVersion == DagPayload.CURRENT_BODY_VERSION) {
+                    "Unsupported ${frame.type.name} body version ${frame.bodyVersion}"
+                }
+                val flags = frame.body.readByte().toInt() and 0xFF
+                require((flags and 0xFC) == 0) { "Unsupported CALL body flags $flags" }
+                val change = if ((flags and 0x01) != 0) CallChange.LEFT else CallChange.JOINED
+                val boundary = (flags and 0x02) != 0
+                val tail = frame.readTail()
+                val header = frame.header
+                return Call(
+                    messageId = header.messageId,
+                    roomId = header.roomId,
+                    senderAccountId = header.senderAccountId,
+                    authorDeviceId = header.authorDeviceId,
+                    prevIds = header.prevIds,
+                    createdAt = header.createdAt,
+                    change = change,
+                    boundary = boundary,
                     authorSignature = tail.signature,
                 ).also { it.received = ReceivedBytes(frame.bytes, tail.signedLength) }
             }

@@ -127,7 +127,8 @@ public enum class MessagePayloadFamily(public val wireValue: Byte) {
 public enum class DagPayloadType(public val wireValue: Byte) {
     TEXT(1),
     GLOBAL_EVENT(2),
-    ROOM_EVENT(3);
+    ROOM_EVENT(3),
+    CALL(4);
 
     internal companion object {
         fun fromWireValue(value: Byte): DagPayloadType =

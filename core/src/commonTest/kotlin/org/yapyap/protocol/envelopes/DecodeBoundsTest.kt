@@ -3,6 +3,7 @@ package org.yapyap.protocol.envelopes
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.ByteReader
 import org.yapyap.protocol.ByteWriter
+import org.yapyap.protocol.MAX_CALL_WATCHING
 import org.yapyap.protocol.MAX_PING_ROOMS
 import org.yapyap.protocol.MAX_ROOM_CREATED_MEMBERS
 import org.yapyap.protocol.MAX_WIRE_ID_LIST
@@ -104,6 +105,25 @@ class DecodeBoundsTest {
         val bytes = SystemPayload.Ping(Uuid.random(), false, 0.5, listOf(RoomId(Uuid.random()) to listOf(id()))).encode()
 
         assertEveryBadCountFails(bytes, countOffset = 1 + 16 + 1 + 1 + 4 + 16) { SystemPayload.Ping.decode(it) }
+    }
+
+    @Test
+    fun callPresenceDecode_watchingCountOutOfBounds_fails() {
+        val bytes = SystemPayload.CallPresence(
+            roomId = RoomId(Uuid.random()),
+            state = CallPresenceState.JOINED,
+            joinedAgoMillis = 0L,
+            flags = CallFlags(),
+            watching = emptyList(),
+            intervalMillis = 15_000,
+        ).encode()
+        val countOffset = 1 + 16 + 1 + 8 + 1
+
+        for (bad in listOf(Int.MAX_VALUE, -1, MAX_CALL_WATCHING + 1)) {
+            assertFailsWith<IllegalArgumentException>("watching $bad") {
+                SystemPayload.CallPresence.decode(bytes.withIntAt(countOffset, bad))
+            }
+        }
     }
 
     @Test

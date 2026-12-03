@@ -137,6 +137,19 @@ internal class SystemInboundHandler(
                     listOf(InboundSideEffect.PeerOffline(env.source)),
                 )
             }
+
+            is SystemPayload.CallPresence -> {
+                AppLog.debug(
+                    component = LogComponent.ROUTER,
+                    event = LogEvent.CALL_PRESENCE_RECEIVED,
+                    message = "Call presence received",
+                    fields = mapOf(
+                        "source" to env.source,
+                        "roomId" to payload.roomId,
+                    ),
+                )
+                InboundHandleResult.Success()
+            }
         }
     }
 }
