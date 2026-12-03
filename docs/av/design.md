@@ -590,7 +590,8 @@ similar extras, the voice-activity threshold (later, on `setTransmitting` and th
 
 ## 13. Open
 
-1. **Own track ids at the receiver (§7.3):** confirmed or replaced by the first media integration test.
+1. **Own track ids at the receiver (§7.3):** confirmed on the JVM engine by the first media integration test (a track
+   created as `mic` arrives as `mic`); to be checked again on each new platform.
 2. **Desktop details to verify at the media step:** device choice through Ktor's JVM `VideoFactory` (or
    webrtc-java directly) for cameras and screens/windows, and remote audio volume in webrtc-java.
 3. **Mic test on a machine without a network interface** (§12.4.9).

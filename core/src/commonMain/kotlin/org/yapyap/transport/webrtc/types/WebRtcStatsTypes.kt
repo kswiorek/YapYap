@@ -28,8 +28,6 @@ internal data class WebRtcCandidatePairStats(
 /** How an ICE candidate was obtained (RFC 8445 §5.1.1). */
 internal enum class WebRtcCandidateType { HOST, SERVER_REFLEXIVE, PEER_REFLEXIVE, RELAY }
 
-internal enum class WebRtcMediaKind { AUDIO, VIDEO }
-
 /** A stream we receive. */
 internal data class WebRtcInboundRtpStats(
     val kind: WebRtcMediaKind,

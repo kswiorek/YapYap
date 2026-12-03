@@ -72,6 +72,7 @@ import org.yapyap.routing.store.DefaultFileTransferStore
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.InMemoryOneTimePreKeyStore
 import org.yapyap.testfixtures.InMemoryPeerOneTimePreKeyStore
+import org.yapyap.testfixtures.NoopMediaTracks
 import org.yapyap.testfixtures.PrintingAppLogger
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.testfixtures.importHeld
@@ -134,10 +135,24 @@ class FileSmallPushLiveIntegrationTest {
         val bobTorTransport = DefaultTorTransport(bobTorBackend)
         val aliceRtcEngine = testWebRtcEngine()
         val aliceWebRtc =
-            DefaultWebRtcTransport(DefaultWebRtcBackend(webRtcConfig, aliceRtcEngine, networkMonitor = null))
+            DefaultWebRtcTransport(
+                DefaultWebRtcBackend(
+                    webRtcConfig,
+                    aliceRtcEngine,
+                    networkMonitor = null,
+                    mediaTracks = NoopMediaTracks
+                )
+            )
         val bobRtcEngine = testWebRtcEngine()
         val bobWebRtc =
-            DefaultWebRtcTransport(DefaultWebRtcBackend(webRtcConfig, bobRtcEngine, networkMonitor = null))
+            DefaultWebRtcTransport(
+                DefaultWebRtcBackend(
+                    webRtcConfig,
+                    bobRtcEngine,
+                    networkMonitor = null,
+                    mediaTracks = NoopMediaTracks
+                )
+            )
 
         val aliceTorMap = mutableMapOf<PeerId, TorEndpoint>()
         val bobTorMap = mutableMapOf<PeerId, TorEndpoint>()

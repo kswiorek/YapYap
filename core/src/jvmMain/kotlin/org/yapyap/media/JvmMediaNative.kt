@@ -12,12 +12,14 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
 
 /**
- * The desktop media stack: Ktor's JVM engine on a webrtc-java factory this object owns, and the devices
- * webrtc-java lists. No track is opened yet (Ktor's default track factory would open the default microphone);
- * closing it closes the engine and disposes the factory.
+ * The desktop media stack: Ktor's JVM engine on the webrtc-java [factory] this object owns, and the devices
+ * webrtc-java lists. Local tracks must be built on [factory] (docs/av/design.md §8.1). No device track is opened
+ * yet (Ktor's default track factory would open the default microphone); closing it closes the engine and
+ * disposes the factory.
  */
-internal class JvmMediaNative : MediaNative {
-    private val factory = PeerConnectionFactory()
+internal class JvmMediaNative(
+    internal val factory: PeerConnectionFactory = PeerConnectionFactory(),
+) : MediaNative {
 
     override val engine: WebRtcEngine = JvmWebRtc.create {
         rtcFactory = factory

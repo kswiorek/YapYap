@@ -137,7 +137,14 @@ maps: selected candidate pair, RTT, available bitrate, loss, `audioLevel`. Feeds
 connection-quality logging.
 Done when: parser tests on recorded stats maps from the JVM engine.
 
-**3.8 First media test** (design §7.3, §8.1). The transport's `MediaTracks` port, `addTrack` and `trackEvents`,
+**3.8 First media test** (design §7.3, §8.1). Done: the ids `LocalSourceId`/`RemoteStreamId` in `protocol`; the
+transport's `MediaTracks` port, implemented by `DefaultMedia` (the id registry); the backend's
+`attachTrack`/`detachTrack` and `remoteStreamEvents`. `MediaTrackIntegrationTest` (opt-in) sends a synthetic
+audio track built on `JvmMediaNative`'s factory: it arrives with its own id (`mic`), so §13.1 holds; closing the
+session ends the stream, and detach then attach resumes it without a new stream. Left for 3.9: the transport
+and router passing tracks and streams on (the backend has them, nothing above uses them yet), and building
+device tracks with a disposing `onDispose` (Ktor's JVM wrapper frees nothing by default, so a closed track's
+native object lives until the factory is disposed). The transport's `MediaTracks` port, `addTrack` and `trackEvents`,
 `RemoteStreamId` registration. An opt-in integration test (`-PintegrationTests`) sends a track built on
 `MediaNative`'s factory with its own id to a second peer, using a test-only synthetic source so no device is
 needed.

@@ -179,6 +179,7 @@ tasks.withType<AbstractTestTask>().configureEach {
             excludeTestsMatching("*DefaultKeyStoreJavaKeyringIntegrationTest")
             excludeTestsMatching("*JvmEncryptedDriverFactoryIntegrationTest")
             excludeTestsMatching("*OrchestratorLoopbackBootTest")
+            excludeTestsMatching("*MediaTrackIntegrationTest")
         }
     }
 }

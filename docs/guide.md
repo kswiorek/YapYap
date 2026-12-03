@@ -144,7 +144,9 @@ lose the boundary that matters most here: who knows about devices and packets, a
 - **media** — the media service ([`av/design.md`](av/design.md) §8.1), between the transport and the orchestrator: the
   platform's native media stack (`MediaNative`:
   the WebRTC engine the transport borrows, and the devices) and the common `Media` the GUI reads
-  through `OrchestratorRuntime.media`. Native objects never leave it (and the GUI's renderers, later).
+  through `OrchestratorRuntime.media`. It holds every native track, by `LocalSourceId` and `RemoteStreamId`,
+  and hands them to the transport through its `MediaTracks` port; the layers pass only the ids. Native objects
+  never leave it (and the GUI's renderers, later).
 
 ## 3. Dependency rules
 
