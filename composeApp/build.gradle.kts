@@ -138,7 +138,7 @@ if (enableAndroid) {
             minSdk = libs.versions.android.minSdk.get().toInt()
             targetSdk = libs.versions.android.targetSdk.get().toInt()
             versionCode = 1
-            versionName = "0.1.0"
+            versionName = "0.1.1"
         }
         packaging {
             resources {
@@ -190,7 +190,7 @@ compose.desktop {
                 TargetFormat.Exe
             )
             packageName = "YapYap"
-            packageVersion = "0.1.0"
+            packageVersion = "0.1.1"
             // Ship the full JDK runtime instead of a jdeps-stripped image.
             // Stripped images break libraries that load JDK classes reflectively
             // (dbus-java SASL needs jdk.security.auth, sqlite needs java.sql, ...):
@@ -211,6 +211,9 @@ compose.desktop {
             }
             linux {
                 iconFile.set(project.file("icons/icon-linux.png"))
+                // The desktop entry's Categories: without one the menu files it under Lost & Found.
+                menuGroup = "Network;InstantMessaging;Chat;"
+                appCategory = "net"
             }
         }
     }
