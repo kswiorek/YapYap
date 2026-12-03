@@ -17,9 +17,6 @@ internal enum class SessionPhase {
     /** Usable right now: an envelope sent on it leaves immediately. */
     CONNECTED,
 
-    /** The remote declined the session. */
-    REJECTED,
-
     /** An established session ended (orderly close, idle timeout, remote gone). */
     CLOSED,
 
@@ -66,7 +63,7 @@ internal interface SessionTransport<K> {
 
 /** Terminal (not connected, not in progress) phases. */
 internal val SessionPhase.isTerminal: Boolean
-    get() = this == SessionPhase.REJECTED || this == SessionPhase.CLOSED || this == SessionPhase.FAILED
+    get() = this == SessionPhase.CLOSED || this == SessionPhase.FAILED
 
 /** Emits a key each time its session becomes CONNECTED (including ones already connected at collection). */
 internal fun <K> Flow<Map<K, SessionStatus>>.connectedKeys(): Flow<K> = flow {

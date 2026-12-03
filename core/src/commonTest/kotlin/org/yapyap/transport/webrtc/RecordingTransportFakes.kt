@@ -17,9 +17,10 @@ import org.yapyap.transport.webrtc.transport.WebRtcIncomingEnvelope
 import org.yapyap.transport.webrtc.transport.WebRtcTransport
 import org.yapyap.transport.webrtc.types.FILE_CHANNEL_PREFIX
 import org.yapyap.transport.webrtc.types.FileChannelId
-import org.yapyap.transport.webrtc.types.WebRtcDataFrame
+import org.yapyap.transport.webrtc.types.WebRtcEnvelopeFrame
 import org.yapyap.transport.webrtc.types.WebRtcFileChannelEvent
 import org.yapyap.transport.webrtc.types.WebRtcFileFrame
+import org.yapyap.transport.webrtc.types.WebRtcReachability
 import org.yapyap.transport.webrtc.types.WebRtcSessionEvent
 import org.yapyap.transport.webrtc.types.WebRtcSessionState
 import kotlin.uuid.Uuid
@@ -37,6 +38,8 @@ internal class RecordingWebRtcTransport : WebRtcTransport {
     override val incomingFileFrames = incomingFileFramesMutable.asSharedFlow()
     override val fileChannelEvents = fileChannelEventsMutable.asSharedFlow()
     override val outgoingBootstrapSignals = outgoingBootstrapSignalsMutable.asSharedFlow()
+    val reachabilityMutable = MutableStateFlow<WebRtcReachability?>(null)
+    override val reachability: StateFlow<WebRtcReachability?> = reachabilityMutable.asStateFlow()
     override val sessionStates: StateFlow<Map<PeerId, WebRtcSessionState>> = sessionStatesMutable.asStateFlow()
 
     val startCalls = mutableListOf<PeerId>()
@@ -147,13 +150,15 @@ internal class RecordingWebRtcTransport : WebRtcTransport {
 internal class RecordingWebRtcBackend : WebRtcBackend {
 
     private val outgoingSignalsMutable = MutableSharedFlow<WebRtcSignal>(extraBufferCapacity = 64)
-    private val incomingDataFramesMutable = MutableSharedFlow<WebRtcDataFrame>(extraBufferCapacity = 256)
+    private val incomingEnvelopeFramesMutable = MutableSharedFlow<WebRtcEnvelopeFrame>(extraBufferCapacity = 256)
     private val incomingFileFramesMutable = MutableSharedFlow<WebRtcFileFrame>(extraBufferCapacity = 256)
     private val sessionEventsMutable = MutableSharedFlow<WebRtcSessionEvent>(extraBufferCapacity = 64)
     private val fileChannelEventsMutable = MutableSharedFlow<WebRtcFileChannelEvent>(extraBufferCapacity = 64)
 
     override val outgoingSignals = outgoingSignalsMutable.asSharedFlow()
-    override val incomingDataFrames = incomingDataFramesMutable.asSharedFlow()
+    val reachabilityMutable = MutableStateFlow<WebRtcReachability?>(null)
+    override val reachability: StateFlow<WebRtcReachability?> = reachabilityMutable.asStateFlow()
+    override val incomingEnvelopeFrames = incomingEnvelopeFramesMutable.asSharedFlow()
     override val incomingFileFrames = incomingFileFramesMutable.asSharedFlow()
     override val sessionEvents = sessionEventsMutable.asSharedFlow()
     override val fileChannelEvents = fileChannelEventsMutable.asSharedFlow()
@@ -163,7 +168,7 @@ internal class RecordingWebRtcBackend : WebRtcBackend {
     val openSessionCalls = mutableListOf<PeerId>()
     val handleRemoteSignalCalls = mutableListOf<WebRtcSignal>()
     val closeSessionCalls = mutableListOf<PeerId>()
-    val sendDataCalls = mutableListOf<WebRtcDataFrame>()
+    val sendEnvelopeCalls = mutableListOf<Pair<PeerId, ByteArray>>()
     val hasSessionCalls = mutableListOf<PeerId>()
     val openFileChannelCalls = mutableListOf<PeerId>()
     val openedChannels = mutableListOf<FileChannelId>()
@@ -212,8 +217,8 @@ internal class RecordingWebRtcBackend : WebRtcBackend {
         }
     }
 
-    override suspend fun sendData(dataFrame: WebRtcDataFrame) {
-        sendDataCalls.add(dataFrame)
+    override suspend fun sendEnvelope(target: PeerId, payload: ByteArray) {
+        sendEnvelopeCalls.add(target to payload)
     }
 
     override suspend fun openFileChannel(target: PeerId): FileChannelId {
@@ -244,5 +249,5 @@ internal class RecordingWebRtcBackend : WebRtcBackend {
 
     fun tryEmitFileFrame(frame: WebRtcFileFrame): Boolean = incomingFileFramesMutable.tryEmit(frame)
 
-    fun tryEmitDataFrame(frame: WebRtcDataFrame): Boolean = incomingDataFramesMutable.tryEmit(frame)
+    fun tryEmitEnvelopeFrame(frame: WebRtcEnvelopeFrame): Boolean = incomingEnvelopeFramesMutable.tryEmit(frame)
 }

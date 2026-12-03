@@ -8,7 +8,6 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -17,6 +16,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.getAndUpdate
@@ -29,8 +29,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
-import org.yapyap.protocol.ByteReader
-import org.yapyap.protocol.ByteWriter
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.WebRtcSignal
 import org.yapyap.protocol.envelopes.WebRtcSignalKind
@@ -39,14 +37,16 @@ import org.yapyap.transport.network.NetworkChange
 import org.yapyap.transport.network.NetworkMonitor
 import org.yapyap.transport.webrtc.types.FILE_CHANNEL_PREFIX
 import org.yapyap.transport.webrtc.types.FileChannelId
-import org.yapyap.transport.webrtc.types.WebRtcDataFrame
-import org.yapyap.transport.webrtc.types.WebRtcDataType
+import org.yapyap.transport.webrtc.types.WebRtcEnvelopeFrame
 import org.yapyap.transport.webrtc.types.WebRtcFileChannelEvent
 import org.yapyap.transport.webrtc.types.WebRtcFileFrame
+import org.yapyap.transport.webrtc.types.WebRtcReachability
 import org.yapyap.transport.webrtc.types.WebRtcSessionEvent
 import kotlin.concurrent.Volatile
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 import kotlin.uuid.Uuid
 
 /**
@@ -62,6 +62,16 @@ import kotlin.uuid.Uuid
  * [WebRtcBackendConfig.disconnectedGrace], and every live one when [networkMonitor] reports a new network
  * (online again, switched, woke from sleep), gets an ICE restart instead: the renegotiation keeps its
  * channels, so file fetches survive a network change.
+ *
+ * Reachability: a probe ([probeReachability]) classifies the local network on start, on every network
+ * change and every [WebRtcBackendConfig.reachabilityProbeInterval]; [reachability] holds the latest result.
+ *
+ * Native objects: a Ktor channel or connection reads its native object on every getter, and closing one
+ * frees that object, so nothing may touch it after. Hence: every native call on a session's channels and
+ * connection runs under its [Session.signalMutex] (sends included); a channel closed while the session
+ * lives is only shut ([Session.retire]) and freed under the lock once its Closed event arrived; the event
+ * handler reads only what [Session] cached (label, open); and a session is freed only after its collectors
+ * have stopped ([Session.dispose]).
  */
 internal class DefaultWebRtcBackend(
     private val config: StateFlow<WebRtcBackendConfig>,
@@ -70,16 +80,22 @@ internal class DefaultWebRtcBackend(
 ) : WebRtcBackend {
 
     private val outgoingSignalFlow = MutableSharedFlow<WebRtcSignal>(extraBufferCapacity = 64)
-    private val incomingDataFlow = MutableSharedFlow<WebRtcDataFrame>(extraBufferCapacity = 256)
+    private val incomingDataFlow = MutableSharedFlow<WebRtcEnvelopeFrame>(extraBufferCapacity = 256)
     private val incomingFileFlow = MutableSharedFlow<WebRtcFileFrame>(extraBufferCapacity = 256)
     private val sessionEventFlow = MutableSharedFlow<WebRtcSessionEvent>(extraBufferCapacity = 64)
     private val fileChannelEventFlow = MutableSharedFlow<WebRtcFileChannelEvent>(extraBufferCapacity = 256)
 
     override val outgoingSignals: Flow<WebRtcSignal> = outgoingSignalFlow.asSharedFlow()
-    override val incomingDataFrames: Flow<WebRtcDataFrame> = incomingDataFlow.asSharedFlow()
+    override val incomingEnvelopeFrames: Flow<WebRtcEnvelopeFrame> = incomingDataFlow.asSharedFlow()
     override val incomingFileFrames: Flow<WebRtcFileFrame> = incomingFileFlow.asSharedFlow()
     override val sessionEvents: Flow<WebRtcSessionEvent> = sessionEventFlow.asSharedFlow()
     override val fileChannelEvents: Flow<WebRtcFileChannelEvent> = fileChannelEventFlow.asSharedFlow()
+
+    private val reachabilityFlow = MutableStateFlow<WebRtcReachability?>(null)
+    override val reachability: StateFlow<WebRtcReachability?> = reachabilityFlow.asStateFlow()
+
+    // Probe requests: start, network changes, the interval. Conflated: one probe covers any number of them.
+    private val probeRequests = Channel<Unit>(Channel.CONFLATED)
 
     @Volatile
     private var localDevice: PeerId? = null
@@ -99,6 +115,17 @@ internal class DefaultWebRtcBackend(
     // Session creation suspends (the engine builds the connection), so get-or-create is serialized.
     private val sessionCreation = Mutex()
 
+    // ICE candidates from a peer we have no session with: they overtook its offer (another Tor stream, a
+    // reordered delivery). Kept for earlyIceWindow, at most earlyIceMaxPerPeer each, for the session that
+    // offer creates; stale ones are harmless (the ICE stack never pairs them).
+    private val earlyIce = MutableStateFlow<Map<PeerId, List<EarlyIceCandidate>>>(emptyMap())
+
+    private class EarlyIceCandidate(val candidate: WebRtc.IceCandidate, val received: TimeMark)
+
+    // False from stop() on: no new session is created (guarded by sessionCreation).
+    @Volatile
+    private var accepting = false
+
     // Ordered delivery: event handlers only trySend into a queue drained by one coroutine.
     // Each data channel's own receive buffer orders its messages; file channels feed the
     // [FileChannelInbox], so a stalled file consumer never delays envelopes.
@@ -108,8 +135,10 @@ internal class DefaultWebRtcBackend(
 
     override suspend fun start(localDevice: PeerId) {
         check(this.localDevice == null) { "WebRTC backend is already started" }
-        this.localDevice = localDevice
+        // The engine first: if it can't be built, the backend stays stopped and a later start can retry.
         this.engine = engineFactory()
+        this.localDevice = localDevice
+        accepting = true
         val startedScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         this.scope = startedScope
         this.fileInbox = FileChannelInbox(startedScope) { frame -> incomingFileFlow.emit(frame) }
@@ -117,10 +146,23 @@ internal class DefaultWebRtcBackend(
             startedScope.launch {
                 // The current state is the baseline; each new generation is a network change.
                 monitor.state.drop(1).distinctUntilChangedBy { it.generation }.collect { state ->
+                    probeRequests.trySend(Unit)
                     // Offline: nothing to restart over; the connections fail or recover on their own.
                     if (state.change == NetworkChange.OFFLINE) return@collect
                     sessions.value.values.forEach { restartIce(it, "network ${state.change}") }
                 }
+            }
+        }
+        startedScope.launch {
+            while (true) {
+                probeRequests.trySend(Unit)
+                delay(config.value.reachabilityProbeInterval)
+            }
+        }
+        startedScope.launch {
+            while (true) {
+                probeRequests.receive()
+                probeOnce()
             }
         }
         // One drainer per queue: handlers only trySend, never launch.
@@ -143,11 +185,15 @@ internal class DefaultWebRtcBackend(
 
     override suspend fun stop() {
         val drainTimeout = config.value.drainChannelTimeout
-        val live = sessions.getAndUpdate { emptyMap() }.values
+        // Under the creation lock: no session created while we stop can outlive it in the map.
+        val live = sessionCreation.withLock {
+            accepting = false
+            sessions.getAndUpdate { emptyMap() }.values
+        }
 
         // Drain envelope channels so buffered LogOff/outbound data hits the wire first.
         live.forEach { it.drainEnvelopeChannel(drainTimeout) }
-        live.forEach { it.dispose() }
+        live.forEach { session -> session.signalMutex.withLock { session.dispose() } }
         // A stop while backpressured releases the holders waiting in awaitBufferedBelow.
         fileInbox?.closeAll()
         fileInbox = null
@@ -158,6 +204,9 @@ internal class DefaultWebRtcBackend(
         while (sessionEventQueue.tryReceive().isSuccess) Unit
         while (fileEventQueue.tryReceive().isSuccess) Unit
         scope = null
+        while (probeRequests.tryReceive().isSuccess) Unit
+        earlyIce.value = emptyMap()
+        reachabilityFlow.value = null
         closeQuietly("engine") { engine?.close() }
         engine = null
         localDevice = null
@@ -178,10 +227,14 @@ internal class DefaultWebRtcBackend(
 
         session.signalMutex.withLock {
             if (session.disposed.value) return
-            val channel = session.peerConnection.createDataChannel(envelopeChannelLabel(local, target)) {
-                applyKind(config.value, WebRtcDataType.ENVELOPE_BINARY)
+            val label = envelopeChannelLabel(local, target)
+            val channel = session.peerConnection.createDataChannel(label) { envelopeChannel(config.value) }
+            // Its Open may already have been handled as an inbound channel's.
+            if (session.lookup(channel) == null) {
+                val tracked = session.track(channel, label)
+                attachEnvelopeChannel(session, tracked)
+                if (openedAtCreation(tracked)) onEnvelopeOpen(session)
             }
-            attachEnvelopeChannel(session, channel)
         }
         emitSessionEvent(WebRtcSessionEvent.Connecting(peer = target))
 
@@ -205,18 +258,45 @@ internal class DefaultWebRtcBackend(
             WebRtcSignalKind.OFFER -> handleRemoteOffer(local, signal)
             WebRtcSignalKind.ANSWER -> handleRemoteAnswer(signal)
             WebRtcSignalKind.ICE -> handleRemoteIce(signal)
-            WebRtcSignalKind.REJECT -> {
-                val reason = signal.payload.decodeToString().ifEmpty { "Remote reject" }
-                teardownRemote(signal.source, reason, rejected = true)
-            }
-
-            WebRtcSignalKind.CANCEL ->
-                teardownRemote(signal.source, "Remote ${signal.kind.name.lowercase()}")
         }
     }
 
-    override fun hasSession(target: PeerId): Boolean =
-        sessions.value[target]?.envelopeChannel?.state == WebRtc.DataChannel.State.OPEN
+    private suspend fun probeOnce() {
+        val currentEngine = engine ?: return
+        val current = config.value
+        val result = try {
+            probeReachability(
+                currentEngine,
+                current.iceServers.map { it.toKtor() },
+                current.reachabilityProbeTimeout,
+            )
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            AppLog.warn(
+                component = LogComponent.WEBRTC_BACKEND,
+                event = LogEvent.REACHABILITY_PROBED,
+                message = "WebRTC reachability probe failed",
+                fields = mapOf("error" to e.toString()),
+            )
+            return
+        }
+        if (result != reachabilityFlow.value) {
+            AppLog.info(
+                component = LogComponent.WEBRTC_BACKEND,
+                event = LogEvent.REACHABILITY_PROBED,
+                message = "WebRTC reachability",
+                fields = mapOf(
+                    "host" to result.host,
+                    "reflexive" to result.reflexive,
+                    "symmetricNat" to result.symmetricNat,
+                    "relay" to result.relay,
+                ),
+            )
+        }
+        reachabilityFlow.value = result
+    }
+
+    override fun hasSession(target: PeerId): Boolean = sessions.value[target]?.envelopeIsOpen() == true
 
     override suspend fun closeSession(target: PeerId) {
         check(localDevice != null) { "WebRTC backend must be started before closing session" }
@@ -227,30 +307,25 @@ internal class DefaultWebRtcBackend(
         }
     }
 
-    override suspend fun sendData(dataFrame: WebRtcDataFrame) {
-        val local = checkNotNull(localDevice) { "WebRTC backend must be started before sending data" }
-        require(dataFrame.source == local) { "Frame source mismatch for local device ${dataFrame.source}" }
-        require(dataFrame.dataType == WebRtcDataType.ENVELOPE_BINARY) { "File bytes go through sendFileFrame" }
-        val session = sessions.value[dataFrame.target] ?: error("Unknown session for target: ${dataFrame.target}")
-        requirePayloadFits(dataFrame.payload)
+    override suspend fun sendEnvelope(target: PeerId, payload: ByteArray) {
+        check(localDevice != null) { "WebRTC backend must be started before sending data" }
+        val session = sessions.value[target] ?: error("Unknown session for target: $target")
+        requirePayloadFits(payload)
 
-        if (session.envelopeChannel?.state != WebRtc.DataChannel.State.OPEN) {
-            awaitOpen(session.envelopeChannelOpen, "Channel", session.remotePeer)
+        if (!session.envelopeIsOpen()) awaitOpen(session.envelopeChannelOpen, "Channel", session.remotePeer)
+        session.signalMutex.withLock {
+            check(!session.disposed.value) { "WebRTC session to $target closed" }
+            val channel = session.envelope?.takeIf { it.open }
+                ?: error("Data channel is not open for target: $target")
+            channel.rtc.send(payload)
         }
-        val openChannel = session.envelopeChannel
-            ?: error("No envelope channel available for target: ${dataFrame.target}")
-        check(openChannel.state == WebRtc.DataChannel.State.OPEN) {
-            "Data channel is not open for target: ${dataFrame.target}"
-        }
-        openChannel.send(dataFrame.payload)
         AppLog.debug(
             component = LogComponent.WEBRTC_BACKEND,
             event = LogEvent.SIGNAL_OUTBOUND_EMITTED,
             message = "Sent WebRTC data frame",
             fields = mapOf(
-                "target" to dataFrame.target,
-                "dataType" to dataFrame.dataType.name,
-                "payloadSize" to dataFrame.payload.size,
+                "target" to target,
+                "payloadSize" to payload.size,
             ),
         )
     }
@@ -261,13 +336,13 @@ internal class DefaultWebRtcBackend(
         val id = FileChannelId(target, "$FILE_CHANNEL_PREFIX${Uuid.random()}")
         session.signalMutex.withLock {
             if (session.disposed.value) error("Session disposed for target: $target")
-            val channel = session.peerConnection.createDataChannel(id.label) {
-                applyKind(config.value, WebRtcDataType.FILE_DATA)
-            }
+            val channel = session.peerConnection.createDataChannel(id.label) { fileChannel() }
             // Its Open may already have been handled as an inbound channel's (attached, Adding and Active sent).
-            if (session.fileChannel(id.label) !== channel) {
-                attachFileChannel(session, channel)
+            if (session.lookup(channel) == null) {
+                val tracked = session.track(channel, id.label)
+                attachFileChannel(session, tracked)
                 emitFileChannelEvent(WebRtcFileChannelEvent.Adding(id))
+                if (openedAtCreation(tracked)) onFileChannelOpen(session, tracked)
             }
             AppLog.debug(
                 component = LogComponent.WEBRTC_BACKEND,
@@ -286,9 +361,7 @@ internal class DefaultWebRtcBackend(
         val session = sessions.value[channel.peer]
         if (session != null) {
             session.signalMutex.withLock {
-                session.takeFileChannel(channel.label)?.let { rtc ->
-                    closeQuietly("file channel ${channel.label}") { rtc.close() }
-                }
+                session.fileChannel(channel.label)?.let { session.retire(it) }
             }
         }
         AppLog.debug(
@@ -303,15 +376,15 @@ internal class DefaultWebRtcBackend(
         check(localDevice != null) { "WebRTC backend must be started before sending file frame" }
         requirePayloadFits(payload)
         val session = sessions.value[channel.peer] ?: error("Unknown target: ${channel.peer}")
-        if (session.fileChannel(channel.label)?.state != WebRtc.DataChannel.State.OPEN) {
+        if (session.fileChannel(channel.label)?.open != true) {
             awaitOpen(session.fileChannelOpen(channel.label), "File channel ${channel.label}", session.remotePeer)
         }
-        val openChannel = session.fileChannel(channel.label)
-            ?: error("No file channel ${channel.label} available for target: ${channel.peer}")
-        check(openChannel.state == WebRtc.DataChannel.State.OPEN) {
-            "File data channel is not open for target: ${channel.peer}"
+        session.signalMutex.withLock {
+            check(!session.disposed.value) { "WebRTC session to ${channel.peer} closed" }
+            val open = session.fileChannel(channel.label)?.takeIf { it.open }
+                ?: error("File data channel ${channel.label} is not open for target: ${channel.peer}")
+            open.rtc.send(payload)
         }
-        openChannel.send(payload)
         AppLog.debug(
             component = LogComponent.WEBRTC_BACKEND,
             event = LogEvent.SIGNAL_OUTBOUND_EMITTED,
@@ -327,12 +400,12 @@ internal class DefaultWebRtcBackend(
     override suspend fun awaitBufferedBelow(channel: FileChannelId, thresholdBytes: Long) {
         require(thresholdBytes >= 0) { "threshold must be >= 0" }
         val session = sessions.value[channel.peer] ?: return
-        // The low-threshold event fires when the amount crosses this threshold.
-        session.fileChannel(channel.label)?.setBufferedAmountLowThreshold(thresholdBytes)
+        // The low-threshold event fires when the amount crosses this threshold (a plain field, no native call).
+        session.fileChannel(channel.label)?.rtc?.setBufferedAmountLowThreshold(thresholdBytes)
         fileInbox?.awaitBufferedBelow(channel, thresholdBytes) {
-            // Read under the session lock: closes and teardown close the channel under it.
+            // Under the session lock: a channel is retired or freed only under it.
             session.signalMutex.withLock {
-                if (session.disposed.value) null else session.fileChannel(channel.label)?.bufferedAmount
+                if (session.disposed.value) null else session.fileChannel(channel.label)?.rtc?.bufferedAmount
             }
         }
     }
@@ -353,6 +426,8 @@ internal class DefaultWebRtcBackend(
 
         session.signalMutex.withLock {
             if (session.disposed.value) return@withLock
+            // Candidates that came before this offer wait with the rest until it is applied.
+            session.pendingIceCandidates += takeEarlyIce(remote)
             val pc = session.peerConnection
             val state = pc.signalingState.value
 
@@ -382,10 +457,7 @@ internal class DefaultWebRtcBackend(
                 // An envelope channel still negotiating goes with the rolled-back offer: the
                 // remote's own channel arrives with its offer. An open one carries the session
                 // and survives renegotiation.
-                if (!session.envelopeIsOpen()) {
-                    session.disposeEnvelopeChannel()
-                    session.envelopeChannelOpen = CompletableDeferred()
-                }
+                if (!session.envelopeIsOpen()) session.envelope?.let { session.retire(it) }
             }
 
             // A renegotiation of a live session keeps it CONNECTED: only a session whose envelope
@@ -447,8 +519,12 @@ internal class DefaultWebRtcBackend(
 
     private suspend fun handleRemoteIce(signal: WebRtcSignal) {
         val remote = signal.source
-        val session = sessions.value[remote] ?: return
         val candidate = decodeIceCandidate(signal.payload) ?: return
+        val session = sessions.value[remote]
+        if (session == null) {
+            keepEarlyIce(remote, candidate)
+            return
+        }
         session.signalMutex.withLock {
             if (session.disposed.value) return@withLock
             if (session.remoteDescriptionApplied) {
@@ -465,22 +541,27 @@ internal class DefaultWebRtcBackend(
         }
     }
 
-    private suspend fun teardownRemote(remote: PeerId, reason: String, rejected: Boolean = false) {
-        val session = removeSession(remote) ?: return
-        session.signalMutex.withLock {
-            session.dispose()
-            if (rejected) {
-                emitSessionEvent(WebRtcSessionEvent.Rejected(session.remotePeer, reason))
-            } else {
-                emitSessionEvent(WebRtcSessionEvent.Closed(session.remotePeer))
-            }
+    private fun keepEarlyIce(peer: PeerId, candidate: WebRtc.IceCandidate) {
+        val current = config.value
+        val now = TimeSource.Monotonic.markNow()
+        earlyIce.update { all ->
+            val kept = all[peer].orEmpty().filter { it.received.elapsedNow() < current.earlyIceWindow }
+            all + (peer to (kept + EarlyIceCandidate(candidate, now)).takeLast(current.earlyIceMaxPerPeer))
         }
-        AppLog.info(
+        AppLog.debug(
             component = LogComponent.WEBRTC_BACKEND,
-            event = LogEvent.SESSION_STATE_CHANGED,
-            message = "Tore down session",
-            fields = mapOf("peer" to remote, "reason" to reason),
+            event = LogEvent.SIGNAL_INBOUND_HANDLED,
+            message = "Kept an ICE candidate that arrived before its offer",
+            fields = mapOf("peer" to peer),
         )
+    }
+
+    /** [peer]'s early candidates still within the window; the rest are dropped with them. */
+    private fun takeEarlyIce(peer: PeerId): List<WebRtc.IceCandidate> {
+        val window = config.value.earlyIceWindow
+        return earlyIce.getAndUpdate { it - peer }[peer].orEmpty()
+            .filter { it.received.elapsedNow() < window }
+            .map { it.candidate }
     }
 
     private suspend fun drainPendingIce(session: Session) {
@@ -543,19 +624,23 @@ internal class DefaultWebRtcBackend(
         )
     }
 
+    /**
+     * Ends [session] as failed. Deferred like [endSessionLater]: callers may run inside the session's own
+     * scope (its negotiation collector), which [Session.dispose] waits for.
+     */
     private fun failSession(session: Session, reason: String) =
-        endSession(session, WebRtcSessionEvent.Failed(peer = session.remotePeer, reason = reason))
+        endSessionLater(session, WebRtcSessionEvent.Failed(peer = session.remotePeer, reason = reason))
 
-    /** Forgets [session] (unless already replaced), closes it and reports [event]. */
-    private fun endSession(session: Session, event: WebRtcSessionEvent) {
+    /** Forgets [session] (unless already replaced), frees it and reports [event]. Under its lock. */
+    private suspend fun endSession(session: Session, event: WebRtcSessionEvent) {
         sessions.update { if (it[session.remotePeer] === session) it - session.remotePeer else it }
         session.dispose()
         emitSessionEvent(event)
     }
 
     /**
-     * Ends [session] from one of its own events: a broken connection is never reused, so the link keeper's
-     * re-open builds a fresh one. Runs outside the event handler (which must not suspend), under the lock.
+     * Ends [session] from one of its own events or callers: a broken connection is never reused, so the link
+     * keeper's re-open builds a fresh one. Runs in the backend scope, under the session's lock.
      */
     private fun endSessionLater(session: Session, event: WebRtcSessionEvent) {
         scope?.launch {
@@ -564,8 +649,8 @@ internal class DefaultWebRtcBackend(
     }
 
     /** New ICE credentials on the next offer: the negotiation-needed it raises renegotiates the session. */
-    private fun restartIce(session: Session, reason: String) {
-        if (session.disposed.value) return
+    private suspend fun restartIce(session: Session, reason: String) = session.signalMutex.withLock {
+        if (session.disposed.value) return@withLock
         AppLog.info(
             component = LogComponent.WEBRTC_BACKEND,
             event = LogEvent.SESSION_STATE_CHANGED,
@@ -575,7 +660,6 @@ internal class DefaultWebRtcBackend(
         try {
             session.peerConnection.restartIce()
         } catch (e: Exception) {
-            // Closed under us: the session's own events end it.
             AppLog.debug(
                 component = LogComponent.WEBRTC_BACKEND,
                 event = LogEvent.SESSION_STATE_CHANGED,
@@ -591,10 +675,11 @@ internal class DefaultWebRtcBackend(
 
     /** Builds [peer]'s connection and subscribes to its events; the caller holds [sessionCreation]. */
     private suspend fun createSession(peer: PeerId): Session {
+        check(accepting) { "WebRTC backend is stopping" }
         val local = requireNotNull(localDevice) { "WebRTC backend is not started" }
         val backendScope = requireNotNull(scope) { "WebRTC backend is not started" }
         val currentEngine = requireNotNull(engine) { "WebRTC engine is not available" }
-        val iceServers = config.value.iceServers.map { WebRtc.IceServer(it.urls, it.username, it.password) }
+        val iceServers = config.value.iceServers.map { it.toKtor() }
         val pc = currentEngine.createPeerConnection {
             this.iceServers = iceServers
             // Event flows emit without suspending: a deep replay buffer keeps a busy collector from losing any.
@@ -629,7 +714,10 @@ internal class DefaultWebRtcBackend(
         session.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             pc.state.collect { state ->
                 when (state) {
-                    WebRtc.ConnectionState.CONNECTING -> emitSessionEvent(WebRtcSessionEvent.Connecting(peer))
+                    // An ICE restart passes through CONNECTING too: a session whose envelope channel is
+                    // open stays CONNECTED (the hasSession contract), only a new one is connecting.
+                    WebRtc.ConnectionState.CONNECTING ->
+                        if (!session.envelopeIsOpen()) emitSessionEvent(WebRtcSessionEvent.Connecting(peer))
 
                     // Deliberately no Connected here: the connection reaching CONNECTED precedes the
                     // envelope channel opening, and Connected means the channel can carry data (see
@@ -670,66 +758,69 @@ internal class DefaultWebRtcBackend(
     }
 
     /**
-     * One data channel event. Never suspends: the connection emits without waiting. Ktor reports a
-     * channel the remote opened only by its Open event, so an Open for a channel we don't hold is an
-     * inbound one.
+     * One data channel event. Never suspends (the connection emits without waiting) and never calls into a
+     * channel we track: labels and open state come from [Session]'s cache, since a tracked channel may be
+     * retired or freed on another thread. Only an Open for a channel we don't track yet reads its label:
+     * nothing frees a channel before it is tracked. Ktor reports a channel the remote opened only by its
+     * Open event, so such an Open is an inbound channel's (or, rarely, one of ours not tracked yet).
      */
     private fun onDataChannelEvent(session: Session, event: DataChannelEvent) {
-        val channel = event.channel
-        val label = channel.label
-        val isFile = label.startsWith(FILE_CHANNEL_PREFIX)
+        val rtc = event.channel
+        val tracked = session.lookup(rtc)
         when (event) {
-            is DataChannelEvent.Open -> when {
-                isFile -> {
-                    if (session.fileChannel(label) !== channel && !adoptInboundFileChannel(session, channel)) return
-                    session.fileChannelOpen(label).complete(Unit)
-                    emitFileChannelEvent(WebRtcFileChannelEvent.Active(FileChannelId(session.remotePeer, label)))
+            is DataChannelEvent.Open -> {
+                if (tracked != null) {
+                    // One of ours, retired while its Open was on the way, or already seen open at creation.
+                    if (session.isRetired(rtc) || tracked.open) return
+                    tracked.open = true
+                    when {
+                        tracked.label.startsWith(FILE_CHANNEL_PREFIX) -> onFileChannelOpen(session, tracked)
+                        // An envelope channel the remote's replaced is still read, but no longer reported.
+                        tracked === session.envelope -> onEnvelopeOpen(session)
+                    }
+                    return
                 }
+                val label = rtc.label
+                when {
+                    label.startsWith(FILE_CHANNEL_PREFIX) -> adoptInboundFileChannel(session, session.track(rtc, label))
+                    label.startsWith(ENVELOPE_CHANNEL_PREFIX) -> adoptInboundEnvelopeChannel(
+                        session,
+                        session.track(rtc, label)
+                    )
 
-                label.startsWith(ENVELOPE_CHANNEL_PREFIX) -> {
-                    if (session.envelopeChannel !== channel) {
-                        // One of ours, dropped by a rollback while its Open was on the way.
-                        if (channel.state != WebRtc.DataChannel.State.OPEN) return
-                        if (session.disposed.value) return closeQuietly("envelope channel") { channel.close() }
-                        AppLog.debug(
+                    else -> {
+                        AppLog.warn(
                             component = LogComponent.WEBRTC_BACKEND,
                             event = LogEvent.SESSION_STATE_CHANGED,
-                            message = "Attached inbound envelope channel",
+                            message = "Closed an inbound data channel of unknown kind",
                             fields = mapOf("peer" to session.remotePeer, "label" to label),
                         )
-                        attachEnvelopeChannel(session, channel)
+                        session.retire(session.track(rtc, label))
                     }
-                    session.envelopeChannelOpen.complete(Unit)
-                    // Align session events with the hasSession contract: Connected means the
-                    // envelope channel can carry data, not just that the connection is up.
-                    emitSessionEvent(WebRtcSessionEvent.Connected(session.remotePeer))
-                }
-
-                else -> {
-                    AppLog.warn(
-                        component = LogComponent.WEBRTC_BACKEND,
-                        event = LogEvent.SESSION_STATE_CHANGED,
-                        message = "Closed an inbound data channel of unknown kind",
-                        fields = mapOf("peer" to session.remotePeer, "label" to label),
-                    )
-                    closeQuietly("unknown channel $label") { channel.close() }
                 }
             }
 
-            is DataChannelEvent.Closed -> when {
-                // The reader drains what the channel received, then closes the inbound side.
-                isFile -> session.forgetFileChannel(label, channel)
-
-                // The envelope channel is the session's usability predicate (hasSession reads its
-                // state), so losing it ends the session: it surfaces as Closed rather than a stale
-                // CONNECTED, and the next open builds a fresh connection. Explicit teardowns stop
-                // these collectors before closing, so they cannot double-emit.
-                session.envelopeChannel === channel ->
+            is DataChannelEvent.Closed -> {
+                if (tracked == null) return
+                tracked.open = false
+                // The envelope channel is the session's usability predicate (hasSession reads it), so losing
+                // it ends the session: it surfaces as Closed rather than a stale CONNECTED, and the next open
+                // builds a fresh connection. Explicit teardowns stop this collector first, so no double emit.
+                if (tracked === session.envelope) {
                     endSessionLater(session, WebRtcSessionEvent.Closed(session.remotePeer))
+                    return
+                }
+                // A file channel's reader drains what it received, then closes the inbound side. Ours or the
+                // remote's close, the native object is freed now that its Closed has arrived.
+                session.scope.launch { session.signalMutex.withLock { session.free(tracked) } }
             }
 
-            is DataChannelEvent.BufferedAmountLow -> if (isFile && session.fileChannel(label) === channel) {
-                fileInbox?.bufferedAmountChanged(FileChannelId(session.remotePeer, label), channel.bufferedAmount)
+            is DataChannelEvent.BufferedAmountLow -> if (tracked != null && session.fileChannel(tracked.label) === tracked) {
+                // The threshold is a plain field: the event means the amount dropped to it.
+                fileInbox?.bufferedAmountChanged(
+                    FileChannelId(session.remotePeer, tracked.label),
+                    rtc.bufferedAmountLowThreshold,
+                )
             }
 
             is DataChannelEvent.Closing, is DataChannelEvent.Error -> Unit
@@ -737,59 +828,92 @@ internal class DefaultWebRtcBackend(
     }
 
     /**
-     * Takes over a file channel the remote opened; false when there is nothing to take. Its reliability is
-     * not checked: we create every file channel reliable (see [applyKind]), and a peer that opens a lossy one
-     * only stalls its own fetch, which the block list and the stall trigger already handle.
+     * Whether [channel], just created, is open already: on a connection whose transport is up, the stack opens
+     * a new channel inside the create call, before Ktor observes it, so no Open event follows. Read once,
+     * under the session lock, while the channel is surely alive.
      */
-    private fun adoptInboundFileChannel(session: Session, channel: WebRtcDataChannel): Boolean {
-        // One of ours, closed while its Open was on the way: nothing to adopt.
-        if (channel.state != WebRtc.DataChannel.State.OPEN) return false
+    private fun openedAtCreation(channel: Session.Tracked): Boolean {
+        if (channel.open || channel.rtc.state != WebRtc.DataChannel.State.OPEN) return false
+        channel.open = true
+        return true
+    }
+
+    private fun onEnvelopeOpen(session: Session) {
+        session.envelopeChannelOpen.complete(Unit)
+        // Align session events with the hasSession contract: Connected means the envelope channel can carry
+        // data, not just that the connection is up.
+        emitSessionEvent(WebRtcSessionEvent.Connected(session.remotePeer))
+    }
+
+    private fun onFileChannelOpen(session: Session, channel: Session.Tracked) {
+        session.fileChannelOpen(channel.label).complete(Unit)
+        emitFileChannelEvent(WebRtcFileChannelEvent.Active(FileChannelId(session.remotePeer, channel.label)))
+    }
+
+    /** Takes over the envelope channel the remote opened (it replaces ours if we had one). */
+    private fun adoptInboundEnvelopeChannel(session: Session, channel: Session.Tracked) {
+        if (session.disposed.value) {
+            // Freed with the session once its collectors stop.
+            session.retire(channel)
+            return
+        }
+        AppLog.debug(
+            component = LogComponent.WEBRTC_BACKEND,
+            event = LogEvent.SESSION_STATE_CHANGED,
+            message = "Attached inbound envelope channel",
+            fields = mapOf("peer" to session.remotePeer, "label" to channel.label),
+        )
+        attachEnvelopeChannel(session, channel)
+        channel.open = true
+        onEnvelopeOpen(session)
+    }
+
+    /**
+     * Takes over a file channel the remote opened. Its reliability is not checked: we create every file
+     * channel reliable (see [fileChannel]), and a peer that opens a lossy one only stalls its own fetch,
+     * which the block list and the stall trigger already handle.
+     */
+    private fun adoptInboundFileChannel(session: Session, channel: Session.Tracked) {
         AppLog.debug(
             component = LogComponent.WEBRTC_BACKEND,
             event = LogEvent.SESSION_STATE_CHANGED,
             message = "Attached inbound file channel",
             fields = mapOf("peer" to session.remotePeer, "label" to channel.label),
         )
-        if (!attachFileChannel(session, channel)) return false
+        if (!attachFileChannel(session, channel)) return
+        channel.open = true
         emitFileChannelEvent(WebRtcFileChannelEvent.Adding(FileChannelId(session.remotePeer, channel.label)))
-        return true
+        onFileChannelOpen(session, channel)
     }
 
     /** Makes [channel] [session]'s envelope channel and starts reading it. */
-    private fun attachEnvelopeChannel(session: Session, channel: WebRtcDataChannel) {
-        session.setEnvelopeChannel(channel)
-        val local = requireNotNull(localDevice)
+    private fun attachEnvelopeChannel(session: Session, channel: Session.Tracked) {
+        session.setEnvelope(channel)
         session.scope.launch {
-            for (message in channel) {
+            for (message in channel.rtc) {
                 val bytes = message.binaryOrNull() ?: continue
-                incomingDataFlow.emit(
-                    WebRtcDataFrame(
-                        source = session.remotePeer,
-                        target = local,
-                        dataType = WebRtcDataType.ENVELOPE_BINARY,
-                        payload = bytes,
-                    )
-                )
+                incomingDataFlow.emit(WebRtcEnvelopeFrame(source = session.remotePeer, payload = bytes))
             }
         }
     }
 
     /**
-     * Tracks [channel] as one of [session]'s file channels and feeds its messages to the inbox. False
-     * (and the channel closed) when the session or the backend is already torn down.
+     * Makes [channel] one of [session]'s file channels and feeds its messages to the inbox. False (and the
+     * channel retired) when the session or the backend is already torn down.
      */
-    private fun attachFileChannel(session: Session, channel: WebRtcDataChannel): Boolean {
+    private fun attachFileChannel(session: Session, channel: Session.Tracked): Boolean {
         val id = FileChannelId(session.remotePeer, channel.label)
         val inbox = fileInbox
-        if (inbox == null || !session.putFileChannel(channel)) {
-            // Nothing will ever read it.
-            closeQuietly("file channel ${channel.label}") { channel.close() }
+        if (inbox == null || session.disposed.value) {
+            // Nothing will ever read it; it is freed with the session.
+            session.retire(channel)
             return false
         }
+        session.putFileChannel(channel)
         inbox.open(id) { emitFileChannelEvent(WebRtcFileChannelEvent.Removed(id)) }
         session.scope.launch {
             try {
-                for (message in channel) {
+                for (message in channel.rtc) {
                     val bytes = message.binaryOrNull() ?: continue
                     if (!inbox.deliver(id, bytes)) {
                         AppLog.debug(
@@ -866,7 +990,8 @@ internal class DefaultWebRtcBackend(
 
     /**
      * One remote device's connection and its channels. [scope] runs its event collectors and channel
-     * readers; [dispose] cancels it before closing anything, so a teardown never reports itself.
+     * readers; [dispose] stops them before freeing anything, so a teardown never reports itself and no
+     * collector touches a freed object.
      */
     private class Session(
         val remotePeer: PeerId,
@@ -876,14 +1001,25 @@ internal class DefaultWebRtcBackend(
         val signalMutex = Mutex()
         val disposed = MutableStateFlow(false)
 
+        /** One data channel we hold: its label, read once while alive, and our own view of whether it is open. */
+        class Tracked(val rtc: WebRtcDataChannel, val label: String) {
+            @Volatile
+            var open: Boolean = false
+        }
+
+        // Every channel this session holds, including retired ones not freed yet, by identity: the event
+        // handler finds labels here instead of asking the (maybe freed) channel.
+        private val known = MutableStateFlow<Map<WebRtcDataChannel, Tracked>>(emptyMap())
+
+        // Shut and waiting for their Closed event to be freed.
+        private val retired = MutableStateFlow<Set<WebRtcDataChannel>>(emptySet())
+
+        /** The current envelope channel; one it replaced stays in [known] until freed. */
         @Volatile
-        var envelopeChannel: WebRtcDataChannel? = null
+        var envelope: Tracked? = null
             private set
 
-        // Envelope channels replaced by an inbound one: still open and read, closed with the session.
-        private val replacedEnvelopeChannels = MutableStateFlow<List<WebRtcDataChannel>>(emptyList())
-
-        private val fileChannels = MutableStateFlow<Map<String, WebRtcDataChannel>>(emptyMap())
+        private val fileChannels = MutableStateFlow<Map<String, Tracked>>(emptyMap())
         private val fileChannelOpens = MutableStateFlow<Map<String, CompletableDeferred<Unit>>>(emptyMap())
 
         @Volatile
@@ -891,77 +1027,100 @@ internal class DefaultWebRtcBackend(
 
         // Guarded by signalMutex.
         val pendingIceCandidates = mutableListOf<WebRtc.IceCandidate>()
+
+        // An atomic flag, also written outside signalMutex.
         val renegotiationPending = MutableStateFlow(false)
 
-        @Volatile
-        var envelopeChannelOpen: CompletableDeferred<Unit> = CompletableDeferred()
+        /** Completed by the session's first envelope channel Open, ours or the remote's; failed on dispose. */
+        val envelopeChannelOpen = CompletableDeferred<Unit>()
 
         /** The pending ICE restart of a connection that went DISCONNECTED; cancelled when it reconnects. */
         @Volatile
         var disconnectGrace: Job? = null
 
-        fun envelopeIsOpen(): Boolean = envelopeChannel?.state == WebRtc.DataChannel.State.OPEN
+        fun track(rtc: WebRtcDataChannel, label: String): Tracked =
+            Tracked(rtc, label).also { tracked -> known.update { it + (rtc to tracked) } }
 
-        fun setEnvelopeChannel(channel: WebRtcDataChannel) {
-            envelopeChannel?.let { old -> replacedEnvelopeChannels.update { it + old } }
-            envelopeChannel = channel
+        fun lookup(rtc: WebRtcDataChannel): Tracked? = known.value[rtc]
+
+        fun isRetired(rtc: WebRtcDataChannel): Boolean = rtc in retired.value
+
+        fun envelopeIsOpen(): Boolean = envelope?.open == true
+
+        fun setEnvelope(channel: Tracked) {
+            envelope = channel
         }
 
-        fun disposeEnvelopeChannel() {
-            val channel = envelopeChannel ?: return
-            envelopeChannel = null
-            closeQuietly("envelope channel") { channel.close() }
-        }
-
-        fun fileChannel(label: String): WebRtcDataChannel? = fileChannels.value[label]
+        fun fileChannel(label: String): Tracked? = fileChannels.value[label]
 
         fun fileChannelOpen(label: String): CompletableDeferred<Unit> {
             val fresh = CompletableDeferred<Unit>()
             return fileChannelOpens.updateAndGet { if (label in it) it else it + (label to fresh) }[label] ?: fresh
         }
 
-        /** False once the session is disposed: a channel attached after that is never tracked. */
-        fun putFileChannel(channel: WebRtcDataChannel): Boolean {
-            if (disposed.value) return false
+        fun putFileChannel(channel: Tracked) {
             fileChannels.update { it + (channel.label to channel) }
             fileChannelOpen(channel.label)
-            // A dispose that raced the put has already swept the map: sweep this one too.
-            if (disposed.value) {
-                takeFileChannel(channel.label)?.let { closeQuietly("file channel ${it.label}") { it.close() } }
-                return false
+        }
+
+        /**
+         * Shuts [channel] (it stops sending and receiving) and drops it from the session, but keeps its native
+         * object until its Closed event ([free]) or the session ([dispose]): the event handler may still be
+         * looking at it. Under [signalMutex], or on the event collector for a channel only it knows.
+         */
+        fun retire(channel: Tracked) {
+            channel.open = false
+            forget(channel)
+            retired.update { it + channel.rtc }
+            closeQuietly("channel ${channel.label}") { channel.rtc.closeTransport() }
+        }
+
+        /** Frees [channel]'s native object after its Closed event. Under [signalMutex]. */
+        fun free(channel: Tracked) {
+            if (disposed.value || known.value[channel.rtc] !== channel) return
+            forget(channel)
+            known.update { it - channel.rtc }
+            retired.update { it - channel.rtc }
+            closeQuietly("channel ${channel.label}") { channel.rtc.close() }
+        }
+
+        private fun forget(channel: Tracked) {
+            if (envelope === channel) envelope = null
+            if (fileChannels.value[channel.label] === channel) {
+                fileChannels.update { it - channel.label }
+                fileChannelOpens.update { it - channel.label }
             }
-            return true
         }
 
-        fun takeFileChannel(label: String): WebRtcDataChannel? {
-            fileChannelOpens.update { it - label }
-            return fileChannels.getAndUpdate { it - label }[label]
-        }
-
-        /** Drops [label] if it is still [channel] (a reopened label keeps its new channel). */
-        fun forgetFileChannel(label: String, channel: WebRtcDataChannel) {
-            if (fileChannels.value[label] === channel) takeFileChannel(label)
-        }
-
-        /** Closes everything; the channel readers close their inbound sides as they stop. */
-        fun dispose() {
+        /**
+         * Stops the collectors and readers, then frees every channel and the connection. Under [signalMutex]
+         * (no send runs meanwhile) and never from [scope] itself, which it waits for.
+         */
+        suspend fun dispose() {
             if (!disposed.compareAndSet(expect = false, update = true)) return
-            scope.cancel()
-            disposeEnvelopeChannel()
-            for (channel in replacedEnvelopeChannels.getAndUpdate { emptyList() }) {
-                closeQuietly("envelope channel") { channel.close() }
+            scope.coroutineContext[Job]?.cancelAndJoin()
+            // Senders waiting for a channel to open fail now instead of at their timeout.
+            val closed = IllegalStateException("WebRTC session to $remotePeer closed")
+            envelopeChannelOpen.completeExceptionally(closed)
+            fileChannelOpens.getAndUpdate { emptyMap() }.values.forEach { it.completeExceptionally(closed) }
+            envelope = null
+            fileChannels.value = emptyMap()
+            retired.value = emptySet()
+            for ((rtc, channel) in known.getAndUpdate { emptyMap() }) {
+                closeQuietly("channel ${channel.label}") { rtc.close() }
             }
-            for ((label, channel) in fileChannels.getAndUpdate { emptyMap() }) {
-                closeQuietly("file channel $label") { channel.close() }
-            }
-            fileChannelOpens.value = emptyMap()
             closeQuietly("peer connection") { peerConnection.close() }
         }
 
         suspend fun drainEnvelopeChannel(timeout: Duration) {
-            val channel = envelopeChannel ?: return
             withTimeoutOrNull(timeout) {
-                while (channel.bufferedAmount > 0) delay(10.milliseconds)
+                while (true) {
+                    val buffered = signalMutex.withLock {
+                        if (disposed.value) null else envelope?.rtc?.bufferedAmount
+                    } ?: break
+                    if (buffered <= 0) break
+                    delay(10.milliseconds)
+                }
             }
         }
     }
@@ -992,47 +1151,24 @@ private inline fun closeQuietly(what: String, close: () -> Unit) {
 }
 
 /**
- * Channel parameters per kind. File channels are always reliable (ordered, no retransmit or lifetime
- * limit) whatever [config] says; the envelope channel follows [config]. Messages a channel receives
- * wait in an unbounded buffer, never dropped: the file fetch's credit window bounds what a peer sends.
+ * Envelope channel parameters: ordering and loss limits follow [config]. Messages a channel receives
+ * wait in an unbounded buffer, never dropped.
  */
-internal fun WebRtcDataChannelOptions.applyKind(config: WebRtcBackendConfig, dataType: WebRtcDataType) {
-    when (dataType) {
-        WebRtcDataType.FILE_DATA -> ordered = true
-
-        WebRtcDataType.ENVELOPE_BINARY -> {
-            ordered = config.orderedDataChannel
-            maxRetransmits = config.maxRetransmits
-            maxPacketLifeTime = config.maxPacketLifeTimeMs?.milliseconds
-        }
-    }
+internal fun WebRtcDataChannelOptions.envelopeChannel(config: WebRtcBackendConfig) {
+    ordered = config.orderedDataChannel
+    maxRetransmits = config.maxRetransmits
+    maxPacketLifeTime = config.maxPacketLifeTimeMs?.milliseconds
     receiveOptions = { capacity = Channel.UNLIMITED }
 }
 
-/** ICE candidate wire form inside a SIGNAL: `u16 midLength, mid, i32 mLineIndex, i32 sdpLength, sdp`. */
-internal fun encodeIceCandidate(candidate: WebRtc.IceCandidate): ByteArray {
-    val mid = candidate.sdpMid.encodeToByteArray()
-    val sdp = candidate.candidate.encodeToByteArray()
-    val writer = ByteWriter(2 + mid.size + 4 + 4 + sdp.size)
-    writer.writeShort(mid.size)
-    writer.writeBytes(mid)
-    writer.writeInt(candidate.sdpMLineIndex)
-    writer.writeInt(sdp.size)
-    writer.writeBytes(sdp)
-    return writer.toByteArray()
+/**
+ * File channel parameters: always reliable (ordered, no retransmit or lifetime limit) whatever the
+ * config says. Messages a channel receives wait in an unbounded buffer, never dropped: the file
+ * fetch's credit window bounds what a peer sends.
+ */
+internal fun WebRtcDataChannelOptions.fileChannel() {
+    ordered = true
+    receiveOptions = { capacity = Channel.UNLIMITED }
 }
 
-/** Null for a malformed candidate (it is dropped, as a refused one would be). */
-internal fun decodeIceCandidate(bytes: ByteArray): WebRtc.IceCandidate? =
-    try {
-        val reader = ByteReader(bytes)
-        val mid = reader.readBytes(reader.readShort()).decodeToString()
-        val mLineIndex = reader.readInt()
-        val sdpLength = reader.readInt()
-        require(sdpLength >= 0) { "negative sdp length" }
-        val sdp = reader.readBytes(sdpLength).decodeToString()
-        reader.requireFullyRead()
-        WebRtc.IceCandidate(candidate = sdp, sdpMid = mid, sdpMLineIndex = mLineIndex)
-    } catch (e: Exception) {
-        null
-    }
+private fun WebRtcIceServerConfig.toKtor() = WebRtc.IceServer(urls, username, password)

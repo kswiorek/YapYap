@@ -110,7 +110,10 @@ leak its dependencies).
 Entry points: `OrchestratorFactory` and its dev option `LoopbackTransport` (both in `org.yapyap.wiring`, which
 picks the backends), and from the `org.yapyap.orchestrator` root package `Orchestrator`, `OrchestratorState`,
 `BootProgress`, `BootPhase`, `NodeMode`, `SetupIntent`, `SetupResult`, `BootstrapEndpoint`, `OnboardingState`,
-`ResetReason` and the transport-status types. Then the `runtime.*` service
+`ResetReason` and the transport-status types: `Orchestrator.transportStatus` (`LocalTransportStatus`, the Tor side) and
+`Orchestrator.directLinkStatus` (`DirectLinkStatus`: whether direct WebRTC connections can form on this network; large
+files only travel over direct connections, messages never depend on it). Both are device-local, also available to
+headless relays. Then the `runtime.*` service
 interfaces (`MessagingService` with `Message`/`PickedFile`/`FileSource`/`OutgoingSend`/`OutgoingSendState`/
 `SendMessageResult`/
 `SendRefusal`, `MessageDisplayItem` with `MessageAttachment`/`MediaSize`/`ThreadSummary`, `MessageSearchHit`/`MessageSearchPage`/`SearchCursor`/`SearchTerms`, `FileTransferService` with

@@ -13,7 +13,6 @@ internal sealed class TransportException(message: String) : Exception(message) {
 
     sealed class WebRtcException(message: String) : TransportException(message) {
         class WrongTargetException(peerId: PeerId) : WebRtcException("Wrong target peerId: $peerId")
-        class DecodeError(message: String) : WebRtcException(message)
     }
 
     sealed class TorException(message: String) : TransportException(message) {

@@ -66,7 +66,7 @@ internal class LargeFileMux(
     private suspend fun routeEvent(event: WebRtcFileChannelEvent) {
         when (event) {
             is WebRtcFileChannelEvent.Adding, is WebRtcFileChannelEvent.Active -> Unit
-            is WebRtcFileChannelEvent.Removed, is WebRtcFileChannelEvent.Failed -> {
+            is WebRtcFileChannelEvent.Removed -> {
                 channels.requesterForChannel(event.channel)?.onChannelGone()
                 holder.onChannelGone(event.channel)
             }

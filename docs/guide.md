@@ -87,8 +87,8 @@ lose the boundary that matters most here: who knows about devices and packets, a
   branches on a room, never looks at the DAG or membership, and never decides what content to send. When it needs
   content it does not own (the frontiers it
   advertises in a ping), it asks through an interface it declares itself, implemented by the orchestrator.
-- Folds transport health into its own `LocalLinkStatus` (`Presence.localLinkStatus`); transport types stop at the
-  router.
+- Folds transport health into its own vocabulary: Tor's into `LocalLinkStatus` (`Presence.localLinkStatus`), the
+  WebRTC reachability probe into `DirectReach` (`Presence.directReach`); transport types stop at the router.
 - Beside the outbox it owns a direct channel path: large files are pulled over per-fetch WebRTC data channels (fetch
   frames straight between the transport channel and the file code, no envelopes, no outbox rows, no
   routing rows — files now, AV later). The same per-account vocabulary applies; devices and channels stay inside.

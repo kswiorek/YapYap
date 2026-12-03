@@ -14,11 +14,13 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.routing.link.LinkKeeper
 import org.yapyap.routing.router.AccountReach
+import org.yapyap.routing.router.DirectReach
 import org.yapyap.routing.router.LocalLinkStatus
 import org.yapyap.routing.router.Presence
 import org.yapyap.routing.router.RouterLifecycle
 import org.yapyap.routing.router.RouterService
 import org.yapyap.routing.router.RoutingContext
+import org.yapyap.routing.router.directReach
 import org.yapyap.routing.router.localLinkStatus
 import org.yapyap.routing.store.PeerAvailabilityStore
 import kotlin.time.Instant
@@ -56,6 +58,9 @@ internal class PresenceService(
 
     override val localLinkStatus: StateFlow<LocalLinkStatus> = localLinkStatusFlow.asStateFlow()
 
+    private val directReachFlow = MutableStateFlow(directReach(ctx.webRtcTransport.reachability.value))
+    override val directReach: StateFlow<DirectReach> = directReachFlow.asStateFlow()
+
     override fun runIn(scope: CoroutineScope): List<Job> = listOf(
         scope.launch {
             combine(
@@ -64,6 +69,9 @@ internal class PresenceService(
                 ctx.torTransport.recovery,
                 ::localLinkStatus,
             ).collect { localLinkStatusFlow.value = it }
+        },
+        scope.launch {
+            ctx.webRtcTransport.reachability.collect { directReachFlow.value = directReach(it) }
         },
     )
 

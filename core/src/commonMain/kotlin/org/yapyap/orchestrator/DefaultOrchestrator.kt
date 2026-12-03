@@ -43,6 +43,9 @@ internal class DefaultOrchestrator(
     private val _transportStatus = MutableStateFlow<LocalTransportStatus>(INITIAL_TRANSPORT_STATUS)
     override val transportStatus: StateFlow<LocalTransportStatus> = _transportStatus.asStateFlow()
 
+    private val _directLinkStatus = MutableStateFlow(DirectLinkStatus.UNKNOWN)
+    override val directLinkStatus: StateFlow<DirectLinkStatus> = _directLinkStatus.asStateFlow()
+
     private val _bootProgress = MutableStateFlow(BootProgress(BootPhase.STARTING, 0, 0))
     override val bootProgress: StateFlow<BootProgress> = _bootProgress.asStateFlow()
 
@@ -142,6 +145,7 @@ internal class DefaultOrchestrator(
         current.node = node
         current.scope.launch { node.onboardingState.collect { _onboardingState.value = it } }
         current.scope.launch { node.transportStatus.collect { _transportStatus.value = it } }
+        current.scope.launch { node.directLinkStatus.collect { _directLinkStatus.value = it } }
         current.scope.launch { node.resetRequests.collect { enterResetRequired(it.reason, it.details) } }
         node.start { _bootProgress.value = it }
         // Announce presence + exchange room frontiers now that the ping consumers are
@@ -220,6 +224,7 @@ internal class DefaultOrchestrator(
         dataDirLock = null
         _onboardingState.value = OnboardingState.IDLE
         _transportStatus.value = INITIAL_TRANSPORT_STATUS
+        _directLinkStatus.value = DirectLinkStatus.UNKNOWN
         // Land in Stopped, not SetupRequired: the wiped vault is gone, and only start() can
         // reopen the directory (it recreates the schema and re-diagnoses into SetupRequired).
         // Drop the dead logger with it.

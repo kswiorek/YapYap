@@ -68,6 +68,7 @@ import org.yapyap.gui.state.TaskbarBadgeController
 import org.yapyap.gui.state.ThreadsController
 import org.yapyap.gui.state.roomKey
 import org.yapyap.gui.theme.yapColors
+import org.yapyap.orchestrator.DirectLinkStatus
 import org.yapyap.orchestrator.LocalTransportStatus
 import org.yapyap.orchestrator.OnboardingState
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
@@ -107,6 +108,7 @@ fun MainShell(
     session: YapSession,
     runtime: OrchestratorRuntime,
     transportStatus: LocalTransportStatus,
+    directLinkStatus: DirectLinkStatus,
     modifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
@@ -139,7 +141,7 @@ fun MainShell(
         LocalOpenLightbox provides openLightbox,
     ) {
         Box(modifier.fillMaxSize()) {
-            ShellContent(session, runtime, transportStatus, Modifier.fillMaxSize())
+            ShellContent(session, runtime, transportStatus, directLinkStatus, Modifier.fillMaxSize())
             lightbox?.let { Lightbox(it, fileActions, onClose = { lightbox = null }) }
         }
     }
@@ -150,6 +152,7 @@ private fun ShellContent(
     session: YapSession,
     runtime: OrchestratorRuntime,
     transportStatus: LocalTransportStatus,
+    directLinkStatus: DirectLinkStatus,
     modifier: Modifier,
 ) {
     val colors = yapColors
@@ -395,7 +398,7 @@ private fun ShellContent(
                 }
             }
             Column(Modifier.fillMaxSize()) {
-                TransportBanner(transportStatus)
+                TransportBanner(transportStatus, directLinkStatus)
                 NewcomerStatusBanner(
                     state = newcomerState,
                     onShowCode = pendingInvite?.let { { showInvite = true } },

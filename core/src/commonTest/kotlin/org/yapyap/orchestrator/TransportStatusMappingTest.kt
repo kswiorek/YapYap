@@ -1,5 +1,6 @@
 package org.yapyap.orchestrator
 
+import org.yapyap.routing.router.DirectReach
 import org.yapyap.routing.router.LinkProblem
 import org.yapyap.routing.router.LinkProblemKind
 import org.yapyap.routing.router.LinkRecoveryStep
@@ -8,6 +9,15 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class TransportStatusMappingTest {
+
+    @Test
+    fun directReach_mapsValueForValue() {
+        assertEquals(DirectLinkStatus.UNKNOWN, DirectReach.UNKNOWN.toDirectLinkStatus())
+        assertEquals(DirectLinkStatus.DIRECT, DirectReach.DIRECT.toDirectLinkStatus())
+        assertEquals(DirectLinkStatus.RESTRICTED, DirectReach.DIRECT_RESTRICTED.toDirectLinkStatus())
+        assertEquals(DirectLinkStatus.RELAYED_ONLY, DirectReach.RELAYED_ONLY.toDirectLinkStatus())
+        assertEquals(DirectLinkStatus.UNAVAILABLE, DirectReach.UNAVAILABLE.toDirectLinkStatus())
+    }
 
     @Test
     fun plainStates_mapOneToOne() {

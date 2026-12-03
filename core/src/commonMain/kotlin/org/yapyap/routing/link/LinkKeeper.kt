@@ -25,7 +25,6 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.transport.session.SessionPhase
 import org.yapyap.transport.session.SessionStatus
 import org.yapyap.transport.session.SessionTransport
-import org.yapyap.transport.session.disconnectedKeys
 import org.yapyap.transport.session.isTerminal
 import kotlin.concurrent.Volatile
 import kotlin.math.pow
@@ -50,6 +49,11 @@ internal data class LinkKeeperConfig(
     val minWait: Duration,
     /** Budgeted awaits re-issue the idempotent open at most this often (lost-signaling safety net). */
     val reopenCadence: Duration,
+    /**
+     * A link that dropped after being up this long is re-opened at once with its backoff
+     * cleared; one that dropped sooner counts as a failed open, so a flapping peer backs off.
+     */
+    val stableLinkAfter: Duration,
 )
 
 /** Result of a budgeted link request ([LinkKeeper.await]). Failure reasons are logged, not returned. */
@@ -64,10 +68,13 @@ internal sealed interface SessionOutcome {
  * sit in the path of the packets that need it.
  *
  * Each peer in [targets] without a link is opened when due; a failed open backs off
- * exponentially (with jitter) up to `maxRetryDelay`, and a link that drops is re-opened at
- * once. Nothing is attempted while [ready] is false; becoming ready (e.g. the network came
- * back) clears all backoff. Transport-agnostic: the transport-specific reactions go in
- * [onOpened] / [onFailed].
+ * exponentially (with jitter) up to `maxRetryDelay`. A link that drops after staying up for
+ * [LinkKeeperConfig.stableLinkAfter] is re-opened at once with its backoff cleared; one that
+ * drops sooner counts as one more failed open (a flapping peer backs off instead of being
+ * re-opened every few seconds), and being connected does not clear failures until the link has
+ * been up that long. Nothing is attempted while [ready] is false; becoming ready (e.g. the
+ * network came back) and a nudge with `resetBackoff` clear backoff. Transport-agnostic: the
+ * transport-specific reactions go in [onOpened] / [onFailed].
  *
  * The whole policy is the wiring. The router runs one instance for Tor (every active peer) and
  * one for WebRTC (only peers it is sure are online and expects traffic with — a WebRTC open
@@ -95,6 +102,9 @@ internal class LinkKeeper(
         var failures: Int = 0
         var nextAttemptAt: Instant = Instant.DISTANT_PAST
         var opening: Boolean = false
+
+        /** When the link we last saw up came up; null while it is down or not yet seen up. */
+        var connectedAt: Instant? = null
     }
 
     private val lock = Mutex()
@@ -114,8 +124,15 @@ internal class LinkKeeper(
                 }
             }
             launch {
-                // A link that drops is re-opened promptly, not after its old backoff.
-                sessions.sessionStates.disconnectedKeys().collect { peer -> nudge(peer, resetBackoff = true) }
+                // A link that was stable is re-opened promptly; one that flapped backs off.
+                // One collector for both edges, so a link's up is always handled before its drop.
+                var connected = emptySet<PeerId>()
+                sessions.sessionStates.collect { states ->
+                    val up = states.filterValues { it.phase == SessionPhase.CONNECTED }.keys
+                    (up - connected).forEach { peer -> linkUp(peer) }
+                    (connected - up).forEach { peer -> linkDropped(peer) }
+                    connected = up
+                }
             }
             val permits = Semaphore(config.value.maxConcurrentOpens)
             while (isActive) {
@@ -201,9 +218,43 @@ internal class LinkKeeper(
         }
     }
 
+    /** Notes when [peer]'s link came up, whoever opened it (an inbound link too). */
+    private suspend fun linkUp(peer: PeerId) {
+        lock.withLock {
+            peers.getOrPut(peer) { PeerState() }.apply { if (connectedAt == null) connectedAt = clock.now() }
+        }
+    }
+
+    private suspend fun linkDropped(peer: PeerId) {
+        lock.withLock {
+            val state = peers[peer] ?: return@withLock
+            val now = clock.now()
+            val upSince = state.connectedAt
+            state.connectedAt = null
+            if (upSince == null || now - upSince >= config.value.stableLinkAfter) {
+                state.clearBackoff()
+            } else {
+                state.recordFailure(backoff(state.failures + 1), now)
+            }
+        }
+        wakeups.trySend(Unit)
+    }
+
     private fun PeerState.clearBackoff() {
         failures = 0
         nextAttemptAt = Instant.DISTANT_PAST
+    }
+
+    private fun PeerState.recordFailure(wait: Duration, now: Instant) {
+        failures++
+        nextAttemptAt = now + wait
+    }
+
+    /** Notes a link we see up; failures survive until it has stayed up for `stableLinkAfter`. */
+    private fun PeerState.seenConnected(now: Instant) {
+        val upSince = connectedAt
+        if (upSince == null) connectedAt = now
+        else if (now - upSince >= config.value.stableLinkAfter) clearBackoff()
     }
 
     /** Starts every due open; returns when the next backed-off peer becomes due (null: none). */
@@ -219,7 +270,7 @@ internal class LinkKeeper(
                 when {
                     state.opening -> false
                     sessions.hasSession(peer) -> {
-                        state.clearBackoff()
+                        state.seenConnected(now)
                         false
                     }
 
@@ -242,7 +293,7 @@ internal class LinkKeeper(
     private suspend fun open(peer: PeerId) {
         if (sessions.hasSession(peer)) {
             // Came up on its own meanwhile (e.g. the peer dialed us): nothing opened, nothing to report.
-            lock.withLock { peers[peer]?.apply { clearBackoff(); opening = false } }
+            lock.withLock { peers[peer]?.apply { seenConnected(clock.now()); opening = false } }
             return
         }
         var outcome: SessionStatus? = null
@@ -276,15 +327,14 @@ internal class LinkKeeper(
         }
 
         if (connected) {
-            lock.withLock { peers[peer]?.apply { clearBackoff(); opening = false } }
+            lock.withLock { peers[peer]?.apply { connectedAt = clock.now(); opening = false } }
             runCatchingNonCancellation { onOpened(peer) }
         } else {
             val override = runCatchingNonCancellation { onFailed(peer, outcome) }
             val delay = lock.withLock {
                 val state = peers[peer] ?: return@withLock null
-                state.failures++
-                val wait = override ?: backoff(state.failures)
-                state.nextAttemptAt = clock.now() + wait
+                val wait = override ?: backoff(state.failures + 1)
+                state.recordFailure(wait, clock.now())
                 state.opening = false
                 wait
             }

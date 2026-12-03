@@ -13,7 +13,8 @@ import org.yapyap.logging.LogEvent
 import org.yapyap.routing.router.Presence
 
 /**
- * The node's [LocalTransportStatus], lifted from the router's [Router.localLinkStatus].
+ * The node's [LocalTransportStatus], lifted from the router's [Router.localLinkStatus], and its
+ * [DirectLinkStatus], lifted from [Presence.directReach].
  * Transitions are logged for headless operators (this — plus the log — is their status
  * UX); bootstrap percentages alone don't log, only a new kind or problem.
  */
@@ -23,10 +24,17 @@ internal class TransportStatusMonitor(
     private val _status = MutableStateFlow(INITIAL_TRANSPORT_STATUS)
     val status: StateFlow<LocalTransportStatus> = _status.asStateFlow()
 
-    private var job: Job? = null
+    private val _directLink = MutableStateFlow(DirectLinkStatus.UNKNOWN)
+    val directLink: StateFlow<DirectLinkStatus> = _directLink.asStateFlow()
+
+    private var torJob: Job? = null
+    private var directJob: Job? = null
 
     fun start(scope: CoroutineScope) {
-        job = scope.launch {
+        directJob = scope.launch {
+            presence.directReach.map { it.toDirectLinkStatus() }.collect { _directLink.value = it }
+        }
+        torJob = scope.launch {
             presence.localLinkStatus.map { it.toTransportStatus() }.collect { status ->
                 val previous = _status.value
                 if (status == previous) return@collect
@@ -48,7 +56,9 @@ internal class TransportStatusMonitor(
     }
 
     fun stop() {
-        job?.cancel()
-        job = null
+        torJob?.cancel()
+        torJob = null
+        directJob?.cancel()
+        directJob = null
     }
 }

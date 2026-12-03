@@ -166,12 +166,14 @@ sqldelight {
 val integrationTestsEnabled =
     (findProperty("integrationTests") as? String)?.equals("true", ignoreCase = true) == true
 
-tasks.withType<Test>().configureEach {
-    filter {
+// AbstractTestTask: the JVM and Android test tasks and the Kotlin/Native (iOS) ones alike.
+tasks.withType<AbstractTestTask>().configureEach {
+    filter.apply {
         if (!integrationTestsEnabled) {
             excludeTestsMatching("*TorRealBackendTransportIntegrationTest")
             excludeTestsMatching("*KmpTorBackendLifecycleIntegrationTest")
             excludeTestsMatching("*WebRtcInMemorySignalingIntegrationTest")
+            excludeTestsMatching("*ReachabilityProbeIntegrationTest")
             excludeTestsMatching("*DefaultRouterLiveIntegrationTest")
             excludeTestsMatching("*FileSmallPushLiveIntegrationTest")
             excludeTestsMatching("*DefaultKeyStoreJavaKeyringIntegrationTest")

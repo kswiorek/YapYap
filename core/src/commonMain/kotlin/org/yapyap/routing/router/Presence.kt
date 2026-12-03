@@ -30,6 +30,12 @@ internal interface Presence {
     val localLinkStatus: StateFlow<LocalLinkStatus>
 
     /**
+     * Whether this device can hold direct (WebRTC) links on its current network, from the WebRTC
+     * transport's reachability probe. Device-local; the orchestrator lifts it to its public status.
+     */
+    val directReach: StateFlow<DirectReach>
+
+    /**
      * Our own onion endpoint, as Tor published it on [Router.start]. The orchestrator puts it in
      * invites, intros and its own AddDevice, the one place it handles an address (bootstrap).
      * Throws before [Router.start].

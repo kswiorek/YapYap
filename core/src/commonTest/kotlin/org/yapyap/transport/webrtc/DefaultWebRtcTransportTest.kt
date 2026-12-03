@@ -75,22 +75,6 @@ class DefaultWebRtcTransportTest {
     }
 
     @Test
-    fun rejected_mapsToRejectedWithReason() = runBlocking {
-        val backend = RecordingWebRtcBackend()
-        val transport = DefaultWebRtcTransport(backend)
-        transport.start(self)
-        try {
-            assertTrue(backend.tryEmitSessionEvent(WebRtcSessionEvent.Rejected(peerA, "busy")))
-            withTimeout(5.seconds) {
-                transport.sessionStates.first { it[peerA]?.phase == WebRtcSessionPhase.REJECTED }
-            }
-            assertEquals("busy", transport.sessionStates.value[peerA]?.reason)
-        } finally {
-            transport.stop()
-        }
-    }
-
-    @Test
     fun closed_isStoredAsTerminalState() = runBlocking {
         val backend = RecordingWebRtcBackend()
         val transport = DefaultWebRtcTransport(backend)
