@@ -26,10 +26,11 @@ import org.yapyap.routing.presence.FakePeerAvailabilityStore
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.PrintingAppLogger
 import org.yapyap.testfixtures.epochSeconds
+import org.yapyap.testfixtures.testWebRtcEngine
 import org.yapyap.transport.tor.backend.KmpTorBackend
 import org.yapyap.transport.tor.backend.TorBackendConfig
 import org.yapyap.transport.tor.transport.DefaultTorTransport
-import org.yapyap.transport.webrtc.backend.JvmWebRtcBackend
+import org.yapyap.transport.webrtc.backend.DefaultWebRtcBackend
 import org.yapyap.transport.webrtc.backend.WebRtcBackendConfig
 import org.yapyap.transport.webrtc.transport.DefaultWebRtcTransport
 import kotlin.test.AfterTest
@@ -103,8 +104,10 @@ class DefaultRouterLiveIntegrationTest {
 
         val aliceTorTransport = DefaultTorTransport(aliceTorBackend)
         val bobTorTransport = DefaultTorTransport(bobTorBackend)
-        val aliceWebRtc = DefaultWebRtcTransport(JvmWebRtcBackend(webRtcConfig))
-        val bobWebRtc = DefaultWebRtcTransport(JvmWebRtcBackend(webRtcConfig))
+        val aliceWebRtc =
+            DefaultWebRtcTransport(DefaultWebRtcBackend(webRtcConfig, ::testWebRtcEngine, networkMonitor = null))
+        val bobWebRtc =
+            DefaultWebRtcTransport(DefaultWebRtcBackend(webRtcConfig, ::testWebRtcEngine, networkMonitor = null))
 
         val aliceTorMap = mutableMapOf<PeerId, TorEndpoint>()
         val bobTorMap = mutableMapOf<PeerId, TorEndpoint>()

@@ -95,14 +95,16 @@ Evidence:
 - router.md: "file-transfer sizes arrive as the composition root's `FileLimits` piece (chained from the transport
   limits, guide §2); they are not router config."
 
-### Platform abstraction via internal interfaces; minimal expect/actual
+### Platform supplies primitives, never components; minimal expect/actual
 
-Common code depends on platform capabilities through internal interfaces — `Platform`, `DriverFactory`,
-`KeyringSessionFactory`, `AppLogger`, `ConfigFileWatcher`, `FileAccess`, `NetworkMonitor` — implemented per source set
-as `Jvm*`/`Java*` classes in jvmMain. expect/actual is used sparingly: only 3 expect declarations in the whole core
-(`OrchestratorFactory`, the `DataDirLock` functions, the Tor no-exec backend), with actual implementations in files
-suffixed `.jvm.kt`. New platform pieces should prefer an interface plus a per-platform implementation over new expect
-declarations.
+`Platform` supplies only what really differs per platform, as inputs — `DriverFactory`, `KeyringSessionFactory`,
+`AppLogger`, `ConfigFileWatcher`, `FileAccess`, `NetworkMonitor`, the WebRTC engine — implemented per source set as
+`Jvm*`/`Java*` classes in jvmMain. The common wiring builds every backend from them and picks loopback stand-ins
+(`LoopbackTransport` is a run mode, not a platform difference). A choice that needs no runtime input and is never
+swapped is an `expect fun` inside its own package (the Tor resource loader); one that needs an input from the app (an
+Android `Context`, the keyring namespace) or that tests must replace is a `Platform` member. expect/actual stays
+rare: `OrchestratorFactory`, the `DataDirLock` functions and the Tor resource loader, with actuals in files suffixed
+`.jvm.kt`.
 
 Sources: code · confidence 78.
 Evidence:
@@ -111,7 +113,8 @@ Evidence:
   vs ~8 platform interfaces supplied via wiring/Platform.kt.
 - 3 of 3 actual files use the `.jvm.kt` suffix: DataDirLock.jvm.kt, OrchestratorFactory.jvm.kt,
   KmpTorNoExecBackend.jvm.kt; other jvmMain implementations are `Jvm*`/`Java*`-prefixed (JvmAppLogger,
-  JvmConfigFileWatcher, JvmNetworkMonitor, JavaKeyringSessionFactory, JvmWebRtcBackend, JvmEncryptedDriverFactory).
+  JvmConfigFileWatcher, JvmNetworkMonitor, JavaKeyringSessionFactory, jvmDataWebRtcEngine, JvmEncryptedDriverFactory).
+- docs/guide.md §5 and docs/av/plan.md phase 1: "A platform supplies primitives, never components."
 - Examples: wiring/Platform.kt, core/src/jvmMain/kotlin/org/yapyap/wiring/OrchestratorFactory.jvm.kt,
   core/src/jvmMain/kotlin/org/yapyap/logging/JvmAppLogger.kt.
 

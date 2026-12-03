@@ -1,6 +1,6 @@
 package org.yapyap.wiring
 
-import kotlinx.coroutines.flow.StateFlow
+import io.ktor.client.webrtc.*
 import kotlinx.io.files.Path
 import org.yapyap.config.ConfigFileWatcher
 import org.yapyap.config.JvmConfigFileWatcher
@@ -17,13 +17,8 @@ import org.yapyap.persistence.DriverFactory
 import org.yapyap.persistence.JvmEncryptedDriverFactory
 import org.yapyap.protocol.DeviceType
 import org.yapyap.transport.network.JvmNetworkMonitor
-import org.yapyap.transport.tor.backend.KmpTorBackend
-import org.yapyap.transport.tor.backend.LoopbackTorBackend
-import org.yapyap.transport.tor.backend.TorBackend
-import org.yapyap.transport.tor.backend.TorBackendConfig
-import org.yapyap.transport.webrtc.backend.JvmWebRtcBackend
-import org.yapyap.transport.webrtc.backend.WebRtcBackend
-import org.yapyap.transport.webrtc.backend.WebRtcBackendConfig
+import org.yapyap.transport.network.NetworkMonitor
+import org.yapyap.transport.webrtc.engine.jvmDataWebRtcEngine
 
 public actual class OrchestratorFactory actual constructor(
     private val dataDirectory: Path,
@@ -39,34 +34,22 @@ public actual class OrchestratorFactory actual constructor(
                 mode = mode,
                 localDeviceType = if (mode == NodeMode.HEADLESS_RELAY) DeviceType.HEADLESS else DeviceType.DESKTOP,
             ),
-            platform = JvmPlatform(loopback, keyringNamespace),
+            platform = JvmPlatform(keyringNamespace),
+            loopback = loopback,
         )
 }
 
 internal class JvmPlatform(
-    private val loopback: LoopbackTransport,
     keyringNamespace: String?,
 ) : Platform {
     override val keyringSessionFactory: KeyringSessionFactory = JavaKeyringSessionFactory(keyringNamespace)
 
+    override val networkMonitor: NetworkMonitor = JvmNetworkMonitor
+
     override fun driverFactory(masterKey: ByteArray, databaseFile: Path): DriverFactory =
         JvmEncryptedDriverFactory(databaseFile, masterKey)
 
-    // kmp-file boundary lives here
-    override fun torBackend(config: StateFlow<TorBackendConfig>, torStateRoot: Path): TorBackend =
-        when (loopback) {
-            LoopbackTransport.NONE, LoopbackTransport.WEBRTC ->
-                KmpTorBackend(torStateRoot, config = config, networkMonitor = JvmNetworkMonitor)
-
-            LoopbackTransport.TOR, LoopbackTransport.ALL -> LoopbackTorBackend(config)
-        }
-
-    override fun webRtcBackend(config: StateFlow<WebRtcBackendConfig>): WebRtcBackend =
-        when (loopback) {
-            LoopbackTransport.NONE, LoopbackTransport.TOR -> JvmWebRtcBackend(config = config)
-            LoopbackTransport.WEBRTC, LoopbackTransport.ALL ->
-                error("Loopback WebRTC backend is not yet implemented")
-        }
+    override fun webRtcEngine(): WebRtcEngine = jvmDataWebRtcEngine()
 
     override fun logger(logDirectory: Path): AppLogger = JvmAppLogger(logDirectory = logDirectory)
 

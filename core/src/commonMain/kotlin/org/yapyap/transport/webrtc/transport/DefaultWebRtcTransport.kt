@@ -13,32 +13,23 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
-import org.yapyap.protocol.ByteReader
-import org.yapyap.protocol.ByteWriter
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.WebRtcSignal
 import org.yapyap.protocol.envelopes.WebRtcSignalKind
 import org.yapyap.transport.TransportException
 import org.yapyap.transport.webrtc.backend.WebRtcBackend
-import org.yapyap.transport.webrtc.types.AvQualityTier
-import org.yapyap.transport.webrtc.types.AvSessionOptions
 import org.yapyap.transport.webrtc.types.FileChannelId
-import org.yapyap.transport.webrtc.types.WebRtcAvChannelEvent
-import org.yapyap.transport.webrtc.types.WebRtcAvSessionPhase
-import org.yapyap.transport.webrtc.types.WebRtcAvSessionState
 import org.yapyap.transport.webrtc.types.WebRtcDataFrame
 import org.yapyap.transport.webrtc.types.WebRtcDataType
 import org.yapyap.transport.webrtc.types.WebRtcFileChannelEvent
 import org.yapyap.transport.webrtc.types.WebRtcFileFrame
-import org.yapyap.transport.webrtc.types.WebRtcIncomingAvSessionRequest
 import org.yapyap.transport.webrtc.types.WebRtcSessionEvent
 import org.yapyap.transport.webrtc.types.WebRtcSessionPhase
 import org.yapyap.transport.webrtc.types.WebRtcSessionState
@@ -48,36 +39,25 @@ internal class DefaultWebRtcTransport(
 ) : WebRtcTransport {
 
     private val incomingEnvelopeFlow = MutableSharedFlow<WebRtcIncomingEnvelope>(extraBufferCapacity = 64)
-    private val incomingAvFrameFlow = MutableSharedFlow<WebRtcDataFrame>(extraBufferCapacity = 64)
     private val incomingFileFrameFlow = MutableSharedFlow<WebRtcFileFrame>(extraBufferCapacity = 256)
     private val fileChannelEventFlow = MutableSharedFlow<WebRtcFileChannelEvent>(extraBufferCapacity = 64)
     private val sessionStateMap = MutableStateFlow<Map<PeerId, WebRtcSessionState>>(emptyMap())
-    private val incomingCallInviteFlow =
-        MutableSharedFlow<WebRtcIncomingAvSessionRequest>(replay = 1, extraBufferCapacity = 64)
-    private val callStateFlow = MutableStateFlow<WebRtcAvSessionState?>(null)
     private val outgoingBootstrapSignalFlow = MutableSharedFlow<WebRtcSignal>(extraBufferCapacity = 64)
 
     override val incomingEnvelopes: Flow<WebRtcIncomingEnvelope> = incomingEnvelopeFlow.asSharedFlow()
-    override val incomingAvFrames: Flow<WebRtcDataFrame> = incomingAvFrameFlow.asSharedFlow()
     override val incomingFileFrames: Flow<WebRtcFileFrame> = incomingFileFrameFlow.asSharedFlow()
     override val fileChannelEvents: Flow<WebRtcFileChannelEvent> = fileChannelEventFlow.asSharedFlow()
     override val sessionStates: StateFlow<Map<PeerId, WebRtcSessionState>> = sessionStateMap.asStateFlow()
-    override val incomingCallInvites: Flow<WebRtcIncomingAvSessionRequest> = incomingCallInviteFlow.asSharedFlow()
-    override val callStates: Flow<WebRtcAvSessionState> = callStateFlow.filterNotNull()
     override val outgoingBootstrapSignals: Flow<WebRtcSignal> = outgoingBootstrapSignalFlow.asSharedFlow()
 
     private var started = false
     private var localDevice: PeerId? = null
     private var scope: CoroutineScope? = null
 
-    private val pendingIncomingCallByPeer = mutableMapOf<PeerId, WebRtcIncomingAvSessionRequest>()
-    private val avOptionsByPeer = mutableMapOf<PeerId, AvSessionOptions>()
-
     private var backendSignalJob: Job? = null
     private var backendDataJob: Job? = null
     private var backendFileDataJob: Job? = null
     private var backendSessionEventsJob: Job? = null
-    private var backendAvChannelEventsJob: Job? = null
     private var backendFileChannelEventsJob: Job? = null
 
     /**
@@ -202,47 +182,6 @@ internal class DefaultWebRtcTransport(
             }
         }
 
-        backendAvChannelEventsJob = localScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            backend.avChannelEvents.collect { event ->
-                when (event) {
-                    is WebRtcAvChannelEvent.Adding -> {
-                        callStateFlow.value = WebRtcAvSessionState(
-                            peer = event.peer,
-                            phase = WebRtcAvSessionPhase.NEGOTIATING,
-                            options = avOptionsByPeer[event.peer],
-                        )
-                    }
-
-                    is WebRtcAvChannelEvent.Active -> {
-                        callStateFlow.value = WebRtcAvSessionState(
-                            peer = event.peer,
-                            phase = WebRtcAvSessionPhase.ACTIVE,
-                            options = avOptionsByPeer[event.peer],
-                        )
-                    }
-
-                    is WebRtcAvChannelEvent.Removed -> {
-                        pendingIncomingCallByPeer.remove(event.peer)
-                        avOptionsByPeer.remove(event.peer)
-                        callStateFlow.value = WebRtcAvSessionState(
-                            peer = event.peer,
-                            phase = WebRtcAvSessionPhase.ENDED,
-                        )
-                    }
-
-                    is WebRtcAvChannelEvent.Failed -> {
-                        pendingIncomingCallByPeer.remove(event.peer)
-                        avOptionsByPeer.remove(event.peer)
-                        callStateFlow.value = WebRtcAvSessionState(
-                            peer = event.peer,
-                            phase = WebRtcAvSessionPhase.FAILED,
-                            reason = event.reason,
-                        )
-                    }
-                }
-            }
-        }
-
         backendFileChannelEventsJob = localScope.launch(start = CoroutineStart.UNDISPATCHED) {
             backend.fileChannelEvents.collect { event -> fileChannelEventFlow.emit(event) }
         }
@@ -264,17 +203,13 @@ internal class DefaultWebRtcTransport(
         backendDataJob?.cancel()
         backendFileDataJob?.cancel()
         backendSessionEventsJob?.cancel()
-        backendAvChannelEventsJob?.cancel()
         backendFileChannelEventsJob?.cancel()
         backendSignalJob = null
         backendDataJob = null
         backendFileDataJob = null
         backendSessionEventsJob = null
-        backendAvChannelEventsJob = null
         backendFileChannelEventsJob = null
 
-        pendingIncomingCallByPeer.clear()
-        avOptionsByPeer.clear()
         sessionStateMap.value = emptyMap()
 
         scope?.cancel()
@@ -332,70 +267,6 @@ internal class DefaultWebRtcTransport(
 
     override suspend fun awaitBufferedBelow(channel: FileChannelId, thresholdBytes: Long) =
         backend.awaitBufferedBelow(channel, thresholdBytes)
-
-    override suspend fun inviteCall(peer: PeerId, options: AvSessionOptions) {
-        check(started) { "WebRTC transport must be started before inviting call" }
-        avOptionsByPeer[peer] = options
-        backend.addAvChannel(peer)
-        sendAvControl(target = peer, message = AvControlMessage.Invite(options))
-        callStateFlow.value = WebRtcAvSessionState(
-            peer = peer,
-            phase = WebRtcAvSessionPhase.NEGOTIATING,
-            options = options,
-        )
-    }
-
-    override suspend fun acceptCall(peer: PeerId, options: AvSessionOptions) {
-        check(started) { "WebRTC transport must be started before accepting call" }
-        val request = pendingIncomingCallByPeer.remove(peer)
-            ?: error("No pending call invite found for sessionId $peer")
-        avOptionsByPeer[peer] = options
-        backend.addAvChannel(peer)
-        sendAvControl(target = request.source, message = AvControlMessage.Accept(options))
-        callStateFlow.value = WebRtcAvSessionState(
-            peer = request.source,
-            phase = WebRtcAvSessionPhase.ACTIVE,
-            options = options,
-        )
-    }
-
-    override suspend fun rejectCall(peer: PeerId, reason: String) {
-        check(started) { "WebRTC transport must be started before rejecting call" }
-        val request = pendingIncomingCallByPeer.remove(peer)
-            ?: error("No pending call invite found for sessionId $peer")
-        sendAvControl(target = request.source, message = AvControlMessage.Reject(reason))
-        backend.removeAvChannel(peer)
-        avOptionsByPeer.remove(peer)
-        callStateFlow.value = WebRtcAvSessionState(
-            peer = request.source,
-            phase = WebRtcAvSessionPhase.REJECTED,
-            reason = reason,
-        )
-    }
-
-    override suspend fun updateCallOptions(peer: PeerId, options: AvSessionOptions) {
-        check(started) { "WebRTC transport must be started before updating call options" }
-        avOptionsByPeer[peer] = options
-        sendAvControl(target = peer, message = AvControlMessage.Update(options))
-        callStateFlow.value = WebRtcAvSessionState(
-            peer = peer,
-            phase = WebRtcAvSessionPhase.ACTIVE,
-            options = options,
-        )
-    }
-
-    override suspend fun endCall(peer: PeerId, reason: String?) {
-        check(started) { "WebRTC transport must be started before ending call" }
-        sendAvControl(target = peer, message = AvControlMessage.End(reason))
-        backend.removeAvChannel(peer)
-        pendingIncomingCallByPeer.remove(peer)
-        avOptionsByPeer.remove(peer)
-        callStateFlow.value = WebRtcAvSessionState(
-            peer = peer,
-            phase = WebRtcAvSessionPhase.ENDED,
-            reason = reason,
-        )
-    }
 
     override suspend fun handleBootstrapSignal(signal: WebRtcSignal) {
         val local = requireNotNull(localDevice) { "Local device is not available" }
@@ -456,11 +327,6 @@ internal class DefaultWebRtcTransport(
                 )
             }
 
-            WebRtcDataType.AV_DATA -> {
-                handleAvControlFrame(frame)
-                incomingAvFrameFlow.emit(frame)
-            }
-
             WebRtcDataType.FILE_DATA -> {
                 // The backend surfaces file bytes on incomingFileFrames, never here.
                 AppLog.warn(
@@ -472,187 +338,4 @@ internal class DefaultWebRtcTransport(
             }
         }
     }
-
-    private suspend fun sendAvControl(target: PeerId, message: AvControlMessage) {
-        val local = requireNotNull(localDevice) { "Local device is not available" }
-        backend.sendData(
-            WebRtcDataFrame(
-                source = local,
-                target = target,
-                dataType = WebRtcDataType.AV_DATA,
-                payload = message.encode(),
-            )
-        )
-    }
-
-    private suspend fun handleAvControlFrame(frame: WebRtcDataFrame) {
-        val message = try {
-            AvControlMessage.decode(frame.payload)
-        } catch (e: Exception) {
-            throw TransportException.WebRtcException.DecodeError("AvControlMessage decode error: ${e.message}")
-        }
-        when (message) {
-            is AvControlMessage.Invite -> {
-                avOptionsByPeer[frame.source] = message.options
-                val invite = WebRtcIncomingAvSessionRequest(
-                    source = frame.source,
-                    options = message.options,
-                )
-                pendingIncomingCallByPeer[frame.source] = invite
-                incomingCallInviteFlow.emit(invite)
-                callStateFlow.value = WebRtcAvSessionState(
-                    peer = frame.source,
-                    phase = WebRtcAvSessionPhase.PENDING_DECISION,
-                    options = message.options,
-                )
-            }
-
-            is AvControlMessage.Accept -> {
-                avOptionsByPeer[frame.source] = message.options
-                callStateFlow.value = WebRtcAvSessionState(
-                    peer = frame.source,
-                    phase = WebRtcAvSessionPhase.ACTIVE,
-                    options = message.options,
-                )
-            }
-
-            is AvControlMessage.Reject -> {
-                pendingIncomingCallByPeer.remove(frame.source)
-                avOptionsByPeer.remove(frame.source)
-                backend.removeAvChannel(frame.source)
-                callStateFlow.value = WebRtcAvSessionState(
-                    peer = frame.source,
-                    phase = WebRtcAvSessionPhase.REJECTED,
-                    reason = message.reason,
-                )
-            }
-
-            is AvControlMessage.Update -> {
-                avOptionsByPeer[frame.source] = message.options
-                callStateFlow.value = WebRtcAvSessionState(
-                    peer = frame.source,
-                    phase = WebRtcAvSessionPhase.ACTIVE,
-                    options = message.options,
-                )
-            }
-
-            is AvControlMessage.End -> {
-                pendingIncomingCallByPeer.remove(frame.source)
-                avOptionsByPeer.remove(frame.source)
-                backend.removeAvChannel(frame.source)
-                callStateFlow.value = WebRtcAvSessionState(
-                    peer = frame.source,
-                    phase = WebRtcAvSessionPhase.ENDED,
-                    reason = message.reason,
-                )
-            }
-        }
-        AppLog.debug(
-            component = LogComponent.WEBRTC_TRANSPORT,
-            event = LogEvent.SIGNAL_INBOUND_HANDLED,
-            message = "Handled inbound AV control frame",
-            fields = mapOf("peer" to frame.source, "kind" to message.kindName),
-        )
-    }
 }
-
-private sealed interface AvControlMessage {
-    val kindName: String
-
-    data class Invite(val options: AvSessionOptions) : AvControlMessage {
-        override val kindName: String = "INVITE"
-    }
-
-    data class Accept(val options: AvSessionOptions) : AvControlMessage {
-        override val kindName: String = "ACCEPT"
-    }
-
-    data class Reject(val reason: String) : AvControlMessage {
-        override val kindName: String = "REJECT"
-    }
-
-    data class Update(val options: AvSessionOptions) : AvControlMessage {
-        override val kindName: String = "UPDATE"
-    }
-
-    data class End(val reason: String?) : AvControlMessage {
-        override val kindName: String = "END"
-    }
-
-    fun encode(): ByteArray {
-        val writer = ByteWriter(32)
-        writer.writeBytes(AV_CONTROL_MAGIC)
-        when (this) {
-            is Invite -> {
-                writer.writeByte(1)
-                writeAvSessionOptions(writer, this.options)
-            }
-
-            is Accept -> {
-                writer.writeByte(2)
-                writeAvSessionOptions(writer, this.options)
-            }
-
-            is Reject -> {
-                writer.writeByte(3)
-                writer.writeString(this.reason)
-            }
-
-            is Update -> {
-                writer.writeByte(4)
-                writeAvSessionOptions(writer, this.options)
-            }
-
-            is End -> {
-                writer.writeByte(5)
-                writer.writeNullableString(this.reason)
-            }
-        }
-        return writer.toByteArray()
-    }
-
-    private fun writeAvSessionOptions(writer: ByteWriter, options: AvSessionOptions) {
-        val flags = (if (options.audioEnabled) 1 else 0) or
-                (if (options.videoEnabled) 1 shl 1 else 0) or
-                (if (options.screenShareEnabled) 1 shl 2 else 0)
-        writer.writeByte(flags)
-        writer.writeByte(options.qualityTier.ordinal)
-    }
-
-    companion object {
-        fun decode(bytes: ByteArray): AvControlMessage = decodeAvControlMessage(bytes)
-
-        private val AV_CONTROL_MAGIC =
-            byteArrayOf('Y'.code.toByte(), 'A'.code.toByte(), 'V'.code.toByte(), '1'.code.toByte())
-
-        private fun decodeAvControlMessage(bytes: ByteArray): AvControlMessage =
-            run {
-                val reader = ByteReader(bytes)
-                val magic = reader.readBytes(AV_CONTROL_MAGIC.size)
-                if (!magic.contentEquals(AV_CONTROL_MAGIC)) error("Invalid AV control message magic")
-                when (reader.readUnsignedByte()) {
-                    1 -> Invite(readAvSessionOptions(reader))
-                    2 -> Accept(readAvSessionOptions(reader))
-                    3 -> Reject(reader.readString())
-                    4 -> Update(readAvSessionOptions(reader))
-                    5 -> End(reader.readNullableString())
-                    else -> error("Unknown AV control message kind")
-                }.also {
-                    reader.requireFullyRead()
-                }
-            }
-
-        private fun readAvSessionOptions(reader: ByteReader): AvSessionOptions {
-            val flags = reader.readUnsignedByte()
-            val quality = reader.readUnsignedByte()
-            return AvSessionOptions(
-                audioEnabled = (flags and 1) != 0,
-                videoEnabled = (flags and (1 shl 1)) != 0,
-                screenShareEnabled = (flags and (1 shl 2)) != 0,
-                qualityTier = AvQualityTier.entries.getOrElse(quality) { AvQualityTier.MEDIUM },
-            )
-        }
-    }
-}
-
-

@@ -22,7 +22,7 @@ internal class PrintingAppLogger : AppLogger {
         throwable: Throwable? = null
     ) {
         println("[+${start.elapsedNow().inWholeMilliseconds}ms][$component][$level][$event] $message $fields")
-        throwable?.printStackTrace(System.out)
+        throwable?.printStackTrace()
     }
 
     override fun debug(component: LogComponent, event: LogEvent, message: String, fields: Map<String, Any?>) =

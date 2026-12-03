@@ -28,4 +28,13 @@ internal data class WebRtcBackendConfig(
     val maxPayloadBytes: Int = 250 * 1024,
     val channelOpenTimeout: Duration = 30.seconds,
     val drainChannelTimeout: Duration = 5.seconds,
-)
+    /** How long a connection may stay DISCONNECTED before the backend restarts its ICE. */
+    val disconnectedGrace: Duration = 5.seconds,
+) {
+    init {
+        // WebRTC allows one partial-reliability limit per channel, never both.
+        require(maxRetransmits == null || maxPacketLifeTimeMs == null) {
+            "WebRTC data channel takes maxRetransmits or maxPacketLifeTimeMs, not both"
+        }
+    }
+}

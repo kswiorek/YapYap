@@ -23,8 +23,9 @@ kotlinx-coroutines = "1.10.2"
 material3 = "1.10.0-alpha05"
 runtime = "2.6.0"
 sqliteJdbc = "3.51.2.0"
-webrtcJava = "0.14.0"
-ktor = "3.4.2"
+# The webrtc-java line ktor-client-webrtc's JVM engine is built on; only its natives are declared here.
+webrtcJava = "0.16.0"
+ktor = "3.6.2"
 kmpTorResource = "409.5.0"
 kotlinxIoCore = "0.8.1"
 tomlktVersion = "0.5.0"
@@ -72,9 +73,9 @@ native-driver = { module = "app.cash.sqldelight:native-driver", version.ref = "a
 runtime = { module = "io.matthewnelson.kmp-tor:runtime", version.ref = "runtime" }
 sqlite-driver = { module = "app.cash.sqldelight:sqlite-driver", version.ref = "androidDriver" }
 sqlite-jdbc = { module = "io.github.willena:sqlite-jdbc", version.ref = "sqliteJdbc" }
-webrtc-java = { module = "dev.onvoid.webrtc:webrtc-java", version.ref = "webrtcJava" }
 ktor-network = { module = "io.ktor:ktor-network", version.ref = "ktor" }
 ktor-io = { module = "io.ktor:ktor-io", version.ref = "ktor" }
+ktor-client-webrtc = { module = "io.ktor:ktor-client-webrtc", version.ref = "ktor" }
 ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
 ktor-client-java = { module = "io.ktor:ktor-client-java", version.ref = "ktor" }
 ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }

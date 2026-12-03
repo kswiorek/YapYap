@@ -104,18 +104,34 @@ kept open in the background, and sends only use connections that are already ope
 
 ## WebRTC
 
-- `JvmWebRtcBackend` uses webrtc-java for offer/answer/ICE and data channels.
+- `DefaultWebRtcBackend` is one common backend on the Ktor WebRTC client (`ktor-client-webrtc`): offer/answer,
+  trickle ICE and data channels through Ktor's common API, so Ktor types stop inside it. It never builds its
+  engine: the wiring hands it `Platform.webRtcEngine` (on the JVM `jvmDataWebRtcEngine`, Ktor's JVM engine on a
+  plain webrtc-java factory that opens no audio or video device), built at `start` and closed at `stop`.
+- One peer connection per device carries the envelope channel and the per-fetch file channels. Perfect
+  negotiation: the device with the larger id is polite and rolls back its own offer on glare. A remote offer on
+  a live session renegotiates it: an open envelope channel survives the rollback, the session stays `CONNECTED`,
+  and its file channels are untouched.
+- Ktor reports a channel the remote opened only by its `Open` event, so an `Open` for a channel the backend
+  does not hold is an inbound one. Each channel's messages wait in Ktor's unbounded receive buffer (never
+  dropped) and one reader per channel takes them in order; file channels feed `FileChannelInbox`, which emits
+  a channel's `Removed` only after its last received frame.
+- Engine limits to keep in mind: the JVM engine has no `DataChannelEvent.Error` (a failed send throws) and no
+  ICE candidate pool; a channel takes `maxRetransmits` or a packet lifetime, never both (the config rejects both).
 - Signaling goes over Tor: the transport emits outgoing signals and accepts incoming ones; the router
   protects them and carries them as envelopes. The WebRTC transport never talks to Tor itself.
 - Session state contract: the shared `SessionTransport` one (`CONNECTED` iff the envelope data channel is
   open); the backend is the single writer of state, so subscribers may treat replayed states as ground truth.
   `LinkKeeper.await` is event-driven on this stream (with a slow re-open safety net for
   silently lost signaling).
-- AV session contracts (request/accept/reject/state/control) exist at the transport API; media-track handling
-  in the backend is not complete.
+- Health: a broken session is forgotten so it reopens fresh; a lasting disconnect or a network change (`NetworkMonitor`)
+  restarts ICE on live sessions, keeping their channels. Reachability and statistics are
+  planned. See [`webrtc-health.md`](webrtc-health.md).
+- No media yet: the transport only moves data. Calls are designed in [`av/design.md`](av/design.md).
 
 ## Testing
 
 - Integration tests include a live loopback Tor test, a local two-peer WebRTC test and a live Tor + WebRTC
-  test (opt-in via `-PintegrationTests=true`).
-- Some live/native WebRTC tests can be flaky with thread-attach warnings from webrtc-java.
+  test (opt-in via `-PintegrationTests=true`). The WebRTC ones are common tests: each target supplies its
+  engine (`testWebRtcEngine()`), so far only the JVM.
+- Some live/native WebRTC tests can be flaky with thread-attach warnings from the native WebRTC library.

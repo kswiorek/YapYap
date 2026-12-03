@@ -2,8 +2,8 @@ package org.yapyap.orchestrator
 
 import app.cash.sqldelight.db.SqlDriver
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import io.ktor.client.webrtc.*
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.io.files.Path
 import org.yapyap.config.ConfigFileWatcher
@@ -16,27 +16,23 @@ import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.orchestrator.file.io.JvmFileAccess
 import org.yapyap.persistence.DriverFactory
 import org.yapyap.protocol.DeviceType
-import org.yapyap.transport.tor.RecordingTorBackend
-import org.yapyap.transport.tor.backend.TorBackend
-import org.yapyap.transport.tor.backend.TorBackendConfig
-import org.yapyap.transport.webrtc.RecordingWebRtcBackend
-import org.yapyap.transport.webrtc.backend.WebRtcBackend
-import org.yapyap.transport.webrtc.backend.WebRtcBackendConfig
+import org.yapyap.transport.network.NetworkMonitor
+import org.yapyap.transport.webrtc.engine.jvmDataWebRtcEngine
 import org.yapyap.wiring.Platform
 import org.yapyap.wiring.createOrchestrator
 
-/** A JVM platform with plain SQLite, an in-memory keyring and recording transports. */
+/** A JVM platform with plain SQLite and an in-memory keyring. */
 internal class TestPlatform(
     override val keyringSessionFactory: KeyringSessionFactory = MapBackedKeyringSessionFactory(),
 ) : Platform {
+    override val networkMonitor: NetworkMonitor? = null
+
     override fun driverFactory(masterKey: ByteArray, databaseFile: Path): DriverFactory =
         object : DriverFactory {
             override fun createDriver(): SqlDriver = JdbcSqliteDriver("jdbc:sqlite:$databaseFile")
         }
 
-    override fun torBackend(config: StateFlow<TorBackendConfig>, torStateRoot: Path): TorBackend = RecordingTorBackend()
-
-    override fun webRtcBackend(config: StateFlow<WebRtcBackendConfig>): WebRtcBackend = RecordingWebRtcBackend()
+    override fun webRtcEngine(): WebRtcEngine = jvmDataWebRtcEngine()
 
     override fun logger(logDirectory: Path): AppLogger = NoopAppLogger
 

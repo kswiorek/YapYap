@@ -37,10 +37,11 @@ No backend framework — the core is a hand-layered network stack. Key libraries
 
 - **kmp-tor 2.6.0** (runtime) + resource-exec/noexec-tor 409.5.0 (io.matthewnelson) — embedded Tor, so peers accept
   unsolicited inbound traffic on any network
-- **webrtc-java 0.14.0** (dev.onvoid.webrtc) — WebRTC data channels for low-latency messaging and large file transfers
-  (JVM, per-OS native classifiers; signaling over Tor)
+- **ktor-client-webrtc 3.6.2** (io.ktor) — WebRTC data channels for low-latency messaging and large file transfers,
+  one common backend (signaling over Tor); the JVM engine wraps **webrtc-java 0.16.0** (dev.onvoid.webrtc, per-OS
+  native classifiers declared in `core`), Android and iOS have their own engines
 - **cryptography 0.6.0** (dev.whyoleg; core + provider-optimal, jdk-bc on JVM/Android) — X3DH + Double Ratchet E2EE
-- **Ktor 3.4.2** (ktor-network, ktor-io) — network plumbing beneath transports
+- **Ktor 3.6.2** (ktor-network, ktor-io) — network plumbing beneath transports
 - **tomlkt 0.5.0** — TOML configuration
 - **java-keyring 1.0.4** — OS keychain-backed key storage
 
