@@ -55,8 +55,9 @@ import kotlin.uuid.Uuid
  * device carries the envelope channel and the per-fetch file channels; perfect negotiation (the device with
  * the larger id is polite) settles glare. Ktor types stay inside this class.
  *
- * The engine comes from [engineFactory] (the platform's), built at [start] and closed at [stop]: the
- * backend never builds one itself.
+ * The [engine] is borrowed: the node's media service owns it for the node's lifetime (it shares its native
+ * factory with local media tracks), so the backend never builds or closes it; [stop] closes only the
+ * backend's own connections.
  *
  * Session repair: a connection that fails or closes, or loses its envelope channel, is torn down and
  * forgotten, so the next [openSession] builds a fresh one. A connection that stays disconnected for
@@ -76,7 +77,7 @@ import kotlin.uuid.Uuid
  */
 internal class DefaultWebRtcBackend(
     private val config: StateFlow<WebRtcBackendConfig>,
-    private val engineFactory: () -> WebRtcEngine,
+    private val engine: WebRtcEngine,
     private val networkMonitor: NetworkMonitor?,
 ) : WebRtcBackend {
 
@@ -100,9 +101,6 @@ internal class DefaultWebRtcBackend(
 
     @Volatile
     private var localDevice: PeerId? = null
-
-    @Volatile
-    private var engine: WebRtcEngine? = null
 
     @Volatile
     private var scope: CoroutineScope? = null
@@ -136,8 +134,6 @@ internal class DefaultWebRtcBackend(
 
     override suspend fun start(localDevice: PeerId) {
         check(this.localDevice == null) { "WebRTC backend is already started" }
-        // The engine first: if it can't be built, the backend stays stopped and a later start can retry.
-        this.engine = engineFactory()
         this.localDevice = localDevice
         accepting = true
         val startedScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -208,8 +204,6 @@ internal class DefaultWebRtcBackend(
         while (probeRequests.tryReceive().isSuccess) Unit
         earlyIce.value = emptyMap()
         reachabilityFlow.value = null
-        closeQuietly("engine") { engine?.close() }
-        engine = null
         localDevice = null
         AppLog.info(
             component = LogComponent.WEBRTC_BACKEND,
@@ -263,11 +257,10 @@ internal class DefaultWebRtcBackend(
     }
 
     private suspend fun probeOnce() {
-        val currentEngine = engine ?: return
         val current = config.value
         val result = try {
             probeReachability(
-                currentEngine,
+                engine,
                 current.iceServers.map { it.toKtor() },
                 current.reachabilityProbeTimeout,
             )
@@ -683,9 +676,8 @@ internal class DefaultWebRtcBackend(
         check(accepting) { "WebRTC backend is stopping" }
         val local = requireNotNull(localDevice) { "WebRTC backend is not started" }
         val backendScope = requireNotNull(scope) { "WebRTC backend is not started" }
-        val currentEngine = requireNotNull(engine) { "WebRTC engine is not available" }
         val iceServers = config.value.iceServers.map { it.toKtor() }
-        val pc = currentEngine.createPeerConnection {
+        val pc = engine.createPeerConnection {
             this.iceServers = iceServers
             // Event flows emit without suspending: a deep replay buffer keeps a busy collector from losing any.
             dataChannelEventsReplay = EVENT_BUFFER
@@ -1158,7 +1150,7 @@ internal class DefaultWebRtcBackend(
 }
 
 /**
- * Closes a channel, connection or engine during teardown. It may already be closed by the remote or by
+ * Closes a channel or connection during teardown. It may already be closed by the remote or by
  * the native side, so a failure here is logged and the teardown goes on with the next object.
  */
 private inline fun closeQuietly(what: String, close: () -> Unit) {

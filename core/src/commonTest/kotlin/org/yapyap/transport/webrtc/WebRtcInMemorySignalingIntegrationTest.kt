@@ -42,8 +42,8 @@ import org.yapyap.transport.webrtc.types.WebRtcSessionPhase
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
@@ -65,8 +65,10 @@ class WebRtcInMemorySignalingIntegrationTest {
 
         val config = MutableStateFlow(WebRtcBackendConfig())
 
-        val backendA = DefaultWebRtcBackend(config, ::testWebRtcEngine, networkMonitor = null)
-        val backendB = DefaultWebRtcBackend(config, ::testWebRtcEngine, networkMonitor = null)
+        val engineA = testWebRtcEngine()
+        val backendA = DefaultWebRtcBackend(config, engineA, networkMonitor = null)
+        val engineB = testWebRtcEngine()
+        val backendB = DefaultWebRtcBackend(config, engineB, networkMonitor = null)
         val alice = DefaultWebRtcTransport(backendA)
         val bob = DefaultWebRtcTransport(backendB)
 
@@ -134,6 +136,8 @@ class WebRtcInMemorySignalingIntegrationTest {
             relayScope.cancel()
             runCatching { alice.stop() }
             runCatching { bob.stop() }
+            engineA.close()
+            engineB.close()
         }
     }
 
@@ -150,8 +154,10 @@ class WebRtcInMemorySignalingIntegrationTest {
 
         val config = MutableStateFlow(WebRtcBackendConfig())
 
-        val backendA = DefaultWebRtcBackend(config, ::testWebRtcEngine, networkMonitor = null)
-        val backendB = DefaultWebRtcBackend(config, ::testWebRtcEngine, networkMonitor = null)
+        val engineA = testWebRtcEngine()
+        val backendA = DefaultWebRtcBackend(config, engineA, networkMonitor = null)
+        val engineB = testWebRtcEngine()
+        val backendB = DefaultWebRtcBackend(config, engineB, networkMonitor = null)
         val alice = DefaultWebRtcTransport(backendA)
         val bob = DefaultWebRtcTransport(backendB)
 
@@ -228,6 +234,8 @@ class WebRtcInMemorySignalingIntegrationTest {
             relayScope.cancel()
             runCatching { alice.stop() }
             runCatching { bob.stop() }
+            engineA.close()
+            engineB.close()
         }
     }
 
@@ -242,8 +250,10 @@ class WebRtcInMemorySignalingIntegrationTest {
 
         val config = MutableStateFlow(WebRtcBackendConfig())
 
-        val backendA = DefaultWebRtcBackend(config, ::testWebRtcEngine, networkMonitor = null)
-        val backendB = DefaultWebRtcBackend(config, ::testWebRtcEngine, networkMonitor = null)
+        val engineA = testWebRtcEngine()
+        val backendA = DefaultWebRtcBackend(config, engineA, networkMonitor = null)
+        val engineB = testWebRtcEngine()
+        val backendB = DefaultWebRtcBackend(config, engineB, networkMonitor = null)
         val alice = DefaultWebRtcTransport(backendA)
         val bob = DefaultWebRtcTransport(backendB)
 
@@ -296,6 +306,8 @@ class WebRtcInMemorySignalingIntegrationTest {
             relayScope.cancel()
             runCatching { alice.stop() }
             runCatching { bob.stop() }
+            engineA.close()
+            engineB.close()
         }
     }
 
@@ -313,8 +325,10 @@ class WebRtcInMemorySignalingIntegrationTest {
 
         val config = MutableStateFlow(WebRtcBackendConfig())
 
-        val backendA = DefaultWebRtcBackend(config, ::testWebRtcEngine, networkMonitor = null)
-        val backendB = DefaultWebRtcBackend(config, ::testWebRtcEngine, networkMonitor = null)
+        val engineA = testWebRtcEngine()
+        val backendA = DefaultWebRtcBackend(config, engineA, networkMonitor = null)
+        val engineB = testWebRtcEngine()
+        val backendB = DefaultWebRtcBackend(config, engineB, networkMonitor = null)
         val alice = DefaultWebRtcTransport(backendA)
         val bob = DefaultWebRtcTransport(backendB)
 
@@ -368,6 +382,8 @@ class WebRtcInMemorySignalingIntegrationTest {
             relayScope.cancel()
             runCatching { alice.stop() }
             runCatching { bob.stop() }
+            engineA.close()
+            engineB.close()
         }
     }
 
@@ -381,8 +397,10 @@ class WebRtcInMemorySignalingIntegrationTest {
         val peerB = PeerId("b".repeat(64))
 
         val config = MutableStateFlow(WebRtcBackendConfig())
-        val alice = DefaultWebRtcTransport(DefaultWebRtcBackend(config, ::testWebRtcEngine, networkMonitor = null))
-        val bob = DefaultWebRtcTransport(DefaultWebRtcBackend(config, ::testWebRtcEngine, networkMonitor = null))
+        val aliceEngine = testWebRtcEngine()
+        val alice = DefaultWebRtcTransport(DefaultWebRtcBackend(config, aliceEngine, networkMonitor = null))
+        val bobEngine = testWebRtcEngine()
+        val bob = DefaultWebRtcTransport(DefaultWebRtcBackend(config, bobEngine, networkMonitor = null))
 
         val relayScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
@@ -433,6 +451,8 @@ class WebRtcInMemorySignalingIntegrationTest {
             relayScope.cancel()
             runCatching { alice.stop() }
             runCatching { bob.stop() }
+            aliceEngine.close()
+            bobEngine.close()
         }
     }
 
@@ -450,8 +470,10 @@ class WebRtcInMemorySignalingIntegrationTest {
         val monitor = object : NetworkMonitor {
             override val state: StateFlow<NetworkState> = network
         }
-        val alice = DefaultWebRtcTransport(DefaultWebRtcBackend(config, ::testWebRtcEngine, monitor))
-        val bob = DefaultWebRtcTransport(DefaultWebRtcBackend(config, ::testWebRtcEngine, networkMonitor = null))
+        val aliceEngine = testWebRtcEngine()
+        val alice = DefaultWebRtcTransport(DefaultWebRtcBackend(config, aliceEngine, monitor))
+        val bobEngine = testWebRtcEngine()
+        val bob = DefaultWebRtcTransport(DefaultWebRtcBackend(config, bobEngine, networkMonitor = null))
 
         val aliceOffers = MutableStateFlow<List<OutgoingWebRtcSignal>>(emptyList())
         val bobAnswers = MutableStateFlow<List<OutgoingWebRtcSignal>>(emptyList())
@@ -515,6 +537,8 @@ class WebRtcInMemorySignalingIntegrationTest {
             relayScope.cancel()
             runCatching { alice.stop() }
             runCatching { bob.stop() }
+            aliceEngine.close()
+            bobEngine.close()
         }
     }
 
@@ -528,8 +552,10 @@ class WebRtcInMemorySignalingIntegrationTest {
         val peerB = PeerId("b".repeat(64))
 
         val config = MutableStateFlow(WebRtcBackendConfig())
-        val alice = DefaultWebRtcTransport(DefaultWebRtcBackend(config, ::testWebRtcEngine, networkMonitor = null))
-        val bob = DefaultWebRtcTransport(DefaultWebRtcBackend(config, ::testWebRtcEngine, networkMonitor = null))
+        val aliceEngine = testWebRtcEngine()
+        val alice = DefaultWebRtcTransport(DefaultWebRtcBackend(config, aliceEngine, networkMonitor = null))
+        val bobEngine = testWebRtcEngine()
+        val bob = DefaultWebRtcTransport(DefaultWebRtcBackend(config, bobEngine, networkMonitor = null))
 
         val relayScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
@@ -567,6 +593,8 @@ class WebRtcInMemorySignalingIntegrationTest {
             relayScope.cancel()
             runCatching { alice.stop() }
             runCatching { bob.stop() }
+            aliceEngine.close()
+            bobEngine.close()
         }
     }
 
@@ -581,8 +609,10 @@ class WebRtcInMemorySignalingIntegrationTest {
         val peerB = PeerId("b".repeat(64))
 
         val config = MutableStateFlow(WebRtcBackendConfig())
-        val alice = DefaultWebRtcTransport(DefaultWebRtcBackend(config, ::testWebRtcEngine, networkMonitor = null))
-        val bob = DefaultWebRtcTransport(DefaultWebRtcBackend(config, ::testWebRtcEngine, networkMonitor = null))
+        val aliceEngine = testWebRtcEngine()
+        val alice = DefaultWebRtcTransport(DefaultWebRtcBackend(config, aliceEngine, networkMonitor = null))
+        val bobEngine = testWebRtcEngine()
+        val bob = DefaultWebRtcTransport(DefaultWebRtcBackend(config, bobEngine, networkMonitor = null))
 
         val relayScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
@@ -622,6 +652,8 @@ class WebRtcInMemorySignalingIntegrationTest {
             relayScope.cancel()
             runCatching { alice.stop() }
             runCatching { bob.stop() }
+            aliceEngine.close()
+            bobEngine.close()
         }
     }
 

@@ -1,10 +1,10 @@
 package org.yapyap.wiring
 
-import io.ktor.client.webrtc.*
 import kotlinx.io.files.Path
 import org.yapyap.config.ConfigFileWatcher
 import org.yapyap.crypto.store.KeyringSessionFactory
 import org.yapyap.logging.AppLogger
+import org.yapyap.media.MediaNative
 import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.persistence.DriverFactory
 import org.yapyap.transport.network.NetworkMonitor
@@ -26,8 +26,8 @@ internal interface Platform {
 
     fun driverFactory(masterKey: ByteArray, databaseFile: Path): DriverFactory
 
-    /** A new WebRTC engine (Ktor's, on the platform's native stack); the backend closes it on stop. */
-    fun webRtcEngine(): WebRtcEngine
+    /** The platform's media stack (its WebRTC engine and devices) for one node; the node closes it on stop. */
+    fun mediaNative(): MediaNative
 
     fun logger(logDirectory: Path): AppLogger
 

@@ -1,6 +1,5 @@
 package org.yapyap.wiring
 
-import io.ktor.client.webrtc.*
 import kotlinx.io.files.Path
 import org.yapyap.config.ConfigFileWatcher
 import org.yapyap.config.JvmConfigFileWatcher
@@ -8,6 +7,8 @@ import org.yapyap.crypto.JavaKeyringSessionFactory
 import org.yapyap.crypto.store.KeyringSessionFactory
 import org.yapyap.logging.AppLogger
 import org.yapyap.logging.JvmAppLogger
+import org.yapyap.media.JvmMediaNative
+import org.yapyap.media.MediaNative
 import org.yapyap.orchestrator.NodeMode
 import org.yapyap.orchestrator.Orchestrator
 import org.yapyap.orchestrator.boot.BootConfig
@@ -18,7 +19,6 @@ import org.yapyap.persistence.JvmEncryptedDriverFactory
 import org.yapyap.protocol.DeviceType
 import org.yapyap.transport.network.JvmNetworkMonitor
 import org.yapyap.transport.network.NetworkMonitor
-import org.yapyap.transport.webrtc.engine.jvmDataWebRtcEngine
 
 public actual class OrchestratorFactory actual constructor(
     private val dataDirectory: Path,
@@ -49,7 +49,7 @@ internal class JvmPlatform(
     override fun driverFactory(masterKey: ByteArray, databaseFile: Path): DriverFactory =
         JvmEncryptedDriverFactory(databaseFile, masterKey)
 
-    override fun webRtcEngine(): WebRtcEngine = jvmDataWebRtcEngine()
+    override fun mediaNative(): MediaNative = JvmMediaNative()
 
     override fun logger(logDirectory: Path): AppLogger = JvmAppLogger(logDirectory = logDirectory)
 

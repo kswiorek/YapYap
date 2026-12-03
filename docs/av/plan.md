@@ -1,7 +1,7 @@
 # AV streams — implementation plan
 
 Status: rough plan (2026-12-03); phase 1 and the phase 2 rewrite implemented on `webrtc-rewrite` (2026-12-03),
-pending the manual desktop large-file run; WebRTC health implemented; phase 3 steps 3.1–3.5 implemented (3.5's two-node
+pending the manual desktop large-file run; WebRTC health implemented; phase 3 steps 3.1–3.6 implemented (3.5's two-node
 desktop check waits for audio, 3.9) on
 `av-streams` (2026-12-03). How the codebase gets from today to the AV
 design in [`design.md`](design.md).
@@ -116,7 +116,11 @@ Done when: two desktop nodes can start, ring, join and leave a (silent) call and
 
 ### Media plumbing
 
-**3.6 The `media` skeleton** (design §8.1). `Platform.webRtcEngine()` becomes `Platform.mediaNative()`;
+**3.6 The `media` skeleton** (design §8.1). Done, narrower than below: `MediaNative` owns the factory and engine
+for the node's lifetime and lists devices (only while watched); the audio device module and the id registry come
+with the first tracks (3.8/3.9), so nothing touches audio before then. Open: `OrchestratorRuntime.media` makes the
+orchestrator depend on `media`, so the `CallMedia` port (§8.1) cannot be declared in the orchestrator without a
+package cycle; settle where it lives before 3.9. `Platform.webRtcEngine()` becomes `Platform.mediaNative()`;
 `JvmMediaNative` owns the factory, the audio device module and the engine for the node's lifetime; the backend
 borrows the engine and closes only its own connections. `DefaultMedia` with the id registry and `devices`;
 `OrchestratorRuntime.media`; `GuiApiBoundaryTest` and `PublicApiSurfaceTest` updated. No tracks used yet.

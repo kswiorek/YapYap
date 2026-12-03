@@ -16,6 +16,7 @@ import org.yapyap.crypto.store.DefaultPeerOneTimePreKeyStore
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.media.DefaultMedia
 import org.yapyap.orchestrator.BootPhase
 import org.yapyap.orchestrator.BootProgress
 import org.yapyap.orchestrator.DirectLinkStatus
@@ -118,13 +119,25 @@ internal class NodeGraph(
     private val identityStore = vault.identityStore
     private val clock = Clock.System
 
+    // The node's media stack: it owns the WebRTC engine the transport borrows, and lives until stop().
+    private val mediaNative = platform.mediaNative()
+    private val media = DefaultMedia(mediaNative, scope)
+
     // Transports
     private val torTransport =
         DefaultTorTransport(
             torBackend(loopback, platform.networkMonitor, config.torConfig, layout.torStateRoot),
             config.torConfig,
         )
-    private val webRtcTransport = DefaultWebRtcTransport(webRtcBackend(loopback, platform, config.webRtcConfig))
+    private val webRtcTransport =
+        DefaultWebRtcTransport(
+            webRtcBackend(
+                loopback,
+                mediaNative.engine,
+                platform.networkMonitor,
+                config.webRtcConfig
+            )
+        )
 
     // Stores
     private val packetDeduplicator = DefaultPacketDeduplicator(database)
@@ -398,6 +411,7 @@ internal class NodeGraph(
             bootstrapCarrier = router.bootstrap,
             presence = router.presence,
             callCarrier = router.calls,
+            media = media,
             localCallState = localCallState,
             clock = clock,
             pipeline = pipeline,
@@ -470,5 +484,7 @@ internal class NodeGraph(
         filePullCoordinator.stop()
         fileReceiveEngine.stop()
         router.stop()
+        // After the router: the transports it stopped borrowed the engine.
+        mediaNative.close()
     }
 }

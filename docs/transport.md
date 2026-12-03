@@ -106,8 +106,10 @@ kept open in the background, and sends only use connections that are already ope
 
 - `DefaultWebRtcBackend` is one common backend on the Ktor WebRTC client (`ktor-client-webrtc`): offer/answer,
   trickle ICE and data channels through Ktor's common API, so Ktor types stop inside it. It never builds its
-  engine: the wiring hands it `Platform.webRtcEngine` (on the JVM `jvmDataWebRtcEngine`, Ktor's JVM engine on a
-  plain webrtc-java factory that opens no audio or video device), built at `start` and closed at `stop`.
+  engine and never closes it: it borrows the engine of the node's media stack (`MediaNative`, a `Platform`
+  primitive; on the JVM `JvmMediaNative`, Ktor's JVM engine on a webrtc-java factory it owns, opening no audio or
+  video device yet), which lives as long as the node and is closed after the router stops. `stop` closes only the
+  backend's own connections.
 - One peer connection per device carries the envelope channel and the per-fetch file channels. Perfect
   negotiation: the device with the larger id is polite and rolls back its own offer on glare. A remote offer on
   a live session renegotiates it: an open envelope channel survives the rollback, the session stays `CONNECTED`,
