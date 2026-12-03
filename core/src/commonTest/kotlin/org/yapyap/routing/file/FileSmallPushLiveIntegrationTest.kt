@@ -132,10 +132,12 @@ class FileSmallPushLiveIntegrationTest {
         val bobTorBackend = KmpTorBackend(torStateRootPath = bobTorDir, config = torConfig)
         val aliceTorTransport = DefaultTorTransport(aliceTorBackend)
         val bobTorTransport = DefaultTorTransport(bobTorBackend)
+        val aliceRtcEngine = testWebRtcEngine()
         val aliceWebRtc =
-            DefaultWebRtcTransport(DefaultWebRtcBackend(webRtcConfig, ::testWebRtcEngine, networkMonitor = null))
+            DefaultWebRtcTransport(DefaultWebRtcBackend(webRtcConfig, aliceRtcEngine, networkMonitor = null))
+        val bobRtcEngine = testWebRtcEngine()
         val bobWebRtc =
-            DefaultWebRtcTransport(DefaultWebRtcBackend(webRtcConfig, ::testWebRtcEngine, networkMonitor = null))
+            DefaultWebRtcTransport(DefaultWebRtcBackend(webRtcConfig, bobRtcEngine, networkMonitor = null))
 
         val aliceTorMap = mutableMapOf<PeerId, TorEndpoint>()
         val bobTorMap = mutableMapOf<PeerId, TorEndpoint>()
@@ -384,6 +386,8 @@ class FileSmallPushLiveIntegrationTest {
         } finally {
             runCatching { aliceRouter.stop() }
             runCatching { bobRouter.stop() }
+            aliceRtcEngine.close()
+            bobRtcEngine.close()
             runCatching { deleteRecursively(aliceTorDir) }
             runCatching { deleteRecursively(bobTorDir) }
             runCatching { deleteRecursively(aliceWork) }

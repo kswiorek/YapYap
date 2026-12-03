@@ -1,5 +1,6 @@
 package org.yapyap.wiring
 
+import io.ktor.client.webrtc.*
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.io.files.Path
 import org.yapyap.transport.network.NetworkMonitor
@@ -25,18 +26,15 @@ internal fun torBackend(
         LoopbackTransport.TOR, LoopbackTransport.ALL -> LoopbackTorBackend(config)
     }
 
-/** The WebRTC backend for [loopback] mode, on [platform]'s engine. A loopback WebRTC backend does not exist yet. */
+/** The WebRTC backend for [loopback] mode, on the node's [engine]. A loopback WebRTC backend does not exist yet. */
 internal fun webRtcBackend(
     loopback: LoopbackTransport,
-    platform: Platform,
+    engine: WebRtcEngine,
+    networkMonitor: NetworkMonitor?,
     config: StateFlow<WebRtcBackendConfig>,
 ): WebRtcBackend =
     when (loopback) {
-        LoopbackTransport.NONE, LoopbackTransport.TOR -> DefaultWebRtcBackend(
-            config,
-            platform::webRtcEngine,
-            platform.networkMonitor
-        )
+        LoopbackTransport.NONE, LoopbackTransport.TOR -> DefaultWebRtcBackend(config, engine, networkMonitor)
 
         LoopbackTransport.WEBRTC, LoopbackTransport.ALL -> error("Loopback WebRTC backend is not yet implemented")
     }

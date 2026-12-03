@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.crypto.identity.IdentityProvisioning
 import org.yapyap.crypto.identity.LocalIdentity
 import org.yapyap.crypto.primitives.CryptoProvider
+import org.yapyap.media.Media
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.DagEngine
 import org.yapyap.orchestrator.file.FileChanges
@@ -75,6 +76,9 @@ public interface OrchestratorRuntime {
 
     /** Calls: who is in each room's call, the call this device is in, ringing, join and leave. */
     public val calls: CallService
+
+    /** Media devices (and, with the media work, local sources and remote streams). */
+    public val media: Media
     // sync added in a later sprint
 }
 
@@ -84,6 +88,7 @@ internal class DefaultOrchestratorRuntime(
     bootstrapCarrier: BootstrapCarrier,
     presence: Presence,
     callCarrier: CallCarrier,
+    override val media: Media,
     localCallState: LocalCallState,
     clock: Clock,
     pipeline: InboundMessagePipeline,

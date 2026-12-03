@@ -21,7 +21,17 @@ import kotlin.test.assertTrue
 class ArchitectureTest {
 
     private val layers =
-        listOf("protocol", "transport", "crypto", "protection", "routing", "orchestrator", "config", "persistence")
+        listOf(
+            "protocol",
+            "transport",
+            "crypto",
+            "protection",
+            "routing",
+            "orchestrator",
+            "media",
+            "config",
+            "persistence"
+        )
 
     /** Top-level package → packages (or package prefixes) it may import. */
     private val allowed: Map<String, List<String>> = mapOf(
@@ -41,7 +51,11 @@ class ArchitectureTest {
             "routing.call.port",
             "crypto",
             "protocol",
+            // `OrchestratorRuntime.media` exposes the media service's API (docs/av/design.md §8.1).
+            "media",
         ),
+        // The media service beside the layers: the platform's native stack, devices; later the ports it implements.
+        "media" to listOf("protocol"),
         // Importable from every layer, so they must not import any layer back.
         "config" to listOf("protocol"),
         "persistence" to listOf("protocol"),

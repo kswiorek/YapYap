@@ -8,6 +8,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.yapyap.gui.prefs.UiPreferencesController
+import org.yapyap.media.Media
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.orchestrator.runtime.account.AccountService
 import org.yapyap.orchestrator.runtime.admin.AdminService
@@ -116,6 +117,7 @@ class RoomsControllerTest {
             override val admin: AdminService get() = error(UNUSED)
             override val account: AccountService get() = error(UNUSED)
             override val calls: CallService get() = error(UNUSED)
+            override val media: Media get() = error(UNUSED)
         }
         return RoomsController(backgroundScope, runtime, prefs).also { it.start() }
     }

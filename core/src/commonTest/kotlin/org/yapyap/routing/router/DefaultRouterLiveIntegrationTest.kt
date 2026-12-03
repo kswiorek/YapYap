@@ -120,10 +120,12 @@ class DefaultRouterLiveIntegrationTest {
 
         val aliceTorTransport = DefaultTorTransport(aliceTorBackend)
         val bobTorTransport = DefaultTorTransport(bobTorBackend)
+        val aliceEngine = testWebRtcEngine()
         val aliceWebRtc =
-            DefaultWebRtcTransport(DefaultWebRtcBackend(webRtcConfig, ::testWebRtcEngine, networkMonitor = null))
+            DefaultWebRtcTransport(DefaultWebRtcBackend(webRtcConfig, aliceEngine, networkMonitor = null))
+        val bobEngine = testWebRtcEngine()
         val bobWebRtc =
-            DefaultWebRtcTransport(DefaultWebRtcBackend(webRtcConfig, ::testWebRtcEngine, networkMonitor = null))
+            DefaultWebRtcTransport(DefaultWebRtcBackend(webRtcConfig, bobEngine, networkMonitor = null))
 
         val aliceTorMap = mutableMapOf<PeerId, TorEndpoint>()
         val bobTorMap = mutableMapOf<PeerId, TorEndpoint>()
@@ -192,6 +194,8 @@ class DefaultRouterLiveIntegrationTest {
         } finally {
             runCatching { aliceRouter.stop() }
             runCatching { bobRouter.stop() }
+            aliceEngine.close()
+            bobEngine.close()
             runCatching { deleteRecursively(aliceTorDir) }
             runCatching { deleteRecursively(bobTorDir) }
         }
@@ -212,10 +216,12 @@ class DefaultRouterLiveIntegrationTest {
 
         val aliceTorTransport = DefaultTorTransport(KmpTorBackend(torStateRootPath = aliceTorDir, config = torConfig))
         val bobTorTransport = DefaultTorTransport(KmpTorBackend(torStateRootPath = bobTorDir, config = torConfig))
+        val aliceEngine = testWebRtcEngine()
         val aliceWebRtc =
-            DefaultWebRtcTransport(DefaultWebRtcBackend(webRtcConfig, ::testWebRtcEngine, networkMonitor = null))
+            DefaultWebRtcTransport(DefaultWebRtcBackend(webRtcConfig, aliceEngine, networkMonitor = null))
+        val bobEngine = testWebRtcEngine()
         val bobWebRtc =
-            DefaultWebRtcTransport(DefaultWebRtcBackend(webRtcConfig, ::testWebRtcEngine, networkMonitor = null))
+            DefaultWebRtcTransport(DefaultWebRtcBackend(webRtcConfig, bobEngine, networkMonitor = null))
 
         val aliceTorMap = mutableMapOf<PeerId, TorEndpoint>()
         val bobTorMap = mutableMapOf<PeerId, TorEndpoint>()
@@ -302,6 +308,8 @@ class DefaultRouterLiveIntegrationTest {
             serviceScope.cancel()
             runCatching { aliceRouter.stop() }
             runCatching { bobRouter.stop() }
+            aliceEngine.close()
+            bobEngine.close()
             runCatching { deleteRecursively(aliceTorDir) }
             runCatching { deleteRecursively(bobTorDir) }
         }

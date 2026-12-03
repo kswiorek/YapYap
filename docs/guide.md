@@ -141,23 +141,27 @@ lose the boundary that matters most here: who knows about devices and packets, a
   `TransportLimits` and `FileLimits`, crypto `CryptoLimits`, the orchestrator the max text size and message frame
   budget.
 - **logging** — `AppLog` and the `guarded` catch-and-log helper, usable everywhere.
+- **media** — the media service ([`av/design.md`](av/design.md) §8.1): the platform's native media stack (`MediaNative`:
+  the WebRTC engine the transport borrows, and the devices) and the common `Media` the GUI reads
+  through `OrchestratorRuntime.media`. Native objects never leave it (and the GUI's renderers, later).
 
 ## 3. Dependency rules
 
 A package may import only what its row allows (plus `logging`, `config`, `persistence` and the standard
 libraries).
 
-| Package      | May depend on                                                                   |
-|--------------|---------------------------------------------------------------------------------|
-| protocol     | —                                                                               |
-| transport    | protocol                                                                        |
-| crypto       | protocol                                                                        |
-| protection   | crypto, protocol                                                                |
-| routing      | transport, protection, protocol, crypto's identity views (`crypto.identity`)    |
-| orchestrator | routing (`Router`, its vocabulary, and the ports it declares), crypto, protocol |
-| config       | protocol                                                                        |
-| persistence  | protocol                                                                        |
-| wiring       | everything                                                                      |
+| Package      | May depend on                                                                                    |
+|--------------|--------------------------------------------------------------------------------------------------|
+| protocol     | —                                                                                                |
+| transport    | protocol                                                                                         |
+| crypto       | protocol                                                                                         |
+| protection   | crypto, protocol                                                                                 |
+| routing      | transport, protection, protocol, crypto's identity views (`crypto.identity`)                     |
+| orchestrator | routing (`Router`, its vocabulary, and the ports it declares), crypto, protocol, media (its API) |
+| media        | protocol                                                                                         |
+| config       | protocol                                                                                         |
+| persistence  | protocol                                                                                         |
+| wiring       | everything                                                                                       |
 
 `config` and `persistence` are importable from every layer, so they never import a layer back (only
 `protocol` and `logging`); otherwise they would be a back door around the table.
@@ -249,7 +253,7 @@ The composition root (`wiring`) builds the core in two phases, each built fresh 
 The orchestrator never constructs anything. It declares what its lifecycle needs (`NodeAssembler`, `Vault`,
 `Node` in `orchestrator/boot`), and `wiring` implements those. The public entry point
 `OrchestratorFactory` lives in `wiring`; each platform (JVM, Android, iOS) gives it a `Platform` (keyring,
-database driver, network monitor, WebRTC engine, logger, config watcher, file access).
+database driver, network monitor, media stack (`MediaNative`), logger, config watcher, file access).
 
 - **A platform supplies primitives, never components.** The common wiring builds every backend from them and
   picks loopback stand-ins (`LoopbackTransport` is a run mode, not a platform difference).

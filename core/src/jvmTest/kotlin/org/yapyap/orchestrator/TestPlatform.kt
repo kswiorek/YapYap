@@ -2,7 +2,6 @@ package org.yapyap.orchestrator
 
 import app.cash.sqldelight.db.SqlDriver
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
-import io.ktor.client.webrtc.*
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.io.files.Path
@@ -11,13 +10,14 @@ import org.yapyap.crypto.store.KeyringSessionFactory
 import org.yapyap.crypto.store.MapBackedKeyringSessionFactory
 import org.yapyap.logging.AppLogger
 import org.yapyap.logging.NoopAppLogger
+import org.yapyap.media.JvmMediaNative
+import org.yapyap.media.MediaNative
 import org.yapyap.orchestrator.boot.BootConfig
 import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.orchestrator.file.io.JvmFileAccess
 import org.yapyap.persistence.DriverFactory
 import org.yapyap.protocol.DeviceType
 import org.yapyap.transport.network.NetworkMonitor
-import org.yapyap.transport.webrtc.engine.jvmDataWebRtcEngine
 import org.yapyap.wiring.Platform
 import org.yapyap.wiring.createOrchestrator
 
@@ -32,7 +32,7 @@ internal class TestPlatform(
             override fun createDriver(): SqlDriver = JdbcSqliteDriver("jdbc:sqlite:$databaseFile")
         }
 
-    override fun webRtcEngine(): WebRtcEngine = jvmDataWebRtcEngine()
+    override fun mediaNative(): MediaNative = JvmMediaNative()
 
     override fun logger(logDirectory: Path): AppLogger = NoopAppLogger
 
