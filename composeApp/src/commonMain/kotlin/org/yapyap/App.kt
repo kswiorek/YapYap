@@ -130,8 +130,9 @@ private fun AppRoot(session: YapSession, orch: Orchestrator, state: Orchestrator
             OrchestratorState.Running -> {
                 val runtime = remember(orch) { runGuarded { orch.runtime() } }
                 val transportStatus by orch.transportStatus.collectAsState()
+                val directLinkStatus by orch.directLinkStatus.collectAsState()
                 runtime.fold(
-                    onSuccess = { MainShell(session, it, transportStatus) },
+                    onSuccess = { MainShell(session, it, transportStatus, directLinkStatus) },
                     onFailure = { FailureScreen(session, it) },
                 )
             }

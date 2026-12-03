@@ -31,6 +31,13 @@ public interface Orchestrator {
      */
     public val transportStatus: StateFlow<LocalTransportStatus>
 
+    /**
+     * Whether this device can hold direct connections on its current network. Device-local like
+     * [transportStatus]; [DirectLinkStatus.UNKNOWN] until the first check. Also available to
+     * headless relays.
+     */
+    public val directLinkStatus: StateFlow<DirectLinkStatus>
+
     /** Boot recovery → start router → start domain loops. */
     public suspend fun start()
 

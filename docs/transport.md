@@ -116,6 +116,14 @@ kept open in the background, and sends only use connections that are already ope
   does not hold is an inbound one. Each channel's messages wait in Ktor's unbounded receive buffer (never
   dropped) and one reader per channel takes them in order; file channels feed `FileChannelInbox`, which emits
   a channel's `Removed` only after its last received frame.
+- Native objects: a Ktor channel or connection reads its native object on every getter, and closing one frees
+  it. So every native call on a session's channels and connection runs under the session's lock (sends
+  included); a channel closed while its session lives is only shut (`closeTransport`) and freed under the lock
+  once its `Closed` event arrived; the event handler reads only the label and open state the session cached;
+  and a session is freed only after its collectors stopped. A channel created on a connection whose transport
+  is up is open inside the create call (no `Open` event follows), so the backend reads its state once there.
+- ICE candidates that overtake their offer (another Tor stream, a reordered delivery) are kept per peer for
+  `earlyIceWindow` (30 s, at most `earlyIceMaxPerPeer` = 32) and applied with the session that offer creates.
 - Engine limits to keep in mind: the JVM engine has no `DataChannelEvent.Error` (a failed send throws) and no
   ICE candidate pool; a channel takes `maxRetransmits` or a packet lifetime, never both (the config rejects both).
 - Signaling goes over Tor: the transport emits outgoing signals and accepts incoming ones; the router
@@ -125,8 +133,10 @@ kept open in the background, and sends only use connections that are already ope
   `LinkKeeper.await` is event-driven on this stream (with a slow re-open safety net for
   silently lost signaling).
 - Health: a broken session is forgotten so it reopens fresh; a lasting disconnect or a network change (`NetworkMonitor`)
-  restarts ICE on live sessions, keeping their channels. Reachability and statistics are
-  planned. See [`webrtc-health.md`](webrtc-health.md).
+  restarts ICE on live sessions, keeping their channels. A reachability probe (a throwaway connection that only
+  gathers candidates) reports which candidate kinds this network yields (`WebRtcTransport.reachability`), on
+  start, on network changes and every 10 min; the router folds it into `DirectReach`. Statistics are planned. See [
+  `webrtc-health.md`](webrtc-health.md).
 - No media yet: the transport only moves data. Calls are designed in [`av/design.md`](av/design.md).
 
 ## Testing

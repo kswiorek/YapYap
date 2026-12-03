@@ -134,6 +134,10 @@
     <string name="transport_warming_hint">This happens after every restart or network change and clears on its own. Messages to contacts who are already online are unaffected.</string>
     <string name="transport_unreachable">Tor can't make your address reachable — check your connection.</string>
     <string name="transport_unreachable_hint">Still retrying underneath.</string>
+    <string name="transport_direct_unavailable">Direct connections unavailable on this network</string>
+    <string name="transport_direct_unavailable_hint">Messages still go through. Large files wait until direct connections work.</string>
+    <string name="transport_direct_restricted">Direct connections limited on this network</string>
+    <string name="transport_direct_restricted_hint">Large files may only transfer with some contacts.</string>
     <string name="transport_details">Details</string>
     <string name="transport_hide">Hide</string>
     <string name="transport_problem_relays">Some Tor relays can't be reached from this network: %1$s</string>

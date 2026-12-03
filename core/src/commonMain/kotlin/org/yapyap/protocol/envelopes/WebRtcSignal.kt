@@ -13,9 +13,7 @@ internal data class WebRtcSignal(
 internal enum class WebRtcSignalKind(val wireValue: Byte) {
     OFFER(1),
     ANSWER(2),
-    ICE(3),
-    REJECT(4),
-    CANCEL(5);
+    ICE(3);
 
     companion object {
         fun fromWireValue(value: Byte): WebRtcSignalKind =

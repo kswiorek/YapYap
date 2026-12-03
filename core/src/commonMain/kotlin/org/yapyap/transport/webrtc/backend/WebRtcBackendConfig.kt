@@ -2,6 +2,7 @@ package org.yapyap.transport.webrtc.backend
 
 import kotlinx.serialization.Serializable
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 @Serializable
@@ -30,6 +31,14 @@ internal data class WebRtcBackendConfig(
     val drainChannelTimeout: Duration = 5.seconds,
     /** How long a connection may stay DISCONNECTED before the backend restarts its ICE. */
     val disconnectedGrace: Duration = 5.seconds,
+    /** How long ICE candidates that arrived before their offer are kept for the session it creates. */
+    val earlyIceWindow: Duration = 30.seconds,
+    /** At most this many early candidates are kept per peer (the newest). */
+    val earlyIceMaxPerPeer: Int = 32,
+    /** How often the reachability probe re-runs when no network change asks for it sooner. */
+    val reachabilityProbeInterval: Duration = 10.minutes,
+    /** How long one probe gathers candidates; what arrived by then counts. */
+    val reachabilityProbeTimeout: Duration = 10.seconds,
 ) {
     init {
         // WebRTC allows one partial-reliability limit per channel, never both.

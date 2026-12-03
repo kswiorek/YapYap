@@ -99,6 +99,11 @@ internal data class RouterConfig(
     val linkKeeperRecheckInterval: Duration = 60.seconds,
     /** Link keeper: failed-open backoffs vary by ± this fraction, so peers that failed together don't retry together. */
     val linkKeeperRetryJitter: Double = 0.25,
+    /**
+     * Link keeper: a link that drops after staying up this long is re-opened at once; one that drops sooner
+     * counts as a failed open, so a flapping peer backs off.
+     */
+    val linkKeeperStableLinkAfter: Duration = 60.seconds,
     /** Link keeper: shortest sleep between passes (a due time in the past never makes it spin). */
     val linkKeeperMinWait: Duration = 100.milliseconds,
     /** ACK/NACK sends in progress at once (each is a Tor dial back to the sender). */
@@ -316,6 +321,7 @@ internal data class RouterConfig(
             retryJitter = linkKeeperRetryJitter,
             minWait = linkKeeperMinWait,
             reopenCadence = sessionAwaitReopenDelay,
+            stableLinkAfter = linkKeeperStableLinkAfter,
         )
 
     /** The WebRTC link keeper's piece: same mechanism, guarded opens (sure online and expected traffic). */
@@ -329,6 +335,7 @@ internal data class RouterConfig(
             retryJitter = linkKeeperRetryJitter,
             minWait = linkKeeperMinWait,
             reopenCadence = sessionAwaitReopenDelay,
+            stableLinkAfter = linkKeeperStableLinkAfter,
         )
 
     fun getRetryDelay(transport: RouterTransport): Duration = when (transport) {

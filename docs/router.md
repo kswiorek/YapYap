@@ -33,7 +33,7 @@ routing/
   router/                 Router + one interface per service; DefaultRouter (composition +
                           lifecycle); RouterConfig, TransportLimits, FileLimits, RoutingTypes
                           (context + vocabulary), RouterLifecycle, OutcomeMailbox,
-                          LocalLinkStatus
+                          LocalLinkStatus, DirectReach
   inbound/                InboundEnvelopeHandler, InboundEnvelopeProcessor, and the two
                           kernel-owned family handlers: SystemInboundHandler, SignalInboundHandler
   outbound/               EnvelopeDispatcher, OutboxProcessor (incl. relay copies), RetryLoop,

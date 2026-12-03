@@ -26,10 +26,10 @@ import org.yapyap.protocol.envelopes.WebRtcSignalKind
 import org.yapyap.transport.TransportException
 import org.yapyap.transport.webrtc.backend.WebRtcBackend
 import org.yapyap.transport.webrtc.types.FileChannelId
-import org.yapyap.transport.webrtc.types.WebRtcDataFrame
-import org.yapyap.transport.webrtc.types.WebRtcDataType
+import org.yapyap.transport.webrtc.types.WebRtcEnvelopeFrame
 import org.yapyap.transport.webrtc.types.WebRtcFileChannelEvent
 import org.yapyap.transport.webrtc.types.WebRtcFileFrame
+import org.yapyap.transport.webrtc.types.WebRtcReachability
 import org.yapyap.transport.webrtc.types.WebRtcSessionEvent
 import org.yapyap.transport.webrtc.types.WebRtcSessionPhase
 import org.yapyap.transport.webrtc.types.WebRtcSessionState
@@ -49,6 +49,7 @@ internal class DefaultWebRtcTransport(
     override val fileChannelEvents: Flow<WebRtcFileChannelEvent> = fileChannelEventFlow.asSharedFlow()
     override val sessionStates: StateFlow<Map<PeerId, WebRtcSessionState>> = sessionStateMap.asStateFlow()
     override val outgoingBootstrapSignals: Flow<WebRtcSignal> = outgoingBootstrapSignalFlow.asSharedFlow()
+    override val reachability: StateFlow<WebRtcReachability?> get() = backend.reachability
 
     private var started = false
     private var localDevice: PeerId? = null
@@ -63,7 +64,7 @@ internal class DefaultWebRtcTransport(
     /**
      * Single writer of per-peer session state: every backend transition lands here, so
      * one peer's update can never clobber another's and the stored state is always the
-     * latest transition for that peer. Terminal states (CLOSED/REJECTED/FAILED) are kept
+     * latest transition for that peer. Terminal states (CLOSED/FAILED) are kept
      * — the map holds last-known state, not just live sessions.
      */
     private fun updateSessionState(state: WebRtcSessionState) {
@@ -87,7 +88,7 @@ internal class DefaultWebRtcTransport(
         }
 
         backendDataJob = localScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            backend.incomingDataFrames.collect { frame ->
+            backend.incomingEnvelopeFrames.collect { frame ->
                 handleIncomingFrame(frame)
             }
         }
@@ -144,22 +145,6 @@ internal class DefaultWebRtcTransport(
                             event = LogEvent.SESSION_STATE_CHANGED,
                             message = "WebRTC session closed",
                             fields = mapOf("peer" to event.peer, "phase" to WebRtcSessionPhase.CLOSED.name),
-                        )
-                    }
-
-                    is WebRtcSessionEvent.Rejected -> {
-                        updateSessionState(
-                            WebRtcSessionState(
-                                peerId = event.peer,
-                                phase = WebRtcSessionPhase.REJECTED,
-                                reason = event.reason,
-                            )
-                        )
-                        AppLog.info(
-                            component = LogComponent.WEBRTC_TRANSPORT,
-                            event = LogEvent.SESSION_STATE_CHANGED,
-                            message = "WebRTC session rejected",
-                            fields = mapOf("peer" to event.peer, "reason" to event.reason),
                         )
                     }
 
@@ -233,16 +218,7 @@ internal class DefaultWebRtcTransport(
 
     override suspend fun sendEnvelope(targetId: PeerId, envelope: BinaryEnvelope) {
         check(started) { "WebRTC transport must be started before sending data" }
-        val local = requireNotNull(localDevice) { "Local device is not available" }
-        val payload = envelope.encode()
-        backend.sendData(
-            WebRtcDataFrame(
-                source = local,
-                target = targetId,
-                dataType = WebRtcDataType.ENVELOPE_BINARY,
-                payload = payload,
-            )
-        )
+        backend.sendEnvelope(targetId, envelope.encode())
     }
 
     override suspend fun closeSession(key: PeerId) {
@@ -274,24 +250,14 @@ internal class DefaultWebRtcTransport(
             throw TransportException.WebRtcException.WrongTargetException(signal.target)
         }
         backend.handleRemoteSignal(signal)
-        // State ownership lives in the backend: inbound OFFER surfaces as Connecting and
-        // inbound REJECT as Rejected via sessionEvents, so no state is written here — the
-        // signals are only observed for logging.
+        // State ownership lives in the backend: inbound OFFER surfaces as Connecting via
+        // sessionEvents, so no state is written here — the signals are only observed for logging.
         when (signal.kind) {
             WebRtcSignalKind.OFFER -> {
                 AppLog.debug(
                     component = LogComponent.WEBRTC_TRANSPORT,
                     event = LogEvent.SIGNAL_INBOUND_HANDLED,
                     message = "Handled inbound OFFER signal",
-                    fields = mapOf("source" to signal.source),
-                )
-            }
-
-            WebRtcSignalKind.REJECT -> {
-                AppLog.debug(
-                    component = LogComponent.WEBRTC_TRANSPORT,
-                    event = LogEvent.SIGNAL_INBOUND_HANDLED,
-                    message = "Handled inbound REJECT signal",
                     fields = mapOf("source" to signal.source),
                 )
             }
@@ -311,31 +277,20 @@ internal class DefaultWebRtcTransport(
         return backend.hasSession(key)
     }
 
-    private suspend fun handleIncomingFrame(frame: WebRtcDataFrame) {
-        when (frame.dataType) {
-            WebRtcDataType.ENVELOPE_BINARY -> {
-                val envelope = try {
-                    BinaryEnvelope.decode(frame.payload)
-                } catch (e: Exception) {
-                    throw TransportException.WebRtcException.DecodeError("BinaryEnvelope decode error: ${e.message}")
-                }
-                incomingEnvelopeFlow.emit(
-                    WebRtcIncomingEnvelope(
-                        source = frame.source,
-                        envelope = envelope,
-                    )
-                )
-            }
-
-            WebRtcDataType.FILE_DATA -> {
-                // The backend surfaces file bytes on incomingFileFrames, never here.
-                AppLog.warn(
-                    component = LogComponent.WEBRTC_TRANSPORT,
-                    event = LogEvent.SIGNAL_INBOUND_HANDLED,
-                    message = "Ignoring FILE_DATA on the envelope data path",
-                    fields = mapOf("peer" to frame.source),
-                )
-            }
+    private suspend fun handleIncomingFrame(frame: WebRtcEnvelopeFrame) {
+        // A frame that doesn't decode is dropped: throwing here would end this collector,
+        // and with it every later envelope from every peer.
+        val envelope = try {
+            BinaryEnvelope.decode(frame.payload)
+        } catch (e: Exception) {
+            AppLog.warn(
+                component = LogComponent.WEBRTC_TRANSPORT,
+                event = LogEvent.ENVELOPE_DECODE_FAILED,
+                message = "Dropped a WebRTC frame that is not an envelope",
+                fields = mapOf("peer" to frame.source, "size" to frame.payload.size, "error" to e.toString()),
+            )
+            return
         }
+        incomingEnvelopeFlow.emit(WebRtcIncomingEnvelope(source = frame.source, envelope = envelope))
     }
 }

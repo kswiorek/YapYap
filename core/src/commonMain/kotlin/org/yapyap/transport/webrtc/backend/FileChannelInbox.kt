@@ -63,10 +63,10 @@ internal class FileChannelInbox(
 
     /**
      * Suspends until [id]'s buffered amount is at or below [threshold], or the channel closes.
-     * [liveAmount] reads the native amount (null once the channel is gone). The native callback
-     * reports only decreases, and only when the amount crosses its low threshold, so a value
-     * read before a callback can be stale: the wait wakes on every callback and also re-reads
-     * the live amount every [RECHECK], so a drain that happened between our read and our wait is
+     * [liveAmount] reads the channel's current amount (null once the channel is gone). The
+     * data channel's low-threshold event reports only decreases, and only when the amount crosses
+     * the threshold, so a value read before an event can be stale: the wait wakes on every event
+     * and also re-reads the live amount every [RECHECK], so a drain that happened between our read and our wait is
      * never missed.
      */
     suspend fun awaitBufferedBelow(id: FileChannelId, threshold: Long, liveAmount: suspend () -> Long?) {
@@ -74,7 +74,7 @@ internal class FileChannelInbox(
         while (true) {
             val live = liveAmount() ?: return
             if (live <= threshold) return
-            // Seed the flow with the fresh read, so only a later callback (or close) can wake us.
+            // Seed the flow with the fresh read, so only a later low-threshold event (or close) can wake us.
             inbound.buffered.compareAndSet(inbound.buffered.value.takeIf { it != CLOSED } ?: return, live)
             val woke = withTimeoutOrNull(RECHECK) {
                 inbound.buffered.first { it == CLOSED || it <= threshold }
@@ -101,7 +101,7 @@ internal class FileChannelInbox(
         /** Buffered-amount sentinel for a closed channel: every waiter returns. */
         const val CLOSED = -1L
 
-        /** How often a backpressure wait re-reads the live amount between callbacks. */
+        /** How often a backpressure wait re-reads the live amount between events. */
         val RECHECK = 250.milliseconds
     }
 }

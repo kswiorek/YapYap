@@ -8,9 +8,8 @@ import org.yapyap.protocol.envelopes.MessageHeader
 import org.yapyap.protocol.envelopes.WebRtcSignal
 import org.yapyap.protocol.envelopes.WebRtcSignalKind
 import org.yapyap.testfixtures.epochSeconds
-import org.yapyap.transport.webrtc.types.WebRtcDataFrame
-import org.yapyap.transport.webrtc.types.WebRtcDataType
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.uuid.Uuid
 
@@ -49,14 +48,9 @@ class WebRtcTransportAndBackendSmokeTest {
         b.handleRemoteSignal(sig)
         assertEquals(listOf(sig), b.handleRemoteSignalCalls)
 
-        val frame = WebRtcDataFrame(
-            source = peer,
-            target = local,
-            dataType = WebRtcDataType.ENVELOPE_BINARY,
-            payload = byteArrayOf(7),
-        )
-        b.sendData(frame)
-        assertEquals(listOf(frame), b.sendDataCalls)
+        b.sendEnvelope(peer, byteArrayOf(7))
+        assertEquals(listOf(peer), b.sendEnvelopeCalls.map { it.first })
+        assertContentEquals(byteArrayOf(7), b.sendEnvelopeCalls.single().second)
 
         b.closeSession(peer)
         assertEquals(listOf(peer), b.closeSessionCalls)

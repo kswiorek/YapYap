@@ -1,24 +1,29 @@
 package org.yapyap.transport.webrtc.backend
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.WebRtcSignal
 import org.yapyap.transport.webrtc.types.FileChannelId
-import org.yapyap.transport.webrtc.types.WebRtcDataFrame
+import org.yapyap.transport.webrtc.types.WebRtcEnvelopeFrame
 import org.yapyap.transport.webrtc.types.WebRtcFileChannelEvent
 import org.yapyap.transport.webrtc.types.WebRtcFileFrame
+import org.yapyap.transport.webrtc.types.WebRtcReachability
 import org.yapyap.transport.webrtc.types.WebRtcSessionEvent
 
 internal interface WebRtcBackend {
     val outgoingSignals: Flow<WebRtcSignal>
 
     /** Envelope frames (never file bytes): stalling file flow never blocks these. */
-    val incomingDataFrames: Flow<WebRtcDataFrame>
+    val incomingEnvelopeFrames: Flow<WebRtcEnvelopeFrame>
 
     /** Raw fetch frames on per-fetch file channels (design §6.6): its own flow and buffer. */
     val incomingFileFrames: Flow<WebRtcFileFrame>
     val sessionEvents: Flow<WebRtcSessionEvent>
     val fileChannelEvents: Flow<WebRtcFileChannelEvent>
+
+    /** The latest local reachability probe; null until the first one ends (and after [stop]). */
+    val reachability: StateFlow<WebRtcReachability?>
 
     suspend fun start(localDevice: PeerId)
 
@@ -36,7 +41,7 @@ internal interface WebRtcBackend {
 
     suspend fun closeSession(target: PeerId)
 
-    suspend fun sendData(dataFrame: WebRtcDataFrame)
+    suspend fun sendEnvelope(target: PeerId, payload: ByteArray)
 
     /**
      * Open a per-fetch file channel on the existing session (design §6.6). The backend
@@ -53,7 +58,8 @@ internal interface WebRtcBackend {
 
     /**
      * Suspend until [channel]'s SCTP buffered amount drops at or below [thresholdBytes].
-     * Backed by the channel's low-threshold callback; a closed channel returns at once.
+     * Woken by the channel's low-threshold event, with a periodic re-read of the live amount as a
+     * safety net; a closed channel returns at once.
      */
     suspend fun awaitBufferedBelow(channel: FileChannelId, thresholdBytes: Long)
 }

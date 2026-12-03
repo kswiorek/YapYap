@@ -81,6 +81,7 @@ class LinkKeeperTest {
         retryJitter = 0.25,
         minWait = 100.milliseconds,
         reopenCadence = 1.seconds,
+        stableLinkAfter = 60.seconds,
     )
 
     private fun TestScope.harness(
@@ -167,6 +168,8 @@ class LinkKeeperTest {
         advanceTimeBy(2.seconds)
         runCurrent()
         assertTrue(h.sessions.hasSession(alice))
+        advanceTimeBy(60.seconds)
+        runCurrent()
 
         h.sessions.set(alice, SessionPhase.CLOSED)
         runCurrent()
@@ -208,5 +211,71 @@ class LinkKeeperTest {
         h.keeper.nudgeAll(resetBackoff = false)
         runCurrent()
         assertTrue(carol in h.sessions.opens)
+    }
+
+    @Test
+    fun linkThatDropsQuickly_backsOffAndRepeatedDropsGrowTheDelay() = runTest {
+        val h = harness(listOf(alice))
+        advanceTimeBy(2.seconds)
+        runCurrent()
+        assertEquals(1, h.sessions.opens.size)
+
+        // Up for about 1 s, then dropped: one failure, next attempt 7.5-12.5 s away.
+        h.sessions.set(alice, SessionPhase.CLOSED)
+        runCurrent()
+        assertEquals(1, h.sessions.opens.size, "a flapping link is not re-opened at once")
+        advanceTimeBy(6.seconds)
+        runCurrent()
+        assertEquals(1, h.sessions.opens.size, "still inside the first backoff")
+        advanceTimeBy(7.seconds)
+        runCurrent()
+        assertEquals(2, h.sessions.opens.size, "re-opened once the backoff elapsed")
+        advanceTimeBy(2.seconds)
+        runCurrent()
+        assertTrue(h.sessions.hasSession(alice))
+
+        // Drops again quickly: the second failure waits 15-25 s.
+        h.sessions.set(alice, SessionPhase.CLOSED)
+        runCurrent()
+        advanceTimeBy(14.seconds)
+        runCurrent()
+        assertEquals(2, h.sessions.opens.size, "the delay grew")
+        advanceTimeBy(12.seconds)
+        runCurrent()
+        assertEquals(3, h.sessions.opens.size)
+    }
+
+    @Test
+    fun beingConnectedBriefly_doesNotWipeAFlapPenalty() = runTest {
+        val h = harness(listOf(alice))
+        advanceTimeBy(2.seconds)
+        runCurrent()
+        h.sessions.set(alice, SessionPhase.CLOSED)
+        runCurrent()
+        // The link comes back on its own (peer dialed us) while the penalty is pending.
+        h.sessions.set(alice, SessionPhase.CONNECTED)
+        h.keeper.nudgeAll(resetBackoff = false)
+        runCurrent()
+        h.sessions.set(alice, SessionPhase.CLOSED)
+        runCurrent()
+        advanceTimeBy(14.seconds)
+        runCurrent()
+        assertEquals(1, h.sessions.opens.size, "two quick drops: the second backoff is 15-25 s")
+    }
+
+    @Test
+    fun becomingReady_clearsTheFlapBackoff() = runTest {
+        val h = harness(listOf(alice))
+        advanceTimeBy(2.seconds)
+        runCurrent()
+        h.sessions.set(alice, SessionPhase.CLOSED)
+        runCurrent()
+        assertEquals(1, h.sessions.opens.size)
+
+        h.ready.value = false
+        runCurrent()
+        h.ready.value = true
+        runCurrent()
+        assertEquals(2, h.sessions.opens.size, "network back: try now")
     }
 }

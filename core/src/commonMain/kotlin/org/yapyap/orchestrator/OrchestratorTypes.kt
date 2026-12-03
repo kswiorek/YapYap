@@ -133,6 +133,34 @@ public sealed interface LocalTransportStatus {
     public data object Degraded : LocalTransportStatus
 }
 
+/**
+ * Whether this device can hold direct connections (WebRTC) on its current network, from a local
+ * reachability check. Device-local, like [LocalTransportStatus]. Messages never depend on it (they
+ * also travel through Tor and relays); large files do, since they only travel over direct connections.
+ */
+public enum class DirectLinkStatus {
+    /** Not checked yet. */
+    UNKNOWN,
+
+    /** Direct connections are likely with anyone. */
+    DIRECT,
+
+    /**
+     * Direct connections only with some peers: those on the same network, or peers that are
+     * themselves reachable.
+     */
+    RESTRICTED,
+
+    /** Direct connections can only go through a relay. */
+    RELAYED_ONLY,
+
+    /**
+     * No direct connection can form on this network. Large files, which only travel over direct
+     * connections, can't transfer until it changes.
+     */
+    UNAVAILABLE,
+}
+
 /** Why Tor is having trouble connecting. [detail] is diagnostic text (reason, relay address), not user copy. */
 public data class TransportProblem(
     val kind: TransportProblemKind,

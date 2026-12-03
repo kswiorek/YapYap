@@ -27,6 +27,7 @@ class GuiApiBoundaryTest {
         "org.yapyap.wiring.LoopbackTransport",
         "org.yapyap.orchestrator.OrchestratorState",
         "org.yapyap.orchestrator.LocalTransportStatus",
+        "org.yapyap.orchestrator.DirectLinkStatus",
         "org.yapyap.orchestrator.TransportProblem",
         "org.yapyap.orchestrator.TransportProblemKind",
         "org.yapyap.orchestrator.RecoveryAction",

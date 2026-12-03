@@ -22,13 +22,13 @@ parallel with the large-file direct channel path.
 
 - `RoomType.VOICE_CHANNEL` is already on the wire; the GUI renders voice rooms as a stub (W29) and has
   `voice`/`video`/`screenShare` feature flags set to false.
-- The transport has a call lifecycle stub (`inviteCall/acceptCall/rejectCall/updateCallOptions/endCall`,
-  `incomingCallInvites`, `callStates`, `AvControlMessage` on an "AV" data channel, `WebRtcAvTypes.kt`). It is
+- The transport once had a call lifecycle stub (`inviteCall/acceptCall/rejectCall/updateCallOptions/endCall`,
+  `incomingCallInvites`, `callStates`, `AvControlMessage` on an "AV" data channel, `WebRtcAvTypes.kt`). It was
   in the wrong layer: ringing and "who is in a call" are about accounts and rooms. **It is deleted**, not
   extended; the transport only moves media.
 - This design assumes the two refactors in [`plan.md`](plan.md) are done: `Platform` supplies primitives only,
   and the WebRTC backend is one common backend on the Ktor WebRTC client (`ktor-client-webrtc`), with the engine
-  supplied by `Platform` and the old call lifecycle stub deleted. The backend then does perfect negotiation and
+  supplied by `Platform` and the call lifecycle stub gone. The backend then does perfect negotiation and
   renegotiation over data channels, repairs broken sessions and restarts ICE on network changes ([
   `../webrtc-health.md`](../webrtc-health.md)); it has no media tracks yet.
 - Ktor's common API carries everything media needs except native sources and sinks: `addTrack` and `RtpSender`
@@ -289,7 +289,8 @@ a platform allows neither, `media` owns a thin engine of its own there; only `me
 
 ## 8. Encoding and performance
 
-- webrtc-java 0.14 on Linux ships **software** encoders only: VP8, VP9, OpenH264, AV1 (libaom); decoders VP8,
+- webrtc-java 0.16 (the line Ktor's JVM engine is built on) on Linux ships **software** encoders only: VP8, VP9,
+  OpenH264, AV1 (libaom); decoders VP8,
   VP9, OpenH264, dav1d. The encoder set is fixed in the native library. Ktor's JVM engine wraps the same
   library, so it changes nothing here. Mobile libraries already include hardware encoders.
 - In a mesh, each sender encodes once per viewer.
@@ -347,6 +348,6 @@ kinds, §8 status), `gui-api.md`, `ArchitectureTest`, `PublicApiSurfaceTest` and
 
 ## 12. Order of work
 
-The AV steps, after the refactors and WebRTC health, are phase 4 of [`plan.md`](plan.md): SIGNAL over WebRTC,
+The AV steps, after the refactors and WebRTC health, are phase 3 of [`plan.md`](plan.md): SIGNAL over WebRTC,
 presence, `media` on desktop (first test: the shared factory) with the statistics parser, audio, camera, then
 screen share.

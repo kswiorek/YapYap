@@ -18,6 +18,7 @@ import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.orchestrator.BootPhase
 import org.yapyap.orchestrator.BootProgress
+import org.yapyap.orchestrator.DirectLinkStatus
 import org.yapyap.orchestrator.LocalIdentityWatch
 import org.yapyap.orchestrator.LocalTransportStatus
 import org.yapyap.orchestrator.NodeMode
@@ -420,6 +421,7 @@ internal class NodeGraph(
 
     override val onboardingState: StateFlow<OnboardingState> get() = onboardingProvider.state
     override val transportStatus: StateFlow<LocalTransportStatus> get() = transportStatusMonitor.status
+    override val directLinkStatus: StateFlow<DirectLinkStatus> get() = transportStatusMonitor.directLink
     override val resetRequests: Flow<ResetRequest> get() = identityWatch.resetRequests
 
     override suspend fun start(onProgress: (BootProgress) -> Unit) {

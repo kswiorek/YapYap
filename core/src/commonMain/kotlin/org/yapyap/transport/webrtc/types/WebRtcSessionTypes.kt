@@ -15,7 +15,7 @@ internal typealias WebRtcSessionPhase = SessionPhase
  * [hasSession][org.yapyap.transport.webrtc.transport.WebRtcTransport.hasSession]. In
  * particular `CONNECTED` is emitted on envelope-channel OPEN, never on peer-connection
  * CONNECTED (the channel opens strictly after the connection), and every channel close —
- * orderly or abrupt — lands here as `CLOSED`/`FAILED`/`REJECTED`, so a stored state can
+ * orderly or abrupt — lands here as `CLOSED`/`FAILED`, so a stored state can
  * never go stale relative to the channel. Subscribers may treat a replayed `CONNECTED`
  * as ground truth, not as a hint.
  */
@@ -36,6 +36,5 @@ internal sealed interface WebRtcSessionEvent {
      */
     data class Connected(override val peer: PeerId) : WebRtcSessionEvent
     data class Closed(override val peer: PeerId) : WebRtcSessionEvent
-    data class Rejected(override val peer: PeerId, val reason: String) : WebRtcSessionEvent
     data class Failed(override val peer: PeerId, val reason: String) : WebRtcSessionEvent
 }

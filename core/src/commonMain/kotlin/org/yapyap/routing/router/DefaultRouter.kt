@@ -10,6 +10,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -174,10 +175,11 @@ internal class DefaultRouter(
                         peerAvailabilityRegistry.lastSeen(peer)?.let { now - it < freshness } == true
             }
         },
-        // TODO [Finishing touches]: real WebRTC health from the backend (STUN/TURN and ICE
-        //  reachability), feeding this keeper's ready and exposed in LocalLinkStatus
-        //  (docs/webrtc-health.md §2).
-        ready = torReady,
+        // Signaling rides Tor, and no direct link forms on a network with no usable candidate.
+        // Not probed yet counts as ready: the probe only ever takes readiness away.
+        ready = combine(torReady, ctx.webRtcTransport.reachability) { tor, probe ->
+            tor && directReach(probe) != DirectReach.UNAVAILABLE
+        },
         config = ctx.routerConfig
             .map { it.webrtcLinkKeeperConfig }
             .stateIn(scope, SharingStarted.Eagerly, ctx.routerConfig.value.webrtcLinkKeeperConfig),

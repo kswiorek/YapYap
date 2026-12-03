@@ -48,8 +48,4 @@ internal sealed interface WebRtcFileChannelEvent {
     data class Adding(override val channel: FileChannelId) : WebRtcFileChannelEvent
     data class Active(override val channel: FileChannelId) : WebRtcFileChannelEvent
     data class Removed(override val channel: FileChannelId) : WebRtcFileChannelEvent
-    data class Failed(
-        override val channel: FileChannelId,
-        val reason: String,
-    ) : WebRtcFileChannelEvent
 }

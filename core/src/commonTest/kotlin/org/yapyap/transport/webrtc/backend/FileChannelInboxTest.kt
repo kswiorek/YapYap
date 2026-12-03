@@ -15,7 +15,6 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import org.yapyap.protocol.PeerId
 import org.yapyap.transport.webrtc.types.FileChannelId
-import org.yapyap.transport.webrtc.types.WebRtcDataType
 import org.yapyap.transport.webrtc.types.WebRtcFileFrame
 import kotlin.random.Random
 import kotlin.test.AfterTest
@@ -29,7 +28,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * The backend's file-channel inbound layer ([FileChannelInbox]) and channel parameters
- * ([applyKind]), driven the way the native callbacks drive them: from concurrent coroutines on a
+ * ([envelopeChannel], [fileChannel]), driven the way the data channel's receive drives them: from concurrent coroutines on a
  * multi-threaded dispatcher, with a consumer that suspends at random.
  */
 class FileChannelInboxTest {
@@ -46,9 +45,6 @@ class FileChannelInboxTest {
 
     private fun indexOf(frame: WebRtcFileFrame): Int =
         frame.payload.fold(0) { acc, b -> (acc shl 8) or (b.toInt() and 0xFF) }
-
-    private fun optionsFor(config: WebRtcBackendConfig, type: WebRtcDataType) =
-        WebRtcDataChannelOptions().apply { applyKind(config, type) }
 
     @Test
     fun framesOfEachChannel_areEmittedInCallbackOrder_acrossThreads() = runBlocking {
@@ -139,7 +135,7 @@ class FileChannelInboxTest {
     fun awaitBufferedBelow_seesADrainNoCallbackReported() = runBlocking {
         val inbox = FileChannelInbox(scope) { }
         inbox.open(channel(0)) { }
-        // The buffer drains between the sender's read and its wait, and the native callback (which
+        // The buffer drains between the sender's read and its wait, and the low-threshold event (which
         // fires only when the amount crosses its low threshold) never comes: the re-read wakes it.
         val live = MutableStateFlow(4_000L)
         val waiting = async(Dispatchers.Default) {
@@ -154,13 +150,13 @@ class FileChannelInboxTest {
     fun fileChannels_areReliable_underAnUnreliableSharedConfig() {
         val unreliable = WebRtcBackendConfig(orderedDataChannel = false, maxRetransmits = 0)
 
-        val file = optionsFor(unreliable, WebRtcDataType.FILE_DATA)
+        val file = WebRtcDataChannelOptions().apply { fileChannel() }
         assertTrue(file.ordered)
         assertEquals(null, file.maxRetransmits, "no retransmit limit")
         assertEquals(null, file.maxPacketLifeTime, "no lifetime limit")
 
         // The same config does reach the envelope channel: the file channel ignores it on purpose.
-        val envelope = optionsFor(unreliable, WebRtcDataType.ENVELOPE_BINARY)
+        val envelope = WebRtcDataChannelOptions().apply { envelopeChannel(unreliable) }
         assertFalse(envelope.ordered)
         assertEquals(0, envelope.maxRetransmits)
     }

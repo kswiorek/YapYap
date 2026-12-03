@@ -1,10 +1,11 @@
 # AV streams — implementation plan
 
-Status: rough plan (2026-12-03); phases 1 and 2 implemented on `webrtc-rewrite` (2026-12-03), pending the manual
-desktop large-file run; phase 3 step 1 implemented. How the codebase gets from today to the AV design in [
-`design.md`](design.md).
-Four phases, each its own change that leaves the app working: two refactors that change no behaviour, WebRTC
-health, then the feature. Detail is worked out per phase when it starts.
+Status: rough plan (2026-12-03); phase 1 and the phase 2 rewrite implemented on `webrtc-rewrite` (2026-12-03),
+pending the manual desktop large-file run; WebRTC health implemented. How the codebase gets from today to the AV
+design in [`design.md`](design.md).
+Three phases, each its own change that leaves the app working: a refactor that changes no behaviour, the WebRTC
+backend (rewritten without behaviour change, then made healthy), then the feature. Detail is worked out per phase when
+it starts.
 
 ## Phase 1 — `Platform` supplies primitives, never components
 
@@ -26,9 +27,10 @@ platform code. `KmpTorBackend` is already common; its one platform piece, the To
 - Done when: same behaviour, all tests green, `Platform` has no backend members other than `webRtcBackend(...)`
   (which phase 2 removes).
 
-## Phase 2 — the WebRTC backend on Ktor, in `commonMain`
+## Phase 2 — the WebRTC backend on Ktor, in `commonMain`, and its health
 
-`JvmWebRtcBackend` (webrtc-java) is rewritten on `ktor-client-webrtc` as one common backend. `WebRtcBackend`
+The rewrite is done (pending the manual desktop large-file run): `JvmWebRtcBackend` (webrtc-java) became one common
+backend on `ktor-client-webrtc`. `WebRtcBackend`
 stays the seam; Ktor types stay inside the transport.
 
 - Everything the current backend does maps onto Ktor's common API (checked against its public API dump):
@@ -61,17 +63,15 @@ stays the seam; Ktor types stay inside the transport.
   manual desktop run with a large file transfer between two nodes. This proves parity on the JVM only; Android
   and iOS run the same tests when mobile work starts.
 - Docs: `transport.md`, the tech stack, the guide's §8.
+- **WebRTC health**, once the rewrite is in ([`../webrtc-health.md`](../webrtc-health.md)): it concerns WebRTC
+  itself, not AV, and is done before the AV work starts, which depends on it.
+    1. **Session repair** (done): broken sessions are forgotten so they reopen; a lasting disconnect or a network
+       change (`NetworkMonitor` now reaches the WebRTC backend) restarts ICE on live sessions, keeping their
+       channels.
+    2. **Reachability** (done): the local probe, the router's reach value and `webRtcLinkKeeper.ready`, the public
+       status, failure backoff per peer.
 
-## Phase 3 — WebRTC health
-
-Designed in [`../webrtc-health.md`](../webrtc-health.md), not AV-specific, but calls depend on it.
-
-1. **Session repair** (done): broken sessions are forgotten so they reopen; a lasting disconnect or a network
-   change (`NetworkMonitor` now reaches the WebRTC backend) restarts ICE on live sessions, keeping their channels.
-2. **Reachability**: the local probe, the router's reach value and `webRtcLinkKeeper.ready`, the public status,
-   failure backoff per peer.
-
-## Phase 4 — AV
+## Phase 3 — AV
 
 The design in [`design.md`](design.md), in this order; tests land with each step.
 
@@ -88,7 +88,7 @@ The design in [`design.md`](design.md), in this order; tests land with each step
 6. **Later**: mobile `media`, encoded input and hardware encoding, TURN on relay nodes, SFU, call log, stage
    channels.
 
-Tests across phase 4: codec round-trips, presence expiry/authorization/multi-device, a fake `Media` for common
+Tests across phase 3: codec round-trips, presence expiry/authorization/multi-device, a fake `Media` for common
 tests, an opt-in two-peer media integration test. Docs with the implementation: the guide (§2 router services and
 the `media` service, §3 dependency row, §6 SYSTEM kinds, §8 status), `gui-api.md`, `ArchitectureTest`,
 `PublicApiSurfaceTest`, `GuiApiBoundaryTest`.

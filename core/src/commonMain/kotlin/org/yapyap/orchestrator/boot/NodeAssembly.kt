@@ -4,6 +4,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.orchestrator.BootProgress
+import org.yapyap.orchestrator.DirectLinkStatus
 import org.yapyap.orchestrator.LocalTransportStatus
 import org.yapyap.orchestrator.OnboardingState
 import org.yapyap.orchestrator.ResetReason
@@ -51,6 +52,7 @@ internal interface Vault {
 internal interface Node {
     val onboardingState: StateFlow<OnboardingState>
     val transportStatus: StateFlow<LocalTransportStatus>
+    val directLinkStatus: StateFlow<DirectLinkStatus>
 
     /** The local identity became unusable while running; see [org.yapyap.orchestrator.LocalIdentityWatch]. */
     val resetRequests: Flow<ResetRequest>

@@ -21,3 +21,6 @@ node_modules/
 # Raw Discord stylesheet dumps are large and regenerable; see tools/discord-capture/README.md
 tools/discord-capture/.cache/
 /working-dir/
+
+# JVM crash dumps (native WebRTC)
+hs_err_pid*.log

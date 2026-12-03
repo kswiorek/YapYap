@@ -18,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
+import org.yapyap.orchestrator.DirectLinkStatus
 import org.yapyap.orchestrator.LocalTransportStatus
 import org.yapyap.orchestrator.RecoveryAction
 import org.yapyap.orchestrator.TransportProblem
@@ -30,6 +31,10 @@ import yapyap.composeapp.generated.resources.transport_action_restarting
 import yapyap.composeapp.generated.resources.transport_auto_hint
 import yapyap.composeapp.generated.resources.transport_connecting
 import yapyap.composeapp.generated.resources.transport_details
+import yapyap.composeapp.generated.resources.transport_direct_restricted
+import yapyap.composeapp.generated.resources.transport_direct_restricted_hint
+import yapyap.composeapp.generated.resources.transport_direct_unavailable
+import yapyap.composeapp.generated.resources.transport_direct_unavailable_hint
 import yapyap.composeapp.generated.resources.transport_hide
 import yapyap.composeapp.generated.resources.transport_no_network
 import yapyap.composeapp.generated.resources.transport_no_network_hint
@@ -46,20 +51,39 @@ import yapyap.composeapp.generated.resources.transport_warming_hint
 
 /**
  * General "network not ready" banner: no network, Tor still connecting or
- * reconnecting, or our own onion not dialable yet. Renders nothing when
- * Online — the common steady state. Shown for every node state that reaches
- * the shell, newcomer and fresh-genesis sponsor alike.
+ * reconnecting, or our own onion not dialable yet. While Tor is Online, a
+ * limited or unavailable [DirectLinkStatus] shows its own line (Tor states keep
+ * precedence); otherwise it renders nothing, the common steady state. Shown for
+ * every node state that reaches the shell, newcomer and fresh-genesis sponsor alike.
  *
  * Tor's own complaints while connecting stay behind "Details": Tor often
  * recovers from them within seconds, so they never drive the headline.
  */
 @Composable
-fun TransportBanner(status: LocalTransportStatus) {
+fun TransportBanner(status: LocalTransportStatus, directLink: DirectLinkStatus) {
     val colors = yapColors
     val pendingHint = stringResource(Res.string.transport_pending_hint)
     val autoHint = stringResource(Res.string.transport_auto_hint)
     val (line, hint, warn) = when (status) {
-        LocalTransportStatus.Online -> return
+        LocalTransportStatus.Online -> when (directLink) {
+            DirectLinkStatus.UNAVAILABLE -> Triple(
+                stringResource(Res.string.transport_direct_unavailable),
+                stringResource(Res.string.transport_direct_unavailable_hint),
+                true,
+            )
+
+            DirectLinkStatus.RESTRICTED -> Triple(
+                stringResource(Res.string.transport_direct_restricted),
+                stringResource(Res.string.transport_direct_restricted_hint),
+                false,
+            )
+
+            DirectLinkStatus.UNKNOWN,
+            DirectLinkStatus.DIRECT,
+            DirectLinkStatus.RELAYED_ONLY,
+                -> return
+        }
+
         LocalTransportStatus.NoNetwork -> Triple(
             stringResource(Res.string.transport_no_network),
             stringResource(Res.string.transport_no_network_hint),

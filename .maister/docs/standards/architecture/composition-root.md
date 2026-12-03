@@ -21,7 +21,8 @@ Evidence:
 
 The orchestrator never constructs anything. It declares what its lifecycle needs (`NodeAssembler`, `Vault`, `Node` in
 orchestrator/boot), and wiring implements those. The public entry point `OrchestratorFactory` lives in wiring; each
-platform (JVM, Android, iOS) gives it a `Platform` (keyring, database driver, Tor and WebRTC backends, logger, config
+platform (JVM, Android, iOS) gives it a `Platform` (keyring, database driver, network monitor, WebRTC engine, logger,
+config
 watcher). `DefaultOrchestrator` is the lifecycle only: lock, boot diagnosis, setup, start/stop, reset, and the public
 state flows.
 

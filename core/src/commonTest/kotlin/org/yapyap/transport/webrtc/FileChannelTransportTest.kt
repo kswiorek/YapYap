@@ -19,8 +19,7 @@ import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.MessageHeader
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.transport.webrtc.transport.DefaultWebRtcTransport
-import org.yapyap.transport.webrtc.types.WebRtcDataFrame
-import org.yapyap.transport.webrtc.types.WebRtcDataType
+import org.yapyap.transport.webrtc.types.WebRtcEnvelopeFrame
 import org.yapyap.transport.webrtc.types.WebRtcFileChannelEvent
 import org.yapyap.transport.webrtc.types.WebRtcFileFrame
 import kotlin.test.Test
@@ -84,8 +83,8 @@ class FileChannelTransportTest {
             }
             envelopesSubscribed.await()
             assertTrue(
-                backend.tryEmitDataFrame(
-                    WebRtcDataFrame(peer, self, WebRtcDataType.ENVELOPE_BINARY, envelope.encode()),
+                backend.tryEmitEnvelopeFrame(
+                    WebRtcEnvelopeFrame(peer, envelope.encode()),
                 ),
             )
             val inbound = inboundCollected.await()
@@ -214,8 +213,8 @@ class FileChannelTransportTest {
             }
             envelopesSubscribed.await()
             assertTrue(
-                backend.tryEmitDataFrame(
-                    WebRtcDataFrame(peer, self, WebRtcDataType.ENVELOPE_BINARY, envelope.encode()),
+                backend.tryEmitEnvelopeFrame(
+                    WebRtcEnvelopeFrame(peer, envelope.encode()),
                 ),
             )
             val inbound = inboundCollected.await()

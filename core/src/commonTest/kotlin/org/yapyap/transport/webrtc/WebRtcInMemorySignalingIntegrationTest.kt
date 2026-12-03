@@ -1,5 +1,6 @@
 package org.yapyap.transport.webrtc
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -23,6 +24,7 @@ import org.yapyap.protocol.PacketType
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.MessageHeader
+import org.yapyap.protocol.envelopes.WebRtcSignal
 import org.yapyap.protocol.envelopes.WebRtcSignalKind
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.testfixtures.testWebRtcEngine
@@ -46,7 +48,7 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 
 /**
- * Two JVM peer stacks exchange OFFER/ANSWER/ICE via in-memory forwarding (no Tor/signaling server).
+ * Two peer stacks (each target supplies its WebRTC engine) exchange OFFER/ANSWER/ICE via in-memory forwarding (no Tor/signaling server).
  * Data still uses the real WebRTC stack (ICE/STUN may hit the network).
  *
  * Enabled only with Gradle `-PintegrationTests=true` (see the test task filter in `core/build.gradle.kts`).
@@ -554,6 +556,61 @@ class WebRtcInMemorySignalingIntegrationTest {
                 }
             }
             assertEquals(peerB, received.source)
+        } finally {
+            relayScope.cancel()
+            runCatching { alice.stop() }
+            runCatching { bob.stop() }
+        }
+    }
+
+    /**
+     * ICE candidates that overtake their offer (e.g. on another Tor stream) are kept for the session the offer
+     * creates. Bob's own candidates are dropped and Alice's offer is held back until after hers, so the
+     * connection can only form if Bob kept the candidates that came first.
+     */
+    @Test
+    fun iceCandidatesBeforeTheOffer_areKeptForTheSessionItCreates(): Unit = runBlocking {
+        val peerA = PeerId("a".repeat(64))
+        val peerB = PeerId("b".repeat(64))
+
+        val config = MutableStateFlow(WebRtcBackendConfig())
+        val alice = DefaultWebRtcTransport(DefaultWebRtcBackend(config, ::testWebRtcEngine, networkMonitor = null))
+        val bob = DefaultWebRtcTransport(DefaultWebRtcBackend(config, ::testWebRtcEngine, networkMonitor = null))
+
+        val relayScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            alice.start(peerA)
+            bob.start(peerB)
+            val heldOffer = CompletableDeferred<WebRtcSignal>()
+            val forwardedIce = MutableStateFlow(0)
+            relayScope.launch {
+                alice.outgoingBootstrapSignals.collect { signal ->
+                    when (signal.kind) {
+                        WebRtcSignalKind.OFFER -> if (!heldOffer.complete(signal)) bob.handleBootstrapSignal(signal)
+                        WebRtcSignalKind.ICE -> {
+                            bob.handleBootstrapSignal(signal)
+                            forwardedIce.update { it + 1 }
+                        }
+
+                        WebRtcSignalKind.ANSWER -> bob.handleBootstrapSignal(signal)
+                    }
+                }
+            }
+            relayScope.launch {
+                bob.outgoingBootstrapSignals.collect { signal ->
+                    if (signal.kind != WebRtcSignalKind.ICE) alice.handleBootstrapSignal(signal)
+                }
+            }
+
+            alice.openSession(peerB)
+            withTimeout(30L.seconds) {
+                val offer = heldOffer.await()
+                forwardedIce.first { it > 0 }
+                delay(500L.milliseconds) // let the rest of Alice's candidates overtake the offer too
+                bob.handleBootstrapSignal(offer)
+                alice.sessionStates.first { it[peerB]?.phase == WebRtcSessionPhase.CONNECTED }
+                bob.sessionStates.first { it[peerA]?.phase == WebRtcSessionPhase.CONNECTED }
+            }
         } finally {
             relayScope.cancel()
             runCatching { alice.stop() }

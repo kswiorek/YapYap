@@ -45,11 +45,13 @@
   imports of identical contents onto one store path; fix the sources' contents or let `importCopy` treat a lost move
   as another import of the same bytes winning (TODO in the test)
 - [ ] **ArchitectureTest `knownDebt` list** — only-shrinks by design; keep shrinking it
-- [ ] **Dangling items** — unused `spaces` table; real WebRTC health (`TODO [Finishing touches]` in `DefaultRouter`)
+- [ ] **Dangling items** — unused `spaces` table; WebRTC health is done (session repair and reachability,
+  `docs/webrtc-health.md`)
 
 ## Future Considerations
 
-- **AV/media**: WebRTC session contracts exist; media tracks do not (Sprint 6/7 territory in the original plan)
+- **AV/media**: the WebRTC backend carries data channels only (the old AV call stub is deleted); AV is designed in
+  `docs/av`, media tracks do not exist yet
 - **Remaining hardening** (early-plan Sprint 7 flavor): watchdog restart (still a TODO in `VaultGraph`), clearnet
   fallback
 - **Scalability**: the design assumes a small network (20–40 peers); larger networks are explicitly out of scope

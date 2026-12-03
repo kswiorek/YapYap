@@ -10,6 +10,7 @@ import org.yapyap.transport.session.SessionTransport
 import org.yapyap.transport.webrtc.types.FileChannelId
 import org.yapyap.transport.webrtc.types.WebRtcFileChannelEvent
 import org.yapyap.transport.webrtc.types.WebRtcFileFrame
+import org.yapyap.transport.webrtc.types.WebRtcReachability
 import org.yapyap.transport.webrtc.types.WebRtcSessionState
 
 
@@ -23,7 +24,13 @@ internal interface WebRtcTransport : SessionTransport<PeerId> {
     /** Per-fetch file-channel lifecycle (open/close). */
     val fileChannelEvents: Flow<WebRtcFileChannelEvent>
 
-    // Signaling plane (bootstrap only: OFFER/ANSWER/ICE/REJECT/CANCEL)
+    /**
+     * The latest local reachability probe (which candidate kinds this network yields); null until the first
+     * probe ends. The router folds it into its reach value.
+     */
+    val reachability: StateFlow<WebRtcReachability?>
+
+    // Signaling plane (bootstrap only: OFFER/ANSWER/ICE)
     val outgoingBootstrapSignals: Flow<WebRtcSignal>
 
     // Session lifecycle (peer connection), keyed by remote peer; the shared
@@ -64,8 +71,8 @@ internal interface WebRtcTransport : SessionTransport<PeerId> {
 
     /**
      * Suspend until [channel]'s buffered amount drops at or below [thresholdBytes].
-     * A closed channel returns at once. The transport never polls: this is backed
-     * by the backend's low-threshold callback.
+     * A closed channel returns at once. The wait is woken by the data channel's
+     * low-threshold event, with a periodic re-read of the live amount as a safety net.
      */
     suspend fun awaitBufferedBelow(channel: FileChannelId, thresholdBytes: Long)
 }

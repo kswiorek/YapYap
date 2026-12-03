@@ -1,5 +1,6 @@
 package org.yapyap.orchestrator
 
+import org.yapyap.routing.router.DirectReach
 import org.yapyap.routing.router.LinkProblem
 import org.yapyap.routing.router.LinkProblemKind
 import org.yapyap.routing.router.LinkRecoveryStep
@@ -23,6 +24,15 @@ internal fun LocalLinkStatus.toTransportStatus(): LocalTransportStatus = when (t
     LocalLinkStatus.WarmingUp -> LocalTransportStatus.WarmingUp
     LocalLinkStatus.Online -> LocalTransportStatus.Online
     LocalLinkStatus.Degraded -> LocalTransportStatus.Degraded
+}
+
+/** Lifts the router's [DirectReach] to the public [DirectLinkStatus], value for value. */
+internal fun DirectReach.toDirectLinkStatus(): DirectLinkStatus = when (this) {
+    DirectReach.UNKNOWN -> DirectLinkStatus.UNKNOWN
+    DirectReach.DIRECT -> DirectLinkStatus.DIRECT
+    DirectReach.DIRECT_RESTRICTED -> DirectLinkStatus.RESTRICTED
+    DirectReach.RELAYED_ONLY -> DirectLinkStatus.RELAYED_ONLY
+    DirectReach.UNAVAILABLE -> DirectLinkStatus.UNAVAILABLE
 }
 
 private fun LinkRecoveryStep.toRecoveryAction(): RecoveryAction = when (this) {

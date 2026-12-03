@@ -24,6 +24,7 @@ describe YapYap as it actually is; read the ones relevant to your task. The file
 end to end: the routing side in `docs/file/cleanup.md` and the orchestrator side (`orchestrator/file/`) in
 `docs/file/orchestrator-cleanup.md` with its follow-up review in `docs/file/code-review-report.md` (November 2026).
 The GUI file-transfer surface and link embeds are built on the desktop (`docs/gui/11-files-and-embeds.md`).
+WebRTC health (session repair, reachability probe, flap backoff) is described in `docs/webrtc-health.md`.
 
 ### Vision (`project/vision.md`)
 
