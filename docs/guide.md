@@ -408,7 +408,8 @@ Not done yet:
 - File transfer soak and test matrix (multi-GB fetches with forced drops, receiver restarts).
 - Audio/video media: designed in [`av/design.md`](av/design.md); call presence works (`runtime.calls`: who is in
   each room's call, ringing, join and leave) and so does the call log (`Call` DAG nodes, read into
-  `MessageDisplayItem.Call`); the GUI shows neither yet, and the transport has no media tracks yet.
+  `MessageDisplayItem.Call`); the desktop GUI shows both behind the `voice` capability (off), and the transport
+  has no media tracks yet.
 - Mobile: push and background behavior, network monitoring on Android/iOS.
 - `file/design.md` rewritten on seals and hops ([`envelope-redesign.md`](envelope-redesign.md) is the
   newer decision where they differ).

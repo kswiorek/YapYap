@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -30,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.Plus
+import compose.icons.fontawesomeicons.solid.VolumeUp
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.Avatar
@@ -49,6 +51,7 @@ import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
 import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.call_live
 import yapyap.composeapp.generated.resources.chat_unreadable_message
 import yapyap.composeapp.generated.resources.desc_new_room
 import yapyap.composeapp.generated.resources.roomlist_dm
@@ -74,6 +77,8 @@ fun RoomList(
     onNewRoom: () -> Unit,
     onFind: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Rooms with a live call: their rows show a call icon. */
+    liveCallRooms: Set<RoomId> = emptySet(),
 ) {
     val colors = yapColors
     // Fills the pane: fixed search and section header, weight(1f) list.
@@ -130,6 +135,7 @@ fun RoomList(
                 items(items, key = { roomKey(it.details.roomId) }) { item ->
                     RoomRow(
                         item = item,
+                        liveCall = item.details.roomId in liveCallRooms,
                         selected = item.details.roomId == selectedId,
                         localId = localId,
                         availability = availability,
@@ -144,6 +150,7 @@ fun RoomList(
 @Composable
 private fun RoomRow(
     item: RoomListItem,
+    liveCall: Boolean,
     selected: Boolean,
     localId: AccountId?,
     availability: Map<AccountId, AvailabilityLabel>,
@@ -225,6 +232,14 @@ private fun RoomRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 1.dp),
+            )
+        }
+        if (liveCall) {
+            Icon(
+                FontAwesomeIcons.Solid.VolumeUp,
+                stringResource(Res.string.call_live),
+                Modifier.padding(horizontal = 4.dp).size(14.dp),
+                colors.positive,
             )
         }
         if (item.mentionDot) {

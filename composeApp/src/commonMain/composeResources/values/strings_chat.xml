@@ -10,4 +10,17 @@
     <string name="chat_gap_not_loaded">messages not loaded</string>
     <string name="chat_unreadable_message">Message from a newer version of YapYap</string>
     <string name="mention_unknown_name">unknown</string>
+    <string name="call_log_started">%1$s started a call.</string>
+    <string name="call_log_started_lasted">%1$s started a call that lasted %2$s.</string>
+    <string name="call_log_missed">You missed a call from %1$s that lasted %2$s.</string>
+    <string name="call_log_missed_no_duration">You missed a call from %1$s.</string>
+    <string name="call_log_duration_seconds">a few seconds</string>
+    <plurals name="call_log_duration_minutes">
+        <item quantity="one">%1$d minute</item>
+        <item quantity="other">%1$d minutes</item>
+    </plurals>
+    <plurals name="call_log_duration_hours">
+        <item quantity="one">%1$d hour</item>
+        <item quantity="other">%1$d hours</item>
+    </plurals>
 </resources>

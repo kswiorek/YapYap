@@ -115,6 +115,12 @@ fun ChatView(
     mentionMembers: List<MentionCandidate> = emptyList(),
     roomRefs: List<RoomCandidate> = emptyList(),
     trailingOverlay: @Composable BoxScope.() -> Unit = {},
+    /** The room's call under the header (a live call, or a voice channel's view); null when there is none. */
+    callStrip: (@Composable () -> Unit)? = null,
+    /** Starts or joins the room's call from the header; null hides the button. */
+    onStartCall: (() -> Unit)? = null,
+    /** Whether the timeline shows call log lines (DMs and group DMs; never voice channels). */
+    callLines: Boolean = false,
 ) {
     val colors = yapColors
     val scope = rememberCoroutineScope()
@@ -175,7 +181,7 @@ fun ChatView(
             unreadResolved = true
         }
     }
-    val rows = remember(ui.items, firstUnread) { groupItems(ui.items, firstUnread) }
+    val rows = remember(ui.items, firstUnread, callLines) { groupItems(ui.items, firstUnread, callLines) }
     LaunchedEffect(jumpTo) { jumpTo?.let { controller.jumpTo(it.messageId) } }
     // A jump to a message that is not loaded reloads the window first: wait until its row is in the list.
     LaunchedEffect(ui.scrollTarget, rows) {
@@ -230,9 +236,20 @@ fun ChatView(
                 if (atPresent) scope.launch { scrollToEnd() } else controller.jumpToPresent()
             },
             header = {
-                ChatHeader(
-                    title, activePanel, onOpenThreads, onOpenPinned, onOpenMembers, onOpenSearch, onLeave, onCloseView,
-                )
+                Column {
+                    ChatHeader(
+                        title,
+                        activePanel,
+                        onOpenThreads,
+                        onOpenPinned,
+                        onOpenMembers,
+                        onOpenSearch,
+                        onLeave,
+                        onCloseView,
+                        onStartCall = onStartCall,
+                    )
+                    callStrip?.invoke()
+                }
             },
             empty = if (rows.isEmpty() && ui.pending.isEmpty() && ui.sends.isEmpty()) ({ EmptyRoom(title) }) else null,
             listFooter = {

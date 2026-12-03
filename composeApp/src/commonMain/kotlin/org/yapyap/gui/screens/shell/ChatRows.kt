@@ -9,8 +9,9 @@ import org.yapyap.protocol.MessageId
 private const val GROUP_WINDOW_MS = 5 * 60 * 1000L
 
 /**
- * Consecutive messages of one [author] shown under one header, or a single history gap. A group
- * with [startsUnread] opens with the NEW divider: its first message is the first one unread.
+ * Consecutive messages of one [author] shown under one header, or a single history gap, or a call
+ * log line. A group with [startsUnread] opens with the NEW divider: its first message is the first
+ * one unread.
  */
 data class ChatGroup(
     val author: AccountId,
@@ -19,12 +20,17 @@ data class ChatGroup(
 ) {
     /**
      * LazyColumn keys must be unique. A gap shares its orphan message's id (it stands for that
-     * message's missing predecessor), so gap rows need a prefix of their own.
+     * message's missing predecessor), and a call line shares its id with nothing but itself, so
+     * gap and call rows need prefixes of their own.
      */
     val key: String
         get() {
             val first = items.first()
-            return if (first is MessageDisplayItem.Gap) "gap:${first.messageId}" else "grp:${first.messageId}"
+            return when (first) {
+                is MessageDisplayItem.Gap -> "gap:${first.messageId}"
+                is MessageDisplayItem.Call -> "call:${first.messageId}"
+                else -> "grp:${first.messageId}"
+            }
         }
 }
 
@@ -33,8 +39,16 @@ data class ChatGroup(
  * another author or a day change starts a new group, and a history gap is a group of its own. A
  * reply starts a group too (it carries its quote above the header), and so does [firstUnread],
  * which the NEW divider precedes.
+ *
+ * With [callLines], the call that opens a call (`startsCall`) is a group of its own, like a gap;
+ * every other call log line is dropped, as are all call lines without it. Dropped lines take no
+ * part in grouping, so the messages around them group as if they were not there.
  */
-fun groupItems(items: List<MessageDisplayItem>, firstUnread: MessageId? = null): List<ChatGroup> {
+fun groupItems(
+    items: List<MessageDisplayItem>,
+    firstUnread: MessageId? = null,
+    callLines: Boolean = true,
+): List<ChatGroup> {
     val out = mutableListOf<ChatGroup>()
     var lastDayEpoch: Int? = null
     var current: MutableList<MessageDisplayItem>? = null
@@ -48,12 +62,13 @@ fun groupItems(items: List<MessageDisplayItem>, firstUnread: MessageId? = null):
 
     val tz = TimeZone.currentSystemDefault()
     for (item in items) {
+        if (item is MessageDisplayItem.Call && !(callLines && item.startsCall)) continue
         val dayEpoch = item.timestamp.toLocalDateTime(tz).date.toEpochDays().toInt()
         if (dayEpoch != lastDayEpoch) {
             flush()
             lastDayEpoch = dayEpoch
         }
-        if (item is MessageDisplayItem.Gap) {
+        if (item is MessageDisplayItem.Gap || item is MessageDisplayItem.Call) {
             flush()
             out += ChatGroup(item.accountId, listOf(item))
             continue

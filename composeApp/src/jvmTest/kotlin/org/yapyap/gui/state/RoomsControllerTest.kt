@@ -11,6 +11,7 @@ import org.yapyap.gui.prefs.UiPreferencesController
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.orchestrator.runtime.account.AccountService
 import org.yapyap.orchestrator.runtime.admin.AdminService
+import org.yapyap.orchestrator.runtime.call.CallService
 import org.yapyap.orchestrator.runtime.config.ConfigService
 import org.yapyap.orchestrator.runtime.file.FileTransferService
 import org.yapyap.orchestrator.runtime.identity.AccountAvailability
@@ -114,6 +115,7 @@ class RoomsControllerTest {
             override val files: FileTransferService get() = error(UNUSED)
             override val admin: AdminService get() = error(UNUSED)
             override val account: AccountService get() = error(UNUSED)
+            override val calls: CallService get() = error(UNUSED)
         }
         return RoomsController(backgroundScope, runtime, prefs).also { it.start() }
     }

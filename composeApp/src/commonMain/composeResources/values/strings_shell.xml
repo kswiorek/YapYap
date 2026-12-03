@@ -14,4 +14,25 @@
     <string name="account_role_owner">Owner</string>
     <string name="create_failed">Couldn\'t create the room.</string>
     <string name="toast_onboarding_cancel_failed">Couldn\'t cancel onboarding — try again.</string>
+    <string name="call_failed">Couldn\'t complete the call action — try again.</string>
+    <string name="call_refused_not_member">You\'re not a member of this room.</string>
+    <string name="call_refused_room_gone">This room can\'t hold a call.</string>
+    <string name="call_start">Start call</string>
+    <string name="call_join">Join call</string>
+    <string name="call_join_here">Join here</string>
+    <string name="call_leave">Leave call</string>
+    <string name="call_mute">Mute</string>
+    <string name="call_unmute">Unmute</string>
+    <string name="call_deafen">Deafen</string>
+    <string name="call_undeafen">Undeafen</string>
+    <string name="call_calling">Calling…</string>
+    <string name="call_in_progress">In call</string>
+    <string name="call_other_device">You\'re in this call on another device.</string>
+    <string name="call_voice_empty">No one is here yet.</string>
+    <string name="call_connected">Call connected</string>
+    <string name="call_incoming_title">Incoming call</string>
+    <string name="call_incoming_from">%1$s is calling</string>
+    <string name="call_accept">Accept</string>
+    <string name="call_decline">Decline</string>
+    <string name="call_live">Call in progress</string>
 </resources>
