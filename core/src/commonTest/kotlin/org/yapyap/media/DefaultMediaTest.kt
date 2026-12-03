@@ -2,8 +2,16 @@ package org.yapyap.media
 
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import org.yapyap.protocol.LocalSourceId
+import org.yapyap.protocol.RemoteStreamId
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+import kotlin.uuid.Uuid
 
 class DefaultMediaTest {
 
@@ -50,5 +58,87 @@ class DefaultMediaTest {
         testScheduler.runCurrent()
 
         assertEquals(0, native.activeCollectors)
+    }
+
+    @Test
+    fun addLocal_thenLocal_returnsTheSameTrack() = runTest {
+        val media = DefaultMedia(FakeMediaNative(), backgroundScope)
+        val track = FakeTrack("mic")
+
+        val source = media.addLocal(track)
+
+        assertSame(track, media.local(source))
+    }
+
+    @Test
+    fun addLocal_twice_givesDistinctIds() = runTest {
+        val media = DefaultMedia(FakeMediaNative(), backgroundScope)
+
+        val first = media.addLocal(FakeTrack("mic"))
+        val second = media.addLocal(FakeTrack("mic"))
+
+        assertNotEquals(first, second)
+    }
+
+    @Test
+    fun closeLocal_knownSource_closesTrackAndLocalBecomesNull() = runTest {
+        val media = DefaultMedia(FakeMediaNative(), backgroundScope)
+        val track = FakeTrack("mic")
+        val source = media.addLocal(track)
+
+        media.closeLocal(source)
+
+        assertTrue(track.closed)
+        assertNull(media.local(source))
+    }
+
+    @Test
+    fun closeLocal_unknownSource_leavesOtherTracksOpen() = runTest {
+        val media = DefaultMedia(FakeMediaNative(), backgroundScope)
+        val track = FakeTrack("mic")
+        val source = media.addLocal(track)
+
+        media.closeLocal(LocalSourceId(Uuid.random()))
+
+        assertFalse(track.closed)
+        assertSame(track, media.local(source))
+    }
+
+    @Test
+    fun remoteAdded_thenRemoteTrack_returnsTheTrack() = runTest {
+        val media = DefaultMedia(FakeMediaNative(), backgroundScope)
+        val track = FakeTrack("mic")
+
+        val stream = media.remoteAdded(track)
+
+        assertSame(track, media.remoteTrack(stream))
+    }
+
+    @Test
+    fun remoteEnded_thenRemoteTrack_isNullAndTrackStaysOpen() = runTest {
+        val media = DefaultMedia(FakeMediaNative(), backgroundScope)
+        val track = FakeTrack("mic")
+        val stream: RemoteStreamId = media.remoteAdded(track)
+
+        media.remoteEnded(stream)
+
+        assertNull(media.remoteTrack(stream))
+        assertFalse(track.closed)
+    }
+
+    @Test
+    fun close_closesEveryLocalTrackAndTheNative() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope)
+        val mic = FakeTrack("mic")
+        val camera = FakeTrack("camera")
+        media.addLocal(mic)
+        media.addLocal(camera)
+
+        media.close()
+
+        assertTrue(mic.closed)
+        assertTrue(camera.closed)
+        assertTrue(native.closed)
     }
 }

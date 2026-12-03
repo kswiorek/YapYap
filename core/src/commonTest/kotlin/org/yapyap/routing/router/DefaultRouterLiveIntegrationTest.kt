@@ -37,6 +37,7 @@ import org.yapyap.routing.presence.FakePeerAvailabilityStore
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeLocalIdentity
 import org.yapyap.testfixtures.FakeRoomRepository
+import org.yapyap.testfixtures.NoopMediaTracks
 import org.yapyap.testfixtures.PrintingAppLogger
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.testfixtures.testWebRtcEngine
@@ -122,10 +123,24 @@ class DefaultRouterLiveIntegrationTest {
         val bobTorTransport = DefaultTorTransport(bobTorBackend)
         val aliceEngine = testWebRtcEngine()
         val aliceWebRtc =
-            DefaultWebRtcTransport(DefaultWebRtcBackend(webRtcConfig, aliceEngine, networkMonitor = null))
+            DefaultWebRtcTransport(
+                DefaultWebRtcBackend(
+                    webRtcConfig,
+                    aliceEngine,
+                    networkMonitor = null,
+                    mediaTracks = NoopMediaTracks
+                )
+            )
         val bobEngine = testWebRtcEngine()
         val bobWebRtc =
-            DefaultWebRtcTransport(DefaultWebRtcBackend(webRtcConfig, bobEngine, networkMonitor = null))
+            DefaultWebRtcTransport(
+                DefaultWebRtcBackend(
+                    webRtcConfig,
+                    bobEngine,
+                    networkMonitor = null,
+                    mediaTracks = NoopMediaTracks
+                )
+            )
 
         val aliceTorMap = mutableMapOf<PeerId, TorEndpoint>()
         val bobTorMap = mutableMapOf<PeerId, TorEndpoint>()
@@ -218,10 +233,24 @@ class DefaultRouterLiveIntegrationTest {
         val bobTorTransport = DefaultTorTransport(KmpTorBackend(torStateRootPath = bobTorDir, config = torConfig))
         val aliceEngine = testWebRtcEngine()
         val aliceWebRtc =
-            DefaultWebRtcTransport(DefaultWebRtcBackend(webRtcConfig, aliceEngine, networkMonitor = null))
+            DefaultWebRtcTransport(
+                DefaultWebRtcBackend(
+                    webRtcConfig,
+                    aliceEngine,
+                    networkMonitor = null,
+                    mediaTracks = NoopMediaTracks
+                )
+            )
         val bobEngine = testWebRtcEngine()
         val bobWebRtc =
-            DefaultWebRtcTransport(DefaultWebRtcBackend(webRtcConfig, bobEngine, networkMonitor = null))
+            DefaultWebRtcTransport(
+                DefaultWebRtcBackend(
+                    webRtcConfig,
+                    bobEngine,
+                    networkMonitor = null,
+                    mediaTracks = NoopMediaTracks
+                )
+            )
 
         val aliceTorMap = mutableMapOf<PeerId, TorEndpoint>()
         val bobTorMap = mutableMapOf<PeerId, TorEndpoint>()

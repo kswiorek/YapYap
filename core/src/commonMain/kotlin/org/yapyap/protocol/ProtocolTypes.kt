@@ -43,6 +43,20 @@ public value class MessageId(public val value: Uuid) : Comparable<MessageId> {
 @JvmInline
 public value class SyncId(public val value: Uuid)
 
+/**
+ * A local media source the media service opened (a microphone, a camera, a screen). The native track stays in the
+ * media service; the layers pass only this id (docs/av/design.md §8).
+ */
+@JvmInline
+public value class LocalSourceId(public val value: Uuid)
+
+/**
+ * A media stream received from a peer device, registered with the media service. The native track stays there;
+ * the layers pass only this id (docs/av/design.md §8).
+ */
+@JvmInline
+public value class RemoteStreamId(public val value: Uuid)
+
 public data class TorEndpoint(
     val onionAddress: String,
     val port: Int = 80,

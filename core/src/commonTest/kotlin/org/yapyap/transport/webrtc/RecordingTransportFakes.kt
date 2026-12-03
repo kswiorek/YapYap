@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.WebRtcSignal
@@ -22,6 +23,7 @@ import org.yapyap.transport.webrtc.types.WebRtcEnvelopeFrame
 import org.yapyap.transport.webrtc.types.WebRtcFileChannelEvent
 import org.yapyap.transport.webrtc.types.WebRtcFileFrame
 import org.yapyap.transport.webrtc.types.WebRtcReachability
+import org.yapyap.transport.webrtc.types.WebRtcRemoteStreamEvent
 import org.yapyap.transport.webrtc.types.WebRtcSessionEvent
 import org.yapyap.transport.webrtc.types.WebRtcSessionState
 import kotlin.uuid.Uuid
@@ -167,6 +169,7 @@ internal class RecordingWebRtcBackend : WebRtcBackend {
     private val incomingFileFramesMutable = MutableSharedFlow<WebRtcFileFrame>(extraBufferCapacity = 256)
     private val sessionEventsMutable = MutableSharedFlow<WebRtcSessionEvent>(extraBufferCapacity = 64)
     private val fileChannelEventsMutable = MutableSharedFlow<WebRtcFileChannelEvent>(extraBufferCapacity = 64)
+    private val remoteStreamEventsMutable = MutableSharedFlow<WebRtcRemoteStreamEvent>(extraBufferCapacity = 64)
 
     override val outgoingSignals = outgoingSignalsMutable.asSharedFlow()
     val reachabilityMutable = MutableStateFlow<WebRtcReachability?>(null)
@@ -175,6 +178,7 @@ internal class RecordingWebRtcBackend : WebRtcBackend {
     override val incomingFileFrames = incomingFileFramesMutable.asSharedFlow()
     override val sessionEvents = sessionEventsMutable.asSharedFlow()
     override val fileChannelEvents = fileChannelEventsMutable.asSharedFlow()
+    override val remoteStreamEvents = remoteStreamEventsMutable.asSharedFlow()
 
     val startCalls = mutableListOf<PeerId>()
     val stopCalls = mutableListOf<Unit>()
@@ -249,6 +253,10 @@ internal class RecordingWebRtcBackend : WebRtcBackend {
         openFileChannels.remove(channel)
         fileChannelEventsMutable.tryEmit(WebRtcFileChannelEvent.Removed(channel))
     }
+
+    override suspend fun attachTrack(target: PeerId, source: LocalSourceId) = Unit
+
+    override suspend fun detachTrack(target: PeerId, source: LocalSourceId) = Unit
 
     override suspend fun sendFileFrame(channel: FileChannelId, payload: ByteArray) {
         sendFileFrameCalls.add(channel to payload)

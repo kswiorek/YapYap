@@ -135,7 +135,8 @@ internal class NodeGraph(
                 loopback,
                 mediaNative.engine,
                 platform.networkMonitor,
-                config.webRtcConfig
+                media,
+                config.webRtcConfig,
             )
         )
 
@@ -484,7 +485,7 @@ internal class NodeGraph(
         filePullCoordinator.stop()
         fileReceiveEngine.stop()
         router.stop()
-        // After the router: the transports it stopped borrowed the engine.
-        mediaNative.close()
+        // After the router: the transports it stopped borrowed the engine and the local tracks.
+        media.close()
     }
 }

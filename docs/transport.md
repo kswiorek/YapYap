@@ -142,9 +142,16 @@ kept open in the background, and sends only use connections that are already ope
 - Health: a broken session is forgotten so it reopens fresh; a lasting disconnect or a network change (`NetworkMonitor`)
   restarts ICE on live sessions, keeping their channels. A reachability probe (a throwaway connection that only
   gathers candidates) reports which candidate kinds this network yields (`WebRtcTransport.reachability`), on
-  start, on network changes and every 10 min; the router folds it into `DirectReach`. Statistics are planned. See [
-  `webrtc-health.md`](webrtc-health.md).
-- No media yet: the transport only moves data. Calls are designed in [`av/design.md`](av/design.md).
+  start, on network changes and every 10 min; the router folds it into `DirectReach`. `WebRtcStatsParser` reads the
+  engine's statistics; nothing polls them yet. See [`webrtc-health.md`](webrtc-health.md).
+- Media ([`av/design.md`](av/design.md) §7.3, §8.1) rides the same connection. The backend never holds a track
+  itself: it asks its `MediaTracks` port (implemented by the media service) for a local track by `LocalSourceId`
+  and sends it with `attachTrack` (the first attach adds a sender and renegotiates; `detachTrack` pauses the
+  sender with `replaceTrack(null)`, and a later attach resumes it without renegotiating). Every track a peer
+  sends is handed to the port, which names it with a `RemoteStreamId`, and reported upward as
+  `WebRtcRemoteStreamEvent` with that id, its kind and the sender's own track id. A removed track, and every
+  stream of a closing session, is ended at the port before the connection (which frees the native track) is
+  closed. The transport does not expose tracks yet; the router uses them with calls (av plan 3.9).
 
 ## Testing
 

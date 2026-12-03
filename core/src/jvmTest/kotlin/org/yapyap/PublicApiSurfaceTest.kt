@@ -124,6 +124,8 @@ class PublicApiSurfaceTest {
         "org.yapyap.protocol.AccountRole",
         "org.yapyap.protocol.IdentityStatus",
         "org.yapyap.protocol.FileId",
+        "org.yapyap.protocol.LocalSourceId",
+        "org.yapyap.protocol.RemoteStreamId",
         "org.yapyap.config.Setting",
         "org.yapyap.config.ConfigValue",
         "org.yapyap.config.UpdateResult",

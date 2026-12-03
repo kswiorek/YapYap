@@ -1,0 +1,23 @@
+package org.yapyap.transport.webrtc.port
+
+import io.ktor.client.webrtc.*
+import org.yapyap.protocol.LocalSourceId
+import org.yapyap.protocol.RemoteStreamId
+
+/**
+ * Where the WebRTC backend gets local tracks and leaves remote ones (docs/av/design.md §8.1). The media service
+ * implements it: it owns every native track, and the layers above pass only the ids.
+ */
+internal interface MediaTracks {
+    /** The local track behind [source]; null once the source is closed. */
+    fun local(source: LocalSourceId): WebRtcMedia.Track?
+
+    /** Takes in a track a peer started sending us; the returned id names it from here on. */
+    fun remoteAdded(track: WebRtcMedia.Track): RemoteStreamId
+
+    /**
+     * The stream ended: the peer removed it or the connection closed. Called before the connection is freed,
+     * since its native track goes with it.
+     */
+    fun remoteEnded(stream: RemoteStreamId)
+}

@@ -29,19 +29,24 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.protocol.envelopes.WebRtcSignal
 import org.yapyap.protocol.envelopes.WebRtcSignalKind
 import org.yapyap.transport.TransportException
 import org.yapyap.transport.network.NetworkChange
 import org.yapyap.transport.network.NetworkMonitor
+import org.yapyap.transport.webrtc.port.MediaTracks
 import org.yapyap.transport.webrtc.types.FILE_CHANNEL_PREFIX
 import org.yapyap.transport.webrtc.types.FileChannelId
 import org.yapyap.transport.webrtc.types.OutgoingWebRtcSignal
 import org.yapyap.transport.webrtc.types.WebRtcEnvelopeFrame
 import org.yapyap.transport.webrtc.types.WebRtcFileChannelEvent
 import org.yapyap.transport.webrtc.types.WebRtcFileFrame
+import org.yapyap.transport.webrtc.types.WebRtcMediaKind
 import org.yapyap.transport.webrtc.types.WebRtcReachability
+import org.yapyap.transport.webrtc.types.WebRtcRemoteStreamEvent
 import org.yapyap.transport.webrtc.types.WebRtcSessionEvent
 import kotlin.concurrent.Volatile
 import kotlin.time.Duration
@@ -58,6 +63,10 @@ import kotlin.uuid.Uuid
  * The [engine] is borrowed: the node's media service owns it for the node's lifetime (it shares its native
  * factory with local media tracks), so the backend never builds or closes it; [stop] closes only the
  * backend's own connections.
+ *
+ * Media (docs/av/design.md §7.3, §8.1): tracks ride the same connection. Local tracks come from [mediaTracks]
+ * by id and are sent with [attachTrack]; every track a peer sends is handed to [mediaTracks] and reported upward
+ * by id only ([remoteStreamEvents]), and ended there before its connection is freed.
  *
  * Session repair: a connection that fails or closes, or loses its envelope channel, is torn down and
  * forgotten, so the next [openSession] builds a fresh one. A connection that stays disconnected for
@@ -79,6 +88,7 @@ internal class DefaultWebRtcBackend(
     private val config: StateFlow<WebRtcBackendConfig>,
     private val engine: WebRtcEngine,
     private val networkMonitor: NetworkMonitor?,
+    private val mediaTracks: MediaTracks,
 ) : WebRtcBackend {
 
     private val outgoingSignalFlow = MutableSharedFlow<OutgoingWebRtcSignal>(extraBufferCapacity = 64)
@@ -86,12 +96,14 @@ internal class DefaultWebRtcBackend(
     private val incomingFileFlow = MutableSharedFlow<WebRtcFileFrame>(extraBufferCapacity = 256)
     private val sessionEventFlow = MutableSharedFlow<WebRtcSessionEvent>(extraBufferCapacity = 64)
     private val fileChannelEventFlow = MutableSharedFlow<WebRtcFileChannelEvent>(extraBufferCapacity = 256)
+    private val remoteStreamEventFlow = MutableSharedFlow<WebRtcRemoteStreamEvent>(extraBufferCapacity = 64)
 
     override val outgoingSignals: Flow<OutgoingWebRtcSignal> = outgoingSignalFlow.asSharedFlow()
     override val incomingEnvelopeFrames: Flow<WebRtcEnvelopeFrame> = incomingDataFlow.asSharedFlow()
     override val incomingFileFrames: Flow<WebRtcFileFrame> = incomingFileFlow.asSharedFlow()
     override val sessionEvents: Flow<WebRtcSessionEvent> = sessionEventFlow.asSharedFlow()
     override val fileChannelEvents: Flow<WebRtcFileChannelEvent> = fileChannelEventFlow.asSharedFlow()
+    override val remoteStreamEvents: Flow<WebRtcRemoteStreamEvent> = remoteStreamEventFlow.asSharedFlow()
 
     private val reachabilityFlow = MutableStateFlow<WebRtcReachability?>(null)
     override val reachability: StateFlow<WebRtcReachability?> = reachabilityFlow.asStateFlow()
@@ -131,6 +143,7 @@ internal class DefaultWebRtcBackend(
     private val signalQueue = Channel<OutgoingWebRtcSignal>(Channel.UNLIMITED)
     private val sessionEventQueue = Channel<WebRtcSessionEvent>(Channel.UNLIMITED)
     private val fileEventQueue = Channel<WebRtcFileChannelEvent>(Channel.UNLIMITED)
+    private val remoteStreamQueue = Channel<WebRtcRemoteStreamEvent>(Channel.UNLIMITED)
 
     override suspend fun start(localDevice: PeerId) {
         check(this.localDevice == null) { "WebRTC backend is already started" }
@@ -172,6 +185,9 @@ internal class DefaultWebRtcBackend(
         startedScope.launch {
             for (event in fileEventQueue) fileChannelEventFlow.emit(event)
         }
+        startedScope.launch {
+            for (event in remoteStreamQueue) remoteStreamEventFlow.emit(event)
+        }
         AppLog.info(
             component = LogComponent.WEBRTC_BACKEND,
             event = LogEvent.STARTED,
@@ -200,6 +216,7 @@ internal class DefaultWebRtcBackend(
         while (signalQueue.tryReceive().isSuccess) Unit
         while (sessionEventQueue.tryReceive().isSuccess) Unit
         while (fileEventQueue.tryReceive().isSuccess) Unit
+        while (remoteStreamQueue.tryReceive().isSuccess) Unit
         scope = null
         while (probeRequests.tryReceive().isSuccess) Unit
         earlyIce.value = emptyMap()
@@ -401,6 +418,33 @@ internal class DefaultWebRtcBackend(
             session.signalMutex.withLock {
                 if (session.disposed.value) null else session.fileChannel(channel.label)?.rtc?.bufferedAmount
             }
+        }
+    }
+
+    override suspend fun attachTrack(target: PeerId, source: LocalSourceId) {
+        check(localDevice != null) { "WebRTC backend must be started before attaching a track" }
+        val session = sessions.value[target] ?: error("Unknown session for target: $target")
+        session.signalMutex.withLock {
+            check(!session.disposed.value) { "WebRTC session to $target closed" }
+            val track = mediaTracks.local(source) ?: error("Local source $source is closed")
+            val sender = session.senders[source]
+            // Adding a sender raises negotiation-needed, which renegotiates; a paused one just resumes.
+            if (sender == null) session.senders[source] = session.peerConnection.addTrack(track)
+            else sender.replaceTrack(track)
+        }
+        AppLog.debug(
+            component = LogComponent.WEBRTC_BACKEND,
+            event = LogEvent.SESSION_STATE_CHANGED,
+            message = "Attached local track",
+            fields = mapOf("peer" to target, "source" to source.value),
+        )
+    }
+
+    override suspend fun detachTrack(target: PeerId, source: LocalSourceId) {
+        val session = sessions.value[target] ?: return
+        session.signalMutex.withLock {
+            if (session.disposed.value) return
+            session.senders[source]?.replaceTrack(null)
         }
     }
 
@@ -686,7 +730,12 @@ internal class DefaultWebRtcBackend(
         val sessionScope = CoroutineScope(
             backendScope.coroutineContext + SupervisorJob(backendScope.coroutineContext[Job])
         )
-        val session = Session(peer, pc, sessionScope)
+        val session = Session(peer, pc, sessionScope, onStreamsEnded = { streams ->
+            streams.forEach { stream ->
+                mediaTracks.remoteEnded(stream)
+                remoteStreamQueue.trySend(WebRtcRemoteStreamEvent.Ended(peer, stream))
+            }
+        })
         subscribe(local, session)
         sessions.update { it + (peer to session) }
         return session
@@ -752,6 +801,38 @@ internal class DefaultWebRtcBackend(
         }
         session.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             pc.dataChannelEvents.collect { event -> onDataChannelEvent(session, event) }
+        }
+        session.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            pc.trackEvents.collect { event -> onTrackEvent(session, event) }
+        }
+    }
+
+    /**
+     * A track [session]'s peer started or stopped sending. A removal arrives as a fresh wrapper of the same
+     * native track, so streams are matched by track id.
+     */
+    private fun onTrackEvent(session: Session, event: TrackEvent) {
+        val peer = session.remotePeer
+        val trackId = event.track.id
+        when (event) {
+            is TrackEvent.Add -> {
+                session.endRemoteStream(trackId)
+                val stream = mediaTracks.remoteAdded(event.track)
+                session.remoteStreams.update { it + (trackId to stream) }
+                val kind = when (event.track.kind) {
+                    WebRtcMedia.TrackType.AUDIO -> WebRtcMediaKind.AUDIO
+                    WebRtcMedia.TrackType.VIDEO -> WebRtcMediaKind.VIDEO
+                }
+                remoteStreamQueue.trySend(WebRtcRemoteStreamEvent.Added(peer, stream, kind, trackId))
+                AppLog.debug(
+                    component = LogComponent.WEBRTC_BACKEND,
+                    event = LogEvent.SESSION_STATE_CHANGED,
+                    message = "Remote track added",
+                    fields = mapOf("peer" to peer, "trackId" to trackId, "kind" to kind.name),
+                )
+            }
+
+            is TrackEvent.Remove -> session.endRemoteStream(trackId)
         }
     }
 
@@ -999,6 +1080,7 @@ internal class DefaultWebRtcBackend(
         val remotePeer: PeerId,
         val peerConnection: WebRtcPeerConnection,
         val scope: CoroutineScope,
+        private val onStreamsEnded: (List<RemoteStreamId>) -> Unit,
     ) {
         val signalMutex = Mutex()
         val disposed = MutableStateFlow(false)
@@ -1032,6 +1114,17 @@ internal class DefaultWebRtcBackend(
 
         // An atomic flag, also written outside signalMutex.
         val renegotiationPending = MutableStateFlow(false)
+
+        /** Our senders by local source, kept while paused. Guarded by signalMutex. */
+        val senders = mutableMapOf<LocalSourceId, WebRtc.RtpSender>()
+
+        /** The peer's live streams by its track id. Written by the track collector, emptied by [dispose]. */
+        val remoteStreams = MutableStateFlow<Map<String, RemoteStreamId>>(emptyMap())
+
+        fun endRemoteStream(trackId: String) {
+            val stream = remoteStreams.getAndUpdate { it - trackId }[trackId] ?: return
+            onStreamsEnded(listOf(stream))
+        }
 
         /** Completed by the session's first envelope channel Open, ours or the remote's; failed on dispose. */
         val envelopeChannelOpen = CompletableDeferred<Unit>()
@@ -1115,6 +1208,9 @@ internal class DefaultWebRtcBackend(
         suspend fun dispose() {
             if (!disposed.compareAndSet(expect = false, update = true)) return
             scope.coroutineContext[Job]?.cancelAndJoin()
+            // The remote tracks die with the connection: their holders let go first.
+            onStreamsEnded(remoteStreams.getAndUpdate { emptyMap() }.values.toList())
+            senders.clear()
             // Senders waiting for a channel to open fail now instead of at their timeout.
             val closed = IllegalStateException("WebRTC session to $remotePeer closed")
             envelopeChannelOpen.completeExceptionally(closed)

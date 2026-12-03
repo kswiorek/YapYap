@@ -2,6 +2,7 @@ package org.yapyap.transport.webrtc.backend
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.WebRtcSignal
 import org.yapyap.transport.webrtc.types.FileChannelId
@@ -10,6 +11,7 @@ import org.yapyap.transport.webrtc.types.WebRtcEnvelopeFrame
 import org.yapyap.transport.webrtc.types.WebRtcFileChannelEvent
 import org.yapyap.transport.webrtc.types.WebRtcFileFrame
 import org.yapyap.transport.webrtc.types.WebRtcReachability
+import org.yapyap.transport.webrtc.types.WebRtcRemoteStreamEvent
 import org.yapyap.transport.webrtc.types.WebRtcSessionEvent
 
 internal interface WebRtcBackend {
@@ -22,6 +24,9 @@ internal interface WebRtcBackend {
     val incomingFileFrames: Flow<WebRtcFileFrame>
     val sessionEvents: Flow<WebRtcSessionEvent>
     val fileChannelEvents: Flow<WebRtcFileChannelEvent>
+
+    /** Streams peers send us, started and ended; each is registered with the media service first. */
+    val remoteStreamEvents: Flow<WebRtcRemoteStreamEvent>
 
     /** The latest local reachability probe; null until the first one ends (and after [stop]). */
     val reachability: StateFlow<WebRtcReachability?>
@@ -63,5 +68,18 @@ internal interface WebRtcBackend {
      * safety net; a closed channel returns at once.
      */
     suspend fun awaitBufferedBelow(channel: FileChannelId, thresholdBytes: Long)
+
+    /**
+     * Sends [source]'s local track to [target] on the existing session (docs/av/design.md §7.3). The first
+     * attach adds a sender, which renegotiates; a later one resumes the paused sender without renegotiating.
+     * Fails when there is no session or the source is closed; never opens a session.
+     */
+    suspend fun attachTrack(target: PeerId, source: LocalSourceId)
+
+    /**
+     * Stops sending [source] to [target] without renegotiating: the sender stays, paused, for a later
+     * [attachTrack]. Does nothing without a session or an attached sender.
+     */
+    suspend fun detachTrack(target: PeerId, source: LocalSourceId)
 }
 

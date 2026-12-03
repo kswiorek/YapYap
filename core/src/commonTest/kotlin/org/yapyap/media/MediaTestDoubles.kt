@@ -28,5 +28,28 @@ internal class FakeMediaNative : MediaNative {
         devicesFlow.value = devices
     }
 
-    override fun close() = Unit
+    var closed: Boolean = false
+        private set
+
+    override fun close() {
+        closed = true
+    }
+}
+
+/** A local or remote track whose [closed] flag records whether its owner closed it. */
+internal class FakeTrack(override val id: String) : WebRtcMedia.Track {
+    override val kind: WebRtcMedia.TrackType = WebRtcMedia.TrackType.AUDIO
+    override var enabled: Boolean = true
+        private set
+
+    var closed: Boolean = false
+        private set
+
+    override fun enable(enabled: Boolean) {
+        this.enabled = enabled
+    }
+
+    override fun close() {
+        closed = true
+    }
 }
