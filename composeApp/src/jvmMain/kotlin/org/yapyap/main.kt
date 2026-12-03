@@ -29,7 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.awt.ComposeWindow
+import androidx.compose.ui.awt.ComposePanel
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -53,6 +53,7 @@ import org.yapyap.gui.components.YapMark
 import org.yapyap.gui.platform.PrefsFile
 import org.yapyap.gui.platform.loadAppIcon
 import org.yapyap.gui.session.DESKTOP_ARGS_USAGE
+import org.yapyap.gui.session.DesktopArgs
 import org.yapyap.gui.session.JvmNotificationSound
 import org.yapyap.gui.session.JvmTaskbarBadge
 import org.yapyap.gui.session.YapSession
@@ -69,14 +70,21 @@ import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.window_title
 import yapyap.composeapp.generated.resources.window_title_local
 import yapyap.composeapp.generated.resources.window_title_local_namespace
+import java.awt.Dimension
+import java.awt.Frame
 import java.awt.MouseInfo
 import java.awt.Point
 import java.awt.Rectangle
+import java.awt.Toolkit
 import java.awt.event.MouseEvent
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
 import java.util.concurrent.atomic.AtomicBoolean
+import javax.swing.JFrame
+import javax.swing.SwingUtilities
+import javax.swing.WindowConstants
 import kotlin.concurrent.thread
+import kotlin.system.exitProcess
 import kotlin.time.Duration.Companion.seconds
 import java.awt.Color as AwtColor
 import java.awt.Window as AwtWindow
@@ -110,6 +118,8 @@ fun main(args: Array<String>) {
         System.err.println(e.message)
         return
     }
+    // Before anything touches AWT: the toolkit, the app id and the render path are read when AWT loads.
+    val wayland = preferWaylandToolkit()
     val dataDir: Path = cli.dataDir?.let(::Path) ?: resolveDataDirectory()
     val prefs = PrefsFile(dataDir)
     val session = YapSession(
@@ -122,6 +132,10 @@ fun main(args: Array<String>) {
         readPrefs = prefs::read,
         writePrefs = prefs::write,
     )
+    if (wayland) {
+        SwingUtilities.invokeLater { openWaylandWindow(session, cli) }
+        return
+    }
     application {
         val windowState = rememberWindowState(
             position = WindowPosition.PlatformDefault,
@@ -142,94 +156,202 @@ fun main(args: Array<String>) {
             undecorated = !cli.nativeTitlebar && !windowsCaptionBar,
             resizable = true,
         ) {
-            // Window chrome follows the same theme pref as App content (it lives
-            // outside App's YapTheme, so it gets its own wrapper here).
-            val uiPrefs by session.prefsController.prefs.collectAsState()
-            val dark = resolveDarkTheme(uiPrefs.appearance.theme)
-            YapTheme(darkTheme = dark) {
-                val colors = yapColors
-                // AWT background tracks the theme: no light flash behind Compose
-                // content in either palette.
-                LaunchedEffect(window, colors.bgApp) {
-                    window.background = AwtColor(
-                        (colors.bgApp.red * 255).toInt(),
-                        (colors.bgApp.green * 255).toInt(),
-                        (colors.bgApp.blue * 255).toInt(),
-                    )
-                }
-                // Brand icon instead of the generic Java one.
-                LaunchedEffect(window) {
-                    loadAppIcon()?.let { window.iconImage = it }
-                }
-                DisposableEffect(window, session) {
-                    val listener = object : WindowAdapter() {
-                        override fun windowGainedFocus(e: WindowEvent) = session.setWindowFocused(true)
-
-                        override fun windowLostFocus(e: WindowEvent) = session.setWindowFocused(false)
+            WindowContent(
+                session = session,
+                cli = cli,
+                window = window,
+                title = title,
+                isMaximized = windowState.placement == WindowPlacement.Maximized,
+                onMinimize = { windowState.isMinimized = true },
+                onToggleMax = {
+                    windowState.placement = if (windowState.placement == WindowPlacement.Maximized) {
+                        WindowPlacement.Floating
+                    } else {
+                        WindowPlacement.Maximized
                     }
-                    session.setWindowFocused(window.isFocused)
-                    window.addWindowFocusListener(listener)
-                    onDispose { window.removeWindowFocusListener(listener) }
-                }
-                if (cli.nativeTitlebar) {
-                    // OS frame owns min/max/close: no custom bar, no edge overlay.
-                    Box(Modifier.fillMaxSize().background(colors.bgApp)) {
-                        App(session)
-                    }
-                } else if (windowsCaptionBar) {
-                    // Windows draws the caption buttons and owns move, snap and the resize borders.
-                    val baseDensity = LocalDensity.current.density
-                    Column(Modifier.fillMaxSize().background(colors.bgApp)) {
-                        WithUiZoom(uiPrefs) {
-                            WindowsCaptionBar(window, title, dark, baseDensity)
-                        }
-                        Box(Modifier.weight(1f).fillMaxWidth()) {
-                            App(session)
-                        }
-                    }
-                } else {
-                    val mover = remember(window) { WindowMover(window) }
-                    val resizer = remember(window) { WindowResizer(window) }
-                    val isMaximized = windowState.placement == WindowPlacement.Maximized
-                    // Same UI zoom as App content (WithUiZoom is a sibling wrapper here,
-                    // so the bar and the content each scale exactly once).
-                    Box(Modifier.fillMaxSize()) {
-                        Column(Modifier.fillMaxSize().background(colors.bgApp)) {
-                            WithUiZoom(uiPrefs) {
-                                TitleBar(
-                                    mover = mover,
-                                    title = title,
-                                    isMaximized = isMaximized,
-                                    onMinimize = { windowState.isMinimized = true },
-                                    onToggleMax = {
-                                        windowState.placement = if (windowState.placement ==
-                                            WindowPlacement.Maximized
-                                        ) {
-                                            WindowPlacement.Floating
-                                        } else {
-                                            WindowPlacement.Maximized
-                                        }
-                                    },
-                                    onClose = {
-                                        window.isVisible = false
-                                        beginShutdown(session, ::exitApplication)
-                                    },
-                                )
-                            }
-                            Box(Modifier.weight(1f).fillMaxWidth()) {
-                                App(session)
-                            }
-                        }
-                        WithUiZoom(uiPrefs) {
-                            // A maximized window has no edges to drag: the bar and content reach the screen edge.
-                            if (!isMaximized) ResizeOverlay(resizer)
-                        }
-                    }
-                }
-            } // YapTheme wrapper for the window chrome (see above)
+                },
+                onClose = {
+                    window.isVisible = false
+                    beginShutdown(session, ::exitApplication)
+                },
+            )
         }
     }
 }
+
+/**
+ * The window on JBR's Wayland toolkit: a Swing frame holding a [ComposePanel]. Compose's own `Window` cannot
+ * draw there (Skiko locks its surface through JAWT, which has no Wayland surface), while a panel rendering
+ * through Swing's graphics (`compose.swing.render.on.graphics`, set by [preferWaylandToolkit]) can.
+ * Placement follows the frame's extended state; closing disposes the frame on the event thread before the
+ * process exits, since JBR's shutdown hook would otherwise detach it off that thread, which Compose rejects.
+ */
+private fun openWaylandWindow(session: YapSession, cli: DesktopArgs) {
+    val frame = JFrame()
+    frame.isUndecorated = !cli.nativeTitlebar
+    frame.defaultCloseOperation = WindowConstants.DO_NOTHING_ON_CLOSE
+    frame.minimumSize = Dimension(WindowResizer.MIN_W, WindowResizer.MIN_H)
+    frame.setSize(1280, 800)
+    val maximized = mutableStateOf(false)
+    frame.addWindowStateListener { e ->
+        maximized.value = e.newState and Frame.MAXIMIZED_BOTH == Frame.MAXIMIZED_BOTH
+    }
+    val close = {
+        frame.isVisible = false
+        beginShutdown(session) {
+            SwingUtilities.invokeAndWait { frame.dispose() }
+            exitProcess(0)
+        }
+    }
+    frame.addWindowListener(object : WindowAdapter() {
+        override fun windowClosing(e: WindowEvent) = close()
+    })
+    val panel = ComposePanel()
+    panel.setContent {
+        val title = windowTitle(cli.loopback, cli.keyringNamespace)
+        LaunchedEffect(title) { frame.title = title }
+        WindowContent(
+            session = session,
+            cli = cli,
+            window = frame,
+            title = title,
+            isMaximized = maximized.value,
+            onMinimize = { frame.extendedState = frame.extendedState or Frame.ICONIFIED },
+            onToggleMax = { frame.extendedState = if (maximized.value) Frame.NORMAL else Frame.MAXIMIZED_BOTH },
+            onClose = close,
+        )
+    }
+    frame.contentPane.add(panel)
+    frame.isVisible = true
+}
+
+/** The window's chrome (title bar, resize edges) around [App], shared by both window hosts. */
+@Composable
+private fun WindowContent(
+    session: YapSession,
+    cli: DesktopArgs,
+    window: JFrame,
+    title: String,
+    isMaximized: Boolean,
+    onMinimize: () -> Unit,
+    onToggleMax: () -> Unit,
+    onClose: () -> Unit,
+) {
+    // Window chrome follows the same theme pref as App content (it lives
+    // outside App's YapTheme, so it gets its own wrapper here).
+    val uiPrefs by session.prefsController.prefs.collectAsState()
+    val dark = resolveDarkTheme(uiPrefs.appearance.theme)
+    YapTheme(darkTheme = dark) {
+        val colors = yapColors
+        // AWT background tracks the theme: no light flash behind Compose
+        // content in either palette.
+        LaunchedEffect(window, colors.bgApp) {
+            window.background = AwtColor(
+                (colors.bgApp.red * 255).toInt(),
+                (colors.bgApp.green * 255).toInt(),
+                (colors.bgApp.blue * 255).toInt(),
+            )
+        }
+        // Brand icon instead of the generic Java one.
+        LaunchedEffect(window) {
+            loadAppIcon()?.let { window.iconImage = it }
+        }
+        DisposableEffect(window, session) {
+            val listener = object : WindowAdapter() {
+                override fun windowGainedFocus(e: WindowEvent) = session.setWindowFocused(true)
+
+                override fun windowLostFocus(e: WindowEvent) = session.setWindowFocused(false)
+            }
+            session.setWindowFocused(window.isFocused)
+            window.addWindowFocusListener(listener)
+            onDispose { window.removeWindowFocusListener(listener) }
+        }
+        if (cli.nativeTitlebar) {
+            // OS frame owns min/max/close: no custom bar, no edge overlay.
+            Box(Modifier.fillMaxSize().background(colors.bgApp)) {
+                App(session)
+            }
+        } else if (windowsCaptionBar) {
+            // Windows draws the caption buttons and owns move, snap and the resize borders.
+            val baseDensity = LocalDensity.current.density
+            Column(Modifier.fillMaxSize().background(colors.bgApp)) {
+                WithUiZoom(uiPrefs) {
+                    WindowsCaptionBar(window, title, dark, baseDensity)
+                }
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    App(session)
+                }
+            }
+        } else {
+            val mover = remember(window) { WindowMover(window) }
+            val resizer = remember(window) { WindowResizer(window) }
+            // Same UI zoom as App content (WithUiZoom is a sibling wrapper here,
+            // so the bar and the content each scale exactly once).
+            Box(Modifier.fillMaxSize()) {
+                Column(Modifier.fillMaxSize().background(colors.bgApp)) {
+                    WithUiZoom(uiPrefs) {
+                        TitleBar(
+                            mover = mover,
+                            title = title,
+                            isMaximized = isMaximized,
+                            onMinimize = onMinimize,
+                            // JBR's Wayland resize border would take the presses at the window's top corners: it
+                            // is off while the pointer is over the caption buttons, so they reach the corner.
+                            onCaptionHover = { inside -> if (waylandToolkit) window.isResizable = !inside },
+                            onToggleMax = {
+                                // A frame that is not resizable pins its size limits to its size at the next
+                                // resize, which would keep it from restoring: resizable again first.
+                                if (waylandToolkit) window.isResizable = true
+                                onToggleMax()
+                            },
+                            onClose = onClose,
+                        )
+                    }
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        App(session)
+                    }
+                }
+                WithUiZoom(uiPrefs) {
+                    // A maximized window has no edges to drag: the bar and content reach the screen edge.
+                    // On Wayland JBR's own border resizes natively (the app cannot place its window there).
+                    if (!isMaximized && !waylandToolkit) ResizeOverlay(resizer)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * In a Wayland session on the JetBrains Runtime, picks its native Wayland toolkit instead of XWayland and
+ * returns true. XWayland places windows in whole X pixels after scaling, so with fractional scaling a
+ * maximized window can stop a fraction of a pixel short of the screen edge, where clicks fall through to the
+ * window below. JBR's launcher always sets `awt.toolkit.name=XToolkit`, so that property cannot say whether
+ * a person chose X11; `YAPYAP_X11=1` does. Another JDK has no Wayland toolkit.
+ */
+private fun preferWaylandToolkit(): Boolean {
+    if (System.getenv("YAPYAP_X11") == "1") return false
+    if (System.getenv("WAYLAND_DISPLAY").isNullOrEmpty()) return false
+    if (runCatching { Class.forName(WAYLAND_TOOLKIT_CLASS, false, null) }.isFailure) return false
+    System.setProperty("awt.toolkit.name", "WLToolkit")
+    System.setProperty("compose.swing.render.on.graphics", "true")
+    if (System.getProperty("awt.app.id") == null) System.setProperty("awt.app.id", APP_ID)
+    return true
+}
+
+private const val WAYLAND_TOOLKIT_CLASS = "sun.awt.wl.WLToolkit"
+
+/**
+ * The Wayland app id of the window (JBR's `awt.app.id`). The desktop finds the app's name and icon by the
+ * desktop entry of the same id, which the Linux package installs as `yapyap-YapYap.desktop` (jpackage names
+ * it `<package>-<app>`); without an id JBR falls back to the Java command line and the desktop shows "java".
+ */
+private const val APP_ID = "yapyap-YapYap"
+
+/**
+ * True on JBR's Wayland toolkit. It gives an undecorated, resizable frame its own 5 px interactive resize
+ * border on every side (hard-coded, off while maximized or not resizable), which resizes natively.
+ */
+private val waylandToolkit: Boolean by lazy { Toolkit.getDefaultToolkit().javaClass.name == WAYLAND_TOOLKIT_CLASS }
 
 private val SHUTDOWN_TIMEOUT = 20.seconds
 
@@ -351,6 +473,7 @@ private fun TitleBar(
     onMinimize: () -> Unit,
     onToggleMax: () -> Unit,
     onClose: () -> Unit,
+    onCaptionHover: (inside: Boolean) -> Unit,
 ) {
     val colors = yapColors
     val isMac = captionPlatform == CaptionPlatform.Mac
@@ -375,7 +498,7 @@ private fun TitleBar(
             )
         }
         if (!isMac) {
-            Row(Modifier.fillMaxHeight()) {
+            Row(Modifier.fillMaxHeight().onHoverChange(onCaptionHover)) {
                 TitleButton(CaptionKind.Minimize, isMaximized, onMinimize)
                 TitleButton(CaptionKind.MaximizeRestore, isMaximized, onToggleMax)
                 TitleButton(CaptionKind.Close, isMaximized, onClose, hoverDanger = true)
@@ -390,7 +513,7 @@ private fun TitleBar(
  * pixels, so the zoomed height and the buttons' inset convert through it.
  */
 @Composable
-private fun WindowsCaptionBar(window: ComposeWindow, title: String, dark: Boolean, baseDensity: Float) {
+private fun WindowsCaptionBar(window: JFrame, title: String, dark: Boolean, baseDensity: Float) {
     val colors = yapColors
     val zoom = LocalDensity.current.density / baseDensity
     val titleBar = remember(window) { JBR.getWindowDecorations().createCustomTitleBar() }
@@ -432,6 +555,19 @@ private fun Modifier.nativeTitleBarHitTest(titleBar: WindowDecorations.CustomTit
                 if (claimed && event.type == PointerEventType.Press) inControl = true
                 titleBar.forceHitTest(claimed || inControl)
                 if (event.type == PointerEventType.Release) inControl = false
+            }
+        }
+    }
+
+/** Calls [onChange] with true when the pointer enters this element and false when it leaves. */
+private fun Modifier.onHoverChange(onChange: (Boolean) -> Unit): Modifier =
+    pointerInput(onChange) {
+        awaitPointerEventScope {
+            while (true) {
+                when (awaitPointerEvent().type) {
+                    PointerEventType.Enter -> onChange(true)
+                    PointerEventType.Exit -> onChange(false)
+                }
             }
         }
     }

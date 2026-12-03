@@ -88,8 +88,9 @@ None — a distributed P2P app has no server infrastructure by design.
 The desktop app itself runs and ships on the **JetBrains Runtime 25** (`compose.desktop.application.javaHome` from a
 `JvmVendorSpec.JETBRAINS` toolchain, provisioned by foojay), with **jbr-api 1.12.0** so the custom title bar can merge
 into
-the Windows frame and hand window moves to the Linux window manager. On Linux it stays on X11/XWayland: Skiko
-0.9.37 cannot draw into a JBR Wayland (`WLToolkit`) window.
+the Windows frame and hand window moves to the Linux window manager. In a Wayland session it runs on JBR's
+native Wayland toolkit (`WLToolkit`) in a Swing frame with a CPU-rendered `ComposePanel`: Skiko 0.9.37 cannot
+attach its GPU surface to a Wayland window, so Compose's own `Window` is used only elsewhere.
 
 ### Hosting
 

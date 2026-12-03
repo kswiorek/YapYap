@@ -24,12 +24,19 @@ Reference: the live Discord client (screenshots in `assets/screens/`, geometry f
     - Windows: the window keeps its OS frame and the bar is merged into it (`WindowDecorations.CustomTitleBar`).
       Windows draws the caption buttons (Snap Layouts on maximize) and owns move, Aero Snap, double-click
       maximize and the resize borders; the bar only tells it which spots are title bar.
-  - Linux: the app runs under X11 (XWayland in a Wayland session). JBR's Wayland toolkit (`WLToolkit`) is
-    not usable yet: Skiko cannot attach its drawing surface to a Wayland window, so the window never shows.
-    A title-bar drag is handed to the window manager (`WindowMove`): snapping, edge gestures and moving
-    partly off screen behave as for a native window. The app's own resize strips cover the left, right and
-    bottom edges below the title bar, so the caption buttons own the bar up to the window's top corners.
-    A maximized window has no resize border.
+  - Linux, Wayland session: the app runs on JBR's native Wayland toolkit (`WLToolkit`, picked in `main()`
+    before AWT loads; `YAPYAP_X11=1` keeps XWayland). Compose's own `Window` cannot draw there (Skiko locks
+    its surface through JAWT, which has no Wayland surface), so the window is a Swing `JFrame` holding a
+    `ComposePanel` that renders through Swing's graphics (`compose.swing.render.on.graphics`, CPU). Closing
+    disposes the frame on the event thread before exit; JBR's shutdown hook would otherwise detach it off that
+    thread, which Compose rejects. JBR gives the floating window a native 5 px resize border; it is switched
+    off while the pointer is over the caption buttons, so they own the window's top corners. The app id is
+    `yapyap-YapYap`, the id of the package's desktop entry, where the desktop takes the name and icon from.
+  - Linux, X11: Compose's `Window`. A title-bar drag is handed to the window manager (`WindowMove`):
+    snapping, edge gestures and moving partly off screen behave as for a native window. The app's own resize
+    strips cover the left, right and bottom edges below the title bar, so the caption buttons own the bar up
+    to the window's top corners. A maximized window has no resize border.
+  - The Linux package files the app under Network / Instant Messaging (`menuGroup`).
     - On another JDK, or where the runtime reports no support, the app moves and resizes the window itself.
       `--native-titlebar` uses the OS frame instead.
 - macOS: keep native traffic lights at the left, inset 76 dp; the rail starts below them.
