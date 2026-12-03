@@ -5,10 +5,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.Icon
@@ -47,7 +47,7 @@ private val SEARCH_WIDTH = 152.dp
 
 /**
  * The fixed 49 dp bar above the messages, laid out like Discord's channel header: the room title,
- * then threads, pinned messages and members (the open panel's button is lit), the search field,
+ * then the call button (when the room can be called), threads, pinned messages and members (the open panel's button is lit), the search field,
  * and finally leave and close.
  */
 @Composable
@@ -61,6 +61,8 @@ fun ChatHeader(
     onLeave: () -> Unit,
     onCloseView: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Starts or joins the room's call; null hides the button (no calls here, or already in this one). */
+    onStartCall: (() -> Unit)? = null,
 ) {
     val colors = yapColors
     fun tint(kind: SidePanelKind) = if (activePanel == kind) colors.textStrong else colors.iconDefault
@@ -75,6 +77,7 @@ fun ChatHeader(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        onStartCall?.let { StartCallButton(it) }
         YapIconButton(
             FontAwesomeIcons.Solid.CommentDots,
             stringResource(Res.string.desc_threads),

@@ -1,7 +1,8 @@
 # AV streams — implementation plan
 
 Status: rough plan (2026-12-03); phase 1 and the phase 2 rewrite implemented on `webrtc-rewrite` (2026-12-03),
-pending the manual desktop large-file run; WebRTC health implemented; phase 3 steps 3.1–3.4 implemented on
+pending the manual desktop large-file run; WebRTC health implemented; phase 3 steps 3.1–3.5 implemented (3.5's two-node
+desktop check waits for audio, 3.9) on
 `av-streams` (2026-12-03). How the codebase gets from today to the AV
 design in [`design.md`](design.md).
 Three phases, each its own change that leaves the app working: a refactor that changes no behaviour, the WebRTC
@@ -107,7 +108,8 @@ services), `router.md`, `gui-api.md`.
 Done when: tests for reading the log — a normal call, every row of the missing-nodes table (design §6.3),
 missed call on a device that was offline, multi-device grouping.
 
-**3.5 Call GUI without media.** Live calls in the room list and DM header, join/leave, the incoming-call popup
+**3.5 Call GUI without media.** Done behind `Capabilities.voice` (off); the manual two-node run is left for when 3.9
+makes calls audible. Live calls in the room list and DM header, join/leave, the incoming-call popup
 with accept/decline, "calling…", the "in this call on another device" banner, call log lines in the timeline (DMs and
 group DMs; nothing in voice channels), the voice channel view showing who sits there.
 Done when: two desktop nodes can start, ring, join and leave a (silent) call and see it in history.

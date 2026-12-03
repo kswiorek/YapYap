@@ -34,6 +34,7 @@ import coil3.compose.LocalPlatformContext
 import kotlinx.coroutines.launch
 import kotlinx.io.files.Path
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.gui.capabilities.LocalCapabilities
 import org.yapyap.gui.components.StubPage
 import org.yapyap.gui.composer.MentionCandidate
 import org.yapyap.gui.composer.RoomCandidate
@@ -57,6 +58,7 @@ import org.yapyap.gui.screens.setup.copyToClipboard
 import org.yapyap.gui.session.ToastKind
 import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.session.runGuarded
+import org.yapyap.gui.state.CallController
 import org.yapyap.gui.state.MessageNotifier
 import org.yapyap.gui.state.QuoteCache
 import org.yapyap.gui.state.ReadStateStore
@@ -79,6 +81,7 @@ import org.yapyap.orchestrator.runtime.room.RoomDetails
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberStatus
+import org.yapyap.protocol.RoomType
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.chat_message_unavailable
 import yapyap.composeapp.generated.resources.mention_unknown_room
@@ -168,6 +171,11 @@ private fun ShellContent(
         RoomMembersController(scope, runtime) { text, kind -> session.showToast(text, kind) }
     }
     val store = remember(session) { ReadStateStore(session) }
+    val voice = LocalCapabilities.current.voice
+    val calls = remember(runtime) { CallController(scope, runtime.calls) { session.showToast(it, ToastKind.Error) } }
+    val liveCalls by calls.live.collectAsState()
+    val currentCall by calls.current.collectAsState()
+    val ringing by calls.ringing.collectAsState()
     val items by roomsController.items.collectAsState()
     val accounts by runtime.identity.accounts.collectAsState(initial = emptyList())
     val local by runtime.identity.localAccount.collectAsState(initial = null)
@@ -433,12 +441,28 @@ private fun ShellContent(
                                 onFind = { dialog = ShellDialog.QuickSwitcher },
                                 onSettings = { dialog = ShellDialog.Settings },
                                 onEditProfile = { dialog = ShellDialog.EditProfile },
+                                liveCallRooms = if (voice) liveCalls.keys else emptySet(),
+                                callBar = currentCall?.takeIf { voice }?.let { call ->
+                                    {
+                                        CallBar(
+                                            roomTitle = items.firstOrNull { it.details.roomId == call.roomId }?.title
+                                                ?: "",
+                                            self = call.self,
+                                            onOpenRoom = { selectedId = call.roomId },
+                                            onMute = calls::toggleMute,
+                                            onDeafen = calls::toggleDeafen,
+                                            onLeave = calls::leave,
+                                        )
+                                    }
+                                },
                             )
                             Box(Modifier.weight(1f).fillMaxHeight()) {
                                 if (selectedItem == null) {
                                     NoRoomSelected(items.take(RECENT_ROOMS_SHOWN).map { it.title })
                                 } else {
                                     val roomId = selectedItem.details.roomId
+                                    val roomType = selectedItem.details.type
+                                    val roomCall = liveCalls[roomId]
                                     ChatView(
                                         runtime = runtime,
                                         quotes = quotes,
@@ -497,6 +521,29 @@ private fun ShellContent(
                                             )
                                         },
                                         persistDraft = { store.saveDraft(roomId, it) },
+                                        callStrip = if (voice && (roomCall != null || roomType == RoomType.VOICE_CHANNEL)) {
+                                            {
+                                                CallStrip(
+                                                    roomId = roomId,
+                                                    call = roomCall,
+                                                    current = currentCall,
+                                                    localId = localId,
+                                                    names = names,
+                                                    onJoin = { calls.join(roomId) },
+                                                    onLeave = calls::leave,
+                                                    onMute = calls::toggleMute,
+                                                    onDeafen = calls::toggleDeafen,
+                                                )
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                        onStartCall = if (voice && roomType == RoomType.TEXT_CHANNEL && currentCall?.roomId != roomId) {
+                                            { calls.join(roomId) }
+                                        } else {
+                                            null
+                                        },
+                                        callLines = voice && roomType == RoomType.TEXT_CHANNEL,
                                         initialDraft = prefs.drafts[roomKey(roomId)] ?: "",
                                         modifier = Modifier.fillMaxSize(),
                                     )
@@ -529,6 +576,22 @@ private fun ShellContent(
                 onCancelOnboarding = { dialog = ShellDialog.ConfirmCancelOnboarding },
                 onDismiss = { showInvite = false },
                 onCopied = { session.showToast(inviteCopiedMsg, ToastKind.Success) },
+            )
+        }
+        // One ringing call at a time, like Discord; the rest ring once it is answered or declined.
+        val ringingRoom = if (voice) ringing.firstOrNull() else null
+        if (ringingRoom != null) {
+            val caller = liveCalls[ringingRoom]?.participants?.firstOrNull()?.account
+            IncomingCallDialog(
+                roomTitle = items.firstOrNull { it.details.roomId == ringingRoom }?.title ?: "",
+                caller = caller?.let { names[it] } ?: unknownUser,
+                callerId = caller,
+                onAccept = {
+                    calls.join(ringingRoom)
+                    selectedId = ringingRoom
+                    destination = RailDestination.Home
+                },
+                onDecline = { calls.decline(ringingRoom) },
             )
         }
         ShellOverlays(
@@ -574,6 +637,9 @@ private fun RoomPane(
     onFind: () -> Unit,
     onSettings: () -> Unit,
     onEditProfile: () -> Unit,
+    liveCallRooms: Set<RoomId>,
+    /** The call this device is in, above the user panel; null when not in one. */
+    callBar: (@Composable () -> Unit)?,
 ) {
     val colors = yapColors
     Column(Modifier.width(ROOM_PANE_WIDTH).fillMaxHeight().background(colors.bgApp)) {
@@ -587,7 +653,12 @@ private fun RoomPane(
                 onNewRoom = onNewRoom,
                 onFind = onFind,
                 modifier = Modifier.fillMaxSize(),
+                liveCallRooms = liveCallRooms,
             )
+        }
+        callBar?.let {
+            Box(Modifier.fillMaxWidth().height(1.dp).background(colors.borderNormal))
+            it()
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(colors.borderNormal))
         UserPanel(local, onSettings = onSettings, onEditProfile = onEditProfile)

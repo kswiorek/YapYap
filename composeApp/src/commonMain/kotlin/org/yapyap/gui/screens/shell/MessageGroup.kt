@@ -33,6 +33,7 @@ import yapyap.composeapp.generated.resources.chat_date_at
 import yapyap.composeapp.generated.resources.chat_new_divider
 import yapyap.composeapp.generated.resources.chat_today_at
 import yapyap.composeapp.generated.resources.chat_yesterday_at
+import yapyap.composeapp.generated.resources.room_unknown_user
 import yapyap.composeapp.generated.resources.time_am
 import yapyap.composeapp.generated.resources.time_pm
 import kotlin.time.Instant
@@ -69,8 +70,19 @@ internal class MessageCallbacks(
 /** One chat row: a run of messages from one author, each its own hover target, or a history gap. */
 @Composable
 internal fun MessageGroup(row: ChatGroup, context: MessageContext, callbacks: MessageCallbacks) {
-    if (row.items.first() is MessageDisplayItem.Gap) {
+    val first = row.items.first()
+    if (first is MessageDisplayItem.Gap) {
         GapDivider()
+        return
+    }
+    if (first is MessageDisplayItem.Call) {
+        CallLogRow(
+            first,
+            authorName = context.names[first.accountId] ?: stringResource(Res.string.room_unknown_user),
+            localId = context.localId,
+            timestamps24h = context.timestamps24h,
+            modifier = Modifier.padding(top = 8.dp),
+        )
         return
     }
     Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
