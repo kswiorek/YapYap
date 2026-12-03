@@ -4,17 +4,18 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.yapyap.transport.webrtc.types.FileChannelId
 import org.yapyap.transport.webrtc.types.WebRtcFileFrame
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Inbound side of the backend's file channels (design §6.6): one queue per channel, drained by one
- * coroutine, so the frames of a channel are emitted in the order the native callbacks saw them, with
- * no launch per message. Callbacks only call [deliver] and [bufferedAmountChanged], from any thread.
+ * coroutine, so the frames of a channel are emitted in the order its data channel received them, with
+ * no launch per message. [deliver] and [bufferedAmountChanged] may be called from any thread.
  *
  * [close] lets the drainer flush what the channel already received before it reports the channel
  * gone, so a frame sent right before a close (a DECLINED, an ABORT) is never dropped.
@@ -27,7 +28,8 @@ internal class FileChannelInbox(
 ) {
     private class Inbound(val queue: Channel<ByteArray>, val buffered: MutableStateFlow<Long>)
 
-    private val channels = ConcurrentHashMap<FileChannelId, Inbound>()
+    // Copy-on-write map: few channels, rare opens and closes, a read per frame.
+    private val channels = MutableStateFlow<Map<FileChannelId, Inbound>>(emptyMap())
 
     /**
      * Start receiving on [id]. [onDrained] runs once the channel is closed and every frame it
@@ -35,7 +37,12 @@ internal class FileChannelInbox(
      */
     fun open(id: FileChannelId, onDrained: () -> Unit) {
         val inbound = Inbound(Channel(Channel.UNLIMITED), MutableStateFlow(0L))
-        if (channels.putIfAbsent(id, inbound) != null) return
+        var added = false
+        channels.update { current ->
+            added = id !in current
+            if (added) current + (id to inbound) else current
+        }
+        if (!added) return
         scope.launch {
             try {
                 for (payload in inbound.queue) emitFrame(WebRtcFileFrame(id, payload))
@@ -45,13 +52,13 @@ internal class FileChannelInbox(
         }
     }
 
-    /** One message from [id]'s native callback. A frame for a channel already closed is dropped. */
+    /** One message from [id]'s data channel. A frame for a channel already closed is dropped. */
     fun deliver(id: FileChannelId, payload: ByteArray): Boolean =
-        channels[id]?.queue?.trySend(payload)?.isSuccess ?: false
+        channels.value[id]?.queue?.trySend(payload)?.isSuccess ?: false
 
-    /** Native low-threshold callback: wakes the waiters whose threshold [amount] satisfies. */
+    /** The channel's low-threshold event: wakes the waiters whose threshold [amount] satisfies. */
     fun bufferedAmountChanged(id: FileChannelId, amount: Long) {
-        channels[id]?.buffered?.value = amount
+        channels.value[id]?.buffered?.value = amount
     }
 
     /**
@@ -63,7 +70,7 @@ internal class FileChannelInbox(
      * never missed.
      */
     suspend fun awaitBufferedBelow(id: FileChannelId, threshold: Long, liveAmount: suspend () -> Long?) {
-        val inbound = channels[id] ?: return
+        val inbound = channels.value[id] ?: return
         while (true) {
             val live = liveAmount() ?: return
             if (live <= threshold) return
@@ -78,17 +85,17 @@ internal class FileChannelInbox(
 
     /** Stops [id]: no new frames are accepted, queued ones still go out, waiters wake. */
     fun close(id: FileChannelId) {
-        val inbound = channels.remove(id) ?: return
+        val inbound = channels.getAndUpdate { it - id }[id] ?: return
         inbound.queue.close()
         inbound.buffered.value = CLOSED
     }
 
     /** Closes every channel (backend stop). */
     fun closeAll() {
-        for (id in channels.keys.toList()) close(id)
+        for (id in channels.value.keys) close(id)
     }
 
-    fun isOpen(id: FileChannelId): Boolean = channels.containsKey(id)
+    fun isOpen(id: FileChannelId): Boolean = id in channels.value
 
     private companion object {
         /** Buffered-amount sentinel for a closed channel: every waiter returns. */

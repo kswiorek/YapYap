@@ -4,7 +4,6 @@ import kotlinx.coroutines.flow.Flow
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.WebRtcSignal
 import org.yapyap.transport.webrtc.types.FileChannelId
-import org.yapyap.transport.webrtc.types.WebRtcAvChannelEvent
 import org.yapyap.transport.webrtc.types.WebRtcDataFrame
 import org.yapyap.transport.webrtc.types.WebRtcFileChannelEvent
 import org.yapyap.transport.webrtc.types.WebRtcFileFrame
@@ -13,13 +12,12 @@ import org.yapyap.transport.webrtc.types.WebRtcSessionEvent
 internal interface WebRtcBackend {
     val outgoingSignals: Flow<WebRtcSignal>
 
-    /** Envelope and AV frames (never file bytes): stalling file flow never blocks these. */
+    /** Envelope frames (never file bytes): stalling file flow never blocks these. */
     val incomingDataFrames: Flow<WebRtcDataFrame>
 
     /** Raw fetch frames on per-fetch file channels (design §6.6): its own flow and buffer. */
     val incomingFileFrames: Flow<WebRtcFileFrame>
     val sessionEvents: Flow<WebRtcSessionEvent>
-    val avChannelEvents: Flow<WebRtcAvChannelEvent>
     val fileChannelEvents: Flow<WebRtcFileChannelEvent>
 
     suspend fun start(localDevice: PeerId)
@@ -39,9 +37,6 @@ internal interface WebRtcBackend {
     suspend fun closeSession(target: PeerId)
 
     suspend fun sendData(dataFrame: WebRtcDataFrame)
-
-    suspend fun addAvChannel(target: PeerId)
-    suspend fun removeAvChannel(target: PeerId)
 
     /**
      * Open a per-fetch file channel on the existing session (design §6.6). The backend

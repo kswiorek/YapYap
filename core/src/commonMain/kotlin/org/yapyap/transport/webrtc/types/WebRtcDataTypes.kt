@@ -4,7 +4,6 @@ import org.yapyap.protocol.PeerId
 
 internal enum class WebRtcDataType {
     ENVELOPE_BINARY,
-    AV_DATA,
     FILE_DATA,
 }
 

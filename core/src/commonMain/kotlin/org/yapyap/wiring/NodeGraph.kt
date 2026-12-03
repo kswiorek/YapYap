@@ -6,13 +6,13 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.io.files.Path
 import org.yapyap.crypto.e2ee.CryptoPeerLocks
 import org.yapyap.crypto.e2ee.maintenance.CryptoMaintenance
-import org.yapyap.crypto.identity.DefaultSignedPreKeyRotation
-import org.yapyap.crypto.store.DefaultOneTimePreKeyStore
-import org.yapyap.crypto.store.DefaultPeerOneTimePreKeyStore
 import org.yapyap.crypto.e2ee.manager.DefaultCryptoSessionManager
 import org.yapyap.crypto.e2ee.session.X3dhHandshake
+import org.yapyap.crypto.identity.DefaultSignedPreKeyRotation
 import org.yapyap.crypto.signature.DefaultSignatureProvider
 import org.yapyap.crypto.store.DefaultCryptoSessionStore
+import org.yapyap.crypto.store.DefaultOneTimePreKeyStore
+import org.yapyap.crypto.store.DefaultPeerOneTimePreKeyStore
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
@@ -40,12 +40,12 @@ import org.yapyap.orchestrator.file.receive.ReceivePaths
 import org.yapyap.orchestrator.fold.global.DefaultGlobalEventProjector
 import org.yapyap.orchestrator.fold.room.DefaultRoomEventProjector
 import org.yapyap.orchestrator.maintenance.MaintenanceScheduler
-import org.yapyap.orchestrator.runtime.identity.SignedPreKeyPublisher
 import org.yapyap.orchestrator.onboarding.DefaultOnboardingProvider
 import org.yapyap.orchestrator.onboarding.DefaultRecoveryResponder
 import org.yapyap.orchestrator.onboarding.LocalSetup
 import org.yapyap.orchestrator.pipeline.DefaultInboundMessagePipeline
 import org.yapyap.orchestrator.runtime.DefaultOrchestratorRuntime
+import org.yapyap.orchestrator.runtime.identity.SignedPreKeyPublisher
 import org.yapyap.orchestrator.store.DefaultCausalHoldRepository
 import org.yapyap.orchestrator.store.DefaultMessageDeliveryRepository
 import org.yapyap.orchestrator.store.DefaultMessageRepository
@@ -100,6 +100,7 @@ internal class NodeGraph(
     vault: VaultGraph,
     bootConfig: BootConfig,
     platform: Platform,
+    loopback: LoopbackTransport,
     layout: DataLayout,
     localDeviceId: PeerId,
     private val scope: CoroutineScope,
@@ -117,8 +118,11 @@ internal class NodeGraph(
 
     // Transports
     private val torTransport =
-        DefaultTorTransport(platform.torBackend(config.torConfig, layout.torStateRoot), config.torConfig)
-    private val webRtcTransport = DefaultWebRtcTransport(platform.webRtcBackend(config.webRtcConfig))
+        DefaultTorTransport(
+            torBackend(loopback, platform.networkMonitor, config.torConfig, layout.torStateRoot),
+            config.torConfig,
+        )
+    private val webRtcTransport = DefaultWebRtcTransport(webRtcBackend(loopback, platform, config.webRtcConfig))
 
     // Stores
     private val packetDeduplicator = DefaultPacketDeduplicator(database)

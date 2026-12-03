@@ -31,6 +31,7 @@ internal class VaultGraph private constructor(
     private val layout: DataLayout,
     private val bootConfig: BootConfig,
     private val platform: Platform,
+    private val loopback: LoopbackTransport,
     val configStore: ConfigStore,
     val keyStore: DefaultKeyStore,
     val cryptoProvider: DefaultCryptoProvider,
@@ -80,7 +81,7 @@ internal class VaultGraph private constructor(
     override val setupPreparer = LocalSetupPreparer(identityProvisioning)
 
     override suspend fun assembleNode(scope: CoroutineScope): Node =
-        NodeGraph(this, bootConfig, platform, layout, localIdentity.getLocalDeviceId(), scope)
+        NodeGraph(this, bootConfig, platform, loopback, layout, localIdentity.getLocalDeviceId(), scope)
 
     /**
      * Prekey slots the OS keyring cannot enumerate (`spk-*`/`opk-*` ids), read from the database
@@ -102,6 +103,7 @@ internal class VaultGraph private constructor(
             layout: DataLayout,
             bootConfig: BootConfig,
             platform: Platform,
+            loopback: LoopbackTransport,
             scope: CoroutineScope
         ): VaultGraph {
             // Loads userSettings.toml + the state.toml cache, then derives every layer's config.
@@ -119,6 +121,7 @@ internal class VaultGraph private constructor(
                 layout = layout,
                 bootConfig = bootConfig,
                 platform = platform,
+                loopback = loopback,
                 configStore = configStore,
                 keyStore = keyStore,
                 cryptoProvider = cryptoProvider,

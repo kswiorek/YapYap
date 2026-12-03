@@ -100,6 +100,7 @@ kotlin {
             implementation(libs.tor.resource.noexec.tor)
             implementation(libs.ktor.network)
             implementation(libs.ktor.io)
+            implementation(libs.ktor.client.webrtc)
             implementation(libs.coroutines.extensions)
             implementation(libs.cryptography.core)
             implementation(libs.cryptography.provider.optimal)
@@ -121,9 +122,9 @@ kotlin {
         }
         jvmMain.dependencies {
             implementation(libs.cryptography.provider.jdk.bc)
-            implementation(libs.webrtc.java)
+            // ktor-client-webrtc brings webrtc-java; its natives are per-OS classifier jars Gradle can't pick.
             if (webrtcNativeClassifier != null) {
-                runtimeOnly("dev.onvoid.webrtc:webrtc-java:0.14.0:$webrtcNativeClassifier")
+                runtimeOnly("dev.onvoid.webrtc:webrtc-java:${libs.versions.webrtcJava.get()}:$webrtcNativeClassifier")
             }
             implementation(libs.sqlite.driver)
             implementation(libs.sqlite.jdbc)
@@ -159,13 +160,13 @@ sqldelight {
 }
 
 /**
- * Opt-in slow / environment-sensitive JVM integration tests (real Tor, real WebRTC stack), e.g.:
+ * Opt-in slow / environment-sensitive integration tests (every Test task: jvmTest, android unit tests) (real Tor, real WebRTC stack), e.g.:
  * `./gradlew :core:jvmTest -PintegrationTests=true --rerun-tasks`
  */
 val integrationTestsEnabled =
     (findProperty("integrationTests") as? String)?.equals("true", ignoreCase = true) == true
 
-tasks.named<Test>("jvmTest") {
+tasks.withType<Test>().configureEach {
     filter {
         if (!integrationTestsEnabled) {
             excludeTestsMatching("*TorRealBackendTransportIntegrationTest")

@@ -32,14 +32,12 @@ import org.yapyap.orchestrator.file.DefaultPendingFilePullStore
 import org.yapyap.orchestrator.file.FileReceiveStatus
 import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.orchestrator.file.FileUserControl
-import org.yapyap.orchestrator.file.io.JvmFileAccess
 import org.yapyap.orchestrator.file.receive.ReceiveEngine
 import org.yapyap.orchestrator.file.receive.ReceivePaths
 import org.yapyap.orchestrator.runtime.file.DefaultFileTransferService
 import org.yapyap.orchestrator.runtime.file.FileState
 import org.yapyap.orchestrator.store.DefaultMessageRepository
 import org.yapyap.persistence.YapYapDatabase
-import org.yapyap.persistence.openMemoryDatabase
 import org.yapyap.protection.envelope.BootstrapProtection
 import org.yapyap.protection.envelope.RatchetFileProtection
 import org.yapyap.protection.envelope.RatchetMessageProtection
@@ -76,10 +74,13 @@ import org.yapyap.testfixtures.InMemoryPeerOneTimePreKeyStore
 import org.yapyap.testfixtures.PrintingAppLogger
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.testfixtures.importHeld
+import org.yapyap.testfixtures.openTestMemoryDatabase
+import org.yapyap.testfixtures.testFileAccess
+import org.yapyap.testfixtures.testWebRtcEngine
 import org.yapyap.transport.tor.backend.KmpTorBackend
 import org.yapyap.transport.tor.backend.TorBackendConfig
 import org.yapyap.transport.tor.transport.DefaultTorTransport
-import org.yapyap.transport.webrtc.backend.JvmWebRtcBackend
+import org.yapyap.transport.webrtc.backend.DefaultWebRtcBackend
 import org.yapyap.transport.webrtc.backend.WebRtcBackendConfig
 import org.yapyap.transport.webrtc.transport.DefaultWebRtcTransport
 import kotlin.test.AfterTest
@@ -130,8 +131,10 @@ class FileSmallPushLiveIntegrationTest {
         val bobTorBackend = KmpTorBackend(torStateRootPath = bobTorDir, config = torConfig)
         val aliceTorTransport = DefaultTorTransport(aliceTorBackend)
         val bobTorTransport = DefaultTorTransport(bobTorBackend)
-        val aliceWebRtc = DefaultWebRtcTransport(JvmWebRtcBackend(webRtcConfig))
-        val bobWebRtc = DefaultWebRtcTransport(JvmWebRtcBackend(webRtcConfig))
+        val aliceWebRtc =
+            DefaultWebRtcTransport(DefaultWebRtcBackend(webRtcConfig, ::testWebRtcEngine, networkMonitor = null))
+        val bobWebRtc =
+            DefaultWebRtcTransport(DefaultWebRtcBackend(webRtcConfig, ::testWebRtcEngine, networkMonitor = null))
 
         val aliceTorMap = mutableMapOf<PeerId, TorEndpoint>()
         val bobTorMap = mutableMapOf<PeerId, TorEndpoint>()
@@ -190,7 +193,7 @@ class FileSmallPushLiveIntegrationTest {
         val aliceProtection = protection(sessionManager(aliceIdentity), aliceSigner)
         val bobProtection = protection(sessionManager(bobIdentity), bobSigner)
 
-        val files = JvmFileAccess()
+        val files = testFileAccess()
         val fileConfig = MutableStateFlow(
             OrchestratorConfig(
                 fileCheckpointBytes = 16L * 1024L,
@@ -200,7 +203,7 @@ class FileSmallPushLiveIntegrationTest {
         val chunkSize = 64 * 1024
 
         // Sender side: real store + import.
-        val aliceDb = openMemoryDatabase().database
+        val aliceDb = openTestMemoryDatabase().database
         val aliceDescriptors = DefaultFileDescriptorStore(aliceDb)
         val aliceWork = Path(SystemTemporaryDirectory, "yapyap-file-alice-${Uuid.random()}")
         files.createDirectories(aliceWork)
@@ -209,7 +212,7 @@ class FileSmallPushLiveIntegrationTest {
         val aliceFileStore = DefaultFileStore(aliceDescriptors, crypto, files, aliceStoreDir)
 
         // Receiver side: real receive engine + GUI facade.
-        val bobDb = openMemoryDatabase().database
+        val bobDb = openTestMemoryDatabase().database
         val bobReceives = DefaultFileReceiveStore(bobDb)
         val bobDescriptors = DefaultFileDescriptorStore(bobDb)
         val bobPulls = DefaultPendingFilePullStore(bobDb)

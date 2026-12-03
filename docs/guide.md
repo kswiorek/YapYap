@@ -7,7 +7,8 @@ in one of them and raise it, don't silently follow the code.
 Deeper references: [`transport.md`](transport.md) (Tor/WebRTC links), [`router.md`](router.md) (router
 internals), [`e2ee.md`](e2ee.md) (sessions and ratchets), [`envelope-redesign.md`](envelope-redesign.md)
 (the one envelope every family shares, and the small-file path on seals and hops), [`file/design.md`](file/design.md)
-(file transfer design), [`global events.md`](global%20events.md)
+(file transfer design), [`webrtc-health.md`](webrtc-health.md) (WebRTC session repair and reachability),
+[`global events.md`](global%20events.md)
 (accounts,
 devices, admin chain), [`room events.md`](room%20events.md) (rooms and membership), [`gui-api.md`](gui-api.md)
 (what the GUI may use).
@@ -245,7 +246,13 @@ The composition root (`wiring`) builds the core in two phases, each built fresh 
 The orchestrator never constructs anything. It declares what its lifecycle needs (`NodeAssembler`, `Vault`,
 `Node` in `orchestrator/boot`), and `wiring` implements those. The public entry point
 `OrchestratorFactory` lives in `wiring`; each platform (JVM, Android, iOS) gives it a `Platform` (keyring,
-database driver, Tor and WebRTC backends, logger, config watcher).
+database driver, network monitor, WebRTC engine, logger, config watcher, file access).
+
+- **A platform supplies primitives, never components.** The common wiring builds every backend from them and
+  picks loopback stand-ins (`LoopbackTransport` is a run mode, not a platform difference).
+- Platform code takes one of two shapes. A choice that needs no runtime input and is never swapped is an
+  `expect fun` inside its own package (the Tor resource loader). One that needs an input from the app (an
+  Android `Context`, the keyring namespace) or that tests must replace is a `Platform` member.
 
 - `DefaultOrchestrator` is the lifecycle only: lock, boot diagnosis, setup, start/stop, reset, and the
   public state flows.
@@ -396,7 +403,7 @@ Not done yet:
 - GUI file actions on mobile (open, save, pick, drop): the desktop GUI file screens are built ([
   `gui/11-files-and-embeds.md`](gui/11-files-and-embeds.md)); the core has no Android `FileAccess` yet.
 - File transfer soak and test matrix (multi-GB fetches with forced drops, receiver restarts).
-- Audio/video media (session contracts exist; media tracks do not).
+- Audio/video media: designed in [`av/design.md`](av/design.md); the transport has no media tracks yet.
 - Mobile: push and background behavior, network monitoring on Android/iOS.
 - `file/design.md` rewritten on seals and hops ([`envelope-redesign.md`](envelope-redesign.md) is the
   newer decision where they differ).

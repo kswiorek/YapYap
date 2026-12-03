@@ -1,7 +1,7 @@
 # AV streams — design draft
 
 Status: draft (2026-12-02, updated 2026-12-03). Records what has been agreed so far for voice/video calls, screen
-sharing, call presence and WebRTC health. Not yet the design of record; §11 lists what is still open. Every wire
+sharing and call presence. Not yet the design of record; §11 lists what is still open. Every wire
 type, field and table below has to justify itself: if another part of the design already covers it, it is left
 out. How the codebase gets here, including the refactors that come first, is in [`plan.md`](plan.md).
 
@@ -29,7 +29,8 @@ parallel with the large-file direct channel path.
 - This design assumes the two refactors in [`plan.md`](plan.md) are done: `Platform` supplies primitives only,
   and the WebRTC backend is one common backend on the Ktor WebRTC client (`ktor-client-webrtc`), with the engine
   supplied by `Platform` and the old call lifecycle stub deleted. The backend then does perfect negotiation and
-  renegotiation over data channels; it has no media tracks and no ICE restart yet.
+  renegotiation over data channels, repairs broken sessions and restarts ICE on network changes ([
+  `../webrtc-health.md`](../webrtc-health.md)); it has no media tracks yet.
 - Ktor's common API carries everything media needs except native sources and sinks: `addTrack` and `RtpSender`
   (`replaceTrack`, `get`/`setParameters`), remote `trackEvents`, `restartIce()`, statistics, and a public
   `MediaTrackFactory` interface (set through `WebRtcConfig.mediaTrackFactory`). It has no transceiver API.
@@ -308,34 +309,23 @@ a platform allows neither, `media` owns a thin engine of its own there; only `me
 
 ## 9. WebRTC health
 
-The `TODO [Finishing touches]: real WebRTC health` in `DefaultRouter` is part of this work: calls make it
-user-visible. All of it is common code: the probe is a throwaway peer connection read through the
-`iceCandidates` flow, and ICE restart and statistics are common API. Statistics arrive as untyped maps
-(`WebRtc.Stats.props`), so a small common parser reads the selected candidate pair, RTT, available bitrate and
-loss; every non-web engine runs libwebrtc, so the field names should match across platforms.
+Moved to [`../webrtc-health.md`](../webrtc-health.md): it is a transport and router concern of its own. What
+calls rely on from it:
 
-- **Local reachability probe** (transport): a throwaway peer connection gathers candidates and classifies the
-  network — host only (no STUN), server-reflexive (direct likely), relay (TURN works). Comparing mapped ports
-  from two STUN servers detects a symmetric NAT. Runs on start, on network changes and every ~10 min.
-- **Per peer:** a brief disconnect gets a short grace, then an ICE restart; a failed connection is closed and
-  reopened by `LinkKeeper`; a network change restarts ICE on sessions with media. Periodic stats (selected
-  candidate pair type, RTT, available bitrate, loss) feed quality caps, a connection-quality indicator and
-  logging. Repeated failures with a peer feed `LinkKeeper` backoff instead of retrying every few seconds.
-- **Router exposure:** a router-vocabulary reach value (`DIRECT`, `DIRECT_RESTRICTED`, `RELAYED_ONLY`,
-  `UNAVAILABLE`, `UNKNOWN`) beside `LocalLinkStatus`. `webRtcLinkKeeper.ready = torReady && reach != UNAVAILABLE`.
-  The orchestrator lifts it to the public transport status, so the GUI can warn before a call.
-- STUN servers: Google's defaults are acceptable; they are changeable through `WebRtcBackendConfig.iceServers`
-  in the config file. TURN on relay nodes is future work.
+- broken sessions are repaired and a network change or a lasting disconnect restarts ICE on the live session (done), so
+  media on that session survives a network change;
+- the reach value and the public status built on it (pending) let the GUI warn before a call;
+- the statistics parser (with this work) feeds quality caps and a connection-quality indicator.
 
 ## 10. Layer placement
 
-| Layer        | Owns                                                                                                                                                                                                   |
-|--------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Layer        | Owns                                                                                                                                                                                                      |
+|--------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | orchestrator | `CallService` per room: presence state keyed by `(account, handle)`, authorization, ringing rule, single-device rule, subscriptions, GUI API; source and remote stream ids per participant (never frames) |
-| router       | new `calls` service (`CallCarrier`): presence fan-out, inbound with handles, link-up snapshots; per-participant media: handle → device, attach tracks, caps; SIGNAL over WebRTC when open; reach value |
-| transport    | common Ktor-based `WebRtcBackend`: sessions, data channels, tracks and senders (from `Media` by id), stats, ICE restart, the health probe; no platform code                                            |
-| `media`      | service beside the layers; per platform: the Ktor engine, native sources behind local tracks, remote sinks, the audio device module (§7.2)                                                            |
-| display side | capture, rendering, playout, echo cancellation, device and window pickers, permissions                                                                                                                 |
+| router       | new `calls` service (`CallCarrier`): presence fan-out, inbound with handles, link-up snapshots; per-participant media: handle → device, attach tracks, caps; SIGNAL over WebRTC when open                 |
+| transport    | common Ktor-based `WebRtcBackend`: sessions, data channels, tracks and senders (from `Media` by id), stats; no platform code                                                                              |
+| `media`      | service beside the layers; per platform: the Ktor engine, native sources behind local tracks, remote sinks, the audio device module (§7.2)                                                                |
+| display side | capture, rendering, playout, echo cancellation, device and window pickers, permissions                                                                                                                    |
 
 No new tables. `docs/guide.md` (§2 router services and the `media` service, §3 its dependency row, §6 SYSTEM
 kinds, §8 status), `gui-api.md`, `ArchitectureTest`, `PublicApiSurfaceTest` and `GuiApiBoundaryTest` (the
@@ -357,5 +347,6 @@ kinds, §8 status), `gui-api.md`, `ArchitectureTest`, `PublicApiSurfaceTest` and
 
 ## 12. Order of work
 
-The AV steps, after the refactors, are phase 3 of [`plan.md`](plan.md): WebRTC health, SIGNAL over WebRTC,
-presence, `media` on desktop (first test: the shared factory), audio, camera, then screen share.
+The AV steps, after the refactors and WebRTC health, are phase 4 of [`plan.md`](plan.md): SIGNAL over WebRTC,
+presence, `media` on desktop (first test: the shared factory) with the statistics parser, audio, camera, then
+screen share.

@@ -60,7 +60,7 @@ Lower layers declare ports that upper layers implement (`DeviceDirectory`, `Sync
 
 - **Location**: `core/src/commonMain/kotlin/org/yapyap/transport/`
 - **Purpose**: `SessionTransport<K>` implementations — Tor (long-lived streams via kmp-tor) and WebRTC (data channels
-  via webrtc-java, signaling over Tor)
+  via the Ktor WebRTC client, signaling over Tor)
 
 ### Protocol (`org.yapyap.protocol.*`)
 
@@ -113,7 +113,7 @@ decrypt-and-handle; DEFER is silent (never NACKed).
 ## External Integrations
 
 - **Tor network** (embedded kmp-tor) — default transport for all traffic incl. WebRTC signaling
-- **WebRTC** (webrtc-java) — low-latency messaging and large file transfers
+- **WebRTC** (ktor-client-webrtc; webrtc-java on the JVM) — low-latency messaging and large file transfers
 - **OS keyring** (java-keyring) — DB master key and key store
 - **SQLCipher** (SQLDelight JDBC driver build) — encrypted at-rest storage
 

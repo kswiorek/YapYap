@@ -175,7 +175,8 @@ internal class DefaultRouter(
             }
         },
         // TODO [Finishing touches]: real WebRTC health from the backend (STUN/TURN and ICE
-        //  reachability), feeding this keeper's ready and exposed in LocalLinkStatus.
+        //  reachability), feeding this keeper's ready and exposed in LocalLinkStatus
+        //  (docs/webrtc-health.md §2).
         ready = torReady,
         config = ctx.routerConfig
             .map { it.webrtcLinkKeeperConfig }

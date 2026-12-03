@@ -16,6 +16,7 @@ internal class DefaultNodeAssembler(
     dataDirectory: Path,
     private val bootConfig: BootConfig,
     private val platform: Platform,
+    private val loopback: LoopbackTransport,
 ) : NodeAssembler {
     private val layout = DataLayout(dataDirectory)
 
@@ -29,7 +30,7 @@ internal class DefaultNodeAssembler(
     }
 
     override suspend fun openVault(scope: CoroutineScope): Vault =
-        VaultGraph.open(layout, bootConfig, platform, scope)
+        VaultGraph.open(layout, bootConfig, platform, loopback, scope)
 
     override fun storeReset(vault: Vault?): LocalStoreReset {
         val graph = vault as VaultGraph?
@@ -44,6 +45,11 @@ internal class DefaultNodeAssembler(
     }
 }
 
-/** Builds an orchestrator for [dataDirectory] on [platform]. */
-internal fun createOrchestrator(dataDirectory: Path, bootConfig: BootConfig, platform: Platform): DefaultOrchestrator =
-    DefaultOrchestrator(dataDirectory, bootConfig, DefaultNodeAssembler(dataDirectory, bootConfig, platform))
+/** Builds an orchestrator for [dataDirectory] on [platform], with [loopback] stand-ins for the chosen transports. */
+internal fun createOrchestrator(
+    dataDirectory: Path,
+    bootConfig: BootConfig,
+    platform: Platform,
+    loopback: LoopbackTransport = LoopbackTransport.NONE,
+): DefaultOrchestrator =
+    DefaultOrchestrator(dataDirectory, bootConfig, DefaultNodeAssembler(dataDirectory, bootConfig, platform, loopback))

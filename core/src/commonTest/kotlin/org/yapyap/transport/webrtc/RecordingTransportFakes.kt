@@ -15,15 +15,11 @@ import org.yapyap.protocol.envelopes.WebRtcSignal
 import org.yapyap.transport.webrtc.backend.WebRtcBackend
 import org.yapyap.transport.webrtc.transport.WebRtcIncomingEnvelope
 import org.yapyap.transport.webrtc.transport.WebRtcTransport
-import org.yapyap.transport.webrtc.types.AvSessionOptions
 import org.yapyap.transport.webrtc.types.FILE_CHANNEL_PREFIX
 import org.yapyap.transport.webrtc.types.FileChannelId
-import org.yapyap.transport.webrtc.types.WebRtcAvChannelEvent
-import org.yapyap.transport.webrtc.types.WebRtcAvSessionState
 import org.yapyap.transport.webrtc.types.WebRtcDataFrame
 import org.yapyap.transport.webrtc.types.WebRtcFileChannelEvent
 import org.yapyap.transport.webrtc.types.WebRtcFileFrame
-import org.yapyap.transport.webrtc.types.WebRtcIncomingAvSessionRequest
 import org.yapyap.transport.webrtc.types.WebRtcSessionEvent
 import org.yapyap.transport.webrtc.types.WebRtcSessionState
 import kotlin.uuid.Uuid
@@ -32,24 +28,16 @@ import kotlin.uuid.Uuid
 internal class RecordingWebRtcTransport : WebRtcTransport {
 
     private val incomingEnvelopesMutable = MutableSharedFlow<WebRtcIncomingEnvelope>(extraBufferCapacity = 64)
-    private val incomingAvFramesMutable =
-        MutableSharedFlow<WebRtcDataFrame>(extraBufferCapacity = 64)
     private val incomingFileFramesMutable = MutableSharedFlow<WebRtcFileFrame>(extraBufferCapacity = 256)
     private val fileChannelEventsMutable = MutableSharedFlow<WebRtcFileChannelEvent>(extraBufferCapacity = 64)
     private val outgoingBootstrapSignalsMutable = MutableSharedFlow<WebRtcSignal>(extraBufferCapacity = 64)
     private val sessionStatesMutable = MutableStateFlow<Map<PeerId, WebRtcSessionState>>(emptyMap())
-    private val incomingCallInvitesMutable =
-        MutableSharedFlow<WebRtcIncomingAvSessionRequest>(extraBufferCapacity = 64)
-    private val callStatesMutable = MutableSharedFlow<WebRtcAvSessionState>(extraBufferCapacity = 64)
 
     override val incomingEnvelopes = incomingEnvelopesMutable.asSharedFlow()
-    override val incomingAvFrames = incomingAvFramesMutable.asSharedFlow()
     override val incomingFileFrames = incomingFileFramesMutable.asSharedFlow()
     override val fileChannelEvents = fileChannelEventsMutable.asSharedFlow()
     override val outgoingBootstrapSignals = outgoingBootstrapSignalsMutable.asSharedFlow()
     override val sessionStates: StateFlow<Map<PeerId, WebRtcSessionState>> = sessionStatesMutable.asStateFlow()
-    override val incomingCallInvites = incomingCallInvitesMutable.asSharedFlow()
-    override val callStates = callStatesMutable.asSharedFlow()
 
     val startCalls = mutableListOf<PeerId>()
     val stopCalls = mutableListOf<Unit>()
@@ -58,11 +46,6 @@ internal class RecordingWebRtcTransport : WebRtcTransport {
     val closeSessionCalls = mutableListOf<PeerId>()
     val handleBootstrapCalls = mutableListOf<WebRtcSignal>()
 
-    val inviteCallCalls = mutableListOf<Pair<PeerId, AvSessionOptions>>()
-    val acceptCallCalls = mutableListOf<Pair<PeerId, AvSessionOptions>>()
-    val rejectCallCalls = mutableListOf<Pair<PeerId, String>>()
-    val updateCallOptionsCalls = mutableListOf<Pair<PeerId, AvSessionOptions>>()
-    val endCallCalls = mutableListOf<Pair<PeerId, String?>>()
     val hasSessionCalls = mutableListOf<PeerId>()
     val openFileChannelCalls = mutableListOf<PeerId>()
     val openedChannels = mutableListOf<FileChannelId>()
@@ -126,26 +109,6 @@ internal class RecordingWebRtcTransport : WebRtcTransport {
         return key in openChannelPeers
     }
 
-    override suspend fun inviteCall(peer: PeerId, options: AvSessionOptions) {
-        inviteCallCalls.add(peer to options)
-    }
-
-    override suspend fun acceptCall(peer: PeerId, options: AvSessionOptions) {
-        acceptCallCalls.add(peer to options)
-    }
-
-    override suspend fun rejectCall(peer: PeerId, reason: String) {
-        rejectCallCalls.add(peer to reason)
-    }
-
-    override suspend fun updateCallOptions(peer: PeerId, options: AvSessionOptions) {
-        updateCallOptionsCalls.add(peer to options)
-    }
-
-    override suspend fun endCall(peer: PeerId, reason: String?) {
-        endCallCalls.add(peer to reason)
-    }
-
     override suspend fun openFileChannel(target: PeerId): FileChannelId {
         openFileChannelCalls.add(target)
         // Concurrent fetches open channels at once: labels must stay unique.
@@ -187,14 +150,12 @@ internal class RecordingWebRtcBackend : WebRtcBackend {
     private val incomingDataFramesMutable = MutableSharedFlow<WebRtcDataFrame>(extraBufferCapacity = 256)
     private val incomingFileFramesMutable = MutableSharedFlow<WebRtcFileFrame>(extraBufferCapacity = 256)
     private val sessionEventsMutable = MutableSharedFlow<WebRtcSessionEvent>(extraBufferCapacity = 64)
-    private val avChannelEventsMutable = MutableSharedFlow<WebRtcAvChannelEvent>(extraBufferCapacity = 64)
     private val fileChannelEventsMutable = MutableSharedFlow<WebRtcFileChannelEvent>(extraBufferCapacity = 64)
 
     override val outgoingSignals = outgoingSignalsMutable.asSharedFlow()
     override val incomingDataFrames = incomingDataFramesMutable.asSharedFlow()
     override val incomingFileFrames = incomingFileFramesMutable.asSharedFlow()
     override val sessionEvents = sessionEventsMutable.asSharedFlow()
-    override val avChannelEvents = avChannelEventsMutable.asSharedFlow()
     override val fileChannelEvents = fileChannelEventsMutable.asSharedFlow()
 
     val startCalls = mutableListOf<PeerId>()
@@ -203,8 +164,6 @@ internal class RecordingWebRtcBackend : WebRtcBackend {
     val handleRemoteSignalCalls = mutableListOf<WebRtcSignal>()
     val closeSessionCalls = mutableListOf<PeerId>()
     val sendDataCalls = mutableListOf<WebRtcDataFrame>()
-    val addAvChannelCalls = mutableListOf<PeerId>()
-    val removeAvChannelCalls = mutableListOf<PeerId>()
     val hasSessionCalls = mutableListOf<PeerId>()
     val openFileChannelCalls = mutableListOf<PeerId>()
     val openedChannels = mutableListOf<FileChannelId>()
@@ -255,14 +214,6 @@ internal class RecordingWebRtcBackend : WebRtcBackend {
 
     override suspend fun sendData(dataFrame: WebRtcDataFrame) {
         sendDataCalls.add(dataFrame)
-    }
-
-    override suspend fun addAvChannel(target: PeerId) {
-        addAvChannelCalls.add(target)
-    }
-
-    override suspend fun removeAvChannel(target: PeerId) {
-        removeAvChannelCalls.add(target)
     }
 
     override suspend fun openFileChannel(target: PeerId): FileChannelId {

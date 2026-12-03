@@ -84,7 +84,8 @@ Evidence:
 Integration tests (live loopback Tor, local two-peer WebRTC, live Tor + WebRTC, real OS keyring, live router/file flows)
 are excluded from the default jvmTest run and execute only with `-PintegrationTests=true`. Tests of this kind must be
 named `*IntegrationTest` and added to the default-off exclusion list in core/build.gradle.kts so they never run in
-normal builds or CI. Some live/native WebRTC tests can be flaky with thread-attach warnings from webrtc-java — treat
+normal builds or CI. Some live/native WebRTC tests can be flaky with thread-attach warnings from the native WebRTC
+library — treat
 flakes accordingly. Existing router tests (`DefaultRouterContractTest`, `DefaultRouterOutboxTest`,
 `DefaultRouterE2eeIntegrationTest`) remain the safety net for router refactors; add focused unit tests for extracted
 classes where practical (recording transports, a fake dispatcher).
@@ -99,7 +100,8 @@ Evidence:
   DefaultKeyStoreJavaKeyringIntegrationTest, *JvmEncryptedDriverFactoryIntegrationTest, *OrchestratorLoopbackBootTest)
   unless the property is set.
 - .run/YapYap integration.run.xml: Gradle run config running allTests with `-PintegrationTests=true`.
-- transport.md (Testing): "Some live/native WebRTC tests can be flaky with thread-attach warnings from webrtc-java."
+- transport.md (Testing): "Some live/native WebRTC tests can be flaky with thread-attach warnings from the native WebRTC
+  library."
 - router.md (Testing strategy): "Existing tests remain the safety net … Focused unit tests for extracted classes can be
   added where practical."
 

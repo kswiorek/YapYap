@@ -1,26 +1,33 @@
 package org.yapyap.wiring
 
-import kotlinx.coroutines.flow.StateFlow
+import io.ktor.client.webrtc.*
 import kotlinx.io.files.Path
 import org.yapyap.config.ConfigFileWatcher
 import org.yapyap.crypto.store.KeyringSessionFactory
 import org.yapyap.logging.AppLogger
 import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.persistence.DriverFactory
-import org.yapyap.transport.tor.backend.TorBackend
-import org.yapyap.transport.tor.backend.TorBackendConfig
-import org.yapyap.transport.webrtc.backend.WebRtcBackend
-import org.yapyap.transport.webrtc.backend.WebRtcBackendConfig
+import org.yapyap.transport.network.NetworkMonitor
 
-/** The platform-specific pieces of a node; the platform factories supply them, the graphs use them. */
+/**
+ * The platform's primitives: what really differs per platform, as inputs to the common wiring. A platform
+ * supplies primitives, never components: the wiring builds every backend and chooses loopback stand-ins
+ * (a run mode, not a platform difference).
+ *
+ * A choice that needs no runtime input and is never swapped is an `expect fun` inside its own package
+ * (the Tor resource loader); a member here is one that needs an input from the app (an Android `Context`,
+ * the keyring namespace) or that tests must replace.
+ */
 internal interface Platform {
     val keyringSessionFactory: KeyringSessionFactory
 
+    /** Device network observation for the transports; null when the platform has none yet. */
+    val networkMonitor: NetworkMonitor?
+
     fun driverFactory(masterKey: ByteArray, databaseFile: Path): DriverFactory
 
-    fun torBackend(config: StateFlow<TorBackendConfig>, torStateRoot: Path): TorBackend
-
-    fun webRtcBackend(config: StateFlow<WebRtcBackendConfig>): WebRtcBackend
+    /** A new WebRTC engine (Ktor's, on the platform's native stack); the backend closes it on stop. */
+    fun webRtcEngine(): WebRtcEngine
 
     fun logger(logDirectory: Path): AppLogger
 

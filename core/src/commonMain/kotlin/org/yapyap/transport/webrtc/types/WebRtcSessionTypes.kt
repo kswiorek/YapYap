@@ -39,12 +39,3 @@ internal sealed interface WebRtcSessionEvent {
     data class Rejected(override val peer: PeerId, val reason: String) : WebRtcSessionEvent
     data class Failed(override val peer: PeerId, val reason: String) : WebRtcSessionEvent
 }
-
-internal sealed interface WebRtcAvChannelEvent {
-    val peer: PeerId
-
-    data class Adding(override val peer: PeerId) : WebRtcAvChannelEvent
-    data class Active(override val peer: PeerId) : WebRtcAvChannelEvent
-    data class Removed(override val peer: PeerId) : WebRtcAvChannelEvent
-    data class Failed(override val peer: PeerId, val reason: String) : WebRtcAvChannelEvent
-}

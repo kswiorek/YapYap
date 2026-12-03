@@ -10,7 +10,11 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.take
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -19,11 +23,17 @@ import org.yapyap.protocol.PacketType
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.MessageHeader
+import org.yapyap.protocol.envelopes.WebRtcSignalKind
 import org.yapyap.testfixtures.epochSeconds
+import org.yapyap.testfixtures.testWebRtcEngine
 import org.yapyap.transport.TransportException
-import org.yapyap.transport.webrtc.backend.JvmWebRtcBackend
+import org.yapyap.transport.network.NetworkChange
+import org.yapyap.transport.network.NetworkMonitor
+import org.yapyap.transport.network.NetworkState
+import org.yapyap.transport.webrtc.backend.DefaultWebRtcBackend
 import org.yapyap.transport.webrtc.backend.WebRtcBackendConfig
 import org.yapyap.transport.webrtc.transport.DefaultWebRtcTransport
+import org.yapyap.transport.webrtc.types.WebRtcFileChannelEvent
 import org.yapyap.transport.webrtc.types.WebRtcSessionPhase
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -39,7 +49,7 @@ import kotlin.uuid.Uuid
  * Two JVM peer stacks exchange OFFER/ANSWER/ICE via in-memory forwarding (no Tor/signaling server).
  * Data still uses the real WebRTC stack (ICE/STUN may hit the network).
  *
- * Enabled only with Gradle `-PintegrationTests=true` (see `jvmTest` task filter in `composeApp/build.gradle.kts`).
+ * Enabled only with Gradle `-PintegrationTests=true` (see the test task filter in `core/build.gradle.kts`).
  */
 class WebRtcInMemorySignalingIntegrationTest {
 
@@ -50,8 +60,8 @@ class WebRtcInMemorySignalingIntegrationTest {
 
         val config = MutableStateFlow(WebRtcBackendConfig())
 
-        val backendA = JvmWebRtcBackend(config)
-        val backendB = JvmWebRtcBackend(config)
+        val backendA = DefaultWebRtcBackend(config, ::testWebRtcEngine, networkMonitor = null)
+        val backendB = DefaultWebRtcBackend(config, ::testWebRtcEngine, networkMonitor = null)
         val alice = DefaultWebRtcTransport(backendA)
         val bob = DefaultWebRtcTransport(backendB)
 
@@ -135,8 +145,8 @@ class WebRtcInMemorySignalingIntegrationTest {
 
         val config = MutableStateFlow(WebRtcBackendConfig())
 
-        val backendA = JvmWebRtcBackend(config)
-        val backendB = JvmWebRtcBackend(config)
+        val backendA = DefaultWebRtcBackend(config, ::testWebRtcEngine, networkMonitor = null)
+        val backendB = DefaultWebRtcBackend(config, ::testWebRtcEngine, networkMonitor = null)
         val alice = DefaultWebRtcTransport(backendA)
         val bob = DefaultWebRtcTransport(backendB)
 
@@ -227,8 +237,8 @@ class WebRtcInMemorySignalingIntegrationTest {
 
         val config = MutableStateFlow(WebRtcBackendConfig())
 
-        val backendA = JvmWebRtcBackend(config)
-        val backendB = JvmWebRtcBackend(config)
+        val backendA = DefaultWebRtcBackend(config, ::testWebRtcEngine, networkMonitor = null)
+        val backendB = DefaultWebRtcBackend(config, ::testWebRtcEngine, networkMonitor = null)
         val alice = DefaultWebRtcTransport(backendA)
         val bob = DefaultWebRtcTransport(backendB)
 
@@ -298,8 +308,8 @@ class WebRtcInMemorySignalingIntegrationTest {
 
         val config = MutableStateFlow(WebRtcBackendConfig())
 
-        val backendA = JvmWebRtcBackend(config)
-        val backendB = JvmWebRtcBackend(config)
+        val backendA = DefaultWebRtcBackend(config, ::testWebRtcEngine, networkMonitor = null)
+        val backendB = DefaultWebRtcBackend(config, ::testWebRtcEngine, networkMonitor = null)
         val alice = DefaultWebRtcTransport(backendA)
         val bob = DefaultWebRtcTransport(backendB)
 
@@ -354,6 +364,220 @@ class WebRtcInMemorySignalingIntegrationTest {
             runCatching { alice.stop() }
             runCatching { bob.stop() }
         }
+    }
+
+    /**
+     * A file channel opened by one side is adopted by the other (it must look reliable there), carries
+     * frames both ways in order, and a remote close reports Removed only after the last frame arrived.
+     */
+    @Test
+    fun fileChannel_carriesFramesBothWays_andRemovedFollowsTheLastFrame() = runBlocking {
+        val peerA = PeerId("a".repeat(64))
+        val peerB = PeerId("b".repeat(64))
+
+        val config = MutableStateFlow(WebRtcBackendConfig())
+        val alice = DefaultWebRtcTransport(DefaultWebRtcBackend(config, ::testWebRtcEngine, networkMonitor = null))
+        val bob = DefaultWebRtcTransport(DefaultWebRtcBackend(config, ::testWebRtcEngine, networkMonitor = null))
+
+        val relayScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            alice.start(peerA)
+            bob.start(peerB)
+            relayScope.launch { alice.outgoingBootstrapSignals.collect { bob.handleBootstrapSignal(it) } }
+            relayScope.launch { bob.outgoingBootstrapSignals.collect { alice.handleBootstrapSignal(it) } }
+
+            alice.openSession(peerB)
+            withTimeout(30L.seconds) {
+                alice.sessionStates.first { it[peerB]?.phase == WebRtcSessionPhase.CONNECTED }
+                bob.sessionStates.first { it[peerA]?.phase == WebRtcSessionPhase.CONNECTED }
+            }
+
+            val frameCount = 50
+            withTimeout(30L.seconds) {
+                coroutineScope {
+                    val bobActive = async {
+                        bob.fileChannelEvents.first { it is WebRtcFileChannelEvent.Active }.channel
+                    }
+                    val bobFrames = async { bob.incomingFileFrames.take(frameCount).toList() }
+                    val bobRemoved = async {
+                        bob.fileChannelEvents.first { it is WebRtcFileChannelEvent.Removed }.channel
+                    }
+                    yield()
+
+                    val channel = alice.openFileChannel(peerB)
+                    repeat(frameCount) { i -> alice.sendFileFrame(channel, byteArrayOf(i.toByte())) }
+
+                    val inbound = bobActive.await()
+                    assertEquals(channel.label, inbound.label)
+                    assertEquals(peerA, inbound.peer)
+                    assertEquals(
+                        (0 until frameCount).map { it.toByte() },
+                        bobFrames.await().map { it.payload.single() })
+
+                    // And back, on the channel bob adopted.
+                    val reply = async { alice.incomingFileFrames.first() }
+                    yield()
+                    bob.sendFileFrame(inbound, byteArrayOf(0x7f))
+                    assertEquals(channel, reply.await().channel)
+
+                    alice.closeFileChannel(channel)
+                    assertEquals(inbound, bobRemoved.await())
+                }
+            }
+        } finally {
+            relayScope.cancel()
+            runCatching { alice.stop() }
+            runCatching { bob.stop() }
+        }
+    }
+
+    /**
+     * A network change restarts ICE on the live session (a fresh ufrag in a new offer) instead of tearing it
+     * down: the session never leaves CONNECTED and a file channel opened before carries frames after.
+     */
+    @Test
+    fun networkSwitch_restartsIce_andKeepsTheSessionAndItsChannels() = runBlocking {
+        val peerA = PeerId("a".repeat(64))
+        val peerB = PeerId("b".repeat(64))
+
+        val config = MutableStateFlow(WebRtcBackendConfig())
+        val network = MutableStateFlow(NetworkState(online = true, generation = 0, change = null))
+        val monitor = object : NetworkMonitor {
+            override val state: StateFlow<NetworkState> = network
+        }
+        val alice = DefaultWebRtcTransport(DefaultWebRtcBackend(config, ::testWebRtcEngine, monitor))
+        val bob = DefaultWebRtcTransport(DefaultWebRtcBackend(config, ::testWebRtcEngine, networkMonitor = null))
+
+        val aliceOffers = MutableStateFlow<List<String>>(emptyList())
+        val bobAnswers = MutableStateFlow(0)
+        val relayScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            alice.start(peerA)
+            bob.start(peerB)
+            relayScope.launch {
+                alice.outgoingBootstrapSignals.collect { signal ->
+                    if (signal.kind == WebRtcSignalKind.OFFER) aliceOffers.update { it + signal.payload.decodeToString() }
+                    bob.handleBootstrapSignal(signal)
+                }
+            }
+            relayScope.launch {
+                bob.outgoingBootstrapSignals.collect { signal ->
+                    alice.handleBootstrapSignal(signal)
+                    if (signal.kind == WebRtcSignalKind.ANSWER) bobAnswers.update { it + 1 }
+                }
+            }
+
+            alice.openSession(peerB)
+            withTimeout(30L.seconds) {
+                alice.sessionStates.first { it[peerB]?.phase == WebRtcSessionPhase.CONNECTED }
+                bob.sessionStates.first { it[peerA]?.phase == WebRtcSessionPhase.CONNECTED }
+            }
+            val aliceLeftConnected = MutableStateFlow(false)
+            relayScope.launch {
+                alice.sessionStates.collect {
+                    if (it[peerB]?.phase != WebRtcSessionPhase.CONNECTED) aliceLeftConnected.value = true
+                }
+            }
+
+            withTimeout(30L.seconds) {
+                coroutineScope {
+                    val frames = async { bob.incomingFileFrames.take(2).toList() }
+                    yield()
+                    val channel = alice.openFileChannel(peerB)
+                    alice.sendFileFrame(channel, byteArrayOf(1))
+
+                    val offersBefore = aliceOffers.value.size
+                    val answersBefore = bobAnswers.value
+                    network.value = NetworkState(online = true, generation = 1, change = NetworkChange.SWITCHED)
+                    val restartOffer = aliceOffers.first { it.size > offersBefore }.last()
+                    bobAnswers.first { it > answersBefore }
+                    assertTrue(
+                        iceUfrag(restartOffer) != iceUfrag(aliceOffers.value.first()),
+                        "the network change must renegotiate with fresh ICE credentials",
+                    )
+
+                    alice.sendFileFrame(channel, byteArrayOf(2))
+                    assertEquals(listOf<Byte>(1, 2), frames.await().map { it.payload.single() })
+                }
+            }
+            assertTrue(alice.hasSession(peerB))
+            assertEquals(false, aliceLeftConnected.value, "an ICE restart must not report the session as down")
+        } finally {
+            relayScope.cancel()
+            runCatching { alice.stop() }
+            runCatching { bob.stop() }
+        }
+    }
+
+    /**
+     * A session the remote closed is forgotten, not kept as a dead entry: opening it again builds a fresh
+     * connection that carries envelopes.
+     */
+    @Test
+    fun remotelyClosedSession_reopensAsAFreshConnection() = runBlocking {
+        val peerA = PeerId("a".repeat(64))
+        val peerB = PeerId("b".repeat(64))
+
+        val config = MutableStateFlow(WebRtcBackendConfig())
+        val alice = DefaultWebRtcTransport(DefaultWebRtcBackend(config, ::testWebRtcEngine, networkMonitor = null))
+        val bob = DefaultWebRtcTransport(DefaultWebRtcBackend(config, ::testWebRtcEngine, networkMonitor = null))
+
+        val relayScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            alice.start(peerA)
+            bob.start(peerB)
+            relayScope.launch { alice.outgoingBootstrapSignals.collect { bob.handleBootstrapSignal(it) } }
+            relayScope.launch { bob.outgoingBootstrapSignals.collect { alice.handleBootstrapSignal(it) } }
+
+            alice.openSession(peerB)
+            withTimeout(30L.seconds) {
+                alice.sessionStates.first { it[peerB]?.phase == WebRtcSessionPhase.CONNECTED }
+                bob.sessionStates.first { it[peerA]?.phase == WebRtcSessionPhase.CONNECTED }
+            }
+
+            alice.closeSession(peerB)
+            withTimeout(60L.seconds) {
+                bob.sessionStates.first {
+                    val phase = it[peerA]?.phase
+                    phase == WebRtcSessionPhase.CLOSED || phase == WebRtcSessionPhase.FAILED
+                }
+            }
+
+            val received = withTimeout(30L.seconds) {
+                coroutineScope {
+                    val inbound = async { alice.incomingEnvelopes.first { it.source == peerB } }
+                    yield()
+                    bob.openSession(peerA)
+                    bob.sessionStates.first { it[peerA]?.phase == WebRtcSessionPhase.CONNECTED }
+                    sendEnvelopeWhenChannelReady(bob, peerA, testEnvelope(peerB, peerA))
+                    inbound.await()
+                }
+            }
+            assertEquals(peerB, received.source)
+        } finally {
+            relayScope.cancel()
+            runCatching { alice.stop() }
+            runCatching { bob.stop() }
+        }
+    }
+
+    private fun iceUfrag(sdp: String): String? =
+        sdp.lineSequence().firstOrNull { it.startsWith("a=ice-ufrag:") }?.substringAfter(':')?.trim()
+
+    private fun testEnvelope(source: PeerId, target: PeerId): BinaryEnvelope {
+        val t0 = epochSeconds(1_800_000_000L)
+        return BinaryEnvelope(
+            packetId = Uuid.random(),
+            packetType = PacketType.MESSAGE,
+            dispositionRequested = true,
+            createdAt = t0,
+            expiresAt = t0 + 1.hours,
+            source = source,
+            target = target,
+            routingHeader = MessageHeader(origin = source, finalTarget = target).encode(),
+            content = byteArrayOf(0x01),
+            signature = ByteArray(BinaryEnvelope.SIGNATURE_BYTES),
+        )
     }
 
     /**
