@@ -5,12 +5,13 @@ This document tracks the split of `DefaultRouter` into focused collaborators.
 The public `Router` is a lifecycle (`start` / `stop` / `isRunning`) plus one service per concern, each a narrow
 interface in `routing/router` (files: `routing/file/port`):
 
-| Service            | Members                                                                                                                     |
-|--------------------|-----------------------------------------------------------------------------------------------------------------------------|
+| Service            | Members                                                                                                                            |
+|--------------------|------------------------------------------------------------------------------------------------------------------------------------|
 | `MessageCarrier`   | `sendMessage`, `incomingMessages`, `deliveries`, `sendTypingIndicator`, `typingIndicators`, `frontiers`, `startSync`, `reopenSync` |
-| `BootstrapCarrier` | `sendBootstrap`, `bootstrapPackets`, `deliveries`                                                                            |
-| `Presence`         | `onlineAccounts`, `accountReach`, `localLinkStatus`, `localTorEndpoint`, `announceOnline`                                    |
-| `FileCarrier`      | `pushFile`, `cancelFile`, `sendState`, `startFilePull`, `abortLargeFile`, `endIncoming`, `fileEvents`                     |
+| `BootstrapCarrier` | `sendBootstrap`, `bootstrapPackets`, `deliveries`                                                                                  |
+| `Presence`         | `onlineAccounts`, `accountReach`, `localLinkStatus`, `localTorEndpoint`, `announceOnline`                                          |
+| `FileCarrier`      | `pushFile`, `cancelFile`, `sendState`, `startFilePull`, `abortLargeFile`, `endIncoming`, `fileEvents`                              |
+| `CallCarrier`      | `sendPresence`, `inbound`                                                                                                          |
 
 The message service owns both directions: push (send, typing, receipts) and pull (asking for and serving missing
 history — the former separate sync service). Its cross-layer content ports live in `routing/message/port`.
@@ -49,7 +50,16 @@ routing/
   message/                MessageService (+ inbound face, pull processor, messenger, ports)
   bootstrap/              BootstrapService (+ sender, inbound handler)
   file/                   FileService (+ port/, seal/, transfer/, relay/, inbound/, large/)
+  call/                   CallPresenceService (+ handles, inbound face, port/)
 ```
+
+The call service (`routing/call/CallPresenceService`, the `CallCarrier`) carries call presence ([
+`av/design.md`](av/design.md) §4.2–§4.3): it fans a `CallPresence` SYSTEM packet out per account over open
+links only (the local account's other devices included, never this device), hands inbound presence up per
+sending device under an opaque `CallHandle` it mints (with the device's identity id for display), turns a
+`LOG_OFF` from a device that sent presence into `CallInbound.LoggedOff`, and on every link-up sends the peer
+the snapshot the orchestrator supplies through `routing/call/port/CallPresenceSnapshotProvider`. It never
+interprets the room.
 
 ## Architecture
 
@@ -200,7 +210,7 @@ Subscribes to `webRtcTransport.outgoingSignals` in its own `runIn(scope)`.
 
 - implement `Router` lifecycle (`start` / `stop` / `isRunning`)
 - take the ambient world (`RoutingContext`) plus routing-owned stores and orchestrator ports, and
-  build the kernel and the four services here: the kernel and services reference each other (the
+  build the kernel and the five services here: the kernel and services reference each other (the
   outbox needs the services' relay copies; the services need the outbox), which one composition
   root resolves with deferred references. Routing is its own composition root below wiring
 - build `TorPeerSessions` + `RoutingContext` in wiring, never here — the context is ambient facts (it

@@ -69,6 +69,38 @@ internal data class TypingIndicatorEvent(
 )
 
 /**
+ * An opaque key for one device sending call presence, minted by this router (docs/av/design.md §4.3).
+ * The orchestrator keys participants by `(account, handle)` and never learns the device's address; the
+ * router maps a handle back to its device when media needs it. Lives as long as the router.
+ */
+internal data class CallHandle(val value: Uuid)
+
+/** What [CallCarrier.inbound] hands up, per sending device. */
+internal sealed interface CallInbound {
+    val account: AccountId
+    val handle: CallHandle
+
+    /**
+     * [presence] from one device of [account]. [device] is the device's identity id, for display and
+     * per-device settings only; [handle] is the key. [receivedAt] turns the relative `joinedAgoMillis`
+     * into a local time.
+     */
+    data class Presence(
+        override val account: AccountId,
+        override val handle: CallHandle,
+        val device: PeerId,
+        val presence: SystemPayload.CallPresence,
+        val receivedAt: Instant,
+    ) : CallInbound
+
+    /** The device logged off (`LOG_OFF`): it left every call it was in. */
+    data class LoggedOff(
+        override val account: AccountId,
+        override val handle: CallHandle,
+    ) : CallInbound
+}
+
+/**
  * One inbound ping, resolved to the sender's account.
  *
  * The sender account is the authenticated pinger's account

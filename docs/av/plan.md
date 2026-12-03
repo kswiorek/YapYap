@@ -1,7 +1,7 @@
 # AV streams — implementation plan
 
 Status: rough plan (2026-12-03); phase 1 and the phase 2 rewrite implemented on `webrtc-rewrite` (2026-12-03),
-pending the manual desktop large-file run; WebRTC health implemented; phase 3 steps 3.1 and 3.2 implemented on
+pending the manual desktop large-file run; WebRTC health implemented; phase 3 steps 3.1–3.3 implemented on
 `av-streams` (2026-12-03). How the codebase gets from today to the AV
 design in [`design.md`](design.md).
 Three phases, each its own change that leaves the app working: a refactor that changes no behaviour, the WebRTC
@@ -90,9 +90,10 @@ Done when: renegotiation on a live session never touches Tor; the existing WebRT
 Codecs only, nothing sends them yet.
 Done when: codec round-trips and decode-bounds tests pass. Docs: the guide's §6 (SYSTEM kinds, DAG node types).
 
-**3.3 Presence** (design §4, §5, §7.2). Router: the `calls` service (`CallCarrier`) — fan-out per account
+**3.3 Presence** (design §4, §5, §7.2). Done; `current` carries no media peers yet (they come with audio). Router: the
+`calls` service (`CallCarrier`) — fan-out per account
 including own devices, open links only, inbound as `(account, handle, deviceId)`, `CallPresenceSnapshotProvider`
-on link-up and `announceOnline`, `LOG_OFF` as left. Orchestrator: `CallService` with presence state, expiry,
+on link-up, `LOG_OFF` as left. Orchestrator: `CallService` with presence state, expiry,
 authorization against membership, ringing, the single-device rule; the API's control part — `calls`,
 `ringing`, `join`, `leave`, `decline`, `setMuted`, `setDeafened` (flags only for now).
 Done when: unit tests for expiry, authorization, multi-device keying, ringing window, single-device leave,

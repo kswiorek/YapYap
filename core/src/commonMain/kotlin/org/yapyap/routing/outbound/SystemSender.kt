@@ -137,6 +137,28 @@ internal class SystemSender(
         )
     }
 
+    /**
+     * Sends call presence over the preferred open link, like [sendTypingIndicator]: a peer with no
+     * link is skipped, never dialed or parked (the link-up snapshot catches it up later).
+     */
+    suspend fun sendCallPresence(
+        target: PeerId,
+        payload: SystemPayload.CallPresence,
+    ) {
+        val transport = transportPolicy.resolve(target, ctx.peerLinks.linksOf(target), retries = 0).transport ?: return
+        sendSystemEnvelope(payload, target, transport)
+        AppLog.debug(
+            component = LogComponent.ROUTER,
+            event = LogEvent.CALL_PRESENCE_SENT,
+            message = "Call presence sent",
+            fields = mapOf(
+                "target" to target,
+                "transport" to transport,
+                "roomId" to payload.roomId,
+            ),
+        )
+    }
+
     suspend fun sendPing(
         target: PeerId,
         payload: SystemPayload.Ping,

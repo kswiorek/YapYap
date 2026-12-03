@@ -32,11 +32,13 @@ class ArchitectureTest {
         // The router reads the local identity through crypto's read-only view (LocalIdentity).
         "routing" to listOf("transport", "protection", "protocol", "crypto.identity"),
         // The orchestrator talks to the router through its API and vocabulary, and implements the
-        // ports the router declares for it (directory, sync content, ping frontiers, `routing/file/port`).
+        // ports the router declares for it (directory, sync content, ping frontiers, `routing/file/port`,
+        // the call presence snapshot).
         "orchestrator" to listOf(
             "routing.router",
             "routing.message.port",
             "routing.file.port",
+            "routing.call.port",
             "crypto",
             "protocol",
         ),

@@ -6,6 +6,7 @@ import org.yapyap.logging.LogEvent
 import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.PacketNackReason
 import org.yapyap.protocol.envelopes.SystemPayload
+import org.yapyap.routing.call.CallPresenceInbound
 import org.yapyap.routing.message.MessageInbound
 import org.yapyap.routing.policy.NackAction
 import org.yapyap.routing.policy.nackActionFor
@@ -24,6 +25,7 @@ import org.yapyap.routing.router.InboundSideEffect
  */
 internal class SystemInboundHandler(
     private val messages: MessageInbound,
+    private val calls: CallPresenceInbound,
 ) : InboundEnvelopeHandler {
     override suspend fun handle(env: BinaryEnvelope): InboundHandleResult {
         val payload = runCatching { SystemPayload.decode(env.routingHeader) }.getOrNull() ?: run {
@@ -133,6 +135,7 @@ internal class SystemInboundHandler(
                     )
                 )
 
+                calls.onLogOff(env.source)
                 InboundHandleResult.Success(
                     listOf(InboundSideEffect.PeerOffline(env.source)),
                 )
@@ -148,6 +151,7 @@ internal class SystemInboundHandler(
                         "roomId" to payload.roomId,
                     ),
                 )
+                calls.onCallPresence(env.source, payload)
                 InboundHandleResult.Success()
             }
         }

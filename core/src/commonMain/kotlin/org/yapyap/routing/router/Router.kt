@@ -14,6 +14,7 @@ internal interface Router {
     val bootstrap: BootstrapCarrier
     val presence: Presence
     val files: FileCarrier
+    val calls: CallCarrier
 
     suspend fun start()
     suspend fun stop()

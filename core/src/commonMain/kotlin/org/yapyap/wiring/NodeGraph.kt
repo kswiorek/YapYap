@@ -46,6 +46,7 @@ import org.yapyap.orchestrator.onboarding.DefaultRecoveryResponder
 import org.yapyap.orchestrator.onboarding.LocalSetup
 import org.yapyap.orchestrator.pipeline.DefaultInboundMessagePipeline
 import org.yapyap.orchestrator.runtime.DefaultOrchestratorRuntime
+import org.yapyap.orchestrator.runtime.call.LocalCallState
 import org.yapyap.orchestrator.runtime.identity.SignedPreKeyPublisher
 import org.yapyap.orchestrator.store.DefaultCausalHoldRepository
 import org.yapyap.orchestrator.store.DefaultMessageDeliveryRepository
@@ -224,6 +225,8 @@ internal class NodeGraph(
         routerConfig = config.routerConfig,
     )
 
+    private val localCallState = LocalCallState(roomRepository, clock, config.orchestratorConfig)
+
     private val router = DefaultRouter(
         ctx = routingContext,
         routes = deviceRoutes,
@@ -238,6 +241,7 @@ internal class NodeGraph(
             visibility = roomVisibility,
         ),
         frontierSnapshotProvider = DefaultFrontierSnapshotProvider(roomRepository, messageRepository, localDeviceId),
+        callPresenceSnapshotProvider = localCallState,
         fileIngest = fileReceiveEngine,
         fileRequests = fileRequestSource,
         filePlaintext = DefaultFilePlaintextSource(fileDescriptorStore, fileStore, fileAccess, crypto),
@@ -393,6 +397,9 @@ internal class NodeGraph(
             messageCarrier = router.messages,
             bootstrapCarrier = router.bootstrap,
             presence = router.presence,
+            callCarrier = router.calls,
+            localCallState = localCallState,
+            clock = clock,
             pipeline = pipeline,
             messageRepository = messageRepository,
             deliveryRepository = deliveryRepository,

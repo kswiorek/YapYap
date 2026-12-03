@@ -20,6 +20,8 @@ import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.protocol.PacketType
 import org.yapyap.routing.bootstrap.BootstrapService
+import org.yapyap.routing.call.CallPresenceService
+import org.yapyap.routing.call.port.CallPresenceSnapshotProvider
 import org.yapyap.routing.file.FileService
 import org.yapyap.routing.file.port.FileCarrier
 import org.yapyap.routing.file.port.FileIngestPort
@@ -60,7 +62,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * The routing layer's composition root and lifecycle. Builds the shared kernel (links, outbox,
- * inbound pipeline, policies), the four services, and starts/stops them in dependency order.
+ * inbound pipeline, policies), the five services, and starts/stops them in dependency order.
  * Everything concern-specific lives in its service; everything here serves at least two.
  *
  * Takes the ambient world ([RoutingContext], built by the composition root) plus the stores
@@ -82,6 +84,8 @@ internal class DefaultRouter(
     // Content the orchestrator supplies to the message pull path and pings.
     syncPayloadProvider: SyncPayloadProvider,
     private val frontierSnapshotProvider: FrontierSnapshotProvider,
+    // This device's own call presence, sent to a device when a link to it comes up.
+    callPresenceSnapshotProvider: CallPresenceSnapshotProvider,
     // File orchestrator ports (content out, content in, request/serve policy).
     fileIngest: FileIngestPort,
     fileRequests: FileRequestSource,
@@ -253,12 +257,14 @@ internal class DefaultRouter(
 
     private val webRtcSignaler = WebRtcSignaler(ctx, envelopeDispatcher)
 
+    private val callService = CallPresenceService(ctx, lifecycle, systemSender, callPresenceSnapshotProvider)
+
     /**
      * The services started once the transports are up, uniformly; those owning outbox traffic
      * are fed outcomes by the tag kinds they declare. Presence is not here: it starts before the
      * transports (see [start]).
      */
-    private val services: List<RouterService> = listOf(messageService, bootstrapService, fileService)
+    private val services: List<RouterService> = listOf(messageService, bootstrapService, fileService, callService)
 
     private val outcomeServices: Map<OutboxTag.Kind, OutcomeConsumer> =
         services.filterIsInstance<OutcomeConsumer>().let { consumers ->
@@ -275,7 +281,7 @@ internal class DefaultRouter(
             PacketType.MESSAGE to messageService.inboundHandler,
             PacketType.SIGNAL to SignalInboundHandler(ctx),
             PacketType.FILE to fileService.inboundHandler,
-            PacketType.SYSTEM to SystemInboundHandler(messageService),
+            PacketType.SYSTEM to SystemInboundHandler(messageService, callService),
             PacketType.BOOTSTRAP to bootstrapService.inboundHandler,
         ),
         outboxProcessor = outboxProcessor,
@@ -301,6 +307,7 @@ internal class DefaultRouter(
     override val bootstrap: BootstrapCarrier get() = bootstrapService
     override val presence: Presence get() = presenceService
     override val files: FileCarrier get() = fileService
+    override val calls: CallCarrier get() = callService
 
     // --- lifecycle ----------------------------------------------------------------------
 

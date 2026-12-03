@@ -7,8 +7,8 @@ import kotlinx.coroutines.internal.SynchronizedObject
 import kotlinx.coroutines.internal.synchronized
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import org.yapyap.crypto.e2ee.CryptoPeerLocks
 import org.yapyap.crypto.CryptoException
+import org.yapyap.crypto.e2ee.CryptoPeerLocks
 import org.yapyap.crypto.e2ee.CryptoSessionConfig
 import org.yapyap.crypto.e2ee.MapBackedCryptoSessionStore
 import org.yapyap.crypto.e2ee.TestPeerIdentity
@@ -56,12 +56,14 @@ import org.yapyap.protocol.envelopes.FileSeal
 import org.yapyap.protocol.envelopes.MessagePayload
 import org.yapyap.protocol.envelopes.PacketNackReason
 import org.yapyap.protocol.envelopes.SyncPayload
+import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.protocol.envelopes.UnsignedEnvelope
 import org.yapyap.protocol.envelopes.WebRtcSignal
 import org.yapyap.protocol.envelopes.WebRtcSignalKind
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.SignedPreKeyId
+import org.yapyap.routing.call.port.CallPresenceSnapshotProvider
 import org.yapyap.routing.candidate.CandidateEntry
 import org.yapyap.routing.candidate.CandidateLedger
 import org.yapyap.routing.candidate.CandidateWaiting
@@ -1296,6 +1298,11 @@ internal class FakeFrontierSnapshotProvider : FrontierSnapshotProvider {
     override suspend fun latestRoomFrontiers(account: AccountId): List<Pair<RoomId, List<MessageId>>> = emptyList()
 }
 
+/** Call presence snapshot with no calls in progress, for router tests that never touch calls. */
+internal class NoCallPresence : CallPresenceSnapshotProvider {
+    override suspend fun callPresenceFor(account: AccountId): List<SystemPayload.CallPresence> = emptyList()
+}
+
 internal fun testRoutingContext(
     identity: FakeIdentityResolverForRouter,
     tor: TorTransport,
@@ -1393,6 +1400,7 @@ internal fun e2eeRouterUnderTest(
         syncAttemptStore = InMemorySyncAttemptStore(),
         syncPayloadProvider = syncPayloadProvider,
         frontierSnapshotProvider = FakeFrontierSnapshotProvider(),
+        callPresenceSnapshotProvider = NoCallPresence(),
         fileIngest = filePorts,
         fileRequests = filePorts,
         filePlaintext = plaintextSource,
@@ -1482,6 +1490,7 @@ internal fun defaultRouterUnderTest(
         syncAttemptStore = InMemorySyncAttemptStore(),
         syncPayloadProvider = syncPayloadProvider,
         frontierSnapshotProvider = FakeFrontierSnapshotProvider(),
+        callPresenceSnapshotProvider = NoCallPresence(),
         fileIngest = filePorts,
         fileRequests = filePorts,
         filePlaintext = plaintextSource,
