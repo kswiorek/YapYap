@@ -263,8 +263,10 @@ Two rules shape the rest:
 
 ### 8.1 The `media` service
 
-`media` is a service package in `:core` beside the layers, like `crypto` and `protection` (not a separate Gradle
-module: nothing uses media without the core). It is two parts:
+`media` is a service package in `:core` (not a separate Gradle module: nothing uses media without the core). It
+sits between the transport and the orchestrator: it uses the transport's engine and implements its port, and the
+orchestrator uses its API. It is not shared vocabulary like `protocol`: what crosses the layers are ids, and the
+native objects behind them stay here. It is two parts:
 
 - **`MediaNative`**, a `Platform` primitive (one implementation per platform, built on that platform's Ktor
   media-devices object with device choice added). `Platform.mediaNative()` replaces `Platform.webRtcEngine()`:
@@ -292,16 +294,17 @@ connections. Local tracks therefore survive a backend restart.
 Because the engine is built around `MediaNative`'s own factory, this holds by construction; the first media
 integration test confirms it (§14).
 
-**Ports.** `media` implements two ports declared by the layers that use them, as with
-`FrontierSnapshotProvider`:
+**Port and API.** Dependencies run one way, transport ← `media` ← orchestrator:
 
-- the transport's `MediaTracks`: `local(id)` for a local track by id, `remote(...)` to register an inbound track
+- `media` implements the transport's port `MediaTracks`, as the orchestrator implements
+  `FrontierSnapshotProvider`: `local(id)` for a local track by id, `remote(...)` to register an inbound track
   and get its `RemoteStreamId`;
-- the orchestrator's `CallMedia`: enable or disable a local source, enable or disable a remote stream or set its
-  volume, close a source — all by id (§12.4).
+- `media` offers `CallMedia`, its API for `CallService`: enable or disable a local source, enable or disable a
+  remote stream or set its volume, close a source — all by id (§12.4). `media` never calls the orchestrator.
 
-The transport takes the engine from wiring and imports nothing from `media`; `media` depends on the two ports,
-the transport's statistics parser and `protocol`; the router and orchestrator see only ids.
+The transport takes the engine from wiring and imports nothing from `media`; `media` depends on the transport (the
+engine, the `MediaTracks` port, the statistics parser) and `protocol`; the router sees only ids, and the
+orchestrator holds ids and names `Media` only to hand it to the GUI.
 
 **GUI.** Wiring exposes `OrchestratorRuntime.media`, typed as the common `Media`. It joins the GUI allow-list
 (`GuiApiBoundaryTest`) beside the three orchestrator types, together with Ktor's common `WebRtcMedia` track
@@ -329,7 +332,7 @@ module, libwebrtc's echo cancellation works, and remote audio is mixed for free.
 - Device choice: `devices()` lists inputs and outputs; `setPlayoutDevice` (an ADM device on desktop, OS routing
   on mobile).
 - Per-user volume: `setVolume` on the remote track. Mute and push-to-talk: `enable` on the local track. Deafen:
-  disabling the remote audio tracks. All of these are driven by `CallService` through the `CallMedia` port (§12.4),
+  disabling the remote audio tracks. All of these are driven by `CallService` through `media`'s `CallMedia` (§12.4),
   never by the GUI directly.
 - Processing: echo cancellation, noise suppression and automatic gain control are options on `open` (Ktor's
   `AudioTrackConstraints` already carries them).
@@ -428,14 +431,14 @@ calls rely on from it:
 
 ## 11. Layer placement
 
-| Layer        | Owns                                                                                                                                                                                                                                                                              |
-|--------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| protocol     | the `CallPresence` SYSTEM kind and the `Call` DAG node type, with their codecs                                                                                                                                                                                                    |
-| orchestrator | `CallService` (§12.2): presence state keyed by `(account, handle)`, authorization, ringing rule, single-device rule, `watching`, writing `Call` nodes and their display items, the `CallMedia` port, volume settings; source and remote stream ids per participant (never frames) |
-| router       | new `calls` service (`CallCarrier`): presence fan-out, inbound with handles, link-up snapshots; per-participant media: handle → device, subscriptions from `watching`, attaching tracks; SIGNAL over WebRTC when open                                                             |
-| transport    | common Ktor-based `WebRtcBackend`: sessions, data channels, tracks and senders (through its `MediaTracks` port), stats; borrows the engine; no platform code                                                                                                                      |
-| `media`      | service beside the layers: common `DefaultMedia` (implements `MediaTracks` and `CallMedia`, the mic test); per platform only `MediaNative` (§8.1)                                                                                                                                 |
-| display side | device and window pickers, permissions, opening sources, auto-watching cameras in the call view, rendering, call log rendering                                                                                                                                                    |
+| Layer        | Owns                                                                                                                                                                                                                                                                             |
+|--------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| protocol     | the `CallPresence` SYSTEM kind and the `Call` DAG node type, with their codecs                                                                                                                                                                                                   |
+| orchestrator | `CallService` (§12.2): presence state keyed by `(account, handle)`, authorization, ringing rule, single-device rule, `watching`, writing `Call` nodes and their display items, driving `CallMedia`, volume settings; source and remote stream ids per participant (never frames) |
+| router       | new `calls` service (`CallCarrier`): presence fan-out, inbound with handles, link-up snapshots; per-participant media: handle → device, subscriptions from `watching`, attaching tracks; SIGNAL over WebRTC when open                                                            |
+| transport    | common Ktor-based `WebRtcBackend`: sessions, data channels, tracks and senders (through its `MediaTracks` port), stats; borrows the engine; no platform code                                                                                                                     |
+| `media`      | service between transport and orchestrator: common `DefaultMedia` (implements `MediaTracks`, offers `CallMedia` and `Media`, the mic test); per platform only `MediaNative` (§8.1)                                                                                               |
+| display side | device and window pickers, permissions, opening sources, auto-watching cameras in the call view, rendering, call log rendering                                                                                                                                                   |
 
 No new tables: `Call` nodes are stored like every DAG node. `docs/guide.md` (§2 router services and the `media`
 service, §3 its dependency row, §6 SYSTEM kinds and DAG node types, §8 status), `gui-api.md`, `ArchitectureTest`,
@@ -550,7 +553,7 @@ public interface MicTest : AutoCloseable {
 
 1. **`CallService` drives the tracks.** Mute must flip the presence flag and the mic together, so the GUI never
    toggles a track: it calls `setMuted`, `setDeafened`, `setTransmitting`, `setUserVolume`, `setUserMuted`, and
-   `CallService` applies them through its own port `CallMedia` (§8.1), by id.
+   `CallService` applies them through `media`'s `CallMedia` (§8.1), by id.
 2. **Publishing hands the source to the call.** After `publish`, `unpublish`, `leave` and switching calls close
    the source through `CallMedia`. A source opened only for a preview is the GUI's to close.
 3. **Id lifetimes.** A `LocalSourceId` lives from `open` until it is closed. A `RemoteStreamId` lives as long as one

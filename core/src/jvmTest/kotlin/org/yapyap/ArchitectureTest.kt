@@ -51,11 +51,12 @@ class ArchitectureTest {
             "routing.call.port",
             "crypto",
             "protocol",
-            // `OrchestratorRuntime.media` exposes the media service's API (docs/av/design.md §8.1).
+            // The media service's API: `OrchestratorRuntime.media`, and `CallMedia` (docs/av/design.md §8.1).
             "media",
         ),
-        // The media service beside the layers: the platform's native stack, devices; later the ports it implements.
-        "media" to listOf("protocol"),
+        // The media service sits between the transport and the orchestrator: it uses the transport's engine and
+        // implements its `MediaTracks` port; the orchestrator uses its API. It never imports the orchestrator.
+        "media" to listOf("transport", "protocol"),
         // Importable from every layer, so they must not import any layer back.
         "config" to listOf("protocol"),
         "persistence" to listOf("protocol"),

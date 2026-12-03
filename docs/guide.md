@@ -141,7 +141,8 @@ lose the boundary that matters most here: who knows about devices and packets, a
   `TransportLimits` and `FileLimits`, crypto `CryptoLimits`, the orchestrator the max text size and message frame
   budget.
 - **logging** — `AppLog` and the `guarded` catch-and-log helper, usable everywhere.
-- **media** — the media service ([`av/design.md`](av/design.md) §8.1): the platform's native media stack (`MediaNative`:
+- **media** — the media service ([`av/design.md`](av/design.md) §8.1), between the transport and the orchestrator: the
+  platform's native media stack (`MediaNative`:
   the WebRTC engine the transport borrows, and the devices) and the common `Media` the GUI reads
   through `OrchestratorRuntime.media`. Native objects never leave it (and the GUI's renderers, later).
 
@@ -158,7 +159,7 @@ libraries).
 | protection   | crypto, protocol                                                                                 |
 | routing      | transport, protection, protocol, crypto's identity views (`crypto.identity`)                     |
 | orchestrator | routing (`Router`, its vocabulary, and the ports it declares), crypto, protocol, media (its API) |
-| media        | protocol                                                                                         |
+| media        | transport (the engine and the ports it declares), protocol                                       |
 | config       | protocol                                                                                         |
 | persistence  | protocol                                                                                         |
 | wiring       | everything                                                                                       |

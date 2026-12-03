@@ -69,3 +69,9 @@ Periodic statistics per connection (selected candidate pair type, RTT, available
 caps, a connection-quality indicator and logging. They arrive as untyped maps (`WebRtc.Stats.props`), so a
 small common parser reads them; every non-web engine runs libwebrtc, so the field names should match across
 platforms. Their main consumer is the media path, so they come with the AV work ([`av/plan.md`](av/plan.md)).
+
+The parser is `transport/webrtc/stats/WebRtcStatsParser`: one snapshot into `WebRtcConnectionStats` (the selected
+pair with its candidate types, RTT and available outgoing bitrate; inbound and outbound RTP with loss counters and
+the receiver-reported fraction lost; local sources with their `audioLevel`). Counters are cumulative, so rates
+come from comparing snapshots. Value types differ per field even on one engine (a counter may be a Long, an Int or
+a BigInteger on the JVM), so every number is read as a `Number`; malformed values read as absent.

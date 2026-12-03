@@ -119,15 +119,20 @@ Done when: two desktop nodes can start, ring, join and leave a (silent) call and
 **3.6 The `media` skeleton** (design §8.1). Done, narrower than below: `MediaNative` owns the factory and engine
 for the node's lifetime and lists devices (only while watched); the audio device module and the id registry come
 with the first tracks (3.8/3.9), so nothing touches audio before then. Open: `OrchestratorRuntime.media` makes the
-orchestrator depend on `media`, so the `CallMedia` port (§8.1) cannot be declared in the orchestrator without a
-package cycle; settle where it lives before 3.9. `Platform.webRtcEngine()` becomes `Platform.mediaNative()`;
+orchestrator depend on `media`; settled by placing `media` between the transport and the orchestrator, with
+`CallMedia` as `media`'s own API (design §8.1). `Platform.webRtcEngine()` becomes `Platform.mediaNative()`;
 `JvmMediaNative` owns the factory, the audio device module and the engine for the node's lifetime; the backend
 borrows the engine and closes only its own connections. `DefaultMedia` with the id registry and `devices`;
 `OrchestratorRuntime.media`; `GuiApiBoundaryTest` and `PublicApiSurfaceTest` updated. No tracks used yet.
 Done when: behaviour unchanged, all tests green, `DefaultMedia` tested against a fake `MediaNative`. Docs: the
 guide's §2–§3 (the `media` service and its dependency row), `transport.md`.
 
-**3.7 The statistics parser** ([`../webrtc-health.md`](../webrtc-health.md) §3). Common parser over Ktor's stats
+**3.7 The statistics parser** ([`../webrtc-health.md`](../webrtc-health.md) §3). Done: `WebRtcStatsParser` in
+`transport/webrtc/stats`, tested on maps recorded from the JVM engine (one audio track and a data channel over
+loopback); its consumers come with 3.9–3.10. Seen while recording: the receiver's `inbound-rtp` carries the
+sender's own track id (`trackIdentifier`), a first sign for design §13.1; and webrtc-java crashed natively when
+audio was pushed into a custom source before the connection was up, which the 3.8 synthetic source must avoid. Common
+parser over Ktor's stats
 maps: selected candidate pair, RTT, available bitrate, loss, `audioLevel`. Feeds `CallPeer.quality` and
 connection-quality logging.
 Done when: parser tests on recorded stats maps from the JVM engine.
