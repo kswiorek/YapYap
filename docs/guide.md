@@ -54,7 +54,8 @@ lose the boundary that matters most here: who knows about devices and packets, a
 
 - Speaks **accounts, rooms and payloads**: `AccountId`, `RoomId`, `MessagePayload`, `BootstrapPayload`, global
   and room events.
-- Owns the message history (the DAG), the global and room folds, onboarding and recovery, typing state, and **sync**
+- Owns the message history (the DAG), the global and room folds, onboarding and recovery, typing and call presence
+  state, and **sync**
   (working out what is missing, serving sync requests, retrying them).
 - Hands a payload to the router addressed to an account and gets back an account-level report. Its own onion
   endpoint (for invites and its own AddDevice) comes from `Router.localTorEndpoint()`; the roster's "last seen"
@@ -74,8 +75,9 @@ lose the boundary that matters most here: who knows about devices and packets, a
 
 - Speaks **devices and envelopes**: `PeerId`, `BinaryEnvelope`, packet ids.
 - `Router` is only a lifecycle plus one service per concern: `messages` (`MessageCarrier`, both push and pull),
-  `bootstrap` (`BootstrapCarrier`), `presence` (`Presence`) and `files` (`FileCarrier`). An orchestrator component
-  takes the services it uses, never the whole router.
+  `bootstrap` (`BootstrapCarrier`), `presence` (`Presence`), `files` (`FileCarrier`) and `calls` (`CallCarrier`:
+  call presence, handed up per sending device under an opaque handle, never a `PeerId` to address).
+  An orchestrator component takes the services it uses, never the whole router.
 - Fans a payload out to every device of the target account, protects it (via protection), queues it in the
   outbox, picks a link, retries, deposits relay copies, and handles ACK/NACK and dedup.
 - Keeps links alive, sends pings, tracks peer availability, and exposes presence to the orchestrator **per
@@ -404,8 +406,9 @@ Not done yet:
 - GUI file actions on mobile (open, save, pick, drop): the desktop GUI file screens are built ([
   `gui/11-files-and-embeds.md`](gui/11-files-and-embeds.md)); the core has no Android `FileAccess` yet.
 - File transfer soak and test matrix (multi-GB fetches with forced drops, receiver restarts).
-- Audio/video media: designed in [`av/design.md`](av/design.md); the call wire types (`CallPresence`, the `Call`
-  DAG node) exist but nothing sends them yet, and the transport has no media tracks yet.
+- Audio/video media: designed in [`av/design.md`](av/design.md); call presence works (`runtime.calls`: who is in
+  each room's call, ringing, join and leave), the call log (`Call` DAG nodes) is not written yet, and the
+  transport has no media tracks yet.
 - Mobile: push and background behavior, network monitoring on Android/iOS.
 - `file/design.md` rewritten on seals and hops ([`envelope-redesign.md`](envelope-redesign.md) is the
   newer decision where they differ).

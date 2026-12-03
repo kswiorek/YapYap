@@ -97,8 +97,9 @@ Deliberately left out:
 - Sent on every change (join, leave, mute, camera, stream, watch, stop watching) and refreshed about every 15 s
   while joined.
 - **Late arrivals:** the router declares `CallPresenceSnapshotProvider` (implemented by the orchestrator, like
-  `FrontierSnapshotProvider`) and sends the current snapshot when a link comes up or on `announceOnline`, so a
-  device that just came online sees the call immediately.
+  `FrontierSnapshotProvider`) and sends the current snapshot when a link comes up, so a device that just came
+  online sees the call immediately. `announceOnline` needs nothing of its own: it opens links, and a device that
+  just started is in no call.
 - `LOG_OFF` from a device implies `left` for it; expiry covers crashes.
 
 ### 4.3 Inbound, devices and authorization

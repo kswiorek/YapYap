@@ -1,0 +1,452 @@
+@file:OptIn(ExperimentalCoroutinesApi::class)
+
+package org.yapyap.orchestrator.call
+
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.yapyap.orchestrator.OrchestratorConfig
+import org.yapyap.orchestrator.fold.room.RoomStateChange
+import org.yapyap.orchestrator.runtime.call.CurrentCall
+import org.yapyap.orchestrator.runtime.call.DefaultCallService
+import org.yapyap.orchestrator.runtime.call.JoinRefusal
+import org.yapyap.orchestrator.runtime.call.JoinResult
+import org.yapyap.orchestrator.runtime.call.LocalCallState
+import org.yapyap.orchestrator.runtime.call.SelfCallState
+import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.RoomMemberRole
+import org.yapyap.protocol.RoomMemberStatus
+import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.envelopes.CallFlags
+import org.yapyap.protocol.envelopes.CallPresenceState
+import org.yapyap.protocol.envelopes.SystemPayload
+import org.yapyap.routing.router.CallHandle
+import org.yapyap.routing.router.CallInbound
+import org.yapyap.testfixtures.FakeClock
+import org.yapyap.testfixtures.FakeLocalIdentity
+import org.yapyap.testfixtures.FakeRoomRepository
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
+import kotlin.uuid.Uuid
+
+class DefaultCallServiceTest {
+
+    private val local = AccountId("call-local-account")
+    private val peer = AccountId("call-peer-account")
+    private val other = AccountId("call-other-account")
+
+    private val textRoom = RoomId(Uuid.parse("6f1c2a3e-0000-4000-8000-0000000000a1"))
+    private val otherTextRoom = RoomId(Uuid.parse("6f1c2a3e-0000-4000-8000-0000000000a2"))
+    private val voiceRoom = RoomId(Uuid.parse("6f1c2a3e-0000-4000-8000-0000000000a3"))
+    private val peerOnlyRoom = RoomId(Uuid.parse("6f1c2a3e-0000-4000-8000-0000000000a4"))
+    private val unknownRoom = RoomId(Uuid.parse("6f1c2a3e-0000-4000-8000-0000000000a5"))
+
+    private val handleA = CallHandle(Uuid.parse("00000000-0000-4000-8000-00000000000a"))
+    private val handleB = CallHandle(Uuid.parse("00000000-0000-4000-8000-00000000000b"))
+    private val handleC = CallHandle(Uuid.parse("00000000-0000-4000-8000-00000000000c"))
+
+    private class Harness(
+        val scope: TestScope,
+        val clock: FakeClock,
+        val carrier: RecordingCallCarrier,
+        val rooms: FakeRoomRepository,
+        val roomChanges: MutableSharedFlow<RoomStateChange>,
+        val config: MutableStateFlow<OrchestratorConfig>,
+        val service: DefaultCallService,
+    ) {
+        /** Moves the fake clock and the test scheduler together, one second at a time, so the tick sees both. */
+        fun advanceSeconds(seconds: Int) {
+            repeat(seconds) {
+                clock.advanceBy(1.seconds)
+                scope.advanceTimeBy(1.seconds)
+                scope.runCurrent()
+            }
+        }
+
+        suspend fun inbound(event: CallInbound) {
+            carrier.emit(event)
+            scope.runCurrent()
+        }
+
+        fun settle() = scope.runCurrent()
+    }
+
+    /** Text room with local and peer, voice room with local and peer, and a text room where local is not a member. */
+    private suspend fun standardRooms(): FakeRoomRepository {
+        val rooms = FakeRoomRepository(
+            members = mapOf(
+                textRoom to listOf(local, peer),
+                otherTextRoom to listOf(local, peer),
+                voiceRoom to listOf(local, peer),
+                peerOnlyRoom to listOf(peer),
+            ),
+        )
+        rooms.ensureRoomExists(textRoom, RoomType.TEXT_CHANNEL, "text")
+        rooms.ensureRoomExists(otherTextRoom, RoomType.TEXT_CHANNEL, "other text")
+        rooms.ensureRoomExists(voiceRoom, RoomType.VOICE_CHANNEL, "voice")
+        rooms.ensureRoomExists(peerOnlyRoom, RoomType.TEXT_CHANNEL, "peer only")
+        return rooms
+    }
+
+    private fun TestScope.harness(
+        rooms: FakeRoomRepository,
+        config: OrchestratorConfig = OrchestratorConfig(),
+    ): Harness {
+        val clock = FakeClock()
+        val carrier = RecordingCallCarrier()
+        val configFlow = MutableStateFlow(config)
+        val roomChanges = MutableSharedFlow<RoomStateChange>(extraBufferCapacity = 64)
+        val service = DefaultCallService(
+            carrier = carrier,
+            localCall = LocalCallState(rooms, clock, configFlow),
+            roomRepository = rooms,
+            roomChanges = roomChanges,
+            localIdentity = FakeLocalIdentity(local),
+            config = configFlow,
+            clock = clock,
+        )
+        service.start(backgroundScope)
+        runCurrent()
+        return Harness(this, clock, carrier, rooms, roomChanges, configFlow, service)
+    }
+
+    private fun presence(
+        account: AccountId,
+        handle: CallHandle,
+        roomId: RoomId,
+        receivedAt: Instant,
+        state: CallPresenceState = CallPresenceState.JOINED,
+        joinedAgoMillis: Long = 0,
+        flags: CallFlags = CallFlags(),
+        intervalMillis: Int = 15_000,
+        device: Int = 1,
+    ): CallInbound.Presence = CallInbound.Presence(
+        account = account,
+        handle = handle,
+        device = deviceIdOf(device),
+        presence = SystemPayload.CallPresence(
+            roomId = roomId,
+            state = state,
+            joinedAgoMillis = joinedAgoMillis,
+            flags = flags,
+            watching = emptyList(),
+            intervalMillis = intervalMillis,
+        ),
+        receivedAt = receivedAt,
+    )
+
+    // --- joining and leaving -------------------------------------------------------------------------------
+
+    @Test
+    fun join_activeMember_publishesJoinedToRoomMembers_andSetsCurrent() = runTest {
+        val rooms = standardRooms()
+        rooms.upsertMember(textRoom, other, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, null)
+        val h = harness(rooms)
+
+        val result = h.service.join(textRoom)
+        h.settle()
+
+        assertEquals(JoinResult.Joined, result)
+        assertEquals(1, h.carrier.sends.size)
+        val sent = h.carrier.sends.single()
+        assertEquals(setOf(local, peer), sent.targets)
+        assertEquals(textRoom, sent.presence.roomId)
+        assertEquals(CallPresenceState.JOINED, sent.presence.state)
+        assertEquals(CurrentCall(textRoom, SelfCallState(muted = false, deafened = false)), h.service.current.value)
+    }
+
+    @Test
+    fun join_notMember_isRefusedNotMember() = runTest {
+        val h = harness(standardRooms())
+
+        val result = h.service.join(peerOnlyRoom)
+        h.settle()
+
+        assertEquals(JoinResult.Refused(JoinRefusal.NOT_MEMBER), result)
+        assertTrue(h.carrier.sends.isEmpty())
+        assertNull(h.service.current.value)
+    }
+
+    @Test
+    fun join_unknownRoom_isRefusedRoomGone() = runTest {
+        val h = harness(standardRooms())
+
+        val result = h.service.join(unknownRoom)
+        h.settle()
+
+        assertEquals(JoinResult.Refused(JoinRefusal.ROOM_GONE), result)
+        assertTrue(h.carrier.sends.isEmpty())
+        assertNull(h.service.current.value)
+    }
+
+    @Test
+    fun join_anotherRoomWhileInACall_leavesTheFirst() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+
+        h.service.join(otherTextRoom)
+        h.settle()
+
+        val sequence = h.carrier.sends.map { it.presence.roomId to it.presence.state }
+        assertEquals(
+            listOf(
+                textRoom to CallPresenceState.JOINED,
+                textRoom to CallPresenceState.LEFT,
+                otherTextRoom to CallPresenceState.JOINED,
+            ),
+            sequence,
+        )
+        assertEquals(otherTextRoom, h.service.current.value?.roomId)
+    }
+
+    @Test
+    fun leave_sendsLeft_andClearsCurrent() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+
+        h.service.leave()
+        h.settle()
+
+        val last = h.carrier.sends.last()
+        assertEquals(CallPresenceState.LEFT, last.presence.state)
+        assertEquals(textRoom, last.presence.roomId)
+        assertNull(h.service.current.value)
+        assertFalse(h.service.calls.value.containsKey(textRoom))
+    }
+
+    // --- inbound presence ----------------------------------------------------------------------------------
+
+    @Test
+    fun inboundJoined_fromMember_showsInCalls() = runTest {
+        val h = harness(standardRooms())
+
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+
+        val call = h.service.calls.value[textRoom]
+        assertEquals(listOf(peer), call?.participants?.map { it.account })
+    }
+
+    @Test
+    fun inboundJoined_fromNonMember_isIgnored() = runTest {
+        val h = harness(standardRooms())
+
+        h.inbound(presence(other, handleA, textRoom, h.clock.now()))
+
+        assertNull(h.service.calls.value[textRoom])
+        assertTrue(h.service.ringing.value.isEmpty())
+    }
+
+    @Test
+    fun inboundLeft_removesThatDeviceOnly() = runTest {
+        val h = harness(standardRooms())
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now(), device = 1))
+        h.inbound(presence(peer, handleB, textRoom, h.clock.now(), device = 2))
+
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now(), state = CallPresenceState.LEFT, device = 1))
+
+        val call = h.service.calls.value[textRoom]
+        assertEquals(listOf(peer), call?.participants?.map { it.account })
+    }
+
+    @Test
+    fun loggedOff_removesTheDeviceFromEveryCall() = runTest {
+        val h = harness(standardRooms())
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        h.inbound(presence(peer, handleA, otherTextRoom, h.clock.now()))
+
+        h.inbound(CallInbound.LoggedOff(peer, handleA))
+
+        assertTrue(h.service.calls.value.isEmpty())
+    }
+
+    @Test
+    fun presence_expiresAfterTwoAndAHalfIntervals() = runTest {
+        val h = harness(standardRooms())
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now(), intervalMillis = 15_000))
+
+        h.advanceSeconds(30)
+        assertEquals(listOf(peer), h.service.calls.value[textRoom]?.participants?.map { it.account })
+
+        h.advanceSeconds(8)
+        assertNull(h.service.calls.value[textRoom])
+    }
+
+    // --- ringing -------------------------------------------------------------------------------------------
+
+    @Test
+    fun ringing_textRoomWithFreshCall_ringsUntilTheWindowEnds() = runTest {
+        val h = harness(standardRooms())
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now(), joinedAgoMillis = 0))
+        h.settle()
+        assertEquals(setOf(textRoom), h.service.ringing.value)
+
+        h.advanceSeconds(20)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now(), joinedAgoMillis = 20_000))
+        assertEquals(setOf(textRoom), h.service.ringing.value)
+
+        h.advanceSeconds(24)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now(), joinedAgoMillis = 44_000))
+        assertEquals(setOf(textRoom), h.service.ringing.value)
+
+        h.advanceSeconds(2)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now(), joinedAgoMillis = 46_000))
+        assertTrue(h.service.ringing.value.isEmpty())
+        assertTrue(h.service.calls.value.containsKey(textRoom))
+    }
+
+    @Test
+    fun ringing_voiceChannel_neverRings() = runTest {
+        val h = harness(standardRooms())
+
+        h.inbound(presence(peer, handleA, voiceRoom, h.clock.now()))
+
+        assertTrue(h.service.calls.value.containsKey(voiceRoom))
+        assertTrue(h.service.ringing.value.isEmpty())
+    }
+
+    @Test
+    fun ringing_whenOwnAccountIsInTheCall_doesNotRing() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+
+        assertTrue(h.service.ringing.value.isEmpty())
+    }
+
+    @Test
+    fun ringing_whenOwnOtherDeviceIsInTheCall_doesNotRing() = runTest {
+        val h = harness(standardRooms())
+
+        h.inbound(presence(local, handleA, textRoom, h.clock.now(), device = 2))
+
+        assertTrue(h.service.calls.value.containsKey(textRoom))
+        assertTrue(h.service.ringing.value.isEmpty())
+    }
+
+    @Test
+    fun decline_stopsRingingHereOnly_andAFreshCallRingsAgain() = runTest {
+        val h = harness(standardRooms())
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        assertEquals(setOf(textRoom), h.service.ringing.value)
+
+        h.service.decline(textRoom)
+        h.settle()
+        assertTrue(h.service.ringing.value.isEmpty())
+        assertTrue(h.service.calls.value.containsKey(textRoom))
+
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now(), state = CallPresenceState.LEFT))
+        assertFalse(h.service.calls.value.containsKey(textRoom))
+
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        assertEquals(setOf(textRoom), h.service.ringing.value)
+    }
+
+    // --- single device per call ----------------------------------------------------------------------------
+
+    @Test
+    fun singleDevice_ownOtherDeviceJoinsLater_leavesHere() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.advanceSeconds(1)
+
+        h.inbound(presence(local, handleB, textRoom, h.clock.now(), device = 2))
+
+        assertNull(h.service.current.value)
+        val last = h.carrier.sends.last()
+        assertEquals(CallPresenceState.LEFT, last.presence.state)
+        assertEquals(textRoom, last.presence.roomId)
+    }
+
+    @Test
+    fun singleDevice_disabled_ownOtherDeviceJoinsLater_staysInCall() = runTest {
+        val h = harness(standardRooms(), OrchestratorConfig(singleDevicePerCall = false))
+        h.service.join(textRoom)
+        h.advanceSeconds(1)
+
+        h.inbound(presence(local, handleB, textRoom, h.clock.now(), device = 2))
+
+        assertEquals(textRoom, h.service.current.value?.roomId)
+        assertTrue(h.carrier.sends.none { it.presence.state == CallPresenceState.LEFT })
+    }
+
+    // --- self flags ----------------------------------------------------------------------------------------
+
+    @Test
+    fun setDeafened_impliesMuted_andUndeafenRestoresSelfMute() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+
+        h.service.setMuted(false)
+        h.service.setDeafened(true)
+        h.settle()
+
+        assertEquals(SelfCallState(muted = true, deafened = true), h.service.current.value?.self)
+        val deafenedSend = h.carrier.sends.last()
+        assertEquals(CallPresenceState.JOINED, deafenedSend.presence.state)
+        assertEquals(CallFlags(muted = true, deafened = true), deafenedSend.presence.flags)
+
+        h.service.setDeafened(false)
+        h.settle()
+
+        assertEquals(SelfCallState(muted = false, deafened = false), h.service.current.value?.self)
+        assertEquals(CallFlags(muted = false, deafened = false), h.carrier.sends.last().presence.flags)
+    }
+
+    // --- room membership changes ---------------------------------------------------------------------------
+
+    @Test
+    fun memberRemoved_dropsTheirPresence_andRemovingUsLeavesTheCall() = runTest {
+        val rooms = standardRooms()
+        // A third active member keeps the room's membership non-empty after both removals, so the LEFT is sent.
+        rooms.upsertMember(textRoom, other, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE, null)
+        val h = harness(rooms)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        assertEquals(listOf(peer), h.service.calls.value[textRoom]?.participants?.map { it.account })
+
+        h.rooms.removeMember(textRoom, peer)
+        h.roomChanges.emit(RoomStateChange.MemberRemoved(textRoom, peer))
+        h.settle()
+        assertNull(h.service.calls.value[textRoom])
+
+        h.service.join(textRoom)
+        h.rooms.removeMember(textRoom, local)
+        h.roomChanges.emit(RoomStateChange.MemberRemoved(textRoom, local))
+        h.settle()
+
+        assertNull(h.service.current.value)
+        assertEquals(CallPresenceState.LEFT, h.carrier.sends.last().presence.state)
+    }
+
+    // --- merging devices of one account --------------------------------------------------------------------
+
+    @Test
+    fun calls_mergesDevicesOfOneAccount() = runTest {
+        val h = harness(standardRooms())
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now(), flags = CallFlags(muted = true), device = 1))
+        h.advanceSeconds(5)
+        h.inbound(presence(peer, handleB, textRoom, h.clock.now(), flags = CallFlags(muted = false), device = 2))
+
+        val merged = h.service.calls.value[textRoom]!!.participants.single()
+        assertEquals(peer, merged.account)
+        assertEquals(Instant.fromEpochSeconds(0), merged.joinedAt)
+        assertFalse(merged.muted)
+
+        h.inbound(presence(peer, handleB, textRoom, h.clock.now(), flags = CallFlags(muted = true), device = 2))
+
+        val bothMuted = h.service.calls.value[textRoom]!!.participants.single()
+        assertEquals(1, h.service.calls.value[textRoom]!!.participants.size)
+        assertTrue(bothMuted.muted)
+        assertEquals(Instant.fromEpochSeconds(0), bothMuted.joinedAt)
+    }
+}

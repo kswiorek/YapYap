@@ -1,0 +1,119 @@
+package org.yapyap.routing.call
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.launch
+import org.yapyap.logging.AppLog
+import org.yapyap.logging.LogComponent
+import org.yapyap.logging.LogEvent
+import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.envelopes.SystemPayload
+import org.yapyap.routing.call.port.CallPresenceSnapshotProvider
+import org.yapyap.routing.link.PeerLinkUp
+import org.yapyap.routing.outbound.SystemSender
+import org.yapyap.routing.router.CallCarrier
+import org.yapyap.routing.router.CallHandle
+import org.yapyap.routing.router.CallInbound
+import org.yapyap.routing.router.RouterLifecycle
+import org.yapyap.routing.router.RouterService
+import org.yapyap.routing.router.RoutingContext
+import kotlin.coroutines.cancellation.CancellationException
+
+/**
+ * The router's call service (docs/av/design.md §4.2–§4.3). Today it carries call presence: fanned
+ * out per account to every device with an open link, received per sending device under an opaque
+ * [CallHandle], and re-sent to a device when its link comes up so a late arrival sees the call at
+ * once. Later it also carries media per participant, resolved from the handle to its device.
+ */
+internal class CallPresenceService(
+    private val ctx: RoutingContext,
+    private val lifecycle: RouterLifecycle,
+    private val systemSender: SystemSender,
+    private val snapshots: CallPresenceSnapshotProvider,
+) : CallCarrier, CallPresenceInbound, RouterService {
+
+    private val handles = CallHandles()
+    private val inboundMutable = MutableSharedFlow<CallInbound>(extraBufferCapacity = 64)
+
+    override val inbound: SharedFlow<CallInbound> = inboundMutable.asSharedFlow()
+
+    override suspend fun sendPresence(targets: Collection<AccountId>, presence: SystemPayload.CallPresence) {
+        lifecycle.requireStarted("sending call presence")
+        val devices = ctx.devices.getAllPeerDevicesForAccounts(targets)
+            .filter { it != ctx.localDeviceId }
+            .distinct()
+        coroutineScope {
+            devices.map { device ->
+                async {
+                    // Per-device isolation: one device's failure neither reaches the caller nor cancels the others.
+                    try {
+                        systemSender.sendCallPresence(device, presence)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        AppLog.warn(
+                            component = LogComponent.ROUTER,
+                            event = LogEvent.CALL_PRESENCE_SENT,
+                            message = "Call presence dispatch to device failed",
+                            fields = mapOf("device" to device, "roomId" to presence.roomId, "error" to e.toString()),
+                        )
+                    }
+                }
+            }.awaitAll()
+        }
+    }
+
+    override suspend fun onCallPresence(source: PeerId, presence: SystemPayload.CallPresence) {
+        val account = ctx.devices.getAccountIdForDevice(source) ?: return
+        inboundMutable.emit(
+            CallInbound.Presence(
+                account = account,
+                handle = handles.handleOf(source),
+                device = source,
+                presence = presence,
+                receivedAt = ctx.clock.now(),
+            ),
+        )
+    }
+
+    override suspend fun onLogOff(source: PeerId) {
+        val handle: CallHandle = handles.existingHandleOf(source) ?: return
+        val account = ctx.devices.getAccountIdForDevice(source) ?: return
+        inboundMutable.emit(CallInbound.LoggedOff(account, handle))
+    }
+
+    override fun runIn(scope: CoroutineScope): List<Job> = listOf(
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            ctx.peerLinks.linkUps.collect { up ->
+                try {
+                    sendSnapshotTo(up)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    AppLog.warn(
+                        component = LogComponent.ROUTER,
+                        event = LogEvent.CALL_PRESENCE_SENT,
+                        message = "Call presence snapshot to a new link failed",
+                        fields = mapOf("device" to up.peer, "error" to e.toString()),
+                    )
+                }
+            }
+        },
+    )
+
+    /** Sends the current snapshot of the peer's account over the link that just came up. */
+    private suspend fun sendSnapshotTo(up: PeerLinkUp) {
+        val account = ctx.devices.getAccountIdForDevice(up.peer) ?: return
+        for (presence in snapshots.callPresenceFor(account)) {
+            systemSender.sendCallPresence(up.peer, presence)
+        }
+    }
+}

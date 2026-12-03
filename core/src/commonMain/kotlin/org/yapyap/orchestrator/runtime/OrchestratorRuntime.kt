@@ -23,6 +23,9 @@ import org.yapyap.orchestrator.runtime.account.AccountService
 import org.yapyap.orchestrator.runtime.account.DefaultAccountService
 import org.yapyap.orchestrator.runtime.admin.AdminService
 import org.yapyap.orchestrator.runtime.admin.DefaultAdminService
+import org.yapyap.orchestrator.runtime.call.CallService
+import org.yapyap.orchestrator.runtime.call.DefaultCallService
+import org.yapyap.orchestrator.runtime.call.LocalCallState
 import org.yapyap.orchestrator.runtime.config.ConfigService
 import org.yapyap.orchestrator.runtime.config.DefaultConfigService
 import org.yapyap.orchestrator.runtime.config.UserSettings
@@ -42,8 +45,10 @@ import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.protocol.DeviceType
 import org.yapyap.routing.router.BootstrapCarrier
+import org.yapyap.routing.router.CallCarrier
 import org.yapyap.routing.router.MessageCarrier
 import org.yapyap.routing.router.Presence
+import kotlin.time.Clock
 
 public interface OrchestratorRuntime {
     public val messaging: MessagingService
@@ -66,6 +71,9 @@ public interface OrchestratorRuntime {
 
     /** Self-service: own devices and account. */
     public val account: AccountService
+
+    /** Calls: who is in each room's call, the call this device is in, ringing, join and leave. */
+    public val calls: CallService
     // sync added in a later sprint
 }
 
@@ -74,6 +82,9 @@ internal class DefaultOrchestratorRuntime(
     messageCarrier: MessageCarrier,
     bootstrapCarrier: BootstrapCarrier,
     presence: Presence,
+    callCarrier: CallCarrier,
+    localCallState: LocalCallState,
+    clock: Clock,
     pipeline: InboundMessagePipeline,
     messageRepository: MessageRepository,
     deliveryRepository: MessageDeliveryRepository,
@@ -172,14 +183,26 @@ internal class DefaultOrchestratorRuntime(
         orchestratorConfig = orchestratorConfig,
     )
 
+    override val calls = DefaultCallService(
+        carrier = callCarrier,
+        localCall = localCallState,
+        roomRepository = roomRepository,
+        roomChanges = roomEventProjector.stateChanges,
+        localIdentity = localIdentity,
+        config = orchestratorConfig,
+        clock = clock,
+    )
+
     fun start(scope: CoroutineScope) {
         messaging.start(scope)
+        calls.start(scope)
         rooms.start(scope)
         admin.start(scope)
         identity.start(scope)
     }
 
     suspend fun stop() {
+        calls.stop()
         messaging.stop()
         rooms.stop()
         admin.stop()

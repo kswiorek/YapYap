@@ -64,6 +64,15 @@ internal data class OrchestratorConfig(
      * the router's bootstrap envelope TTL (checked in `wiring/ConfigInvariants`).
      */
     val onboardingSessionLifetime: Duration = 40.minutes,
+    /** Refresh cadence of this device's call presence while in a call; receivers expire it at ~2.5x this. */
+    val callPresenceInterval: Duration = 15.seconds,
+    /** A call rings while every participant joined less than this long ago (docs/av/design.md §5). */
+    val callRingWindow: Duration = 45.seconds,
+    /**
+     * Single device per call (docs/av/design.md §7.2): this device leaves a call when another device of
+     * its account joins it later. On by default, since two devices in one physical room feed back.
+     */
+    val singleDevicePerCall: Boolean = true,
 ) {
     init {
         require(maintenanceInterval > Duration.ZERO) { "maintenanceIntervalSeconds must be > 0" }
@@ -83,5 +92,7 @@ internal data class OrchestratorConfig(
         require(syncMaxKnownIds > 0) { "syncMaxKnownIds must be > 0" }
         require(removalRePushBackoff > Duration.ZERO) { "removalRePushBackoff must be > 0" }
         require(onboardingSessionLifetime > Duration.ZERO) { "onboardingSessionLifetime must be > 0" }
+        require(callPresenceInterval > Duration.ZERO) { "callPresenceInterval must be > 0" }
+        require(callRingWindow > Duration.ZERO) { "callRingWindow must be > 0" }
     }
 }

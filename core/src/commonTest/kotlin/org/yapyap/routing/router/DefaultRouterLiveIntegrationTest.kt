@@ -1,9 +1,13 @@
 package org.yapyap.routing.router
 
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -13,31 +17,43 @@ import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.files.SystemTemporaryDirectory
 import org.yapyap.crypto.e2ee.testTransportLimits
 import org.yapyap.logging.AppLog
+import org.yapyap.orchestrator.OrchestratorConfig
+import org.yapyap.orchestrator.fold.room.RoomStateChange
+import org.yapyap.orchestrator.runtime.call.DefaultCallService
+import org.yapyap.orchestrator.runtime.call.JoinResult
+import org.yapyap.orchestrator.runtime.call.LocalCallState
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SigningPublicKey
+import org.yapyap.routing.call.port.CallPresenceSnapshotProvider
 import org.yapyap.routing.presence.FakePeerAvailabilityStore
 import org.yapyap.testfixtures.FakeClock
+import org.yapyap.testfixtures.FakeLocalIdentity
+import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.PrintingAppLogger
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.testfixtures.testWebRtcEngine
 import org.yapyap.transport.tor.backend.KmpTorBackend
 import org.yapyap.transport.tor.backend.TorBackendConfig
 import org.yapyap.transport.tor.transport.DefaultTorTransport
+import org.yapyap.transport.tor.transport.TorTransport
 import org.yapyap.transport.webrtc.backend.DefaultWebRtcBackend
 import org.yapyap.transport.webrtc.backend.WebRtcBackendConfig
 import org.yapyap.transport.webrtc.transport.DefaultWebRtcTransport
+import org.yapyap.transport.webrtc.transport.WebRtcTransport
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -129,46 +145,8 @@ class DefaultRouterLiveIntegrationTest {
             )
 
         val clock = FakeClock(epochSeconds(10_000L))
-        fun buildRouter(
-            identity: FakeIdentityResolverForRouter,
-            tor: org.yapyap.transport.tor.transport.TorTransport,
-            webRtc: org.yapyap.transport.webrtc.transport.WebRtcTransport,
-        ): DefaultRouter {
-            val torPeers = testTorPeers(identity, tor)
-            val ctx = RoutingContext(
-                localIdentity = identity,
-                localDeviceId = identity.localDeviceId,
-                devices = identity,
-                torTransport = tor,
-                webRtcTransport = webRtc,
-                torPeers = torPeers,
-                transportLimits = MutableStateFlow(testTransportLimits()),
-                fileLimits = MutableStateFlow(FileLimits(220 * 1024, 220 * 1024, maxSealBytes = 64 * 1024)),
-                envelopeProtections = PassthroughFakeEnvelopeProtectionService(),
-                clock = clock,
-                routerConfig = MutableStateFlow(RouterConfig()),
-            )
-            return DefaultRouter(
-                ctx = ctx,
-                routes = identity,
-                packetDeduplicator = InMemoryPacketDeduplicator(),
-                packetOutbox = TrackingPacketOutbox(),
-                peerAvailabilityStore = FakePeerAvailabilityStore(),
-                syncAttemptStore = InMemorySyncAttemptStore(),
-                syncPayloadProvider = FakeSyncPayloadProvider(),
-                frontierSnapshotProvider = FakeFrontierSnapshotProvider(),
-                fileIngest = RefusingFilePorts(),
-                fileRequests = RefusingFilePorts(),
-                filePlaintext = FakeFilePlaintextSource(),
-                fileSealStore = InMemoryFileSealStore(),
-                fileTransferStore = InMemoryFileTransferStore(),
-                fileIncomingStore = InMemoryFileIncomingStore(),
-                filePullAttemptStore = InMemoryFilePullAttemptStore(),
-            )
-        }
-
-        val aliceRouter = buildRouter(aliceIdentity, aliceTorTransport, aliceWebRtc)
-        val bobRouter = buildRouter(bobIdentity, bobTorTransport, bobWebRtc)
+        val aliceRouter = buildRouter(aliceIdentity, aliceTorTransport, aliceWebRtc, clock, NoCallPresence())
+        val bobRouter = buildRouter(bobIdentity, bobTorTransport, bobWebRtc, clock, NoCallPresence())
 
         try {
             bobRouter.start()
@@ -217,6 +195,160 @@ class DefaultRouterLiveIntegrationTest {
             runCatching { deleteRecursively(aliceTorDir) }
             runCatching { deleteRecursively(bobTorDir) }
         }
+    }
+
+    @Test
+    fun twoRouters_callPresence_joinIsSeenAndLeaveClearsIt() = runBlocking<Unit> {
+        val aliceAccount = AccountId("alice-acct")
+        val bobAccount = AccountId("bob-live-account")
+        val room = RoomId(Uuid.random())
+
+        val aliceTorDir = Path(SystemTemporaryDirectory, "yapyap-router-call-alice-tor-${Uuid.random()}")
+        val bobTorDir = Path(SystemTemporaryDirectory, "yapyap-router-call-bob-tor-${Uuid.random()}")
+        SystemFileSystem.createDirectories(aliceTorDir)
+        SystemFileSystem.createDirectories(bobTorDir)
+        val torConfig = MutableStateFlow(TorBackendConfig(startupTimeout = 180.seconds))
+        val webRtcConfig = MutableStateFlow(WebRtcBackendConfig())
+
+        val aliceTorTransport = DefaultTorTransport(KmpTorBackend(torStateRootPath = aliceTorDir, config = torConfig))
+        val bobTorTransport = DefaultTorTransport(KmpTorBackend(torStateRootPath = bobTorDir, config = torConfig))
+        val aliceWebRtc =
+            DefaultWebRtcTransport(DefaultWebRtcBackend(webRtcConfig, ::testWebRtcEngine, networkMonitor = null))
+        val bobWebRtc =
+            DefaultWebRtcTransport(DefaultWebRtcBackend(webRtcConfig, ::testWebRtcEngine, networkMonitor = null))
+
+        val aliceTorMap = mutableMapOf<PeerId, TorEndpoint>()
+        val bobTorMap = mutableMapOf<PeerId, TorEndpoint>()
+
+        val aliceIdentity =
+            FakeIdentityResolverForRouter(
+                localDevice = localDevice(alicePeer),
+                peersByAccount = mapOf(bobAccount to listOf(bobPeer)),
+                torByPeer = aliceTorMap,
+                localAccount = aliceAccount,
+            )
+        val bobIdentity =
+            FakeIdentityResolverForRouter(
+                localDevice = localDevice(bobPeer),
+                peersByAccount = mapOf(aliceAccount to listOf(alicePeer)),
+                torByPeer = bobTorMap,
+                localAccount = bobAccount,
+            )
+
+        // Real transports run in real time, so presence expiry and ringing use the wall clock.
+        val clock = Clock.System
+        val aliceConfig = MutableStateFlow(OrchestratorConfig())
+        val bobConfig = MutableStateFlow(OrchestratorConfig())
+        val aliceLocalCall = LocalCallState(callRoomRepository(room, aliceAccount, bobAccount), clock, aliceConfig)
+        val bobLocalCall = LocalCallState(callRoomRepository(room, aliceAccount, bobAccount), clock, bobConfig)
+
+        val aliceRouter = buildRouter(aliceIdentity, aliceTorTransport, aliceWebRtc, clock, aliceLocalCall)
+        val bobRouter = buildRouter(bobIdentity, bobTorTransport, bobWebRtc, clock, bobLocalCall)
+
+        val serviceScope = CoroutineScope(SupervisorJob())
+        val aliceService = DefaultCallService(
+            carrier = aliceRouter.calls,
+            localCall = aliceLocalCall,
+            roomRepository = callRoomRepository(room, aliceAccount, bobAccount),
+            roomChanges = MutableSharedFlow<RoomStateChange>(),
+            localIdentity = FakeLocalIdentity(aliceAccount),
+            config = aliceConfig,
+            clock = clock,
+        )
+        val bobService = DefaultCallService(
+            carrier = bobRouter.calls,
+            localCall = bobLocalCall,
+            roomRepository = callRoomRepository(room, aliceAccount, bobAccount),
+            roomChanges = MutableSharedFlow<RoomStateChange>(),
+            localIdentity = FakeLocalIdentity(bobAccount),
+            config = bobConfig,
+            clock = clock,
+        )
+
+        try {
+            aliceService.start(serviceScope)
+            bobService.start(serviceScope)
+            bobRouter.start()
+            aliceRouter.start()
+            withTimeout(5.minutes) {
+                aliceRouter.presence.localLinkStatus.first { it == LocalLinkStatus.Online }
+                bobRouter.presence.localLinkStatus.first { it == LocalLinkStatus.Online }
+            }
+
+            aliceTorMap[bobPeer] = bobIdentity.resolveTorEndpointForDevice(bobPeer)!!
+            bobTorMap[alicePeer] = aliceIdentity.resolveTorEndpointForDevice(alicePeer)!!
+            aliceRouter.presence.announceOnline()
+            bobRouter.presence.announceOnline()
+
+            // Joined before the links are necessarily up: the link-up snapshot carries the presence if the send misses.
+            assertEquals(JoinResult.Joined, aliceService.join(room))
+
+            withTimeout(420_000L.milliseconds) {
+                bobService.calls.first { calls ->
+                    calls[room]?.participants?.any { it.account == aliceAccount } == true
+                }
+                bobService.ringing.first { room in it }
+            }
+
+            aliceService.leave()
+            withTimeout(120_000L.milliseconds) {
+                bobService.calls.first { room !in it }
+            }
+        } finally {
+            runCatching { aliceService.stop() }
+            runCatching { bobService.stop() }
+            serviceScope.cancel()
+            runCatching { aliceRouter.stop() }
+            runCatching { bobRouter.stop() }
+            runCatching { deleteRecursively(aliceTorDir) }
+            runCatching { deleteRecursively(bobTorDir) }
+        }
+    }
+
+    private suspend fun callRoomRepository(room: RoomId, vararg accounts: AccountId): FakeRoomRepository =
+        FakeRoomRepository(members = mapOf(room to accounts.toList())).also {
+            it.ensureRoomExists(room, RoomType.TEXT_CHANNEL, "call")
+        }
+
+    private fun buildRouter(
+        identity: FakeIdentityResolverForRouter,
+        tor: TorTransport,
+        webRtc: WebRtcTransport,
+        clock: Clock,
+        callPresence: CallPresenceSnapshotProvider,
+    ): DefaultRouter {
+        val torPeers = testTorPeers(identity, tor)
+        val ctx = RoutingContext(
+            localIdentity = identity,
+            localDeviceId = identity.localDeviceId,
+            devices = identity,
+            torTransport = tor,
+            webRtcTransport = webRtc,
+            torPeers = torPeers,
+            transportLimits = MutableStateFlow(testTransportLimits()),
+            fileLimits = MutableStateFlow(FileLimits(220 * 1024, 220 * 1024, maxSealBytes = 64 * 1024)),
+            envelopeProtections = PassthroughFakeEnvelopeProtectionService(),
+            clock = clock,
+            routerConfig = MutableStateFlow(RouterConfig()),
+        )
+        return DefaultRouter(
+            ctx = ctx,
+            routes = identity,
+            packetDeduplicator = InMemoryPacketDeduplicator(),
+            packetOutbox = TrackingPacketOutbox(),
+            peerAvailabilityStore = FakePeerAvailabilityStore(),
+            syncAttemptStore = InMemorySyncAttemptStore(),
+            syncPayloadProvider = FakeSyncPayloadProvider(),
+            frontierSnapshotProvider = FakeFrontierSnapshotProvider(),
+            callPresenceSnapshotProvider = callPresence,
+            fileIngest = RefusingFilePorts(),
+            fileRequests = RefusingFilePorts(),
+            filePlaintext = FakeFilePlaintextSource(),
+            fileSealStore = InMemoryFileSealStore(),
+            fileTransferStore = InMemoryFileTransferStore(),
+            fileIncomingStore = InMemoryFileIncomingStore(),
+            filePullAttemptStore = InMemoryFilePullAttemptStore(),
+        )
     }
 
     private fun deleteRecursively(path: Path) {

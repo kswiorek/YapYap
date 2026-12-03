@@ -18,6 +18,7 @@ import org.yapyap.routing.router.AccountReach
 import org.yapyap.routing.router.BootstrapAck
 import org.yapyap.routing.router.BootstrapCarrier
 import org.yapyap.routing.router.BootstrapPacketEvent
+import org.yapyap.routing.router.CallCarrier
 import org.yapyap.routing.router.DirectReach
 import org.yapyap.routing.router.LocalLinkStatus
 import org.yapyap.routing.router.MessageAck
@@ -75,6 +76,7 @@ internal open class NoopRouter(
     override val bootstrap: BootstrapCarrier = NoopBootstrapCarrier(),
     override val presence: Presence = NoopPresence(),
     override val files: FileCarrier = NoopFileCarrier(),
+    override val calls: CallCarrier = NoopCallCarrier(),
 ) : Router {
     override suspend fun start() = Unit
     override suspend fun stop() = Unit

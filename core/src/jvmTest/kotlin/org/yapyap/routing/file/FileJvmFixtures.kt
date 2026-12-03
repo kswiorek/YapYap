@@ -62,6 +62,7 @@ import org.yapyap.routing.router.DefaultRouter
 import org.yapyap.routing.router.DeviceDirectory
 import org.yapyap.routing.router.DeviceRouteStore
 import org.yapyap.routing.router.FileLimits
+import org.yapyap.routing.router.NoCallPresence
 import org.yapyap.routing.router.RouterConfig
 import org.yapyap.routing.router.RoutingContext
 import org.yapyap.routing.store.DefaultFileIncomingStore
@@ -371,6 +372,7 @@ internal fun jvmRouterUnderTest(
     syncAttemptStore = DefaultSyncAttemptStore(db),
     syncPayloadProvider = EmptySyncPayload(),
     frontierSnapshotProvider = EmptyFrontiers(),
+    callPresenceSnapshotProvider = NoCallPresence(),
     fileIngest = ingest,
     fileRequests = requests,
     filePlaintext = plaintext,
