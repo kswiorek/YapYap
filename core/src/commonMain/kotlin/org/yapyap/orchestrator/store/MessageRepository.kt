@@ -128,6 +128,9 @@ internal interface MessageRepository {
      */
     suspend fun renderableMessagesInRoomAfter(roomId: RoomId, limit: Int, cursor: MessageCursor): List<StoredMessage>
 
+    /** [roomId]'s call log: its renderable `Call` nodes, oldest first (render policy of [renderableMessagesInRoom]). */
+    suspend fun renderableCallNodes(roomId: RoomId): List<DagPayload.Call>
+
     /**
      * One thread's renderable page: the messages posted in the thread started from [threadRoot],
      * with the same order, cursor and render policy as [renderableMessagesInRoom].
@@ -496,6 +499,12 @@ internal class DefaultMessageRepository(
                 cursorMessageId = cursor.messageId,
                 limit = limit.toLong(),
             ).executeAsList().map { it.toRow() }
+        }
+
+    override suspend fun renderableCallNodes(roomId: RoomId): List<DagPayload.Call> =
+        withContext(dbDispatcher) {
+            queries.selectRenderableCallNodes(roomId = roomId).executeAsList()
+                .mapNotNull { it.toRow().payload as? DagPayload.Call }
         }
 
     override suspend fun renderableThreadMessagesAfter(

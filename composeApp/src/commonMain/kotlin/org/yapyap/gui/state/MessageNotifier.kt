@@ -84,6 +84,7 @@ class MessageNotifier(
         }
 
         is MessageDisplayItem.Unreadable -> getString(Res.string.chat_unreadable_message)
-        is MessageDisplayItem.Gap -> null
+        // Never notified: the core keeps call log lines out of incoming events.
+        is MessageDisplayItem.Gap, is MessageDisplayItem.Call -> null
     }
 }

@@ -6,6 +6,7 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
+import kotlin.time.Duration
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
@@ -54,7 +55,41 @@ public sealed interface MessageDisplayItem {
         override val timestamp: Instant,
         val missingPrevIds: List<MessageId>,
     ) : MessageDisplayItem
+
+    /**
+     * A line of the room's call log (docs/av/design.md §6.2): [accountId] joined or left the room's call.
+     * An account's devices are grouped, so it shows as joined once and as left when its last device leaves;
+     * a device's join or leave that changes nothing for its account has no line. [startsCall] marks the line
+     * that opens a call ("A started the call"), [endsCall] the one that closes it ("Call ended"); the opening
+     * line carries [call], the call as a whole. Never in previews, incoming events or search: a call line is
+     * not a message.
+     */
+    public data class Call(
+        override val messageId: MessageId,
+        override val accountId: AccountId,
+        override val timestamp: Instant,
+        val change: CallLogChange,
+        val startsCall: Boolean,
+        val endsCall: Boolean,
+        val call: CallLogSummary?,
+    ) : MessageDisplayItem
 }
+
+public enum class CallLogChange {
+    JOINED,
+    LEFT,
+}
+
+/**
+ * A logged call as a whole. [duration] is null while it is [ongoing], and when no one's leave was logged
+ * (every participant crashed): it ended, but when is unknown. [missed]: it ended and this account never
+ * joined it.
+ */
+public data class CallLogSummary(
+    val duration: Duration?,
+    val ongoing: Boolean,
+    val missed: Boolean,
+)
 
 /**
  * One result of [MessagingService.search]: the matching message, shown in [roomId]. Open the message in

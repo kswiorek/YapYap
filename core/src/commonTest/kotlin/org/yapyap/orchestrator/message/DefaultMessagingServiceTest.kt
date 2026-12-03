@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -32,6 +33,8 @@ import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.orchestrator.file.OutgoingAttachments
 import org.yapyap.orchestrator.file.PrepareResult
 import org.yapyap.orchestrator.pipeline.DefaultInboundMessagePipeline
+import org.yapyap.orchestrator.runtime.message.CallLogChange
+import org.yapyap.orchestrator.runtime.message.CallLogSummary
 import org.yapyap.orchestrator.runtime.message.DefaultMessagingService
 import org.yapyap.orchestrator.runtime.message.FanoutReport
 import org.yapyap.orchestrator.runtime.message.IncomingMessageEvent
@@ -45,6 +48,7 @@ import org.yapyap.orchestrator.runtime.message.RoomMessageWindow
 import org.yapyap.orchestrator.runtime.message.SearchTerms
 import org.yapyap.orchestrator.runtime.message.SendMessageResult
 import org.yapyap.orchestrator.runtime.message.SendRefusal
+import org.yapyap.orchestrator.runtime.message.ThreadSummary
 import org.yapyap.orchestrator.store.AttachmentOrigin
 import org.yapyap.orchestrator.store.CausalHoldRepository
 import org.yapyap.orchestrator.store.Gap
@@ -56,7 +60,6 @@ import org.yapyap.orchestrator.store.Room
 import org.yapyap.orchestrator.store.RoomMember
 import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.orchestrator.store.StoredMessage
-import org.yapyap.orchestrator.runtime.message.ThreadSummary
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.IdentityStatus
@@ -69,6 +72,7 @@ import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.TorEndpoint
+import org.yapyap.protocol.envelopes.CallChange
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.RoomEventPayload
 import org.yapyap.protocol.identity.AccountIdentity
@@ -154,6 +158,8 @@ class DefaultMessagingServiceTest {
         maxTextMessageBytes: Int = testMessageLimits().maxTextMessageBytes,
         maxContentBytes: Int = testMessageLimits().maxContentBytes,
         outgoingAttachments: OutgoingAttachments = FakeOutgoingAttachments(),
+        liveCalls: MutableStateFlow<Map<RoomId, Unit>> = MutableStateFlow(emptyMap()),
+        localCallNodes: Flow<DagPayload.Call> = emptyFlow(),
     ): DefaultMessagingService {
         return DefaultMessagingService(
             dagEngine = dagEngine,
@@ -168,6 +174,8 @@ class DefaultMessagingServiceTest {
             maxContentBytes = MutableStateFlow(maxContentBytes),
             orchestratorConfig = MutableStateFlow(OrchestratorConfig()),
             outgoingAttachments = outgoingAttachments,
+            liveCalls = liveCalls,
+            localCallNodes = localCallNodes,
         )
     }
 
@@ -1997,6 +2005,204 @@ class DefaultMessagingServiceTest {
         advanceTimeBy(1.seconds)
         assertTrue(service.typingState.value[roomId].isNullOrEmpty())
     }
+
+    // --- call log lines (docs/av/design.md §6.2) ---------------------------------------------------------
+
+    private fun remoteCall(
+        change: CallChange,
+        boundary: Boolean,
+        tick: Long,
+        prev: List<MessageId> = emptyList(),
+        sender: AccountId = remoteAccount,
+    ): DagPayload.Call = DagPayload.Call(
+        messageId = MessageId(Uuid.random()),
+        roomId = roomId,
+        senderAccountId = sender,
+        prevIds = prev,
+        createdAt = epochSeconds(tick),
+        change = change,
+        boundary = boundary,
+        authorDeviceId = PeerId("test-device"),
+        authorSignature = byteArrayOf(0x01, 0x02, 0x03),
+    )
+
+    /** Stores a verified `Call` node directly, the way [seedText] stores a text. */
+    private suspend fun seedCall(
+        change: CallChange,
+        boundary: Boolean,
+        tick: Long,
+        prev: List<MessageId> = emptyList(),
+    ): DagPayload.Call {
+        val msg = remoteCall(change, boundary, tick, prev)
+        messageRepo.insert(
+            payload = msg,
+            isOrphaned = false,
+            ancestryComplete = true,
+            verificationState = VerificationState.VERIFIED,
+        )
+        for (parent in prev) messageRepo.insertParent(msg.messageId, parent)
+        return msg
+    }
+
+    private fun RoomMessageWindow.callLines(): List<MessageDisplayItem.Call> =
+        displayItems.value.filterIsInstance<MessageDisplayItem.Call>()
+
+    @Test
+    fun openRoom_withCallNodes_showsCallLinesInOrderWithMessages() = runTest(UnconfinedTestDispatcher()) {
+        val text = seedText(remoteAccount, "hello", tick = 5L)
+        val joined = seedCall(CallChange.JOINED, boundary = true, tick = 10L, prev = listOf(text.messageId))
+        seedCall(CallChange.LEFT, boundary = true, tick = 25L, prev = listOf(joined.messageId))
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+
+        val window = service.openRoom(roomId, initialPageSize = 100)
+        advanceUntilIdle()
+
+        val items = window.displayItems.value
+        assertEquals(3, items.size)
+        assertIs<MessageDisplayItem.Text>(items[0])
+        val opener = assertIs<MessageDisplayItem.Call>(items[1])
+        assertEquals(CallLogChange.JOINED, opener.change)
+        assertTrue(opener.startsCall)
+        assertFalse(opener.endsCall)
+        assertEquals(CallLogSummary(duration = 15.seconds, ongoing = false, missed = true), opener.call)
+        val closing = assertIs<MessageDisplayItem.Call>(items[2])
+        assertEquals(CallLogChange.LEFT, closing.change)
+        assertFalse(closing.startsCall)
+        assertTrue(closing.endsCall)
+        window.close()
+    }
+
+    @Test
+    fun incomingCallNode_updatesTheOpenersSummary() = runTest(UnconfinedTestDispatcher()) {
+        val joined = seedCall(CallChange.JOINED, boundary = true, tick = 10L)
+        val liveCalls = MutableStateFlow(mapOf(roomId to Unit))
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline, liveCalls = liveCalls)
+        startStack(this, pipeline, service)
+        val window = service.openRoom(roomId, initialPageSize = 100)
+        advanceUntilIdle()
+        assertEquals(
+            CallLogSummary(duration = null, ongoing = true, missed = false),
+            window.callLines().single().call,
+        )
+
+        router.emitIncoming(remoteCall(CallChange.LEFT, boundary = true, tick = 25L, prev = listOf(joined.messageId)))
+        advanceUntilIdle()
+
+        val lines = window.callLines()
+        assertEquals(2, lines.size)
+        assertEquals(CallLogSummary(duration = 15.seconds, ongoing = false, missed = true), lines[0].call)
+        assertTrue(lines[1].endsCall)
+        window.close()
+    }
+
+    @Test
+    fun liveCallEnds_openerStopsBeingOngoing() = runTest(UnconfinedTestDispatcher()) {
+        seedCall(CallChange.JOINED, boundary = true, tick = 10L)
+        val liveCalls = MutableStateFlow(mapOf(roomId to Unit))
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline, liveCalls = liveCalls)
+        startStack(this, pipeline, service)
+        val window = service.openRoom(roomId, initialPageSize = 100)
+        advanceUntilIdle()
+        assertEquals(
+            CallLogSummary(duration = null, ongoing = true, missed = false),
+            window.callLines().single().call,
+        )
+
+        liveCalls.value = emptyMap()
+        advanceUntilIdle()
+
+        assertEquals(
+            CallLogSummary(duration = null, ongoing = false, missed = true),
+            window.callLines().single().call,
+        )
+        window.close()
+    }
+
+    @Test
+    fun localCallNode_appearsInTheWindow() = runTest(UnconfinedTestDispatcher()) {
+        val localCallNodes = MutableSharedFlow<DagPayload.Call>(extraBufferCapacity = 64)
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline, localCallNodes = localCallNodes)
+        startStack(this, pipeline, service)
+        val window = service.openRoom(roomId, initialPageSize = 100)
+        advanceUntilIdle()
+        assertTrue(window.displayItems.value.isEmpty())
+
+        val node = dagEngine.append(roomId, MessageDraft.Call(CallChange.JOINED, boundary = true)) as DagPayload.Call
+        localCallNodes.emit(node)
+        advanceUntilIdle()
+
+        val line = assertIs<MessageDisplayItem.Call>(window.displayItems.value.single())
+        assertEquals(node.messageId, line.messageId)
+        assertEquals(localAccount, line.accountId)
+        assertEquals(CallLogChange.JOINED, line.change)
+        assertTrue(line.startsCall)
+        window.close()
+    }
+
+    @Test
+    fun callNodes_neverRaiseIncomingEvents_orBecomePreviews() = runTest(UnconfinedTestDispatcher()) {
+        val text = seedText(remoteAccount, "latest text", tick = 5L)
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+        val received = mutableListOf<IncomingMessageEvent>()
+        val collectorJob = backgroundScope.launch { service.incomingMessageEvents.collect { received.add(it) } }
+        advanceUntilIdle()
+
+        router.emitIncoming(remoteCall(CallChange.JOINED, boundary = true, tick = 10L, prev = listOf(text.messageId)))
+        advanceUntilIdle()
+
+        assertTrue(received.isEmpty())
+        val preview = service.roomPreview(roomId)
+        assertNotNull(preview)
+        assertEquals("latest text", assertIs<MessageDisplayItem.Text>(preview.item).text)
+        collectorJob.cancel()
+    }
+
+    @Test
+    fun roomPreview_callOnlyRoom_isNull() = runTest(UnconfinedTestDispatcher()) {
+        val joined = seedCall(CallChange.JOINED, boundary = true, tick = 10L)
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+        val received = mutableListOf<IncomingMessageEvent>()
+        val collectorJob = backgroundScope.launch { service.incomingMessageEvents.collect { received.add(it) } }
+        advanceUntilIdle()
+
+        router.emitIncoming(remoteCall(CallChange.LEFT, boundary = true, tick = 25L, prev = listOf(joined.messageId)))
+        advanceUntilIdle()
+
+        assertTrue(received.isEmpty())
+        assertNull(service.roomPreview(roomId))
+        collectorJob.cancel()
+    }
+
+    @Test
+    fun threadWindow_neverShowsCallLines() = runTest(UnconfinedTestDispatcher()) {
+        val root = seedText(remoteAccount, "root", tick = 1L)
+        seedText(remoteAccount, "reply", tick = 2L, threadRoot = root.messageId)
+        val joined = seedCall(CallChange.JOINED, boundary = true, tick = 3L, prev = listOf(root.messageId))
+        seedCall(CallChange.LEFT, boundary = true, tick = 4L, prev = listOf(joined.messageId))
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+
+        val main = service.openRoom(roomId, initialPageSize = 100)
+        val thread = service.openThread(roomId, root.messageId, initialPageSize = 100)
+        advanceUntilIdle()
+
+        // The main chat does carry the call, so the thread's empty call list is not vacuous.
+        assertEquals(2, main.callLines().size)
+        assertTrue(thread.displayItems.value.none { it is MessageDisplayItem.Call })
+        assertEquals(listOf("reply"), thread.displayItems.value.map { assertIs<MessageDisplayItem.Text>(it).text })
+        main.close()
+        thread.close()
+    }
 }
 
 /* ---------- fakes (pure Kotlin, commonTest-safe) ---------- */
@@ -2219,6 +2425,10 @@ private class FakeMessageRepository : MessageRepository {
         limit: Int,
         cursor: MessageCursor,
     ): List<StoredMessage> = renderablePageAfter(roomId, threadRoot = null, limit, cursor)
+
+    override suspend fun renderableCallNodes(roomId: RoomId): List<DagPayload.Call> =
+        renderableRows(roomId).mapNotNull { it.payload as? DagPayload.Call }
+            .sortedWith(compareBy<DagPayload.Call> { it.createdAt }.thenBy { it.messageId })
 
     override suspend fun renderableThreadMessagesAfter(
         roomId: RoomId,

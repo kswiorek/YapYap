@@ -2,8 +2,11 @@ package org.yapyap.orchestrator.call
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import org.yapyap.orchestrator.runtime.call.CallLog
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.envelopes.CallChange
 import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.routing.router.CallCarrier
 import org.yapyap.routing.router.CallInbound
@@ -24,6 +27,18 @@ internal class RecordingCallCarrier : CallCarrier {
 
     override suspend fun sendPresence(targets: Collection<AccountId>, presence: SystemPayload.CallPresence) {
         sends += SentPresence(targets.toSet(), presence)
+    }
+}
+
+/** One call log entry this device wrote. */
+internal data class LoggedCall(val roomId: RoomId, val change: CallChange, val boundary: Boolean)
+
+/** Call log that records what the service writes. */
+internal class RecordingCallLog : CallLog {
+    val entries = mutableListOf<LoggedCall>()
+
+    override suspend fun write(roomId: RoomId, change: CallChange, boundary: Boolean) {
+        entries += LoggedCall(roomId, change, boundary)
     }
 }
 

@@ -116,6 +116,17 @@ internal class DefaultDagEngine(
                 threadName = draft.threadName,
             )
 
+            is MessageDraft.Call -> DagPayload.Call(
+                messageId = messageId,
+                roomId = roomId,
+                senderAccountId = senderAccountId,
+                authorDeviceId = authorDeviceId,
+                prevIds = prevIds,
+                createdAt = createdAt,
+                change = draft.change,
+                boundary = draft.boundary,
+            )
+
             is MessageDraft.GlobalEvent -> DagPayload.GlobalEvent(
                 messageId = messageId,
                 senderAccountId = senderAccountId,

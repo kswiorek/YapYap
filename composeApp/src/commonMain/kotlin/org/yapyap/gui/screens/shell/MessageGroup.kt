@@ -82,7 +82,8 @@ internal fun MessageGroup(row: ChatGroup, context: MessageContext, callbacks: Me
                     when (item) {
                         is MessageDisplayItem.Text -> MessageRow(item, showHeader = index == 0, context, callbacks)
                         is MessageDisplayItem.Unreadable -> UnreadableRow(item, showHeader = index == 0, context, callbacks)
-                        is MessageDisplayItem.Gap -> Unit
+                        // Call log lines are drawn with the call GUI (AV plan step 3.5).
+                        is MessageDisplayItem.Gap, is MessageDisplayItem.Call -> Unit
                     }
                 }
             }

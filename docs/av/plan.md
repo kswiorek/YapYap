@@ -1,7 +1,7 @@
 # AV streams — implementation plan
 
 Status: rough plan (2026-12-03); phase 1 and the phase 2 rewrite implemented on `webrtc-rewrite` (2026-12-03),
-pending the manual desktop large-file run; WebRTC health implemented; phase 3 steps 3.1–3.3 implemented on
+pending the manual desktop large-file run; WebRTC health implemented; phase 3 steps 3.1–3.4 implemented on
 `av-streams` (2026-12-03). How the codebase gets from today to the AV
 design in [`design.md`](design.md).
 Three phases, each its own change that leaves the app working: a refactor that changes no behaviour, the WebRTC
@@ -100,7 +100,8 @@ Done when: unit tests for expiry, authorization, multi-device keying, ringing wi
 snapshot on link-up; two nodes see each other's presence in an integration test. Docs: the guide's §2 (router
 services), `router.md`, `gui-api.md`.
 
-**3.4 Call log** (design §6, §12.4.7). `CallService` writes `Joined(first)`/`Left(last)` in every room;
+**3.4 Call log** (design §6, §12.4.7). Done; the GUI draws no call lines yet (3.5). `CallService` writes
+`Joined(first)`/`Left(last)` in every room;
 `MessageDisplayItem.Call` with duration, `ongoing` and `missed`; unread counts, notifications and search skip
 `Call` nodes.
 Done when: tests for reading the log — a normal call, every row of the missing-nodes table (design §6.3),

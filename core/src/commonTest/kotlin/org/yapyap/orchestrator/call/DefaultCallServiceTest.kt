@@ -22,6 +22,7 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.envelopes.CallChange
 import org.yapyap.protocol.envelopes.CallFlags
 import org.yapyap.protocol.envelopes.CallPresenceState
 import org.yapyap.protocol.envelopes.SystemPayload
@@ -59,6 +60,7 @@ class DefaultCallServiceTest {
         val scope: TestScope,
         val clock: FakeClock,
         val carrier: RecordingCallCarrier,
+        val log: RecordingCallLog,
         val rooms: FakeRoomRepository,
         val roomChanges: MutableSharedFlow<RoomStateChange>,
         val config: MutableStateFlow<OrchestratorConfig>,
@@ -104,10 +106,12 @@ class DefaultCallServiceTest {
     ): Harness {
         val clock = FakeClock()
         val carrier = RecordingCallCarrier()
+        val log = RecordingCallLog()
         val configFlow = MutableStateFlow(config)
         val roomChanges = MutableSharedFlow<RoomStateChange>(extraBufferCapacity = 64)
         val service = DefaultCallService(
             carrier = carrier,
+            log = log,
             localCall = LocalCallState(rooms, clock, configFlow),
             roomRepository = rooms,
             roomChanges = roomChanges,
@@ -117,7 +121,7 @@ class DefaultCallServiceTest {
         )
         service.start(backgroundScope)
         runCurrent()
-        return Harness(this, clock, carrier, rooms, roomChanges, configFlow, service)
+        return Harness(this, clock, carrier, log, rooms, roomChanges, configFlow, service)
     }
 
     private fun presence(
@@ -448,5 +452,115 @@ class DefaultCallServiceTest {
         assertEquals(1, h.service.calls.value[textRoom]!!.participants.size)
         assertTrue(bothMuted.muted)
         assertEquals(Instant.fromEpochSeconds(0), bothMuted.joinedAt)
+    }
+
+    // --- call log (docs/av/design.md §6.1) -----------------------------------------------------------------
+
+    @Test
+    fun join_nobodyElseInTheCall_logsJoinedFirst() = runTest {
+        val h = harness(standardRooms())
+
+        h.service.join(textRoom)
+        h.settle()
+
+        assertEquals(listOf(LoggedCall(textRoom, CallChange.JOINED, boundary = true)), h.log.entries)
+    }
+
+    @Test
+    fun join_someoneAlreadyInTheCall_logsJoinedNotFirst() = runTest {
+        val h = harness(standardRooms())
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+
+        h.service.join(textRoom)
+        h.settle()
+
+        assertEquals(listOf(LoggedCall(textRoom, CallChange.JOINED, boundary = false)), h.log.entries)
+    }
+
+    @Test
+    fun leave_lastInTheCall_logsLeftLast() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+
+        h.service.leave()
+        h.settle()
+
+        assertEquals(
+            listOf(
+                LoggedCall(textRoom, CallChange.JOINED, boundary = true),
+                LoggedCall(textRoom, CallChange.LEFT, boundary = true),
+            ),
+            h.log.entries,
+        )
+    }
+
+    @Test
+    fun leave_othersStillIn_logsLeftNotLast() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+
+        h.service.leave()
+        h.settle()
+
+        assertEquals(
+            listOf(
+                LoggedCall(textRoom, CallChange.JOINED, boundary = true),
+                LoggedCall(textRoom, CallChange.LEFT, boundary = false),
+            ),
+            h.log.entries,
+        )
+    }
+
+    @Test
+    fun join_anotherRoom_logsLeftForTheFirstThenJoinedForTheSecond() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+
+        h.service.join(otherTextRoom)
+        h.settle()
+
+        assertEquals(
+            listOf(
+                LoggedCall(textRoom, CallChange.JOINED, boundary = true),
+                LoggedCall(textRoom, CallChange.LEFT, boundary = true),
+                LoggedCall(otherTextRoom, CallChange.JOINED, boundary = true),
+            ),
+            h.log.entries,
+        )
+    }
+
+    @Test
+    fun memberRemoved_localAccountRemoved_leavesWithoutLogging() = runTest {
+        val rooms = standardRooms()
+        // A third active member keeps the room's membership non-empty after the removal, so the LEFT is sent.
+        rooms.upsertMember(textRoom, other, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE, null)
+        val h = harness(rooms)
+        h.service.join(textRoom)
+
+        h.rooms.removeMember(textRoom, local)
+        h.roomChanges.emit(RoomStateChange.MemberRemoved(textRoom, local))
+        h.settle()
+
+        assertNull(h.service.current.value)
+        assertEquals(CallPresenceState.LEFT, h.carrier.sends.last().presence.state)
+        assertEquals(listOf(LoggedCall(textRoom, CallChange.JOINED, boundary = true)), h.log.entries)
+    }
+
+    @Test
+    fun singleDevice_leavesHere_logsLeftNotLast() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.advanceSeconds(1)
+
+        h.inbound(presence(local, handleB, textRoom, h.clock.now(), device = 2))
+
+        assertEquals(
+            listOf(
+                LoggedCall(textRoom, CallChange.JOINED, boundary = true),
+                LoggedCall(textRoom, CallChange.LEFT, boundary = false),
+            ),
+            h.log.entries,
+        )
     }
 }

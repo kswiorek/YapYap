@@ -167,6 +167,30 @@ WHERE m.room_id = :roomId
 ORDER BY m.created_at_epoch_seconds ASC, m.message_id ASC
 LIMIT :limit;
 
+-- The room's renderable CALL nodes (its call log, docs/av/design.md §6), oldest first: same visibility as
+-- selectRenderablePageDesc — KEEP IN SYNC.
+selectRenderableCallNodes:
+WITH RECURSIVE
+removed(account, node) AS (
+    SELECT account_id, removal_node_id FROM room_members
+    WHERE room_id = :roomId AND status = 'REMOVED' AND removal_node_id IS NOT NULL
+),
+era(account, node) AS (
+    SELECT account, node FROM removed
+    UNION
+    SELECT era.account, mp.parent_id
+    FROM message_parents mp JOIN era ON mp.message_id = era.node
+)
+SELECT m.* FROM messages m
+WHERE m.room_id = :roomId
+  AND m.payload_type = 'CALL'
+  AND m.verification_state != 'REJECTED'
+  AND (m.sender_account_id IN (SELECT account_id FROM room_members
+                               WHERE room_id = :roomId AND status = 'ACTIVE')
+       OR EXISTS (SELECT 1 FROM era
+                  WHERE era.account = m.sender_account_id AND era.node = m.message_id))
+ORDER BY m.created_at_epoch_seconds ASC, m.message_id ASC;
+
 -- One thread's renderable page: the messages posted in the thread started from :threadRoot,
 -- same order, cursor and visibility as selectRenderablePageDesc (and selectRenderableThreadPageAsc after it) — KEEP IN SYNC.
 selectRenderableThreadPageDesc:

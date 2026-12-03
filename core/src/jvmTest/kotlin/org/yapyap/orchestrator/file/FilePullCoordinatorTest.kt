@@ -20,6 +20,7 @@ import org.yapyap.orchestrator.file.io.JvmFileAccess
 import org.yapyap.orchestrator.file.receive.ReceiveEngine
 import org.yapyap.orchestrator.file.receive.ReceivePaths
 import org.yapyap.orchestrator.pipeline.InboundMessagePipeline
+import org.yapyap.orchestrator.runtime.message.ThreadSummary
 import org.yapyap.orchestrator.store.AttachmentOrigin
 import org.yapyap.orchestrator.store.MessageCursor
 import org.yapyap.orchestrator.store.MessageRepository
@@ -28,7 +29,6 @@ import org.yapyap.orchestrator.store.RoomMember
 import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.orchestrator.store.StoredMessage
 import org.yapyap.orchestrator.sync.DefaultRoomVisibility
-import org.yapyap.orchestrator.runtime.message.ThreadSummary
 import org.yapyap.persistence.openMemoryDatabase
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
@@ -924,6 +924,8 @@ class FilePullCoordinatorTest {
             limit: Int,
             cursor: MessageCursor,
         ): List<StoredMessage> = error("not used")
+
+        override suspend fun renderableCallNodes(roomId: RoomId): List<DagPayload.Call> = error("not used")
 
         override suspend fun renderableThreadMessagesAfter(
             roomId: RoomId,
