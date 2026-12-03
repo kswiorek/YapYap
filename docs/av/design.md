@@ -1,7 +1,7 @@
 # AV streams — design draft
 
 Status: draft (2026-12-02, updated 2026-12-03). Records what has been agreed so far for voice/video calls, screen
-sharing and call presence. Not yet the design of record; §11 lists what is still open. Every wire
+sharing, call presence and the call log. Not yet the design of record; §12 lists what is still open. Every wire
 type, field and table below has to justify itself: if another part of the design already covers it, it is left
 out. How the codebase gets here, including the refactors that come first, is in [`plan.md`](plan.md).
 
@@ -14,6 +14,7 @@ Behave like Discord:
 - Calling someone rings them for a while. If nobody picks up, the ringing stops, but the call stays visible
   and joinable.
 - Voice channels never ring; people just join.
+- The room's history shows who started, joined and left a call, and how long it lasted.
 
 Media is WebRTC only, protected by DTLS-SRTP. It never goes over Tor and never through envelopes; it runs in
 parallel with the large-file direct channel path.
@@ -30,21 +31,32 @@ parallel with the large-file direct channel path.
   and the WebRTC backend is one common backend on the Ktor WebRTC client (`ktor-client-webrtc`), with the engine
   supplied by `Platform` and the call lifecycle stub gone. The backend then does perfect negotiation and
   renegotiation over data channels, repairs broken sessions and restarts ICE on network changes ([
-  `../webrtc-health.md`](../webrtc-health.md)); it has no media tracks yet.
-- Ktor's common API carries everything media needs except native sources and sinks: `addTrack` and `RtpSender`
-  (`replaceTrack`, `get`/`setParameters`), remote `trackEvents`, `restartIce()`, statistics, and a public
-  `MediaTrackFactory` interface (set through `WebRtcConfig.mediaTrackFactory`). It has no transceiver API.
+  `../webrtc-health.md`](../webrtc-health.md)); it has no media tracks yet. Today it builds its engine at
+  `start` and closes it at `stop`; §8.1 changes that.
+- What Ktor gives media (checked against its source):
+    - common: `addTrack` and `RtpSender` (`replaceTrack`, `get`/`setParameters`), remote `trackEvents`,
+      `Track.enable`, `restartIce()`, statistics as untyped maps;
+    - no transceiver API; `RtpParameters.encodings` is `Iterable<Any>`, so per-encoding `active` and
+      `maxBitrate` are not common;
+    - every platform engine is built from a platform media-devices object that owns the native
+      peer-connection factory and audio device module (`JvmMediaDevices`, `AndroidMediaDevices`,
+      `IosMediaDevices`); the engine config also takes the factory directly (`rtcFactory`);
+    - the track wrappers (`JvmVideoTrack`, `AndroidVideoTrack`, `IosVideoTrack`, and the audio ones) are public
+      with constructors taking a native track, so a native track built by us becomes a common `Track`. A
+      `Track` implemented by us is not possible: `addTrack` casts to Ktor's own wrapper;
+    - `getNative()` is a public extension on common tracks.
 
-## 3. The three planes
+## 3. The planes
 
 | Plane         | What                                                       | Delivery                                                  | Meaning owned by   |
 |---------------|------------------------------------------------------------|-----------------------------------------------------------|--------------------|
 | Call presence | "A and B are in room R's call; A is muted; B is streaming" | soft state, every member device, open Tor or WebRTC links | orchestrator       |
 | Ringing       | "A is calling you"                                         | derived from presence; no packet                          | orchestrator / GUI |
+| Call log      | "A started the call", "B joined", "call ended · 14 min"    | DAG nodes, like any room content                          | orchestrator / GUI |
 | Media         | audio, camera and screen between participants              | WebRTC only, per participant device                       | router + transport |
 
 Presence never requires media, which is what hides the phone-call mechanics: members see a call without
-connecting to it.
+connecting to it. Presence is live and lost on restart; the call log is history and kept.
 
 ## 4. Call presence
 
@@ -53,29 +65,36 @@ connecting to it.
 A new SYSTEM kind, `CallPresence`, in the same family as typing indicators (hop-signed, never relayed, never
 stored):
 
-| Field            | Why it exists                                                                                                                     |
-|------------------|-----------------------------------------------------------------------------------------------------------------------------------|
-| `roomId`         | which room's call; the router carries it and never interprets it                                                                  |
-| `joined/left`    | `left` removes the participant at once instead of waiting for expiry                                                              |
-| `joinedAgo`      | relative ms since this participant joined (no clock skew). Drives ringing (§5) and "in call for 12 min" in the GUI                |
-| `flags`          | bitset: muted, deafened, camera, streaming. The GUI shows them; viewers need camera/streaming to know there is something to watch |
-| `intervalMillis` | refresh cadence; receivers expire an entry at ~2.5× it, as with typing                                                            |
+| Field            | Why it exists                                                                                                                                                         |
+|------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `roomId`         | which room's call; the router carries it and never interprets it                                                                                                      |
+| `joined/left`    | `left` removes the participant at once instead of waiting for expiry                                                                                                  |
+| `joinedAgo`      | relative ms since this participant joined (no clock skew). Drives ringing (§5) and "in call for 12 min" in the GUI                                                    |
+| `flags`          | bitset: muted, deafened, camera, streaming. The GUI shows them; viewers need camera/streaming to know there is something to watch                                     |
+| `watching`       | the accounts whose camera or screen this participant watches, each with a kind bitset (camera, screen). Subscription (§7.3), and the GUI's "who is watching" for free |
+| `intervalMillis` | refresh cadence; receivers expire an entry at ~2.5× it, as with typing                                                                                                |
+
+`watching` names accounts, not handles: handles are minted by each receiving router (§4.3) and mean nothing to a
+third device. When an account is in the call from several devices, a watch applies to all of them; with the
+single-device rule on by default (§7.2) that rarely matters.
 
 Deliberately left out:
 
-- **Call id.** A call is just "the set of participants in room R", so concurrent starts need no merging. It
-  comes back only if a call log is added.
+- **Call id.** A call is just "the set of participants in room R", so concurrent starts need no merging. The
+  call log (§6) marks calls with its own nodes and needs no id in presence either.
 - **Ring list, decline packet.** Ringing is derived (§5); declining only stops ringing on that screen.
+- **A watch/subscribe packet.** `watching` in presence covers it.
 - **Stream details** (resolution, bitrate, codec). Added only when something reads them, e.g. a quality badge
   or tier choice.
 
 ### 4.2 Delivery
 
 - The orchestrator sends presence to the room's member accounts; the router fans out per account to devices, **including
-  the sender's own other devices** (needed for §6.2).
+  the sender's own other devices** (needed for §7.2).
 - Only open links are used (WebRTC first, then Tor). Nothing dials, stores or relays: presence that waits is
   a lie.
-- Sent on every change (join, leave, mute, camera, stream) and refreshed about every 15 s while joined.
+- Sent on every change (join, leave, mute, camera, stream, watch, stop watching) and refreshed about every 15 s
+  while joined.
 - **Late arrivals:** the router declares `CallPresenceSnapshotProvider` (implemented by the orchestrator, like
   `FrontierSnapshotProvider`) and sends the current snapshot when a link comes up or on `announceOnline`, so a
   device that just came online sees the call immediately.
@@ -85,7 +104,7 @@ Deliberately left out:
 
 - The router hands presence up as `(account, handle, CallPresence)`. The **handle** is an opaque key the
   router mints per sending device; it never exposes the `PeerId`. The orchestrator keys participants by
-  `(account, handle)`, so one account may be in a call from several devices (§6.2), and a leave from one
+  `(account, handle)`, so one account may be in a call from several devices (§7.2), and a leave from one
   device does not remove the account while another is still in.
 - The router remembers which device each handle stands for, so "connect media to this participant" resolves
   inside the router; the orchestrator never addresses a device.
@@ -97,12 +116,13 @@ Deliberately left out:
 ### 4.4 Visibility
 
 SYSTEM content is not end-to-end encrypted, but every hop is Tor or DTLS and presence is never relayed, so only
-the addressed member device reads it. It reveals what typing indicators already reveal (room id, activity). It
-needs an honest `EnvelopeObservability` profile entry.
+the addressed member device reads it. It reveals what typing indicators already reveal (room id, activity), plus
+who watches whom. It needs an honest `EnvelopeObservability` profile entry.
 
 ## 5. Ringing
 
-- Calling = joining the room's call. Nothing else is sent.
+- Calling = joining the room's call. Nothing else is sent (the call log's `Joined` node, §6, is history, not a
+  ring).
 - A device **rings** when all of these hold:
     - the room is a text room (DM or group DM), not a voice channel;
     - every participant in the call joined less than the ring window ago (`joinedAgo`, ~30–60 s);
@@ -112,11 +132,60 @@ needs an honest `EnvelopeObservability` profile entry.
 - Declining is local: the GUI stops ringing. Other devices of the same account ring until the window ends.
 - Caller side: the GUI shows "calling…" from its own state while the window lasts.
 - Sleeping phones: push notifications (planned, sent from the sending device) are sent when a call starts, so a
-  phone that isn't running can ring too.
+  phone that isn't running can ring too. The push can ride on the `Joined(first)` node (§6).
 
-## 6. Media plane
+## 6. Call log
 
-### 6.1 Topology
+### 6.1 The node
+
+A new DAG node type, `Call`, with two variants and one flag each:
+
+| Variant         | Written when                       | Flag means                                                             |
+|-----------------|------------------------------------|------------------------------------------------------------------------|
+| `Joined(first)` | this device joins the room's call  | when it joined, it saw nobody else in the call: this starts a new call |
+| `Left(last)`    | this device leaves the room's call | when it left, it saw nobody else in the call: the call ends here       |
+
+- "Saw" means the writer's presence view (§4) at that moment.
+- Everything else is already in the DAG header: room, author account and device (`authorDeviceId`), and the
+  author's composition time (`createdAt`, already the GUI's display-order key). The body is one flags byte.
+- Each device writes only its own joins and leaves. No device has to decide that it started or ended the
+  call for others, so there is no election and no race to resolve.
+- It is room content, not room state: it is not a `RoomEvent` and never enters the room fold. Only members may
+  author it, as with `Text`. Unread counts, notifications and message search skip it.
+- Written in **every** room, voice channels included. The GUI decides what to render (voice channels: nothing
+  for now).
+- Not logged: mute, deafen, camera and streaming changes. They stay presence-only.
+
+### 6.2 Reading it
+
+- **A call** runs from a `Joined(first)` to the next `Left(last)`, or to the next `Joined(first)` in the room,
+  whichever comes first.
+- The GUI renders "A started the call" (the opening `Joined`), "B joined", "A left" and "Call ended · lasted
+  14 min" (the closing node). Durations are differences of `createdAt`; skew between devices does not matter at
+  minute precision.
+- Several devices of one account are grouped: "A joined" once, "A left" when A's last device leaves. A
+  device switch from the single-device rule (§7.2) collapses to nothing or "A switched device".
+- **Missed call:** a call in which this account wrote no `Joined`. This is exact even on a device that was
+  offline the whole time, since every participant logs its own join.
+- The ongoing call itself is shown from presence, not from the log.
+
+### 6.3 Missing nodes
+
+A crashed device leaves a `Joined` without a `Left`. The flags bound the damage; nothing needs to hold for every
+edge case, since this is history for the user, not state:
+
+| Case                                    | What closes it                                                                                    | Result                                                          |
+|-----------------------------------------|---------------------------------------------------------------------------------------------------|-----------------------------------------------------------------|
+| A crashes, B stays                      | A expires from B's presence view (~40 s); B's later `Left(last)` closes A's dangling `Joined` too | exact end; A's leave has no time of its own                     |
+| A crashes alone                         | the next `Joined(first)` in the room                                                              | closed once anyone calls again                                  |
+| A crashes alone, nobody calls again     | the GUI: no live call in presence means the call is over                                          | "call ended" without a duration; display only                   |
+| A and B leave at the same moment        | neither saw the other gone, so no `last`; the next `Joined(first)`                                | like a lone crash; the later `Left` gives the end if both exist |
+| Two devices start at once               | two `Joined(first)` nodes                                                                         | the earlier renders as "started"                                |
+| A false `last` (partition, link not up) | a later `Left` from the hidden participant falls after the close                                  | rendered as "B left" in or after the closed call                |
+
+## 7. Media plane
+
+### 7.1 Topology
 
 **Full mesh** between participant devices, with **send only to viewers** for video and screen:
 
@@ -128,13 +197,13 @@ needs an honest `EnvelopeObservability` profile entry.
 
 - Audio is always sent to every participant.
 - Camera and screen are sent only to participants that watch (Discord's "Watch stream"). The presence flags
-  say a stream exists; the viewer subscribes on the media connection.
+  say a stream exists; the viewer's `watching` (§4.1) subscribes.
 - Audio, camera and screen are negotiated **separately** from each other.
 - An **SFU** (Selective Forwarding Unit: a node that receives each stream once and forwards copies, without
   re-encoding) can come later, e.g. on an always-on node. It cuts upload from N copies to one. It ends
   DTLS-SRTP at the SFU, so end-to-end encryption through it needs SFrame/insertable streams. Not built now.
 
-### 6.2 Devices
+### 7.2 Devices
 
 - Several devices of one account may be in a call; the mesh just counts devices (§4.3).
 - Local config option **single device per call** (default on, since two devices in one physical room feed
@@ -142,212 +211,233 @@ needs an honest `EnvelopeObservability` profile entry.
   No packet is needed; presence already reaches the account's own devices.
 - Headless relay devices never join calls.
 
-### 6.3 Connections and negotiation
+### 7.3 Connections and negotiation
 
 - Media goes on the **existing per-peer peer connection** (one ICE/DTLS for envelopes, file channels and
   media). If no session is up, `LinkKeeper.await` opens one (explicit intent bypasses its gate).
-- Subscribing to a kind is done on the sender, in common code, without transceivers (Ktor has no transceiver
-  API): the viewer says "watch" or "stop" in a small message on the envelope channel, and the sender attaches or
-  pauses that track for it through the `RtpSender` that `addTrack` returns (`setParameters` with the encoding
-  inactive, or `replaceTrack(null)`). Whether `RtpParameters` exposes per-encoding `active`/`maxBitrate` is not
-  yet checked; `replaceTrack` works either way.
+- **Subscription** is done on the sender, in common code, without transceivers: the streamer's router reads
+  each participant's `watching` from presence it already receives, maps the watching account's participant
+  handles to devices, and the transport attaches the track for that device (`addTrack` on the first watch,
+  which renegotiates) or pauses it (`replaceTrack(null)` on the returned `RtpSender` when the watch stops;
+  `RtpParameters` has no common `active`).
+- **Which track is which:** the native tracks are created with our own ids (`mic`, `camera`, `screen`), and the
+  receiver tells camera from screen by the remote track's id. This relies on the msid track id reaching the
+  receiver unchanged in native libwebrtc; the first media integration test checks it (§12).
 - **SIGNAL envelopes go over the open WebRTC envelope channel when there is one, and over Tor otherwise.**
   This makes renegotiation take milliseconds instead of a Tor round trip. An ICE restart after the connection
   dropped still goes over Tor.
 
-### 6.4 Security
+### 7.4 Security
 
 - DTLS fingerprints travel in end-to-end sealed SIGNAL content, so media is authenticated to the peer device's
   identity with no extra keys. Through TURN it stays end-to-end.
 - Inbound media is accepted only from active devices of current room members that are participants per
   presence. Unexpected inbound streams (nobody subscribed) are ignored.
 
-## 7. Capture, playout and the layers
+## 8. Capture, playout and the layers
 
-The core is network I/O. **Capture and display belong to the display side** (the GUI and its platform code,
-not only the Compose frontend):
+The core is network I/O; the display side (the GUI and its platform code, not only the Compose frontend) owns
+the choices: which device, permissions where the app asks for them, starting and stopping, rendering. **The
+native WebRTC library does the capturing and the audio playout**: it integrates capture, echo cancellation and
+encoder adaptation, and frames never pass through Kotlin.
 
-- The display side keeps the devices: it lists them, asks for permission, captures microphone, camera and
-  screen, and **pushes frames and audio into a source** that `media` created (§7.2). It never hands a device
-  to WebRTC. It also renders remote video and plays remote audio.
-- Frames, surfaces, renderers and audio never travel through the layers, and neither do their platform types.
-  Only control passes through the layers, as opaque ids:
-    - the orchestrator decides which accounts may receive a stream (participants, subscribers);
-    - the router maps accounts to devices and attaches the track to their connections;
-    - libwebrtc encodes once per connection.
-- Inbound: the router exposes remote streams per account (never per device); the orchestrator passes them up
-  per room participant as ids; the display side attaches its renderer to that id in `media`.
-- On desktop the display side owns echo cancellation (it plays and records, so it feeds what it played as the
-  reference, e.g. webrtc-java's `AudioProcessing`) and mixing (per-user volume comes for free); `media` uses
-  a headless audio device module.
-- Mobile fits the same shape: MediaProjection or ReplayKit frames go into a source like any other.
+Two rules shape the rest:
 
-### 7.1 Where the cut is, and why
+- **No platform object travels through common code.** Only opaque ids (`LocalSourceId`, `RemoteStreamId`,
+  typed value classes with the other cross-layer ids) and decisions pass through the layers: the orchestrator
+  decides who may receive and who is subscribed, the router maps accounts to devices and attaches tracks, the
+  transport adds them to connections. Native objects appear only in leaves: inside each platform's
+  `MediaNative`, and in composeApp's platform renderers.
+- **No platform gets its own path.** A capability goes through one common interface on every platform, or on
+  none. A platform that lacks a piece fills it behind the same interface; an exception is named only when the
+  piece is impossible there.
 
-Capture belongs to the display side; encoding stays in WebRTC. The encoder is part of the network's control loop,
-not of capture: congestion control retargets its bitrate every few hundred milliseconds, libwebrtc asks the
-*source* to lower resolution or frame rate when the bitrate cannot hold them (`VideoSinkWants`), receivers ask
-for keyframes after loss, and in a mesh each connection has its own bandwidth estimate and so its own encoder.
-A pre-encoded stream cannot follow any of that per viewer. So the source handle carries a back-channel:
+### 8.1 The `media` service
 
-- **Video source handle:** `wants: StateFlow` (max resolution, max fps) for the display side to honour, and a
-  per-platform way to feed frames that keeps mobile zero-copy: desktop pushes I420/NV12 buffers with strides,
-  Android gets a `Surface` (CameraX and `MediaProjection.createVirtualDisplay` render into it directly), iOS
-  pushes `CVPixelBuffer`s.
-- **Audio is one device, not two streams.** Echo cancellation needs playout and capture on one clock, so the
-  port is a single `CallAudioDevice` (push 10 ms capture frames, pull 10 ms playout frames): implemented by
-  the display side on desktop, by a wrapper of the native audio module on mobile.
-- Encoded input (§8 "Later") is therefore an injected encoder the core drives (rates, keyframe requests), not a
-  pushed stream.
+`media` is a service package in `:core` beside the layers, like `crypto` and `protection` (not a separate Gradle
+module: nothing uses media without the core). It is two parts:
 
-### 7.2 Two lanes and the `media` service
-
-A platform object needed at both the top (the display side) and the bottom (the transport) must not travel
-through the layers: a native source passed GUI → orchestrator → router → transport is a transport type in the
-orchestrator's API, opaque or not. The standard answer is a side channel: build the object once at the
-composition root, give the bottom a common port to it, give the top a typed reference, and let only ids travel
-through the middle. So media has two lanes that never mix:
-
-- **Control lane** — through the layers, all common. Only opaque ids (`LocalSourceId`, `RemoteStreamId`, plain
-  value classes) and decisions travel here: who may receive, who is subscribed, whose stream this is.
-- **Media lane** — beside the layers, platform-specific. Frames, surfaces, renderers and audio go directly
-  between the display side's platform code and `media`.
-
-```
- composeApp (platform)        core: media (service)          core: layers (common)
- ┌──────────────────┐  frames  ┌──────────────────┐ Track  ┌──────────────────────┐
- │ device pickers   │ ───────► │ native sources   │ ─────► │ transport: addTrack  │
- │ capture, perms   │          │ remote sinks     │ ◄───── │ trackEvents          │
- │ renderers, AEC   │ ◄─────── │ audio device     │        │                      │
- └────────┬─────────┘  frames  │ Ktor engine      │ engine │ router / orchestrator│
-          │                    └──────────────────┘ ─────► │ (ids only)           │
-          └──────── control: ids, "publish", "watch" ────► └──────────────────────┘
-```
-
-The lanes touch at one point: the transport asks `media` for a Ktor `WebRtcMedia.Track` by id, a common type.
-
-**`media`** is a service package in `:core` beside the layers, like `crypto` and `protection` (not a separate
-Gradle module: nothing uses media without the core, so a module would only add build config and a second
-construction path). It may depend on `protocol`; the transport may depend on its common interface; the router
-and orchestrator see only its ids. It has two faces:
-
-- **Common face** (`commonMain`), the only part the layers use:
+- **`MediaNative`**, a `Platform` primitive (one implementation per platform, built on that platform's Ktor
+  media-devices object with device choice added). `Platform.mediaNative()` replaces `Platform.webRtcEngine()`:
 
   ```kotlin
-  interface Media {
-      val engine: WebRtcEngine                         // the platform Ktor engine, owned here
-      fun localTrack(id: LocalSourceId): WebRtcMedia.Track
-      fun remoteStream(track: WebRtcMedia.Track): RemoteStreamId
+  internal interface MediaNative : AutoCloseable {
+      val engine: WebRtcEngine                                          // built around its own factory
+      fun devices(): Flow<List<MediaDevice>>                            // mic, camera, screen/window, speaker
+      suspend fun openTrack(device: MediaDevice, quality: CaptureQuality): WebRtcMedia.Track
+      fun setPlayoutDevice(device: MediaDevice)
+      fun setVolume(track: WebRtcMedia.AudioTrack, volume: Double)      // per-user volume
   }
   ```
 
-- **Platform face** (`jvmMain`, `androidMain`, `iosMain`): `DesktopMedia`, `AndroidMedia`, `IosMedia` implement
-  `Media` and add what the display side uses:
-    - desktop: video sources with `push(I420/NV12 frame)`, `wants` and `id`; `attach(RemoteStreamId, frame sink)`;
-      a `CallAudioDevice` the display side implements;
-    - Android: video sources exposing a `Surface`, `wants` and `id`; `attach(RemoteStreamId, renderer or sink)`;
-    - iOS: video sources with `push(CVPixelBuffer)`; `attach(...)` for a Metal view.
+- **`DefaultMedia(native)`** in `commonMain`, implementing the common `Media`: the id registry (`LocalSourceId`
+  → local track, remote track → `RemoteStreamId`), source lifetime and closing, one source shared by many
+  connections, mute (`Track.enable`), per-user volume, the merged device lists for the pickers. It is tested in
+  `commonTest` against a fake `MediaNative`.
 
-`Platform.media()` supplies it (it replaces `Platform.webRtcEngine()`; the engine is owned inside `Media`, so the
-transport takes the engine from there). Wiring builds it once, gives the transport the common `Media`, and
-exposes it to the GUI as `OrchestratorRuntime.media`, typed as the common `Media`; the GUI's platform source sets
-use their platform type (`DesktopMedia`, …), and common Compose code never needs the platform face. It joins the
-GUI allow-list (`GuiApiBoundaryTest`) beside the three orchestrator types.
+**Lifetime.** `MediaNative` owns the native factory, the audio device module and the engine for the node's
+lifetime. The backend borrows the engine and no longer closes it at `stop`; it closes only its own peer
+connections. Local tracks therefore survive a backend restart.
 
-Ktor's common API covers the rest: tracks are added and paused through `RtpSender`, remote tracks arrive as
-`trackEvents`, and `media` supplies the engine's `MediaTrackFactory`, so Ktor never opens a device. Only `media`
-uses `getNative()`, for three things: a native source behind a local track, a sink on a remote track, and the
-audio device module (headless on desktop, native on mobile).
+**Shared factory.** A local track must be built on the same native factory as the engine's connections.
+Because the engine is built around `MediaNative`'s own factory, this holds by construction; the first media
+integration test confirms it (§13).
 
-**The flow.** Outbound camera:
+**Ports.** The transport declares its own port, `MediaTracks` (`local(id)` for a local track by id, `remote(...)`
+to register an inbound track and get its `RemoteStreamId`), which `media` implements, as with
+`FrontierSnapshotProvider`. The transport takes the engine from wiring and imports nothing from `media`; `media`
+depends on the transport port and `protocol`; the router and orchestrator see only ids.
 
-1. the display side lists cameras, asks for permission, and the user picks one;
-2. it calls `media.createVideoSource()`, getting a platform handle with a common `id`, and captures into it at
-   what `wants` asks for;
-3. it calls the orchestrator's call API to publish `id` in the room; from there it is control only: the
-   orchestrator picks who may watch, the router maps accounts to devices, the transport calls
-   `media.localTrack(id)` and attaches it to each connection's `RtpSender`;
-4. libwebrtc encodes once per connection; frames went display side → native source → encoder, never through a
-   layer.
+**GUI.** Wiring exposes `OrchestratorRuntime.media`, typed as the common `Media`. It joins the GUI allow-list
+(`GuiApiBoundaryTest`) beside the three orchestrator types, together with Ktor's common `WebRtcMedia` track
+types, the handle renderers unwrap.
 
-Inbound: the transport gets `trackEvents` and registers each track with `media.remoteStream(track)`; the router
-tags the `RemoteStreamId` with its account, the orchestrator puts it on the participant in the call state, and
-the display side calls `media.attach(id, renderer)`. Mute is `Track.enable(false)` (common) or stopping capture.
+### 8.2 Capture
 
-**What is platform code:**
+- `devices()` merges what each **capture provider** offers. The library is a provider on every platform; our
+  own capturers (§8.4) are further providers. The display side picks from one list on every platform and never
+  learns which provider is behind an entry.
+- **Screens:** where libwebrtc enumerates screens and windows, they are listed for our own picker. On Wayland the
+  xdg-desktop-portal dialog is the picker and appears on every share, as Discord's does: the list shows one
+  "Screen or window…" entry whose `openTrack` opens the portal. A direct-capture provider (kmsgrab, §8.4) adds
+  its screens beside it.
+- **Consent** happens inside `openTrack` on every platform: the Wayland portal and macOS already work that way;
+  on Android, `MediaNative` launches the `MediaProjection` consent itself through an activity hook that the
+  Android `Platform` receives as an input (an app input, like `Context`).
+- Cameras and microphones come from the library on every platform; `CaptureQuality` picks the capture format.
 
-| Where      | Per platform                                                                                                                          |
-|------------|---------------------------------------------------------------------------------------------------------------------------------------|
-| composeApp | device lists, permissions, pickers; camera, screen and (desktop) microphone capture; renderers; desktop playout, mixing and echo cancellation |
-| `media`    | building the Ktor engine; native video sources (desktop buffers, Android `Surface`, iOS `CVPixelBuffer`); remote sinks; the audio device module |
-| the layers | nothing WebRTC-specific                                                                                                               |
+### 8.3 Audio
 
-**Shared factory.** `localTrack` must return a track built on the same native peer-connection factory as the
-engine: a track from another factory cannot be added to the engine's connections. `media` reaches it through
-`getNative()` or builds the engine around a factory it creates. This is the media work's first test (§12). If
-a platform allows neither, `media` owns a thin engine of its own there; only `media`'s inside changes.
+The native audio device module captures and plays out on every platform. With capture and playout in one
+module, libwebrtc's echo cancellation works, and remote audio is mixed for free.
 
-## 8. Encoding and performance
+- Device choice: `devices()` lists inputs and outputs; `setPlayoutDevice` (an ADM device on desktop, OS routing
+  on mobile).
+- Per-user volume: `setVolume` on the remote track. Mute and push-to-talk: `enable` on the local track. Deafen:
+  disabling the remote audio tracks.
+- Speaking indicator: `audioLevel` from the statistics parser ([`../webrtc-health.md`](../webrtc-health.md) §3),
+  common code.
+- Mobile OS integration (voice processing, Bluetooth routing, Android audio focus, iOS CallKit and
+  `AVAudioSession`) builds on the native module and comes with mobile work.
+
+### 8.4 Pushed video source
+
+A **pushed video source** is a native WebRTC video source fed with frames by our own capture code instead of the
+library's capturer; the library still encodes and sends it. Every library has one: webrtc-java
+`CustomVideoSource`, Android a `VideoSource`'s `CapturerObserver`, iOS `RTCVideoSource` as capturer delegate.
+
+- Common interface: push I420/NV12 buffers with strides; a `wants` flow (max resolution, max fps), derived in
+  common code from the sender caps and statistics, for the provider to honour. Library capturers adapt by
+  themselves and need no `wants`.
+- A provider wraps its own capture and feeds a pushed source; its devices appear in `devices()` like any other.
+- Users: the Tablet project's direct capture on desktop (kmsgrab, x11grab, NvFBC; no portal dialog, lower
+  latency, but needs `setcap` on ffmpeg), and iOS screen share (ReplayKit), where libwebrtc has no capturer.
+  Android has no user yet: the library's `MediaProjection` capturer hands GPU textures to the encoder, which our
+  own capture through an `ImageReader` could not beat.
+- Built when its first user arrives, on all three platforms at once.
+
+### 8.5 Rendering
+
+The only platform code on the display side's media path. The GUI gets the remote `WebRtcMedia.VideoTrack` for a
+`RemoteStreamId` from `Media`, and its platform source sets unwrap it with Ktor's `getNative()`:
+
+- desktop: a native sink, frames into a Skia image;
+- Android: `SurfaceViewRenderer` in an `AndroidView`;
+- iOS: `RTCMTLVideoView` in a `UIKitView`.
+
+### 8.6 The flow
+
+Outbound camera:
+
+1. the display side lists `media.devices()`, and the user picks a camera;
+2. it asks `media` to open it, getting a `LocalSourceId` (the native library captures from here on);
+3. it calls the orchestrator's call API to publish the id in the room. From there it is control only: the
+   orchestrator puts `camera` in presence, the router sees who watches it and maps their accounts to devices,
+   the transport calls `MediaTracks.local(id)` and adds the track to each watching device's connection;
+4. libwebrtc encodes once per connection.
+
+Inbound: the transport gets `trackEvents` and registers each track with `MediaTracks.remote(...)`; the router tags
+the `RemoteStreamId` with its account, the orchestrator puts it on the participant in the call state, and the
+display side renders it (§8.5). Remote audio plays by itself (§8.3).
+
+### 8.7 What is platform code
+
+| Where      | Per platform                                                                                                                                                                           |
+|------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| composeApp | renderers (§8.5); app-level permission prompts                                                                                                                                         |
+| `media`    | `MediaNative`: the engine around its own factory and audio device module, device lists, opening device tracks, volume; later the pushed source's native side and own capture providers |
+| the layers | nothing WebRTC-specific                                                                                                                                                                |
+
+### 8.8 Why encoding stays in WebRTC
+
+The encoder is part of the network's control loop, not of capture: congestion control retargets its bitrate
+every few hundred milliseconds, libwebrtc asks the source to lower resolution or frame rate when the bitrate
+cannot hold them, receivers ask for keyframes after loss, and in a mesh each connection has its own bandwidth
+estimate and so its own encoder. A pre-encoded stream cannot follow any of that per viewer, so encoded input (§9
+"Later") is an injected encoder the core drives (rates, keyframe requests), not a pushed stream.
+
+## 9. Encoding and performance
 
 - webrtc-java 0.16 (the line Ktor's JVM engine is built on) on Linux ships **software** encoders only: VP8, VP9,
-  OpenH264, AV1 (libaom); decoders VP8,
-  VP9, OpenH264, dav1d. The encoder set is fixed in the native library. Ktor's JVM engine wraps the same
-  library, so it changes nothing here. Mobile libraries already include hardware encoders.
+  OpenH264, AV1 (libaom); decoders VP8, VP9, OpenH264, dav1d. The encoder set is fixed in the native library.
+  Mobile libraries already include hardware encoders.
 - In a mesh, each sender encodes once per viewer.
-- **Now:** software encoding with the settings that exist:
-    - codec per kind (VP8 for camera; VP9 or H.264 in screen-content mode for screens);
-    - screen tracks marked as detail/text content, "maintain resolution" degradation, capped frame rate;
-    - libwebrtc's built-in CPU adaptation;
-    - frames handed over as I420/NV12 so the JVM does no colour conversion;
-    - watch-to-subscribe and a viewer cap.
+- **Now:** software encoding with libwebrtc's defaults and built-in CPU adaptation, plus watch-to-subscribe and a
+  viewer cap.
+- **TODO [AV tuning]:** codec per kind (VP8 for camera; VP9 or H.264 in screen-content mode for screens), screen
+  tracks marked as detail/text content, "maintain resolution" degradation, capped frame rate and per-viewer
+  `maxBitrate`. None of these is in Ktor's common API (codec preference needs transceivers; content hint,
+  degradation preference and encodings need the native sender or track), so they need a common interface with
+  native leaves. Designed after the main media work.
 - **Later:** a webrtc-java fork (or upstream change) adding an encoder-factory hook, giving an **encoded
-  input** path: one encode shared by every viewer, and hardware encoders (VA-API, NVENC, …) on the display
-  side. The Tablet project's capture (kmsgrab, x11grab, NvFBC, screen listing via `kscreen-doctor`, fallback
-  chain) is reused; its encoding moves from the ffmpeg CLI to a library, because WebRTC needs on-demand
-  keyframes and runtime bitrate changes. The core's video input type is kept so this is purely additive, but
-  it is not built until needed.
+  input** path: one encode shared by every viewer, and hardware encoders (VA-API, NVENC, …). The Tablet
+  project's capture (kmsgrab, x11grab, NvFBC, screen listing via `kscreen-doctor`, fallback chain) is reused as a
+  capture provider (§8.4); its encoding moves from the ffmpeg CLI to a library, because WebRTC needs on-demand
+  keyframes and runtime bitrate changes. Not built until needed.
 - GStreamer `webrtcbin` is the fallback if the fork turns out impractical.
 
-## 9. WebRTC health
+## 10. WebRTC health
 
 Moved to [`../webrtc-health.md`](../webrtc-health.md): it is a transport and router concern of its own. What
 calls rely on from it:
 
-- broken sessions are repaired and a network change or a lasting disconnect restarts ICE on the live session (done), so
+- broken sessions are repaired and a network change or a lasting disconnect restarts ICE on the live session, so
   media on that session survives a network change;
-- the reach value and the public status built on it (pending) let the GUI warn before a call;
-- the statistics parser (with this work) feeds quality caps and a connection-quality indicator.
+- the reach value and the public status built on it let the GUI warn before a call;
+- the statistics parser (with this work) feeds the speaking indicator, quality caps and a connection-quality
+  indicator.
 
-## 10. Layer placement
+## 11. Layer placement
 
-| Layer        | Owns                                                                                                                                                                                                      |
-|--------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| orchestrator | `CallService` per room: presence state keyed by `(account, handle)`, authorization, ringing rule, single-device rule, subscriptions, GUI API; source and remote stream ids per participant (never frames) |
-| router       | new `calls` service (`CallCarrier`): presence fan-out, inbound with handles, link-up snapshots; per-participant media: handle → device, attach tracks, caps; SIGNAL over WebRTC when open                 |
-| transport    | common Ktor-based `WebRtcBackend`: sessions, data channels, tracks and senders (from `Media` by id), stats; no platform code                                                                              |
-| `media`      | service beside the layers; per platform: the Ktor engine, native sources behind local tracks, remote sinks, the audio device module (§7.2)                                                                |
-| display side | capture, rendering, playout, echo cancellation, device and window pickers, permissions                                                                                                                    |
+| Layer        | Owns                                                                                                                                                                                                                         |
+|--------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| protocol     | the `CallPresence` SYSTEM kind and the `Call` DAG node type, with their codecs                                                                                                                                               |
+| orchestrator | `CallService` per room: presence state keyed by `(account, handle)`, authorization, ringing rule, single-device rule, `watching`, writing `Call` nodes, GUI API; source and remote stream ids per participant (never frames) |
+| router       | new `calls` service (`CallCarrier`): presence fan-out, inbound with handles, link-up snapshots; per-participant media: handle → device, subscriptions from `watching`, attaching tracks; SIGNAL over WebRTC when open        |
+| transport    | common Ktor-based `WebRtcBackend`: sessions, data channels, tracks and senders (through its `MediaTracks` port), stats; borrows the engine; no platform code                                                                 |
+| `media`      | service beside the layers: common `DefaultMedia`; per platform only `MediaNative` (§8.1)                                                                                                                                     |
+| display side | device and window pickers, permissions, starting and stopping sources, rendering, call log rendering                                                                                                                         |
 
-No new tables. `docs/guide.md` (§2 router services and the `media` service, §3 its dependency row, §6 SYSTEM
-kinds, §8 status), `gui-api.md`, `ArchitectureTest`, `PublicApiSurfaceTest` and `GuiApiBoundaryTest` (the
-`media` surface) change with the implementation.
+No new tables: `Call` nodes are stored like every DAG node. `docs/guide.md` (§2 router services and the `media`
+service, §3 its dependency row, §6 SYSTEM kinds and DAG node types, §8 status), `gui-api.md`, `ArchitectureTest`,
+`PublicApiSurfaceTest` and `GuiApiBoundaryTest` (the `media` surface) change with the implementation.
 
-## 11. Open
+## 12. Open
 
-1. **`media` in detail (§7.2):** the exact source and sink APIs per platform, how `wants` is expressed, the
-   `CallAudioDevice` contract, source lifetime and who closes it, and how `media`'s ids relate to the
-   orchestrator's call state. To be fleshed out before the media work starts.
-2. **Mobile audio:** the OS audio integration (voice processing, Bluetooth routing, Android audio focus, iOS
-   CallKit/`AVAudioSession`) expects the native audio module, so mobile's `CallAudioDevice` wraps it at first.
-   iOS's `RTCAudioDevice` protocol may later let the display side own the audio unit without changing the port.
-3. Whether `RtpParameters` in Ktor exposes per-encoding `active` and `maxBitrate` (§6.3); `replaceTrack` is the
-   fallback.
-4. **iOS screen share:** a ReplayKit broadcast extension runs in its own process with a ~50 MB memory cap; its
-   frames either cross IPC into the app or the extension runs its own peer connection.
-5. Whether a call log ("X started a call · lasted 12 min") in the DAG is wanted; it would bring back a call id.
+1. **The call API:** `CallService`'s GUI surface (join, leave, mute, deafen, publish a source, watch and stop,
+   the call state flow with participants, remote stream ids and ringing) and the id lifetimes (what happens to
+   an id when a track is replaced, a peer reconnects, or someone leaves). To be settled in the design before the
+   presence step.
+2. **Own track ids at the receiver (§7.3):** confirmed or replaced by the first media integration test.
+3. **Desktop details to verify at the media step:** device choice through Ktor's JVM `VideoFactory` (or
+   webrtc-java directly) for cameras and screens/windows, and remote audio volume in webrtc-java.
+4. **Encoder tuning:** TODO [AV tuning] (§9).
+5. **TODO [iOS screen share]:** stubbed for now; iOS work is far off. It uses a pushed source (§8.4); a ReplayKit
+   broadcast extension runs in its own process with a ~50 MB memory cap, so its frames either cross IPC into the
+   app or the extension runs its own peer connection.
 
-## 12. Order of work
+## 13. Order of work
 
 The AV steps, after the refactors and WebRTC health, are phase 3 of [`plan.md`](plan.md): SIGNAL over WebRTC,
-presence, `media` on desktop (first test: the shared factory) with the statistics parser, audio, camera, then
-screen share.
+presence and the call log, `media` on desktop (first test: a track from `MediaNative`'s factory reaching a second
+peer with its own id) with the statistics parser, audio, camera, then screen share.

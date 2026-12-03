@@ -75,20 +75,25 @@ stays the seam; Ktor types stay inside the transport.
 
 The design in [`design.md`](design.md), in this order; tests land with each step.
 
-1. **SIGNAL over open WebRTC links** (design §6.3).
-2. **Presence** (design §4–§5): `CallPresence` codec and observability profile, `CallCarrier`
-   fan-out/inbound/snapshot, `CallService` with ringing and the single-device rule.
-3. **`media` package on desktop** (design §7): `Platform.webRtcEngine()` becomes `Platform.media()`, which owns
-   the engine. First test: a pushed video source reaching a second peer, which proves `media` builds tracks on the
-   engine's own native factory. The statistics parser ([`../webrtc-health.md`](../webrtc-health.md) §3) comes
-   with it.
-4. **Audio**: `CallAudioDevice`, local and remote audio tracks by id, GUI call bar and ringing UI, voice channel
-   view.
-5. **Camera, then screen share**, with watch-to-subscribe and sender caps.
-6. **Later**: mobile `media`, encoded input and hardware encoding, TURN on relay nodes, SFU, call log, stage
-   channels.
+1. **SIGNAL over open WebRTC links** (design §7.3).
+2. **Presence and the call log** (design §4–§6): settle the call API (design §12.1); `CallPresence` codec (with
+   `watching`) and observability profile, `CallCarrier` fan-out/inbound/snapshot, `CallService` with
+   ringing and the single-device rule; the `Call` DAG node (`Joined(first)`/`Left(last)`) written in every room.
+3. **`media` package on desktop** (design §8): `Platform.webRtcEngine()` becomes `Platform.mediaNative()`, which
+   owns the factory, the audio device module and the engine for the node's lifetime; the backend borrows the
+   engine. Common `DefaultMedia` and the transport's `MediaTracks` port. First test: a track from `MediaNative`'s
+   factory reaching a second peer with its own id (`camera`/`screen`), which proves the shared factory and the
+   track ids. The statistics parser ([`../webrtc-health.md`](../webrtc-health.md) §3) comes with it.
+4. **Audio**: native audio device module, local and remote audio tracks by id, per-user volume, speaking
+   indicator, GUI call bar and ringing UI, call log rendering, voice channel view.
+5. **Camera, then screen share**, with subscription from `watching` and the GUI renderers.
+6. **Later**: TODO [AV tuning] (codecs, content hint, degradation, `maxBitrate`), the pushed video source with
+   Tablet capture, mobile `media`, TODO [iOS screen share], encoded input and hardware encoding, TURN on relay
+   nodes, SFU, stage channels.
 
-Tests across phase 3: codec round-trips, presence expiry/authorization/multi-device, a fake `Media` for common
-tests, an opt-in two-peer media integration test. Docs with the implementation: the guide (§2 router services and
+Tests across phase 3: codec round-trips (`CallPresence`, `Call`), presence expiry/authorization/multi-device,
+call-log reading (started/ended, crashed and missing nodes, missed call), a fake `MediaNative` for
+`DefaultMedia`, an opt-in two-peer media integration test. Docs with the implementation: the guide (§2 router services
+and
 the `media` service, §3 dependency row, §6 SYSTEM kinds, §8 status), `gui-api.md`, `ArchitectureTest`,
 `PublicApiSurfaceTest`, `GuiApiBoundaryTest`.
