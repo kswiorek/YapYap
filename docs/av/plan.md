@@ -73,27 +73,88 @@ stays the seam; Ktor types stay inside the transport.
 
 ## Phase 3 — AV
 
-The design in [`design.md`](design.md), in this order; tests land with each step.
+The design in [`design.md`](design.md), in small steps. Each step is its own change that leaves the app working
+and all tests green; its tests and the docs it touches land with it. The `voice`/`video`/`screenShare` GUI
+feature flags stay off until the step that makes each one real. Steps 3.1–3.5 need no media at all; 3.6–3.8 add
+media with no user-facing change.
 
-1. **SIGNAL over open WebRTC links** (design §7.3).
-2. **Presence and the call log** (design §4–§6): settle the call API (design §12.1); `CallPresence` codec (with
-   `watching`) and observability profile, `CallCarrier` fan-out/inbound/snapshot, `CallService` with
-   ringing and the single-device rule; the `Call` DAG node (`Joined(first)`/`Left(last)`) written in every room.
-3. **`media` package on desktop** (design §8): `Platform.webRtcEngine()` becomes `Platform.mediaNative()`, which
-   owns the factory, the audio device module and the engine for the node's lifetime; the backend borrows the
-   engine. Common `DefaultMedia` and the transport's `MediaTracks` port. First test: a track from `MediaNative`'s
-   factory reaching a second peer with its own id (`camera`/`screen`), which proves the shared factory and the
-   track ids. The statistics parser ([`../webrtc-health.md`](../webrtc-health.md) §3) comes with it.
-4. **Audio**: native audio device module, local and remote audio tracks by id, per-user volume, speaking
-   indicator, GUI call bar and ringing UI, call log rendering, voice channel view.
-5. **Camera, then screen share**, with subscription from `watching` and the GUI renderers.
-6. **Later**: TODO [AV tuning] (codecs, content hint, degradation, `maxBitrate`), the pushed video source with
-   Tablet capture, mobile `media`, TODO [iOS screen share], encoded input and hardware encoding, TURN on relay
-   nodes, SFU, stage channels.
+### Calls without media
 
-Tests across phase 3: codec round-trips (`CallPresence`, `Call`), presence expiry/authorization/multi-device,
-call-log reading (started/ended, crashed and missing nodes, missed call), a fake `MediaNative` for
-`DefaultMedia`, an opt-in two-peer media integration test. Docs with the implementation: the guide (§2 router services
-and
-the `media` service, §3 dependency row, §6 SYSTEM kinds, §8 status), `gui-api.md`, `ArchitectureTest`,
-`PublicApiSurfaceTest`, `GuiApiBoundaryTest`.
+**3.1 SIGNAL over open WebRTC links** (design §7.3). SIGNAL envelopes go over the WebRTC envelope channel when
+it is open, over Tor otherwise; an ICE restart after a drop still goes over Tor.
+Done when: renegotiation on a live session never touches Tor; the existing WebRTC tests pass.
+
+**3.2 Call wire types** (design §4.1, §6.1). The `CallPresence` SYSTEM kind (with `watching`) and its
+`EnvelopeObservability` profile entry; the `Call` DAG node type (`Joined(first)`/`Left(last)`, one flags byte).
+Codecs only, nothing sends them yet.
+Done when: codec round-trips and decode-bounds tests pass. Docs: the guide's §6 (SYSTEM kinds, DAG node types).
+
+**3.3 Presence** (design §4, §5, §7.2). Router: the `calls` service (`CallCarrier`) — fan-out per account
+including own devices, open links only, inbound as `(account, handle, deviceId)`, `CallPresenceSnapshotProvider`
+on link-up and `announceOnline`, `LOG_OFF` as left. Orchestrator: `CallService` with presence state, expiry,
+authorization against membership, ringing, the single-device rule; the API's control part — `calls`,
+`ringing`, `join`, `leave`, `decline`, `setMuted`, `setDeafened` (flags only for now).
+Done when: unit tests for expiry, authorization, multi-device keying, ringing window, single-device leave,
+snapshot on link-up; two nodes see each other's presence in an integration test. Docs: the guide's §2 (router
+services), `router.md`, `gui-api.md`.
+
+**3.4 Call log** (design §6, §12.4.7). `CallService` writes `Joined(first)`/`Left(last)` in every room;
+`MessageDisplayItem.Call` with duration, `ongoing` and `missed`; unread counts, notifications and search skip
+`Call` nodes.
+Done when: tests for reading the log — a normal call, every row of the missing-nodes table (design §6.3),
+missed call on a device that was offline, multi-device grouping.
+
+**3.5 Call GUI without media.** Live calls in the room list and DM header, join/leave, the incoming-call popup
+with accept/decline, "calling…", the "in this call on another device" banner, call log lines in the timeline (DMs and
+group DMs; nothing in voice channels), the voice channel view showing who sits there.
+Done when: two desktop nodes can start, ring, join and leave a (silent) call and see it in history.
+
+### Media plumbing
+
+**3.6 The `media` skeleton** (design §8.1). `Platform.webRtcEngine()` becomes `Platform.mediaNative()`;
+`JvmMediaNative` owns the factory, the audio device module and the engine for the node's lifetime; the backend
+borrows the engine and closes only its own connections. `DefaultMedia` with the id registry and `devices`;
+`OrchestratorRuntime.media`; `GuiApiBoundaryTest` and `PublicApiSurfaceTest` updated. No tracks used yet.
+Done when: behaviour unchanged, all tests green, `DefaultMedia` tested against a fake `MediaNative`. Docs: the
+guide's §2–§3 (the `media` service and its dependency row), `transport.md`.
+
+**3.7 The statistics parser** ([`../webrtc-health.md`](../webrtc-health.md) §3). Common parser over Ktor's stats
+maps: selected candidate pair, RTT, available bitrate, loss, `audioLevel`. Feeds `CallPeer.quality` and
+connection-quality logging.
+Done when: parser tests on recorded stats maps from the JVM engine.
+
+**3.8 First media test** (design §7.3, §8.1). The transport's `MediaTracks` port, `addTrack` and `trackEvents`,
+`RemoteStreamId` registration. An opt-in integration test (`-PintegrationTests`) sends a track built on
+`MediaNative`'s factory with its own id to a second peer, using a test-only synthetic source so no device is
+needed.
+Done when: the track arrives on the shared factory and its id survives (or the fallback for track ids is
+chosen, design §13.1).
+
+### Features
+
+**3.9 Audio.** The mic published on join and attached to every participant device; remote audio playing out;
+`setMuted`/`setDeafened`/`setTransmitting`/`setUserVolume`/`setUserMuted` through the `CallMedia` port;
+per-user and per-device volume settings; `speaking`; `connection` per peer. GUI: call bar, mute/deafen
+buttons, input/output device and processing settings, per-user volume menu, speaking rings, push-to-talk key.
+`voice` flag on.
+Done when: a two-node desktop voice call works with echo cancellation, and the opt-in integration test covers
+mute and leave.
+
+**3.10 Mic test** (design §12.4.9). `media.micTest` with the loopback call, the level meter and playback in the
+voice settings.
+Done when: it works on desktop, and the no-network case (design §13.3) is checked.
+
+**3.11 Camera.** Camera devices and preview; `publish(CAMERA)`; `watching` in presence; router subscription (`addTrack`
+on first watch, `replaceTrack(null)` on stop); the desktop renderer; auto-watch while the call view is
+visible. `video` flag on.
+Done when: a two-node desktop video call works, and unwatching stops the upload (checked in stats).
+
+**3.12 Screen share.** Screen and window devices, the Wayland portal entry, Go Live, `streaming` flag, "Watch
+stream", the watchers list. `screenShare` flag on.
+Done when: a desktop screen share reaches a watcher on another node, on X11 and on Wayland.
+
+### Later
+
+TODO [AV tuning] (codecs, content hint, degradation, `maxBitrate`), the voice-activity threshold, the pushed video
+source with Tablet capture, mobile `media`, TODO [iOS screen share], encoded input and hardware encoding, TURN on
+relay nodes, SFU, moderation (server mute, move, disconnect), stage channels.
