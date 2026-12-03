@@ -15,10 +15,11 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * The SIGNAL family's outbound half: a WebRTC session-establishment message from our transport
- * to a peer's, sealed and dispatched over Tor. Purely a transport-to-transport pass-through —
- * no outbox row, no account, no retry — one half of the pair with
- * [org.yapyap.routing.inbound.SignalInboundHandler].
+ * The SIGNAL family's outbound half: a WebRTC signaling message from our transport to a peer's,
+ * sealed and dispatched over that session's own envelope channel when it can carry it
+ * (renegotiation of a live session), over Tor otherwise (a new session, an ICE restart, a failed
+ * direct send). Purely a transport-to-transport pass-through — no outbox row, no account, no
+ * retry — one half of the pair with [org.yapyap.routing.inbound.SignalInboundHandler].
  */
 internal class WebRtcSignaler(
     private val ctx: RoutingContext,
@@ -26,9 +27,10 @@ internal class WebRtcSignaler(
 ) {
     /** Subscribes to the transport's outbound signals; the router never hand-pumps them. */
     fun runIn(scope: CoroutineScope): Job = scope.launch {
-        ctx.webRtcTransport.outgoingBootstrapSignals.collect { signal ->
+        ctx.webRtcTransport.outgoingSignals.collect { outgoing ->
+            val signal = outgoing.signal
             try {
-                signal(signal)
+                signal(signal, outgoing.overSession)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -43,7 +45,7 @@ internal class WebRtcSignaler(
         }
     }
 
-    suspend fun signal(signal: WebRtcSignal) {
+    suspend fun signal(signal: WebRtcSignal, overSession: Boolean) {
         val envelope = ctx.envelope(
             packetType = PacketType.SIGNAL,
             target = signal.target,
@@ -52,6 +54,21 @@ internal class WebRtcSignaler(
             expiresAt = ctx.clock.now() + SIGNAL_LIFETIME,
             dispositionRequested = false,
         )
+        if (overSession && ctx.webRtcTransport.hasSession(signal.target)) {
+            try {
+                dispatcher.dispatch(envelope = envelope, transport = RouterTransport.WEBRTC)
+                return
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.debug(
+                    component = LogComponent.ROUTER,
+                    event = LogEvent.OUTBOX_DISPATCH_FAILED,
+                    message = "WebRTC signal not sent on its session; falling back to Tor",
+                    fields = mapOf("target" to signal.target, "error" to e.toString()),
+                )
+            }
+        }
         dispatcher.dispatch(envelope = envelope, transport = RouterTransport.TOR)
     }
 

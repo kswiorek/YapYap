@@ -229,8 +229,9 @@ edge case, since this is history for the user, not state:
   receiver tells camera from screen by the remote track's id. This relies on the msid track id reaching the
   receiver unchanged in native libwebrtc; the first media integration test checks it (§13).
 - **SIGNAL envelopes go over the open WebRTC envelope channel when there is one, and over Tor otherwise.**
-  This makes renegotiation take milliseconds instead of a Tor round trip. An ICE restart after the connection
-  dropped still goes over Tor.
+  This makes renegotiation take milliseconds instead of a Tor round trip. An ICE restart (after the connection
+  dropped, or after a network change) still goes over Tor, on both sides, until the session's envelope channel
+  receives data again; a failed direct send falls back to Tor. Details in [`../transport.md`](../transport.md).
 
 ### 7.4 Security
 

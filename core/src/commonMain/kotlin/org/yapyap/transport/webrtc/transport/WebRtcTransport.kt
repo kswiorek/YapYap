@@ -8,6 +8,7 @@ import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.WebRtcSignal
 import org.yapyap.transport.session.SessionTransport
 import org.yapyap.transport.webrtc.types.FileChannelId
+import org.yapyap.transport.webrtc.types.OutgoingWebRtcSignal
 import org.yapyap.transport.webrtc.types.WebRtcFileChannelEvent
 import org.yapyap.transport.webrtc.types.WebRtcFileFrame
 import org.yapyap.transport.webrtc.types.WebRtcReachability
@@ -30,8 +31,8 @@ internal interface WebRtcTransport : SessionTransport<PeerId> {
      */
     val reachability: StateFlow<WebRtcReachability?>
 
-    // Signaling plane (bootstrap only: OFFER/ANSWER/ICE)
-    val outgoingBootstrapSignals: Flow<WebRtcSignal>
+    /** Signaling plane (OFFER/ANSWER/ICE), each tagged with whether its own session may carry it. */
+    val outgoingSignals: Flow<OutgoingWebRtcSignal>
 
     // Session lifecycle (peer connection), keyed by remote peer; the shared
     // SessionTransport contract (CONNECTED iff hasSession(peer), replayed values are
@@ -55,7 +56,7 @@ internal interface WebRtcTransport : SessionTransport<PeerId> {
     override suspend fun openSession(key: PeerId)
     suspend fun sendEnvelope(targetId: PeerId, envelope: BinaryEnvelope)
     override suspend fun closeSession(key: PeerId)
-    suspend fun handleBootstrapSignal(signal: WebRtcSignal)
+    suspend fun handleSignal(signal: WebRtcSignal)
 
     /**
      * True iff the envelope data channel to [peerId] is open and can carry data immediately.

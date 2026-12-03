@@ -126,7 +126,7 @@ Uses `EnvelopeDispatcher` to send protected `SYSTEM` envelopes. `InboundEnvelope
 **Files:** `routing/inbound/handlers/*.kt`, `routing/inbound/InboundEnvelopeHandler.kt`
 
 - `MessageInboundHandler` — decodes/opens messages, emits to `Router.incomingMessages`
-- `SignalInboundHandler` — opens WebRTC bootstrap signals
+- `SignalInboundHandler` — opens WebRTC signals (arriving over Tor or the session's own channel)
 - `SystemInboundHandler` — decodes/opens system payloads, returns `SystemInboundResult`
 - `FileInboundHandler` — stub until Sprint 5
 
@@ -188,11 +188,13 @@ Owns outbound message send:
 
 **File:** `routing/outbound/WebRtcSignaler.kt`
 
-Owns outbound WebRTC bootstrap signaling over Tor:
+Owns outbound WebRTC signaling:
 
-- `signal(signal)` — protect signal envelope, dispatch via `EnvelopeDispatcher` on `RouterTransport.TOR`
+- `signal(signal, overSession)` — protect the signal envelope and dispatch it via `EnvelopeDispatcher` on
+  `RouterTransport.WEBRTC` when the transport says the session can carry it and the session is open, falling
+  back to `RouterTransport.TOR` when that send fails; on Tor otherwise (see [`transport.md`](transport.md)).
 
-Subscribes to `webRtcTransport.outgoingBootstrapSignals` in its own `runIn(scope)`.
+Subscribes to `webRtcTransport.outgoingSignals` in its own `runIn(scope)`.
 
 ## `DefaultRouter` responsibilities (final)
 

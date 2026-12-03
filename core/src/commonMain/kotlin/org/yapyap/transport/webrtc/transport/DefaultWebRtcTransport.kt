@@ -26,6 +26,7 @@ import org.yapyap.protocol.envelopes.WebRtcSignalKind
 import org.yapyap.transport.TransportException
 import org.yapyap.transport.webrtc.backend.WebRtcBackend
 import org.yapyap.transport.webrtc.types.FileChannelId
+import org.yapyap.transport.webrtc.types.OutgoingWebRtcSignal
 import org.yapyap.transport.webrtc.types.WebRtcEnvelopeFrame
 import org.yapyap.transport.webrtc.types.WebRtcFileChannelEvent
 import org.yapyap.transport.webrtc.types.WebRtcFileFrame
@@ -42,13 +43,13 @@ internal class DefaultWebRtcTransport(
     private val incomingFileFrameFlow = MutableSharedFlow<WebRtcFileFrame>(extraBufferCapacity = 256)
     private val fileChannelEventFlow = MutableSharedFlow<WebRtcFileChannelEvent>(extraBufferCapacity = 64)
     private val sessionStateMap = MutableStateFlow<Map<PeerId, WebRtcSessionState>>(emptyMap())
-    private val outgoingBootstrapSignalFlow = MutableSharedFlow<WebRtcSignal>(extraBufferCapacity = 64)
+    private val outgoingSignalFlow = MutableSharedFlow<OutgoingWebRtcSignal>(extraBufferCapacity = 64)
 
     override val incomingEnvelopes: Flow<WebRtcIncomingEnvelope> = incomingEnvelopeFlow.asSharedFlow()
     override val incomingFileFrames: Flow<WebRtcFileFrame> = incomingFileFrameFlow.asSharedFlow()
     override val fileChannelEvents: Flow<WebRtcFileChannelEvent> = fileChannelEventFlow.asSharedFlow()
     override val sessionStates: StateFlow<Map<PeerId, WebRtcSessionState>> = sessionStateMap.asStateFlow()
-    override val outgoingBootstrapSignals: Flow<WebRtcSignal> = outgoingBootstrapSignalFlow.asSharedFlow()
+    override val outgoingSignals: Flow<OutgoingWebRtcSignal> = outgoingSignalFlow.asSharedFlow()
     override val reachability: StateFlow<WebRtcReachability?> get() = backend.reachability
 
     private var started = false
@@ -84,7 +85,7 @@ internal class DefaultWebRtcTransport(
         backendSignalJob = localScope.launch(start = CoroutineStart.UNDISPATCHED) {
             backend.outgoingSignals
                 .onStart { backendSignalsCollectorReady.complete(Unit) }
-                .collect { signal -> outgoingBootstrapSignalFlow.emit(signal) }
+                .collect { signal -> outgoingSignalFlow.emit(signal) }
         }
 
         backendDataJob = localScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -244,7 +245,7 @@ internal class DefaultWebRtcTransport(
     override suspend fun awaitBufferedBelow(channel: FileChannelId, thresholdBytes: Long) =
         backend.awaitBufferedBelow(channel, thresholdBytes)
 
-    override suspend fun handleBootstrapSignal(signal: WebRtcSignal) {
+    override suspend fun handleSignal(signal: WebRtcSignal) {
         val local = requireNotNull(localDevice) { "Local device is not available" }
         if (signal.target != local) {
             throw TransportException.WebRtcException.WrongTargetException(signal.target)

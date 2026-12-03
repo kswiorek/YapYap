@@ -56,7 +56,9 @@ is null and it shows in the main chat, even if its author posted it inside a thr
 when an upgrade makes it readable and reprojection (§4) rewrites the row.
 
 Unreadable **event** bodies (`GLOBAL_EVENT`, `ROOM_EVENT`) are still rejected with `DECODE_FAILED`: folding
-around an event the device cannot interpret could silently change identity or membership state.
+around an event the device cannot interpret could silently change identity or membership state. So are unknown
+`CALL` body versions (a call log entry, [`av/design.md`](av/design.md) §6): shown as a message from a newer
+version it would mislead, and it carries nothing a device needs beyond the header.
 
 ## 3. Transient bytes
 

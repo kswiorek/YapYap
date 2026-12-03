@@ -183,7 +183,7 @@ class DagPayloadFormatTest {
 
     @Test
     fun decode_unknownTypeByte_fails() {
-        for (value in listOf(0, 4, 0x10)) {
+        for (value in listOf(0, 5, 0x10)) {
             val bytes = text().encode().also { it[2] = value.toByte() }
 
             assertFailsWith<IllegalStateException>("type $value") { DagPayload.decode(bytes) }

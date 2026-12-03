@@ -1,11 +1,14 @@
 package org.yapyap.protocol.envelopes
 
+import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PacketType
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.SyncId
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -119,6 +122,102 @@ class SystemEnvelopeCodecTest {
     fun systemPayload_logOff_encodeDecode_roundTrip() {
         val decoded = SystemPayload.LogOff.decode(SystemPayload.LogOff.encode())
         assertEquals(SystemPayload.LogOff, decoded)
+    }
+
+    @Test
+    fun systemPayload_callPresence_joinedWithAllFlagsAndWatching_encodeDecode_roundTrip() {
+        val original = SystemPayload.CallPresence(
+            roomId = RoomId(Uuid.random()),
+            state = CallPresenceState.JOINED,
+            joinedAgoMillis = 12_345L,
+            flags = CallFlags(muted = true, deafened = true, camera = true, streaming = true),
+            watching = listOf(
+                CallWatch(AccountId("alice"), setOf(WatchedSource.CAMERA)),
+                CallWatch(AccountId("bob"), setOf(WatchedSource.CAMERA, WatchedSource.SCREEN)),
+            ),
+            intervalMillis = 15_000,
+        )
+        val decoded = SystemPayload.CallPresence.decode(original.encode())
+        assertEquals(original, decoded)
+        assertContentEquals(original.encode(), decoded.encode())
+        assertTrue(SystemPayload.decode(original.encode()) is SystemPayload.CallPresence)
+    }
+
+    @Test
+    fun systemPayload_callPresence_leftWithEmptyWatching_encodeDecode_roundTrip() {
+        val original = SystemPayload.CallPresence(
+            roomId = RoomId(Uuid.random()),
+            state = CallPresenceState.LEFT,
+            joinedAgoMillis = 0L,
+            flags = CallFlags(),
+            watching = emptyList(),
+            intervalMillis = 15_000,
+        )
+        val decoded = SystemPayload.CallPresence.decode(original.encode())
+        assertEquals(original, decoded)
+    }
+
+    @Test
+    fun systemPayload_callPresence_decode_ignoresUnknownFlagBits() {
+        val original = SystemPayload.CallPresence(
+            roomId = RoomId(Uuid.random()),
+            state = CallPresenceState.JOINED,
+            joinedAgoMillis = 1L,
+            flags = CallFlags(muted = true),
+            watching = emptyList(),
+            intervalMillis = 15_000,
+        )
+        val encoded = original.encode().copyOf()
+        // layout: kind(1) + roomId(16) + state(1) + joinedAgo(8) + flags(1) + ...
+        encoded[1 + 16 + 1 + 8] = 0xF1.toByte()
+        val decoded = SystemPayload.CallPresence.decode(encoded)
+        assertEquals(CallFlags(muted = true), decoded.flags)
+    }
+
+    @Test
+    fun systemPayload_callPresence_decode_rejectsUnknownStateByte() {
+        val original = SystemPayload.CallPresence(
+            roomId = RoomId(Uuid.random()),
+            state = CallPresenceState.JOINED,
+            joinedAgoMillis = 1L,
+            flags = CallFlags(),
+            watching = emptyList(),
+            intervalMillis = 15_000,
+        )
+        val encoded = original.encode().copyOf()
+        encoded[1 + 16] = 9
+        assertFailsWith<IllegalStateException> { SystemPayload.CallPresence.decode(encoded) }
+    }
+
+    @Test
+    fun systemPayload_callPresence_decode_rejectsWatchEntryWithZeroSourcesByte() {
+        val original = SystemPayload.CallPresence(
+            roomId = RoomId(Uuid.random()),
+            state = CallPresenceState.JOINED,
+            joinedAgoMillis = 1L,
+            flags = CallFlags(),
+            watching = listOf(CallWatch(AccountId("alice"), setOf(WatchedSource.CAMERA))),
+            intervalMillis = 15_000,
+        )
+        val encoded = original.encode().copyOf()
+        // sources byte follows the account string: kind(1) + roomId(16) + state(1) +
+        // joinedAgo(8) + flags(1) + count(4) + strlen(2) + id bytes
+        val sourcesOffset = 1 + 16 + 1 + 8 + 1 + 4 + 2 + "alice".length
+        encoded[sourcesOffset] = 0
+        assertFailsWith<IllegalArgumentException> { SystemPayload.CallPresence.decode(encoded) }
+    }
+
+    @Test
+    fun systemPayload_callPresence_decode_rejectsTrailingBytes() {
+        val original = SystemPayload.CallPresence(
+            roomId = RoomId(Uuid.random()),
+            state = CallPresenceState.LEFT,
+            joinedAgoMillis = 0L,
+            flags = CallFlags(),
+            watching = emptyList(),
+            intervalMillis = 15_000,
+        )
+        assertFailsWith<IllegalArgumentException> { SystemPayload.CallPresence.decode(original.encode() + byteArrayOf(0)) }
     }
 
     @Test

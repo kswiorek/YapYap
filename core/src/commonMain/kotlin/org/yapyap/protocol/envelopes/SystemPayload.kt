@@ -1,7 +1,9 @@
 package org.yapyap.protocol.envelopes
 
+import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.ByteReader
 import org.yapyap.protocol.ByteWriter
+import org.yapyap.protocol.MAX_CALL_WATCHING
 import org.yapyap.protocol.MAX_PING_ROOMS
 import org.yapyap.protocol.MAX_WIRE_ID_LIST
 import org.yapyap.protocol.MessageId
@@ -132,6 +134,72 @@ internal sealed interface SystemPayload {
         }
     }
 
+    data class CallPresence(
+        val roomId: RoomId,
+        val state: CallPresenceState,
+        val joinedAgoMillis: Long,
+        val flags: CallFlags,
+        val watching: List<CallWatch>,
+        val intervalMillis: Int,
+    ) : SystemPayload {
+        init {
+            require(joinedAgoMillis >= 0) { "joinedAgoMillis must be >= 0" }
+            require(intervalMillis > 0) { "intervalMillis must be > 0" }
+            require(watching.size <= MAX_CALL_WATCHING) { "watching exceeds $MAX_CALL_WATCHING" }
+            require(watching.map { it.account }.toSet().size == watching.size) { "duplicate watching account" }
+        }
+
+        override val kind: SystemEnvelopeKind = SystemEnvelopeKind.CALL_PRESENCE
+
+        override fun encode(): ByteArray {
+            val writer = ByteWriter(1 + Uuid.SIZE_BYTES + 1 + 8 + 1 + 4 + watching.sumOf { 2 + it.account.id.length + 1 } + 4)
+            writer.writeByte(kind.wireValue)
+            writer.writeUuid(roomId.value)
+            writer.writeByte(state.wireValue)
+            writer.writeLong(joinedAgoMillis)
+            writer.writeByte(flags.toWire())
+            writer.writeInt(watching.size)
+            watching.forEach {
+                writer.writeString(it.account.id)
+                writer.writeByte(it.toWire())
+            }
+            writer.writeInt(intervalMillis)
+            return writer.toByteArray()
+        }
+
+        companion object {
+            fun decode(bytes: ByteArray): CallPresence {
+                val reader = ByteReader(bytes)
+                require(SystemEnvelopeKind.fromWireValue(reader.readByte()) == SystemEnvelopeKind.CALL_PRESENCE) {
+                    "Expected CALL_PRESENCE payload kind"
+                }
+                val roomId = RoomId(reader.readUuid())
+                val state = CallPresenceState.fromWireValue(reader.readByte())
+                val joinedAgoMillis = reader.readLong()
+                val flags = CallFlags.fromWire(reader.readByte())
+                val count = reader.readCount(MAX_CALL_WATCHING, 4)
+                val watching = List(
+                    count,
+                    init = {
+                        val account = AccountId(reader.readString())
+                        val sources = reader.readByte()
+                        CallWatch.fromWire(account, sources)
+                    },
+                )
+                val intervalMillis = reader.readInt()
+                reader.requireFullyRead()
+                return CallPresence(
+                    roomId = roomId,
+                    state = state,
+                    joinedAgoMillis = joinedAgoMillis,
+                    flags = flags,
+                    watching = watching,
+                    intervalMillis = intervalMillis,
+                )
+            }
+        }
+    }
+
     data class Ping(
         val pingId: Uuid,
         /**
@@ -226,6 +294,7 @@ internal sealed interface SystemPayload {
                 SystemEnvelopeKind.TYPING_INDICATOR -> TypingIndicator.decode(bytes)
                 SystemEnvelopeKind.PING -> Ping.decode(bytes)
                 SystemEnvelopeKind.LOG_OFF -> LogOff.decode(bytes)
+                SystemEnvelopeKind.CALL_PRESENCE -> CallPresence.decode(bytes)
             }
         }
     }
@@ -239,7 +308,8 @@ internal enum class SystemEnvelopeKind(val wireValue: Byte) {
     // sealed MESSAGE-family content (SyncPayload.Request). Do not reuse these values.
     TYPING_INDICATOR(5),
     PING(6),
-    LOG_OFF(7);
+    LOG_OFF(7),
+    CALL_PRESENCE(8);
 
     companion object {
         fun fromWireValue(value: Byte): SystemEnvelopeKind =

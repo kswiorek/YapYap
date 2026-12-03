@@ -59,7 +59,8 @@ internal object EnvelopeObservability {
 
     /**
      * SYSTEM packets are header-only and only hop-signed: ACK/NACK, pings with their room
-     * frontiers, typing and log-off are all readable by the hop's receiver, which is always the
+     * frontiers, typing, log-off and call presence (who is in a room's call, their flags and
+     * who watches whom) are all readable by the hop's receiver, which is always the
      * packet's target (SYSTEM is never relayed).
      */
     val systemHeader = ObservabilityProfile(
@@ -74,6 +75,10 @@ internal object EnvelopeObservability {
             "pingId" to FieldSensitivity.ROUTING_VISIBLE,
             "selfReportedAvailability" to FieldSensitivity.ROUTING_VISIBLE,
             "roomFrontiers" to FieldSensitivity.ROUTING_VISIBLE,
+            "callState" to FieldSensitivity.ROUTING_VISIBLE,
+            "joinedAgoMillis" to FieldSensitivity.ROUTING_VISIBLE,
+            "callFlags" to FieldSensitivity.ROUTING_VISIBLE,
+            "watching" to FieldSensitivity.ROUTING_VISIBLE,
         ),
     )
 
