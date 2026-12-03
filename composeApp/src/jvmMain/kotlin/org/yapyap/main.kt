@@ -72,7 +72,6 @@ import yapyap.composeapp.generated.resources.window_title_local_namespace
 import java.awt.MouseInfo
 import java.awt.Point
 import java.awt.Rectangle
-import java.awt.Toolkit
 import java.awt.event.MouseEvent
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
@@ -101,9 +100,6 @@ import java.awt.Window as AwtWindow
  * window manager.
  */
 fun main(args: Array<String>) {
-    // Before anything touches AWT: the toolkit and the app id are read once, when AWT first loads.
-    preferWaylandToolkit()
-    if (System.getProperty("awt.app.id") == null) System.setProperty("awt.app.id", APP_ID)
     if (args.any { it == "--help" || it == "-h" }) {
         println(DESKTOP_ARGS_USAGE)
         return
@@ -205,13 +201,7 @@ fun main(args: Array<String>) {
                                     title = title,
                                     isMaximized = isMaximized,
                                     onMinimize = { windowState.isMinimized = true },
-                                    // JBR's Wayland border would take the presses at the window's corner: it is off
-                                    // while the pointer is over the caption buttons, so they reach the corner.
-                                    onCaptionHover = { inside -> if (waylandToolkit) window.isResizable = !inside },
                                     onToggleMax = {
-                                        // A frame that is not resizable pins its size limits to its size at the next
-                                        // resize, which would keep it from restoring: resizable again first.
-                                        if (waylandToolkit) window.isResizable = true
                                         windowState.placement = if (windowState.placement ==
                                             WindowPlacement.Maximized
                                         ) {
@@ -232,8 +222,7 @@ fun main(args: Array<String>) {
                         }
                         WithUiZoom(uiPrefs) {
                             // A maximized window has no edges to drag: the bar and content reach the screen edge.
-                            // On Wayland JBR's own border resizes natively (the app cannot move its window there).
-                            if (!isMaximized && !waylandToolkit) ResizeOverlay(resizer)
+                            if (!isMaximized) ResizeOverlay(resizer)
                         }
                     }
                 }
@@ -243,33 +232,6 @@ fun main(args: Array<String>) {
 }
 
 private val SHUTDOWN_TIMEOUT = 20.seconds
-
-/**
- * In a Wayland session on the JetBrains Runtime, runs on its native Wayland toolkit instead of XWayland.
- * XWayland places windows in whole X pixels after scaling, so with fractional scaling a maximized window can
- * stop a fraction of a pixel short of the screen edge, where clicks fall through to the window below.
- * An explicit `-Dawt.toolkit.name` wins (`XToolkit` opts out); another JDK has no Wayland toolkit.
- */
-private fun preferWaylandToolkit() {
-    if (System.getProperty("awt.toolkit.name") != null) return
-    if (System.getenv("WAYLAND_DISPLAY").isNullOrEmpty()) return
-    val available = runCatching { Class.forName(WAYLAND_TOOLKIT_CLASS, false, null) }.isSuccess
-    if (available) System.setProperty("awt.toolkit.name", "WLToolkit")
-}
-
-private const val WAYLAND_TOOLKIT_CLASS = "sun.awt.wl.WLToolkit"
-
-/**
- * The Wayland app id of the window (JBR's `awt.app.id`), which the desktop shows as the app's name and
- * groups windows by; without it JBR falls back to the Java command line and the desktop shows "Java".
- */
-private const val APP_ID = "YapYap"
-
-/**
- * True on JBR's Wayland toolkit. It gives an undecorated, resizable frame its own 5 px interactive resize
- * border on every side (hard-coded, off while maximized or not resizable), which resizes natively.
- */
-private val waylandToolkit: Boolean by lazy { Toolkit.getDefaultToolkit().javaClass.name == WAYLAND_TOOLKIT_CLASS }
 
 private val TITLE_BAR_HEIGHT = 32.dp
 
@@ -389,7 +351,6 @@ private fun TitleBar(
     onMinimize: () -> Unit,
     onToggleMax: () -> Unit,
     onClose: () -> Unit,
-    onCaptionHover: (inside: Boolean) -> Unit,
 ) {
     val colors = yapColors
     val isMac = captionPlatform == CaptionPlatform.Mac
@@ -414,7 +375,7 @@ private fun TitleBar(
             )
         }
         if (!isMac) {
-            Row(Modifier.fillMaxHeight().onHoverChange(onCaptionHover)) {
+            Row(Modifier.fillMaxHeight()) {
                 TitleButton(CaptionKind.Minimize, isMaximized, onMinimize)
                 TitleButton(CaptionKind.MaximizeRestore, isMaximized, onToggleMax)
                 TitleButton(CaptionKind.Close, isMaximized, onClose, hoverDanger = true)
@@ -471,19 +432,6 @@ private fun Modifier.nativeTitleBarHitTest(titleBar: WindowDecorations.CustomTit
                 if (claimed && event.type == PointerEventType.Press) inControl = true
                 titleBar.forceHitTest(claimed || inControl)
                 if (event.type == PointerEventType.Release) inControl = false
-            }
-        }
-    }
-
-/** Calls [onChange] with true when the pointer enters this element and false when it leaves. */
-private fun Modifier.onHoverChange(onChange: (Boolean) -> Unit): Modifier =
-    pointerInput(onChange) {
-        awaitPointerEventScope {
-            while (true) {
-                when (awaitPointerEvent().type) {
-                    PointerEventType.Enter -> onChange(true)
-                    PointerEventType.Exit -> onChange(false)
-                }
             }
         }
     }

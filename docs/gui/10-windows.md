@@ -24,15 +24,12 @@ Reference: the live Discord client (screenshots in `assets/screens/`, geometry f
     - Windows: the window keeps its OS frame and the bar is merged into it (`WindowDecorations.CustomTitleBar`).
       Windows draws the caption buttons (Snap Layouts on maximize) and owns move, Aero Snap, double-click
       maximize and the resize borders; the bar only tells it which spots are title bar.
-    - Linux: in a Wayland session the app runs on JBR's native Wayland toolkit (`WLToolkit`, picked in `main()`
-      before AWT loads; `-Dawt.toolkit.name=XToolkit` opts out). Under XWayland, fractional scaling left a
-      maximized window a fraction of a pixel short of the screen edge, where clicks fell through to the window
-      below. A title-bar drag is handed to the compositor (`WindowMove`): snapping, edge gestures and moving
-      partly off screen behave as for a native window. JBR gives the floating window a native 5 px resize
-      border on every side; it is switched off while the pointer is over the caption buttons, so they own the
-      window's top corners. On X11 the app's own resize strips cover the left, right and bottom edges below
-      the title bar. A maximized window has no resize border.
-      The window's Wayland app id is `YapYap` (`awt.app.id`), the name the desktop shows and groups it by.
+  - Linux: the app runs under X11 (XWayland in a Wayland session). JBR's Wayland toolkit (`WLToolkit`) is
+    not usable yet: Skiko cannot attach its drawing surface to a Wayland window, so the window never shows.
+    A title-bar drag is handed to the window manager (`WindowMove`): snapping, edge gestures and moving
+    partly off screen behave as for a native window. The app's own resize strips cover the left, right and
+    bottom edges below the title bar, so the caption buttons own the bar up to the window's top corners.
+    A maximized window has no resize border.
     - On another JDK, or where the runtime reports no support, the app moves and resizes the window itself.
       `--native-titlebar` uses the OS frame instead.
 - macOS: keep native traffic lights at the left, inset 76 dp; the rail starts below them.
