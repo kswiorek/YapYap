@@ -14,6 +14,7 @@ import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.routing.call.port.CallPresenceSnapshotProvider
@@ -31,16 +32,16 @@ import kotlin.coroutines.cancellation.CancellationException
  * The router's call service (docs/av/design.md §4.2–§4.3). Today it carries call presence: fanned
  * out per account to every device with an open link, received per sending device under an opaque
  * [CallHandle], and re-sent to a device when its link comes up so a late arrival sees the call at
- * once. Later it also carries media per participant, resolved from the handle to its device.
+ * once. Media goes through [media], which resolves each handle to its device.
  */
 internal class CallPresenceService(
     private val ctx: RoutingContext,
     private val lifecycle: RouterLifecycle,
     private val systemSender: SystemSender,
     private val snapshots: CallPresenceSnapshotProvider,
+    private val handles: CallHandles,
+    private val media: CallMediaRouter,
 ) : CallCarrier, CallPresenceInbound, RouterService {
-
-    private val handles = CallHandles()
     private val inboundMutable = MutableSharedFlow<CallInbound>(extraBufferCapacity = 64)
 
     override val inbound: SharedFlow<CallInbound> = inboundMutable.asSharedFlow()
@@ -71,6 +72,8 @@ internal class CallPresenceService(
         }
     }
 
+    override fun setOutgoingMedia(routes: Map<LocalSourceId, Set<CallHandle>>) = media.setRoutes(routes)
+
     override suspend fun onCallPresence(source: PeerId, presence: SystemPayload.CallPresence) {
         val account = ctx.devices.getAccountIdForDevice(source) ?: return
         inboundMutable.emit(
@@ -90,7 +93,7 @@ internal class CallPresenceService(
         inboundMutable.emit(CallInbound.LoggedOff(account, handle))
     }
 
-    override fun runIn(scope: CoroutineScope): List<Job> = listOf(
+    override fun runIn(scope: CoroutineScope): List<Job> = media.runIn(scope) + listOf(
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             ctx.peerLinks.linkUps.collect { up ->
                 try {

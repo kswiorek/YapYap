@@ -3,6 +3,7 @@ package org.yapyap.transport.webrtc.transport
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.mapNotNull
+import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.WebRtcSignal
@@ -12,6 +13,7 @@ import org.yapyap.transport.webrtc.types.OutgoingWebRtcSignal
 import org.yapyap.transport.webrtc.types.WebRtcFileChannelEvent
 import org.yapyap.transport.webrtc.types.WebRtcFileFrame
 import org.yapyap.transport.webrtc.types.WebRtcReachability
+import org.yapyap.transport.webrtc.types.WebRtcRemoteStreamEvent
 import org.yapyap.transport.webrtc.types.WebRtcSessionState
 
 
@@ -76,6 +78,15 @@ internal interface WebRtcTransport : SessionTransport<PeerId> {
      * low-threshold event, with a periodic re-read of the live amount as a safety net.
      */
     suspend fun awaitBufferedBelow(channel: FileChannelId, thresholdBytes: Long)
+
+    /** Streams peers send us, started and ended (docs/av/design.md §8.6); only their ids leave the backend. */
+    val remoteStreamEvents: Flow<WebRtcRemoteStreamEvent>
+
+    /** Sends [source] to [target] on its open session; as the backend's `attachTrack` does. */
+    suspend fun attachTrack(target: PeerId, source: LocalSourceId)
+
+    /** Pauses sending [source] to [target]; as the backend's `detachTrack` does. */
+    suspend fun detachTrack(target: PeerId, source: LocalSourceId)
 }
 
 internal data class WebRtcIncomingEnvelope(

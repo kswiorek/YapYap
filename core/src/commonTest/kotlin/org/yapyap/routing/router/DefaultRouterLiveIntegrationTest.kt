@@ -18,6 +18,7 @@ import kotlinx.io.files.SystemTemporaryDirectory
 import org.yapyap.crypto.e2ee.testTransportLimits
 import org.yapyap.logging.AppLog
 import org.yapyap.orchestrator.OrchestratorConfig
+import org.yapyap.orchestrator.call.RecordingCallMedia
 import org.yapyap.orchestrator.fold.room.RoomStateChange
 import org.yapyap.orchestrator.runtime.call.DefaultCallService
 import org.yapyap.orchestrator.runtime.call.JoinResult
@@ -283,6 +284,7 @@ class DefaultRouterLiveIntegrationTest {
         val serviceScope = CoroutineScope(SupervisorJob())
         val aliceService = DefaultCallService(
             carrier = aliceRouter.calls,
+            media = RecordingCallMedia(),
             log = { _, _, _ -> }, // the call log is not under test here
             localCall = aliceLocalCall,
             roomRepository = callRoomRepository(room, aliceAccount, bobAccount),
@@ -293,6 +295,7 @@ class DefaultRouterLiveIntegrationTest {
         )
         val bobService = DefaultCallService(
             carrier = bobRouter.calls,
+            media = RecordingCallMedia(),
             log = { _, _, _ -> }, // the call log is not under test here
             localCall = bobLocalCall,
             roomRepository = callRoomRepository(room, aliceAccount, bobAccount),

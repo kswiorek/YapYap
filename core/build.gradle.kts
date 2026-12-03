@@ -180,6 +180,7 @@ tasks.withType<AbstractTestTask>().configureEach {
             excludeTestsMatching("*JvmEncryptedDriverFactoryIntegrationTest")
             excludeTestsMatching("*OrchestratorLoopbackBootTest")
             excludeTestsMatching("*MediaTrackIntegrationTest")
+            excludeTestsMatching("*CallAudioLiveIntegrationTest")
         }
     }
 }

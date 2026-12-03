@@ -49,7 +49,8 @@ internal class JvmPlatform(
     override fun driverFactory(masterKey: ByteArray, databaseFile: Path): DriverFactory =
         JvmEncryptedDriverFactory(databaseFile, masterKey)
 
-    override fun mediaNative(): MediaNative = JvmMediaNative()
+    override fun mediaNative(withSound: Boolean): MediaNative =
+        JvmMediaNative(JvmMediaNative.audioModule(withSound))
 
     override fun logger(logDirectory: Path): AppLogger = JvmAppLogger(logDirectory = logDirectory)
 

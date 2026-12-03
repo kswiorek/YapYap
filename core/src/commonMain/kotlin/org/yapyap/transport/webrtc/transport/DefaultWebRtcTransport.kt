@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.WebRtcSignal
@@ -31,6 +32,7 @@ import org.yapyap.transport.webrtc.types.WebRtcEnvelopeFrame
 import org.yapyap.transport.webrtc.types.WebRtcFileChannelEvent
 import org.yapyap.transport.webrtc.types.WebRtcFileFrame
 import org.yapyap.transport.webrtc.types.WebRtcReachability
+import org.yapyap.transport.webrtc.types.WebRtcRemoteStreamEvent
 import org.yapyap.transport.webrtc.types.WebRtcSessionEvent
 import org.yapyap.transport.webrtc.types.WebRtcSessionPhase
 import org.yapyap.transport.webrtc.types.WebRtcSessionState
@@ -244,6 +246,12 @@ internal class DefaultWebRtcTransport(
 
     override suspend fun awaitBufferedBelow(channel: FileChannelId, thresholdBytes: Long) =
         backend.awaitBufferedBelow(channel, thresholdBytes)
+
+    override val remoteStreamEvents: Flow<WebRtcRemoteStreamEvent> get() = backend.remoteStreamEvents
+
+    override suspend fun attachTrack(target: PeerId, source: LocalSourceId) = backend.attachTrack(target, source)
+
+    override suspend fun detachTrack(target: PeerId, source: LocalSourceId) = backend.detachTrack(target, source)
 
     override suspend fun handleSignal(signal: WebRtcSignal) {
         val local = requireNotNull(localDevice) { "Local device is not available" }

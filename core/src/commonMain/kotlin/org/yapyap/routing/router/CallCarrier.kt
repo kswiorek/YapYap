@@ -2,6 +2,7 @@ package org.yapyap.routing.router
 
 import kotlinx.coroutines.flow.Flow
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.envelopes.SystemPayload
 
 /**
@@ -19,4 +20,11 @@ internal interface CallCarrier {
      * would be stale on arrival, and the link-up snapshot ([CallPresenceSnapshotProvider]) catches them up.
      */
     suspend fun sendPresence(targets: Collection<AccountId>, presence: SystemPayload.CallPresence)
+
+    /**
+     * Which local sources to send to whom (docs/av/design.md §7.3): each source goes to the devices behind its
+     * handles and to no other device. The latest routes replace the previous ones, and the router keeps them
+     * applied as direct sessions come and go (opening one where needed); empty routes send nothing.
+     */
+    fun setOutgoingMedia(routes: Map<LocalSourceId, Set<CallHandle>>)
 }

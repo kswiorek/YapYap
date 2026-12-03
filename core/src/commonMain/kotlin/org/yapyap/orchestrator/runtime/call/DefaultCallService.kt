@@ -14,10 +14,13 @@ import org.yapyap.crypto.identity.LocalIdentity
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.media.AudioOptions
+import org.yapyap.media.CallMedia
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.fold.room.RoomStateChange
 import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
@@ -29,6 +32,7 @@ import org.yapyap.protocol.envelopes.WatchedSource
 import org.yapyap.routing.router.CallCarrier
 import org.yapyap.routing.router.CallHandle
 import org.yapyap.routing.router.CallInbound
+import kotlin.concurrent.Volatile
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -44,9 +48,15 @@ import kotlin.time.Instant
  *
  * A one-second tick expires silent participants (~2.5x their announced cadence) and ends ringing windows;
  * every change also recomputes the public views at once.
+ *
+ * Media (§12.4): joining opens the microphone through [media] and the router sends it to every other device in
+ * the call ([CallCarrier.setOutgoingMedia], recomputed with the views); mute turns the microphone off, deafen and
+ * being in no call stop received audio, and leaving closes the microphone. A device with no microphone joins
+ * listen-only.
  */
 internal class DefaultCallService(
     private val carrier: CallCarrier,
+    private val media: CallMedia,
     private val log: CallLog,
     private val localCall: LocalCallState,
     private val roomRepository: RoomRepository,
@@ -75,6 +85,10 @@ internal class DefaultCallService(
     private val declined = mutableSetOf<RoomId>()
     private var selfMuted = false
     private var selfDeafened = false
+
+    // The current call's microphone; written under [ownMutex], read by [publish].
+    @Volatile
+    private var mic: LocalSourceId? = null
 
     private val callsFlow = MutableStateFlow<Map<RoomId, RoomCall>>(emptyMap())
     override val calls: StateFlow<Map<RoomId, RoomCall>> = callsFlow.asStateFlow()
@@ -138,6 +152,8 @@ internal class DefaultCallService(
             }
             localCall.set(own)
             AppLog.info(LogComponent.CALLS, LogEvent.CALL_JOINED, "Joined call", mapOf("roomId" to roomId))
+            mic = media.openMic(AudioOptions())
+            applyFlags(own.flags)
             announce(own, CallPresenceState.JOINED)
             guarded("call log") { log.write(roomId, CallChange.JOINED, boundary = first) }
             refreshJob = scope?.launch { refresh(roomId) }
@@ -155,6 +171,10 @@ internal class DefaultCallService(
     private suspend fun leaveLocked(logged: Boolean = true) {
         val own = localCall.own.value ?: return
         localCall.set(null)
+        carrier.setOutgoingMedia(emptyMap())
+        mic?.let { media.closeSource(it) }
+        mic = null
+        media.setReceivingAudio(false)
         refreshJob?.cancel()
         refreshJob = null
         AppLog.info(LogComponent.CALLS, LogEvent.CALL_LEFT, "Left call", mapOf("roomId" to own.roomId))
@@ -186,10 +206,17 @@ internal class DefaultCallService(
             val updated = own.copy(flags = mutex.withLock { selfFlagsLocked() })
             if (updated != own) {
                 localCall.set(updated)
+                applyFlags(updated.flags)
                 announce(updated, CallPresenceState.JOINED)
             }
         }
         publish()
+    }
+
+    /** Mute turns our microphone off; deafen stops received audio. Under [ownMutex], while in a call. */
+    private fun applyFlags(flags: CallFlags) {
+        mic?.let { media.setSourceEnabled(it, enabled = !flags.muted) }
+        media.setReceivingAudio(!flags.deafened)
     }
 
     private fun selfFlagsLocked(): CallFlags = CallFlags(muted = selfMuted || selfDeafened, deafened = selfDeafened)
@@ -315,6 +342,10 @@ internal class DefaultCallService(
             currentFlow.value = own?.let {
                 CurrentCall(it.roomId, SelfCallState(muted = it.flags.muted, deafened = it.flags.deafened))
             }
+            // Our microphone goes to every other device in our call; with no call or no mic, nothing is sent.
+            val source = mic
+            val targets = own?.let { remotes[it.roomId]?.keys?.toSet() }.orEmpty()
+            carrier.setOutgoingMedia(if (source != null && targets.isNotEmpty()) mapOf(source to targets) else emptyMap())
         }
     }
 

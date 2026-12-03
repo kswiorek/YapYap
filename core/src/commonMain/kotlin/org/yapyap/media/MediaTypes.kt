@@ -19,3 +19,10 @@ public data class MediaDevice(
     val kind: MediaDeviceKind,
     val label: String,
 )
+
+/** Audio processing for a captured source; all on by default, as calls want them. */
+internal data class AudioOptions(
+    val echoCancellation: Boolean = true,
+    val noiseSuppression: Boolean = true,
+    val autoGainControl: Boolean = true,
+)

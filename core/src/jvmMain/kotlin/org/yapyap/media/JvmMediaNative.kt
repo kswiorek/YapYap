@@ -4,26 +4,37 @@ import dev.onvoid.webrtc.PeerConnectionFactory
 import dev.onvoid.webrtc.media.Device
 import dev.onvoid.webrtc.media.DeviceChangeListener
 import dev.onvoid.webrtc.media.MediaDevices
+import dev.onvoid.webrtc.media.MediaStreamTrack
+import dev.onvoid.webrtc.media.audio.AudioDeviceModule
+import dev.onvoid.webrtc.media.audio.AudioDeviceModuleBase
+import dev.onvoid.webrtc.media.audio.HeadlessAudioDeviceModule
 import io.ktor.client.webrtc.*
+import io.ktor.client.webrtc.media.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
+import org.yapyap.logging.AppLog
+import org.yapyap.logging.LogComponent
+import org.yapyap.logging.LogEvent
+import org.yapyap.protocol.envelopes.MediaRole
+import dev.onvoid.webrtc.media.audio.AudioOptions as NativeAudioOptions
 
 /**
- * The desktop media stack: Ktor's JVM engine on the webrtc-java [factory] this object owns, and the devices
- * webrtc-java lists. Local tracks must be built on [factory] (docs/av/design.md §8.1). No device track is opened
- * yet (Ktor's default track factory would open the default microphone); closing it closes the engine and
- * disposes the factory.
+ * The desktop media stack: Ktor's JVM engine on a webrtc-java [factory] this object owns, built around
+ * [audioModule], and the devices webrtc-java lists. Local tracks are built on [factory] (docs/av/design.md §8.1).
+ * The audio module captures and plays out for every connection, so remote audio plays by itself and echo
+ * cancellation sees both directions; libwebrtc starts recording and playout when the first stream needs them.
+ * Closing this closes the engine, then disposes the factory and the audio module.
  */
-internal class JvmMediaNative(
-    internal val factory: PeerConnectionFactory = PeerConnectionFactory(),
-) : MediaNative {
+internal class JvmMediaNative(private val audioModule: AudioDeviceModuleBase) : MediaNative {
+    internal val factory = PeerConnectionFactory(audioModule)
 
     override val engine: WebRtcEngine = JvmWebRtc.create {
         rtcFactory = factory
-        mediaTrackFactory = NoMediaTracks
+        mediaTrackFactory = NoEngineTracks
     }
 
     override fun devices(): Flow<List<MediaDevice>> = callbackFlow {
@@ -41,9 +52,43 @@ internal class JvmMediaNative(
         awaitClose { MediaDevices.removeDeviceChangeListener(listener) }
     }.flowOn(Dispatchers.IO)
 
+    override suspend fun openMic(options: AudioOptions): WebRtcMedia.AudioTrack = withContext(Dispatchers.IO) {
+        val source = factory.createAudioSource(
+            NativeAudioOptions().apply {
+                echoCancellation = options.echoCancellation
+                noiseSuppression = options.noiseSuppression
+                autoGainControl = options.autoGainControl
+                highpassFilter = true
+            }
+        )
+        val track = factory.createAudioTrack(MediaRole.MIC.trackId, source)
+        JvmAudioTrack(track, onDispose = { release(track) })
+    }
+
     override fun close() {
         engine.close()
         factory.dispose()
+        audioModule.dispose()
+    }
+
+    /**
+     * Drops our reference to a closed track, silencing it first. A connection's sender may still hold the native
+     * track (pausing it happens asynchronously, in the router); webrtc-java then reports "Native object was not
+     * deleted" after dropping our reference, and the track is freed when its last holder lets go. Disposing it
+     * again would touch a dead handle, so the report is only logged.
+     */
+    private fun release(track: MediaStreamTrack) {
+        track.setEnabled(false)
+        try {
+            track.dispose()
+        } catch (e: Error) {
+            AppLog.debug(
+                component = LogComponent.MEDIA,
+                event = LogEvent.MEDIA_SOURCE_CLOSED,
+                message = "Closed track still held by a sender; freed when it lets go",
+                fields = mapOf("error" to e.message),
+            )
+        }
     }
 
     private fun listDevices(): List<MediaDevice> =
@@ -54,13 +99,30 @@ internal class JvmMediaNative(
     /** Kind-prefixed: a microphone and a speaker of one sound card may share a descriptor. */
     private fun Device.toMediaDevice(kind: MediaDeviceKind) =
         MediaDevice(MediaDeviceId("${kind.name.lowercase()}:$descriptor"), kind, name)
+
+    companion object {
+        /**
+         * The audio module for a node: the system's sound devices when it has a user to hear and speak, none
+         * (a headless module that captures silence and plays nowhere) for a relay, so a relay never touches
+         * an audio system.
+         */
+        fun audioModule(withSound: Boolean): AudioDeviceModuleBase =
+            if (withSound) {
+                AudioDeviceModule().apply {
+                    MediaDevices.getDefaultAudioCaptureDevice()?.let { setRecordingDevice(it) }
+                    MediaDevices.getDefaultAudioRenderDevice()?.let { setPlayoutDevice(it) }
+                }
+            } else {
+                HeadlessAudioDeviceModule()
+            }
+    }
 }
 
-/** Tracks come with the media work (docs/av/plan.md 3.8); until then, asking the engine for one is a bug. */
-private object NoMediaTracks : MediaTrackFactory {
+/** Tracks are built by [JvmMediaNative] itself; Ktor's own track factory (which opens devices its way) is never used. */
+private object NoEngineTracks : MediaTrackFactory {
     override suspend fun createAudioTrack(constraints: WebRtcMedia.AudioTrackConstraints): WebRtcMedia.AudioTrack =
-        error("Media tracks are not supported yet")
+        error("Tracks are opened through MediaNative")
 
     override suspend fun createVideoTrack(constraints: WebRtcMedia.VideoTrackConstraints): WebRtcMedia.VideoTrack =
-        error("Media tracks are not supported yet")
+        error("Tracks are opened through MediaNative")
 }

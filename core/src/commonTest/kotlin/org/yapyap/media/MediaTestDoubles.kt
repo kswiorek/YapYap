@@ -34,11 +34,31 @@ internal class FakeMediaNative : MediaNative {
     override fun close() {
         closed = true
     }
+
+    /** Set by a test to make [openMic] fail as a machine without a microphone would. */
+    var micFails: Boolean = false
+
+    /** The options each [openMic] call got, in call order. */
+    val micOptions = mutableListOf<AudioOptions>()
+
+    /** The microphone tracks [openMic] handed out, in order. */
+    val openedMics = mutableListOf<FakeTrack>()
+
+    override suspend fun openMic(options: AudioOptions): WebRtcMedia.AudioTrack {
+        micOptions += options
+        if (micFails) throw IllegalStateException("no microphone")
+        return FakeTrack("mic").also { openedMics += it }
+    }
 }
 
-/** A local or remote track whose [closed] flag records whether its owner closed it. */
-internal class FakeTrack(override val id: String) : WebRtcMedia.Track {
-    override val kind: WebRtcMedia.TrackType = WebRtcMedia.TrackType.AUDIO
+/**
+ * A local or remote track whose [closed] flag records whether its owner closed it. It is an audio track
+ * unless [kind] says otherwise, so the same double serves the video cases too.
+ */
+internal class FakeTrack(
+    override val id: String,
+    override val kind: WebRtcMedia.TrackType = WebRtcMedia.TrackType.AUDIO,
+) : WebRtcMedia.AudioTrack {
     override var enabled: Boolean = true
         private set
 

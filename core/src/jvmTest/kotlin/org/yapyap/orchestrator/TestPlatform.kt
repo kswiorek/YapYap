@@ -32,7 +32,8 @@ internal class TestPlatform(
             override fun createDriver(): SqlDriver = JdbcSqliteDriver("jdbc:sqlite:$databaseFile")
         }
 
-    override fun mediaNative(): MediaNative = JvmMediaNative()
+    override fun mediaNative(withSound: Boolean): MediaNative =
+        JvmMediaNative(JvmMediaNative.audioModule(withSound = false))
 
     override fun logger(logDirectory: Path): AppLogger = NoopAppLogger
 

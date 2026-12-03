@@ -1,0 +1,138 @@
+package org.yapyap.routing.call
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.launch
+import org.yapyap.logging.AppLog
+import org.yapyap.logging.LogComponent
+import org.yapyap.logging.LogEvent
+import org.yapyap.protocol.LocalSourceId
+import org.yapyap.protocol.PeerId
+import org.yapyap.routing.link.LinkKeeper
+import org.yapyap.routing.link.SessionOutcome
+import org.yapyap.routing.router.CallHandle
+import org.yapyap.routing.router.RouterService
+import org.yapyap.routing.router.RoutingContext
+import org.yapyap.transport.session.SessionPhase
+import kotlin.coroutines.cancellation.CancellationException
+
+/**
+ * Sends the call's local sources to the devices that should get them (docs/av/design.md §7.3). The orchestrator
+ * says which source goes to which participants, by handle ([setRoutes]); this keeps that applied on the WebRTC
+ * sessions as they come and go: a device without a session gets one opened (explicit intent, through
+ * [linkKeeper]'s `await`), a session that connects gets its sources attached, a device that drops out of the
+ * routes gets them paused. A session that closes takes its senders with it, so its next one starts from nothing.
+ */
+internal class CallMediaRouter(
+    private val ctx: RoutingContext,
+    private val handles: CallHandles,
+    private val linkKeeper: LinkKeeper,
+) : RouterService {
+    private val routes = MutableStateFlow<Map<LocalSourceId, Set<CallHandle>>>(emptyMap())
+
+    // Owned by the reconcile collector: the sources attached on each device's current session.
+    private val attached = mutableMapOf<PeerId, Set<LocalSourceId>>()
+
+    // Devices with a session open in flight, by their opening job.
+    private val opening = mutableMapOf<PeerId, Job>()
+
+    /** Replaces the routes: each source goes to the devices behind its handles and to no other device. */
+    fun setRoutes(routes: Map<LocalSourceId, Set<CallHandle>>) {
+        this.routes.value = routes
+    }
+
+    override fun runIn(scope: CoroutineScope): List<Job> = listOf(
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            // One reconcile at a time, never cancelled halfway (it tracks what it attached); the latest input wins.
+            combine(routes, ctx.webRtcTransport.sessionStates) { routes, states ->
+                routes to states.filterValues { it.phase == SessionPhase.CONNECTED }.keys
+            }.conflate().collect { (routes, connected) -> reconcile(scope, routes, connected) }
+        },
+    )
+
+    private suspend fun reconcile(
+        scope: CoroutineScope,
+        routes: Map<LocalSourceId, Set<CallHandle>>,
+        connected: Set<PeerId>,
+    ) {
+        val wanted = mutableMapOf<PeerId, MutableSet<LocalSourceId>>()
+        for ((source, targets) in routes) {
+            for (handle in targets) {
+                val device = handles.deviceOf(handle) ?: continue
+                wanted.getOrPut(device) { mutableSetOf() } += source
+            }
+        }
+        // A session that is gone took its senders along.
+        attached.keys.retainAll(connected)
+
+        for ((device, sources) in wanted) {
+            if (device !in connected) {
+                open(scope, device)
+                continue
+            }
+            val missing = sources - attached[device].orEmpty()
+            for (source in missing) {
+                if (send(device, source, attach = true)) attached[device] = attached[device].orEmpty() + source
+            }
+        }
+        for ((device, sources) in attached.toMap()) {
+            // A failed pause stays attached in our books, so the next reconcile tries again.
+            val paused = (sources - wanted[device].orEmpty()).filter { send(device, it, attach = false) }
+            attached[device] = sources - paused.toSet()
+        }
+        attached.values.removeAll { it.isEmpty() }
+        for (device in opening.keys - wanted.keys) opening.remove(device)?.cancel()
+    }
+
+    /** Keeps opening [device]'s session while it is wanted; its connection re-runs the reconcile. */
+    private fun open(scope: CoroutineScope, device: PeerId) {
+        if (opening[device]?.isActive == true) return
+        opening[device] = scope.launch {
+            while (true) {
+                val config = ctx.routerConfig.value
+                val outcome = try {
+                    linkKeeper.await(device, config.sessionAwaitTimeout)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    AppLog.warn(
+                        component = LogComponent.ROUTER,
+                        event = LogEvent.CALL_MEDIA_FAILED,
+                        message = "Opening a session for call media failed",
+                        fields = mapOf("device" to device, "error" to e.toString()),
+                    )
+                    null
+                }
+                if (outcome == SessionOutcome.Connected) return@launch
+                delay(config.webRtcRetryDelay)
+            }
+        }
+    }
+
+    /** Attaches or pauses [source] on [device]'s session; false when it failed (the next reconcile retries). */
+    private suspend fun send(device: PeerId, source: LocalSourceId, attach: Boolean): Boolean = try {
+        if (attach) ctx.webRtcTransport.attachTrack(device, source) else ctx.webRtcTransport.detachTrack(device, source)
+        AppLog.debug(
+            component = LogComponent.ROUTER,
+            event = LogEvent.CALL_MEDIA_ATTACHED,
+            message = if (attach) "Call media attached" else "Call media paused",
+            fields = mapOf("device" to device, "source" to source.value),
+        )
+        true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        AppLog.warn(
+            component = LogComponent.ROUTER,
+            event = LogEvent.CALL_MEDIA_FAILED,
+            message = if (attach) "Attaching call media failed" else "Pausing call media failed",
+            fields = mapOf("device" to device, "source" to source.value, "error" to e.toString()),
+        )
+        false
+    }
+}

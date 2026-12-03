@@ -9,7 +9,7 @@ import org.yapyap.persistence.openMemoryDatabase
 
 /** The desktop engine; closing it closes the whole media stack under it (the test owns it, not the backend). */
 internal actual fun testWebRtcEngine(): WebRtcEngine {
-    val native = JvmMediaNative()
+    val native = JvmMediaNative(JvmMediaNative.audioModule(withSound = false))
     return object : WebRtcEngine by native.engine {
         override fun close() = native.close()
     }

@@ -41,6 +41,21 @@ internal data class CallFlags(
     }
 }
 
+/**
+ * What a media source is in a call. Sent as its track's own id, which reaches the receiver unchanged, so the
+ * receiver tells a camera from a screen without any extra signal (docs/av/design.md §7.3).
+ */
+internal enum class MediaRole(val trackId: String) {
+    MIC("mic"),
+    CAMERA("camera"),
+    SCREEN("screen");
+
+    companion object {
+        /** The role a received track's id names; null for an id no role uses. */
+        fun ofTrackId(trackId: String): MediaRole? = entries.firstOrNull { it.trackId == trackId }
+    }
+}
+
 internal enum class WatchedSource(val bit: Int) {
     CAMERA(0x01),
     SCREEN(0x02);

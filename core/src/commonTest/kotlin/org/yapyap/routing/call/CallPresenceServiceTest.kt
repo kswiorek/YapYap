@@ -23,6 +23,7 @@ import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.routing.call.port.CallPresenceSnapshotProvider
+import org.yapyap.routing.link.LinkKeeper
 import org.yapyap.routing.outbound.EnvelopeDispatcher
 import org.yapyap.routing.outbound.SystemSender
 import org.yapyap.routing.policy.LinkPreferencePolicy
@@ -113,7 +114,17 @@ class CallPresenceServiceTest {
             InMemoryPacketDeduplicator(),
         )
         val lifecycle = RouterLifecycle().apply { markStarted() }
-        return Setup(webRtc, CallPresenceService(ctx, lifecycle, sender, snapshots), snapshots)
+        val handles = CallHandles()
+        val linkKeeper = LinkKeeper(
+            name = "test-webrtc",
+            sessions = webRtc,
+            targets = { emptyList() },
+            ready = MutableStateFlow(true),
+            config = MutableStateFlow(routerConfig.webrtcLinkKeeperConfig),
+            clock = ctx.clock,
+        )
+        val media = CallMediaRouter(ctx, handles, linkKeeper)
+        return Setup(webRtc, CallPresenceService(ctx, lifecycle, sender, snapshots, handles, media), snapshots)
     }
 
     private fun presence(joinedAgoMillis: Long = 0): SystemPayload.CallPresence = SystemPayload.CallPresence(

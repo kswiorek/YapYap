@@ -467,6 +467,19 @@ internal class DefaultWebRtcBackend(
             // Candidates that came before this offer wait with the rest until it is applied.
             session.pendingIceCandidates += takeEarlyIce(remote)
             val pc = session.peerConnection
+            val offerSdp = signal.payload.decodeToString()
+            // Signals take two paths (Tor and the session's own channel), so they can arrive out of order: an
+            // offer the remote already rolled back (polite side of a glare) may come after the exchange that
+            // replaced it. Applying it would fail the session; it is stale, nobody waits for its answer.
+            if (isStaleOffer(pc.remoteDescription, offerSdp)) {
+                AppLog.info(
+                    component = LogComponent.WEBRTC_BACKEND,
+                    event = LogEvent.SESSION_STATE_CHANGED,
+                    message = "Ignoring a stale offer",
+                    fields = mapOf("peer" to remote),
+                )
+                return@withLock
+            }
             val state = pc.signalingState.value
 
             if (state == WebRtc.SignalingState.HAVE_LOCAL_OFFER) {
@@ -502,7 +515,7 @@ internal class DefaultWebRtcBackend(
             // channel is not open yet is (still) connecting.
             if (!session.envelopeIsOpen()) emitSessionEvent(WebRtcSessionEvent.Connecting(remote))
 
-            val offer = WebRtc.SessionDescription(WebRtc.SessionDescriptionType.OFFER, signal.payload.decodeToString())
+            val offer = WebRtc.SessionDescription(WebRtc.SessionDescriptionType.OFFER, offerSdp)
             if (isIceRestart(pc.remoteDescription, offer)) session.iceRestarting = true
             val answer = try {
                 pc.setRemoteDescription(offer)
@@ -1295,3 +1308,21 @@ private fun String.iceUfrag(): String? =
     lineSequence().firstOrNull { it.startsWith(ICE_UFRAG_PREFIX) }?.removePrefix(ICE_UFRAG_PREFIX)?.trim()
 
 private const val ICE_UFRAG_PREFIX = "a=ice-ufrag:"
+
+/**
+ * An offer older than the remote description already applied: the same SDP session (`o=` session id) with a
+ * version no newer. libwebrtc raises the version on every description it creates, so a later offer always has a
+ * higher one; a new connection on the remote has a new session id and is never stale.
+ */
+private fun isStaleOffer(current: WebRtc.SessionDescription?, offerSdp: String): Boolean {
+    val applied = current?.sdp?.sdpOrigin() ?: return false
+    val offer = offerSdp.sdpOrigin() ?: return false
+    return offer.first == applied.first && offer.second <= applied.second
+}
+
+/** The `o=` line's session id and version. */
+private fun String.sdpOrigin(): Pair<String, Long>? {
+    val fields = lineSequence().firstOrNull { it.startsWith("o=") }?.split(' ') ?: return null
+    val version = fields.getOrNull(2)?.trim()?.toLongOrNull() ?: return null
+    return fields.getOrNull(1)?.let { it to version }
+}

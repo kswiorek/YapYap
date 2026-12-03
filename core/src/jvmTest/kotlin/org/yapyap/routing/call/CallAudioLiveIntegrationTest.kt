@@ -1,0 +1,415 @@
+package org.yapyap.routing.call
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.io.files.Path
+import kotlinx.io.files.SystemFileSystem
+import kotlinx.io.files.SystemTemporaryDirectory
+import org.yapyap.crypto.e2ee.testTransportLimits
+import org.yapyap.logging.AppLog
+import org.yapyap.media.AudioOptions
+import org.yapyap.media.CallMedia
+import org.yapyap.media.DefaultMedia
+import org.yapyap.media.JvmMediaNative
+import org.yapyap.orchestrator.OrchestratorConfig
+import org.yapyap.orchestrator.fold.room.RoomStateChange
+import org.yapyap.orchestrator.runtime.call.DefaultCallService
+import org.yapyap.orchestrator.runtime.call.JoinResult
+import org.yapyap.orchestrator.runtime.call.LocalCallState
+import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.LocalSourceId
+import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.TorEndpoint
+import org.yapyap.protocol.identity.DeviceIdentity
+import org.yapyap.protocol.identity.EncryptionPublicKey
+import org.yapyap.protocol.identity.SigningPublicKey
+import org.yapyap.routing.call.port.CallPresenceSnapshotProvider
+import org.yapyap.routing.presence.FakePeerAvailabilityStore
+import org.yapyap.routing.router.DefaultRouter
+import org.yapyap.routing.router.FakeFilePlaintextSource
+import org.yapyap.routing.router.FakeFrontierSnapshotProvider
+import org.yapyap.routing.router.FakeIdentityResolverForRouter
+import org.yapyap.routing.router.FakeSyncPayloadProvider
+import org.yapyap.routing.router.FileLimits
+import org.yapyap.routing.router.InMemoryFileIncomingStore
+import org.yapyap.routing.router.InMemoryFilePullAttemptStore
+import org.yapyap.routing.router.InMemoryFileSealStore
+import org.yapyap.routing.router.InMemoryFileTransferStore
+import org.yapyap.routing.router.InMemoryPacketDeduplicator
+import org.yapyap.routing.router.InMemorySyncAttemptStore
+import org.yapyap.routing.router.LocalLinkStatus
+import org.yapyap.routing.router.PassthroughFakeEnvelopeProtectionService
+import org.yapyap.routing.router.RefusingFilePorts
+import org.yapyap.routing.router.RouterConfig
+import org.yapyap.routing.router.RoutingContext
+import org.yapyap.routing.router.TrackingPacketOutbox
+import org.yapyap.routing.router.testTorPeers
+import org.yapyap.testfixtures.FakeLocalIdentity
+import org.yapyap.testfixtures.FakeRoomRepository
+import org.yapyap.testfixtures.PrintingAppLogger
+import org.yapyap.transport.tor.backend.KmpTorBackend
+import org.yapyap.transport.tor.backend.TorBackendConfig
+import org.yapyap.transport.tor.transport.DefaultTorTransport
+import org.yapyap.transport.tor.transport.TorTransport
+import org.yapyap.transport.webrtc.backend.DefaultWebRtcBackend
+import org.yapyap.transport.webrtc.backend.WebRtcBackendConfig
+import org.yapyap.transport.webrtc.transport.DefaultWebRtcTransport
+import org.yapyap.transport.webrtc.transport.WebRtcTransport
+import org.yapyap.transport.webrtc.types.WebRtcMediaKind
+import org.yapyap.transport.webrtc.types.WebRtcRemoteStreamEvent
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Clock
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
+import kotlin.uuid.Uuid
+
+/**
+ * Two live call nodes in one process: each has its own real Tor transport, WebRTC stack and media service
+ * (headless audio: silence in, nowhere out), and they meet in one room's call. Checks that joining sends the
+ * microphone to the other node, mute silences it, deafen stops received audio, and leaving closes it.
+ *
+ * Opt-in: `./gradlew :core:jvmTest -PintegrationTests=true`
+ */
+class CallAudioLiveIntegrationTest {
+
+    @BeforeTest
+    fun installLogger() = AppLog.init(PrintingAppLogger())
+
+    @AfterTest
+    fun resetLogger() = AppLog.reset()
+
+    @Test
+    fun twoNodes_call_micReachesPeer_muteSilences_leaveCloses() = runBlocking<Unit> {
+        // Tor bootstrap and onion publication alone take about a minute here, as in the live router test.
+        withTimeout(300.seconds) {
+            val aliceAccount = AccountId("alice-acct")
+            val bobAccount = AccountId("bob-live-account")
+            val room = RoomId(Uuid.random())
+            val clock = Clock.System
+            val mediaScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val eventScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            var alice: Node? = null
+            var bob: Node? = null
+            try {
+                val aliceNode = buildNode(
+                    device = ALICE_DEVICE,
+                    account = aliceAccount,
+                    peerDevice = BOB_DEVICE,
+                    peerAccount = bobAccount,
+                    room = room,
+                    clock = clock,
+                    mediaScope = mediaScope,
+                )
+                alice = aliceNode
+                val bobNode = buildNode(
+                    device = BOB_DEVICE,
+                    account = bobAccount,
+                    peerDevice = ALICE_DEVICE,
+                    peerAccount = aliceAccount,
+                    room = room,
+                    clock = clock,
+                    mediaScope = mediaScope,
+                )
+                bob = bobNode
+
+                // Bob's remote streams are collected from before any join, so no Added is missed.
+                val bobEvents = Channel<WebRtcRemoteStreamEvent>(Channel.UNLIMITED)
+                val aliceEvents = Channel<WebRtcRemoteStreamEvent>(Channel.UNLIMITED)
+                eventScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    bobNode.webRtc.remoteStreamEvents.collect { bobEvents.send(it) }
+                }
+                eventScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    aliceNode.webRtc.remoteStreamEvents.collect { aliceEvents.send(it) }
+                }
+
+                aliceNode.service.start(serviceScope)
+                bobNode.service.start(serviceScope)
+                bobNode.router.start()
+                aliceNode.router.start()
+                aliceNode.router.presence.localLinkStatus.first { it == LocalLinkStatus.Online }
+                bobNode.router.presence.localLinkStatus.first { it == LocalLinkStatus.Online }
+
+                aliceNode.torMap[BOB_DEVICE] = bobNode.identity.resolveTorEndpointForDevice(BOB_DEVICE)!!
+                bobNode.torMap[ALICE_DEVICE] = aliceNode.identity.resolveTorEndpointForDevice(ALICE_DEVICE)!!
+                aliceNode.router.presence.announceOnline()
+                bobNode.router.presence.announceOnline()
+
+                // Step 1: alice joins, bob sees her, bob joins, and each sees the other in the call.
+                assertEquals(JoinResult.Joined, aliceNode.service.join(room))
+                val aliceMic = aliceNode.micSpy.openedMics.single()
+                awaitTrue("bob to see alice in the call") {
+                    bobNode.service.calls.value[room]?.participants?.any { it.account == aliceAccount } == true
+                }
+
+                val bobJoinedAt = TimeSource.Monotonic.markNow()
+                assertEquals(JoinResult.Joined, bobNode.service.join(room))
+                val bobMic = bobNode.micSpy.openedMics.single()
+                awaitTrue("alice to see bob in the call") {
+                    aliceNode.service.calls.value[room]?.participants?.any { it.account == bobAccount } == true
+                }
+
+                // Step 2: each side receives the other's microphone, enabled.
+                val micAtBob = assertNotNull(
+                    withTimeoutOrNull(60.seconds) { bobEvents.awaitMicFrom(ALICE_DEVICE) },
+                    "bob received no microphone from alice within 60 s",
+                )
+                println("CallAudioLiveIntegrationTest: alice's mic reached bob after ${bobJoinedAt.elapsedNow()}")
+                val bobReceivesAlice = assertNotNull(bobNode.media.remoteTrack(micAtBob.stream))
+                assertTrue(bobReceivesAlice.enabled, "bob's track from alice is disabled while bob is in the call")
+
+                val micAtAlice = assertNotNull(
+                    withTimeoutOrNull(60.seconds) { aliceEvents.awaitMicFrom(BOB_DEVICE) },
+                    "alice received no microphone from bob within 60 s",
+                )
+                val aliceReceivesBob = assertNotNull(aliceNode.media.remoteTrack(micAtAlice.stream))
+                assertTrue(aliceReceivesBob.enabled, "alice's track from bob is disabled while alice is in the call")
+
+                // Step 3: mute turns alice's microphone off and on again.
+                aliceNode.service.setMuted(true)
+                assertFalse(assertNotNull(aliceNode.media.local(aliceMic)).enabled, "muted microphone still enabled")
+                aliceNode.service.setMuted(false)
+                assertTrue(assertNotNull(aliceNode.media.local(aliceMic)).enabled, "unmuted microphone still disabled")
+
+                // Step 4: deafen stops bob's received audio, and undeafening restarts it.
+                bobNode.service.setDeafened(true)
+                assertFalse(
+                    assertNotNull(bobNode.media.remoteTrack(micAtBob.stream)).enabled,
+                    "deafened bob still receives alice's audio",
+                )
+                bobNode.service.setDeafened(false)
+                assertTrue(
+                    assertNotNull(bobNode.media.remoteTrack(micAtBob.stream)).enabled,
+                    "undeafened bob does not receive alice's audio",
+                )
+
+                // Step 5: leaving closes the microphone; the leaver's received audio stops too.
+                aliceNode.service.leave()
+                assertNull(aliceNode.media.local(aliceMic), "alice's microphone is still open after leaving")
+
+                bobNode.service.leave()
+                assertNull(bobNode.media.local(bobMic), "bob's microphone is still open after leaving")
+                bobNode.media.remoteTrack(micAtBob.stream)?.let {
+                    assertFalse(it.enabled, "bob still receives audio after leaving the call")
+                }
+            } finally {
+                withContext(NonCancellable) {
+                    alice?.close()
+                    bob?.close()
+                    serviceScope.cancel()
+                    eventScope.cancel()
+                    mediaScope.cancel()
+                }
+            }
+        }
+    }
+
+    private suspend fun buildNode(
+        device: PeerId,
+        account: AccountId,
+        peerDevice: PeerId,
+        peerAccount: AccountId,
+        room: RoomId,
+        clock: Clock,
+        mediaScope: CoroutineScope,
+    ): Node {
+        val torDir = Path(SystemTemporaryDirectory, "yapyap-call-audio-${Uuid.random()}")
+        SystemFileSystem.createDirectories(torDir)
+        val torConfig = MutableStateFlow(TorBackendConfig(startupTimeout = 180.seconds))
+        val webRtcConfig = MutableStateFlow(WebRtcBackendConfig())
+        val torTransport = DefaultTorTransport(KmpTorBackend(torStateRootPath = torDir, config = torConfig))
+
+        val native = JvmMediaNative(JvmMediaNative.audioModule(withSound = false))
+        val media = DefaultMedia(native, mediaScope)
+        val webRtc = DefaultWebRtcTransport(
+            DefaultWebRtcBackend(
+                webRtcConfig,
+                native.engine,
+                networkMonitor = null,
+                mediaTracks = media,
+            )
+        )
+
+        val torMap = mutableMapOf<PeerId, TorEndpoint>()
+        val identity = FakeIdentityResolverForRouter(
+            localDevice = localDevice(device),
+            peersByAccount = mapOf(peerAccount to listOf(peerDevice)),
+            torByPeer = torMap,
+            localAccount = account,
+        )
+
+        val roomRepository = FakeRoomRepository(members = mapOf(room to listOf(ALICE_ACCOUNT, BOB_ACCOUNT)))
+        roomRepository.ensureRoomExists(room, RoomType.TEXT_CHANNEL, "call")
+        val config = MutableStateFlow(OrchestratorConfig())
+        val localCall = LocalCallState(roomRepository, clock, config)
+        val router = buildRouter(identity, torTransport, webRtc, clock, localCall)
+
+        val micSpy = RecordingMicMedia(media)
+        val service = DefaultCallService(
+            carrier = router.calls,
+            media = micSpy,
+            log = { _, _, _ -> }, // the call log is not under test here
+            localCall = localCall,
+            roomRepository = roomRepository,
+            roomChanges = MutableSharedFlow<RoomStateChange>(),
+            localIdentity = FakeLocalIdentity(account),
+            config = config,
+            clock = clock,
+        )
+        return Node(
+            torDir = torDir,
+            native = native,
+            media = media,
+            webRtc = webRtc,
+            identity = identity,
+            torMap = torMap,
+            micSpy = micSpy,
+            router = router,
+            service = service,
+        )
+    }
+
+    private fun localDevice(peer: PeerId): DeviceIdentity =
+        DeviceIdentity(
+            deviceId = peer,
+            signingKey = SigningPublicKey(byteArrayOf(1)),
+            encryptionKey = EncryptionPublicKey(byteArrayOf(2)),
+        )
+
+    private fun buildRouter(
+        identity: FakeIdentityResolverForRouter,
+        tor: TorTransport,
+        webRtc: WebRtcTransport,
+        clock: Clock,
+        callPresence: CallPresenceSnapshotProvider,
+    ): DefaultRouter {
+        val ctx = RoutingContext(
+            localIdentity = identity,
+            localDeviceId = identity.localDeviceId,
+            devices = identity,
+            torTransport = tor,
+            webRtcTransport = webRtc,
+            torPeers = testTorPeers(identity, tor),
+            transportLimits = MutableStateFlow(testTransportLimits()),
+            fileLimits = MutableStateFlow(FileLimits(220 * 1024, 220 * 1024, maxSealBytes = 64 * 1024)),
+            envelopeProtections = PassthroughFakeEnvelopeProtectionService(),
+            clock = clock,
+            routerConfig = MutableStateFlow(RouterConfig()),
+        )
+        return DefaultRouter(
+            ctx = ctx,
+            routes = identity,
+            packetDeduplicator = InMemoryPacketDeduplicator(),
+            packetOutbox = TrackingPacketOutbox(),
+            peerAvailabilityStore = FakePeerAvailabilityStore(),
+            syncAttemptStore = InMemorySyncAttemptStore(),
+            syncPayloadProvider = FakeSyncPayloadProvider(),
+            frontierSnapshotProvider = FakeFrontierSnapshotProvider(),
+            callPresenceSnapshotProvider = callPresence,
+            fileIngest = RefusingFilePorts(),
+            fileRequests = RefusingFilePorts(),
+            filePlaintext = FakeFilePlaintextSource(),
+            fileSealStore = InMemoryFileSealStore(),
+            fileTransferStore = InMemoryFileTransferStore(),
+            fileIncomingStore = InMemoryFileIncomingStore(),
+            filePullAttemptStore = InMemoryFilePullAttemptStore(),
+        )
+    }
+
+    private companion object {
+        val ALICE_DEVICE = PeerId("routeraliceaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
+        val BOB_DEVICE = PeerId("routerbobbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
+        val ALICE_ACCOUNT = AccountId("alice-acct")
+        val BOB_ACCOUNT = AccountId("bob-live-account")
+    }
+}
+
+/** One live call node: its own Tor, WebRTC, media and call service. [close] stops the call and the router first. */
+private class Node(
+    val torDir: Path,
+    val native: JvmMediaNative,
+    val media: DefaultMedia,
+    val webRtc: DefaultWebRtcTransport,
+    val identity: FakeIdentityResolverForRouter,
+    val torMap: MutableMap<PeerId, TorEndpoint>,
+    val micSpy: RecordingMicMedia,
+    val router: DefaultRouter,
+    val service: DefaultCallService,
+) {
+    suspend fun close() {
+        runCatching { service.stop() }
+        runCatching { router.stop() }
+        runCatching { media.close() }
+        runCatching { deleteRecursively(torDir) }
+    }
+}
+
+/**
+ * Passes every call to [delegate] and records the microphones it opened, so the test can find each one's track
+ * by id.
+ */
+private class RecordingMicMedia(private val delegate: CallMedia) : CallMedia {
+    val openedMics = mutableListOf<LocalSourceId>()
+
+    override suspend fun openMic(options: AudioOptions): LocalSourceId? =
+        delegate.openMic(options)?.also { openedMics += it }
+
+    override fun setSourceEnabled(source: LocalSourceId, enabled: Boolean) =
+        delegate.setSourceEnabled(source, enabled)
+
+    override fun closeSource(source: LocalSourceId) = delegate.closeSource(source)
+
+    override fun setReceivingAudio(enabled: Boolean) = delegate.setReceivingAudio(enabled)
+}
+
+/**
+ * Takes events until an audio stream from [peer] is added, skipping any other event. Matched by kind: a received
+ * track's id is the sender's own only when the receiver had no transceiver of its own to reuse (design §13.1).
+ */
+private suspend fun Channel<WebRtcRemoteStreamEvent>.awaitMicFrom(peer: PeerId): WebRtcRemoteStreamEvent.Added {
+    while (true) {
+        val event = receive()
+        if (event is WebRtcRemoteStreamEvent.Added && event.peer == peer && event.kind == WebRtcMediaKind.AUDIO) return event
+    }
+}
+
+/** Polls [check] every 100 ms; fails with [what] when it is still false after [timeout]. */
+private suspend fun awaitTrue(what: String, timeout: Duration = 60.seconds, check: () -> Boolean) {
+    val settled = withTimeoutOrNull(timeout) {
+        while (!check()) delay(100.milliseconds)
+        true
+    }
+    assertTrue(settled == true, "Timed out after $timeout waiting for $what")
+}
+
+private fun deleteRecursively(path: Path) {
+    if (SystemFileSystem.metadataOrNull(path)?.isDirectory == true) {
+        SystemFileSystem.list(path).forEach { deleteRecursively(it) }
+    }
+    SystemFileSystem.delete(path, mustExist = false)
+}

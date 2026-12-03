@@ -151,7 +151,11 @@ kept open in the background, and sends only use connections that are already ope
   sends is handed to the port, which names it with a `RemoteStreamId`, and reported upward as
   `WebRtcRemoteStreamEvent` with that id, its kind and the sender's own track id. A removed track, and every
   stream of a closing session, is ended at the port before the connection (which frees the native track) is
-  closed. The transport does not expose tracks yet; the router uses them with calls (av plan 3.9).
+  closed. The transport passes `attachTrack`, `detachTrack` and `remoteStreamEvents` through; the router's
+  `CallMediaRouter` drives them for calls.
+- Out-of-order signals: signals ride Tor or the session's channel, so an offer the remote rolled back (the polite
+  side of a glare) can arrive after the exchange that replaced it. Such an offer (same SDP session id, version
+  not newer than the applied remote description) is ignored instead of failing the session.
 
 ## Testing
 

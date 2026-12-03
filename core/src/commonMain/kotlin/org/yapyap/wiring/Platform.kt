@@ -26,8 +26,11 @@ internal interface Platform {
 
     fun driverFactory(masterKey: ByteArray, databaseFile: Path): DriverFactory
 
-    /** The platform's media stack (its WebRTC engine and devices) for one node; the node closes it on stop. */
-    fun mediaNative(): MediaNative
+    /**
+     * The platform's media stack (its WebRTC engine and devices) for one node; the node closes it on stop.
+     * [withSound]: the node has a user, so it uses the system's sound devices; a relay gets none.
+     */
+    fun mediaNative(withSound: Boolean): MediaNative
 
     fun logger(logDirectory: Path): AppLogger
 
