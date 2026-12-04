@@ -12,6 +12,7 @@ import org.yapyap.media.AudioOptions
 import org.yapyap.media.Media
 import org.yapyap.media.MediaDevice
 import org.yapyap.media.MediaDeviceId
+import org.yapyap.media.MicTest
 import org.yapyap.orchestrator.runtime.call.AudioLevels
 import org.yapyap.orchestrator.runtime.call.CallPeer
 import org.yapyap.orchestrator.runtime.call.CallService
@@ -69,6 +70,8 @@ class CallControllerTest {
     private class RecordingMedia : Media {
         override val devices = MutableStateFlow<List<MediaDevice>>(emptyList())
         val playoutDevices = mutableListOf<MediaDeviceId?>()
+
+        override suspend fun micTest(audio: AudioOptions): MicTest? = null
 
         override suspend fun setPlayoutDevice(device: MediaDeviceId?) {
             playoutDevices += device

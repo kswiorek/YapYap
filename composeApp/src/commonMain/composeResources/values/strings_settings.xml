@@ -39,4 +39,12 @@
     <string name="settings_voice_ptt_key_desc">The key to hold while transmitting</string>
     <string name="settings_voice_ptt_press">Press a key…</string>
     <string name="settings_voice_ptt_none">No key</string>
+    <string name="settings_voice_mic_test">Mic test</string>
+    <string name="settings_voice_mic_test_desc">Hear how you sound to others, with your processing settings.</string>
+    <string name="settings_voice_mic_test_start">Let's check</string>
+    <string name="settings_voice_mic_test_stop">Stop</string>
+    <string name="settings_voice_mic_test_playback">Play back my voice</string>
+    <string name="settings_voice_mic_test_playback_desc">Use headphones to avoid feedback.</string>
+    <string name="settings_voice_mic_test_playback_unavailable">Playback needs the loopback call to connect; it may not without a network connection.</string>
+    <string name="settings_voice_mic_test_failed">Couldn't open the microphone</string>
 </resources>

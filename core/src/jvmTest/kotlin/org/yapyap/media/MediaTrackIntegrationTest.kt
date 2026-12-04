@@ -185,8 +185,8 @@ private class TwoPeers(val scope: CoroutineScope) {
         jobs.forEach { it.cancelAndJoin() }
         runCatching { alice.transport.stop() }
         runCatching { bob.transport.stop() }
-        alice.media.close()
-        bob.media.close()
+        alice.media.stop()
+        bob.media.stop()
     }
 }
 

@@ -181,6 +181,7 @@ tasks.withType<AbstractTestTask>().configureEach {
             excludeTestsMatching("*OrchestratorLoopbackBootTest")
             excludeTestsMatching("*MediaTrackIntegrationTest")
             excludeTestsMatching("*CallAudioLiveIntegrationTest")
+            excludeTestsMatching("*MicTestIntegrationTest")
         }
     }
 }

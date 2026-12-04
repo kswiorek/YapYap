@@ -549,12 +549,13 @@ public interface Media {
     public fun remoteTrack(id: RemoteStreamId): WebRtcMedia.Track?      // renderers (§8.5)
     public suspend fun close(id: LocalSourceId)
     public suspend fun setPlayoutDevice(device: MediaDeviceId?)        // null: the system's default
-    public suspend fun micTest(device: MediaDeviceId, audio: AudioOptions): MicTest
+    public suspend fun micTest(audio: AudioOptions): MicTest?            // the chosen input; null: no microphone
 }
 
 public interface MicTest : AutoCloseable {
     public val level: StateFlow<Float>     // 0..1; later also the voice-activity threshold slider
-    public fun setPlayback(on: Boolean)
+    public val playbackAvailable: StateFlow<Boolean>   // the loopback call delivered the microphone (§13.3)
+    public fun setPlayback(on: Boolean)    // off at start
 }
 ```
 
@@ -600,7 +601,10 @@ public interface MicTest : AutoCloseable {
    connections on `MediaNative`'s engine, connected in-process with no ICE servers (like the reachability probe).
    The mic, opened with the chosen `AudioOptions`, goes into A; B receives it and the native audio module plays
    it, so the user hears the same processed audio peers would. `level` comes from A's media-source `audioLevel`
-   (~10× a second); playback off disables B's remote track. Unchecked: libwebrtc ignores the loopback interface
+   (~10× a second); playback off disables B's remote track. It tests the input chosen through
+   `CallService.setInput` (the audio module has one input, §8.3), so `micTest` takes only the options. B's
+   stream is registered like a call's, so a playout switch during the test restarts playout. Unchecked: libwebrtc
+   ignores the loopback interface
    by default, so a machine with no network interface up may not connect the two.
 
 ### 12.5 Left out
