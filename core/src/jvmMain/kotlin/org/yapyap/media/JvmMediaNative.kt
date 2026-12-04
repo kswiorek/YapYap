@@ -5,6 +5,7 @@ import dev.onvoid.webrtc.media.Device
 import dev.onvoid.webrtc.media.DeviceChangeListener
 import dev.onvoid.webrtc.media.MediaDevices
 import dev.onvoid.webrtc.media.MediaStreamTrack
+import dev.onvoid.webrtc.media.audio.AudioDevice
 import dev.onvoid.webrtc.media.audio.AudioDeviceModule
 import dev.onvoid.webrtc.media.audio.AudioDeviceModuleBase
 import dev.onvoid.webrtc.media.audio.HeadlessAudioDeviceModule
@@ -64,6 +65,36 @@ internal class JvmMediaNative(private val audioModule: AudioDeviceModuleBase) : 
         val track = factory.createAudioTrack(MediaRole.MIC.trackId, source)
         JvmAudioTrack(track, onDispose = { release(track) })
     }
+
+    override fun setRecordingDevice(device: MediaDeviceId?, active: Boolean) {
+        val chosen = audioDevice(device, MediaDeviceKind.MIC, MediaDevices.getAudioCaptureDevices())
+            ?: MediaDevices.getDefaultAudioCaptureDevice() ?: return
+        // The module switches only while stopped; a running capture restarts on the new device.
+        if (active) audioModule.stopRecording()
+        audioModule.setRecordingDevice(chosen)
+        if (active) {
+            audioModule.initRecording()
+            audioModule.startRecording()
+        }
+    }
+
+    override fun setPlayoutDevice(device: MediaDeviceId?, active: Boolean) {
+        val chosen = audioDevice(device, MediaDeviceKind.SPEAKER, MediaDevices.getAudioRenderDevices())
+            ?: MediaDevices.getDefaultAudioRenderDevice() ?: return
+        if (active) audioModule.stopPlayout()
+        audioModule.setPlayoutDevice(chosen)
+        if (active) {
+            audioModule.initPlayout()
+            audioModule.startPlayout()
+        }
+    }
+
+    /** The connected device behind [id] among [devices]; null for no [id]; throws when it is gone. */
+    private fun audioDevice(id: MediaDeviceId?, kind: MediaDeviceKind, devices: List<AudioDevice>): AudioDevice? =
+        id?.let { wanted ->
+            devices.firstOrNull { it.toMediaDevice(kind).id == wanted }
+                ?: throw IllegalArgumentException("No connected ${kind.name.lowercase()} $wanted")
+        }
 
     override fun close() {
         engine.close()

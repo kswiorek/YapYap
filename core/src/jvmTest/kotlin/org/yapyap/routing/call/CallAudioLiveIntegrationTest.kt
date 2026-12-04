@@ -25,6 +25,7 @@ import org.yapyap.media.AudioOptions
 import org.yapyap.media.CallMedia
 import org.yapyap.media.DefaultMedia
 import org.yapyap.media.JvmMediaNative
+import org.yapyap.media.MediaDeviceId
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.fold.room.RoomStateChange
 import org.yapyap.orchestrator.runtime.call.DefaultCallService
@@ -386,6 +387,8 @@ private class RecordingMicMedia(private val delegate: CallMedia) : CallMedia {
     override fun closeSource(source: LocalSourceId) = delegate.closeSource(source)
 
     override fun setStreamEnabled(stream: RemoteStreamId, enabled: Boolean) = delegate.setStreamEnabled(stream, enabled)
+
+    override fun setCaptureDevice(device: MediaDeviceId?) = delegate.setCaptureDevice(device)
 }
 
 /**

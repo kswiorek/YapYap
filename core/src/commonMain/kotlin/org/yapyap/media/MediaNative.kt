@@ -23,4 +23,15 @@ internal interface MediaNative : AutoCloseable {
      * microphone or it cannot be opened.
      */
     suspend fun openMic(options: AudioOptions): WebRtcMedia.AudioTrack
+
+    /**
+     * Captures microphones from [device] (null: the system's default), for every microphone track at once: the
+     * platform's audio module has one input. [active] says a microphone track is open, so capture restarts on
+     * the new device; otherwise it starts there when a track first needs it. Blocks on the audio system, so it
+     * never runs on the GUI's thread. Throws when [device] is not a connected microphone.
+     */
+    fun setRecordingDevice(device: MediaDeviceId?, active: Boolean)
+
+    /** Plays received audio on [device] (null: the system's default), as [setRecordingDevice] does for input. */
+    fun setPlayoutDevice(device: MediaDeviceId?, active: Boolean)
 }

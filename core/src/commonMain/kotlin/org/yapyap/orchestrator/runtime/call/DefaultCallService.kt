@@ -16,6 +16,7 @@ import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.media.AudioOptions
 import org.yapyap.media.CallMedia
+import org.yapyap.media.MediaDeviceId
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.fold.room.RoomStateChange
 import org.yapyap.orchestrator.store.RoomRepository
@@ -100,6 +101,9 @@ internal class DefaultCallService(
     // Whether each received audio stream was last switched on, so only changes reach [media].
     private val streamsEnabled = mutableMapOf<RemoteStreamId, Boolean>()
 
+    // The microphone's processing for the next join; guarded by [ownMutex].
+    private var inputOptions = AudioOptions()
+
     // The current call's microphone; written under [ownMutex], read by [publish].
     @Volatile
     private var mic: LocalSourceId? = null
@@ -174,7 +178,7 @@ internal class DefaultCallService(
             }
             localCall.set(own)
             AppLog.info(LogComponent.CALLS, LogEvent.CALL_JOINED, "Joined call", mapOf("roomId" to roomId))
-            mic = media.openMic(AudioOptions())
+            mic = media.openMic(inputOptions)
             applyFlags(own.flags)
             announce(own, CallPresenceState.JOINED)
             guarded("call log") { log.write(roomId, CallChange.JOINED, boundary = first) }
@@ -229,6 +233,20 @@ internal class DefaultCallService(
 
     override suspend fun setUserMuted(account: AccountId, muted: Boolean, device: PeerId?) {
         mutex.withLock { userMuted[account to device] = muted }
+        publish()
+    }
+
+    override suspend fun setInput(device: MediaDeviceId?, audio: AudioOptions) {
+        media.setCaptureDevice(device)
+        ownMutex.withLock {
+            if (audio == inputOptions) return@withLock
+            inputOptions = audio
+            val own = localCall.own.value ?: return@withLock
+            // Processing is fixed when a microphone opens: the open one reopens, and [publish] routes it anew.
+            mic?.let { media.closeSource(it) }
+            mic = media.openMic(audio)
+            applyFlags(own.flags)
+        }
         publish()
     }
 

@@ -49,6 +49,20 @@ internal class FakeMediaNative : MediaNative {
         if (micFails) throw IllegalStateException("no microphone")
         return FakeTrack("mic").also { openedMics += it }
     }
+
+    /** Every [setRecordingDevice] call as (device, active), in call order. */
+    val recordingDevices = mutableListOf<Pair<MediaDeviceId?, Boolean>>()
+
+    /** Every [setPlayoutDevice] call as (device, active), in call order. */
+    val playoutDevices = mutableListOf<Pair<MediaDeviceId?, Boolean>>()
+
+    override fun setRecordingDevice(device: MediaDeviceId?, active: Boolean) {
+        recordingDevices += device to active
+    }
+
+    override fun setPlayoutDevice(device: MediaDeviceId?, active: Boolean) {
+        playoutDevices += device to active
+    }
 }
 
 /**

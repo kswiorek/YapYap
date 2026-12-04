@@ -23,4 +23,10 @@ internal interface CallMedia {
      * before the call decides it should. Unknown or ended streams are ignored.
      */
     fun setStreamEnabled(stream: RemoteStreamId, enabled: Boolean)
+
+    /**
+     * Captures every microphone from [device] (null: the system's default), switching an open one over at once.
+     * A device that is gone leaves the input as it was.
+     */
+    fun setCaptureDevice(device: MediaDeviceId?)
 }

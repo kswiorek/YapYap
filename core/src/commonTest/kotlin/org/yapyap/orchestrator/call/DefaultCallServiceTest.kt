@@ -9,6 +9,8 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.yapyap.media.AudioOptions
+import org.yapyap.media.MediaDeviceId
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.fold.room.RoomStateChange
 import org.yapyap.orchestrator.runtime.call.AudioLevels
@@ -835,6 +837,73 @@ class DefaultCallServiceTest {
         h.settle()
 
         assertEquals(AudioLevels.NONE, h.service.audioLevels.value)
+    }
+
+    // --- input device and processing -----------------------------------------------------------------------
+
+    @Test
+    fun setInput_passesTheDeviceToMedia() = runTest {
+        val h = harness(standardRooms())
+        val device = MediaDeviceId("mic:test")
+
+        h.service.setInput(device, AudioOptions())
+        h.service.setInput(null, AudioOptions())
+
+        assertEquals(listOf(device, null), h.media.captureDevices)
+    }
+
+    @Test
+    fun setInput_newOptionsBeforeJoin_joinOpensTheMicWithThem() = runTest {
+        val h = harness(standardRooms())
+        val options = AudioOptions(noiseSuppression = false)
+
+        h.service.setInput(null, options)
+        h.service.join(textRoom)
+        h.settle()
+
+        assertEquals(options, h.media.micOptions.last())
+    }
+
+    @Test
+    fun setInput_newOptionsInCall_reopensTheMic_andRoutesTheNewOne() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        val old = h.media.openedMics.single()
+
+        h.service.setInput(MediaDeviceId("mic:test"), AudioOptions(noiseSuppression = false))
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+
+        assertEquals(listOf(old), h.media.closedSources)
+        assertEquals(2, h.media.openedMics.size)
+        val new = h.media.openedMics.last()
+        assertEquals(mapOf(new to setOf(handleA)), h.carrier.lastRoutes)
+    }
+
+    @Test
+    fun setInput_newOptionsInCall_whileMuted_newMicStaysDisabled() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.service.setMuted(true)
+
+        h.service.setInput(null, AudioOptions(noiseSuppression = false))
+        h.settle()
+
+        val new = h.media.openedMics.last()
+        assertEquals(2, h.media.openedMics.size)
+        assertEquals(false, h.media.enabledBySource[new])
+    }
+
+    @Test
+    fun setInput_sameOptions_doesNotReopen() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+
+        h.service.setInput(null, AudioOptions())
+        h.settle()
+
+        assertEquals(1, h.media.openedMics.size)
+        assertTrue(h.media.closedSources.isEmpty())
+        assertEquals(1, h.media.micOptions.size)
     }
 
     // --- call log (docs/av/design.md §6.1) -----------------------------------------------------------------
