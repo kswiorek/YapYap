@@ -581,7 +581,8 @@ public interface MicTest : AutoCloseable {
 5. **Speaking** is the GUI's call: the core reports levels, the GUI picks the threshold (and later the
    voice-activity slider). The transport reads `audioLevel` about 4× a second while in a call, the router
    reports it per participant, `CallService` publishes it in `audioLevels`. The own level comes from the local
-   source's stats.
+   source's stats. The GUI's first pick: a level of 0.015 (about -36 dBov) or more, held 500 ms so a ring stays
+   lit between words; our own ring only while unmuted and transmitting.
 6. **Settings are the GUI's; applying them is the core's.** Per-user volume and local mute (per account, with an
    optional override per peer device) and the input settings (device and processing options, later gain and the
    voice-activity threshold, per input device) are display preferences: the GUI saves them with its own

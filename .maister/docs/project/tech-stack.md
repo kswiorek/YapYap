@@ -110,8 +110,10 @@ Kotlin static typing with `explicitApi()` on `core`; layering rules are enforced
 ## Key Dependencies
 
 kotlinx coroutines 1.10.2, kotlinx-serialization 1.11.0 (**config only** — the wire protocol is hand-written binary
-codecs, not JSON/serialization), kotlinx-datetime 0.7.1, kotlinx-io 0.8.1; Android: AGP 8.13.2, compileSdk/targetSdk 36,
-minSdk 24
+codecs, not JSON/serialization), kotlinx-datetime 0.7.1, kotlinx-io 0.8.1; Android: AGP 8.13.2, compileSdk 37 (okhttp
+5.5
+through ktor-client-okhttp needs it; AGP's untested-SDK warning is suppressed in gradle.properties), targetSdk 36,
+minSdk 28 (ktor-client-webrtc's floor)
 
 ## Version Management
 
