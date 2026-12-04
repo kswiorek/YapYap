@@ -486,6 +486,46 @@ class DefaultMediaTest {
     }
 
     @Test
+    fun open_systemPickerDismissed_cancelledAndNothingOpen() = runTest {
+        val native = FakeMediaNative().apply { screenPickCancelled = true }
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+
+        assertEquals(OpenResult.Cancelled, media.open(MediaDeviceId("screen:0"), CaptureQuality.FHD))
+    }
+
+    @Test
+    fun openDesktopAudio_opensASourceForTheTarget() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+        val app = DesktopAudio.App(AudioAppId("42"))
+
+        val opened = assertIs<OpenResult.Opened>(media.openDesktopAudio(app))
+
+        assertEquals(listOf<DesktopAudio>(app), native.desktopAudioOpens)
+        assertTrue(media.isOpen(opened.source))
+    }
+
+    @Test
+    fun openDesktopAudio_platformWithoutCapture_failed() = runTest {
+        val native = FakeMediaNative().apply { desktopAudioFails = true }
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+
+        assertEquals(OpenResult.Failed, media.openDesktopAudio(DesktopAudio.AllButOurs))
+    }
+
+    @Test
+    fun setCaptureDevice_onlyDesktopAudioOpen_restartsNoMicrophone() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+        media.openDesktopAudio(DesktopAudio.AllButOurs)
+
+        media.setCaptureDevice(MediaDeviceId("mic:usb"))
+        runCurrent()
+
+        assertEquals(listOf<Pair<MediaDeviceId?, Boolean>>(MediaDeviceId("mic:usb") to false), native.recordingDevices)
+    }
+
+    @Test
     fun showVideo_audioSource_isNull() = runTest {
         val native = FakeMediaNative()
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)

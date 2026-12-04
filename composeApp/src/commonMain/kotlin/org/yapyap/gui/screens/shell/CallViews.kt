@@ -86,6 +86,8 @@ import org.yapyap.gui.state.Speaking
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
+import org.yapyap.media.AudioApp
+import org.yapyap.media.AudioAppId
 import org.yapyap.media.MediaDevice
 import org.yapyap.media.MediaDeviceId
 import org.yapyap.orchestrator.runtime.call.CallParticipant
@@ -283,9 +285,10 @@ fun CallStrip(
     if (picking && screens != null) {
         ScreenPickerDialog(
             load = screens.list,
-            onPick = { device ->
+            loadAudioApps = if (screens.oneApp()) screens.listAudioApps else null,
+            onPick = { device, app ->
                 picking = false
-                screens.share(device)
+                screens.share(device, app)
             },
             onDismiss = { picking = false },
         )
@@ -295,7 +298,10 @@ fun CallStrip(
 /** Screen sharing for the call view: listing, sharing and watching (watching a screen is explicit, §12.4.4). */
 class CallScreens(
     val list: suspend () -> List<MediaDevice>,
-    val share: (MediaDeviceId) -> Unit,
+    val listAudioApps: suspend () -> List<AudioApp>,
+    /** True when the share asks which app's sound to send along (the saved stream sound is one app). */
+    val oneApp: () -> Boolean,
+    val share: (MediaDeviceId, AudioAppId?) -> Unit,
     val stop: () -> Unit,
     val watch: (AccountId) -> Unit,
     val stopWatching: (AccountId) -> Unit,

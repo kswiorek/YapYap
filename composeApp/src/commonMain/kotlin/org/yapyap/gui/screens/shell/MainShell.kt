@@ -187,7 +187,15 @@ private fun ShellContent(
     val callVideos =
         remember(calls) { CallVideos(calls::showVideo, calls::showCameras) }
     val callScreens = remember(calls) {
-        CallScreens(calls::listScreens, calls::shareScreen, calls::stopSharing, calls::watchStream, calls::stopWatchingStream)
+        CallScreens(
+            calls::listScreens,
+            calls::listAudioApps,
+            calls::shareOneApp,
+            calls::shareScreen,
+            calls::stopSharing,
+            calls::watchStream,
+            calls::stopWatchingStream,
+        )
     }
     // Push-to-talk hears keys only in this window: a key released elsewhere never comes back up here.
     val windowFocused = LocalWindowInfo.current.isWindowFocused

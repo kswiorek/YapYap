@@ -9,6 +9,7 @@ import dev.onvoid.webrtc.media.MediaStreamTrack
 import dev.onvoid.webrtc.media.audio.AudioDevice
 import dev.onvoid.webrtc.media.audio.AudioDeviceModule
 import dev.onvoid.webrtc.media.audio.AudioDeviceModuleBase
+import dev.onvoid.webrtc.media.audio.CustomAudioSource
 import dev.onvoid.webrtc.media.audio.HeadlessAudioDeviceModule
 import dev.onvoid.webrtc.media.video.VideoBufferConverter
 import dev.onvoid.webrtc.media.video.VideoCaptureCapability
@@ -27,11 +28,15 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.protocol.envelopes.MediaRole
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import dev.onvoid.webrtc.media.audio.AudioOptions as NativeAudioOptions
 
 /**
@@ -44,6 +49,13 @@ import dev.onvoid.webrtc.media.audio.AudioOptions as NativeAudioOptions
  */
 internal class JvmMediaNative(private val audioModule: AudioDeviceModuleBase) : MediaNative {
     internal val factory = PeerConnectionFactory(audioModule)
+
+    // Desktop sound for screen shares; null where this OS has none.
+    private val desktopAudio = DesktopAudioCapture.forThisPlatform()
+
+    // A pushed audio source walks its sinks unguarded while it pushes; senders change them. One at a time: a
+    // sender change waits (suspending) for a push to end, a push during a sender change is skipped (10 ms).
+    private val senderChanges = Mutex()
 
     // Started with the first screen or window opened: only screen capture needs it (Wayland's portal).
     private val glibLoop = GlibMainLoop()
@@ -142,21 +154,51 @@ internal class JvmMediaNative(private val audioModule: AudioDeviceModuleBase) : 
             ?: current.singleOrNull()?.takeIf { it.systemPicker }
             ?: throw MediaDeviceGoneException(device)
         glibLoop.start()
-        val source = VideoDesktopSource()
+        // The portal's dialog opens with start(); its answer says whether the user picked anything.
+        val portal = if (listed.systemPicker) PortalResponses() else null
         try {
-            source.setSourceId(listed.id.value.substringAfter(':').toLong(), kind == MediaDeviceKind.WINDOW)
-            source.setFrameRate(quality.frameRate)
-            source.setMaxFrameSize(quality.width, quality.height)
-            source.start()
-            val track = factory.createVideoTrack(MediaRole.SCREEN.trackId, source)
-            return JvmVideoTrack(track, onDispose = {
-                release(track)
-                source.stop()
+            val source = VideoDesktopSource()
+            val opened = try {
+                source.setSourceId(listed.id.value.substringAfter(':').toLong(), kind == MediaDeviceKind.WINDOW)
+                source.setFrameRate(quality.frameRate)
+                source.setMaxFrameSize(quality.width, quality.height)
+                source.start()
+                val track = factory.createVideoTrack(MediaRole.SCREEN.trackId, source)
+                JvmVideoTrack(track, onDispose = {
+                    release(track)
+                    source.stop()
+                    source.dispose()
+                })
+            } catch (e: Exception) {
                 source.dispose()
-            })
-        } catch (e: Exception) {
-            source.dispose()
-            throw e
+                throw e
+            }
+            if (portal != null && !awaitPick(opened, portal)) {
+                opened.close()
+                throw ScreenPickCancelledException()
+            }
+            return opened
+        } finally {
+            portal?.close()
+        }
+    }
+
+    /**
+     * Waits until the user answered the portal's dialog: picked (its answer, or a first frame, whichever comes
+     * first) or dismissed it; a dialog left open for [PICK_TIMEOUT_SECONDS] counts as dismissed. Blocks the media
+     * queue meanwhile, as the dialog is modal for the share anyway. The track is new and ours alone, so its sink
+     * changes here race nothing.
+     */
+    private fun awaitPick(track: JvmVideoTrack, portal: PortalResponses): Boolean {
+        val native = track.getNative()
+        val firstFrame = VideoTrackSink { portal.picked.complete(true) }
+        native.addSink(firstFrame)
+        try {
+            return portal.picked.get(PICK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        } catch (_: TimeoutException) {
+            return false
+        } finally {
+            native.removeSink(firstFrame)
         }
     }
 
@@ -184,6 +226,37 @@ internal class JvmMediaNative(private val audioModule: AudioDeviceModuleBase) : 
             }
         }
     }
+
+    override fun audioApps(): List<AudioApp> = desktopAudio?.apps(ProcessHandle.current()).orEmpty()
+
+    override fun openDesktopAudio(target: DesktopAudio): WebRtcMedia.AudioTrack {
+        val capture = desktopAudio
+            ?: throw UnsupportedOperationException("No desktop sound capture on ${System.getProperty("os.name")}")
+        val source = CustomAudioSource()
+        val track = factory.createAudioTrack(MediaRole.SCREEN_AUDIO.trackId, source)
+        val running = try {
+            capture.start(target, ProcessHandle.current()) { block ->
+                if (senderChanges.tryLock()) {
+                    try {
+                        source.pushAudio(block, 16, SAMPLE_RATE, CHANNELS, BLOCK_FRAMES)
+                    } finally {
+                        senderChanges.unlock()
+                    }
+                }
+            }
+        } catch (e: Throwable) {
+            release(track)
+            source.dispose()
+            throw e
+        }
+        return JvmAudioTrack(track, onDispose = {
+            running.close()
+            release(track)
+            source.dispose()
+        })
+    }
+
+    override suspend fun <T> changingSenders(change: suspend () -> T): T = senderChanges.withLock { change() }
 
     override fun addVideoSink(track: WebRtcMedia.VideoTrack, frames: (VideoFrame) -> Unit): () -> Unit {
         val native = track.getNative()
@@ -285,3 +358,4 @@ private class JvmVideoFrame(private val buffer: VideoFrameBuffer) : VideoFrame {
     override fun writeBgra(into: ByteArray) = VideoBufferConverter.convertFromI420(buffer, into, FourCC.ARGB)
 }
 
+private const val PICK_TIMEOUT_SECONDS = 120L

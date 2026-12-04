@@ -52,15 +52,16 @@ public interface CallService {
     public suspend fun setTransmitting(on: Boolean)
 
     /**
-     * Hands [source], opened through `Media.open`, to the call as its [kind] (CAMERA or SCREEN; the microphone
-     * opens with [join]): presence shows it, and it goes to the devices of the accounts that watch it
-     * (docs/av/design.md §7.3). From then on the call owns it and closes it on [unpublish], on leaving and on
-     * switching calls; a source published before as [kind] is closed. Refused, the source staying the caller's,
-     * when not in a call or [source] is closed.
+     * Hands [source], opened through `Media.open` (or `Media.openDesktopAudio` for SCREEN_AUDIO), to the call as its
+     * [kind] (the microphone opens with [join]): presence shows it, and it goes to the devices of the accounts that
+     * watch it, a screen's sound to those watching the screen (docs/av/design.md §7.3). From then on the call owns
+     * it and closes it on [unpublish], on leaving and on switching calls; a source published before as [kind] is
+     * closed, and a new screen closes the old one's sound. Refused, the source staying the caller's, when not in a
+     * call, when [source] is closed, or for SCREEN_AUDIO while no screen is published.
      */
     public suspend fun publish(kind: SourceKind, source: LocalSourceId): PublishResult
 
-    /** Stops sending what was published as [kind] and closes it; a no-op when nothing is. */
+    /** Stops sending what was published as [kind] and closes it (a screen, its sound too); a no-op when nothing is. */
     public suspend fun unpublish(kind: SourceKind)
 
     /**

@@ -224,14 +224,26 @@ screen, sent to whoever watches that screen, played while we watch it (deafen ap
 3. Linux: libpulse over JNA (PulseAudio, and PipeWire through its Pulse layer). One monitor stream per sink-input,
    skipping our own process (or keeping only the chosen app's), mixed in our code; apps starting and stopping are
    followed. The Wayland portal gives video only, so audio is never tied to the shared window.
-4. Windows (10 2004 and later): WASAPI process loopback over JNA, one call for both modes (exclude our process tree,
-   or include the chosen app's); the app list from the default output's audio sessions.
+4. Windows (process loopback needs Windows 10 build 20348, in practice Windows 11; older Windows refuses and the
+   share goes out silent): WASAPI process loopback over JNA, one call for both modes (exclude our process tree, or
+   include the chosen app's); the app list from the default output's audio sessions.
 
 Capturing everything would capture our own playout of the call and echo it back to the others, which is why our
 process is always left out. Without headphones the microphone still picks the shared sound up from the speakers;
 echo cancellation does not remove it.
 Done when: the opt-in live test carries a synthetic stream audio to a watcher; both modes work by hand on Linux,
 and on Windows.
+Built: `SourceKind.SCREEN_AUDIO` (refused without a screen, closed with it and when a new screen replaces it, enabled
+for a watcher like a microphone that also needs the screen watched), `Media.listAudioApps`/`openDesktopAudio`, the
+`DesktopAudioCapture` per OS with a shared 10 ms mixer, the setting (default: everything except YapYap) and the
+picker's "Audio from" list. Received stream audio is left out of the speaking rings (inbound statistics carry their
+stream). Checked against a live PipeWire: one-app capture isolates its app, the other mode mixes the rest; Windows
+is built but not yet run. Fixed after the first hand test: webrtc-java's pushed audio source walks its sinks unguarded,
+so a sender attaching or letting go while it pushed crashed the node; pushes and sender changes now take turns
+(`MediaTracks.changingSenders`). Everything except YapYap leaves out every YapYap on the desktop (same launcher or
+main class), not just our process: a second instance playing the share fed it back in a loop (on Windows only
+one process tree can be excluded, so a second instance there is still captured). A dismissed Wayland portal is
+`OpenResult.Cancelled` (its D-Bus answer, or a first frame for a pick), so nothing is published.
 
 ### Later
 

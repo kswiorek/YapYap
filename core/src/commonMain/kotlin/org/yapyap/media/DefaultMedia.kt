@@ -19,6 +19,7 @@ import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
+import org.yapyap.protocol.envelopes.MediaRole
 import org.yapyap.transport.webrtc.port.MediaTracks
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
@@ -121,6 +122,8 @@ internal class DefaultMedia(
             failingAs({ e ->
                 if (e is MediaDeviceGoneException) {
                     OpenResult.DeviceGone
+                } else if (e is ScreenPickCancelledException) {
+                    OpenResult.Cancelled
                 } else {
                     AppLog.warn(
                         component = LogComponent.MEDIA,
@@ -153,6 +156,42 @@ internal class DefaultMedia(
             )
             emptyList()
         }) { native.screens() }
+    }
+
+    override suspend fun listAudioApps(): List<AudioApp> = onQueue(failed = emptyList()) {
+        failingAs({ e ->
+            AppLog.warn(
+                component = LogComponent.MEDIA,
+                event = LogEvent.MEDIA_SOURCE_FAILED,
+                message = "Audio apps could not be listed",
+                fields = mapOf("error" to e.toString()),
+            )
+            emptyList()
+        }) { native.audioApps() }
+    }
+
+    override suspend fun openDesktopAudio(target: DesktopAudio): OpenResult {
+        val abandon = { result: OpenResult -> if (result is OpenResult.Opened) closeSource(result.source) }
+        val result = onQueue(failed = OpenResult.Failed, abandon = abandon) {
+            failingAs({ e ->
+                AppLog.warn(
+                    component = LogComponent.MEDIA,
+                    event = LogEvent.MEDIA_SOURCE_FAILED,
+                    message = "Desktop sound could not be captured",
+                    fields = mapOf("error" to e.toString()),
+                )
+                OpenResult.Failed
+            }) { OpenResult.Opened(addLocal(native.openDesktopAudio(target))) }
+        }
+        if (result is OpenResult.Opened) {
+            AppLog.info(
+                component = LogComponent.MEDIA,
+                event = LogEvent.MEDIA_SOURCE_OPENED,
+                message = "Desktop sound opened",
+                fields = mapOf("source" to result.source.value),
+            )
+        }
+        return result
     }
 
     override fun showVideo(source: LocalSourceId, frames: (VideoFrame) -> Unit): VideoSubscription? =
@@ -196,7 +235,8 @@ internal class DefaultMedia(
 
     override fun setCaptureDevice(device: MediaDeviceId?) {
         later {
-            val active = synchronized(lock) { locals.values.any { it.kind == WebRtcMedia.TrackType.AUDIO } }
+            // Only microphones record through the audio module; desktop sound is our own capture.
+            val active = synchronized(lock) { locals.values.any { it.id == MediaRole.MIC.trackId } }
             native.setRecordingDevice(device, active)
         }
     }
@@ -251,6 +291,8 @@ internal class DefaultMedia(
         synchronized(lock) { remotes[id] = track }
         return id
     }
+
+    override suspend fun <T> changingSenders(change: suspend () -> T): T = native.changingSenders(change)
 
     override fun remoteEnded(stream: RemoteStreamId) {
         synchronized(lock) { remotes.remove(stream)?.let(::removeRenderers) }

@@ -147,7 +147,10 @@ internal class CallMediaRouter(
                 )
                 null
             } ?: continue
-            stats.inbound.filter { it.kind == WebRtcMediaKind.AUDIO }.mapNotNull { it.audioLevel }.maxOrNull()
+            // A peer speaks through its microphone: a screen share's sound is not speech.
+            val roles = inboundStreamsMutable.value[handle].orEmpty()
+            stats.inbound.filter { it.kind == WebRtcMediaKind.AUDIO && roles[it.stream] != MediaRole.SCREEN_AUDIO }
+                .mapNotNull { it.audioLevel }.maxOrNull()
                 ?.let { byHandle[handle] = it }
             stats.sources.filter { it.kind == WebRtcMediaKind.AUDIO }.mapNotNull { it.audioLevel }.maxOrNull()
                 ?.let { self = maxOf(self, it) }

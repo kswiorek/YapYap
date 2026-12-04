@@ -18,10 +18,14 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.getString
 import org.yapyap.gui.media.Video
 import org.yapyap.gui.media.show
+import org.yapyap.gui.prefs.StreamAudio
 import org.yapyap.gui.prefs.UiPreferencesController
 import org.yapyap.gui.prefs.audioOptions
 import org.yapyap.gui.session.runGuarded
+import org.yapyap.media.AudioApp
+import org.yapyap.media.AudioAppId
 import org.yapyap.media.CaptureQuality
+import org.yapyap.media.DesktopAudio
 import org.yapyap.media.Media
 import org.yapyap.media.MediaDevice
 import org.yapyap.media.MediaDeviceId
@@ -48,6 +52,7 @@ import yapyap.composeapp.generated.resources.call_refused_not_member
 import yapyap.composeapp.generated.resources.call_refused_room_gone
 import yapyap.composeapp.generated.resources.call_share_failed
 import yapyap.composeapp.generated.resources.call_share_gone
+import yapyap.composeapp.generated.resources.call_share_sound_failed
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -187,6 +192,7 @@ class CallController(
 
             OpenResult.DeviceGone -> onError(getString(Res.string.call_camera_gone))
             OpenResult.Failed -> onError(getString(Res.string.call_camera_failed))
+            OpenResult.Cancelled -> Unit
         }
     }
 
@@ -224,16 +230,52 @@ class CallController(
     /** The screens and windows that can be shared now, for the picker. */
     suspend fun listScreens(): List<MediaDevice> = media.listScreens()
 
-    /** Shares [device] (from [listScreens]) in the current call, replacing a share already running. */
-    fun shareScreen(device: MediaDeviceId) = act {
+    /** The apps playing sound now, for the share dialog's choice of one app (see [StreamAudio.ONE_APP]). */
+    suspend fun listAudioApps(): List<AudioApp> = media.listAudioApps()
+
+    /** True when the saved stream sound is one app, so the share dialog asks which app to send. */
+    fun shareOneApp(): Boolean = prefs.prefs.value.voice.streamAudio == StreamAudio.ONE_APP
+
+    /**
+     * Shares [device] (from [listScreens]) in the current call, replacing a share already running. Then the saved
+     * [VoicePrefs.streamAudio][org.yapyap.gui.prefs.VoicePrefs.streamAudio] decides the desktop sound sent with it:
+     * everything but YapYap, [audioApp] alone, or none. When that sound cannot be captured the screen stays shared
+     * and a toast says so.
+     */
+    fun shareScreen(device: MediaDeviceId, audioApp: AudioAppId? = null) = act {
         if (current.value == null) return@act
         when (val opened = media.open(device, CaptureQuality.FHD)) {
             is OpenResult.Opened -> if (calls.publish(SourceKind.SCREEN, opened.source) is PublishResult.Refused) {
                 media.close(opened.source)
+            } else {
+                shareDesktopSound(audioApp)
             }
 
             OpenResult.DeviceGone -> onError(getString(Res.string.call_share_gone))
             OpenResult.Failed -> onError(getString(Res.string.call_share_failed))
+            // The system's picker was dismissed: nothing to share, nothing to say.
+            OpenResult.Cancelled -> Unit
+        }
+    }
+
+    /** Publishes the desktop sound for the screen just shared, as the saved choice says; nothing for [StreamAudio.OFF]. */
+    private suspend fun shareDesktopSound(audioApp: AudioAppId?) {
+        val target = when (prefs.prefs.value.voice.streamAudio) {
+            StreamAudio.OFF -> return
+            StreamAudio.ALL_EXCEPT_YAPYAP -> DesktopAudio.AllButOurs
+            StreamAudio.ONE_APP -> DesktopAudio.App(audioApp ?: return)
+        }
+        when (val opened = media.openDesktopAudio(target)) {
+            is OpenResult.Opened -> if (calls.publish(
+                    SourceKind.SCREEN_AUDIO,
+                    opened.source
+                ) is PublishResult.Refused
+            ) {
+                media.close(opened.source)
+            }
+
+            OpenResult.DeviceGone, OpenResult.Failed -> onError(getString(Res.string.call_share_sound_failed))
+            OpenResult.Cancelled -> Unit
         }
     }
 

@@ -52,6 +52,11 @@
     <string name="settings_voice_camera_desc">Used when you turn your camera on in a call.</string>
     <string name="settings_voice_camera_quality">Quality</string>
     <string name="settings_voice_camera_quality_desc">Higher quality needs more upload for every viewer.</string>
+    <string name="settings_voice_stream_audio">Stream sound</string>
+    <string name="settings_voice_stream_audio_desc">Desktop sound sent with your screen share</string>
+    <string name="settings_voice_stream_off">Off</string>
+    <string name="settings_voice_stream_all">Everything except YapYap</string>
+    <string name="settings_voice_stream_one">One app</string>
     <string name="settings_voice_camera_test">Test video</string>
     <string name="settings_voice_camera_test_desc">See yourself as others will.</string>
     <string name="settings_voice_camera_stop">Stop</string>

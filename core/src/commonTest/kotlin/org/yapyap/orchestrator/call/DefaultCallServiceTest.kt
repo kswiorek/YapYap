@@ -666,6 +666,24 @@ class DefaultCallServiceTest {
     }
 
     @Test
+    fun screenAudioStream_enabledOnlyWhileWatchingTheScreen_andNotDeafened() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        val stream = RemoteStreamId(Uuid.random())
+        h.setStreams(handleA to mapOf(stream to MediaRole.SCREEN_AUDIO))
+        assertEquals(false, h.media.enabledByStream[stream])
+
+        h.service.watch(peer, SourceKind.SCREEN)
+        h.settle()
+        assertEquals(true, h.media.enabledByStream[stream])
+
+        h.service.setDeafened(true)
+        h.settle()
+        assertEquals(false, h.media.enabledByStream[stream])
+    }
+
+    @Test
     fun audioStream_userMutedAccount_disabled_andUnmuteEnablesIt() = runTest {
         val h = harness(standardRooms())
         h.service.join(textRoom)
@@ -1156,6 +1174,96 @@ class DefaultCallServiceTest {
         assertEquals(emptyMap(), h.service.current.value?.self?.published)
         assertFalse(h.carrier.sends.last().presence.flags.camera)
         assertFalse(camera in h.carrier.lastRoutes)
+    }
+
+    @Test
+    fun publish_screenAudioWithoutScreen_refusedNoScreen() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        val audio = h.openSource()
+
+        val result = h.service.publish(SourceKind.SCREEN_AUDIO, audio)
+        h.settle()
+
+        assertEquals(PublishResult.Refused(PublishRefusal.NO_SCREEN), result)
+        assertEquals(emptyMap(), h.service.current.value?.self?.published)
+    }
+
+    @Test
+    fun publish_screenAudio_routesOnlyToDevicesWatchingTheScreen() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.inbound(
+            presence(
+                peer,
+                handleA,
+                textRoom,
+                h.clock.now(),
+                device = 1,
+                watching = listOf(CallWatch(local, setOf(WatchedSource.SCREEN)))
+            ),
+        )
+        h.inbound(
+            presence(
+                peer,
+                handleB,
+                textRoom,
+                h.clock.now(),
+                device = 2,
+                watching = listOf(CallWatch(local, setOf(WatchedSource.CAMERA)))
+            ),
+        )
+        val screen = h.openSource()
+        val audio = h.openSource()
+        h.service.publish(SourceKind.SCREEN, screen)
+
+        val result = h.service.publish(SourceKind.SCREEN_AUDIO, audio)
+        h.settle()
+
+        assertEquals(PublishResult.Published, result)
+        assertEquals(setOf(handleA), h.carrier.lastRoutes[audio])
+        assertEquals(CallFlags(streaming = true), h.carrier.sends.last().presence.flags)
+    }
+
+    @Test
+    fun unpublish_screen_closesItsAudioToo() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        val screen = h.openSource()
+        val audio = h.openSource()
+        h.service.publish(SourceKind.SCREEN, screen)
+        h.service.publish(SourceKind.SCREEN_AUDIO, audio)
+
+        h.service.unpublish(SourceKind.SCREEN)
+        h.settle()
+
+        assertEquals(setOf(screen, audio), h.media.closedSources.toSet())
+        assertEquals(emptyMap(), h.service.current.value?.self?.published)
+    }
+
+    @Test
+    fun publish_newScreen_closesTheOldScreensAudio() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        val first = h.openSource()
+        val audio = h.openSource()
+        h.service.publish(SourceKind.SCREEN, first)
+        h.service.publish(SourceKind.SCREEN_AUDIO, audio)
+        val second = h.openSource()
+
+        h.service.publish(SourceKind.SCREEN, second)
+        h.settle()
+
+        assertEquals(setOf(first, audio), h.media.closedSources.toSet())
+        assertEquals(mapOf(SourceKind.SCREEN to second), h.service.current.value?.self?.published)
+    }
+
+    @Test
+    fun watch_screenAudio_throwsIllegalArgument() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+
+        assertFailsWith<IllegalArgumentException> { h.service.watch(peer, SourceKind.SCREEN_AUDIO) }
     }
 
     @Test
