@@ -4,6 +4,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import org.yapyap.media.AudioOptions
+import org.yapyap.media.CaptureQuality
 
 /**
  * Local-only GUI state. Everything here is per-device by design (see
@@ -147,7 +148,20 @@ data class VoicePrefs(
     val pushToTalkKey: Long? = null,
     /** `AccountId.id` of the accounts this user muted for themselves, on every device of theirs. */
     val mutedUsers: List<String> = emptyList(),
+    /** `MediaDeviceId.value` of the chosen camera; null (or one no longer connected) takes the first camera. */
+    val cameraDevice: String? = null,
+    val cameraQuality: CameraQuality = CameraQuality.HD,
 )
+
+/** The camera's capture format, saved by name; the core's [CaptureQuality] is what opens it. */
+@Serializable
+enum class CameraQuality(val capture: CaptureQuality) {
+    @SerialName("sd")
+    SD(CaptureQuality.SD),
+
+    @SerialName("hd")
+    HD(CaptureQuality.HD),
+}
 
 /** The processing options the core opens the microphone with. */
 fun VoicePrefs.audioOptions(): AudioOptions = AudioOptions(echoCancellation, noiseSuppression, autoGainControl)

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -29,6 +30,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -59,8 +62,11 @@ import compose.icons.fontawesomeicons.solid.MicrophoneSlash
 import compose.icons.fontawesomeicons.solid.Phone
 import compose.icons.fontawesomeicons.solid.PhoneSlash
 import compose.icons.fontawesomeicons.solid.Signal
+import compose.icons.fontawesomeicons.solid.Video
+import compose.icons.fontawesomeicons.solid.VideoSlash
 import compose.icons.fontawesomeicons.solid.VolumeMute
 import compose.icons.fontawesomeicons.solid.VolumeUp
+import io.ktor.client.webrtc.WebRtcMedia
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
@@ -70,6 +76,7 @@ import org.yapyap.gui.components.ScrimOverlay
 import org.yapyap.gui.components.YapContextMenu
 import org.yapyap.gui.components.YapDialogCard
 import org.yapyap.gui.components.YapIconButton
+import org.yapyap.gui.media.VideoView
 import org.yapyap.gui.state.Speaking
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
@@ -80,11 +87,16 @@ import org.yapyap.orchestrator.runtime.call.CurrentCall
 import org.yapyap.orchestrator.runtime.call.PeerConnectionState
 import org.yapyap.orchestrator.runtime.call.RoomCall
 import org.yapyap.orchestrator.runtime.call.SelfCallState
+import org.yapyap.orchestrator.runtime.call.SourceKind
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.LocalSourceId
+import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.protocol.RoomId
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.call_accept
 import yapyap.composeapp.generated.resources.call_calling
+import yapyap.composeapp.generated.resources.call_camera_off
+import yapyap.composeapp.generated.resources.call_camera_on
 import yapyap.composeapp.generated.resources.call_connected
 import yapyap.composeapp.generated.resources.call_connecting
 import yapyap.composeapp.generated.resources.call_connection_failed
@@ -117,16 +129,17 @@ import kotlin.time.Instant
 
 private val PARTICIPANT_AVATAR = 64.dp
 private val BADGE = 22.dp
+private val VIDEO_TILE_WIDTH = 320.dp
 
 /** How a round call control looks: [Toggled] is a muted mic or deafened headphones. */
-private enum class CallControlStyle { Neutral, Toggled, Danger, Positive }
+private enum class CallControlStyle { Neutral, Active, Toggled, Danger, Positive }
 
 /**
  * A room's call under its chat header, like Discord's DM call panel: who is in it, with their mute and deafen
  * badges, and this device's controls. Shown while the room has a live call, and always in a voice channel, where
  * it is the channel's view of who sits there. While this device is in the call, tiles show speaking rings and
  * how the direct connection to each peer stands, and right-clicking another participant offers a mute for this
- * user only.
+ * user only. Once anyone has a camera on, everyone shows as a video tile, and the cameras on screen are watched.
  */
 @Composable
 fun CallStrip(
@@ -138,10 +151,13 @@ fun CallStrip(
     speaking: Speaking,
     mutedForMe: Set<AccountId>,
     onToggleUserMuted: (AccountId) -> Unit,
+    videos: CallVideos,
     onJoin: () -> Unit,
     onLeave: () -> Unit,
     onMute: () -> Unit,
     onDeafen: () -> Unit,
+    /** Null hides the camera button (no `video` capability). */
+    onCamera: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val colors = yapColors
@@ -150,6 +166,21 @@ fun CallStrip(
     val activeSpeaking = if (inThisCall) speaking else Speaking.NONE
     val connections = if (inThisCall) accountConnections(current.peers) else emptyMap()
     val elsewhere = !inThisCall && participants.any { it.account == localId }
+    // Cameras are watched while this view shows them (design §12.4.4), and no longer once it goes away.
+    val cameras = if (inThisCall) participants.filter { it.camera && it.account != localId }.map { it.account }.toSet() else emptySet()
+    LaunchedEffect(cameras) { videos.onShow(cameras) }
+    DisposableEffect(Unit) { onDispose { videos.onShow(emptySet()) } }
+    val tracks = participants.associate { participant ->
+        participant.account to if (!inThisCall || !participant.camera) {
+            null
+        } else if (participant.account == localId) {
+            current.self.published[SourceKind.CAMERA]?.let(videos.local)
+        } else {
+            current.peers.filter { it.account == participant.account }
+                .firstNotNullOfOrNull { it.streams[SourceKind.CAMERA] }?.let(videos.remote)
+        }
+    }
+    val anyVideo = inThisCall && participants.any { it.camera }
     val status = when {
         inThisCall && participants.all { it.account == localId } -> Res.string.call_calling
         elsewhere -> Res.string.call_other_device
@@ -167,6 +198,16 @@ fun CallStrip(
             ) {
                 participants.forEach { participant ->
                     val isSelf = participant.account == localId
+                    if (anyVideo) {
+                        VideoTile(
+                            participant = participant,
+                            names = names,
+                            track = tracks[participant.account],
+                            mirrored = isSelf,
+                            speaking = (isSelf && activeSpeaking.self) || participant.account in activeSpeaking.accounts,
+                        )
+                        return@forEach
+                    }
                     ParticipantTile(
                         participant = participant,
                         names = names,
@@ -189,6 +230,7 @@ fun CallStrip(
             if (inThisCall) {
                 MuteControl(current.self, onMute, size = 44.dp)
                 DeafenControl(current.self, onDeafen, size = 44.dp)
+                onCamera?.let { CameraControl(current.self, it, size = 44.dp) }
                 CallControl(
                     FontAwesomeIcons.Solid.PhoneSlash,
                     stringResource(Res.string.call_leave),
@@ -202,6 +244,61 @@ fun CallStrip(
                     onJoin,
                 )
             }
+        }
+    }
+}
+
+/** How the call view gets video and tells the core which cameras it shows. */
+class CallVideos(
+    val local: (LocalSourceId) -> WebRtcMedia.VideoTrack?,
+    val remote: (RemoteStreamId) -> WebRtcMedia.VideoTrack?,
+    val onShow: (Set<AccountId>) -> Unit,
+)
+
+/**
+ * A participant as a 16:9 tile, shown for everyone once anyone in the call has a camera on: their video, or their
+ * avatar while there is none (camera off, or its first frame on the way). The name sits bottom-left.
+ */
+@Composable
+private fun VideoTile(
+    participant: CallParticipant,
+    names: Map<AccountId, String>,
+    track: WebRtcMedia.VideoTrack?,
+    mirrored: Boolean,
+    speaking: Boolean,
+) {
+    val colors = yapColors
+    val name = names[participant.account] ?: stringResource(Res.string.room_unknown_user)
+    val ring by animateColorAsState(if (speaking) colors.statusOnline else Color.Transparent)
+    Box(
+        Modifier.width(VIDEO_TILE_WIDTH).aspectRatio(16f / 9f)
+            .clip(RoundedCornerShape(YapRadius.md)).background(colors.bgRaised)
+            .border(3.dp, ring, RoundedCornerShape(YapRadius.md)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Avatar(participant.account, name, size = PARTICIPANT_AVATAR)
+        if (track != null) VideoView(track, mirrored, Modifier.matchParentSize())
+        Row(
+            Modifier.align(Alignment.BottomStart).padding(8.dp)
+                .clip(RoundedCornerShape(YapRadius.sm)).background(colors.scrim)
+                .padding(horizontal = 8.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (participant.muted) {
+                Icon(
+                    FontAwesomeIcons.Solid.MicrophoneSlash,
+                    stringResource(Res.string.call_unmute),
+                    Modifier.size(11.dp).padding(end = 1.dp),
+                    colors.danger,
+                )
+                Spacer(Modifier.width(5.dp))
+            }
+            BasicText(
+                name,
+                style = yapType.bodyXsMedium.copy(color = Color.White),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }
@@ -396,6 +493,18 @@ private fun MuteControl(self: SelfCallState, onMute: () -> Unit, size: Dp) {
 }
 
 @Composable
+private fun CameraControl(self: SelfCallState, onCamera: () -> Unit, size: Dp) {
+    val on = SourceKind.CAMERA in self.published
+    CallControl(
+        if (on) FontAwesomeIcons.Solid.Video else FontAwesomeIcons.Solid.VideoSlash,
+        stringResource(if (on) Res.string.call_camera_off else Res.string.call_camera_on),
+        onCamera,
+        if (on) CallControlStyle.Active else CallControlStyle.Neutral,
+        size = size,
+    )
+}
+
+@Composable
 private fun DeafenControl(self: SelfCallState, onDeafen: () -> Unit, size: Dp) {
     CallControl(
         FontAwesomeIcons.Solid.Headphones,
@@ -422,6 +531,7 @@ private fun CallControl(
     val hovered by interaction.collectIsHoveredAsState()
     val (background, hoverBackground, tint) = when (style) {
         CallControlStyle.Neutral -> Triple(colors.bgSurfaceHighest, colors.bgAccent, colors.textDefault)
+        CallControlStyle.Active -> Triple(colors.textStrong, colors.textSubtle, colors.bgApp)
         CallControlStyle.Toggled -> Triple(
             colors.danger.copy(alpha = 0.18f),
             colors.danger.copy(alpha = 0.28f),
@@ -473,6 +583,8 @@ fun CallBar(
     onOpenRoom: () -> Unit,
     onMute: () -> Unit,
     onDeafen: () -> Unit,
+    /** Null hides the camera button (no `video` capability). */
+    onCamera: (() -> Unit)?,
     onLeave: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -513,6 +625,7 @@ fun CallBar(
         ) {
             MuteControl(call.self, onMute, size = 34.dp)
             DeafenControl(call.self, onDeafen, size = 34.dp)
+            onCamera?.let { CameraControl(call.self, it, size = 34.dp) }
         }
     }
 }
