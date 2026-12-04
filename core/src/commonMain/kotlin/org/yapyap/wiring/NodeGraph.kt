@@ -487,6 +487,6 @@ internal class NodeGraph(
         fileReceiveEngine.stop()
         router.stop()
         // After the router: the transports it stopped borrowed the engine and the local tracks.
-        media.close()
+        media.stop()
     }
 }

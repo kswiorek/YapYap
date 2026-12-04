@@ -79,7 +79,6 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -183,32 +182,34 @@ class CallAudioLiveIntegrationTest {
                 )
                 println("CallAudioLiveIntegrationTest: alice's mic reached bob after ${bobJoinedAt.elapsedNow()}")
                 val bobReceivesAlice = assertNotNull(bobNode.media.remoteTrack(micAtBob.stream))
-                assertTrue(bobReceivesAlice.enabled, "bob's track from alice is disabled while bob is in the call")
+                // Enabling runs on the media queue, after the call service sees the stream.
+                awaitTrue(
+                    "bob's track from alice enabled while bob is in the call",
+                    10.seconds
+                ) { bobReceivesAlice.enabled }
 
                 val micAtAlice = assertNotNull(
                     withTimeoutOrNull(60.seconds) { aliceEvents.awaitMicFrom(BOB_DEVICE) },
                     "alice received no microphone from bob within 60 s",
                 )
                 val aliceReceivesBob = assertNotNull(aliceNode.media.remoteTrack(micAtAlice.stream))
-                assertTrue(aliceReceivesBob.enabled, "alice's track from bob is disabled while alice is in the call")
+                awaitTrue(
+                    "alice's track from bob enabled while alice is in the call",
+                    10.seconds
+                ) { aliceReceivesBob.enabled }
 
                 // Step 3: mute turns alice's microphone off and on again.
                 aliceNode.service.setMuted(true)
-                assertFalse(assertNotNull(aliceNode.media.local(aliceMic)).enabled, "muted microphone still enabled")
+                val aliceTrack = assertNotNull(aliceNode.media.local(aliceMic))
+                awaitTrue("muted microphone disabled", 10.seconds) { !aliceTrack.enabled }
                 aliceNode.service.setMuted(false)
-                assertTrue(assertNotNull(aliceNode.media.local(aliceMic)).enabled, "unmuted microphone still disabled")
+                awaitTrue("unmuted microphone enabled", 10.seconds) { aliceTrack.enabled }
 
                 // Step 4: deafen stops bob's received audio, and undeafening restarts it.
                 bobNode.service.setDeafened(true)
-                assertFalse(
-                    assertNotNull(bobNode.media.remoteTrack(micAtBob.stream)).enabled,
-                    "deafened bob still receives alice's audio",
-                )
+                awaitTrue("deafened bob's audio from alice disabled", 10.seconds) { !bobReceivesAlice.enabled }
                 bobNode.service.setDeafened(false)
-                assertTrue(
-                    assertNotNull(bobNode.media.remoteTrack(micAtBob.stream)).enabled,
-                    "undeafened bob does not receive alice's audio",
-                )
+                awaitTrue("undeafened bob's audio from alice enabled", 10.seconds) { bobReceivesAlice.enabled }
 
                 // Step 5: leaving closes the microphone; the leaver's received audio stops too.
                 aliceNode.service.leave()
@@ -217,7 +218,7 @@ class CallAudioLiveIntegrationTest {
                 bobNode.service.leave()
                 assertNull(bobNode.media.local(bobMic), "bob's microphone is still open after leaving")
                 bobNode.media.remoteTrack(micAtBob.stream)?.let {
-                    assertFalse(it.enabled, "bob still receives audio after leaving the call")
+                    awaitTrue("bob's audio stopped after leaving the call", 10.seconds) { !it.enabled }
                 }
             } finally {
                 withContext(NonCancellable) {
@@ -366,7 +367,7 @@ private class Node(
     suspend fun close() {
         runCatching { service.stop() }
         runCatching { router.stop() }
-        runCatching { media.close() }
+        runCatching { media.stop() }
         runCatching { deleteRecursively(torDir) }
     }
 }

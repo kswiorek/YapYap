@@ -229,7 +229,7 @@ class DefaultMediaTest {
     fun openMic_afterClose_returnsNull() = runTest {
         val native = FakeMediaNative()
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
-        media.close()
+        media.stop()
 
         assertNull(media.openMic(AudioOptions()))
         runCurrent()
@@ -333,7 +333,7 @@ class DefaultMediaTest {
         media.addLocal(mic)
         media.addLocal(camera)
 
-        media.close()
+        media.stop()
 
         runCurrent()
 

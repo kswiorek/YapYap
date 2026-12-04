@@ -15,9 +15,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
 import org.yapyap.gui.prefs.UiPreferencesController
-import org.yapyap.gui.prefs.VoicePrefs
+import org.yapyap.gui.prefs.audioOptions
 import org.yapyap.gui.session.runGuarded
-import org.yapyap.media.AudioOptions
 import org.yapyap.media.Media
 import org.yapyap.media.MediaDeviceId
 import org.yapyap.orchestrator.runtime.call.CallService
@@ -179,5 +178,3 @@ class CallController(
         scope.launch { guarded(block) }
     }
 }
-
-private fun VoicePrefs.audioOptions() = AudioOptions(echoCancellation, noiseSuppression, autoGainControl)

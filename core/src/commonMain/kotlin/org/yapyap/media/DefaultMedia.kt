@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.internal.SynchronizedObject
 import kotlinx.coroutines.internal.synchronized
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
@@ -29,7 +30,7 @@ import kotlin.uuid.Uuid
  * layers pass only the ids. Devices are listed only while someone watches them (a headless relay never touches
  * its audio system). Calls drive it through [CallMedia].
  *
- * Owns [native]: [close] closes the local sources, then the native stack. Remote tracks belong to their
+ * Owns [native]: [stop] closes the local sources, then the native stack. Remote tracks belong to their
  * connections, which free them; the transport ends each one here first ([remoteEnded]).
  *
  * A received stream starts switched off and stays off until the call enables it ([setStreamEnabled]), so it never
@@ -43,27 +44,25 @@ import kotlin.uuid.Uuid
 @OptIn(InternalCoroutinesApi::class)
 internal class DefaultMedia(
     private val native: MediaNative,
-    scope: CoroutineScope,
-    nativeContext: CoroutineContext = Dispatchers.IO,
-) : Media, MediaTracks, CallMedia, AutoCloseable {
+    private val scope: CoroutineScope,
+    private val nativeContext: CoroutineContext = Dispatchers.IO,
+) : Media, MediaTracks, CallMedia {
     override val devices: StateFlow<List<MediaDevice>> =
         native.devices().stateIn(scope, SharingStarted.WhileSubscribed(), emptyList())
 
     private val nativeCalls = Channel<suspend () -> Unit>(Channel.UNLIMITED)
 
-    init {
-        scope.launch(nativeContext) {
-            for (call in nativeCalls) {
-                try {
-                    call()
-                } catch (e: Exception) {
-                    AppLog.warn(
-                        component = LogComponent.MEDIA,
-                        event = LogEvent.MEDIA_SOURCE_FAILED,
-                        message = "Native media call failed",
-                        fields = mapOf("error" to e.toString()),
-                    )
-                }
+    private val queue = scope.launch(nativeContext) {
+        for (call in nativeCalls) {
+            try {
+                call()
+            } catch (e: Exception) {
+                AppLog.warn(
+                    component = LogComponent.MEDIA,
+                    event = LogEvent.MEDIA_SOURCE_FAILED,
+                    message = "Native media call failed",
+                    fields = mapOf("error" to e.toString()),
+                )
             }
         }
     }
@@ -72,6 +71,8 @@ internal class DefaultMedia(
     private val lock = SynchronizedObject()
     private val locals = mutableMapOf<LocalSourceId, WebRtcMedia.Track>()
     private val remotes = mutableMapOf<RemoteStreamId, WebRtcMedia.Track>()
+    private val micTests = mutableSetOf<DefaultMicTest>()
+    private var closed = false
 
     /**
      * Takes [track] in as a local source; it must be built on [native]'s factory. Closing the source closes the
@@ -144,6 +145,48 @@ internal class DefaultMedia(
         }
     }
 
+    override suspend fun micTest(audio: AudioOptions): MicTest? {
+        val source = openMic(audio) ?: return null
+        val track = local(source) ?: return null
+        val test = try {
+            withContext(nativeContext) {
+                DefaultMicTest.connect(
+                    this@DefaultMedia,
+                    native.engine,
+                    source,
+                    track,
+                    scope
+                )
+            }
+        } catch (e: CancellationException) {
+            closeSource(source)
+            throw e
+        } catch (e: Exception) {
+            AppLog.warn(
+                component = LogComponent.MEDIA,
+                event = LogEvent.MEDIA_SOURCE_FAILED,
+                message = "Mic test could not start",
+                fields = mapOf("error" to e.toString()),
+            )
+            closeSource(source)
+            return null
+        }
+        val kept = synchronized(lock) { !closed && micTests.add(test) }
+        if (!kept) {
+            test.release()
+            return null
+        }
+        return test
+    }
+
+    /** Takes [source] out of the books without closing it; for a caller already on the native queue. */
+    fun takeLocal(source: LocalSourceId): WebRtcMedia.Track? = synchronized(lock) { locals.remove(source) }
+
+    /** Ends [test], once: whoever takes it out of the books (its close, or [stop]) frees it. */
+    fun endMicTest(test: DefaultMicTest) {
+        synchronized(lock) { if (micTests.remove(test)) later { test.release() } }
+    }
+
     override fun local(source: LocalSourceId): WebRtcMedia.Track? = synchronized(lock) { locals[source] }
 
     override fun remoteAdded(track: WebRtcMedia.Track): RemoteStreamId {
@@ -165,9 +208,18 @@ internal class DefaultMedia(
      */
     private fun later(call: suspend () -> Unit): Boolean = nativeCalls.trySend(call).isSuccess
 
-    /** Closes the local sources and the native stack, after the queued calls; at node stop, never on the GUI's thread. */
-    override fun close() {
+    /**
+     * Ends the mic tests, closes the local sources and the native stack, at node stop: the native calls already
+     * queued run first, so none meets a disposed engine.
+     */
+    suspend fun stop() {
+        val tests = synchronized(lock) {
+            closed = true
+            micTests.toList().also { micTests.clear() }
+        }
+        tests.forEach { test -> later { test.release() } }
         nativeCalls.close()
+        queue.join()
         val open = synchronized(lock) { locals.values.toList().also { locals.clear() } }
         open.forEach { it.close() }
         native.close()

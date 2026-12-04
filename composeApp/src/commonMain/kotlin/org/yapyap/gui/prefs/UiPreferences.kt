@@ -3,6 +3,7 @@ package org.yapyap.gui.prefs
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import org.yapyap.media.AudioOptions
 
 /**
  * Local-only GUI state. Everything here is per-device by design (see
@@ -147,3 +148,6 @@ data class VoicePrefs(
     /** `AccountId.id` of the accounts this user muted for themselves, on every device of theirs. */
     val mutedUsers: List<String> = emptyList(),
 )
+
+/** The processing options the core opens the microphone with. */
+fun VoicePrefs.audioOptions(): AudioOptions = AudioOptions(echoCancellation, noiseSuppression, autoGainControl)
