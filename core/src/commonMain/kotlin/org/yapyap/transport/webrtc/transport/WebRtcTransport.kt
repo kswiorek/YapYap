@@ -10,6 +10,7 @@ import org.yapyap.protocol.envelopes.WebRtcSignal
 import org.yapyap.transport.session.SessionTransport
 import org.yapyap.transport.webrtc.types.FileChannelId
 import org.yapyap.transport.webrtc.types.OutgoingWebRtcSignal
+import org.yapyap.transport.webrtc.types.WebRtcConnectionStats
 import org.yapyap.transport.webrtc.types.WebRtcFileChannelEvent
 import org.yapyap.transport.webrtc.types.WebRtcFileFrame
 import org.yapyap.transport.webrtc.types.WebRtcReachability
@@ -87,6 +88,9 @@ internal interface WebRtcTransport : SessionTransport<PeerId> {
 
     /** Pauses sending [source] to [target]; as the backend's `detachTrack` does. */
     suspend fun detachTrack(target: PeerId, source: LocalSourceId)
+
+    /** One statistics snapshot of [peer]'s session; null without a session. */
+    suspend fun stats(peer: PeerId): WebRtcConnectionStats?
 }
 
 internal data class WebRtcIncomingEnvelope(

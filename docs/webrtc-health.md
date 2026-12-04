@@ -74,4 +74,6 @@ The parser is `transport/webrtc/stats/WebRtcStatsParser`: one snapshot into `Web
 pair with its candidate types, RTT and available outgoing bitrate; inbound and outbound RTP with loss counters and
 the receiver-reported fraction lost; local sources with their `audioLevel`). Counters are cumulative, so rates
 come from comparing snapshots. Value types differ per field even on one engine (a counter may be a Long, an Int or
-a BigInteger on the JVM), so every number is read as a `Number`; malformed values read as absent.
+a BigInteger on the JVM), so every number is read as a `Number`; malformed values read as absent. The backend reads a
+session's snapshot on demand (`stats(peer)`); the router's call media reads it about 4× a second while a call
+carries media, for the audio levels behind the speaking indicator.

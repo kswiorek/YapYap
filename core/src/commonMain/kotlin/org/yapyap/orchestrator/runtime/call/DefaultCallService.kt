@@ -31,7 +31,9 @@ import org.yapyap.protocol.envelopes.CallFlags
 import org.yapyap.protocol.envelopes.CallPresenceState
 import org.yapyap.protocol.envelopes.CallWatch
 import org.yapyap.protocol.envelopes.WatchedSource
+import org.yapyap.routing.router.CallAudioLevels
 import org.yapyap.routing.router.CallCarrier
+import org.yapyap.routing.router.CallConnection
 import org.yapyap.routing.router.CallHandle
 import org.yapyap.routing.router.CallInbound
 import org.yapyap.routing.router.CallStreamKind
@@ -108,6 +110,9 @@ internal class DefaultCallService(
     private val currentFlow = MutableStateFlow<CurrentCall?>(null)
     override val current: StateFlow<CurrentCall?> = currentFlow.asStateFlow()
 
+    private val audioLevelsFlow = MutableStateFlow(AudioLevels.NONE)
+    override val audioLevels: StateFlow<AudioLevels> = audioLevelsFlow.asStateFlow()
+
     private val ringingFlow = MutableStateFlow<Set<RoomId>>(emptySet())
     override val ringing: StateFlow<Set<RoomId>> = ringingFlow.asStateFlow()
 
@@ -121,6 +126,8 @@ internal class DefaultCallService(
             scope.launch { carrier.inbound.collect { guarded("call presence") { onInbound(it) } } },
             scope.launch { roomChanges.collect { guarded("room change") { onRoomChange(it) } } },
             scope.launch { carrier.inboundStreams.collect { guarded("call streams") { publish() } } },
+            scope.launch { carrier.connections.collect { guarded("call connections") { publish() } } },
+            scope.launch { carrier.audioLevels.collect { guarded("call levels") { publishLevels(it) } } },
             scope.launch {
                 while (true) {
                     delay(TICK)
@@ -144,6 +151,7 @@ internal class DefaultCallService(
         }
         callsFlow.value = emptyMap()
         currentFlow.value = null
+        audioLevelsFlow.value = AudioLevels.NONE
         ringingFlow.value = emptySet()
     }
 
@@ -369,13 +377,48 @@ internal class DefaultCallService(
                 CurrentCall(
                     it.roomId,
                     SelfCallState(muted = it.flags.muted, deafened = it.flags.deafened, transmitting = transmitting),
+                    peersLocked(it.roomId),
                 )
             }
+            if (own == null) audioLevelsFlow.value = AudioLevels.NONE
             // Our microphone goes to every other device in our call; with no call or no mic, nothing is sent.
             val source = mic
             val targets = own?.let { remotes[it.roomId]?.keys?.toSet() }.orEmpty()
             carrier.setOutgoingMedia(if (source != null && targets.isNotEmpty()) mapOf(source to targets) else emptyMap())
             switchStreamsLocked(own)
+        }
+    }
+
+    /** The other devices in [roomId]'s call, with how their media connects and what they send us. */
+    private fun peersLocked(roomId: RoomId): List<CallPeer> {
+        val connections = carrier.connections.value
+        val inbound = carrier.inboundStreams.value
+        return remotes[roomId].orEmpty().entries.sortedBy { it.value.joinedAt }.map { (handle, remote) ->
+            CallPeer(
+                account = remote.account,
+                device = remote.device,
+                connection = connections[handle]?.toPublic() ?: PeerConnectionState.CONNECTING,
+                streams = inbound[handle].orEmpty().entries
+                    .firstOrNull { it.value == CallStreamKind.AUDIO }
+                    ?.let { mapOf(SourceKind.MIC to it.key) }
+                    .orEmpty(),
+            )
+        }
+    }
+
+    /** Hands [levels] up keyed by the peers' device ids, for the devices in our call only. */
+    private suspend fun publishLevels(levels: CallAudioLevels) {
+        val own = localCall.own.value
+        audioLevelsFlow.value = if (own == null) {
+            AudioLevels.NONE
+        } else {
+            val inCall = mutex.withLock { remotes[own.roomId].orEmpty().toMap() }
+            AudioLevels(
+                self = levels.self.toFloat(),
+                peers = levels.byHandle.mapNotNull { (handle, level) ->
+                    inCall[handle]?.let { it.device to level.toFloat() }
+                }.toMap(),
+            )
         }
     }
 
@@ -449,6 +492,12 @@ internal class DefaultCallService(
         val TICK: Duration = 1.seconds
         const val EXPIRY_FACTOR = 2.5
         val CALL_ROOM_TYPES = setOf(RoomType.TEXT_CHANNEL, RoomType.VOICE_CHANNEL)
+        fun CallConnection.toPublic(): PeerConnectionState = when (this) {
+            CallConnection.CONNECTING -> PeerConnectionState.CONNECTING
+            CallConnection.CONNECTED -> PeerConnectionState.CONNECTED
+            CallConnection.FAILED -> PeerConnectionState.FAILED
+        }
+
         val WatchedSource.kind: SourceKind
             get() = when (this) {
                 WatchedSource.CAMERA -> SourceKind.CAMERA

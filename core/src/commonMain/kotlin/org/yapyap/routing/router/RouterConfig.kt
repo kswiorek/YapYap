@@ -48,6 +48,8 @@ internal data class RouterConfig(
      * deliberately coarser than the old poll quantum.
      */
     val sessionAwaitReopenDelay: Duration = 5.seconds,
+    /** How often call media statistics (audio levels) are read while a call carries media: about 4× a second. */
+    val callStatsInterval: Duration = 250.milliseconds,
     /**
      * After Tor's cached "not found" for an online peer was dropped, retry that
      * peer's outbox this soon instead of after the normal backoff.
@@ -243,6 +245,7 @@ internal data class RouterConfig(
         require(fastRetryBudget > 0) { "fastRetryBudget must be > 0" }
         require(torRetryDelay > Duration.ZERO) { "torRetryDelay must be > 0" }
         require(webRtcRetryDelay > Duration.ZERO) { "webRtcRetryDelay must be > 0" }
+        require(callStatsInterval > Duration.ZERO) { "callStatsInterval must be > 0" }
         require(standbyRetryDelay > Duration.ZERO) { "standbyRetryDelay must be > 0" }
         require(retryLoopMaxIdlePoll > Duration.ZERO) { "retryLoopMaxIdlePoll must be > 0" }
         require(ackLifetime > Duration.ZERO) { "ackLifetime must be > 0" }

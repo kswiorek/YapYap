@@ -8,7 +8,9 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.protocol.envelopes.SystemPayload
+import org.yapyap.routing.router.CallAudioLevels
 import org.yapyap.routing.router.CallCarrier
+import org.yapyap.routing.router.CallConnection
 import org.yapyap.routing.router.CallHandle
 import org.yapyap.routing.router.CallInbound
 import org.yapyap.routing.router.CallStreamKind
@@ -23,4 +25,8 @@ internal open class NoopCallCarrier : CallCarrier {
 
     override val inboundStreams: StateFlow<Map<CallHandle, Map<RemoteStreamId, CallStreamKind>>> =
         MutableStateFlow(emptyMap())
+
+    override val connections: StateFlow<Map<CallHandle, CallConnection>> = MutableStateFlow(emptyMap())
+
+    override val audioLevels: StateFlow<CallAudioLevels> = MutableStateFlow(CallAudioLevels.NONE)
 }

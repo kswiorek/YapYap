@@ -19,6 +19,7 @@ import org.yapyap.transport.webrtc.transport.WebRtcTransport
 import org.yapyap.transport.webrtc.types.FILE_CHANNEL_PREFIX
 import org.yapyap.transport.webrtc.types.FileChannelId
 import org.yapyap.transport.webrtc.types.OutgoingWebRtcSignal
+import org.yapyap.transport.webrtc.types.WebRtcConnectionStats
 import org.yapyap.transport.webrtc.types.WebRtcEnvelopeFrame
 import org.yapyap.transport.webrtc.types.WebRtcFileChannelEvent
 import org.yapyap.transport.webrtc.types.WebRtcFileFrame
@@ -87,6 +88,11 @@ internal class RecordingWebRtcTransport : WebRtcTransport {
     override suspend fun detachTrack(target: PeerId, source: LocalSourceId) {
         detachedTracks += target to source
     }
+
+    /** What [stats] returns per peer; a peer without an entry has no session (null). */
+    val statsByPeer = mutableMapOf<PeerId, WebRtcConnectionStats>()
+
+    override suspend fun stats(peer: PeerId): WebRtcConnectionStats? = statsByPeer[peer]
 
     override suspend fun start(deviceId: PeerId) {
         startCalls.add(deviceId)
@@ -276,6 +282,8 @@ internal class RecordingWebRtcBackend : WebRtcBackend {
     override suspend fun attachTrack(target: PeerId, source: LocalSourceId) = Unit
 
     override suspend fun detachTrack(target: PeerId, source: LocalSourceId) = Unit
+
+    override suspend fun stats(peer: PeerId): WebRtcConnectionStats? = null
 
     override suspend fun sendFileFrame(channel: FileChannelId, payload: ByteArray) {
         sendFileFrameCalls.add(channel to payload)

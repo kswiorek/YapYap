@@ -18,6 +18,12 @@ public interface CallService {
     /** The call this device is in; null when not in one. */
     public val current: StateFlow<CurrentCall?>
 
+    /**
+     * Audio levels of the current call, apart from [current] so their ~4 updates a second do not churn it;
+     * [AudioLevels.NONE] when not in a call.
+     */
+    public val audioLevels: StateFlow<AudioLevels>
+
     /** Rooms ringing on this device now (§5); a declined room drops out until its call ends. */
     public val ringing: StateFlow<Set<RoomId>>
 

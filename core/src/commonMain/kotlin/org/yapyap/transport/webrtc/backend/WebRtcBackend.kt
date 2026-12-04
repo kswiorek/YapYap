@@ -7,6 +7,7 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.WebRtcSignal
 import org.yapyap.transport.webrtc.types.FileChannelId
 import org.yapyap.transport.webrtc.types.OutgoingWebRtcSignal
+import org.yapyap.transport.webrtc.types.WebRtcConnectionStats
 import org.yapyap.transport.webrtc.types.WebRtcEnvelopeFrame
 import org.yapyap.transport.webrtc.types.WebRtcFileChannelEvent
 import org.yapyap.transport.webrtc.types.WebRtcFileFrame
@@ -81,5 +82,8 @@ internal interface WebRtcBackend {
      * [attachTrack]. Does nothing without a session or an attached sender.
      */
     suspend fun detachTrack(target: PeerId, source: LocalSourceId)
+
+    /** One statistics snapshot of [peer]'s session (docs/webrtc-health.md §3); null without a session. */
+    suspend fun stats(peer: PeerId): WebRtcConnectionStats?
 }
 

@@ -28,6 +28,7 @@ import org.yapyap.transport.TransportException
 import org.yapyap.transport.webrtc.backend.WebRtcBackend
 import org.yapyap.transport.webrtc.types.FileChannelId
 import org.yapyap.transport.webrtc.types.OutgoingWebRtcSignal
+import org.yapyap.transport.webrtc.types.WebRtcConnectionStats
 import org.yapyap.transport.webrtc.types.WebRtcEnvelopeFrame
 import org.yapyap.transport.webrtc.types.WebRtcFileChannelEvent
 import org.yapyap.transport.webrtc.types.WebRtcFileFrame
@@ -252,6 +253,8 @@ internal class DefaultWebRtcTransport(
     override suspend fun attachTrack(target: PeerId, source: LocalSourceId) = backend.attachTrack(target, source)
 
     override suspend fun detachTrack(target: PeerId, source: LocalSourceId) = backend.detachTrack(target, source)
+
+    override suspend fun stats(peer: PeerId): WebRtcConnectionStats? = backend.stats(peer)
 
     override suspend fun handleSignal(signal: WebRtcSignal) {
         val local = requireNotNull(localDevice) { "Local device is not available" }

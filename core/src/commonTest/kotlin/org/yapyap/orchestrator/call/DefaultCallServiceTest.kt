@@ -11,12 +11,16 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.fold.room.RoomStateChange
+import org.yapyap.orchestrator.runtime.call.AudioLevels
+import org.yapyap.orchestrator.runtime.call.CallPeer
 import org.yapyap.orchestrator.runtime.call.CurrentCall
 import org.yapyap.orchestrator.runtime.call.DefaultCallService
 import org.yapyap.orchestrator.runtime.call.JoinRefusal
 import org.yapyap.orchestrator.runtime.call.JoinResult
 import org.yapyap.orchestrator.runtime.call.LocalCallState
+import org.yapyap.orchestrator.runtime.call.PeerConnectionState
 import org.yapyap.orchestrator.runtime.call.SelfCallState
+import org.yapyap.orchestrator.runtime.call.SourceKind
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.protocol.RoomId
@@ -27,6 +31,8 @@ import org.yapyap.protocol.envelopes.CallChange
 import org.yapyap.protocol.envelopes.CallFlags
 import org.yapyap.protocol.envelopes.CallPresenceState
 import org.yapyap.protocol.envelopes.SystemPayload
+import org.yapyap.routing.router.CallAudioLevels
+import org.yapyap.routing.router.CallConnection
 import org.yapyap.routing.router.CallHandle
 import org.yapyap.routing.router.CallInbound
 import org.yapyap.routing.router.CallStreamKind
@@ -179,7 +185,7 @@ class DefaultCallServiceTest {
         assertEquals(textRoom, sent.presence.roomId)
         assertEquals(CallPresenceState.JOINED, sent.presence.state)
         assertEquals(
-            CurrentCall(textRoom, SelfCallState(muted = false, deafened = false, transmitting = true)),
+            CurrentCall(textRoom, SelfCallState(muted = false, deafened = false, transmitting = true), emptyList()),
             h.service.current.value
         )
     }
@@ -731,6 +737,104 @@ class DefaultCallServiceTest {
         val mic = h.media.openedMics.single()
         assertEquals(false, h.media.enabledBySource[mic])
         assertEquals(false, h.service.current.value?.self?.transmitting)
+    }
+
+    // --- peers and audio levels ----------------------------------------------------------------------------
+
+    @Test
+    fun peer_inOurCall_listedWithItsDeviceAndConnectingUntilReported() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now(), device = 1))
+
+        assertEquals(
+            listOf(CallPeer(peer, deviceIdOf(1), PeerConnectionState.CONNECTING, emptyMap())),
+            h.service.current.value?.peers,
+        )
+    }
+
+    @Test
+    fun peer_connectionReported_showsConnectedThenFailed() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now(), device = 1))
+
+        h.carrier.connections.value = mapOf(handleA to CallConnection.CONNECTED)
+        h.settle()
+        assertEquals(PeerConnectionState.CONNECTED, h.service.current.value?.peers?.single()?.connection)
+
+        h.carrier.connections.value = mapOf(handleA to CallConnection.FAILED)
+        h.settle()
+        assertEquals(PeerConnectionState.FAILED, h.service.current.value?.peers?.single()?.connection)
+    }
+
+    @Test
+    fun peer_audioStreamForItsHandle_isItsMicStream() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now(), device = 1))
+        val stream = RemoteStreamId(Uuid.random())
+
+        h.setStreams(handleA to mapOf(stream to CallStreamKind.AUDIO))
+
+        assertEquals(mapOf(SourceKind.MIC to stream), h.service.current.value?.peers?.single()?.streams)
+    }
+
+    @Test
+    fun peer_videoOnlyStream_hasNoStreams() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now(), device = 1))
+        val stream = RemoteStreamId(Uuid.random())
+
+        h.setStreams(handleA to mapOf(stream to CallStreamKind.VIDEO))
+
+        assertEquals(emptyMap(), h.service.current.value?.peers?.single()?.streams)
+    }
+
+    @Test
+    fun peer_inAnotherRoomsCall_isNotListed() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+
+        h.inbound(presence(peer, handleB, otherTextRoom, h.clock.now(), device = 1))
+
+        assertEquals(emptyList(), h.service.current.value?.peers)
+    }
+
+    @Test
+    fun audioLevels_inOurCall_mapsHandleToDeviceAndDropsHandlesNotInCall() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now(), device = 1))
+
+        h.carrier.audioLevels.value = CallAudioLevels(self = 0.3, byHandle = mapOf(handleA to 0.6, handleC to 0.9))
+        h.settle()
+
+        assertEquals(AudioLevels(self = 0.3f, peers = mapOf(deviceIdOf(1) to 0.6f)), h.service.audioLevels.value)
+    }
+
+    @Test
+    fun audioLevels_notInACall_areNone() = runTest {
+        val h = harness(standardRooms())
+        h.carrier.audioLevels.value = CallAudioLevels(self = 0.5, byHandle = mapOf(handleA to 0.5))
+        h.settle()
+
+        assertEquals(AudioLevels.NONE, h.service.audioLevels.value)
+    }
+
+    @Test
+    fun audioLevels_afterLeave_areNone() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.carrier.audioLevels.value = CallAudioLevels(self = 0.5, byHandle = mapOf(handleA to 0.5))
+        h.settle()
+
+        h.service.leave()
+        h.settle()
+
+        assertEquals(AudioLevels.NONE, h.service.audioLevels.value)
     }
 
     // --- call log (docs/av/design.md §6.1) -----------------------------------------------------------------

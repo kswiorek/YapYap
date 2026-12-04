@@ -38,9 +38,11 @@ import org.yapyap.transport.TransportException
 import org.yapyap.transport.network.NetworkChange
 import org.yapyap.transport.network.NetworkMonitor
 import org.yapyap.transport.webrtc.port.MediaTracks
+import org.yapyap.transport.webrtc.stats.WebRtcStatsParser
 import org.yapyap.transport.webrtc.types.FILE_CHANNEL_PREFIX
 import org.yapyap.transport.webrtc.types.FileChannelId
 import org.yapyap.transport.webrtc.types.OutgoingWebRtcSignal
+import org.yapyap.transport.webrtc.types.WebRtcConnectionStats
 import org.yapyap.transport.webrtc.types.WebRtcEnvelopeFrame
 import org.yapyap.transport.webrtc.types.WebRtcFileChannelEvent
 import org.yapyap.transport.webrtc.types.WebRtcFileFrame
@@ -438,6 +440,11 @@ internal class DefaultWebRtcBackend(
             message = "Attached local track",
             fields = mapOf("peer" to target, "source" to source.value),
         )
+    }
+
+    override suspend fun stats(peer: PeerId): WebRtcConnectionStats? {
+        val session = sessions.value[peer]?.takeUnless { it.disposed.value } ?: return null
+        return WebRtcStatsParser.parse(session.peerConnection.getStatistics())
     }
 
     override suspend fun detachTrack(target: PeerId, source: LocalSourceId) {
