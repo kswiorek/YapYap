@@ -18,6 +18,7 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RemoteStreamId
+import org.yapyap.protocol.envelopes.MediaRole
 import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.routing.call.port.CallPresenceSnapshotProvider
 import org.yapyap.routing.link.PeerLinkUp
@@ -27,7 +28,6 @@ import org.yapyap.routing.router.CallCarrier
 import org.yapyap.routing.router.CallConnection
 import org.yapyap.routing.router.CallHandle
 import org.yapyap.routing.router.CallInbound
-import org.yapyap.routing.router.CallStreamKind
 import org.yapyap.routing.router.RouterLifecycle
 import org.yapyap.routing.router.RouterService
 import org.yapyap.routing.router.RoutingContext
@@ -79,7 +79,7 @@ internal class CallPresenceService(
 
     override fun setOutgoingMedia(routes: Map<LocalSourceId, Set<CallHandle>>) = media.setRoutes(routes)
 
-    override val inboundStreams: StateFlow<Map<CallHandle, Map<RemoteStreamId, CallStreamKind>>> get() = media.inboundStreams
+    override val inboundStreams: StateFlow<Map<CallHandle, Map<RemoteStreamId, MediaRole>>> get() = media.inboundStreams
 
     override val connections: StateFlow<Map<CallHandle, CallConnection>> get() = media.connections
 

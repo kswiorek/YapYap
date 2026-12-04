@@ -19,12 +19,12 @@ import org.yapyap.logging.LogEvent
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RemoteStreamId
+import org.yapyap.protocol.envelopes.MediaRole
 import org.yapyap.routing.link.LinkKeeper
 import org.yapyap.routing.link.SessionOutcome
 import org.yapyap.routing.router.CallAudioLevels
 import org.yapyap.routing.router.CallConnection
 import org.yapyap.routing.router.CallHandle
-import org.yapyap.routing.router.CallStreamKind
 import org.yapyap.routing.router.RouterService
 import org.yapyap.routing.router.RoutingContext
 import org.yapyap.transport.session.SessionPhase
@@ -51,10 +51,10 @@ internal class CallMediaRouter(
     private val routes = MutableStateFlow<Map<LocalSourceId, Set<CallHandle>>>(emptyMap())
 
     private val inboundStreamsMutable =
-        MutableStateFlow<Map<CallHandle, Map<RemoteStreamId, CallStreamKind>>>(emptyMap())
+        MutableStateFlow<Map<CallHandle, Map<RemoteStreamId, MediaRole>>>(emptyMap())
 
     /** Received streams by the sending device's handle; see [org.yapyap.routing.router.CallCarrier.inboundStreams]. */
-    val inboundStreams: StateFlow<Map<CallHandle, Map<RemoteStreamId, CallStreamKind>>> =
+    val inboundStreams: StateFlow<Map<CallHandle, Map<RemoteStreamId, MediaRole>>> =
         inboundStreamsMutable.asStateFlow()
 
     // Devices whose last session open for call media timed out or failed; a connect clears them.
@@ -155,19 +155,29 @@ internal class CallMediaRouter(
 
     private fun onRemoteStream(event: WebRtcRemoteStreamEvent) {
         val handle = handles.handleOf(event.peer)
+        val role = (event as? WebRtcRemoteStreamEvent.Added)?.let { it.role() ?: return ignore(it) }
         inboundStreamsMutable.update { byHandle ->
             val streams = byHandle[handle].orEmpty()
-            val updated = when (event) {
-                is WebRtcRemoteStreamEvent.Added -> streams + (event.stream to event.kind.toStreamKind())
-                is WebRtcRemoteStreamEvent.Ended -> streams - event.stream
-            }
+            val updated = if (role != null) streams + (event.stream to role) else streams - event.stream
             if (updated.isEmpty()) byHandle - handle else byHandle + (handle to updated)
         }
     }
 
-    private fun WebRtcMediaKind.toStreamKind(): CallStreamKind = when (this) {
-        WebRtcMediaKind.AUDIO -> CallStreamKind.AUDIO
-        WebRtcMediaKind.VIDEO -> CallStreamKind.VIDEO
+    /**
+     * The source the sender sent [this] as, by its track id (docs/av/design.md §7.3); audio without a known id
+     * is the microphone, the one audio source a device sends.
+     */
+    private fun WebRtcRemoteStreamEvent.Added.role(): MediaRole? =
+        MediaRole.ofTrackId(trackId) ?: MediaRole.MIC.takeIf { kind == WebRtcMediaKind.AUDIO }
+
+    /** Video no role names is nobody's camera or screen: it is not offered to the call (§7.4). */
+    private fun ignore(event: WebRtcRemoteStreamEvent.Added) {
+        AppLog.debug(
+            component = LogComponent.ROUTER,
+            event = LogEvent.CALL_MEDIA_FAILED,
+            message = "Received video with no known role ignored",
+            fields = mapOf("device" to event.peer, "trackId" to event.trackId),
+        )
     }
 
     private suspend fun reconcile(

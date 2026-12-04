@@ -10,6 +10,7 @@ import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -342,5 +343,67 @@ class DefaultMediaTest {
         assertTrue(camera.closed)
         runCurrent()
         assertTrue(native.closed)
+    }
+
+    @Test
+    fun open_connectedCamera_returnsOpenedWithItsTrack() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+        val device = MediaDeviceId("camera-1")
+
+        val result = media.open(device, CaptureQuality.HD)
+
+        val opened = assertIs<OpenResult.Opened>(result)
+        assertSame(native.openedCameras.single(), media.localTrack(opened.source))
+        assertEquals(listOf(device to CaptureQuality.HD), native.cameraOpens)
+    }
+
+    @Test
+    fun open_cameraGone_returnsDeviceGone() = runTest {
+        val native = FakeMediaNative().apply { cameraGone = true }
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+
+        val result = media.open(MediaDeviceId("camera-1"), CaptureQuality.SD)
+
+        assertEquals(OpenResult.DeviceGone, result)
+        assertTrue(native.openedCameras.isEmpty())
+    }
+
+    @Test
+    fun open_cameraFails_returnsFailed() = runTest {
+        val native = FakeMediaNative().apply { cameraFails = true }
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+
+        val result = media.open(MediaDeviceId("camera-1"), CaptureQuality.SD)
+
+        assertEquals(OpenResult.Failed, result)
+        assertTrue(native.openedCameras.isEmpty())
+    }
+
+    @Test
+    fun close_openedCamera_closesTheTrackAndForgetsIt() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+        val source = assertIs<OpenResult.Opened>(media.open(MediaDeviceId("camera-1"), CaptureQuality.SD)).source
+        val track = native.openedCameras.single()
+
+        media.close(source)
+        runCurrent()
+
+        assertTrue(track.closed)
+        assertNull(media.localTrack(source))
+    }
+
+    @Test
+    fun open_afterStop_returnsFailed() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+        media.stop()
+
+        val result = media.open(MediaDeviceId("camera-1"), CaptureQuality.SD)
+        runCurrent()
+
+        assertEquals(OpenResult.Failed, result)
+        assertTrue(native.cameraOpens.isEmpty())
     }
 }

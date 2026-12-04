@@ -31,13 +31,13 @@ import org.yapyap.protocol.envelopes.CallChange
 import org.yapyap.protocol.envelopes.CallFlags
 import org.yapyap.protocol.envelopes.CallPresenceState
 import org.yapyap.protocol.envelopes.CallWatch
+import org.yapyap.protocol.envelopes.MediaRole
 import org.yapyap.protocol.envelopes.WatchedSource
 import org.yapyap.routing.router.CallAudioLevels
 import org.yapyap.routing.router.CallCarrier
 import org.yapyap.routing.router.CallConnection
 import org.yapyap.routing.router.CallHandle
 import org.yapyap.routing.router.CallInbound
-import org.yapyap.routing.router.CallStreamKind
 import kotlin.concurrent.Volatile
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Clock
@@ -416,10 +416,7 @@ internal class DefaultCallService(
                 account = remote.account,
                 device = remote.device,
                 connection = connections[handle]?.toPublic() ?: PeerConnectionState.CONNECTING,
-                streams = inbound[handle].orEmpty().entries
-                    .firstOrNull { it.value == CallStreamKind.AUDIO }
-                    ?.let { mapOf(SourceKind.MIC to it.key) }
-                    .orEmpty(),
+                streams = inbound[handle].orEmpty().entries.associate { (stream, role) -> role.kind to stream },
             )
         }
     }
@@ -446,7 +443,7 @@ internal class DefaultCallService(
         val wanted = carrier.inboundStreams.value.flatMap { (handle, streams) ->
             val remote = inCall[handle]
             val heard = remote != null && !userMutedLocked(remote)
-            streams.filterValues { it == CallStreamKind.AUDIO }.keys.map { it to heard }
+            streams.filterValues { it == MediaRole.MIC }.keys.map { it to heard }
         }.toMap()
         for ((stream, on) in wanted) {
             if (streamsEnabled[stream] != on) media.setStreamEnabled(stream, on)
@@ -515,6 +512,13 @@ internal class DefaultCallService(
             CallConnection.CONNECTED -> PeerConnectionState.CONNECTED
             CallConnection.FAILED -> PeerConnectionState.FAILED
         }
+
+        val MediaRole.kind: SourceKind
+            get() = when (this) {
+                MediaRole.MIC -> SourceKind.MIC
+                MediaRole.CAMERA -> SourceKind.CAMERA
+                MediaRole.SCREEN -> SourceKind.SCREEN
+            }
 
         val WatchedSource.kind: SourceKind
             get() = when (this) {

@@ -13,6 +13,7 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RemoteStreamId
+import org.yapyap.protocol.envelopes.MediaRole
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SigningPublicKey
@@ -20,7 +21,6 @@ import org.yapyap.routing.link.LinkKeeper
 import org.yapyap.routing.router.CallAudioLevels
 import org.yapyap.routing.router.CallConnection
 import org.yapyap.routing.router.CallHandle
-import org.yapyap.routing.router.CallStreamKind
 import org.yapyap.routing.router.FakeIdentityResolverForRouter
 import org.yapyap.routing.router.FileLimits
 import org.yapyap.routing.router.PassthroughFakeEnvelopeProtectionService
@@ -200,7 +200,7 @@ class CallMediaRouterTest {
 
         val handle = s.handles.handleOf(peerDevice)
         awaitUntil { s.router.inboundStreams.value.isNotEmpty() }
-        assertEquals(mapOf(handle to mapOf(stream to CallStreamKind.AUDIO)), s.router.inboundStreams.value)
+        assertEquals(mapOf(handle to mapOf(stream to MediaRole.MIC)), s.router.inboundStreams.value)
     }
 
     @Test
@@ -222,14 +222,74 @@ class CallMediaRouterTest {
         val audio = RemoteStreamId(Uuid.random())
         val video = RemoteStreamId(Uuid.random())
         s.webRtc.emitRemoteStream(WebRtcRemoteStreamEvent.Added(peerDevice, audio, WebRtcMediaKind.AUDIO, "mic"))
-        s.webRtc.emitRemoteStream(WebRtcRemoteStreamEvent.Added(peerDevice, video, WebRtcMediaKind.VIDEO, "cam"))
+        s.webRtc.emitRemoteStream(WebRtcRemoteStreamEvent.Added(peerDevice, video, WebRtcMediaKind.VIDEO, "camera"))
         val handle = s.handles.handleOf(peerDevice)
         awaitUntil { s.router.inboundStreams.value[handle]?.size == 2 }
 
         s.webRtc.emitRemoteStream(WebRtcRemoteStreamEvent.Ended(peerDevice, video))
 
         awaitUntil { s.router.inboundStreams.value[handle]?.size == 1 }
-        assertEquals(mapOf(handle to mapOf(audio to CallStreamKind.AUDIO)), s.router.inboundStreams.value)
+        assertEquals(mapOf(handle to mapOf(audio to MediaRole.MIC)), s.router.inboundStreams.value)
+    }
+
+    @Test
+    fun remoteStreamAdded_cameraTrackId_tagsCamera() = routerTest { s, scope ->
+        s.router.runIn(scope)
+        val stream = RemoteStreamId(Uuid.random())
+
+        s.webRtc.emitRemoteStream(
+            WebRtcRemoteStreamEvent.Added(peerDevice, stream, WebRtcMediaKind.VIDEO, MediaRole.CAMERA.trackId),
+        )
+
+        val handle = s.handles.handleOf(peerDevice)
+        awaitUntil { s.router.inboundStreams.value.isNotEmpty() }
+        assertEquals(mapOf(handle to mapOf(stream to MediaRole.CAMERA)), s.router.inboundStreams.value)
+    }
+
+    @Test
+    fun remoteStreamAdded_screenTrackId_tagsScreen() = routerTest { s, scope ->
+        s.router.runIn(scope)
+        val stream = RemoteStreamId(Uuid.random())
+
+        s.webRtc.emitRemoteStream(
+            WebRtcRemoteStreamEvent.Added(peerDevice, stream, WebRtcMediaKind.VIDEO, MediaRole.SCREEN.trackId),
+        )
+
+        val handle = s.handles.handleOf(peerDevice)
+        awaitUntil { s.router.inboundStreams.value.isNotEmpty() }
+        assertEquals(mapOf(handle to mapOf(stream to MediaRole.SCREEN)), s.router.inboundStreams.value)
+    }
+
+    @Test
+    fun remoteStreamAdded_audioWithUnknownId_tagsMic() = routerTest { s, scope ->
+        s.router.runIn(scope)
+        val stream = RemoteStreamId(Uuid.random())
+
+        s.webRtc.emitRemoteStream(
+            WebRtcRemoteStreamEvent.Added(peerDevice, stream, WebRtcMediaKind.AUDIO, "unknown-track"),
+        )
+
+        val handle = s.handles.handleOf(peerDevice)
+        awaitUntil { s.router.inboundStreams.value.isNotEmpty() }
+        assertEquals(mapOf(handle to mapOf(stream to MediaRole.MIC)), s.router.inboundStreams.value)
+    }
+
+    @Test
+    fun remoteStreamAdded_videoWithUnknownId_isIgnored() = routerTest { s, scope ->
+        s.router.runIn(scope)
+        val stream = RemoteStreamId(Uuid.random())
+
+        val audio = RemoteStreamId(Uuid.random())
+
+        s.webRtc.emitRemoteStream(
+            WebRtcRemoteStreamEvent.Added(peerDevice, stream, WebRtcMediaKind.VIDEO, "unknown-track"),
+        )
+        // Events are handled in order: once the later audio is in, the video was seen and dropped.
+        s.webRtc.emitRemoteStream(WebRtcRemoteStreamEvent.Added(peerDevice, audio, WebRtcMediaKind.AUDIO, "mic"))
+        val handle = s.handles.handleOf(peerDevice)
+        awaitUntil { s.router.inboundStreams.value.isNotEmpty() }
+
+        assertEquals(mapOf(handle to mapOf(audio to MediaRole.MIC)), s.router.inboundStreams.value)
     }
 
     // --- connections and audio levels ----------------------------------------------------------------------

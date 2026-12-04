@@ -42,8 +42,9 @@ internal data class CallFlags(
 }
 
 /**
- * What a media source is in a call. Sent as its track's own id, which reaches the receiver unchanged, so the
- * receiver tells a camera from a screen without any extra signal (docs/av/design.md §7.3).
+ * What a media source is in a call. Sent as its track's own id, which the receiver reads from the remote
+ * description's `a=msid` (the received track may carry another id), so it tells a camera from a screen without
+ * any extra signal (docs/av/design.md §7.3, §13.1).
  */
 internal enum class MediaRole(val trackId: String) {
     MIC("mic"),

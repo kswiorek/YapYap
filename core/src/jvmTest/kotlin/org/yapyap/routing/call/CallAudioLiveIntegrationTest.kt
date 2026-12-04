@@ -38,6 +38,7 @@ import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.TorEndpoint
+import org.yapyap.protocol.envelopes.MediaRole
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SigningPublicKey
@@ -181,6 +182,8 @@ class CallAudioLiveIntegrationTest {
                     "bob received no microphone from alice within 60 s",
                 )
                 println("CallAudioLiveIntegrationTest: alice's mic reached bob after ${bobJoinedAt.elapsedNow()}")
+                // Both sides send audio, so a receiver's own transceiver may take the m-line: the role still arrives.
+                assertEquals(MediaRole.MIC.trackId, micAtBob.trackId, "bob reads alice's track id from the SDP")
                 val bobReceivesAlice = assertNotNull(bobNode.media.remoteTrack(micAtBob.stream))
                 // Enabling runs on the media queue, after the call service sees the stream.
                 awaitTrue(
@@ -192,6 +195,7 @@ class CallAudioLiveIntegrationTest {
                     withTimeoutOrNull(60.seconds) { aliceEvents.awaitMicFrom(BOB_DEVICE) },
                     "alice received no microphone from bob within 60 s",
                 )
+                assertEquals(MediaRole.MIC.trackId, micAtAlice.trackId, "alice reads bob's track id from the SDP")
                 val aliceReceivesBob = assertNotNull(aliceNode.media.remoteTrack(micAtAlice.stream))
                 awaitTrue(
                     "alice's track from bob enabled while alice is in the call",

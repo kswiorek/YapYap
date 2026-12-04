@@ -1,5 +1,6 @@
 package org.yapyap.gui.state
 
+import io.ktor.client.webrtc.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -9,10 +10,12 @@ import kotlinx.coroutines.test.runTest
 import org.yapyap.gui.prefs.UiPreferencesController
 import org.yapyap.gui.prefs.VoicePrefs
 import org.yapyap.media.AudioOptions
+import org.yapyap.media.CaptureQuality
 import org.yapyap.media.Media
 import org.yapyap.media.MediaDevice
 import org.yapyap.media.MediaDeviceId
 import org.yapyap.media.MicTest
+import org.yapyap.media.OpenResult
 import org.yapyap.orchestrator.runtime.call.AudioLevels
 import org.yapyap.orchestrator.runtime.call.CallPeer
 import org.yapyap.orchestrator.runtime.call.CallService
@@ -22,7 +25,9 @@ import org.yapyap.orchestrator.runtime.call.PeerConnectionState
 import org.yapyap.orchestrator.runtime.call.RoomCall
 import org.yapyap.orchestrator.runtime.call.SelfCallState
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.protocol.RoomId
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -72,6 +77,14 @@ class CallControllerTest {
         val playoutDevices = mutableListOf<MediaDeviceId?>()
 
         override suspend fun micTest(audio: AudioOptions): MicTest? = null
+
+        override suspend fun open(device: MediaDeviceId, quality: CaptureQuality): OpenResult = OpenResult.Failed
+
+        override fun localTrack(source: LocalSourceId): WebRtcMedia.Track? = null
+
+        override fun remoteTrack(stream: RemoteStreamId): WebRtcMedia.Track? = null
+
+        override fun close(source: LocalSourceId) = Unit
 
         override suspend fun setPlayoutDevice(device: MediaDeviceId?) {
             playoutDevices += device

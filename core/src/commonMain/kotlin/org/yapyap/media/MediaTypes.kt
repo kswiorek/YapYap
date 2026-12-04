@@ -1,5 +1,7 @@
 package org.yapyap.media
 
+import org.yapyap.protocol.LocalSourceId
+
 /** A device's id, stable while it stays connected; it means nothing outside this device. */
 public data class MediaDeviceId(val value: String) {
     init {
@@ -19,6 +21,30 @@ public data class MediaDevice(
     val kind: MediaDeviceKind,
     val label: String,
 )
+
+/**
+ * The format a camera is captured at (docs/av/design.md §8.2); the closest the camera offers at or below it is
+ * used, and libwebrtc lowers it further under load.
+ */
+public enum class CaptureQuality(public val width: Int, public val height: Int, public val frameRate: Int) {
+    SD(640, 360, 30),
+    HD(1280, 720, 30),
+}
+
+/** What [Media.open] gave. */
+public sealed interface OpenResult {
+    /** The device captures into [source] until it is closed. */
+    public data class Opened(val source: LocalSourceId) : OpenResult
+
+    /** The device is no longer connected. */
+    public data object DeviceGone : OpenResult
+
+    /** The device is there but could not be opened, e.g. another program holds it. */
+    public data object Failed : OpenResult
+}
+
+/** [MediaNative] found no connected device behind [device]. */
+internal class MediaDeviceGoneException(device: MediaDeviceId) : Exception("No connected device $device")
 
 /** Audio processing for a captured source; all on by default, as calls want them. */
 public data class AudioOptions(

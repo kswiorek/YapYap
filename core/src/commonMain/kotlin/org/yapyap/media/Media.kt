@@ -1,6 +1,9 @@
 package org.yapyap.media
 
+import io.ktor.client.webrtc.*
 import kotlinx.coroutines.flow.StateFlow
+import org.yapyap.protocol.LocalSourceId
+import org.yapyap.protocol.RemoteStreamId
 
 /**
  * The devices and, with the media work that follows, the local sources and remote streams of calls
@@ -9,6 +12,22 @@ import kotlinx.coroutines.flow.StateFlow
 public interface Media {
     /** This device's microphones, speakers and cameras; empty until first collected, kept current while collected. */
     public val devices: StateFlow<List<MediaDevice>>
+
+    /**
+     * Opens [device], a [MediaDeviceKind.CAMERA] from [devices], captured at [quality]. The source is the caller's
+     * until it hands it to a call (`CallService.publish`), which then closes it; a preview-only source the caller
+     * closes itself ([close]).
+     */
+    public suspend fun open(device: MediaDeviceId, quality: CaptureQuality): OpenResult
+
+    /** The local track behind [source], for a preview; null once it is closed. */
+    public fun localTrack(source: LocalSourceId): WebRtcMedia.Track?
+
+    /** The received track behind [stream], for a renderer (§8.5); null once it ended. */
+    public fun remoteTrack(stream: RemoteStreamId): WebRtcMedia.Track?
+
+    /** Closes [source]; senders still holding it go blank. Unknown or closed sources are ignored. */
+    public fun close(source: LocalSourceId)
 
     /**
      * Plays received audio on [device], a [MediaDeviceKind.SPEAKER] from [devices]; null for the system's

@@ -229,8 +229,10 @@ edge case, since this is history for the user, not state:
   which renegotiates) or pauses it (`replaceTrack(null)` on the returned `RtpSender` when the watch stops;
   `RtpParameters` has no common `active`).
 - **Which track is which:** the native tracks are created with our own ids (`mic`, `camera`, `screen`), and the
-  receiver tells camera from screen by the remote track's id. This relies on the msid track id reaching the
-  receiver unchanged in native libwebrtc; the first media integration test checks it (§13).
+  receiver tells camera from screen by the sender's track id, read from the remote description: the received
+  track's transceiver `mid`, then that media section's `a=msid:<stream> <track>` (§13.1). The received track's own
+  id is not used: it is the random one of this side's transceiver whenever that transceiver took the remote
+  m-line. No wire field: the SDP already carries it.
 - **SIGNAL envelopes go over the open WebRTC envelope channel when there is one, and over Tor otherwise.**
   This makes renegotiation take milliseconds instead of a Tor round trip. An ICE restart (after the connection
   dropped, or after a network change) still goes over Tor, on both sides, until the session's envelope channel
@@ -544,10 +546,10 @@ public data class AudioLevels(val self: Float, val peers: Map<PeerId, Float>)
 ```kotlin
 public interface Media {
     public val devices: StateFlow<List<MediaDevice>>        // id, kind (MIC, SPEAKER, CAMERA, SCREEN), label
-    public suspend fun open(device: MediaDeviceId, quality: CaptureQuality, audio: AudioOptions): OpenResult
+    public suspend fun open(device: MediaDeviceId, quality: CaptureQuality): OpenResult   // cameras; screens later
     public fun localTrack(id: LocalSourceId): WebRtcMedia.Track?        // previews
     public fun remoteTrack(id: RemoteStreamId): WebRtcMedia.Track?      // renderers (§8.5)
-    public suspend fun close(id: LocalSourceId)
+    public fun close(id: LocalSourceId)
     public suspend fun setPlayoutDevice(device: MediaDeviceId?)        // null: the system's default
     public suspend fun micTest(audio: AudioOptions): MicTest?            // the chosen input; null: no microphone
 }
@@ -559,8 +561,10 @@ public interface MicTest : AutoCloseable {
 }
 ```
 
-- `OpenResult` is sealed: `Opened(LocalSourceId)` or a refusal: `PermissionDenied`, `Cancelled` (the portal or
-  consent dialog was dismissed), `DeviceGone`.
+- `OpenResult` is sealed: `Opened(LocalSourceId)`, `DeviceGone` or `Failed` (the device is there but would not
+  open, e.g. another program holds it); screen share adds `PermissionDenied` and `Cancelled` (the portal or consent
+  dialog was dismissed). The microphone is never opened here: joining opens it (§12.4.2), with the input settings.
+- `CaptureQuality` is `SD` (640×360) or `HD` (1280×720), at 30 fps: the camera's closest format at or below it.
 - `AudioOptions`: echo cancellation, noise suppression, automatic gain control.
 
 ### 12.4 Rules
@@ -614,11 +618,15 @@ similar extras, the voice-activity threshold (later, on `setTransmitting` and th
 
 ## 13. Open
 
-1. **Own track ids at the receiver (§7.3):** do not hold in general. A track created as `mic` arrives as `mic`
-   only when the receiver has no transceiver of its own to reuse; when both sides send audio (every call), the
-   receiver's own transceiver takes the remote m-line and keeps the random track id it was created with (seen in
-   the two-node audio test, 3.9a). Audio needs no role (one audio source per device), but camera and screen do:
-   choose another way to tell them apart before video (3.11), e.g. the m-line's `mid` announced in presence.
+1. **Own track ids at the receiver (§7.3): decided.** A track created as `mic` arrives as `mic` only when the
+   receiver has no transceiver of its own to reuse; when both sides send audio (every call), the receiver's own
+   transceiver takes the remote m-line and keeps the random track id it was created with (seen in the two-node
+   audio test, 3.9a). The receiver therefore reads the sender's track id from the remote description, by the
+   received track's transceiver `mid` (`senderTrackId` in the transport; one platform function, `receiverMid`,
+   through Ktor's `getNative()` on desktop and Android, none on iOS yet). Ktor exposes no stream ids or
+   transceivers, and webrtc-java no receiver streams, so the SDP is the one place the role survives; announcing
+   the mid in presence would add a wire field for the same lookup. The two-node audio test checks both sides read
+   `mic`.
 2. **Desktop details to verify at the media step:** device choice through Ktor's JVM `VideoFactory` (or
    webrtc-java directly) for cameras and screens/windows, and remote audio volume in webrtc-java.
 3. **Mic test on a machine without a network interface** (§12.4.9).

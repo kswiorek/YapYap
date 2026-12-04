@@ -13,13 +13,13 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.CallChange
+import org.yapyap.protocol.envelopes.MediaRole
 import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.routing.router.CallAudioLevels
 import org.yapyap.routing.router.CallCarrier
 import org.yapyap.routing.router.CallConnection
 import org.yapyap.routing.router.CallHandle
 import org.yapyap.routing.router.CallInbound
-import org.yapyap.routing.router.CallStreamKind
 import kotlin.uuid.Uuid
 
 /** One `sendPresence` call as the carrier received it. */
@@ -39,7 +39,7 @@ internal class RecordingCallCarrier : CallCarrier {
     val lastRoutes: Map<LocalSourceId, Set<CallHandle>>
         get() = routes.lastOrNull().orEmpty()
 
-    override val inboundStreams = MutableStateFlow<Map<CallHandle, Map<RemoteStreamId, CallStreamKind>>>(emptyMap())
+    override val inboundStreams = MutableStateFlow<Map<CallHandle, Map<RemoteStreamId, MediaRole>>>(emptyMap())
 
     override val connections = MutableStateFlow<Map<CallHandle, CallConnection>>(emptyMap())
 

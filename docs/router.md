@@ -61,7 +61,9 @@ sending device under an opaque `CallHandle` it mints (with the device's identity
 the snapshot the orchestrator supplies through `routing/call/port/CallPresenceSnapshotProvider`. It never
 interprets the room. Its media part (`CallMediaRouter`) keeps the orchestrator's outgoing routes applied on the WebRTC
 sessions (`setOutgoingMedia`), and tags every stream the transport receives with the sending device's handle
-(`inboundStreams`), so the orchestrator can tell whose audio it is without learning the device's address. It also
+and its role (`MediaRole`: mic, camera or screen, from the sender's track id; video with no known role is
+ignored) (`inboundStreams`), so the orchestrator can tell whose stream it is without learning the device's address. It
+also
 reports, per handle, how the session carrying that device's media stands (`connections`: connecting, connected, or
 failed after an open timed out) and, while sessions carry media, their audio levels read from WebRTC statistics
 every `callStatsInterval` (`audioLevels`).

@@ -56,3 +56,24 @@ Evidence:
   try/catch copies"; "`DefaultRouter`'s collectors catch `Exception`, not `Throwable`, and log the stack trace."
 - routing/file/large/LargeFileRequester.kt, routing/file/large/LargeFileMux.kt, routing/file/FileGuard.kt,
   routing/router/DefaultRouter.kt collectors (`catch (e: Exception)`).
+
+### Native WebRTC objects close only after everything that calls into them has stopped
+
+Before closing or disposing a native WebRTC object (peer connection, track, audio source, the factory/engine), stop and
+join (`cancelAndJoin`) every coroutine that may call into it from another thread, such as a statistics poll; cancelling
+alone is not enough, since a native call already running on another thread keeps going. Native media calls run in order
+on the media queue (`DefaultMedia`), and the stack is disposed only after that queue has drained: `DefaultMedia.stop()`
+closes the queue, joins it, then closes the local sources and `MediaNative`. Work already running on the queue closes
+its
+own native objects directly instead of queueing more (e.g. `DefaultMicTest.release()` takes its microphone out of the
+books with `takeLocal` and closes it).
+
+Sources: code + live tests (AV step 3.10, December 2026) · confidence 90.
+Evidence:
+
+- MicTestIntegrationTest: closing media right after a mic test segfaulted in libwebrtc while queued track closes were
+  still pending; fixed by `DefaultMedia.stop()` joining its queue before `native.close()` (media/DefaultMedia.kt, called
+  from wiring/NodeGraph.kt `stop()`).
+- libwebrtc `audio_send_stream.cc` race-checker abort when the mic test's level poll (`getStatistics`) ran while its
+  connections closed; fixed by `DefaultMicTest.release()` cancelling and joining its coroutines first
+  (media/DefaultMicTest.kt).

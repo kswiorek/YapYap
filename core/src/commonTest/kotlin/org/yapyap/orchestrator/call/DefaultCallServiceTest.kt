@@ -32,12 +32,12 @@ import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.envelopes.CallChange
 import org.yapyap.protocol.envelopes.CallFlags
 import org.yapyap.protocol.envelopes.CallPresenceState
+import org.yapyap.protocol.envelopes.MediaRole
 import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.routing.router.CallAudioLevels
 import org.yapyap.routing.router.CallConnection
 import org.yapyap.routing.router.CallHandle
 import org.yapyap.routing.router.CallInbound
-import org.yapyap.routing.router.CallStreamKind
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeLocalIdentity
 import org.yapyap.testfixtures.FakeRoomRepository
@@ -139,7 +139,7 @@ class DefaultCallServiceTest {
     }
 
     /** Replaces the received streams the carrier reports, as the router would after a stream event. */
-    private fun Harness.setStreams(vararg byHandle: Pair<CallHandle, Map<RemoteStreamId, CallStreamKind>>) {
+    private fun Harness.setStreams(vararg byHandle: Pair<CallHandle, Map<RemoteStreamId, MediaRole>>) {
         carrier.inboundStreams.value = byHandle.toMap()
         settle()
     }
@@ -530,7 +530,7 @@ class DefaultCallServiceTest {
         h.service.join(textRoom)
         h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
         val stream = RemoteStreamId(Uuid.random())
-        h.setStreams(handleA to mapOf(stream to CallStreamKind.AUDIO))
+        h.setStreams(handleA to mapOf(stream to MediaRole.MIC))
         assertEquals(true, h.media.enabledByStream[stream])
 
         h.service.setDeafened(true)
@@ -546,7 +546,7 @@ class DefaultCallServiceTest {
         val mic = h.media.openedMics.single()
         h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
         val stream = RemoteStreamId(Uuid.random())
-        h.setStreams(handleA to mapOf(stream to CallStreamKind.AUDIO))
+        h.setStreams(handleA to mapOf(stream to MediaRole.MIC))
 
         h.service.leave()
         h.settle()
@@ -592,7 +592,7 @@ class DefaultCallServiceTest {
         h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
         val stream = RemoteStreamId(Uuid.random())
 
-        h.setStreams(handleA to mapOf(stream to CallStreamKind.AUDIO))
+        h.setStreams(handleA to mapOf(stream to MediaRole.MIC))
 
         assertEquals(true, h.media.enabledByStream[stream])
     }
@@ -603,7 +603,7 @@ class DefaultCallServiceTest {
         h.service.join(textRoom)
         val stream = RemoteStreamId(Uuid.random())
 
-        h.setStreams(handleA to mapOf(stream to CallStreamKind.AUDIO))
+        h.setStreams(handleA to mapOf(stream to MediaRole.MIC))
         assertEquals(false, h.media.enabledByStream[stream])
 
         h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
@@ -617,7 +617,7 @@ class DefaultCallServiceTest {
         h.inbound(presence(peer, handleB, otherTextRoom, h.clock.now()))
         val stream = RemoteStreamId(Uuid.random())
 
-        h.setStreams(handleB to mapOf(stream to CallStreamKind.AUDIO))
+        h.setStreams(handleB to mapOf(stream to MediaRole.MIC))
 
         assertEquals(false, h.media.enabledByStream[stream])
     }
@@ -630,7 +630,7 @@ class DefaultCallServiceTest {
         h.service.setDeafened(true)
         val stream = RemoteStreamId(Uuid.random())
 
-        h.setStreams(handleA to mapOf(stream to CallStreamKind.AUDIO))
+        h.setStreams(handleA to mapOf(stream to MediaRole.MIC))
         assertEquals(false, h.media.enabledByStream[stream])
 
         h.service.setDeafened(false)
@@ -644,7 +644,7 @@ class DefaultCallServiceTest {
         h.service.join(textRoom)
         h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
         val stream = RemoteStreamId(Uuid.random())
-        h.setStreams(handleA to mapOf(stream to CallStreamKind.AUDIO))
+        h.setStreams(handleA to mapOf(stream to MediaRole.MIC))
 
         h.service.setUserMuted(peer, muted = true)
         h.settle()
@@ -661,7 +661,7 @@ class DefaultCallServiceTest {
         h.service.join(textRoom)
         h.inbound(presence(peer, handleA, textRoom, h.clock.now(), device = 1))
         val stream = RemoteStreamId(Uuid.random())
-        h.setStreams(handleA to mapOf(stream to CallStreamKind.AUDIO))
+        h.setStreams(handleA to mapOf(stream to MediaRole.MIC))
 
         h.service.setUserMuted(peer, muted = true)
         h.service.setUserMuted(peer, muted = false, device = deviceIdOf(1))
@@ -676,7 +676,7 @@ class DefaultCallServiceTest {
         h.service.join(textRoom)
         h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
         val stream = RemoteStreamId(Uuid.random())
-        h.setStreams(handleA to mapOf(stream to CallStreamKind.AUDIO))
+        h.setStreams(handleA to mapOf(stream to MediaRole.MIC))
 
         h.service.leave()
         h.settle()
@@ -691,7 +691,7 @@ class DefaultCallServiceTest {
         h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
         val stream = RemoteStreamId(Uuid.random())
 
-        h.setStreams(handleA to mapOf(stream to CallStreamKind.VIDEO))
+        h.setStreams(handleA to mapOf(stream to MediaRole.CAMERA))
         h.service.setDeafened(true)
         h.settle()
 
@@ -778,21 +778,21 @@ class DefaultCallServiceTest {
         h.inbound(presence(peer, handleA, textRoom, h.clock.now(), device = 1))
         val stream = RemoteStreamId(Uuid.random())
 
-        h.setStreams(handleA to mapOf(stream to CallStreamKind.AUDIO))
+        h.setStreams(handleA to mapOf(stream to MediaRole.MIC))
 
         assertEquals(mapOf(SourceKind.MIC to stream), h.service.current.value?.peers?.single()?.streams)
     }
 
     @Test
-    fun peer_videoOnlyStream_hasNoStreams() = runTest {
+    fun peer_cameraStream_isListedAsCamera() = runTest {
         val h = harness(standardRooms())
         h.service.join(textRoom)
         h.inbound(presence(peer, handleA, textRoom, h.clock.now(), device = 1))
         val stream = RemoteStreamId(Uuid.random())
 
-        h.setStreams(handleA to mapOf(stream to CallStreamKind.VIDEO))
+        h.setStreams(handleA to mapOf(stream to MediaRole.CAMERA))
 
-        assertEquals(emptyMap(), h.service.current.value?.peers?.single()?.streams)
+        assertEquals(mapOf(SourceKind.CAMERA to stream), h.service.current.value?.peers?.single()?.streams)
     }
 
     @Test

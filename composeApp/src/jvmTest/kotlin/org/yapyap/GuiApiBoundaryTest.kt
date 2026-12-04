@@ -51,6 +51,16 @@ class GuiApiBoundaryTest {
         "org.yapyap.protocol.AccountRole",
         "org.yapyap.protocol.IdentityStatus",
         "org.yapyap.protocol.FileId",
+        "org.yapyap.protocol.LocalSourceId",
+        "org.yapyap.protocol.RemoteStreamId",
+        "org.yapyap.media.Media",
+        "org.yapyap.media.MediaDevice",
+        "org.yapyap.media.MediaDeviceId",
+        "org.yapyap.media.MediaDeviceKind",
+        "org.yapyap.media.AudioOptions",
+        "org.yapyap.media.MicTest",
+        "org.yapyap.media.CaptureQuality",
+        "org.yapyap.media.OpenResult",
         "org.yapyap.orchestrator.file.FileSource",
         "org.yapyap.orchestrator.file.FileStorage",
         "org.yapyap.config.Setting",
@@ -68,7 +78,7 @@ class GuiApiBoundaryTest {
 
     /** Core packages the GUI must never import (outside the allow-lists above). */
     private val corePackages = setOf(
-        "config", "crypto", "logging", "orchestrator",
+        "config", "crypto", "logging", "media", "orchestrator",
         "persistence", "protection", "protocol", "routing", "transport",
     )
 

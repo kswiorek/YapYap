@@ -9,6 +9,9 @@ import dev.onvoid.webrtc.media.audio.AudioDevice
 import dev.onvoid.webrtc.media.audio.AudioDeviceModule
 import dev.onvoid.webrtc.media.audio.AudioDeviceModuleBase
 import dev.onvoid.webrtc.media.audio.HeadlessAudioDeviceModule
+import dev.onvoid.webrtc.media.video.VideoCaptureCapability
+import dev.onvoid.webrtc.media.video.VideoDevice
+import dev.onvoid.webrtc.media.video.VideoDeviceSource
 import io.ktor.client.webrtc.*
 import io.ktor.client.webrtc.media.*
 import kotlinx.coroutines.Dispatchers
@@ -28,7 +31,8 @@ import dev.onvoid.webrtc.media.audio.AudioOptions as NativeAudioOptions
  * [audioModule], and the devices webrtc-java lists. Local tracks are built on [factory] (docs/av/design.md §8.1).
  * The audio module captures and plays out for every connection, so remote audio plays by itself and echo
  * cancellation sees both directions; libwebrtc starts recording and playout when the first stream needs them.
- * Closing this closes the engine, then disposes the factory and the audio module.
+ * Cameras are opened per track, each on its own device. Closing this closes the engine, then disposes the
+ * factory and the audio module.
  */
 internal class JvmMediaNative(private val audioModule: AudioDeviceModuleBase) : MediaNative {
     internal val factory = PeerConnectionFactory(audioModule)
@@ -65,6 +69,38 @@ internal class JvmMediaNative(private val audioModule: AudioDeviceModuleBase) : 
         val track = factory.createAudioTrack(MediaRole.MIC.trackId, source)
         JvmAudioTrack(track, onDispose = { release(track) })
     }
+
+    override suspend fun openCamera(device: MediaDeviceId, quality: CaptureQuality): WebRtcMedia.VideoTrack =
+        withContext(Dispatchers.IO) {
+            val camera = MediaDevices.getVideoCaptureDevices()
+                .firstOrNull { it.toMediaDevice(MediaDeviceKind.CAMERA).id == device }
+                ?: throw MediaDeviceGoneException(device)
+            val source = VideoDeviceSource()
+            try {
+                source.setVideoCaptureDevice(camera)
+                source.setVideoCaptureCapability(captureFormat(camera, quality))
+                source.start()
+                val track = factory.createVideoTrack(MediaRole.CAMERA.trackId, source)
+                JvmVideoTrack(track, onDispose = {
+                    release(track)
+                    source.stop()
+                    source.dispose()
+                })
+            } catch (e: Exception) {
+                source.dispose()
+                throw e
+            }
+        }
+
+    /**
+     * The camera's largest format no bigger than [quality], at the highest frame rate up to [quality]'s; [quality]
+     * itself when the camera lists none that fits (libwebrtc then picks the nearest).
+     */
+    private fun captureFormat(camera: VideoDevice, quality: CaptureQuality): VideoCaptureCapability =
+        MediaDevices.getVideoCaptureCapabilities(camera)
+            .filter { it.width <= quality.width && it.height <= quality.height && it.frameRate <= quality.frameRate }
+            .maxWithOrNull(compareBy<VideoCaptureCapability> { it.width * it.height }.thenBy { it.frameRate })
+            ?: VideoCaptureCapability(quality.width, quality.height, quality.frameRate)
 
     override fun setRecordingDevice(device: MediaDeviceId?, active: Boolean) {
         val chosen = audioDevice(device, MediaDeviceKind.MIC, MediaDevices.getAudioCaptureDevices())

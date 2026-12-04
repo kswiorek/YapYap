@@ -25,6 +25,14 @@ internal interface MediaNative : AutoCloseable {
     suspend fun openMic(options: AudioOptions): WebRtcMedia.AudioTrack
 
     /**
+     * Opens the camera [device] as a local video track whose id is [org.yapyap.protocol.envelopes.MediaRole.CAMERA]'s,
+     * built on the engine's factory, captured at the closest format at or below [quality]. Closing the track stops
+     * the capture. Throws [MediaDeviceGoneException] when [device] is not a connected camera, and otherwise when
+     * it cannot be opened.
+     */
+    suspend fun openCamera(device: MediaDeviceId, quality: CaptureQuality): WebRtcMedia.VideoTrack
+
+    /**
      * Captures microphones from [device] (null: the system's default), for every microphone track at once: the
      * platform's audio module has one input. [active] says a microphone track is open, so capture restarts on
      * the new device; otherwise it starts there when a track first needs it. Blocks on the audio system, so it

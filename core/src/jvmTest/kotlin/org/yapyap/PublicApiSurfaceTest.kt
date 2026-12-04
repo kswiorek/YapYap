@@ -93,6 +93,8 @@ class PublicApiSurfaceTest {
         "org.yapyap.media.MediaDeviceKind",
         "org.yapyap.media.AudioOptions",
         "org.yapyap.media.MicTest",
+        "org.yapyap.media.CaptureQuality",
+        "org.yapyap.media.OpenResult",
         "org.yapyap.orchestrator.runtime.onboarding.OnboardingService",
         "org.yapyap.orchestrator.runtime.onboarding.InspectInviteResult",
         "org.yapyap.orchestrator.runtime.onboarding.SponsorOutcome",
