@@ -116,6 +116,7 @@ class DecodeBoundsTest {
             flags = CallFlags(),
             watching = emptyList(),
             intervalMillis = 15_000,
+            sentAtMillis = 1_000L,
         ).encode()
         val countOffset = 1 + 16 + 1 + 8 + 1
 

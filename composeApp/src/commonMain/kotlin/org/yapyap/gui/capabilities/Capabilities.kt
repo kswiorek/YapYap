@@ -36,7 +36,7 @@ data class Capabilities(
     val categories: Boolean = false,
     val voice: Boolean = true,
     val video: Boolean = true,
-    val screenShare: Boolean = false,
+    val screenShare: Boolean = true,
     val richPresence: Boolean = false,
     val statusMessage: Boolean = false,
     val profileEditing: Boolean = false,

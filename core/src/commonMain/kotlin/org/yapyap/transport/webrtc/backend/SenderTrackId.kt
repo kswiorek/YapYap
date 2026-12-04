@@ -4,13 +4,14 @@ import io.ktor.client.webrtc.*
 
 /**
  * The sender's own id for [track], which [connection] receives (docs/av/design.md §13.1): the track's transceiver
- * mid, looked up in the remote description's `a=msid`. The received track's own id is not it when this side's
- * transceiver took the remote m-line. Null where the platform cannot see transceivers, or the description names
- * no track for that mid.
+ * mid, looked up in [remoteSdp]'s `a=msid`, the remote description as text (never the connection's own, which is
+ * unsafe to read off its signalling lock). The received track's own id is not it when this side's transceiver
+ * took the remote m-line. Null where the platform cannot see transceivers, or the description names no track for
+ * that mid.
  */
-internal fun senderTrackId(connection: WebRtcPeerConnection, track: WebRtcMedia.Track): String? {
+internal fun senderTrackId(remoteSdp: String?, connection: WebRtcPeerConnection, track: WebRtcMedia.Track): String? {
+    val sdp = remoteSdp ?: return null
     val mid = receiverMid(connection, track.id) ?: return null
-    val sdp = connection.remoteDescription?.sdp ?: return null
     return msidTrackId(sdp, mid)
 }
 

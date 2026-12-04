@@ -13,13 +13,24 @@ public enum class MediaDeviceKind {
     MIC,
     SPEAKER,
     CAMERA,
+
+    /** A whole screen to share. */
+    SCREEN,
+
+    /** One window to share. */
+    WINDOW,
 }
 
-/** A capture or playout device as the pickers show it. */
+/**
+ * A capture or playout device as the pickers show it. A [systemPicker] entry stands for the platform's own dialog
+ * (the Wayland portal), which picks what is shared when the source opens; its [label] is empty, for the GUI to
+ * name it.
+ */
 public data class MediaDevice(
     val id: MediaDeviceId,
     val kind: MediaDeviceKind,
     val label: String,
+    val systemPicker: Boolean = false,
 )
 
 /**
@@ -29,6 +40,9 @@ public data class MediaDevice(
 public enum class CaptureQuality(public val width: Int, public val height: Int, public val frameRate: Int) {
     SD(640, 360, 30),
     HD(1280, 720, 30),
+
+    /** For screens, whose text needs the pixels. */
+    FHD(1920, 1080, 30),
 }
 
 /** What [Media.open] gave. */

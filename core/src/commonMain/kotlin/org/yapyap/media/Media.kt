@@ -14,7 +14,15 @@ public interface Media {
     public val devices: StateFlow<List<MediaDevice>>
 
     /**
-     * Opens [device], a [MediaDeviceKind.CAMERA] from [devices], captured at [quality]. The source is the caller's
+     * The screens and windows that can be shared now, listed on each call: windows come and go without a device
+     * event, so they are not in [devices]. On Wayland one [MediaDevice.systemPicker] entry per kind stands for the
+     * portal dialog.
+     */
+    public suspend fun listScreens(): List<MediaDevice>
+
+    /**
+     * Opens [device], a [MediaDeviceKind.CAMERA] from [devices] or a screen or window from [listScreens], captured at
+     * [quality] (for a screen, the largest frame size and the frame rate). The source is the caller's
      * until it hands it to a call (`CallService.publish`), which then closes it; a preview-only source the caller
      * closes itself ([close]).
      */

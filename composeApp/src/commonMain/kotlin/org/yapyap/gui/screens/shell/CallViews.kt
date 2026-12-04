@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -55,6 +56,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
+import compose.icons.fontawesomeicons.solid.Desktop
 import compose.icons.fontawesomeicons.solid.ExclamationTriangle
 import compose.icons.fontawesomeicons.solid.Headphones
 import compose.icons.fontawesomeicons.solid.Microphone
@@ -73,6 +75,8 @@ import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.Avatar
 import org.yapyap.gui.components.ContextMenuItem
 import org.yapyap.gui.components.ScrimOverlay
+import org.yapyap.gui.components.YapButton
+import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapContextMenu
 import org.yapyap.gui.components.YapDialogCard
 import org.yapyap.gui.components.YapIconButton
@@ -81,6 +85,8 @@ import org.yapyap.gui.state.Speaking
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
+import org.yapyap.media.MediaDevice
+import org.yapyap.media.MediaDeviceId
 import org.yapyap.orchestrator.runtime.call.CallParticipant
 import org.yapyap.orchestrator.runtime.call.CallPeer
 import org.yapyap.orchestrator.runtime.call.CurrentCall
@@ -114,6 +120,16 @@ import yapyap.composeapp.generated.resources.call_muted_for_me
 import yapyap.composeapp.generated.resources.call_other_device
 import yapyap.composeapp.generated.resources.call_peer_connecting
 import yapyap.composeapp.generated.resources.call_peer_failed
+import yapyap.composeapp.generated.resources.call_share_live
+import yapyap.composeapp.generated.resources.call_share_live_badge
+import yapyap.composeapp.generated.resources.call_share_of
+import yapyap.composeapp.generated.resources.call_share_start
+import yapyap.composeapp.generated.resources.call_share_stop
+import yapyap.composeapp.generated.resources.call_share_stop_watching
+import yapyap.composeapp.generated.resources.call_share_waiting
+import yapyap.composeapp.generated.resources.call_share_watch
+import yapyap.composeapp.generated.resources.call_share_yours
+import yapyap.composeapp.generated.resources.call_share_yours_watched
 import yapyap.composeapp.generated.resources.call_start
 import yapyap.composeapp.generated.resources.call_status_with_time
 import yapyap.composeapp.generated.resources.call_undeafen
@@ -152,6 +168,8 @@ fun CallStrip(
     mutedForMe: Set<AccountId>,
     onToggleUserMuted: (AccountId) -> Unit,
     videos: CallVideos,
+    /** Null hides screen sharing (no `screenShare` capability). */
+    screens: CallScreens?,
     onJoin: () -> Unit,
     onLeave: () -> Unit,
     onMute: () -> Unit,
@@ -181,6 +199,7 @@ fun CallStrip(
         }
     }
     val anyVideo = inThisCall && participants.any { it.camera }
+    var picking by remember { mutableStateOf(false) }
     val status = when {
         inThisCall && participants.all { it.account == localId } -> Res.string.call_calling
         elsewhere -> Res.string.call_other_device
@@ -191,6 +210,9 @@ fun CallStrip(
         modifier.fillMaxWidth().background(colors.bgApp).padding(horizontal = 16.dp, vertical = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        if (inThisCall && screens != null) {
+            Streams(participants, current, localId, names, videos, screens)
+        }
         if (participants.isNotEmpty()) {
             Row(
                 Modifier.horizontalScroll(rememberScrollState()),
@@ -231,6 +253,16 @@ fun CallStrip(
                 MuteControl(current.self, onMute, size = 44.dp)
                 DeafenControl(current.self, onDeafen, size = 44.dp)
                 onCamera?.let { CameraControl(current.self, it, size = 44.dp) }
+                screens?.let {
+                    val sharing = SourceKind.SCREEN in current.self.published
+                    CallControl(
+                        FontAwesomeIcons.Solid.Desktop,
+                        stringResource(if (sharing) Res.string.call_share_stop else Res.string.call_share_start),
+                        { if (sharing) it.stop() else picking = true },
+                        if (sharing) CallControlStyle.Active else CallControlStyle.Neutral,
+                        size = 44.dp,
+                    )
+                }
                 CallControl(
                     FontAwesomeIcons.Solid.PhoneSlash,
                     stringResource(Res.string.call_leave),
@@ -246,6 +278,140 @@ fun CallStrip(
             }
         }
     }
+    if (picking && screens != null) {
+        ScreenPickerDialog(
+            load = screens.list,
+            onPick = { device ->
+                picking = false
+                screens.share(device)
+            },
+            onDismiss = { picking = false },
+        )
+    }
+}
+
+/** Screen sharing for the call view: listing, sharing and watching (watching a screen is explicit, §12.4.4). */
+class CallScreens(
+    val list: suspend () -> List<MediaDevice>,
+    val share: (MediaDeviceId) -> Unit,
+    val stop: () -> Unit,
+    val watch: (AccountId) -> Unit,
+    val stopWatching: (AccountId) -> Unit,
+)
+
+/**
+ * The screens in the call, above the participants: the streams this device watches, large and whole, then a
+ * "Watch stream" line for every other one, and our own share with who watches it.
+ */
+@Composable
+private fun Streams(
+    participants: List<CallParticipant>,
+    current: CurrentCall,
+    localId: AccountId?,
+    names: Map<AccountId, String>,
+    videos: CallVideos,
+    screens: CallScreens,
+) {
+    val colors = yapColors
+    val unknown = stringResource(Res.string.room_unknown_user)
+    val watched = current.self.watching.filterValues { SourceKind.SCREEN in it }.keys
+    val streamers = participants.filter { it.streaming && it.account != localId }
+    Column(
+        Modifier.fillMaxWidth().padding(bottom = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        streamers.filter { it.account in watched }.forEach { streamer ->
+            val track = current.peers.filter { it.account == streamer.account }
+                .firstNotNullOfOrNull { it.streams[SourceKind.SCREEN] }?.let(videos.remote)
+            Column(Modifier.widthIn(max = 960.dp).fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    LiveBadge()
+                    BasicText(
+                        stringResource(Res.string.call_share_of, names[streamer.account] ?: unknown),
+                        style = yapType.bodySmMedium.copy(color = colors.textDefault),
+                        modifier = Modifier.weight(1f).padding(start = 8.dp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    YapButton(
+                        stringResource(Res.string.call_share_stop_watching),
+                        { screens.stopWatching(streamer.account) },
+                        variant = YapButtonVariant.Secondary,
+                        compact = true,
+                    )
+                }
+                Box(
+                    Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                        .clip(RoundedCornerShape(YapRadius.md)).background(Color.Black),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (track != null) {
+                        VideoView(track, mirrored = false, Modifier.matchParentSize(), cropped = false)
+                    } else {
+                        BasicText(
+                            stringResource(Res.string.call_share_waiting),
+                            style = yapType.bodySm.copy(color = colors.textMuted),
+                        )
+                    }
+                }
+            }
+        }
+        streamers.filter { it.account !in watched }.forEach { streamer ->
+            StreamLine(
+                stringResource(Res.string.call_share_live, names[streamer.account] ?: unknown),
+                stringResource(Res.string.call_share_watch),
+                YapButtonVariant.Primary,
+            ) { screens.watch(streamer.account) }
+        }
+        if (SourceKind.SCREEN in current.self.published) {
+            val watchers = participants.firstOrNull { it.account == localId }?.watchers?.get(SourceKind.SCREEN).orEmpty()
+            val who = watchers.map { names[it] ?: unknown }.sorted()
+            StreamLine(
+                if (who.isEmpty()) {
+                    stringResource(Res.string.call_share_yours)
+                } else {
+                    stringResource(Res.string.call_share_yours_watched, who.joinToString(", "))
+                },
+                stringResource(Res.string.call_share_stop),
+                YapButtonVariant.Danger,
+                screens.stop,
+            )
+        }
+    }
+}
+
+/** One line about a stream: the LIVE badge, what it is, and its button. */
+@Composable
+private fun StreamLine(text: String, action: String, variant: YapButtonVariant, onAction: () -> Unit) {
+    val colors = yapColors
+    Row(
+        Modifier.widthIn(max = 960.dp).fillMaxWidth()
+            .clip(RoundedCornerShape(YapRadius.sm)).background(colors.bgRaised)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        LiveBadge()
+        BasicText(
+            text,
+            style = yapType.bodySm.copy(color = colors.textDefault),
+            modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+        YapButton(action, onAction, variant = variant, compact = true)
+    }
+}
+
+/** The red LIVE pill of a participant sharing their screen. */
+@Composable
+private fun LiveBadge() {
+    BasicText(
+        stringResource(Res.string.call_share_live_badge),
+        style = yapType.bodyXsMedium.copy(color = Color.White),
+        modifier = Modifier.clip(RoundedCornerShape(YapRadius.xs)).background(yapColors.danger)
+            .padding(horizontal = 6.dp, vertical = 1.dp),
+    )
 }
 
 /** How the call view gets video and tells the core which cameras it shows. */
@@ -404,6 +570,9 @@ private fun ParticipantTile(
                     colors.textMuted,
                     Modifier.align(Alignment.BottomStart),
                 )
+            }
+            if (participant.streaming) {
+                Box(Modifier.align(Alignment.TopStart)) { LiveBadge() }
             }
             when (connection) {
                 PeerConnectionState.CONNECTING -> Badge(

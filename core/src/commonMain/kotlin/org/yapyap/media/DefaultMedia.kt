@@ -123,7 +123,7 @@ internal class DefaultMedia(
         val queued = later {
             opened.complete(
                 try {
-                    OpenResult.Opened(addLocal(native.openCamera(device, quality)))
+                    OpenResult.Opened(addLocal(native.openVideo(device, quality)))
                 } catch (e: CancellationException) {
                     opened.complete(OpenResult.Failed)
                     throw e
@@ -133,7 +133,7 @@ internal class DefaultMedia(
                     AppLog.warn(
                         component = LogComponent.MEDIA,
                         event = LogEvent.MEDIA_SOURCE_FAILED,
-                        message = "Camera could not be opened",
+                        message = "Video source could not be opened",
                         fields = mapOf("device" to device.value, "error" to e.toString()),
                     )
                     OpenResult.Failed
@@ -146,11 +146,34 @@ internal class DefaultMedia(
             AppLog.info(
                 component = LogComponent.MEDIA,
                 event = LogEvent.MEDIA_SOURCE_OPENED,
-                message = "Camera opened",
+                message = "Video source opened",
                 fields = mapOf("source" to result.source.value),
             )
         }
         return result
+    }
+
+    override suspend fun listScreens(): List<MediaDevice> {
+        val listed = CompletableDeferred<List<MediaDevice>>()
+        val queued = later {
+            listed.complete(
+                try {
+                    native.screens()
+                } catch (e: CancellationException) {
+                    listed.complete(emptyList())
+                    throw e
+                } catch (e: Exception) {
+                    AppLog.warn(
+                        component = LogComponent.MEDIA,
+                        event = LogEvent.MEDIA_SOURCE_FAILED,
+                        message = "Screens could not be listed",
+                        fields = mapOf("error" to e.toString()),
+                    )
+                    emptyList()
+                }
+            )
+        }
+        return if (queued) listed.await() else emptyList()
     }
 
     override fun localTrack(source: LocalSourceId): WebRtcMedia.Track? = local(source)

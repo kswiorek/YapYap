@@ -74,6 +74,7 @@ stored):
 | `flags`          | bitset: muted, deafened, camera, streaming. The GUI shows them; viewers need camera/streaming to know there is something to watch                                     |
 | `watching`       | the accounts whose camera or screen this participant watches, each with a kind bitset (camera, screen). Subscription (§7.3), and the GUI's "who is watching" for free |
 | `intervalMillis` | refresh cadence; receivers expire an entry at ~2.5× it, as with typing                                                                                                |
+| `sentAtMillis`   | the sender's clock at sending: presence takes Tor or WebRTC and can overtake itself, so a receiver drops one older than the last it applied from that device (compared only with the same device's, so no skew; the envelope's `createdAt` has whole seconds) |
 
 `watching` names accounts, not handles: handles are minted by each receiving router (§4.3) and mean nothing to a
 third device. When an account is in the call from several devices, a watch applies to all of them; with the
@@ -548,7 +549,8 @@ public data class AudioLevels(val self: Float, val peers: Map<PeerId, Float>)
 ```kotlin
 public interface Media {
     public val devices: StateFlow<List<MediaDevice>>        // id, kind (MIC, SPEAKER, CAMERA, SCREEN), label
-    public suspend fun open(device: MediaDeviceId, quality: CaptureQuality): OpenResult   // cameras; screens later
+    public suspend fun listScreens(): List<MediaDevice>       // screens and windows, listed on each call
+    public suspend fun open(device: MediaDeviceId, quality: CaptureQuality): OpenResult   // camera, screen, window
     public fun localTrack(id: LocalSourceId): WebRtcMedia.Track?        // previews
     public fun remoteTrack(id: RemoteStreamId): WebRtcMedia.Track?      // renderers (§8.5)
     public fun close(id: LocalSourceId)
@@ -566,7 +568,11 @@ public interface MicTest : AutoCloseable {
 - `OpenResult` is sealed: `Opened(LocalSourceId)`, `DeviceGone` or `Failed` (the device is there but would not
   open, e.g. another program holds it); screen share adds `PermissionDenied` and `Cancelled` (the portal or consent
   dialog was dismissed). The microphone is never opened here: joining opens it (§12.4.2), with the input settings.
-- `CaptureQuality` is `SD` (640×360) or `HD` (1280×720), at 30 fps: the camera's closest format at or below it.
+- `CaptureQuality` is `SD` (640×360), `HD` (1280×720) or `FHD` (1920×1080, for screens), at 30 fps: a camera's
+  closest format at or below it, a screen's largest frame size and frame rate.
+- Screens and windows are not in `devices`: windows come and go without a device event, so the GUI lists them
+  with `listScreens` each time its picker opens. On Wayland the library lists one placeholder per kind
+  (`MediaDevice.systemPicker`, kinds `SCREEN` and `WINDOW`): opening it shows the portal dialog, which picks.
 - `AudioOptions`: echo cancellation, noise suppression, automatic gain control.
 
 ### 12.4 Rules

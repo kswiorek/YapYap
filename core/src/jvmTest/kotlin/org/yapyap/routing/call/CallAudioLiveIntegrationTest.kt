@@ -34,6 +34,7 @@ import org.yapyap.media.JvmMediaNative
 import org.yapyap.media.MediaDeviceId
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.fold.room.RoomStateChange
+import org.yapyap.orchestrator.runtime.call.CallParticipant
 import org.yapyap.orchestrator.runtime.call.DefaultCallService
 import org.yapyap.orchestrator.runtime.call.JoinResult
 import org.yapyap.orchestrator.runtime.call.LocalCallState
@@ -102,7 +103,8 @@ import kotlin.uuid.Uuid
  * Two live call nodes in one process: each has its own real Tor transport, WebRTC stack and media service
  * (headless audio: silence in, nowhere out), and they meet in one room's call. Checks that joining sends the
  * microphone to the other node, mute silences it, deafen stops received audio, and leaving closes it. Also checks
- * that a published camera reaches a watching peer, and that unwatching stops the upload.
+ * that a published camera reaches a watching peer, and that unwatching stops the upload. Also checks that a
+ * published screen share reaches a watching peer with its own role, and that unpublishing it clears the streaming flag.
  *
  * Opt-in: `./gradlew :core:jvmTest -PintegrationTests=true`
  */
@@ -192,13 +194,7 @@ class CallAudioLiveIntegrationTest {
             try {
                 // Step 2: alice publishes a synthetic camera, pushing moving frames until it is unpublished.
                 val source = CustomVideoSource()
-                val track = aliceNode.native.factory.createVideoTrack(MediaRole.CAMERA.trackId, source)
-                val cameraLocal = aliceNode.media.addLocal(
-                    JvmVideoTrack(track, onDispose = {
-                        track.dispose()
-                        source.dispose()
-                    })
-                )
+                val cameraLocal = addSyntheticVideo(aliceNode, MediaRole.CAMERA.trackId, source)
                 pushing = frameScope.launch { pushMovingFrames(source) }
 
                 // Step 3: publishing the open camera is accepted.
@@ -207,7 +203,9 @@ class CallAudioLiveIntegrationTest {
                 // Step 4: bob watches alice's camera; the stream arrives enabled and listed in bob's call.
                 bobNode.service.watch(ALICE_ACCOUNT, SourceKind.CAMERA)
                 val cameraAtBob = assertNotNull(
-                    withTimeoutOrNull(60.seconds) { pair.bobEvents.awaitCameraFrom(ALICE_DEVICE) },
+                    withTimeoutOrNull(60.seconds) {
+                        pair.bobEvents.awaitVideoFrom(ALICE_DEVICE, MediaRole.CAMERA.trackId)
+                    },
                     "bob received no camera from alice within 60 s",
                 )
                 assertEquals(MediaRole.CAMERA.trackId, cameraAtBob.trackId, "bob reads alice's camera track id")
@@ -251,6 +249,84 @@ class CallAudioLiveIntegrationTest {
                 // Step 7: stop pushing before the unpublish closes the source.
                 pushing.cancelAndJoin()
                 aliceNode.service.unpublish(SourceKind.CAMERA)
+            } finally {
+                withContext(NonCancellable) {
+                    pushing?.cancelAndJoin()
+                    frameScope.cancel()
+                    pair.close()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun twoNodes_call_watchedScreenReachesPeer_withItsRole() = runBlocking<Unit> {
+        withTimeout(300.seconds) {
+            val pair = startJoinedPair()
+            val aliceNode = pair.alice
+            val bobNode = pair.bob
+            val room = pair.room
+            val frameScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            var pushing: Job? = null
+            try {
+                // Step 2: alice shares a synthetic screen, pushing moving frames until it is unpublished.
+                val source = CustomVideoSource()
+                val screenLocal = addSyntheticVideo(aliceNode, MediaRole.SCREEN.trackId, source)
+                pushing = frameScope.launch { pushMovingFrames(source) }
+
+                // Step 3: publishing the open screen is accepted, and bob sees it streaming (not a camera).
+                assertEquals(PublishResult.Published, aliceNode.service.publish(SourceKind.SCREEN, screenLocal))
+                awaitTrue("alice's screen share listed as streaming in bob's call", 10.seconds) {
+                    bobNode.participant(room, ALICE_ACCOUNT)?.streaming == true
+                }
+                assertTrue(
+                    bobNode.participant(room, ALICE_ACCOUNT)?.camera != true,
+                    "bob sees alice's camera on while only her screen is published",
+                )
+
+                // Step 4: bob watches alice's screen; the stream arrives with its role and is listed in bob's call.
+                val watchStarted = TimeSource.Monotonic.markNow()
+                bobNode.service.watch(ALICE_ACCOUNT, SourceKind.SCREEN)
+                val screenAtBob = assertNotNull(
+                    withTimeoutOrNull(60.seconds) {
+                        pair.bobEvents.awaitVideoFrom(ALICE_DEVICE, MediaRole.SCREEN.trackId)
+                    },
+                    "bob received no screen from alice within 60 s",
+                )
+                println(
+                    "CallAudioLiveIntegrationTest: alice's screen reached bob after ${watchStarted.elapsedNow()}"
+                )
+                val bobScreen = assertNotNull(bobNode.media.remoteTrack(screenAtBob.stream))
+                awaitTrue("alice's screen listed for bob's call", 10.seconds) {
+                    bobNode.service.current.value?.peers?.any {
+                        it.device == ALICE_DEVICE && it.streams[SourceKind.SCREEN] == screenAtBob.stream
+                    } == true
+                }
+                awaitTrue("bob's screen from alice enabled while watched", 10.seconds) { bobScreen.enabled }
+
+                // Step 5: alice's own participant lists bob as a watcher of her screen.
+                awaitTrue("bob listed as watching alice's screen", 10.seconds) {
+                    aliceNode.participant(room, ALICE_ACCOUNT)?.watchers?.get(SourceKind.SCREEN)
+                        ?.contains(BOB_ACCOUNT) == true
+                }
+
+                // Step 6: stopping the watch disables bob's track and removes bob from alice's watchers.
+                bobNode.service.stopWatching(ALICE_ACCOUNT, SourceKind.SCREEN)
+                awaitTrue("bob's screen from alice disabled after stopping the watch", 10.seconds) {
+                    !bobScreen.enabled
+                }
+                awaitTrue("bob no longer listed as watching alice's screen", 10.seconds) {
+                    aliceNode.participant(room, ALICE_ACCOUNT)?.watchers?.get(SourceKind.SCREEN)
+                        ?.contains(BOB_ACCOUNT) != true
+                }
+
+                // Step 7: stop pushing before the unpublish closes the source; bob then sees her stop streaming.
+                pushing.cancelAndJoin()
+                aliceNode.service.unpublish(SourceKind.SCREEN)
+                awaitTrue("bob sees alice stop streaming her screen", 10.seconds) {
+                    bobNode.participant(room, ALICE_ACCOUNT)?.streaming == false
+                }
+                println("CallAudioLiveIntegrationTest: screen share watched and unpublished across both nodes")
             } finally {
                 withContext(NonCancellable) {
                     pushing?.cancelAndJoin()
@@ -332,6 +408,7 @@ class CallAudioLiveIntegrationTest {
             }
 
             return LiveCallPair(
+                room = room,
                 alice = aliceNode,
                 bob = bobNode,
                 aliceMic = aliceMic,
@@ -475,6 +552,7 @@ class CallAudioLiveIntegrationTest {
 
 /** Two live call nodes that have joined one call and see each other in it. [close] tears both down, then the scopes. */
 private class LiveCallPair(
+    val room: RoomId,
     val alice: Node,
     val bob: Node,
     val aliceMic: LocalSourceId,
@@ -544,16 +622,34 @@ private suspend fun Channel<WebRtcRemoteStreamEvent>.awaitMicFrom(peer: PeerId):
     }
 }
 
-/** Takes events until a camera stream from [peer] is added, skipping any other event (matched by kind and track id). */
-private suspend fun Channel<WebRtcRemoteStreamEvent>.awaitCameraFrom(peer: PeerId): WebRtcRemoteStreamEvent.Added {
+/** Takes events until a video stream from [peer] with track id [trackId] is added, skipping any other event. */
+private suspend fun Channel<WebRtcRemoteStreamEvent>.awaitVideoFrom(
+    peer: PeerId,
+    trackId: String,
+): WebRtcRemoteStreamEvent.Added {
     while (true) {
         val event = receive()
         if (event is WebRtcRemoteStreamEvent.Added &&
             event.peer == peer &&
             event.kind == WebRtcMediaKind.VIDEO &&
-            event.trackId == MediaRole.CAMERA.trackId
+            event.trackId == trackId
         ) return event
     }
+}
+
+/** This node's view of [account] in [room]'s call, or null when it is not listed there. */
+private fun Node.participant(room: RoomId, account: AccountId): CallParticipant? =
+    service.calls.value[room]?.participants?.firstOrNull { it.account == account }
+
+/** Adds [source] to [node]'s media as a video track named [trackId]; the track is disposed with the source. */
+private fun addSyntheticVideo(node: Node, trackId: String, source: CustomVideoSource): LocalSourceId {
+    val track = node.native.factory.createVideoTrack(trackId, source)
+    return node.media.addLocal(
+        JvmVideoTrack(track, onDispose = {
+            track.dispose()
+            source.dispose()
+        })
+    )
 }
 
 /** Sends this node's video packets to [peer] as the transport counts them now, summed over every video sender. */

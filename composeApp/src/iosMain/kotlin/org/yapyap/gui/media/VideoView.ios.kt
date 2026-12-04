@@ -7,6 +7,6 @@ import io.ktor.client.webrtc.WebRtcMedia
 
 /** Media on this platform is not built yet (docs/av/plan.md, mobile media): the view stays empty. */
 @Composable
-actual fun VideoView(track: WebRtcMedia.VideoTrack, mirrored: Boolean, modifier: Modifier) {
+actual fun VideoView(track: WebRtcMedia.VideoTrack, mirrored: Boolean, modifier: Modifier, cropped: Boolean) {
     Box(modifier)
 }

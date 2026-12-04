@@ -30,6 +30,18 @@
     <string name="call_camera_none">No camera found</string>
     <string name="call_camera_gone">That camera is not connected; pick another in Voice &amp; Video settings</string>
     <string name="call_camera_failed">Couldn't open the camera; another app may be using it</string>
+    <string name="call_share_start">Share your screen</string>
+    <string name="call_share_stop">Stop sharing</string>
+    <string name="call_share_of">%1$s's screen</string>
+    <string name="call_share_stop_watching">Stop watching</string>
+    <string name="call_share_waiting">Waiting for the stream…</string>
+    <string name="call_share_live">%1$s is sharing their screen</string>
+    <string name="call_share_watch">Watch stream</string>
+    <string name="call_share_yours">You're sharing your screen</string>
+    <string name="call_share_yours_watched">You're sharing your screen · watching: %1$s</string>
+    <string name="call_share_live_badge">LIVE</string>
+    <string name="call_share_gone">That screen or window is gone; pick another</string>
+    <string name="call_share_failed">Couldn't start sharing</string>
     <string name="call_mute_for_me">Mute for me</string>
     <string name="call_unmute_for_me">Unmute for me</string>
     <string name="call_muted_for_me">Muted for you</string>
@@ -48,4 +60,15 @@
     <string name="call_accept">Accept</string>
     <string name="call_decline">Decline</string>
     <string name="call_live">Call in progress</string>
+    <string name="call_share_title">Share your screen</string>
+    <string name="call_share_loading">Looking for screens…</string>
+    <string name="call_share_screens">Screens</string>
+    <string name="call_share_windows">Windows</string>
+    <string name="call_share_none">Nothing to share was found.</string>
+    <string name="call_share_choose_screen">Choose a screen…</string>
+    <string name="call_share_choose_window">Choose a window…</string>
+    <string name="call_share_system_hint">Your system will ask what to share.</string>
+    <string name="call_share_screen">Screen</string>
+    <string name="call_share_window">Window</string>
+    <string name="call_share_cancel">Cancel</string>
 </resources>
