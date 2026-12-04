@@ -66,3 +66,21 @@ public data class AudioOptions(
     val noiseSuppression: Boolean = true,
     val autoGainControl: Boolean = true,
 )
+
+/**
+ * One decoded video frame handed to a [Media.showVideo] callback. Valid only during that callback, on the media
+ * stack's decode thread: copy what you keep with [writeBgra], or skip it (a skipped frame costs nothing).
+ */
+public interface VideoFrame {
+    public val width: Int
+    public val height: Int
+
+    /** Writes the frame into [into] as packed BGRA rows, 4 bytes a pixel; [into] holds at least width × height × 4. */
+    public fun writeBgra(into: ByteArray)
+}
+
+/** Frames going to a [Media.showVideo] callback; [close] stops them, and a closed source or ended stream ends them. */
+public interface VideoSubscription {
+    /** Stops the frames, once; later calls do nothing. Frames may still arrive until the media thread gets to it. */
+    public fun close()
+}

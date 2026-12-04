@@ -68,7 +68,6 @@ import compose.icons.fontawesomeicons.solid.Video
 import compose.icons.fontawesomeicons.solid.VideoSlash
 import compose.icons.fontawesomeicons.solid.VolumeMute
 import compose.icons.fontawesomeicons.solid.VolumeUp
-import io.ktor.client.webrtc.*
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
@@ -80,7 +79,8 @@ import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapContextMenu
 import org.yapyap.gui.components.YapDialogCard
 import org.yapyap.gui.components.YapIconButton
-import org.yapyap.gui.media.SinkChanges
+import org.yapyap.gui.media.ShowVideo
+import org.yapyap.gui.media.Video
 import org.yapyap.gui.media.VideoView
 import org.yapyap.gui.state.Speaking
 import org.yapyap.gui.theme.YapRadius
@@ -96,8 +96,6 @@ import org.yapyap.orchestrator.runtime.call.RoomCall
 import org.yapyap.orchestrator.runtime.call.SelfCallState
 import org.yapyap.orchestrator.runtime.call.SourceKind
 import org.yapyap.protocol.AccountId
-import org.yapyap.protocol.LocalSourceId
-import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.protocol.RoomId
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.call_accept
@@ -191,14 +189,14 @@ fun CallStrip(
     val cameras = if (inThisCall) participants.filter { it.camera && it.account != localId }.map { it.account }.toSet() else emptySet()
     LaunchedEffect(cameras) { videos.onShow(cameras) }
     DisposableEffect(Unit) { onDispose { videos.onShow(emptySet()) } }
-    val tracks = participants.associate { participant ->
+    val shownVideos = participants.associate { participant ->
         participant.account to if (!inThisCall || !participant.camera) {
             null
         } else if (participant.account == localId) {
-            current.self.published[SourceKind.CAMERA]?.let(videos.local)
+            current.self.published[SourceKind.CAMERA]?.let(Video::Local)
         } else {
             current.peers.filter { it.account == participant.account }
-                .firstNotNullOfOrNull { it.streams[SourceKind.CAMERA] }?.let(videos.remote)
+                .firstNotNullOfOrNull { it.streams[SourceKind.CAMERA] }?.let(Video::Remote)
         }
     }
     val anyVideo = inThisCall && participants.any { it.camera }
@@ -227,8 +225,8 @@ fun CallStrip(
                         VideoTile(
                             participant = participant,
                             names = names,
-                            track = tracks[participant.account],
-                            changeSinks = videos.changeSinks,
+                            video = shownVideos[participant.account],
+                            show = videos.show,
                             mirrored = isSelf,
                             speaking = (isSelf && activeSpeaking.self) || participant.account in activeSpeaking.accounts,
                         )
@@ -325,14 +323,14 @@ private fun Streams(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         streamers.filter { it.account in watched }.forEach { streamer ->
-            val track = current.peers.filter { it.account == streamer.account }
-                .firstNotNullOfOrNull { it.streams[SourceKind.SCREEN] }?.let(videos.remote)
+            val video = current.peers.filter { it.account == streamer.account }
+                .firstNotNullOfOrNull { it.streams[SourceKind.SCREEN] }?.let(Video::Remote)
             StreamPanel(
                 stringResource(Res.string.call_share_of, names[streamer.account] ?: unknown),
                 stringResource(Res.string.call_share_stop_watching),
                 { screens.stopWatching(streamer.account) },
-                track,
-                videos.changeSinks,
+                video,
+                videos.show,
             )
         }
         streamers.filter { it.account !in watched }.forEach { streamer ->
@@ -359,8 +357,8 @@ private fun Streams(
                     text,
                     stringResource(Res.string.call_share_hide_preview),
                     { previewing = false },
-                    videos.local(source),
-                    videos.changeSinks,
+                    Video.Local(source),
+                    videos.show,
                 )
             }
             StreamLine(
@@ -382,8 +380,8 @@ private fun StreamPanel(
     title: String,
     action: String,
     onAction: () -> Unit,
-    track: WebRtcMedia.VideoTrack?,
-    changeSinks: SinkChanges,
+    video: Video?,
+    show: ShowVideo,
 ) {
     val colors = yapColors
     Column(Modifier.widthIn(max = 960.dp).fillMaxWidth()) {
@@ -403,8 +401,8 @@ private fun StreamPanel(
                 .clip(RoundedCornerShape(YapRadius.md)).background(Color.Black),
             contentAlignment = Alignment.Center,
         ) {
-            if (track != null) {
-                VideoView(track, changeSinks, mirrored = false, Modifier.matchParentSize(), cropped = false)
+            if (video != null) {
+                VideoView(video, show, mirrored = false, Modifier.matchParentSize(), cropped = false)
             } else {
                 BasicText(
                     stringResource(Res.string.call_share_waiting),
@@ -460,10 +458,8 @@ private fun LiveBadge() {
 
 /** How the call view gets video and tells the core which cameras it shows. */
 class CallVideos(
-    val local: (LocalSourceId) -> WebRtcMedia.VideoTrack?,
-    val remote: (RemoteStreamId) -> WebRtcMedia.VideoTrack?,
+    val show: ShowVideo,
     val onShow: (Set<AccountId>) -> Unit,
-    val changeSinks: SinkChanges,
 )
 
 /**
@@ -474,8 +470,8 @@ class CallVideos(
 private fun VideoTile(
     participant: CallParticipant,
     names: Map<AccountId, String>,
-    track: WebRtcMedia.VideoTrack?,
-    changeSinks: SinkChanges,
+    video: Video?,
+    show: ShowVideo,
     mirrored: Boolean,
     speaking: Boolean,
 ) {
@@ -489,7 +485,7 @@ private fun VideoTile(
         contentAlignment = Alignment.Center,
     ) {
         Avatar(participant.account, name, size = PARTICIPANT_AVATAR)
-        if (track != null) VideoView(track, changeSinks, mirrored, Modifier.matchParentSize())
+        if (video != null) VideoView(video, show, mirrored, Modifier.matchParentSize())
         Row(
             Modifier.align(Alignment.BottomStart).padding(8.dp)
                 .clip(RoundedCornerShape(YapRadius.sm)).background(colors.scrim)

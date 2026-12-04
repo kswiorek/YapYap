@@ -265,7 +265,7 @@ Two rules shape the rest:
   typed value classes with the other cross-layer ids) and decisions pass through the layers: the orchestrator
   decides who may receive and who is subscribed, the router maps accounts to devices and attaches tracks, the
   transport adds them to connections. Native objects appear only in leaves: inside each platform's
-  `MediaNative`, and in composeApp's platform renderers.
+  `MediaNative` (renderers get frames through `Media.showVideo`, §8.5).
 - **No platform gets its own path.** A capability goes through one common interface on every platform, or on
   none. A platform that lacks a piece fills it behind the same interface; an exception is named only when the
   piece is impossible there.
@@ -317,8 +317,8 @@ engine, the `MediaTracks` port, the statistics parser) and `protocol`; the route
 orchestrator holds ids and names `Media` only to hand it to the GUI.
 
 **GUI.** Wiring exposes `OrchestratorRuntime.media`, typed as the common `Media`. It joins the GUI allow-list
-(`GuiApiBoundaryTest`) beside the three orchestrator types, together with Ktor's common `WebRtcMedia` track
-types, the handle renderers unwrap.
+(`GuiApiBoundaryTest`) beside the three orchestrator types. No native or Ktor type crosses it: the GUI shows video
+by id (`Media.showVideo`, §8.5), so `:composeApp` does not depend on ktor-client-webrtc.
 
 ### 8.2 Capture
 
@@ -373,12 +373,15 @@ library's capturer; the library still encodes and sends it. Every library has on
 
 ### 8.5 Rendering
 
-The only platform code on the display side's media path. The GUI gets the remote `WebRtcMedia.VideoTrack` for a
-`RemoteStreamId` from `Media`, and its platform source sets unwrap it with Ktor's `getNative()`:
-
-- desktop: a native sink, frames into a Skia image;
-- Android: `SurfaceViewRenderer` in an `AndroidView`;
-- iOS: `RTCMTLVideoView` in a `UIKitView`.
+The GUI asks `Media.showVideo(id, frames)` for a `LocalSourceId` (a preview) or a `RemoteStreamId`, and gets
+`VideoFrame`s on the media stack's decode thread until it closes the `VideoSubscription`. The core adds and removes
+the renderer on the native track, on the media queue (webrtc-java keeps a track's sinks unguarded), and removes it
+itself first when the source closes or the stream ends, so no native object reaches composition. A frame is valid
+only during its callback and converts on demand (`writeBgra`): the desktop view converts one only once the last was
+drawn, into a buffer it keeps, and skips the rest. Received tracks stay their connection's: webrtc-java hands them
+out without a reference of ours, so the core never disposes one (that would free the connection's), and closing
+the connection ends them without freeing them. Android and iOS implement the same callback when mobile media is
+built; their usual surface renderers would need a different path, decided then.
 
 ### 8.6 The flow
 
@@ -465,22 +468,22 @@ state, ids instead of objects.
 
 ### 12.1 What Discord does, and where it lives
 
-| Discord feature                                                                      | API                                                                                                                |
-|--------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------|
-| Call shown in a room's sidebar or DM header, with avatars and mute/camera/live icons | `calls.calls`                                                                                                      |
-| Incoming call popup with accept/decline; "calling…"                                  | `calls.ringing`, `join`, `decline`                                                                                 |
-| Join, leave; one voice connection at a time                                          | `join(room)` leaves the current call first; `leave()`                                                              |
-| "You're in this call on another device · Join here"                                  | the own account as a participant in `calls`; joining here makes the other device leave (§7.2)                      |
-| Self mute and deafen, kept across calls                                              | `setMuted`, `setDeafened`                                                                                          |
-| Camera with preview; Go Live with a source picker                                    | `media.open(device)` → `LocalSourceId`; `media.localTrack` for the preview; `publish(kind, id)`, `unpublish(kind)` |
-| Watch stream / stop watching; "who's watching"                                       | `watch`, `stopWatching`; `watchers` on each participant                                                            |
-| Speaking ring                                                                        | `audioLevels`; the GUI picks the threshold                                                                         |
-| Per-user volume and local mute (per device when an account has several)              | `setUserVolume`, `setUserMuted`                                                                                    |
-| "RTC connecting", ping and quality                                                   | `connection` and `quality` per peer; the existing `directLinkStatus` for "your network blocks direct connections"  |
-| Input/output device; echo cancellation, noise suppression, AGC                       | `media.devices()`, `media.setPlayoutDevice`, `AudioOptions` on `open`                                              |
-| Mic test ("Let's check")                                                             | `media.micTest`                                                                                                    |
-| Push-to-talk                                                                         | `setTransmitting`                                                                                                  |
-| Call lines in the timeline, missed call                                              | `MessageDisplayItem.Call` in room windows                                                                          |
+| Discord feature                                                                      | API                                                                                                               |
+|--------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------|
+| Call shown in a room's sidebar or DM header, with avatars and mute/camera/live icons | `calls.calls`                                                                                                     |
+| Incoming call popup with accept/decline; "calling…"                                  | `calls.ringing`, `join`, `decline`                                                                                |
+| Join, leave; one voice connection at a time                                          | `join(room)` leaves the current call first; `leave()`                                                             |
+| "You're in this call on another device · Join here"                                  | the own account as a participant in `calls`; joining here makes the other device leave (§7.2)                     |
+| Self mute and deafen, kept across calls                                              | `setMuted`, `setDeafened`                                                                                         |
+| Camera with preview; Go Live with a source picker                                    | `media.open(device)` → `LocalSourceId`; `media.showVideo` for the preview; `publish(kind, id)`, `unpublish(kind)` |
+| Watch stream / stop watching; "who's watching"                                       | `watch`, `stopWatching`; `watchers` on each participant                                                           |
+| Speaking ring                                                                        | `audioLevels`; the GUI picks the threshold                                                                        |
+| Per-user volume and local mute (per device when an account has several)              | `setUserVolume`, `setUserMuted`                                                                                   |
+| "RTC connecting", ping and quality                                                   | `connection` and `quality` per peer; the existing `directLinkStatus` for "your network blocks direct connections" |
+| Input/output device; echo cancellation, noise suppression, AGC                       | `media.devices()`, `media.setPlayoutDevice`, `AudioOptions` on `open`                                             |
+| Mic test ("Let's check")                                                             | `media.micTest`                                                                                                   |
+| Push-to-talk                                                                         | `setTransmitting`                                                                                                 |
+| Call lines in the timeline, missed call                                              | `MessageDisplayItem.Call` in room windows                                                                         |
 
 ### 12.2 `CallService`
 
@@ -555,8 +558,8 @@ public interface Media {
     public val devices: StateFlow<List<MediaDevice>>        // id, kind (MIC, SPEAKER, CAMERA, SCREEN), label
     public suspend fun listScreens(): List<MediaDevice>       // screens and windows, listed on each call
     public suspend fun open(device: MediaDeviceId, quality: CaptureQuality): OpenResult   // camera, screen, window
-    public fun localTrack(id: LocalSourceId): WebRtcMedia.Track?        // previews
-    public fun remoteTrack(id: RemoteStreamId): WebRtcMedia.Track?      // renderers (§8.5)
+    public fun showVideo(source: LocalSourceId, frames: (VideoFrame) -> Unit): VideoSubscription?  // previews (§8.5)
+    public fun showVideo(stream: RemoteStreamId, frames: (VideoFrame) -> Unit): VideoSubscription? // renderers
     public fun close(id: LocalSourceId)
     public suspend fun setPlayoutDevice(device: MediaDeviceId?)        // null: the system's default
     public suspend fun micTest(audio: AudioOptions): MicTest?            // the chosen input; null: no microphone

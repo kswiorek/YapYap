@@ -30,8 +30,13 @@ import kotlin.uuid.Uuid
  * layers pass only the ids. Devices are listed only while someone watches them (a headless relay never touches
  * its audio system). Calls drive it through [CallMedia].
  *
- * Owns [native]: [stop] closes the local sources, then the native stack. Remote tracks belong to their
- * connections, which free them; the transport ends each one here first ([remoteEnded]).
+ * Owns [native]: [stop] closes the local sources, then the native stack. Received tracks are the connection's: we
+ * never dispose them (webrtc-java hands them out without a reference of ours, so disposing would free the
+ * connection's), and closing the connection ends them without freeing them. What we own on one is its renderers:
+ * the transport ends each stream here ([remoteEnded]), which removes them.
+ *
+ * Renderers ([showVideo]) are added and removed on the media queue, the native track keeping them unguarded; a
+ * source's close and a stream's end remove theirs first, so the GUI never holds a native object.
  *
  * A received stream starts switched off and stays off until the call enables it ([setStreamEnabled]), so it never
  * plays before the call decides it should.
@@ -73,6 +78,7 @@ internal class DefaultMedia(
     private val locals = mutableMapOf<LocalSourceId, WebRtcMedia.Track>()
     private val remotes = mutableMapOf<RemoteStreamId, WebRtcMedia.Track>()
     private val micTests = mutableSetOf<DefaultMicTest>()
+    private val renderers = mutableMapOf<WebRtcMedia.Track, MutableSet<Renderer>>()
     private var closed = false
 
     /**
@@ -85,7 +91,8 @@ internal class DefaultMedia(
         return id
     }
 
-    override fun remoteTrack(stream: RemoteStreamId): WebRtcMedia.Track? = synchronized(lock) { remotes[stream] }
+    /** The received track behind [stream]; null once it ended. */
+    fun remoteTrack(stream: RemoteStreamId): WebRtcMedia.Track? = synchronized(lock) { remotes[stream] }
 
     override suspend fun openMic(options: AudioOptions): LocalSourceId? {
         val id = onQueue(failed = null, abandon = { it?.let(::closeSource) }) {
@@ -148,7 +155,11 @@ internal class DefaultMedia(
         }) { native.screens() }
     }
 
-    override fun localTrack(source: LocalSourceId): WebRtcMedia.Track? = local(source)
+    override fun showVideo(source: LocalSourceId, frames: (VideoFrame) -> Unit): VideoSubscription? =
+        synchronized(lock) { locals[source]?.let { render(it, frames) } }
+
+    override fun showVideo(stream: RemoteStreamId, frames: (VideoFrame) -> Unit): VideoSubscription? =
+        synchronized(lock) { remotes[stream]?.let { render(it, frames) } }
 
     override fun close(source: LocalSourceId) = closeSource(source)
 
@@ -169,17 +180,14 @@ internal class DefaultMedia(
         }
     }
 
-    override fun changeSinks(track: WebRtcMedia.Track, change: () -> Unit) {
-        // Decided when queued: a close queued earlier runs first, so a track already out of the books is skipped.
-        synchronized(lock) {
-            if (track in locals.values || track in remotes.values) later { change() }
-        }
-    }
-
     override fun isOpen(source: LocalSourceId): Boolean = synchronized(lock) { source in locals }
 
     override fun closeSource(source: LocalSourceId) {
-        synchronized(lock) { locals.remove(source)?.let { track -> later { track.close() } } }
+        synchronized(lock) {
+            val track = locals.remove(source) ?: return
+            removeRenderers(track)
+            later { track.close() }
+        }
     }
 
     override fun setStreamEnabled(stream: RemoteStreamId, enabled: Boolean) {
@@ -245,7 +253,45 @@ internal class DefaultMedia(
     }
 
     override fun remoteEnded(stream: RemoteStreamId) {
-        synchronized(lock) { remotes.remove(stream) }
+        synchronized(lock) { remotes.remove(stream)?.let(::removeRenderers) }
+    }
+
+    /** Adds a renderer of [track]'s frames on the queue; under [lock], with [track] in the books. */
+    private fun render(track: WebRtcMedia.Track, frames: (VideoFrame) -> Unit): VideoSubscription? {
+        val video = track as? WebRtcMedia.VideoTrack ?: return null
+        if (track.kind != WebRtcMedia.TrackType.VIDEO) return null
+        if (closed) return null
+        val renderer = Renderer(video, frames)
+        if (!later { renderer.add() }) return null
+        renderers.getOrPut(track) { mutableSetOf() } += renderer
+        return object : VideoSubscription {
+            override fun close() = synchronized(lock) {
+                val shown = renderers[track] ?: return@synchronized
+                if (shown.remove(renderer)) {
+                    if (shown.isEmpty()) renderers.remove(track)
+                    later { renderer.remove() }
+                }
+            }
+        }
+    }
+
+    /** Queues the removal of every renderer of [track], under [lock], before whatever ends it is queued. */
+    private fun removeRenderers(track: WebRtcMedia.Track) {
+        renderers.remove(track)?.forEach { renderer -> later { renderer.remove() } }
+    }
+
+    /** One renderer on a native track; [add] and [remove] run only on the media queue, in that order. */
+    private inner class Renderer(private val track: WebRtcMedia.VideoTrack, private val frames: (VideoFrame) -> Unit) {
+        private var stop: (() -> Unit)? = null
+
+        fun add() {
+            stop = native.addVideoSink(track, frames)
+        }
+
+        fun remove() {
+            stop?.invoke()
+            stop = null
+        }
     }
 
     /**
@@ -287,6 +333,7 @@ internal class DefaultMedia(
     suspend fun stop() {
         val tests = synchronized(lock) {
             closed = true
+            renderers.keys.toList().forEach(::removeRenderers)
             micTests.toList().also { micTests.clear() }
         }
         tests.forEach { test -> later { test.release() } }

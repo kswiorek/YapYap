@@ -1,6 +1,5 @@
 package org.yapyap.gui.state
 
-import io.ktor.client.webrtc.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -17,6 +16,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.getString
+import org.yapyap.gui.media.Video
+import org.yapyap.gui.media.show
 import org.yapyap.gui.prefs.UiPreferencesController
 import org.yapyap.gui.prefs.audioOptions
 import org.yapyap.gui.session.runGuarded
@@ -26,6 +27,8 @@ import org.yapyap.media.MediaDevice
 import org.yapyap.media.MediaDeviceId
 import org.yapyap.media.MediaDeviceKind
 import org.yapyap.media.OpenResult
+import org.yapyap.media.VideoFrame
+import org.yapyap.media.VideoSubscription
 import org.yapyap.orchestrator.runtime.call.CallService
 import org.yapyap.orchestrator.runtime.call.CurrentCall
 import org.yapyap.orchestrator.runtime.call.JoinRefusal
@@ -34,9 +37,7 @@ import org.yapyap.orchestrator.runtime.call.PublishResult
 import org.yapyap.orchestrator.runtime.call.RoomCall
 import org.yapyap.orchestrator.runtime.call.SourceKind
 import org.yapyap.protocol.AccountId
-import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
-import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.protocol.RoomId
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.call_camera_failed
@@ -243,14 +244,8 @@ class CallController(
 
     fun stopWatchingStream(account: AccountId) = act { calls.stopWatching(account, SourceKind.SCREEN) }
 
-    /** A received camera or screen to render; null once it ended. */
-    fun remoteVideo(stream: RemoteStreamId): WebRtcMedia.VideoTrack? = media.remoteTrack(stream) as? WebRtcMedia.VideoTrack
-
-    /** Changes a shown track's sinks in order with its native calls (`Media.changeSinks`). */
-    fun changeSinks(track: WebRtcMedia.Track, change: () -> Unit) = media.changeSinks(track, change)
-
-    /** Our own published camera or screen, for a self-view. */
-    fun localVideo(source: LocalSourceId): WebRtcMedia.VideoTrack? = media.localTrack(source) as? WebRtcMedia.VideoTrack
+    /** Sends a camera or screen's frames, ours (a self-view) or received, to a renderer: `Media.showVideo`. */
+    fun showVideo(video: Video, frames: (VideoFrame) -> Unit): VideoSubscription? = media.show(video, frames)
 
     /** Each level update decides, and once more after the hold, so a ring goes out when the levels stop changing. */
     private suspend fun trackSpeaking() {

@@ -16,8 +16,8 @@ internal interface MediaTracks {
     fun remoteAdded(track: WebRtcMedia.Track): RemoteStreamId
 
     /**
-     * The stream ended: the peer removed it or the connection closed. Called before the connection is freed,
-     * since its native track goes with it.
+     * The stream ended: the peer removed it or the connection closed. The track stays the connection's (never
+     * disposed here); what the media service put on it, its renderers, comes off.
      */
     fun remoteEnded(stream: RemoteStreamId)
 }

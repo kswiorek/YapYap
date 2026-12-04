@@ -210,6 +210,9 @@ internal class DefaultWebRtcBackend(
         // Drain envelope channels so buffered LogOff/outbound data hits the wire first.
         live.forEach { it.drainEnvelopeChannel(drainTimeout) }
         live.forEach { session -> session.signalMutex.withLock { session.dispose() } }
+        // Disposing ended the sessions' received streams: hand those ends over before the drainers go, so whoever
+        // took the streams in lets them go.
+        while (true) remoteStreamEventFlow.emit(remoteStreamQueue.tryReceive().getOrNull() ?: break)
         // A stop while backpressured releases the holders waiting in awaitBufferedBelow.
         fileInbox?.closeAll()
         fileInbox = null

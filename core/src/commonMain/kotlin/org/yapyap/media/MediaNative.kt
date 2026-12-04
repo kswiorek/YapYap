@@ -37,6 +37,12 @@ internal interface MediaNative : AutoCloseable {
     suspend fun openVideo(device: MediaDeviceId, quality: CaptureQuality): WebRtcMedia.VideoTrack
 
     /**
+     * Starts handing [track]'s frames to [frames] on the platform's decode thread; the returned call stops them.
+     * Both touch the native track's renderers, which are unguarded, so they run only on the media queue.
+     */
+    fun addVideoSink(track: WebRtcMedia.VideoTrack, frames: (VideoFrame) -> Unit): () -> Unit
+
+    /**
      * Captures microphones from [device] (null: the system's default), for every microphone track at once: the
      * platform's audio module has one input. [active] says a microphone track is open, so capture restarts on
      * the new device; otherwise it starts there when a track first needs it. Blocks on the audio system, so it
