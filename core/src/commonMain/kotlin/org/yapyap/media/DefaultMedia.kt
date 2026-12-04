@@ -161,6 +161,8 @@ internal class DefaultMedia(
         synchronized(lock) { locals[source]?.let { track -> later { track.enable(enabled) } } }
     }
 
+    override fun isOpen(source: LocalSourceId): Boolean = synchronized(lock) { source in locals }
+
     override fun closeSource(source: LocalSourceId) {
         synchronized(lock) { locals.remove(source)?.let { track -> later { track.close() } } }
     }

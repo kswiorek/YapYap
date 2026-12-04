@@ -1,12 +1,6 @@
 package org.yapyap.gui.state
 
 import io.ktor.client.webrtc.*
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
 import org.yapyap.gui.prefs.UiPreferencesController
 import org.yapyap.gui.prefs.VoicePrefs
 import org.yapyap.media.AudioOptions
@@ -22,8 +16,10 @@ import org.yapyap.orchestrator.runtime.call.CallService
 import org.yapyap.orchestrator.runtime.call.CurrentCall
 import org.yapyap.orchestrator.runtime.call.JoinResult
 import org.yapyap.orchestrator.runtime.call.PeerConnectionState
+import org.yapyap.orchestrator.runtime.call.PublishResult
 import org.yapyap.orchestrator.runtime.call.RoomCall
 import org.yapyap.orchestrator.runtime.call.SelfCallState
+import org.yapyap.orchestrator.runtime.call.SourceKind
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
@@ -34,6 +30,12 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.uuid.Uuid
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 
 private const val UNUSED = "not used by CallController.start"
 
@@ -58,6 +60,29 @@ class CallControllerTest {
         override suspend fun decline(roomId: RoomId) = error(UNUSED)
         override suspend fun setMuted(muted: Boolean) = error(UNUSED)
         override suspend fun setDeafened(deafened: Boolean) = error(UNUSED)
+
+        /** Every publish (kind to source) and unpublish (kind to null), in order. */
+        val publishes = mutableListOf<Pair<SourceKind, LocalSourceId?>>()
+
+        /** Every watch change as (account, kind, on), in order. */
+        val watches = mutableListOf<Triple<AccountId, SourceKind, Boolean>>()
+
+        override suspend fun publish(kind: SourceKind, source: LocalSourceId): PublishResult {
+            publishes += kind to source
+            return PublishResult.Published
+        }
+
+        override suspend fun unpublish(kind: SourceKind) {
+            publishes += kind to null
+        }
+
+        override suspend fun watch(account: AccountId, kind: SourceKind) {
+            watches += Triple(account, kind, true)
+        }
+
+        override suspend fun stopWatching(account: AccountId, kind: SourceKind) {
+            watches += Triple(account, kind, false)
+        }
 
         override suspend fun setTransmitting(on: Boolean) {
             transmitting += on
@@ -121,7 +146,7 @@ class CallControllerTest {
 
     private fun call(muted: Boolean = false, transmitting: Boolean = true) = CurrentCall(
         roomId = roomId,
-        self = SelfCallState(muted = muted, deafened = false, transmitting = transmitting),
+        self = SelfCallState(muted = muted, deafened = false, transmitting = transmitting, published = emptyMap(), watching = emptyMap()),
         peers = listOf(CallPeer(alice, alicePeer, PeerConnectionState.CONNECTED, emptyMap())),
     )
 

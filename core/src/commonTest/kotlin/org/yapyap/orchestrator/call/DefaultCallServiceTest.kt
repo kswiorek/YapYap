@@ -21,9 +21,12 @@ import org.yapyap.orchestrator.runtime.call.JoinRefusal
 import org.yapyap.orchestrator.runtime.call.JoinResult
 import org.yapyap.orchestrator.runtime.call.LocalCallState
 import org.yapyap.orchestrator.runtime.call.PeerConnectionState
+import org.yapyap.orchestrator.runtime.call.PublishRefusal
+import org.yapyap.orchestrator.runtime.call.PublishResult
 import org.yapyap.orchestrator.runtime.call.SelfCallState
 import org.yapyap.orchestrator.runtime.call.SourceKind
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
@@ -32,8 +35,10 @@ import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.envelopes.CallChange
 import org.yapyap.protocol.envelopes.CallFlags
 import org.yapyap.protocol.envelopes.CallPresenceState
+import org.yapyap.protocol.envelopes.CallWatch
 import org.yapyap.protocol.envelopes.MediaRole
 import org.yapyap.protocol.envelopes.SystemPayload
+import org.yapyap.protocol.envelopes.WatchedSource
 import org.yapyap.routing.router.CallAudioLevels
 import org.yapyap.routing.router.CallConnection
 import org.yapyap.routing.router.CallHandle
@@ -43,6 +48,7 @@ import org.yapyap.testfixtures.FakeLocalIdentity
 import org.yapyap.testfixtures.FakeRoomRepository
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
@@ -154,6 +160,7 @@ class DefaultCallServiceTest {
         flags: CallFlags = CallFlags(),
         intervalMillis: Int = 15_000,
         device: Int = 1,
+        watching: List<CallWatch> = emptyList(),
     ): CallInbound.Presence = CallInbound.Presence(
         account = account,
         handle = handle,
@@ -163,7 +170,7 @@ class DefaultCallServiceTest {
             state = state,
             joinedAgoMillis = joinedAgoMillis,
             flags = flags,
-            watching = emptyList(),
+            watching = watching,
             intervalMillis = intervalMillis,
         ),
         receivedAt = receivedAt,
@@ -187,7 +194,7 @@ class DefaultCallServiceTest {
         assertEquals(textRoom, sent.presence.roomId)
         assertEquals(CallPresenceState.JOINED, sent.presence.state)
         assertEquals(
-            CurrentCall(textRoom, SelfCallState(muted = false, deafened = false, transmitting = true), emptyList()),
+            CurrentCall(textRoom, SelfCallState(muted = false, deafened = false, transmitting = true, published = emptyMap(), watching = emptyMap()), emptyList()),
             h.service.current.value
         )
     }
@@ -418,7 +425,7 @@ class DefaultCallServiceTest {
         h.service.setDeafened(true)
         h.settle()
 
-        assertEquals(SelfCallState(muted = true, deafened = true, transmitting = true), h.service.current.value?.self)
+        assertEquals(SelfCallState(muted = true, deafened = true, transmitting = true, published = emptyMap(), watching = emptyMap()), h.service.current.value?.self)
         val deafenedSend = h.carrier.sends.last()
         assertEquals(CallPresenceState.JOINED, deafenedSend.presence.state)
         assertEquals(CallFlags(muted = true, deafened = true), deafenedSend.presence.flags)
@@ -426,7 +433,7 @@ class DefaultCallServiceTest {
         h.service.setDeafened(false)
         h.settle()
 
-        assertEquals(SelfCallState(muted = false, deafened = false, transmitting = true), h.service.current.value?.self)
+        assertEquals(SelfCallState(muted = false, deafened = false, transmitting = true, published = emptyMap(), watching = emptyMap()), h.service.current.value?.self)
         assertEquals(CallFlags(muted = false, deafened = false), h.carrier.sends.last().presence.flags)
     }
 
@@ -685,7 +692,7 @@ class DefaultCallServiceTest {
     }
 
     @Test
-    fun videoStream_fromParticipantInOurCall_isNeverSwitched() = runTest {
+    fun cameraStream_notWatched_isSwitchedOff() = runTest {
         val h = harness(standardRooms())
         h.service.join(textRoom)
         h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
@@ -695,7 +702,7 @@ class DefaultCallServiceTest {
         h.service.setDeafened(true)
         h.settle()
 
-        assertNull(h.media.enabledByStream[stream])
+        assertEquals(false, h.media.enabledByStream[stream])
     }
 
     // --- push to talk --------------------------------------------------------------------------------------
@@ -1014,5 +1021,218 @@ class DefaultCallServiceTest {
             ),
             h.log.entries,
         )
+    }
+
+    // --- publishing and watching a camera or screen --------------------------------------------------------
+
+    private fun Harness.openSource(): LocalSourceId = LocalSourceId(Uuid.random()).also { media.openSources += it }
+
+    @Test
+    fun publish_notInCall_refusedNotInCall() = runTest {
+        val h = harness(standardRooms())
+        val camera = h.openSource()
+
+        val result = h.service.publish(SourceKind.CAMERA, camera)
+        h.settle()
+
+        assertEquals(PublishResult.Refused(PublishRefusal.NOT_IN_CALL), result)
+        assertTrue(h.carrier.sends.isEmpty())
+        assertNull(h.service.current.value)
+    }
+
+    @Test
+    fun publish_closedSource_refusedSourceClosed() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        val camera = LocalSourceId(Uuid.random())
+
+        val result = h.service.publish(SourceKind.CAMERA, camera)
+        h.settle()
+
+        assertEquals(PublishResult.Refused(PublishRefusal.SOURCE_CLOSED), result)
+        assertEquals(emptyMap(), h.service.current.value?.self?.published)
+    }
+
+    @Test
+    fun publish_camera_setsCameraFlagInSentPresenceAndSelfState() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        val camera = h.openSource()
+
+        val result = h.service.publish(SourceKind.CAMERA, camera)
+        h.settle()
+
+        assertEquals(PublishResult.Published, result)
+        val sent = h.carrier.sends.last().presence
+        assertEquals(CallPresenceState.JOINED, sent.state)
+        assertEquals(CallFlags(camera = true), sent.flags)
+        assertEquals(mapOf(SourceKind.CAMERA to camera), h.service.current.value?.self?.published)
+    }
+
+    @Test
+    fun publish_secondCamera_closesThePreviousOne() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        val first = h.openSource()
+        h.service.publish(SourceKind.CAMERA, first)
+        val second = h.openSource()
+
+        h.service.publish(SourceKind.CAMERA, second)
+        h.settle()
+
+        assertEquals(listOf(first), h.media.closedSources)
+        assertEquals(mapOf(SourceKind.CAMERA to second), h.service.current.value?.self?.published)
+    }
+
+    @Test
+    fun publish_camera_routesOnlyToDevicesWatchingUs() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        val mic = h.media.openedMics.single()
+        h.inbound(
+            presence(peer, handleA, textRoom, h.clock.now(), device = 1, watching = listOf(CallWatch(local, setOf(WatchedSource.CAMERA)))),
+        )
+        h.inbound(presence(peer, handleB, textRoom, h.clock.now(), device = 2))
+        val camera = h.openSource()
+
+        h.service.publish(SourceKind.CAMERA, camera)
+        h.settle()
+
+        assertEquals(setOf(handleA), h.carrier.lastRoutes[camera])
+        assertEquals(setOf(handleA, handleB), h.carrier.lastRoutes[mic])
+    }
+
+    @Test
+    fun publish_camera_noWatchers_isNotRouted() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        val mic = h.media.openedMics.single()
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now(), device = 1))
+        val camera = h.openSource()
+
+        h.service.publish(SourceKind.CAMERA, camera)
+        h.settle()
+
+        assertFalse(camera in h.carrier.lastRoutes)
+        assertEquals(setOf(handleA), h.carrier.lastRoutes[mic])
+    }
+
+    @Test
+    fun unpublish_camera_closesItClearsFlagAndRoute() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.inbound(
+            presence(peer, handleA, textRoom, h.clock.now(), device = 1, watching = listOf(CallWatch(local, setOf(WatchedSource.CAMERA)))),
+        )
+        val camera = h.openSource()
+        h.service.publish(SourceKind.CAMERA, camera)
+        h.settle()
+        assertEquals(setOf(handleA), h.carrier.lastRoutes[camera])
+
+        h.service.unpublish(SourceKind.CAMERA)
+        h.settle()
+
+        assertEquals(listOf(camera), h.media.closedSources)
+        assertEquals(emptyMap(), h.service.current.value?.self?.published)
+        assertFalse(h.carrier.sends.last().presence.flags.camera)
+        assertFalse(camera in h.carrier.lastRoutes)
+    }
+
+    @Test
+    fun leave_withPublishedCamera_closesIt() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        val camera = h.openSource()
+        h.service.publish(SourceKind.CAMERA, camera)
+
+        h.service.leave()
+        h.settle()
+
+        assertTrue(camera in h.media.closedSources)
+        assertNull(h.service.current.value)
+    }
+
+    @Test
+    fun watch_account_addsItToSentPresenceAndSelfState() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+
+        h.service.watch(peer, SourceKind.CAMERA)
+        h.settle()
+
+        assertEquals(listOf(CallWatch(peer, setOf(WatchedSource.CAMERA))), h.carrier.sends.last().presence.watching)
+        assertEquals(mapOf(peer to setOf(SourceKind.CAMERA)), h.service.current.value?.self?.watching)
+    }
+
+    @Test
+    fun stopWatching_lastSource_removesTheAccountFromWatching() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.service.watch(peer, SourceKind.CAMERA)
+
+        h.service.stopWatching(peer, SourceKind.CAMERA)
+        h.settle()
+
+        assertEquals(emptyList(), h.carrier.sends.last().presence.watching)
+        assertEquals(emptyMap(), h.service.current.value?.self?.watching)
+    }
+
+    @Test
+    fun watch_notInCall_isIgnored() = runTest {
+        val h = harness(standardRooms())
+
+        h.service.watch(peer, SourceKind.CAMERA)
+        h.settle()
+
+        assertTrue(h.carrier.sends.isEmpty())
+        assertNull(h.service.current.value)
+    }
+
+    @Test
+    fun cameraStream_watched_isSwitchedOn() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now(), device = 1))
+        h.service.watch(peer, SourceKind.CAMERA)
+        val stream = RemoteStreamId(Uuid.random())
+
+        h.setStreams(handleA to mapOf(stream to MediaRole.CAMERA))
+
+        assertEquals(true, h.media.enabledByStream[stream])
+    }
+
+    @Test
+    fun cameraStream_watchStopped_isSwitchedOff() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now(), device = 1))
+        h.service.watch(peer, SourceKind.CAMERA)
+        val stream = RemoteStreamId(Uuid.random())
+        h.setStreams(handleA to mapOf(stream to MediaRole.CAMERA))
+        assertEquals(true, h.media.enabledByStream[stream])
+
+        h.service.stopWatching(peer, SourceKind.CAMERA)
+        h.settle()
+
+        assertEquals(false, h.media.enabledByStream[stream])
+    }
+
+    @Test
+    fun publish_mic_throwsIllegalArgument() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        val mic = LocalSourceId(Uuid.random())
+
+        assertFailsWith<IllegalArgumentException> { h.service.publish(SourceKind.MIC, mic) }
+    }
+
+    @Test
+    fun publish_theCallsMicrophoneAsCamera_throwsIllegalArgument() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        val mic = h.media.openedMics.single()
+
+        assertFailsWith<IllegalArgumentException> { h.service.publish(SourceKind.CAMERA, mic) }
+        assertEquals(emptyList(), h.media.closedSources)
     }
 }

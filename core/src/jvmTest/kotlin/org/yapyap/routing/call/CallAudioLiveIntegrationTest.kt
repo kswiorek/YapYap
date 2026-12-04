@@ -389,6 +389,8 @@ private class RecordingMicMedia(private val delegate: CallMedia) : CallMedia {
     override fun setSourceEnabled(source: LocalSourceId, enabled: Boolean) =
         delegate.setSourceEnabled(source, enabled)
 
+    override fun isOpen(source: LocalSourceId): Boolean = delegate.isOpen(source)
+
     override fun closeSource(source: LocalSourceId) = delegate.closeSource(source)
 
     override fun setStreamEnabled(stream: RemoteStreamId, enabled: Boolean) = delegate.setStreamEnabled(stream, enabled)

@@ -223,11 +223,13 @@ edge case, since this is history for the user, not state:
 
 - Media goes on the **existing per-peer peer connection** (one ICE/DTLS for envelopes, file channels and
   media). If no session is up, `LinkKeeper.await` opens one (explicit intent bypasses its gate).
-- **Subscription** is done on the sender, in common code, without transceivers: the streamer's router reads
-  each participant's `watching` from presence it already receives, maps the watching account's participant
-  handles to devices, and the transport attaches the track for that device (`addTrack` on the first watch,
-  which renegotiates) or pauses it (`replaceTrack(null)` on the returned `RtpSender` when the watch stops;
-  `RtpParameters` has no common `active`).
+- **Subscription** is done on the sender, in common code, without transceivers: the streamer's `CallService`
+  reads each participant's `watching` from presence it already receives and routes the published source to the
+  handles of the devices that watch it (`setOutgoingMedia`, as for the microphone); the router maps handles to
+  devices, and the transport attaches the track for that device (`addTrack` on the first watch, which
+  renegotiates) or pauses it (`replaceTrack(null)` on the returned `RtpSender` when the watch stops;
+  `RtpParameters` has no common `active`). The receiver shows a received camera or screen only while it
+  watches it.
 - **Which track is which:** the native tracks are created with our own ids (`mic`, `camera`, `screen`), and the
   receiver tells camera from screen by the sender's track id, read from the remote description: the received
   track's transceiver `mid`, then that media section's `a=msid:<stream> <track>` (§13.1). The received track's own

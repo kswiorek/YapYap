@@ -90,8 +90,14 @@ internal class RecordingCallMedia : CallMedia {
         enabledBySource[source] = enabled
     }
 
+    /** Sources a test opened as the GUI would through `Media.open` (a camera, a screen); closing removes them. */
+    val openSources = mutableSetOf<LocalSourceId>()
+
+    override fun isOpen(source: LocalSourceId): Boolean = source in openSources || source in openedMics
+
     override fun closeSource(source: LocalSourceId) {
         closedSources += source
+        openSources -= source
     }
 
     override fun setStreamEnabled(stream: RemoteStreamId, enabled: Boolean) {

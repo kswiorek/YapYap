@@ -86,6 +86,8 @@ class PublicApiSurfaceTest {
         "org.yapyap.orchestrator.runtime.call.AudioLevels",
         "org.yapyap.orchestrator.runtime.call.SourceKind",
         "org.yapyap.orchestrator.runtime.call.JoinResult",
+        "org.yapyap.orchestrator.runtime.call.PublishResult",
+        "org.yapyap.orchestrator.runtime.call.PublishRefusal",
         "org.yapyap.orchestrator.runtime.call.JoinRefusal",
         "org.yapyap.media.Media",
         "org.yapyap.media.MediaDevice",
