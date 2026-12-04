@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
+import org.yapyap.protocol.envelopes.MediaRole
 import org.yapyap.protocol.envelopes.SystemPayload
 
 /**
@@ -35,7 +36,7 @@ internal interface CallCarrier {
      * carries). A stream joins when its track arrives and leaves when it ends: the peer removed it or the
      * session closed. A device may send streams before its presence arrives.
      */
-    val inboundStreams: StateFlow<Map<CallHandle, Map<RemoteStreamId, CallStreamKind>>>
+    val inboundStreams: StateFlow<Map<CallHandle, Map<RemoteStreamId, MediaRole>>>
 
     /**
      * The session state for media of each device we send to or receive from, by handle; a device the router

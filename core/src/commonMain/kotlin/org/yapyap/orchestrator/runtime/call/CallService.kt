@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.media.AudioOptions
 import org.yapyap.media.MediaDeviceId
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 
@@ -49,6 +50,27 @@ public interface CallService {
      * flag, so peers see no change. Kept across calls.
      */
     public suspend fun setTransmitting(on: Boolean)
+
+    /**
+     * Hands [source], opened through `Media.open`, to the call as its [kind] (CAMERA or SCREEN; the microphone
+     * opens with [join]): presence shows it, and it goes to the devices of the accounts that watch it
+     * (docs/av/design.md §7.3). From then on the call owns it and closes it on [unpublish], on leaving and on
+     * switching calls; a source published before as [kind] is closed. Refused, the source staying the caller's,
+     * when not in a call or [source] is closed.
+     */
+    public suspend fun publish(kind: SourceKind, source: LocalSourceId): PublishResult
+
+    /** Stops sending what was published as [kind] and closes it; a no-op when nothing is. */
+    public suspend fun unpublish(kind: SourceKind)
+
+    /**
+     * Watches [account]'s [kind] (CAMERA or SCREEN) in the current call, so its devices send it here; presence
+     * carries the watch (§4.1). Ignored when not in a call; leaving forgets every watch.
+     */
+    public suspend fun watch(account: AccountId, kind: SourceKind)
+
+    /** Stops watching [account]'s [kind]; its devices stop sending it here. */
+    public suspend fun stopWatching(account: AccountId, kind: SourceKind)
 
     /**
      * Mutes [account]'s audio on this device only, or one of its devices when [device] is given; a device's

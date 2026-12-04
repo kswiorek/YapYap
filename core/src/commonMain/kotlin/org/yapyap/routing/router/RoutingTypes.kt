@@ -120,12 +120,6 @@ internal data class CallAudioLevels(val self: Double, val byHandle: Map<CallHand
     }
 }
 
-/** What a received call stream carries. */
-internal enum class CallStreamKind {
-    AUDIO,
-    VIDEO,
-}
-
 /**
  * One inbound ping, resolved to the sender's account.
  *

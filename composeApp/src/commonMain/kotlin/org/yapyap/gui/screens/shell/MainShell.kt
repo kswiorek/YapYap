@@ -176,12 +176,14 @@ private fun ShellContent(
     }
     val store = remember(session) { ReadStateStore(session) }
     val voice = LocalCapabilities.current.voice
+    val videoCalls = LocalCapabilities.current.video
     val calls = remember(runtime) {
         CallController(scope, runtime.calls, runtime.media, session.prefsController) {
             session.showToast(it, ToastKind.Error)
         }
     }
     LaunchedEffect(calls) { calls.start() }
+    val callVideos = remember(calls) { CallVideos(calls::localVideo, calls::remoteVideo, calls::showCameras) }
     // Push-to-talk hears keys only in this window: a key released elsewhere never comes back up here.
     val windowFocused = LocalWindowInfo.current.isWindowFocused
     LaunchedEffect(windowFocused) { if (!windowFocused) calls.setPushToTalkHeld(false) }
@@ -472,6 +474,7 @@ private fun ShellContent(
                                             onOpenRoom = { selectedId = call.roomId },
                                             onMute = calls::toggleMute,
                                             onDeafen = calls::toggleDeafen,
+                                            onCamera = if (videoCalls) calls::toggleCamera else null,
                                             onLeave = calls::leave,
                                         )
                                     }
@@ -553,10 +556,12 @@ private fun ShellContent(
                                                     speaking = speaking,
                                                     mutedForMe = mutedForMe,
                                                     onToggleUserMuted = calls::toggleUserMuted,
+                                                    videos = callVideos,
                                                     onJoin = { calls.join(roomId) },
                                                     onLeave = calls::leave,
                                                     onMute = calls::toggleMute,
                                                     onDeafen = calls::toggleDeafen,
+                                                    onCamera = if (videoCalls) calls::toggleCamera else null,
                                                 )
                                             }
                                         } else {

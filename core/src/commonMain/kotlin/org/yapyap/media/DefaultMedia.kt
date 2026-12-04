@@ -84,8 +84,7 @@ internal class DefaultMedia(
         return id
     }
 
-    /** The received track behind [stream]; null once it ended. */
-    fun remoteTrack(stream: RemoteStreamId): WebRtcMedia.Track? = synchronized(lock) { remotes[stream] }
+    override fun remoteTrack(stream: RemoteStreamId): WebRtcMedia.Track? = synchronized(lock) { remotes[stream] }
 
     override suspend fun openMic(options: AudioOptions): LocalSourceId? {
         val opened = CompletableDeferred<LocalSourceId?>()
@@ -119,9 +118,50 @@ internal class DefaultMedia(
         return id
     }
 
+    override suspend fun open(device: MediaDeviceId, quality: CaptureQuality): OpenResult {
+        val opened = CompletableDeferred<OpenResult>()
+        val queued = later {
+            opened.complete(
+                try {
+                    OpenResult.Opened(addLocal(native.openCamera(device, quality)))
+                } catch (e: CancellationException) {
+                    opened.complete(OpenResult.Failed)
+                    throw e
+                } catch (e: MediaDeviceGoneException) {
+                    OpenResult.DeviceGone
+                } catch (e: Exception) {
+                    AppLog.warn(
+                        component = LogComponent.MEDIA,
+                        event = LogEvent.MEDIA_SOURCE_FAILED,
+                        message = "Camera could not be opened",
+                        fields = mapOf("device" to device.value, "error" to e.toString()),
+                    )
+                    OpenResult.Failed
+                }
+            )
+        }
+        if (!queued) return OpenResult.Failed
+        val result = opened.await()
+        if (result is OpenResult.Opened) {
+            AppLog.info(
+                component = LogComponent.MEDIA,
+                event = LogEvent.MEDIA_SOURCE_OPENED,
+                message = "Camera opened",
+                fields = mapOf("source" to result.source.value),
+            )
+        }
+        return result
+    }
+
+    override fun localTrack(source: LocalSourceId): WebRtcMedia.Track? = local(source)
+
+    override fun close(source: LocalSourceId) = closeSource(source)
+
     override fun setSourceEnabled(source: LocalSourceId, enabled: Boolean) {
         synchronized(lock) { locals[source]?.let { track -> later { track.enable(enabled) } } }
     }
+
+    override fun isOpen(source: LocalSourceId): Boolean = synchronized(lock) { source in locals }
 
     override fun closeSource(source: LocalSourceId) {
         synchronized(lock) { locals.remove(source)?.let { track -> later { track.close() } } }

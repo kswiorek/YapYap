@@ -50,6 +50,25 @@ internal class FakeMediaNative : MediaNative {
         return FakeTrack("mic").also { openedMics += it }
     }
 
+    /** Set by a test to make [openCamera] find no such camera. */
+    var cameraGone: Boolean = false
+
+    /** Set by a test to make [openCamera] fail as a camera another program holds would. */
+    var cameraFails: Boolean = false
+
+    /** Every [openCamera] call as (device, quality), in call order. */
+    val cameraOpens = mutableListOf<Pair<MediaDeviceId, CaptureQuality>>()
+
+    /** The camera tracks [openCamera] handed out, in order. */
+    val openedCameras = mutableListOf<FakeTrack>()
+
+    override suspend fun openCamera(device: MediaDeviceId, quality: CaptureQuality): WebRtcMedia.VideoTrack {
+        cameraOpens += device to quality
+        if (cameraGone) throw MediaDeviceGoneException(device)
+        if (cameraFails) throw IllegalStateException("camera busy")
+        return FakeTrack("camera", WebRtcMedia.TrackType.VIDEO).also { openedCameras += it }
+    }
+
     /** Every [setRecordingDevice] call as (device, active), in call order. */
     val recordingDevices = mutableListOf<Pair<MediaDeviceId?, Boolean>>()
 
@@ -72,7 +91,7 @@ internal class FakeMediaNative : MediaNative {
 internal class FakeTrack(
     override val id: String,
     override val kind: WebRtcMedia.TrackType = WebRtcMedia.TrackType.AUDIO,
-) : WebRtcMedia.AudioTrack {
+) : WebRtcMedia.AudioTrack, WebRtcMedia.VideoTrack {
     override var enabled: Boolean = true
         private set
 

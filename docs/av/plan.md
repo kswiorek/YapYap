@@ -166,7 +166,7 @@ sides attach their microphone at once, so offers collide; a polite side's rolled
 the exchange that replaced it (signals ride Tor or the session, unordered) and failed the session, so the
 backend now ignores an offer whose SDP session version is not newer than the applied one. A closed track a
 sender still holds is freed when the sender lets go (webrtc-java reports it, and a second dispose would crash).
-And received track ids are not the sender's (design §13.1, reopened).
+And received track ids are not the sender's (design §13.1, reopened; decided before 3.11: read from the remote SDP).
 Done when: unit tests for `DefaultMedia`, `CallService` and `CallMediaRouter`, and the opt-in integration test
 covers the mic reaching the other node, mute and leave; then a manual two-node desktop call.
 
@@ -188,10 +188,17 @@ Done when: those work in a two-node desktop call, with echo cancellation checked
 voice settings.
 Done when: it works on desktop, and the no-network case (design §13.3) is checked.
 
-**3.11 Camera.** Camera devices and preview; `publish(CAMERA)`; `watching` in presence; router subscription (`addTrack`
-on first watch, `replaceTrack(null)` on stop); the desktop renderer; auto-watch while the call view is
-visible. `video` flag on.
-Done when: a two-node desktop video call works, and unwatching stops the upload (checked in stats).
+**3.11 Camera.** The receiver reads each track's role from the remote SDP (design §13.1; done). Then in four
+steps:
+
+1. Cameras in `media`: `open(device, CaptureQuality)`, `localTrack`/`remoteTrack`/`close` for the GUI, the desktop
+   camera; received streams tagged with their `MediaRole`.
+2. `CallService.publish`/`unpublish` and `watch`/`stopWatching` (`watching` in presence): a published camera goes
+   only to the devices of the accounts that watch it (`addTrack` on first watch, `replaceTrack(null)` on stop);
+   `SelfCallState` shows what is published and watched, `CallPeer.streams` the received camera.
+3. GUI: the desktop renderer, the camera picker with a preview, the camera button, video tiles, auto-watch while
+   the call view is visible. `video` flag on.
+4. Done when: a two-node desktop video call works, and unwatching stops the upload (checked in stats).
 
 **3.12 Screen share.** Screen and window devices, the Wayland portal entry, Go Live, `streaming` flag, "Watch
 stream", the watchers list. `screenShare` flag on.

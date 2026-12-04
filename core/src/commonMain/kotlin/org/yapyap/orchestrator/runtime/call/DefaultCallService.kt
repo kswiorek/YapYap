@@ -31,13 +31,13 @@ import org.yapyap.protocol.envelopes.CallChange
 import org.yapyap.protocol.envelopes.CallFlags
 import org.yapyap.protocol.envelopes.CallPresenceState
 import org.yapyap.protocol.envelopes.CallWatch
+import org.yapyap.protocol.envelopes.MediaRole
 import org.yapyap.protocol.envelopes.WatchedSource
 import org.yapyap.routing.router.CallAudioLevels
 import org.yapyap.routing.router.CallCarrier
 import org.yapyap.routing.router.CallConnection
 import org.yapyap.routing.router.CallHandle
 import org.yapyap.routing.router.CallInbound
-import org.yapyap.routing.router.CallStreamKind
 import kotlin.concurrent.Volatile
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Clock
@@ -57,9 +57,11 @@ import kotlin.time.Instant
  *
  * Media (§12.4): joining opens the microphone through [media] and the router sends it to every other device in
  * the call ([CallCarrier.setOutgoingMedia], recomputed with the views); mute and push-to-talk turn the microphone
- * off, and leaving closes it. A device with no microphone joins listen-only. Received audio plays only from
- * devices in our call, never while deafened, and not from accounts or devices the user muted here; each stream
- * is switched as it arrives ([CallCarrier.inboundStreams]) and whenever the state changes.
+ * off, and leaving closes it. A device with no microphone joins listen-only. A published camera or screen goes
+ * only to the devices whose presence watches it from our account, and the call closes it on unpublish or leave.
+ * Received audio plays only from devices in our call, never while deafened, and not from accounts or devices the
+ * user muted here; a received camera or screen shows only while we watch it. Each stream is switched as it
+ * arrives ([CallCarrier.inboundStreams]) and whenever the state changes.
  */
 internal class DefaultCallService(
     private val carrier: CallCarrier,
@@ -104,9 +106,13 @@ internal class DefaultCallService(
     // The microphone's processing for the next join; guarded by [ownMutex].
     private var inputOptions = AudioOptions()
 
-    // The current call's microphone; written under [ownMutex], read by [publish].
+    // The current call's microphone; written under [ownMutex], read by [recompute].
     @Volatile
     private var mic: LocalSourceId? = null
+
+    // The sources handed to the current call by kind, closed with it; written under [ownMutex].
+    @Volatile
+    private var published: Map<SourceKind, LocalSourceId> = emptyMap()
 
     private val callsFlow = MutableStateFlow<Map<RoomId, RoomCall>>(emptyMap())
     override val calls: StateFlow<Map<RoomId, RoomCall>> = callsFlow.asStateFlow()
@@ -129,13 +135,13 @@ internal class DefaultCallService(
         jobs = listOf(
             scope.launch { carrier.inbound.collect { guarded("call presence") { onInbound(it) } } },
             scope.launch { roomChanges.collect { guarded("room change") { onRoomChange(it) } } },
-            scope.launch { carrier.inboundStreams.collect { guarded("call streams") { publish() } } },
-            scope.launch { carrier.connections.collect { guarded("call connections") { publish() } } },
+            scope.launch { carrier.inboundStreams.collect { guarded("call streams") { recompute() } } },
+            scope.launch { carrier.connections.collect { guarded("call connections") { recompute() } } },
             scope.launch { carrier.audioLevels.collect { guarded("call levels") { publishLevels(it) } } },
             scope.launch {
                 while (true) {
                     delay(TICK)
-                    guarded("call tick") { mutex.withLock { expireLocked(clock.now()) }; publish() }
+                    guarded("call tick") { mutex.withLock { expireLocked(clock.now()) }; recompute() }
                 }
             },
         )
@@ -184,13 +190,13 @@ internal class DefaultCallService(
             guarded("call log") { log.write(roomId, CallChange.JOINED, boundary = first) }
             refreshJob = scope?.launch { refresh(roomId) }
         }
-        publish()
+        recompute()
         return JoinResult.Joined
     }
 
     override suspend fun leave() {
         ownMutex.withLock { leaveLocked() }
-        publish()
+        recompute()
     }
 
     /** Leaves the current call; [logged] is false once we are no longer a member and may not write in the room. */
@@ -200,6 +206,8 @@ internal class DefaultCallService(
         carrier.setOutgoingMedia(emptyMap())
         mic?.let { media.closeSource(it) }
         mic = null
+        published.values.forEach { media.closeSource(it) }
+        published = emptyMap()
         refreshJob?.cancel()
         refreshJob = null
         AppLog.info(LogComponent.CALLS, LogEvent.CALL_LEFT, "Left call", mapOf("roomId" to own.roomId))
@@ -212,7 +220,7 @@ internal class DefaultCallService(
 
     override suspend fun decline(roomId: RoomId) {
         mutex.withLock { if (roomId in ringingFlow.value) declined += roomId }
-        publish()
+        recompute()
     }
 
     override suspend fun setMuted(muted: Boolean) {
@@ -228,12 +236,12 @@ internal class DefaultCallService(
     override suspend fun setTransmitting(on: Boolean) {
         mutex.withLock { transmitting = on }
         ownMutex.withLock { localCall.own.value?.let { applyFlags(it.flags) } }
-        publish()
+        recompute()
     }
 
     override suspend fun setUserMuted(account: AccountId, muted: Boolean, device: PeerId?) {
         mutex.withLock { userMuted[account to device] = muted }
-        publish()
+        recompute()
     }
 
     override suspend fun setInput(device: MediaDeviceId?, audio: AudioOptions) {
@@ -247,20 +255,70 @@ internal class DefaultCallService(
             mic = media.openMic(audio)
             applyFlags(own.flags)
         }
-        publish()
+        recompute()
+    }
+
+    override suspend fun publish(kind: SourceKind, source: LocalSourceId): PublishResult {
+        val watched = kind.watched
+        val result = ownMutex.withLock {
+            val own = localCall.own.value ?: return@withLock PublishResult.Refused(PublishRefusal.NOT_IN_CALL)
+            if (!media.isOpen(source)) return@withLock PublishResult.Refused(PublishRefusal.SOURCE_CLOSED)
+            require(source != mic && published.none { (other, it) -> it == source && other != kind }) {
+                "A source is published once: not the call's microphone, not under two kinds"
+            }
+            val previous = published[kind]
+            published = published + (kind to source)
+            if (previous != null && previous != source) media.closeSource(previous)
+            AppLog.info(LogComponent.CALLS, LogEvent.CALL_SOURCE_PUBLISHED, "Published to the call", mapOf("kind" to watched))
+            updateOwnLocked(own)
+            PublishResult.Published
+        }
+        recompute()
+        return result
+    }
+
+    override suspend fun unpublish(kind: SourceKind) {
+        require(kind != SourceKind.MIC) { "The microphone opens with join; it is not published" }
+        ownMutex.withLock {
+            val source = published[kind] ?: return@withLock
+            published = published - kind
+            media.closeSource(source)
+            localCall.own.value?.let { updateOwnLocked(it) }
+        }
+        recompute()
+    }
+
+    override suspend fun watch(account: AccountId, kind: SourceKind) = setWatching(account, kind, on = true)
+
+    override suspend fun stopWatching(account: AccountId, kind: SourceKind) = setWatching(account, kind, on = false)
+
+    private suspend fun setWatching(account: AccountId, kind: SourceKind, on: Boolean) {
+        val source = kind.watched
+        ownMutex.withLock {
+            val own = localCall.own.value ?: return@withLock
+            val sources = own.watching.firstOrNull { it.account == account }?.sources.orEmpty()
+            val updated = if (on) sources + source else sources - source
+            if (updated == sources) return@withLock
+            val others = own.watching.filter { it.account != account }
+            updateOwnLocked(own.copy(watching = if (updated.isEmpty()) others else others + CallWatch(account, updated)))
+        }
+        recompute()
     }
 
     private suspend fun updateOwnFlags() {
-        ownMutex.withLock {
-            val own = localCall.own.value ?: return@withLock
-            val updated = own.copy(flags = mutex.withLock { selfFlagsLocked() })
-            if (updated != own) {
-                localCall.set(updated)
-                applyFlags(updated.flags)
-                announce(updated, CallPresenceState.JOINED)
-            }
+        ownMutex.withLock { localCall.own.value?.let { updateOwnLocked(it) } }
+        recompute()
+    }
+
+    /** Takes [own] with our current flags as our place in the call, and announces it if it changed. Under [ownMutex]. */
+    private suspend fun updateOwnLocked(own: OwnCall) {
+        val current = localCall.own.value ?: return
+        val updated = own.copy(flags = mutex.withLock { selfFlagsLocked() })
+        if (updated != current) {
+            localCall.set(updated)
+            applyFlags(updated.flags)
+            announce(updated, CallPresenceState.JOINED)
         }
-        publish()
     }
 
     /** Mute and push-to-talk turn our microphone off. Under [ownMutex], while in a call. */
@@ -270,7 +328,12 @@ internal class DefaultCallService(
         media.setSourceEnabled(source, enabled = on)
     }
 
-    private fun selfFlagsLocked(): CallFlags = CallFlags(muted = selfMuted || selfDeafened, deafened = selfDeafened)
+    private fun selfFlagsLocked(): CallFlags = CallFlags(
+        muted = selfMuted || selfDeafened,
+        deafened = selfDeafened,
+        camera = SourceKind.CAMERA in published,
+        streaming = SourceKind.SCREEN in published,
+    )
 
     /** Re-announces our presence while we stay in [roomId]'s call, so receivers do not expire us. */
     private suspend fun refresh(roomId: RoomId) {
@@ -304,7 +367,7 @@ internal class DefaultCallService(
             is CallInbound.LoggedOff -> mutex.withLock { remotes.values.forEach { it.remove(event.handle) } }
             is CallInbound.Presence -> onPresence(event)
         }
-        publish()
+        recompute()
     }
 
     private suspend fun onPresence(event: CallInbound.Presence) {
@@ -364,7 +427,7 @@ internal class DefaultCallService(
         if (own?.roomId == change.roomId && change.accountId == localIdentity.getLocalAccountId()) {
             ownMutex.withLock { leaveLocked(logged = false) }
         }
-        publish()
+        recompute()
     }
 
     private fun expireLocked(now: Instant) {
@@ -373,7 +436,7 @@ internal class DefaultCallService(
     }
 
     /** Recomputes [calls], [current] and [ringing] from the state. */
-    private suspend fun publish() {
+    private suspend fun recompute() {
         val local = localIdentity.getLocalAccountId()
         val own = localCall.own.value
         val now = clock.now()
@@ -394,17 +457,35 @@ internal class DefaultCallService(
             currentFlow.value = own?.let {
                 CurrentCall(
                     it.roomId,
-                    SelfCallState(muted = it.flags.muted, deafened = it.flags.deafened, transmitting = transmitting),
+                    SelfCallState(
+                        muted = it.flags.muted,
+                        deafened = it.flags.deafened,
+                        transmitting = transmitting,
+                        published = published,
+                        watching = it.watching.associate { watch -> watch.account to watch.sources.map { s -> s.kind }.toSet() },
+                    ),
                     peersLocked(it.roomId),
                 )
             }
             if (own == null) audioLevelsFlow.value = AudioLevels.NONE
-            // Our microphone goes to every other device in our call; with no call or no mic, nothing is sent.
-            val source = mic
-            val targets = own?.let { remotes[it.roomId]?.keys?.toSet() }.orEmpty()
-            carrier.setOutgoingMedia(if (source != null && targets.isNotEmpty()) mapOf(source to targets) else emptyMap())
+            carrier.setOutgoingMedia(own?.let { routesLocked(it, local) }.orEmpty())
             switchStreamsLocked(own)
         }
+    }
+
+    /**
+     * Where our sources go (§7.3): the microphone to every other device in our call, a published camera or screen
+     * only to the devices whose presence watches it from our account.
+     */
+    private fun routesLocked(own: OwnCall, local: AccountId): Map<LocalSourceId, Set<CallHandle>> {
+        val inCall = remotes[own.roomId].orEmpty()
+        val routes = mutableMapOf<LocalSourceId, Set<CallHandle>>()
+        mic?.let { if (inCall.isNotEmpty()) routes[it] = inCall.keys.toSet() }
+        for ((kind, source) in published) {
+            val targets = inCall.filterValues { it.watches(local, kind.watched) }.keys
+            if (targets.isNotEmpty()) routes[source] = targets
+        }
+        return routes
     }
 
     /** The other devices in [roomId]'s call, with how their media connects and what they send us. */
@@ -416,10 +497,7 @@ internal class DefaultCallService(
                 account = remote.account,
                 device = remote.device,
                 connection = connections[handle]?.toPublic() ?: PeerConnectionState.CONNECTING,
-                streams = inbound[handle].orEmpty().entries
-                    .firstOrNull { it.value == CallStreamKind.AUDIO }
-                    ?.let { mapOf(SourceKind.MIC to it.key) }
-                    .orEmpty(),
+                streams = inbound[handle].orEmpty().entries.associate { (stream, role) -> role.kind to stream },
             )
         }
     }
@@ -440,13 +518,21 @@ internal class DefaultCallService(
         }
     }
 
-    /** Switches each received audio stream on when it comes from a device in our call that is heard here. */
+    /**
+     * Switches each received stream on when it comes from a device in our call: audio when it is heard here (not
+     * deafened, not muted for this user), a camera or screen while we watch it.
+     */
     private fun switchStreamsLocked(own: OwnCall?) {
-        val inCall = own?.takeUnless { it.flags.deafened }?.let { remotes[it.roomId] }.orEmpty()
+        val inCall = own?.let { remotes[it.roomId] }.orEmpty()
         val wanted = carrier.inboundStreams.value.flatMap { (handle, streams) ->
             val remote = inCall[handle]
-            val heard = remote != null && !userMutedLocked(remote)
-            streams.filterValues { it == CallStreamKind.AUDIO }.keys.map { it to heard }
+            streams.map { (stream, role) ->
+                stream to (own != null && remote != null && when (role) {
+                    MediaRole.MIC -> !own.flags.deafened && !userMutedLocked(remote)
+                    MediaRole.CAMERA -> own.watches(remote.account, WatchedSource.CAMERA)
+                    MediaRole.SCREEN -> own.watches(remote.account, WatchedSource.SCREEN)
+                })
+            }
         }.toMap()
         for ((stream, on) in wanted) {
             if (streamsEnabled[stream] != on) media.setStreamEnabled(stream, on)
@@ -454,6 +540,12 @@ internal class DefaultCallService(
         streamsEnabled.clear()
         streamsEnabled.putAll(wanted)
     }
+
+    private fun Remote.watches(account: AccountId, source: WatchedSource): Boolean =
+        watching.any { it.account == account && source in it.sources }
+
+    private fun OwnCall.watches(account: AccountId, source: WatchedSource): Boolean =
+        watching.any { it.account == account && source in it.sources }
 
     private fun userMutedLocked(remote: Remote): Boolean =
         userMuted[remote.account to remote.device] ?: userMuted[remote.account to null] ?: false
@@ -515,6 +607,21 @@ internal class DefaultCallService(
             CallConnection.CONNECTED -> PeerConnectionState.CONNECTED
             CallConnection.FAILED -> PeerConnectionState.FAILED
         }
+
+        val MediaRole.kind: SourceKind
+            get() = when (this) {
+                MediaRole.MIC -> SourceKind.MIC
+                MediaRole.CAMERA -> SourceKind.CAMERA
+                MediaRole.SCREEN -> SourceKind.SCREEN
+            }
+
+        /** The watchable source [this] is; the microphone is not one. */
+        val SourceKind.watched: WatchedSource
+            get() = when (this) {
+                SourceKind.CAMERA -> WatchedSource.CAMERA
+                SourceKind.SCREEN -> WatchedSource.SCREEN
+                SourceKind.MIC -> throw IllegalArgumentException("The microphone opens with join; it is not published or watched")
+            }
 
         val WatchedSource.kind: SourceKind
             get() = when (this) {

@@ -18,7 +18,7 @@
     <string name="settings_keys_prev_next">Alt+↑/↓</string>
     <string name="settings_keys_settings">Ctrl/Cmd+,</string>
     <string name="settings_keys_mark_read">Shift+Esc</string>
-    <string name="settings_nav_voice">Voice &amp; Audio</string>
+    <string name="settings_nav_voice">Voice &amp; Video</string>
     <string name="settings_voice_input">Input device</string>
     <string name="settings_voice_input_desc">Microphone used for calls</string>
     <string name="settings_voice_output">Output device</string>
@@ -47,4 +47,15 @@
     <string name="settings_voice_mic_test_playback_desc">Use headphones to avoid feedback.</string>
     <string name="settings_voice_mic_test_playback_unavailable">Playback needs the loopback call to connect; it may not without a network connection.</string>
     <string name="settings_voice_mic_test_failed">Couldn't open the microphone</string>
+    <string name="settings_voice_camera_title">Camera</string>
+    <string name="settings_voice_camera">Camera</string>
+    <string name="settings_voice_camera_desc">Used when you turn your camera on in a call.</string>
+    <string name="settings_voice_camera_quality">Quality</string>
+    <string name="settings_voice_camera_quality_desc">Higher quality needs more upload for every viewer.</string>
+    <string name="settings_voice_camera_test">Test video</string>
+    <string name="settings_voice_camera_test_desc">See yourself as others will.</string>
+    <string name="settings_voice_camera_stop">Stop</string>
+    <string name="settings_voice_camera_none">No camera found</string>
+    <string name="settings_voice_camera_gone">That camera is not connected</string>
+    <string name="settings_voice_camera_failed">Couldn't open the camera; another app may be using it</string>
 </resources>

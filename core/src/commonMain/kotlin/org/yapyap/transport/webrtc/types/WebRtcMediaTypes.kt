@@ -12,7 +12,8 @@ internal sealed interface WebRtcRemoteStreamEvent {
 
     /**
      * [peer] started sending a stream, now registered with the media service as [stream]. [trackId] is the
-     * sender's own id for the track (its source's role), as it arrived.
+     * sender's own id for the track (its source's role), read from the remote description (docs/av/design.md
+     * §13.1); the received track's own id where the platform cannot tell.
      */
     data class Added(
         override val peer: PeerId,

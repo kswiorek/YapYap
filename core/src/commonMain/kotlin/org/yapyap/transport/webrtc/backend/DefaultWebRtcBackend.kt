@@ -843,12 +843,14 @@ internal class DefaultWebRtcBackend(
                     WebRtcMedia.TrackType.AUDIO -> WebRtcMediaKind.AUDIO
                     WebRtcMedia.TrackType.VIDEO -> WebRtcMediaKind.VIDEO
                 }
-                remoteStreamQueue.trySend(WebRtcRemoteStreamEvent.Added(peer, stream, kind, trackId))
+                // The role travels as the sender's track id, which our own track may not carry (§13.1).
+                val senderTrack = senderTrackId(session.peerConnection, event.track) ?: trackId
+                remoteStreamQueue.trySend(WebRtcRemoteStreamEvent.Added(peer, stream, kind, senderTrack))
                 AppLog.debug(
                     component = LogComponent.WEBRTC_BACKEND,
                     event = LogEvent.SESSION_STATE_CHANGED,
                     message = "Remote track added",
-                    fields = mapOf("peer" to peer, "trackId" to trackId, "kind" to kind.name),
+                    fields = mapOf("peer" to peer, "trackId" to senderTrack, "kind" to kind.name),
                 )
             }
 

@@ -100,7 +100,8 @@ kotlin {
             implementation(libs.tor.resource.noexec.tor)
             implementation(libs.ktor.network)
             implementation(libs.ktor.io)
-            implementation(libs.ktor.client.webrtc)
+            // api: Media hands the GUI Ktor's WebRtcMedia tracks for its renderers (docs/av/design.md §8.1).
+            api(libs.ktor.client.webrtc)
             implementation(libs.coroutines.extensions)
             implementation(libs.cryptography.core)
             implementation(libs.cryptography.provider.optimal)

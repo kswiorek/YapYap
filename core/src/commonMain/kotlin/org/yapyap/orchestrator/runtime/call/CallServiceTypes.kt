@@ -1,6 +1,7 @@
 package org.yapyap.orchestrator.runtime.call
 
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.protocol.RoomId
@@ -65,14 +66,38 @@ public data class AudioLevels(val self: Float, val peers: Map<PeerId, Float>) {
     }
 }
 
-/** How this device shows in its call; [transmitting] is push-to-talk, seen only here. */
-public data class SelfCallState(val muted: Boolean, val deafened: Boolean, val transmitting: Boolean)
+/**
+ * How this device shows in its call; [transmitting] is push-to-talk, seen only here. [published] holds the sources
+ * handed to the call by kind (the microphone is not one: joining opens it), [watching] whose camera or screen this
+ * device watches.
+ */
+public data class SelfCallState(
+    val muted: Boolean,
+    val deafened: Boolean,
+    val transmitting: Boolean,
+    val published: Map<SourceKind, LocalSourceId>,
+    val watching: Map<AccountId, Set<SourceKind>>,
+)
 
 /** A media source a participant can send. */
 public enum class SourceKind {
     MIC,
     CAMERA,
     SCREEN,
+}
+
+public sealed interface PublishResult {
+    public data object Published : PublishResult
+
+    public data class Refused(val reason: PublishRefusal) : PublishResult
+}
+
+public enum class PublishRefusal {
+    /** This device is in no call. */
+    NOT_IN_CALL,
+
+    /** The source is closed (or was never opened); it stays the caller's to forget. */
+    SOURCE_CLOSED,
 }
 
 public sealed interface JoinResult {

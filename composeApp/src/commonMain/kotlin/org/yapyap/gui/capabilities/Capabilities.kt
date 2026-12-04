@@ -35,7 +35,7 @@ data class Capabilities(
     val guilds: Boolean = false,
     val categories: Boolean = false,
     val voice: Boolean = true,
-    val video: Boolean = false,
+    val video: Boolean = true,
     val screenShare: Boolean = false,
     val richPresence: Boolean = false,
     val statusMessage: Boolean = false,

@@ -6,10 +6,13 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
@@ -25,6 +28,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -37,7 +41,9 @@ import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.Check
 import compose.icons.fontawesomeicons.solid.Microphone
+import compose.icons.fontawesomeicons.solid.Video
 import compose.icons.fontawesomeicons.solid.VolumeUp
+import io.ktor.client.webrtc.WebRtcMedia
 import kotlinx.coroutines.awaitCancellation
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
@@ -46,8 +52,11 @@ import org.yapyap.gui.components.PaneTitle
 import org.yapyap.gui.components.SettingsRow
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
+import org.yapyap.gui.components.YapChipChoice
 import org.yapyap.gui.components.YapContextMenu
 import org.yapyap.gui.components.YapSwitch
+import org.yapyap.gui.media.VideoView
+import org.yapyap.gui.prefs.CameraQuality
 import org.yapyap.gui.prefs.VoicePrefs
 import org.yapyap.gui.prefs.audioOptions
 import org.yapyap.gui.session.ToastKind
@@ -60,9 +69,22 @@ import org.yapyap.media.AudioOptions
 import org.yapyap.media.MediaDevice
 import org.yapyap.media.MediaDeviceKind
 import org.yapyap.media.MicTest
+import org.yapyap.media.OpenResult
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
+import org.yapyap.protocol.LocalSourceId
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.settings_nav_voice
+import yapyap.composeapp.generated.resources.settings_voice_camera
+import yapyap.composeapp.generated.resources.settings_voice_camera_desc
+import yapyap.composeapp.generated.resources.settings_voice_camera_failed
+import yapyap.composeapp.generated.resources.settings_voice_camera_gone
+import yapyap.composeapp.generated.resources.settings_voice_camera_none
+import yapyap.composeapp.generated.resources.settings_voice_camera_quality
+import yapyap.composeapp.generated.resources.settings_voice_camera_quality_desc
+import yapyap.composeapp.generated.resources.settings_voice_camera_stop
+import yapyap.composeapp.generated.resources.settings_voice_camera_test
+import yapyap.composeapp.generated.resources.settings_voice_camera_test_desc
+import yapyap.composeapp.generated.resources.settings_voice_camera_title
 import yapyap.composeapp.generated.resources.settings_voice_default
 import yapyap.composeapp.generated.resources.settings_voice_echo
 import yapyap.composeapp.generated.resources.settings_voice_echo_desc
@@ -93,7 +115,7 @@ import yapyap.composeapp.generated.resources.settings_voice_ptt_none
 import yapyap.composeapp.generated.resources.settings_voice_ptt_press
 import kotlin.math.sqrt
 
-/** Microphone, speaker, audio processing and push-to-talk. Only writes [VoicePrefs]; the call applies them. */
+/** Microphone, speaker, camera, audio processing and push-to-talk. Only writes [VoicePrefs]; the call applies them. */
 @Composable
 fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
     val prefs by session.prefsController.prefs.collectAsState()
@@ -119,6 +141,24 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
         runtime,
         voice.audioOptions(),
     )
+    Spacer(Modifier.height(16.dp))
+    PaneTitle(stringResource(Res.string.settings_voice_camera_title))
+    SettingsRow(stringResource(Res.string.settings_voice_camera), stringResource(Res.string.settings_voice_camera_desc)) {
+        DevicePicker(MediaDeviceKind.CAMERA, devices, voice.cameraDevice) { id ->
+            updateVoice(session) { it.copy(cameraDevice = id) }
+        }
+    }
+    SettingsRow(
+        stringResource(Res.string.settings_voice_camera_quality),
+        stringResource(Res.string.settings_voice_camera_quality_desc)
+    ) {
+        YapChipChoice(
+            options = listOf("360p" to CameraQuality.SD, "720p" to CameraQuality.HD),
+            selected = voice.cameraQuality,
+            onSelect = { quality -> updateVoice(session) { it.copy(cameraQuality = quality) } },
+        )
+    }
+    CameraTestSection(session, runtime, voice.cameraDevice, voice.cameraQuality)
     Spacer(Modifier.height(16.dp))
     PaneTitle(stringResource(Res.string.settings_voice_processing))
     SettingsRow(stringResource(Res.string.settings_voice_echo), stringResource(Res.string.settings_voice_echo_desc)) {
@@ -224,6 +264,76 @@ private fun MicTestMeter(test: MicTest) {
     }
 }
 
+/**
+ * Camera test start/stop row with a self-view below it. The camera is held by a LaunchedEffect keyed on the start flag,
+ * the chosen camera and its quality, so changing either restarts the test and leaving the pane or pressing Stop closes it.
+ */
+@Composable
+private fun CameraTestSection(session: YapSession, runtime: OrchestratorRuntime, cameraId: String?, quality: CameraQuality) {
+    var wanted by remember { mutableStateOf(false) }
+    var source by remember { mutableStateOf<LocalSourceId?>(null) }
+    LaunchedEffect(wanted, cameraId, quality) {
+        if (!wanted) return@LaunchedEffect
+        val cameras = runtime.media.devices.value.filter { it.kind == MediaDeviceKind.CAMERA }
+        val device = cameras.firstOrNull { it.id.value == cameraId } ?: cameras.firstOrNull()
+        if (device == null) {
+            wanted = false
+            session.showToast(getString(Res.string.settings_voice_camera_none), ToastKind.Error)
+            return@LaunchedEffect
+        }
+        val result = runGuarded { runtime.media.open(device.id, quality.capture) }.getOrElse { OpenResult.Failed }
+        val opened = when (result) {
+            is OpenResult.Opened -> result.source
+            OpenResult.DeviceGone -> {
+                wanted = false
+                session.showToast(getString(Res.string.settings_voice_camera_gone), ToastKind.Error)
+                return@LaunchedEffect
+            }
+            OpenResult.Failed -> {
+                wanted = false
+                session.showToast(getString(Res.string.settings_voice_camera_failed), ToastKind.Error)
+                return@LaunchedEffect
+            }
+        }
+        source = opened
+        try {
+            awaitCancellation()
+        } finally {
+            runtime.media.close(opened)
+            source = null
+        }
+    }
+    SettingsRow(
+        stringResource(Res.string.settings_voice_camera_test),
+        stringResource(Res.string.settings_voice_camera_test_desc),
+    ) {
+        val label = if (wanted) {
+            stringResource(Res.string.settings_voice_camera_stop)
+        } else {
+            stringResource(Res.string.settings_voice_camera_test)
+        }
+        YapButton(
+            label,
+            onClick = { wanted = !wanted },
+            variant = YapButtonVariant.Secondary,
+            compact = true,
+        )
+    }
+    source?.let { running ->
+        val track = runtime.media.localTrack(running) as? WebRtcMedia.VideoTrack
+        Box(
+            Modifier.padding(top = 8.dp)
+                .fillMaxWidth()
+                .widthIn(max = 480.dp)
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(YapRadius.md))
+                .background(Color.Black),
+        ) {
+            if (track != null) VideoView(track, mirrored = true, Modifier.fillMaxSize())
+        }
+    }
+}
+
 private fun updateVoice(session: YapSession, change: (VoicePrefs) -> VoicePrefs) {
     session.prefsController.update { it.copy(voice = change(it.voice)) }
 }
@@ -238,8 +348,11 @@ private fun DevicePicker(
     var open by remember { mutableStateOf(false) }
     val menuOffsetY = with(LocalDensity.current) { 32.dp.roundToPx() }
     val kindDevices = devices.filter { it.kind == kind }
-    val kindIcon =
-        if (kind == MediaDeviceKind.MIC) FontAwesomeIcons.Solid.Microphone else FontAwesomeIcons.Solid.VolumeUp
+    val kindIcon = when (kind) {
+        MediaDeviceKind.MIC -> FontAwesomeIcons.Solid.Microphone
+        MediaDeviceKind.SPEAKER -> FontAwesomeIcons.Solid.VolumeUp
+        MediaDeviceKind.CAMERA -> FontAwesomeIcons.Solid.Video
+    }
     val defaultLabel = stringResource(Res.string.settings_voice_default)
     val buttonText = if (selectedId == null) {
         defaultLabel

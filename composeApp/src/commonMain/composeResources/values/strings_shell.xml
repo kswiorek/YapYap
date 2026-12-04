@@ -25,6 +25,11 @@
     <string name="call_unmute">Unmute</string>
     <string name="call_deafen">Deafen</string>
     <string name="call_undeafen">Undeafen</string>
+    <string name="call_camera_on">Turn on camera</string>
+    <string name="call_camera_off">Turn off camera</string>
+    <string name="call_camera_none">No camera found</string>
+    <string name="call_camera_gone">That camera is not connected; pick another in Voice &amp; Video settings</string>
+    <string name="call_camera_failed">Couldn't open the camera; another app may be using it</string>
     <string name="call_mute_for_me">Mute for me</string>
     <string name="call_unmute_for_me">Unmute for me</string>
     <string name="call_muted_for_me">Muted for you</string>

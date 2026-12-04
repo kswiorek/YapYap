@@ -1,11 +1,17 @@
 package org.yapyap.routing.call
 
+import dev.onvoid.webrtc.media.video.CustomVideoSource
+import dev.onvoid.webrtc.media.video.NativeI420Buffer
+import dev.onvoid.webrtc.media.video.VideoFrame
+import io.ktor.client.webrtc.media.JvmVideoTrack
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -31,6 +37,8 @@ import org.yapyap.orchestrator.fold.room.RoomStateChange
 import org.yapyap.orchestrator.runtime.call.DefaultCallService
 import org.yapyap.orchestrator.runtime.call.JoinResult
 import org.yapyap.orchestrator.runtime.call.LocalCallState
+import org.yapyap.orchestrator.runtime.call.PublishResult
+import org.yapyap.orchestrator.runtime.call.SourceKind
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
@@ -38,6 +46,7 @@ import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.TorEndpoint
+import org.yapyap.protocol.envelopes.MediaRole
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SigningPublicKey
@@ -92,7 +101,8 @@ import kotlin.uuid.Uuid
 /**
  * Two live call nodes in one process: each has its own real Tor transport, WebRTC stack and media service
  * (headless audio: silence in, nowhere out), and they meet in one room's call. Checks that joining sends the
- * microphone to the other node, mute silences it, deafen stops received audio, and leaving closes it.
+ * microphone to the other node, mute silences it, deafen stops received audio, and leaving closes it. Also checks
+ * that a published camera reaches a watching peer, and that unwatching stops the upload.
  *
  * Opt-in: `./gradlew :core:jvmTest -PintegrationTests=true`
  */
@@ -108,79 +118,23 @@ class CallAudioLiveIntegrationTest {
     fun twoNodes_call_micReachesPeer_muteSilences_leaveCloses() = runBlocking<Unit> {
         // Tor bootstrap and onion publication alone take about a minute here, as in the live router test.
         withTimeout(300.seconds) {
-            val aliceAccount = AccountId("alice-acct")
-            val bobAccount = AccountId("bob-live-account")
-            val room = RoomId(Uuid.random())
-            val clock = Clock.System
-            val mediaScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-            val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-            val eventScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-            var alice: Node? = null
-            var bob: Node? = null
+            val pair = startJoinedPair()
             try {
-                val aliceNode = buildNode(
-                    device = ALICE_DEVICE,
-                    account = aliceAccount,
-                    peerDevice = BOB_DEVICE,
-                    peerAccount = bobAccount,
-                    room = room,
-                    clock = clock,
-                    mediaScope = mediaScope,
-                )
-                alice = aliceNode
-                val bobNode = buildNode(
-                    device = BOB_DEVICE,
-                    account = bobAccount,
-                    peerDevice = ALICE_DEVICE,
-                    peerAccount = aliceAccount,
-                    room = room,
-                    clock = clock,
-                    mediaScope = mediaScope,
-                )
-                bob = bobNode
-
-                // Bob's remote streams are collected from before any join, so no Added is missed.
-                val bobEvents = Channel<WebRtcRemoteStreamEvent>(Channel.UNLIMITED)
-                val aliceEvents = Channel<WebRtcRemoteStreamEvent>(Channel.UNLIMITED)
-                eventScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                    bobNode.webRtc.remoteStreamEvents.collect { bobEvents.send(it) }
-                }
-                eventScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                    aliceNode.webRtc.remoteStreamEvents.collect { aliceEvents.send(it) }
-                }
-
-                aliceNode.service.start(serviceScope)
-                bobNode.service.start(serviceScope)
-                bobNode.router.start()
-                aliceNode.router.start()
-                aliceNode.router.presence.localLinkStatus.first { it == LocalLinkStatus.Online }
-                bobNode.router.presence.localLinkStatus.first { it == LocalLinkStatus.Online }
-
-                aliceNode.torMap[BOB_DEVICE] = bobNode.identity.resolveTorEndpointForDevice(BOB_DEVICE)!!
-                bobNode.torMap[ALICE_DEVICE] = aliceNode.identity.resolveTorEndpointForDevice(ALICE_DEVICE)!!
-                aliceNode.router.presence.announceOnline()
-                bobNode.router.presence.announceOnline()
-
-                // Step 1: alice joins, bob sees her, bob joins, and each sees the other in the call.
-                assertEquals(JoinResult.Joined, aliceNode.service.join(room))
-                val aliceMic = aliceNode.micSpy.openedMics.single()
-                awaitTrue("bob to see alice in the call") {
-                    bobNode.service.calls.value[room]?.participants?.any { it.account == aliceAccount } == true
-                }
-
-                val bobJoinedAt = TimeSource.Monotonic.markNow()
-                assertEquals(JoinResult.Joined, bobNode.service.join(room))
-                val bobMic = bobNode.micSpy.openedMics.single()
-                awaitTrue("alice to see bob in the call") {
-                    aliceNode.service.calls.value[room]?.participants?.any { it.account == bobAccount } == true
-                }
+                val aliceNode = pair.alice
+                val bobNode = pair.bob
+                val aliceMic = pair.aliceMic
+                val bobMic = pair.bobMic
+                val bobEvents = pair.bobEvents
+                val aliceEvents = pair.aliceEvents
 
                 // Step 2: each side receives the other's microphone, enabled.
                 val micAtBob = assertNotNull(
                     withTimeoutOrNull(60.seconds) { bobEvents.awaitMicFrom(ALICE_DEVICE) },
                     "bob received no microphone from alice within 60 s",
                 )
-                println("CallAudioLiveIntegrationTest: alice's mic reached bob after ${bobJoinedAt.elapsedNow()}")
+                println("CallAudioLiveIntegrationTest: alice's mic reached bob after ${pair.bobJoinedAt.elapsedNow()}")
+                // Both sides send audio, so a receiver's own transceiver may take the m-line: the role still arrives.
+                assertEquals(MediaRole.MIC.trackId, micAtBob.trackId, "bob reads alice's track id from the SDP")
                 val bobReceivesAlice = assertNotNull(bobNode.media.remoteTrack(micAtBob.stream))
                 // Enabling runs on the media queue, after the call service sees the stream.
                 awaitTrue(
@@ -192,6 +146,7 @@ class CallAudioLiveIntegrationTest {
                     withTimeoutOrNull(60.seconds) { aliceEvents.awaitMicFrom(BOB_DEVICE) },
                     "alice received no microphone from bob within 60 s",
                 )
+                assertEquals(MediaRole.MIC.trackId, micAtAlice.trackId, "alice reads bob's track id from the SDP")
                 val aliceReceivesBob = assertNotNull(aliceNode.media.remoteTrack(micAtAlice.stream))
                 awaitTrue(
                     "alice's track from bob enabled while alice is in the call",
@@ -221,14 +176,180 @@ class CallAudioLiveIntegrationTest {
                     awaitTrue("bob's audio stopped after leaving the call", 10.seconds) { !it.enabled }
                 }
             } finally {
+                withContext(NonCancellable) { pair.close() }
+            }
+        }
+    }
+
+    @Test
+    fun twoNodes_call_watchedCameraReachesPeer_unwatchStopsUpload() = runBlocking<Unit> {
+        withTimeout(300.seconds) {
+            val pair = startJoinedPair()
+            val aliceNode = pair.alice
+            val bobNode = pair.bob
+            val frameScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            var pushing: Job? = null
+            try {
+                // Step 2: alice publishes a synthetic camera, pushing moving frames until it is unpublished.
+                val source = CustomVideoSource()
+                val track = aliceNode.native.factory.createVideoTrack(MediaRole.CAMERA.trackId, source)
+                val cameraLocal = aliceNode.media.addLocal(
+                    JvmVideoTrack(track, onDispose = {
+                        track.dispose()
+                        source.dispose()
+                    })
+                )
+                pushing = frameScope.launch { pushMovingFrames(source) }
+
+                // Step 3: publishing the open camera is accepted.
+                assertEquals(PublishResult.Published, aliceNode.service.publish(SourceKind.CAMERA, cameraLocal))
+
+                // Step 4: bob watches alice's camera; the stream arrives enabled and listed in bob's call.
+                bobNode.service.watch(ALICE_ACCOUNT, SourceKind.CAMERA)
+                val cameraAtBob = assertNotNull(
+                    withTimeoutOrNull(60.seconds) { pair.bobEvents.awaitCameraFrom(ALICE_DEVICE) },
+                    "bob received no camera from alice within 60 s",
+                )
+                assertEquals(MediaRole.CAMERA.trackId, cameraAtBob.trackId, "bob reads alice's camera track id")
+                val bobCamera = assertNotNull(bobNode.media.remoteTrack(cameraAtBob.stream))
+                awaitTrue("alice's camera listed for bob's call", 10.seconds) {
+                    bobNode.service.current.value?.peers?.any {
+                        it.device == ALICE_DEVICE && it.streams[SourceKind.CAMERA] == cameraAtBob.stream
+                    } == true
+                }
+                awaitTrue("bob's camera from alice enabled while watched", 10.seconds) { bobCamera.enabled }
+
+                // Step 5: while watched, alice's video packets keep growing.
+                val watchedBefore = aliceNode.videoPacketsSent(BOB_DEVICE)
+                delay(2.seconds)
+                val watchedAfter = aliceNode.videoPacketsSent(BOB_DEVICE)
+                println(
+                    "CallAudioLiveIntegrationTest: video packets sent while watched: " +
+                        "$watchedBefore -> $watchedAfter (+${watchedAfter - watchedBefore} in 2 s)"
+                )
+                assertTrue(
+                    watchedAfter - watchedBefore > 10,
+                    "alice sent only ${watchedAfter - watchedBefore} video packets in 2 s while bob watched",
+                )
+
+                // Step 6: unwatching disables bob's track, and alice's upload stops after it.
+                bobNode.service.stopWatching(ALICE_ACCOUNT, SourceKind.CAMERA)
+                awaitTrue("bob's camera from alice disabled after unwatching", 10.seconds) { !bobCamera.enabled }
+                delay(2.seconds)
+                val pausedBefore = aliceNode.videoPacketsSent(BOB_DEVICE)
+                delay(3.seconds)
+                val pausedAfter = aliceNode.videoPacketsSent(BOB_DEVICE)
+                println(
+                    "CallAudioLiveIntegrationTest: video packets sent after unwatching: " +
+                        "$pausedBefore -> $pausedAfter (+${pausedAfter - pausedBefore} in 3 s)"
+                )
+                assertTrue(
+                    pausedAfter - pausedBefore <= 5,
+                    "alice still sent ${pausedAfter - pausedBefore} video packets in 3 s after bob stopped watching",
+                )
+
+                // Step 7: stop pushing before the unpublish closes the source.
+                pushing.cancelAndJoin()
+                aliceNode.service.unpublish(SourceKind.CAMERA)
+            } finally {
                 withContext(NonCancellable) {
-                    alice?.close()
-                    bob?.close()
-                    serviceScope.cancel()
-                    eventScope.cancel()
-                    mediaScope.cancel()
+                    pushing?.cancelAndJoin()
+                    frameScope.cancel()
+                    pair.close()
                 }
             }
+        }
+    }
+
+    /**
+     * Starts two nodes, has both join one room's call, and waits until each sees the other in the call. The caller
+     * owns the result and closes it; a failure here closes what was built.
+     */
+    private suspend fun startJoinedPair(): LiveCallPair {
+        val room = RoomId(Uuid.random())
+        val clock = Clock.System
+        val mediaScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val eventScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        var alice: Node? = null
+        var bob: Node? = null
+        try {
+            val aliceNode = buildNode(
+                device = ALICE_DEVICE,
+                account = ALICE_ACCOUNT,
+                peerDevice = BOB_DEVICE,
+                peerAccount = BOB_ACCOUNT,
+                room = room,
+                clock = clock,
+                mediaScope = mediaScope,
+            )
+            alice = aliceNode
+            val bobNode = buildNode(
+                device = BOB_DEVICE,
+                account = BOB_ACCOUNT,
+                peerDevice = ALICE_DEVICE,
+                peerAccount = ALICE_ACCOUNT,
+                room = room,
+                clock = clock,
+                mediaScope = mediaScope,
+            )
+            bob = bobNode
+
+            // Bob's remote streams are collected from before any join, so no Added is missed.
+            val bobEvents = Channel<WebRtcRemoteStreamEvent>(Channel.UNLIMITED)
+            val aliceEvents = Channel<WebRtcRemoteStreamEvent>(Channel.UNLIMITED)
+            eventScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                bobNode.webRtc.remoteStreamEvents.collect { bobEvents.send(it) }
+            }
+            eventScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                aliceNode.webRtc.remoteStreamEvents.collect { aliceEvents.send(it) }
+            }
+
+            aliceNode.service.start(serviceScope)
+            bobNode.service.start(serviceScope)
+            bobNode.router.start()
+            aliceNode.router.start()
+            aliceNode.router.presence.localLinkStatus.first { it == LocalLinkStatus.Online }
+            bobNode.router.presence.localLinkStatus.first { it == LocalLinkStatus.Online }
+
+            aliceNode.torMap[BOB_DEVICE] = bobNode.identity.resolveTorEndpointForDevice(BOB_DEVICE)!!
+            bobNode.torMap[ALICE_DEVICE] = aliceNode.identity.resolveTorEndpointForDevice(ALICE_DEVICE)!!
+            aliceNode.router.presence.announceOnline()
+            bobNode.router.presence.announceOnline()
+
+            // Step 1: alice joins, bob sees her, bob joins, and each sees the other in the call.
+            assertEquals(JoinResult.Joined, aliceNode.service.join(room))
+            val aliceMic = aliceNode.micSpy.openedMics.single()
+            awaitTrue("bob to see alice in the call") {
+                bobNode.service.calls.value[room]?.participants?.any { it.account == ALICE_ACCOUNT } == true
+            }
+
+            val bobJoinedAt = TimeSource.Monotonic.markNow()
+            assertEquals(JoinResult.Joined, bobNode.service.join(room))
+            val bobMic = bobNode.micSpy.openedMics.single()
+            awaitTrue("alice to see bob in the call") {
+                aliceNode.service.calls.value[room]?.participants?.any { it.account == BOB_ACCOUNT } == true
+            }
+
+            return LiveCallPair(
+                alice = aliceNode,
+                bob = bobNode,
+                aliceMic = aliceMic,
+                bobMic = bobMic,
+                bobJoinedAt = bobJoinedAt,
+                aliceEvents = aliceEvents,
+                bobEvents = bobEvents,
+                scopes = listOf(serviceScope, eventScope, mediaScope),
+            )
+        } catch (e: Throwable) {
+            withContext(NonCancellable) {
+                alice?.close()
+                bob?.close()
+                serviceScope.cancel()
+                eventScope.cancel()
+                mediaScope.cancel()
+            }
+            throw e
         }
     }
 
@@ -352,6 +473,24 @@ class CallAudioLiveIntegrationTest {
     }
 }
 
+/** Two live call nodes that have joined one call and see each other in it. [close] tears both down, then the scopes. */
+private class LiveCallPair(
+    val alice: Node,
+    val bob: Node,
+    val aliceMic: LocalSourceId,
+    val bobMic: LocalSourceId,
+    val bobJoinedAt: TimeSource.Monotonic.ValueTimeMark,
+    val aliceEvents: Channel<WebRtcRemoteStreamEvent>,
+    val bobEvents: Channel<WebRtcRemoteStreamEvent>,
+    private val scopes: List<CoroutineScope>,
+) {
+    suspend fun close() {
+        alice.close()
+        bob.close()
+        scopes.forEach { it.cancel() }
+    }
+}
+
 /** One live call node: its own Tor, WebRTC, media and call service. [close] stops the call and the router first. */
 private class Node(
     val torDir: Path,
@@ -385,6 +524,8 @@ private class RecordingMicMedia(private val delegate: CallMedia) : CallMedia {
     override fun setSourceEnabled(source: LocalSourceId, enabled: Boolean) =
         delegate.setSourceEnabled(source, enabled)
 
+    override fun isOpen(source: LocalSourceId): Boolean = delegate.isOpen(source)
+
     override fun closeSource(source: LocalSourceId) = delegate.closeSource(source)
 
     override fun setStreamEnabled(stream: RemoteStreamId, enabled: Boolean) = delegate.setStreamEnabled(stream, enabled)
@@ -401,6 +542,54 @@ private suspend fun Channel<WebRtcRemoteStreamEvent>.awaitMicFrom(peer: PeerId):
         val event = receive()
         if (event is WebRtcRemoteStreamEvent.Added && event.peer == peer && event.kind == WebRtcMediaKind.AUDIO) return event
     }
+}
+
+/** Takes events until a camera stream from [peer] is added, skipping any other event (matched by kind and track id). */
+private suspend fun Channel<WebRtcRemoteStreamEvent>.awaitCameraFrom(peer: PeerId): WebRtcRemoteStreamEvent.Added {
+    while (true) {
+        val event = receive()
+        if (event is WebRtcRemoteStreamEvent.Added &&
+            event.peer == peer &&
+            event.kind == WebRtcMediaKind.VIDEO &&
+            event.trackId == MediaRole.CAMERA.trackId
+        ) return event
+    }
+}
+
+/** Sends this node's video packets to [peer] as the transport counts them now, summed over every video sender. */
+private suspend fun Node.videoPacketsSent(peer: PeerId): Long {
+    val stats = assertNotNull(webRtc.stats(peer), "no transport stats toward $peer")
+    return stats.outbound.filter { it.kind == WebRtcMediaKind.VIDEO }.sumOf { it.packetsSent }
+}
+
+private const val CAMERA_WIDTH = 320
+private const val CAMERA_HEIGHT = 180
+
+/** Pushes a moving gradient into [source] every 33 ms until cancelled; cancel it before the source is closed. */
+private suspend fun pushMovingFrames(source: CustomVideoSource) {
+    var frameNumber = 0
+    while (true) {
+        val buffer = NativeI420Buffer.allocate(CAMERA_WIDTH, CAMERA_HEIGHT)
+        fillMovingGradient(buffer, frameNumber++)
+        val frame = VideoFrame(buffer, System.nanoTime())
+        source.pushFrame(frame)
+        frame.release()
+        delay(33.milliseconds)
+    }
+}
+
+/** Luma is a gradient shifted by [frame], chroma is neutral grey: content changes every frame. */
+private fun fillMovingGradient(buffer: NativeI420Buffer, frame: Int) {
+    val luma = buffer.dataY
+    for (row in 0 until buffer.height) {
+        for (column in 0 until buffer.width) {
+            luma.put(row * buffer.strideY + column, (row + column + frame).toByte())
+        }
+    }
+    val chromaU = buffer.dataU
+    for (i in 0 until chromaU.capacity()) chromaU.put(i, 128.toByte())
+    val chromaV = buffer.dataV
+    for (i in 0 until chromaV.capacity()) chromaV.put(i, 128.toByte())
 }
 
 /** Polls [check] every 100 ms; fails with [what] when it is still false after [timeout]. */

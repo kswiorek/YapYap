@@ -314,7 +314,9 @@ concern (single-consumer data classes suspected as wrappers; codec + vocabulary 
 Long-lived per-item work runs as an actor session over a mux (own mailbox and coroutine; engine is registry + recovery +
 mux; fixed-cadence CONFLATED tick, never a mailbox idle timeout), nothing slow on a shared path (crypto/file IO/sends in
 guarded coroutines, enqueue inline; plan under the lock, execute outside; no per-call timeouts on local work),
-structured children not stored scopes, one catch-and-log shape (fileGuarded: rethrow cancellation, catch Exception).
+structured children not stored scopes, one catch-and-log shape (fileGuarded: rethrow cancellation, catch Exception);
+native WebRTC objects closed only after joining every coroutine that calls into them, and the media queue drained before
+the native stack is disposed.
 
 #### Models (`standards/backend/models.md`)
 

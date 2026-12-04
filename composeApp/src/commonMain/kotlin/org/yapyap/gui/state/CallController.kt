@@ -1,5 +1,6 @@
 package org.yapyap.gui.state
 
+import io.ktor.client.webrtc.WebRtcMedia
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -10,27 +11,39 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.getString
 import org.yapyap.gui.prefs.UiPreferencesController
 import org.yapyap.gui.prefs.audioOptions
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.media.Media
 import org.yapyap.media.MediaDeviceId
+import org.yapyap.media.MediaDeviceKind
+import org.yapyap.media.OpenResult
 import org.yapyap.orchestrator.runtime.call.CallService
 import org.yapyap.orchestrator.runtime.call.CurrentCall
 import org.yapyap.orchestrator.runtime.call.JoinRefusal
 import org.yapyap.orchestrator.runtime.call.JoinResult
+import org.yapyap.orchestrator.runtime.call.PublishResult
 import org.yapyap.orchestrator.runtime.call.RoomCall
+import org.yapyap.orchestrator.runtime.call.SourceKind
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.protocol.RoomId
 import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.call_camera_failed
+import yapyap.composeapp.generated.resources.call_camera_gone
+import yapyap.composeapp.generated.resources.call_camera_none
 import yapyap.composeapp.generated.resources.call_failed
 import yapyap.composeapp.generated.resources.call_refused_not_member
 import yapyap.composeapp.generated.resources.call_refused_room_gone
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
 /** Who is speaking in the current call: this device, and the accounts of the peer devices that are. */
@@ -145,6 +158,54 @@ class CallController(
 
     fun toggleDeafen() = act { calls.setDeafened(!(current.value?.self?.deafened ?: false)) }
 
+    /**
+     * Turns the camera on (the saved one, or the first connected) and hands it to the call, or turns it off.
+     * A camera the call refuses (we left meanwhile) is closed again here, since it stays ours.
+     */
+    fun toggleCamera() = act {
+        val call = current.value ?: return@act
+        if (SourceKind.CAMERA in call.self.published) {
+            calls.unpublish(SourceKind.CAMERA)
+            return@act
+        }
+        val voice = prefs.prefs.value.voice
+        val device = chosenCamera(voice.cameraDevice) ?: return@act onError(getString(Res.string.call_camera_none))
+        when (val opened = media.open(device, voice.cameraQuality.capture)) {
+            is OpenResult.Opened -> if (calls.publish(SourceKind.CAMERA, opened.source) is PublishResult.Refused) {
+                media.close(opened.source)
+            }
+
+            OpenResult.DeviceGone -> onError(getString(Res.string.call_camera_gone))
+            OpenResult.Failed -> onError(getString(Res.string.call_camera_failed))
+        }
+    }
+
+    /** The saved camera while connected, else the first one; null without any. Lists devices for a moment if needed. */
+    private suspend fun chosenCamera(saved: String?): MediaDeviceId? {
+        val devices = media.devices.value.ifEmpty {
+            withTimeoutOrNull(DEVICE_LISTING) { media.devices.first { it.isNotEmpty() } }.orEmpty()
+        }
+        val cameras = devices.filter { it.kind == MediaDeviceKind.CAMERA }.map { it.id }
+        return cameras.firstOrNull { it.value == saved } ?: cameras.firstOrNull()
+    }
+
+    /**
+     * Watches the cameras of exactly [accounts] in the current call, and stops watching the rest: the call view
+     * calls it with the cameras it shows, and with none when it goes away (docs/av/design.md §12.4.4).
+     */
+    fun showCameras(accounts: Set<AccountId>) = act {
+        val self = current.value?.self ?: return@act
+        val watched = self.watching.filterValues { SourceKind.CAMERA in it }.keys
+        (accounts - watched).forEach { calls.watch(it, SourceKind.CAMERA) }
+        (watched - accounts).forEach { calls.stopWatching(it, SourceKind.CAMERA) }
+    }
+
+    /** A received camera or screen to render; null once it ended. */
+    fun remoteVideo(stream: RemoteStreamId): WebRtcMedia.VideoTrack? = media.remoteTrack(stream) as? WebRtcMedia.VideoTrack
+
+    /** Our own published camera or screen, for a self-view. */
+    fun localVideo(source: LocalSourceId): WebRtcMedia.VideoTrack? = media.localTrack(source) as? WebRtcMedia.VideoTrack
+
     /** Each level update decides, and once more after the hold, so a ring goes out when the levels stop changing. */
     private suspend fun trackSpeaking() {
         // A null key is this device.
@@ -178,3 +239,6 @@ class CallController(
         scope.launch { guarded(block) }
     }
 }
+
+/** How long [CallController.toggleCamera] waits for a first device listing. */
+private val DEVICE_LISTING = 2.seconds
