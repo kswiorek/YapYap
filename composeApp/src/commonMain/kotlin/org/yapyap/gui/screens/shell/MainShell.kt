@@ -28,7 +28,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import coil3.compose.LocalPlatformContext
 import kotlinx.coroutines.launch
@@ -172,9 +176,19 @@ private fun ShellContent(
     }
     val store = remember(session) { ReadStateStore(session) }
     val voice = LocalCapabilities.current.voice
-    val calls = remember(runtime) { CallController(scope, runtime.calls) { session.showToast(it, ToastKind.Error) } }
+    val calls = remember(runtime) {
+        CallController(scope, runtime.calls, runtime.media, session.prefsController) {
+            session.showToast(it, ToastKind.Error)
+        }
+    }
+    LaunchedEffect(calls) { calls.start() }
+    // Push-to-talk hears keys only in this window: a key released elsewhere never comes back up here.
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(windowFocused) { if (!windowFocused) calls.setPushToTalkHeld(false) }
     val liveCalls by calls.live.collectAsState()
     val currentCall by calls.current.collectAsState()
+    val speaking by calls.speaking.collectAsState()
+    val mutedForMe by calls.mutedUsers.collectAsState()
     val ringing by calls.ringing.collectAsState()
     val items by roomsController.items.collectAsState()
     val accounts by runtime.identity.accounts.collectAsState(initial = emptyList())
@@ -318,6 +332,13 @@ private fun ShellContent(
         BoxWithConstraints(
             modifier.fillMaxSize().background(colors.bgApp)
                 .onPreviewKeyEvent { event ->
+                    // Never consumed: the key still types where it would.
+                    if (event.key.keyCode == prefs.voice.pushToTalkKey) {
+                        when (event.type) {
+                            KeyEventType.KeyDown -> calls.setPushToTalkHeld(true)
+                            KeyEventType.KeyUp -> calls.setPushToTalkHeld(false)
+                        }
+                    }
                     val shortcut = event.shellShortcut()
                     if (shortcut == null || overlayOpen) {
                         false
@@ -447,7 +468,7 @@ private fun ShellContent(
                                         CallBar(
                                             roomTitle = items.firstOrNull { it.details.roomId == call.roomId }?.title
                                                 ?: "",
-                                            self = call.self,
+                                            call = call,
                                             onOpenRoom = { selectedId = call.roomId },
                                             onMute = calls::toggleMute,
                                             onDeafen = calls::toggleDeafen,
@@ -529,6 +550,9 @@ private fun ShellContent(
                                                     current = currentCall,
                                                     localId = localId,
                                                     names = names,
+                                                    speaking = speaking,
+                                                    mutedForMe = mutedForMe,
+                                                    onToggleUserMuted = calls::toggleUserMuted,
                                                     onJoin = { calls.join(roomId) },
                                                     onLeave = calls::leave,
                                                     onMute = calls::toggleMute,

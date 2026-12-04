@@ -18,4 +18,25 @@
     <string name="settings_keys_prev_next">Alt+↑/↓</string>
     <string name="settings_keys_settings">Ctrl/Cmd+,</string>
     <string name="settings_keys_mark_read">Shift+Esc</string>
+    <string name="settings_nav_voice">Voice &amp; Audio</string>
+    <string name="settings_voice_input">Input device</string>
+    <string name="settings_voice_input_desc">Microphone used for calls</string>
+    <string name="settings_voice_output">Output device</string>
+    <string name="settings_voice_output_desc">Speakers or headphones used for calls</string>
+    <string name="settings_voice_default">System default</string>
+    <string name="settings_voice_not_connected">Not connected</string>
+    <string name="settings_voice_processing">Audio processing</string>
+    <string name="settings_voice_echo">Echo cancellation</string>
+    <string name="settings_voice_echo_desc">Keeps sound from your speakers out of the microphone</string>
+    <string name="settings_voice_noise">Noise suppression</string>
+    <string name="settings_voice_noise_desc">Filters background noise from your microphone</string>
+    <string name="settings_voice_gain">Automatic gain control</string>
+    <string name="settings_voice_gain_desc">Keeps your volume at a steady level</string>
+    <string name="settings_voice_processing_note">Changes apply to the next call, or when the microphone reopens during a call.</string>
+    <string name="settings_voice_ptt">Push to talk</string>
+    <string name="settings_voice_ptt_desc">Transmit only while the key is held. Works while the YapYap window is focused.</string>
+    <string name="settings_voice_ptt_key">Push-to-talk key</string>
+    <string name="settings_voice_ptt_key_desc">The key to hold while transmitting</string>
+    <string name="settings_voice_ptt_press">Press a key…</string>
+    <string name="settings_voice_ptt_none">No key</string>
 </resources>

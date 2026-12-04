@@ -53,7 +53,7 @@ Components read individual fields; only the settings screens write.
 | Authorized Apps / Connections                                  | **out**                                             | No OAuth / third-party platform.                                                                           |
 | Devices                                                        | **ready**                                           | Real: `identity` + `account`.                                                                              |
 | Family Centre / Nitro / Boost / Subscriptions / Gift / Billing | **out**                                             | Commerce does not exist. Do not stub.                                                                      |
-| Voice & Video                                                  | **stub**                                            | The whole pane with device pickers and sliders rendered but inert + `Soon`.                                |
+| Voice & Video                                                  | **ready (audio)**                                   | Voice & Audio (§3.4a): input and output device, processing, push-to-talk; video and the mic test later.    |
 | Notifications                                                  | **ready + stub**                                    | Local desktop notifications are real; push and sounds are stubs.                                           |
 | Keybinds                                                       | **ready (read-only)** + **stub** for customisation. |
 | Language & Time                                                | **partial**                                         | Time format is real; language row is a stub.                                                               |
@@ -135,6 +135,27 @@ as features land, not grow a new row every sprint.
 
 `Theme` must be honoured by the theme layer from day one even though Light is a stub — otherwise
 you'll retrofit every colour.
+
+### 3.4a Voice & Audio
+
+Shown only with the `voice` capability. Saved in `UiPreferences.voice` (`VoicePrefs`); `CallController` hands
+every value to the core at start and on each change (docs/av/design.md §12.4.6), so the pane only writes
+preferences.
+
+| Row                    | Control                                            | Default        |
+|------------------------|----------------------------------------------------|----------------|
+| Input device           | picker: System default + the connected microphones | System default |
+| Output device          | picker: System default + the connected speakers    | System default |
+| Echo cancellation      | switch                                             | on             |
+| Noise suppression      | switch                                             | on             |
+| Automatic gain control | switch                                             | on             |
+| Push to talk           | switch                                             | off            |
+| Push-to-talk key       | press-a-key capture (Esc cancels)                  | none           |
+
+A saved device that is not connected shows as "Not connected" and stays saved; the core plays and records on the
+system default meanwhile. Push-to-talk needs a key, and hears it only while the window is focused (the key is not
+consumed; leaving the window releases it). Per-user mute lives on the call strip (right-click a participant), saved
+as `VoicePrefs.mutedUsers`.
 
 ### 3.5 Keybinds
 

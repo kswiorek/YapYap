@@ -1,0 +1,269 @@
+package org.yapyap.gui.state
+
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.yapyap.gui.prefs.UiPreferencesController
+import org.yapyap.gui.prefs.VoicePrefs
+import org.yapyap.media.AudioOptions
+import org.yapyap.media.Media
+import org.yapyap.media.MediaDevice
+import org.yapyap.media.MediaDeviceId
+import org.yapyap.orchestrator.runtime.call.AudioLevels
+import org.yapyap.orchestrator.runtime.call.CallPeer
+import org.yapyap.orchestrator.runtime.call.CallService
+import org.yapyap.orchestrator.runtime.call.CurrentCall
+import org.yapyap.orchestrator.runtime.call.JoinResult
+import org.yapyap.orchestrator.runtime.call.PeerConnectionState
+import org.yapyap.orchestrator.runtime.call.RoomCall
+import org.yapyap.orchestrator.runtime.call.SelfCallState
+import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.RoomId
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import kotlin.uuid.Uuid
+
+private const val UNUSED = "not used by CallController.start"
+
+class CallControllerTest {
+    private val roomId = RoomId(Uuid.random())
+    private val alice = AccountId("a")
+    private val alicePeer = PeerId("p")
+    private val errors = mutableListOf<String>()
+
+    private class RecordingCallService : CallService {
+        override val calls = MutableStateFlow<Map<RoomId, RoomCall>>(emptyMap())
+        override val current = MutableStateFlow<CurrentCall?>(null)
+        override val audioLevels = MutableStateFlow(AudioLevels.NONE)
+        override val ringing = MutableStateFlow<Set<RoomId>>(emptySet())
+
+        val inputs = mutableListOf<Pair<MediaDeviceId?, AudioOptions>>()
+        val transmitting = mutableListOf<Boolean>()
+        val userMuted = mutableListOf<Pair<AccountId, Boolean>>()
+
+        override suspend fun join(roomId: RoomId): JoinResult = error(UNUSED)
+        override suspend fun leave() = error(UNUSED)
+        override suspend fun decline(roomId: RoomId) = error(UNUSED)
+        override suspend fun setMuted(muted: Boolean) = error(UNUSED)
+        override suspend fun setDeafened(deafened: Boolean) = error(UNUSED)
+
+        override suspend fun setTransmitting(on: Boolean) {
+            transmitting += on
+        }
+
+        override suspend fun setUserMuted(account: AccountId, muted: Boolean, device: PeerId?) {
+            userMuted += account to muted
+        }
+
+        override suspend fun setInput(device: MediaDeviceId?, audio: AudioOptions) {
+            inputs += device to audio
+        }
+    }
+
+    private class RecordingMedia : Media {
+        override val devices = MutableStateFlow<List<MediaDevice>>(emptyList())
+        val playoutDevices = mutableListOf<MediaDeviceId?>()
+
+        override suspend fun setPlayoutDevice(device: MediaDeviceId?) {
+            playoutDevices += device
+        }
+    }
+
+    private fun TestScope.newPrefs(): UiPreferencesController = UiPreferencesController(
+        scope = backgroundScope,
+        readFile = { null },
+        writeFile = {},
+        onWriteError = {},
+    )
+
+    private fun TestScope.newController(
+        service: RecordingCallService,
+        media: RecordingMedia,
+        prefs: UiPreferencesController,
+    ): CallController = CallController(
+        scope = backgroundScope,
+        calls = service,
+        media = media,
+        prefs = prefs,
+        clockMillis = { testScheduler.currentTime },
+        onError = { errors += it },
+    )
+
+    private fun TestScope.startController(controller: CallController) {
+        backgroundScope.launch { controller.start() }
+        runCurrent()
+    }
+
+    private fun UiPreferencesController.updateVoice(change: VoicePrefs.() -> VoicePrefs) =
+        update { it.copy(voice = it.voice.change()) }
+
+    private fun call(muted: Boolean = false, transmitting: Boolean = true) = CurrentCall(
+        roomId = roomId,
+        self = SelfCallState(muted = muted, deafened = false, transmitting = transmitting),
+        peers = listOf(CallPeer(alice, alicePeer, PeerConnectionState.CONNECTED, emptyMap())),
+    )
+
+    @Test
+    fun start_savedSettings_appliedToCore() = runTest {
+        val service = RecordingCallService()
+        val media = RecordingMedia()
+        val prefs = newPrefs()
+        prefs.updateVoice {
+            copy(inputDevice = "mic-1", outputDevice = "spk-1", echoCancellation = false)
+        }
+        startController(newController(service, media, prefs))
+
+        assertEquals(
+            listOf<Pair<MediaDeviceId?, AudioOptions>>(MediaDeviceId("mic-1") to AudioOptions(echoCancellation = false)),
+            service.inputs
+        )
+        assertEquals(listOf<MediaDeviceId?>(MediaDeviceId("spk-1")), media.playoutDevices)
+        assertEquals(listOf(true), service.transmitting)
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test
+    fun outputDeviceChange_reappliesOutputOnly() = runTest {
+        val service = RecordingCallService()
+        val media = RecordingMedia()
+        val prefs = newPrefs()
+        prefs.updateVoice { copy(outputDevice = "spk-1") }
+        startController(newController(service, media, prefs))
+
+        prefs.updateVoice { copy(outputDevice = "spk-2") }
+        runCurrent()
+
+        assertEquals(listOf<MediaDeviceId?>(MediaDeviceId("spk-1"), MediaDeviceId("spk-2")), media.playoutDevices)
+        assertEquals(1, service.inputs.size)
+    }
+
+    @Test
+    fun pushToTalkOn_withKey_transmitsOnlyWhileHeld() = runTest {
+        val service = RecordingCallService()
+        val prefs = newPrefs()
+        prefs.updateVoice { copy(pushToTalk = true, pushToTalkKey = 42L) }
+        val controller = newController(service, RecordingMedia(), prefs)
+        startController(controller)
+
+        assertTrue(controller.pushToTalk.value)
+        assertEquals(listOf(false), service.transmitting)
+
+        controller.setPushToTalkHeld(true)
+        runCurrent()
+        assertEquals(listOf(false, true), service.transmitting)
+
+        controller.setPushToTalkHeld(false)
+        runCurrent()
+        assertEquals(listOf(false, true, false), service.transmitting)
+    }
+
+    @Test
+    fun pushToTalkOn_withoutKey_transmitsAndIgnoresHeld() = runTest {
+        val service = RecordingCallService()
+        val prefs = newPrefs()
+        prefs.updateVoice { copy(pushToTalk = true, pushToTalkKey = null) }
+        val controller = newController(service, RecordingMedia(), prefs)
+        startController(controller)
+
+        assertFalse(controller.pushToTalk.value)
+        controller.setPushToTalkHeld(false)
+        runCurrent()
+        assertEquals(listOf(true), service.transmitting)
+    }
+
+    @Test
+    fun toggleUserMuted_firstCall_mutesAndSaves() = runTest {
+        val service = RecordingCallService()
+        val prefs = newPrefs()
+        val controller = newController(service, RecordingMedia(), prefs)
+        startController(controller)
+
+        controller.toggleUserMuted(alice)
+        runCurrent()
+
+        assertEquals(listOf(alice.id), prefs.prefs.value.voice.mutedUsers)
+        assertEquals(listOf(alice to true), service.userMuted)
+    }
+
+    @Test
+    fun toggleUserMuted_secondCall_unmutesAndRemoves() = runTest {
+        val service = RecordingCallService()
+        val prefs = newPrefs()
+        val controller = newController(service, RecordingMedia(), prefs)
+        startController(controller)
+
+        controller.toggleUserMuted(alice)
+        runCurrent()
+        controller.toggleUserMuted(alice)
+        runCurrent()
+
+        assertEquals(emptyList<String>(), prefs.prefs.value.voice.mutedUsers)
+        assertEquals(listOf(alice to true, alice to false), service.userMuted)
+    }
+
+    @Test
+    fun speaking_peerLevelAboveThreshold_accountSpeaks() = runTest {
+        val service = RecordingCallService()
+        service.current.value = call()
+        service.audioLevels.value = AudioLevels(self = 0f, peers = mapOf(alicePeer to 0.5f))
+        val controller = newController(service, RecordingMedia(), newPrefs())
+        startController(controller)
+
+        assertEquals(setOf(alice), controller.speaking.value.accounts)
+    }
+
+    @Test
+    fun speaking_peerLevelsDropToZero_accountStopsAfterHold() = runTest {
+        val service = RecordingCallService()
+        service.current.value = call()
+        service.audioLevels.value = AudioLevels(self = 0f, peers = mapOf(alicePeer to 0.5f))
+        val controller = newController(service, RecordingMedia(), newPrefs())
+        startController(controller)
+
+        service.audioLevels.value = AudioLevels(self = 0f, peers = mapOf(alicePeer to 0f))
+        runCurrent()
+        assertEquals(setOf(alice), controller.speaking.value.accounts)
+
+        advanceTimeBy(SPEAKING_HOLD_MILLIS)
+        runCurrent()
+        assertEquals(Speaking.NONE, controller.speaking.value)
+    }
+
+    @Test
+    fun speaking_unmutedLoudSelf_selfSpeaks() = runTest {
+        val service = RecordingCallService()
+        service.current.value = call(muted = false, transmitting = true)
+        service.audioLevels.value = AudioLevels(self = 0.5f, peers = emptyMap())
+        val controller = newController(service, RecordingMedia(), newPrefs())
+        startController(controller)
+
+        assertEquals(Speaking(self = true, accounts = emptySet()), controller.speaking.value)
+    }
+
+    @Test
+    fun speaking_selfMuted_selfNotSpeaking() = runTest {
+        val service = RecordingCallService()
+        service.current.value = call(muted = true, transmitting = true)
+        service.audioLevels.value = AudioLevels(self = 0.5f, peers = emptyMap())
+        val controller = newController(service, RecordingMedia(), newPrefs())
+        startController(controller)
+
+        assertEquals(Speaking(self = false, accounts = emptySet()), controller.speaking.value)
+    }
+
+    @Test
+    fun speaking_noCurrentCall_isNone() = runTest {
+        val service = RecordingCallService()
+        service.audioLevels.value = AudioLevels(self = 0.5f, peers = mapOf(alicePeer to 0.5f))
+        val controller = newController(service, RecordingMedia(), newPrefs())
+        startController(controller)
+
+        assertEquals(Speaking.NONE, controller.speaking.value)
+    }
+}

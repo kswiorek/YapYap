@@ -16,6 +16,7 @@ data class UiPreferences(
     val chat: ChatPrefs = ChatPrefs(),
     val embeds: EmbedPrefs = EmbedPrefs(),
     val files: FilePrefs = FilePrefs(),
+    val voice: VoicePrefs = VoicePrefs(),
     /** roomId-as-string → epoch millis of last read. RoomId has no stable string form in the
      *  API surface, so the GUI keys by [org.yapyap.protocol.RoomId.value] string. */
     val lastReadAt: Map<String, Long> = emptyMap(),
@@ -126,4 +127,23 @@ data class FilePrefs(
      * The GUI's own setting: it matches the core's `autoDownloadMaxBytes` default, never reads it.
      */
     val keepCopyMaxBytes: Long = 250L * 1024 * 1024,
+)
+
+/**
+ * Call audio settings (docs/av/design.md §12.4.6): saved here, handed to the core at start and on every change.
+ * Device ids are `MediaDeviceId.value`; null follows the system default.
+ */
+@Serializable
+data class VoicePrefs(
+    val inputDevice: String? = null,
+    val outputDevice: String? = null,
+    val echoCancellation: Boolean = true,
+    val noiseSuppression: Boolean = true,
+    val autoGainControl: Boolean = true,
+    /** Transmit only while [pushToTalkKey] is held; without a key set, the microphone stays open. */
+    val pushToTalk: Boolean = false,
+    /** `Key.keyCode` of the push-to-talk key. */
+    val pushToTalkKey: Long? = null,
+    /** `AccountId.id` of the accounts this user muted for themselves, on every device of theirs. */
+    val mutedUsers: List<String> = emptyList(),
 )

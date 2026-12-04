@@ -40,6 +40,7 @@ import compose.icons.fontawesomeicons.solid.ChevronLeft
 import compose.icons.fontawesomeicons.solid.Times
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.gui.capabilities.LocalCapabilities
 import org.yapyap.gui.components.ConfirmDialog
 import org.yapyap.gui.components.ScrimOverlay
 import org.yapyap.gui.components.YapIconButton
@@ -66,6 +67,7 @@ import yapyap.composeapp.generated.resources.settings_nav_keybinds
 import yapyap.composeapp.generated.resources.settings_nav_members
 import yapyap.composeapp.generated.resources.settings_nav_network
 import yapyap.composeapp.generated.resources.settings_nav_notifications
+import yapyap.composeapp.generated.resources.settings_nav_voice
 import yapyap.composeapp.generated.resources.settings_reset_title
 import yapyap.composeapp.generated.resources.settings_reset_warning
 import yapyap.composeapp.generated.resources.settings_title
@@ -81,6 +83,7 @@ private enum class Section(val group: SectionGroup, val label: StringResource) {
     Devices(SectionGroup.Account, Res.string.settings_nav_devices),
     Appearance(SectionGroup.App, Res.string.settings_nav_appearance),
     Chat(SectionGroup.App, Res.string.settings_nav_chat),
+    Voice(SectionGroup.App, Res.string.settings_nav_voice),
     Files(SectionGroup.App, Res.string.settings_nav_files),
     Notifications(SectionGroup.App, Res.string.settings_nav_notifications),
     Keybinds(SectionGroup.App, Res.string.settings_nav_keybinds),
@@ -212,7 +215,9 @@ private fun SettingsHeader(title: String, onBack: (() -> Unit)?, onClose: () -> 
 @Composable
 private fun SettingsNav(selected: Section, onSelect: (Section) -> Unit, modifier: Modifier = Modifier) {
     Column(modifier.background(yapColors.bgApp).verticalScroll(rememberScrollState()).padding(12.dp)) {
-        Section.entries.groupBy { it.group }.forEach { (group, sections) ->
+        val voiceAvailable = LocalCapabilities.current.voice
+        Section.entries.filter { voiceAvailable || it != Section.Voice }.groupBy { it.group }
+            .forEach { (group, sections) ->
             BasicText(
                 stringResource(group.label).uppercase(),
                 style = yapType.headingXs.copy(color = yapColors.textMuted),
@@ -258,6 +263,7 @@ private fun SettingsPane(
                 Section.Devices -> DevicesPane(session, runtime)
                 Section.Appearance -> AppearancePane(session)
                 Section.Chat -> ChatPane(session)
+                Section.Voice -> VoicePane(session, runtime)
                 Section.Files -> FilesPane(session, runtime, onOpenMessage)
                 Section.Notifications -> NotificationsPane(session)
                 Section.Keybinds -> KeybindsPane()

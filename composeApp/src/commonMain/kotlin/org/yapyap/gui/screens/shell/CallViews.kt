@@ -1,10 +1,22 @@
 package org.yapyap.gui.screens.shell
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,31 +24,60 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
+import compose.icons.fontawesomeicons.solid.ExclamationTriangle
 import compose.icons.fontawesomeicons.solid.Headphones
 import compose.icons.fontawesomeicons.solid.Microphone
 import compose.icons.fontawesomeicons.solid.MicrophoneSlash
 import compose.icons.fontawesomeicons.solid.Phone
 import compose.icons.fontawesomeicons.solid.PhoneSlash
+import compose.icons.fontawesomeicons.solid.Signal
+import compose.icons.fontawesomeicons.solid.VolumeMute
+import compose.icons.fontawesomeicons.solid.VolumeUp
+import kotlinx.coroutines.delay
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.Avatar
+import org.yapyap.gui.components.ContextMenuItem
 import org.yapyap.gui.components.ScrimOverlay
-import org.yapyap.gui.components.YapButton
-import org.yapyap.gui.components.YapButtonVariant
+import org.yapyap.gui.components.YapContextMenu
 import org.yapyap.gui.components.YapDialogCard
 import org.yapyap.gui.components.YapIconButton
+import org.yapyap.gui.state.Speaking
+import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.call.CallParticipant
+import org.yapyap.orchestrator.runtime.call.CallPeer
 import org.yapyap.orchestrator.runtime.call.CurrentCall
+import org.yapyap.orchestrator.runtime.call.PeerConnectionState
 import org.yapyap.orchestrator.runtime.call.RoomCall
 import org.yapyap.orchestrator.runtime.call.SelfCallState
 import org.yapyap.protocol.AccountId
@@ -45,6 +86,8 @@ import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.call_accept
 import yapyap.composeapp.generated.resources.call_calling
 import yapyap.composeapp.generated.resources.call_connected
+import yapyap.composeapp.generated.resources.call_connecting
+import yapyap.composeapp.generated.resources.call_connection_failed
 import yapyap.composeapp.generated.resources.call_deafen
 import yapyap.composeapp.generated.resources.call_decline
 import yapyap.composeapp.generated.resources.call_in_progress
@@ -54,19 +97,36 @@ import yapyap.composeapp.generated.resources.call_join
 import yapyap.composeapp.generated.resources.call_join_here
 import yapyap.composeapp.generated.resources.call_leave
 import yapyap.composeapp.generated.resources.call_mute
+import yapyap.composeapp.generated.resources.call_mute_for_me
+import yapyap.composeapp.generated.resources.call_muted_for_me
 import yapyap.composeapp.generated.resources.call_other_device
+import yapyap.composeapp.generated.resources.call_peer_connecting
+import yapyap.composeapp.generated.resources.call_peer_failed
 import yapyap.composeapp.generated.resources.call_start
+import yapyap.composeapp.generated.resources.call_status_with_time
 import yapyap.composeapp.generated.resources.call_undeafen
 import yapyap.composeapp.generated.resources.call_unmute
+import yapyap.composeapp.generated.resources.call_unmute_for_me
 import yapyap.composeapp.generated.resources.call_voice_empty
 import yapyap.composeapp.generated.resources.room_unknown_user
+import kotlin.math.roundToInt
+import kotlin.time.Clock
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 
-private val PARTICIPANT_AVATAR = 48.dp
+private val PARTICIPANT_AVATAR = 64.dp
+private val BADGE = 22.dp
+
+/** How a round call control looks: [Toggled] is a muted mic or deafened headphones. */
+private enum class CallControlStyle { Neutral, Toggled, Danger, Positive }
 
 /**
- * A room's call under its chat header, like Discord's DM call panel: who is in it (with their mute and
- * deafen state) and this device's controls. Shown while the room has a live call, and always in a voice
- * channel, where it is the channel's view of who sits there.
+ * A room's call under its chat header, like Discord's DM call panel: who is in it, with their mute and deafen
+ * badges, and this device's controls. Shown while the room has a live call, and always in a voice channel, where
+ * it is the channel's view of who sits there. While this device is in the call, tiles show speaking rings and
+ * how the direct connection to each peer stands, and right-clicking another participant offers a mute for this
+ * user only.
  */
 @Composable
 fun CallStrip(
@@ -75,6 +135,9 @@ fun CallStrip(
     current: CurrentCall?,
     localId: AccountId?,
     names: Map<AccountId, String>,
+    speaking: Speaking,
+    mutedForMe: Set<AccountId>,
+    onToggleUserMuted: (AccountId) -> Unit,
     onJoin: () -> Unit,
     onLeave: () -> Unit,
     onMute: () -> Unit,
@@ -84,6 +147,8 @@ fun CallStrip(
     val colors = yapColors
     val participants = call?.participants.orEmpty()
     val inThisCall = current?.roomId == roomId
+    val activeSpeaking = if (inThisCall) speaking else Speaking.NONE
+    val connections = if (inThisCall) accountConnections(current.peers) else emptyMap()
     val elsewhere = !inThisCall && participants.any { it.account == localId }
     val status = when {
         inThisCall && participants.all { it.account == localId } -> Res.string.call_calling
@@ -92,103 +157,319 @@ fun CallStrip(
         else -> Res.string.call_in_progress
     }
     Column(
-        modifier.fillMaxWidth().background(colors.bgApp).padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier.fillMaxWidth().background(colors.bgApp).padding(horizontal = 16.dp, vertical = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (participants.isNotEmpty()) {
             Row(
                 Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                participants.forEach { ParticipantTile(it, names) }
+                participants.forEach { participant ->
+                    val isSelf = participant.account == localId
+                    ParticipantTile(
+                        participant = participant,
+                        names = names,
+                        // Our tile also covers our other devices in the call.
+                        speaking = (isSelf && activeSpeaking.self) || participant.account in activeSpeaking.accounts,
+                        connection = connections[participant.account].takeUnless { isSelf },
+                        mutedForMe = participant.account in mutedForMe,
+                        menuEnabled = !isSelf,
+                        onToggleUserMuted = { onToggleUserMuted(participant.account) },
+                    )
+                }
             }
         }
-        BasicText(
-            stringResource(status),
-            style = yapType.bodySm.copy(color = colors.textSubtle),
-            modifier = Modifier.padding(top = 8.dp),
-        )
-        Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        CallStatus(status, call?.since?.takeIf { participants.isNotEmpty() && !elsewhere })
+        Row(
+            Modifier.padding(top = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             if (inThisCall) {
-                SelfControls(current.self, onMute, onDeafen)
-                Spacer(Modifier.width(8.dp))
-                YapButton(
+                MuteControl(current.self, onMute, size = 44.dp)
+                DeafenControl(current.self, onDeafen, size = 44.dp)
+                CallControl(
+                    FontAwesomeIcons.Solid.PhoneSlash,
                     stringResource(Res.string.call_leave),
                     onLeave,
-                    variant = YapButtonVariant.Danger,
-                    compact = true
+                    CallControlStyle.Danger,
+                    size = 44.dp,
                 )
             } else {
-                YapButton(
+                JoinPill(
                     stringResource(if (elsewhere) Res.string.call_join_here else Res.string.call_join),
                     onJoin,
-                    compact = true,
                 )
             }
         }
     }
 }
 
+/** The status line, with the call's running time once someone is in it. */
 @Composable
-private fun ParticipantTile(participant: CallParticipant, names: Map<AccountId, String>) {
+private fun CallStatus(status: StringResource, since: Instant?) {
+    val label = stringResource(status)
+    val text = if (since == null) label else stringResource(Res.string.call_status_with_time, label, elapsed(since))
+    BasicText(
+        text,
+        style = yapType.bodySm.copy(color = yapColors.textSubtle),
+        modifier = Modifier.padding(top = 12.dp),
+    )
+}
+
+/** Time since [since] as m:ss or h:mm:ss, ticking every second. */
+@Composable
+private fun elapsed(since: Instant): String {
+    val now by produceState(Clock.System.now(), since) {
+        while (true) {
+            value = Clock.System.now()
+            delay(1.seconds)
+        }
+    }
+    return formatElapsed(now - since)
+}
+
+private fun formatElapsed(duration: Duration): String {
+    val total = duration.inWholeSeconds.coerceAtLeast(0)
+    val hours = total / 3600
+    val minutes = (total % 3600) / 60
+    val seconds = (total % 60).toString().padStart(2, '0')
+    return if (hours > 0) "$hours:${minutes.toString().padStart(2, '0')}:$seconds" else "$minutes:$seconds"
+}
+
+/** Per account, its best direct connection over its devices in the call. */
+private fun accountConnections(peers: List<CallPeer>): Map<AccountId, PeerConnectionState> =
+    peers.groupBy { it.account }.mapValues { (_, devices) ->
+        val states = devices.map { it.connection }
+        when {
+            PeerConnectionState.CONNECTED in states -> PeerConnectionState.CONNECTED
+            PeerConnectionState.CONNECTING in states -> PeerConnectionState.CONNECTING
+            else -> PeerConnectionState.FAILED
+        }
+    }
+
+@Composable
+private fun ParticipantTile(
+    participant: CallParticipant,
+    names: Map<AccountId, String>,
+    speaking: Boolean,
+    connection: PeerConnectionState?,
+    mutedForMe: Boolean,
+    menuEnabled: Boolean,
+    onToggleUserMuted: () -> Unit,
+) {
     val colors = yapColors
     val name = names[participant.account] ?: stringResource(Res.string.room_unknown_user)
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(72.dp)) {
-        Avatar(participant.account, name, size = PARTICIPANT_AVATAR)
-        Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (participant.muted) {
-                Icon(
-                    FontAwesomeIcons.Solid.MicrophoneSlash,
-                    stringResource(Res.string.call_unmute),
-                    Modifier.size(12.dp),
-                    colors.danger
-                )
+    var menuAt by remember { mutableStateOf<IntOffset?>(null) }
+    val ring by animateColorAsState(if (speaking) colors.statusOnline else Color.Transparent)
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.width(88.dp).then(
+            if (menuEnabled) {
+                Modifier.onSecondaryPress { position ->
+                    menuAt = IntOffset(position.x.roundToInt(), position.y.roundToInt())
+                    true
+                }
+            } else {
+                Modifier
+            },
+        ),
+    ) {
+        Box {
+            // The ring's space is always there, so a tile that starts speaking does not shift the strip.
+            Box(
+                Modifier.border(3.dp, ring, CircleShape).padding(4.dp)
+                    .alpha(if (connection == PeerConnectionState.CONNECTED || connection == null) 1f else 0.45f),
+            ) {
+                Avatar(participant.account, name, size = PARTICIPANT_AVATAR)
             }
-            if (participant.deafened) {
-                Icon(
+            when {
+                participant.deafened -> Badge(
                     FontAwesomeIcons.Solid.Headphones,
                     stringResource(Res.string.call_undeafen),
-                    Modifier.size(12.dp),
-                    colors.danger
+                    colors.danger,
+                    Modifier.align(Alignment.BottomEnd),
+                    slashed = true,
+                )
+
+                participant.muted -> Badge(
+                    FontAwesomeIcons.Solid.MicrophoneSlash,
+                    stringResource(Res.string.call_unmute),
+                    colors.danger,
+                    Modifier.align(Alignment.BottomEnd),
                 )
             }
-            BasicText(
-                name,
-                style = yapType.bodyXs.copy(color = colors.textDefault),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(start = 2.dp),
+            if (mutedForMe) {
+                Badge(
+                    FontAwesomeIcons.Solid.VolumeMute,
+                    stringResource(Res.string.call_muted_for_me),
+                    colors.textMuted,
+                    Modifier.align(Alignment.BottomStart),
+                )
+            }
+            when (connection) {
+                PeerConnectionState.CONNECTING -> Badge(
+                    FontAwesomeIcons.Solid.Signal,
+                    stringResource(Res.string.call_peer_connecting),
+                    colors.warning,
+                    Modifier.align(Alignment.TopEnd),
+                )
+
+                PeerConnectionState.FAILED -> Badge(
+                    FontAwesomeIcons.Solid.ExclamationTriangle,
+                    stringResource(Res.string.call_peer_failed),
+                    colors.danger,
+                    Modifier.align(Alignment.TopEnd),
+                )
+
+                PeerConnectionState.CONNECTED, null -> Unit
+            }
+        }
+        BasicText(
+            name,
+            style = yapType.bodySmMedium.copy(color = if (speaking) colors.textStrong else colors.textSubtle),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 6.dp),
+        )
+        menuAt?.let { at ->
+            YapContextMenu(
+                offset = at,
+                items = listOf(
+                    ContextMenuItem(
+                        if (mutedForMe) FontAwesomeIcons.Solid.VolumeUp else FontAwesomeIcons.Solid.VolumeMute,
+                        stringResource(if (mutedForMe) Res.string.call_unmute_for_me else Res.string.call_mute_for_me),
+                        onClick = onToggleUserMuted,
+                    ),
+                ),
+                onDismiss = { menuAt = null },
             )
         }
     }
 }
 
-/** Mute and deafen toggles; a lit-red icon is on. */
+/** A small round status icon pinned to an avatar's edge, cut out of the background by a ring of it. */
 @Composable
-private fun SelfControls(self: SelfCallState, onMute: () -> Unit, onDeafen: () -> Unit) {
+private fun Badge(
+    icon: ImageVector,
+    description: String,
+    tint: Color,
+    modifier: Modifier = Modifier,
+    slashed: Boolean = false,
+) {
     val colors = yapColors
-    YapIconButton(
+    Box(
+        modifier.size(BADGE).border(2.dp, colors.bgApp, CircleShape).clip(CircleShape).background(colors.bgRaised),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, description, Modifier.size(11.dp).slash(slashed, tint), tint)
+    }
+}
+
+/** Strikes the content through, top-left to bottom-right, when [on]; Font Awesome has no slashed headphones. */
+private fun Modifier.slash(on: Boolean, color: Color): Modifier =
+    if (!on) {
+        this
+    } else {
+        drawWithContent {
+            drawContent()
+            drawLine(
+                color,
+                Offset(size.width * 0.05f, size.height * 0.05f),
+                Offset(size.width * 0.95f, size.height * 0.95f),
+                strokeWidth = size.minDimension * 0.14f,
+                cap = StrokeCap.Round,
+            )
+        }
+    }
+
+@Composable
+private fun MuteControl(self: SelfCallState, onMute: () -> Unit, size: Dp) {
+    CallControl(
         if (self.muted) FontAwesomeIcons.Solid.MicrophoneSlash else FontAwesomeIcons.Solid.Microphone,
         stringResource(if (self.muted) Res.string.call_unmute else Res.string.call_mute),
         onMute,
-        tint = if (self.muted) colors.danger else colors.iconDefault,
-    )
-    YapIconButton(
-        FontAwesomeIcons.Solid.Headphones,
-        stringResource(if (self.deafened) Res.string.call_undeafen else Res.string.call_deafen),
-        onDeafen,
-        tint = if (self.deafened) colors.danger else colors.iconDefault,
+        if (self.muted) CallControlStyle.Toggled else CallControlStyle.Neutral,
+        size = size,
     )
 }
 
+@Composable
+private fun DeafenControl(self: SelfCallState, onDeafen: () -> Unit, size: Dp) {
+    CallControl(
+        FontAwesomeIcons.Solid.Headphones,
+        stringResource(if (self.deafened) Res.string.call_undeafen else Res.string.call_deafen),
+        onDeafen,
+        if (self.deafened) CallControlStyle.Toggled else CallControlStyle.Neutral,
+        size = size,
+        slashed = self.deafened,
+    )
+}
+
+/** A round call button that lightens on hover; [style] carries its meaning, so it needs no label. */
+@Composable
+private fun CallControl(
+    icon: ImageVector,
+    description: String,
+    onClick: () -> Unit,
+    style: CallControlStyle,
+    size: Dp,
+    slashed: Boolean = false,
+) {
+    val colors = yapColors
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val (background, hoverBackground, tint) = when (style) {
+        CallControlStyle.Neutral -> Triple(colors.bgSurfaceHighest, colors.bgAccent, colors.textDefault)
+        CallControlStyle.Toggled -> Triple(
+            colors.danger.copy(alpha = 0.18f),
+            colors.danger.copy(alpha = 0.28f),
+            colors.danger
+        )
+
+        CallControlStyle.Danger -> Triple(colors.danger, colors.dangerHover, Color.White)
+        CallControlStyle.Positive -> Triple(colors.statusOnline, colors.statusOnline.copy(alpha = 0.85f), Color.White)
+    }
+    val fill by animateColorAsState(if (hovered) hoverBackground else background)
+    Box(
+        Modifier.size(size).clip(CircleShape).background(fill)
+            .hoverable(interaction)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, description, Modifier.size(size * 0.4f).slash(slashed, tint), tint)
+    }
+}
+
+/** The green "Join call" pill. */
+@Composable
+private fun JoinPill(label: String, onClick: () -> Unit) {
+    val colors = yapColors
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val fill by animateColorAsState(if (hovered) colors.statusOnline.copy(alpha = 0.85f) else colors.statusOnline)
+    Row(
+        Modifier.clip(RoundedCornerShape(50)).background(fill)
+            .hoverable(interaction)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(FontAwesomeIcons.Solid.Phone, null, Modifier.size(14.dp), Color.White)
+        Spacer(Modifier.width(8.dp))
+        BasicText(label, style = yapType.bodySmMedium.copy(color = Color.White))
+    }
+}
+
 /**
- * The call this device is in, pinned above the user panel like Discord's "Voice Connected" bar: the room,
- * mute and deafen, and hanging up. Clicking the room name opens it.
+ * The call this device is in, pinned above the user panel like Discord's "Voice Connected" card: how the
+ * connections stand, the room (clicking it opens the room), mute, deafen and hanging up.
  */
 @Composable
 fun CallBar(
     roomTitle: String,
-    self: SelfCallState,
+    call: CurrentCall,
     onOpenRoom: () -> Unit,
     onMute: () -> Unit,
     onDeafen: () -> Unit,
@@ -196,36 +477,68 @@ fun CallBar(
     modifier: Modifier = Modifier,
 ) {
     val colors = yapColors
-    Row(
-        modifier.fillMaxWidth().background(colors.bgApp).padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    val states = call.peers.map { it.connection }
+    val (status, statusColor) = when {
+        PeerConnectionState.FAILED in states -> Res.string.call_connection_failed to colors.danger
+        PeerConnectionState.CONNECTING in states -> Res.string.call_connecting to colors.warning
+        else -> Res.string.call_connected to colors.positive
+    }
+    Column(
+        modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(YapRadius.sm)).background(colors.bgRaised)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
     ) {
-        Column(Modifier.weight(1f)) {
-            BasicText(
-                stringResource(Res.string.call_connected),
-                style = yapType.bodySmMedium.copy(color = colors.positive)
-            )
-            YapButton(
-                roomTitle,
-                onOpenRoom,
-                variant = YapButtonVariant.Ghost,
-                compact = true,
-                contentPadding = PaddingValues(0.dp),
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(FontAwesomeIcons.Solid.Signal, null, Modifier.size(14.dp), statusColor)
+            Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                BasicText(
+                    stringResource(status),
+                    style = yapType.bodySmMedium.copy(color = statusColor),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                RoomLink(roomTitle, onOpenRoom)
+            }
+            YapIconButton(
+                FontAwesomeIcons.Solid.PhoneSlash,
+                stringResource(Res.string.call_leave),
+                onLeave,
+                size = 16.dp,
+                tint = colors.danger,
             )
         }
-        SelfControls(self, onMute, onDeafen)
-        YapIconButton(
-            FontAwesomeIcons.Solid.PhoneSlash,
-            stringResource(Res.string.call_leave),
-            onLeave,
-            tint = colors.danger
-        )
+        Row(
+            Modifier.fillMaxWidth().padding(top = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        ) {
+            MuteControl(call.self, onMute, size = 34.dp)
+            DeafenControl(call.self, onDeafen, size = 34.dp)
+        }
     }
+}
+
+/** The call's room, muted until hovered; clicking opens it. */
+@Composable
+private fun RoomLink(title: String, onClick: () -> Unit) {
+    val colors = yapColors
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    BasicText(
+        title,
+        style = yapType.bodyXs.copy(
+            color = if (hovered) colors.textDefault else colors.textMuted,
+            textDecoration = if (hovered) TextDecoration.Underline else null,
+        ),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.hoverable(interaction)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick),
+    )
 }
 
 /**
  * A call ringing on this device (docs/av/design.md §5): accept joins it, decline (or Esc) stops it ringing
- * here only.
+ * here only. The caller's avatar pulses while it rings.
  */
 @Composable
 fun IncomingCallDialog(
@@ -239,11 +552,15 @@ fun IncomingCallDialog(
     ScrimOverlay(onDismiss = onDecline, maxContentWidth = 320.dp, onConfirm = onAccept) {
         YapDialogCard {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                if (callerId != null) Avatar(callerId, caller, size = 80.dp)
+                if (callerId != null) {
+                    Box(Modifier.padding(top = 8.dp).ringPulse(colors.statusOnline)) {
+                        Avatar(callerId, caller, size = 88.dp)
+                    }
+                }
                 BasicText(
                     stringResource(Res.string.call_incoming_title),
                     style = yapType.headingMd.copy(color = colors.textStrong),
-                    modifier = Modifier.padding(top = 12.dp),
+                    modifier = Modifier.padding(top = 20.dp),
                 )
                 BasicText(
                     stringResource(Res.string.call_incoming_from, caller),
@@ -257,11 +574,57 @@ fun IncomingCallDialog(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 2.dp),
                 )
-                Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    YapButton(stringResource(Res.string.call_decline), onDecline, variant = YapButtonVariant.Danger)
-                    YapButton(stringResource(Res.string.call_accept), onAccept)
+                Row(Modifier.padding(top = 24.dp), horizontalArrangement = Arrangement.spacedBy(40.dp)) {
+                    LabelledControl(stringResource(Res.string.call_decline)) {
+                        CallControl(
+                            FontAwesomeIcons.Solid.PhoneSlash,
+                            stringResource(Res.string.call_decline),
+                            onDecline,
+                            CallControlStyle.Danger,
+                            size = 52.dp,
+                        )
+                    }
+                    LabelledControl(stringResource(Res.string.call_accept)) {
+                        CallControl(
+                            FontAwesomeIcons.Solid.Phone,
+                            stringResource(Res.string.call_accept),
+                            onAccept,
+                            CallControlStyle.Positive,
+                            size = 52.dp,
+                        )
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun LabelledControl(label: String, control: @Composable () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        control()
+        BasicText(
+            label,
+            style = yapType.bodyXs.copy(color = yapColors.textSubtle),
+            modifier = Modifier.padding(top = 6.dp),
+        )
+    }
+}
+
+/** Rings of [color] spreading out from behind the content and fading, over and over, like a phone ringing. */
+@Composable
+private fun Modifier.ringPulse(color: Color): Modifier {
+    val transition = rememberInfiniteTransition()
+    val progress by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart),
+    )
+    return drawBehind {
+        val base = size.minDimension / 2
+        for (offset in listOf(0f, 0.5f)) {
+            val p = (progress + offset) % 1f
+            drawCircle(color.copy(alpha = 0.35f * (1f - p)), radius = base * (1f + 0.45f * p))
         }
     }
 }
