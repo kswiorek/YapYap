@@ -28,6 +28,19 @@ public interface Media {
     public suspend fun open(device: MediaDeviceId, quality: CaptureQuality): OpenResult
 
     /**
+     * The apps playing sound now, YapYap left out: the choices for [DesktopAudio.App]. Empty where the platform
+     * cannot capture desktop sound.
+     */
+    public suspend fun listAudioApps(): List<AudioApp>
+
+    /**
+     * Opens the desktop's sound as [target] says, as a source for `CallService.publish` as SCREEN_AUDIO; apps that
+     * start playing later are taken in too. [OpenResult.Failed] where the platform cannot capture desktop sound
+     * (the share goes out silent). Owned like [open]'s sources.
+     */
+    public suspend fun openDesktopAudio(target: DesktopAudio): OpenResult
+
+    /**
      * Sends [source]'s frames to [frames] (a preview of a camera or our screen), on the media stack's decode thread,
      * until the subscription is closed or the source is. Null when [source] is closed or is not video. The native
      * track never leaves the core: it adds and removes the renderer in order with the track's own native calls.

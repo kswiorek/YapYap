@@ -265,17 +265,27 @@ internal class DefaultCallService(
     }
 
     override suspend fun publish(kind: SourceKind, source: LocalSourceId): PublishResult {
-        val watched = kind.watched
+        require(kind != SourceKind.MIC) { "The microphone opens with join; it is not published" }
         val result = ownMutex.withLock {
             val own = localCall.own.value ?: return@withLock PublishResult.Refused(PublishRefusal.NOT_IN_CALL)
             if (!media.isOpen(source)) return@withLock PublishResult.Refused(PublishRefusal.SOURCE_CLOSED)
+            if (kind == SourceKind.SCREEN_AUDIO && SourceKind.SCREEN !in published) {
+                return@withLock PublishResult.Refused(PublishRefusal.NO_SCREEN)
+            }
             require(source != mic && published.none { (other, it) -> it == source && other != kind }) {
                 "A source is published once: not the call's microphone, not under two kinds"
             }
             val previous = published[kind]
             published = published + (kind to source)
             if (previous != null && previous != source) media.closeSource(previous)
-            AppLog.info(LogComponent.CALLS, LogEvent.CALL_SOURCE_PUBLISHED, "Published to the call", mapOf("kind" to watched))
+            // A new screen's sound is its own: the old one's goes.
+            if (kind == SourceKind.SCREEN && previous != source) unpublishLocked(SourceKind.SCREEN_AUDIO)
+            AppLog.info(
+                LogComponent.CALLS,
+                LogEvent.CALL_SOURCE_PUBLISHED,
+                "Published to the call",
+                mapOf("kind" to kind)
+            )
             updateOwnLocked(own)
             PublishResult.Published
         }
@@ -286,12 +296,19 @@ internal class DefaultCallService(
     override suspend fun unpublish(kind: SourceKind) {
         require(kind != SourceKind.MIC) { "The microphone opens with join; it is not published" }
         ownMutex.withLock {
-            val source = published[kind] ?: return@withLock
-            published = published - kind
-            media.closeSource(source)
+            if (!unpublishLocked(kind)) return@withLock
+            if (kind == SourceKind.SCREEN) unpublishLocked(SourceKind.SCREEN_AUDIO)
             localCall.own.value?.let { updateOwnLocked(it) }
         }
         recompute()
+    }
+
+    /** Takes [kind] out of [published] and closes it; false when nothing was. Under [ownMutex]. */
+    private fun unpublishLocked(kind: SourceKind): Boolean {
+        val source = published[kind] ?: return false
+        published = published - kind
+        media.closeSource(source)
+        return true
     }
 
     override suspend fun watch(account: AccountId, kind: SourceKind) = setWatching(account, kind, on = true)
@@ -299,6 +316,7 @@ internal class DefaultCallService(
     override suspend fun stopWatching(account: AccountId, kind: SourceKind) = setWatching(account, kind, on = false)
 
     private suspend fun setWatching(account: AccountId, kind: SourceKind, on: Boolean) {
+        require(kind == SourceKind.CAMERA || kind == SourceKind.SCREEN) { "Only a camera or a screen is watched" }
         val source = kind.watched
         ownMutex.withLock {
             val own = localCall.own.value ?: return@withLock
@@ -548,7 +566,7 @@ internal class DefaultCallService(
 
     /**
      * Switches each received stream on when it comes from a device in our call: audio when it is heard here (not
-     * deafened, not muted for this user), a camera or screen while we watch it.
+     * deafened, not muted for this user), a camera or screen while we watch it, a screen's sound when both hold.
      */
     private fun switchStreamsLocked(own: OwnCall?) {
         val inCall = own?.let { remotes[it.roomId] }.orEmpty()
@@ -559,6 +577,8 @@ internal class DefaultCallService(
                     MediaRole.MIC -> !own.flags.deafened && !userMutedLocked(remote)
                     MediaRole.CAMERA -> own.watches(remote.account, WatchedSource.CAMERA)
                     MediaRole.SCREEN -> own.watches(remote.account, WatchedSource.SCREEN)
+                    MediaRole.SCREEN_AUDIO -> !own.flags.deafened && !userMutedLocked(remote) &&
+                            own.watches(remote.account, WatchedSource.SCREEN)
                 })
             }
         }.toMap()
@@ -641,13 +661,14 @@ internal class DefaultCallService(
                 MediaRole.MIC -> SourceKind.MIC
                 MediaRole.CAMERA -> SourceKind.CAMERA
                 MediaRole.SCREEN -> SourceKind.SCREEN
+                MediaRole.SCREEN_AUDIO -> SourceKind.SCREEN_AUDIO
             }
 
-        /** The watchable source [this] is; the microphone is not one. */
+        /** The watchable source [this] goes with (a screen's sound with its screen); the microphone is none. */
         val SourceKind.watched: WatchedSource
             get() = when (this) {
                 SourceKind.CAMERA -> WatchedSource.CAMERA
-                SourceKind.SCREEN -> WatchedSource.SCREEN
+                SourceKind.SCREEN, SourceKind.SCREEN_AUDIO -> WatchedSource.SCREEN
                 SourceKind.MIC -> throw IllegalArgumentException("The microphone opens with join; it is not published or watched")
             }
 

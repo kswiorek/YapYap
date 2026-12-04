@@ -357,6 +357,37 @@ class CallMediaRouterTest {
     }
 
     @Test
+    fun audioLevels_screenAudio_isNotSpeech() = routerTest { s, scope ->
+        s.webRtc.setSessionState(connected(peerDevice))
+        val mic = RemoteStreamId(Uuid.random())
+        val screenAudio = RemoteStreamId(Uuid.random())
+        fun inbound(stream: RemoteStreamId, level: Double) = WebRtcInboundRtpStats(
+            kind = WebRtcMediaKind.AUDIO,
+            trackId = null,
+            mid = null,
+            packetsReceived = 1,
+            packetsLost = 0,
+            audioLevel = level,
+            stream = stream,
+        )
+        s.webRtc.statsByPeer[peerDevice] = WebRtcConnectionStats(
+            selectedPair = null,
+            inbound = listOf(inbound(mic, 0.1), inbound(screenAudio, 0.9)),
+            outbound = emptyList(),
+            sources = emptyList(),
+        )
+        val handle = s.handles.handleOf(peerDevice)
+        s.router.runIn(scope)
+        s.webRtc.emitRemoteStream(WebRtcRemoteStreamEvent.Added(peerDevice, mic, WebRtcMediaKind.AUDIO, "mic"))
+        s.webRtc.emitRemoteStream(
+            WebRtcRemoteStreamEvent.Added(peerDevice, screenAudio, WebRtcMediaKind.AUDIO, "screen-audio"),
+        )
+        s.router.setRoutes(mapOf(source to setOf(handle)))
+
+        awaitUntil { s.router.audioLevels.value.byHandle[handle] == 0.1 }
+    }
+
+    @Test
     fun audioLevels_noMediaHandles_isNone() = routerTest { s, scope ->
         s.webRtc.setSessionState(connected(peerDevice))
         s.router.runIn(scope)

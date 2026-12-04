@@ -151,7 +151,22 @@ data class VoicePrefs(
     /** `MediaDeviceId.value` of the chosen camera; null (or one no longer connected) takes the first camera. */
     val cameraDevice: String? = null,
     val cameraQuality: CameraQuality = CameraQuality.HD,
+    /** The desktop sound a screen share carries: none, everything but YapYap, or the one app picked in the share dialog. */
+    val streamAudio: StreamAudio = StreamAudio.ALL_EXCEPT_YAPYAP,
 )
+
+/** Which desktop sound goes out with a screen share, saved by name. */
+@Serializable
+enum class StreamAudio {
+    @SerialName("off")
+    OFF,
+
+    @SerialName("all_except_yapyap")
+    ALL_EXCEPT_YAPYAP,
+
+    @SerialName("one_app")
+    ONE_APP,
+}
 
 /** The camera's capture format, saved by name; the core's [CaptureQuality] is what opens it. */
 @Serializable

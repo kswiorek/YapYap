@@ -1,5 +1,6 @@
 package org.yapyap.routing.call
 
+import dev.onvoid.webrtc.media.audio.CustomAudioSource
 import dev.onvoid.webrtc.media.video.CustomVideoSource
 import dev.onvoid.webrtc.media.video.NativeI420Buffer
 import dev.onvoid.webrtc.media.video.VideoFrame
@@ -38,6 +39,7 @@ import org.yapyap.orchestrator.runtime.call.CallParticipant
 import org.yapyap.orchestrator.runtime.call.DefaultCallService
 import org.yapyap.orchestrator.runtime.call.JoinResult
 import org.yapyap.orchestrator.runtime.call.LocalCallState
+import org.yapyap.orchestrator.runtime.call.PublishRefusal
 import org.yapyap.orchestrator.runtime.call.PublishResult
 import org.yapyap.orchestrator.runtime.call.SourceKind
 import org.yapyap.protocol.AccountId
@@ -86,10 +88,13 @@ import org.yapyap.transport.webrtc.transport.WebRtcTransport
 import org.yapyap.transport.webrtc.types.WebRtcMediaKind
 import org.yapyap.transport.webrtc.types.WebRtcRemoteStreamEvent
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.PI
+import kotlin.math.sin
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -359,6 +364,77 @@ class CallAudioLiveIntegrationTest {
                 withContext(NonCancellable) {
                     pushing?.cancelAndJoin()
                     frameScope.cancel()
+                    pair.close()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun twoNodes_call_watchedScreenCarriesItsSound() = runBlocking<Unit> {
+        withTimeout(300.seconds) {
+            val pair = startJoinedPair()
+            val aliceNode = pair.alice
+            val bobNode = pair.bob
+            val pushScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val pushing = mutableListOf<Job>()
+            try {
+                // Step 2: alice shares a synthetic screen with a synthetic tone as its sound.
+                val screen = CustomVideoSource()
+                val screenLocal = addSyntheticVideo(aliceNode, MediaRole.SCREEN.trackId, screen)
+                pushing += pushScope.launch { pushMovingFrames(screen) }
+                val sound = CustomAudioSource()
+                val soundLocal = addSyntheticAudio(aliceNode, MediaRole.SCREEN_AUDIO.trackId, sound)
+                pushing += pushScope.launch { pushTone(sound) }
+
+                // Step 3: the sound is refused before its screen, and published with it.
+                assertEquals(
+                    PublishResult.Refused(PublishRefusal.NO_SCREEN),
+                    aliceNode.service.publish(SourceKind.SCREEN_AUDIO, soundLocal),
+                )
+                assertEquals(PublishResult.Published, aliceNode.service.publish(SourceKind.SCREEN, screenLocal))
+                assertEquals(PublishResult.Published, aliceNode.service.publish(SourceKind.SCREEN_AUDIO, soundLocal))
+
+                // Step 4: watching the screen brings its sound, with its role, switched on, and packets flow.
+                bobNode.service.watch(ALICE_ACCOUNT, SourceKind.SCREEN)
+                val soundAtBob = assertNotNull(
+                    withTimeoutOrNull(60.seconds) {
+                        pair.bobEvents.awaitStreamFrom(
+                            ALICE_DEVICE,
+                            WebRtcMediaKind.AUDIO,
+                            MediaRole.SCREEN_AUDIO.trackId
+                        )
+                    },
+                    "bob received no screen sound from alice within 60 s",
+                )
+                awaitTrue("alice's screen sound listed for bob's call", 10.seconds) {
+                    bobNode.service.current.value?.peers?.any {
+                        it.device == ALICE_DEVICE && it.streams[SourceKind.SCREEN_AUDIO] == soundAtBob.stream
+                    } == true
+                }
+                val bobSound = assertNotNull(bobNode.media.remoteTrack(soundAtBob.stream))
+                awaitTrue("bob's screen sound from alice enabled while watched", 10.seconds) { bobSound.enabled }
+                val before = bobNode.packetsReceived(ALICE_DEVICE, soundAtBob.stream)
+                awaitTrue("packets of alice's screen sound reach bob", 20.seconds) {
+                    runBlocking { bobNode.packetsReceived(ALICE_DEVICE, soundAtBob.stream) } > before + 50
+                }
+
+                // Step 5: stopping the watch switches the sound off with the screen.
+                bobNode.service.stopWatching(ALICE_ACCOUNT, SourceKind.SCREEN)
+                awaitTrue("bob's screen sound from alice disabled after stopping the watch", 10.seconds) {
+                    !bobSound.enabled
+                }
+
+                // Step 6: unpublishing the screen closes its sound too.
+                pushing.forEach { it.cancelAndJoin() }
+                aliceNode.service.unpublish(SourceKind.SCREEN)
+                assertEquals(emptyMap(), aliceNode.service.current.value?.self?.published)
+                assertFalse(aliceNode.media.isOpen(soundLocal), "alice's screen sound still open after the screen went")
+                println("CallAudioLiveIntegrationTest: screen sound carried to a watcher and closed with its screen")
+            } finally {
+                withContext(NonCancellable) {
+                    pushing.forEach { it.cancelAndJoin() }
+                    pushScope.cancel()
                     pair.close()
                 }
             }
@@ -664,6 +740,54 @@ private suspend fun Channel<WebRtcRemoteStreamEvent>.awaitVideoFrom(
         ) return event
     }
 }
+
+/** Takes events until a [kind] stream from [peer] with track id [trackId] is added, skipping any other event. */
+private suspend fun Channel<WebRtcRemoteStreamEvent>.awaitStreamFrom(
+    peer: PeerId,
+    kind: WebRtcMediaKind,
+    trackId: String,
+): WebRtcRemoteStreamEvent.Added {
+    while (true) {
+        val event = receive()
+        if (event is WebRtcRemoteStreamEvent.Added && event.peer == peer && event.kind == kind && event.trackId == trackId) {
+            return event
+        }
+    }
+}
+
+/** The packets this node received of [stream] from [peer], as the transport counts them now; 0 before any. */
+private suspend fun Node.packetsReceived(peer: PeerId, stream: RemoteStreamId): Long =
+    webRtc.stats(peer)?.inbound?.firstOrNull { it.stream == stream }?.packetsReceived ?: 0
+
+/** Adds [source] to [node]'s media as an audio track named [trackId]; the track is disposed with the source. */
+private fun addSyntheticAudio(node: Node, trackId: String, source: CustomAudioSource): LocalSourceId {
+    val track = node.native.factory.createAudioTrack(trackId, source)
+    return node.media.addLocal(
+        JvmAudioTrack(track, onDispose = {
+            track.dispose()
+            source.dispose()
+        })
+    )
+}
+
+/** Pushes a 440 Hz tone into [source], 10 ms at a time, until cancelled; cancel it before the source is closed. */
+private suspend fun pushTone(source: CustomAudioSource) {
+    var sample = 0L
+    val block = ByteArray(TONE_FRAMES * 4)
+    while (true) {
+        for (i in 0 until TONE_FRAMES) {
+            val value = (8000 * sin(2 * PI * 440 * sample++ / 48000)).toInt()
+            for (channel in 0..1) {
+                block[4 * i + 2 * channel] = value.toByte()
+                block[4 * i + 2 * channel + 1] = (value shr 8).toByte()
+            }
+        }
+        source.pushAudio(block, 16, 48000, 2, TONE_FRAMES)
+        delay(10.milliseconds)
+    }
+}
+
+private const val TONE_FRAMES = 480
 
 /** This node's view of [account] in [room]'s call, or null when it is not listed there. */
 private fun Node.participant(room: RoomId, account: AccountId): CallParticipant? =

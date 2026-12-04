@@ -55,10 +55,35 @@ public sealed interface OpenResult {
 
     /** The device is there but could not be opened, e.g. another program holds it. */
     public data object Failed : OpenResult
+
+    /** The user dismissed the system's picker (a Wayland portal dialog) without choosing; nothing was opened. */
+    public data object Cancelled : OpenResult
 }
+
+/** [MediaNative] asked the system's picker for a screen, and the user dismissed it. */
+internal class ScreenPickCancelledException : Exception("The screen picker was dismissed")
 
 /** [MediaNative] found no connected device behind [device]. */
 internal class MediaDeviceGoneException(device: MediaDeviceId) : Exception("No connected device $device")
+
+/** An app's id for [DesktopAudio.App], from [Media.listAudioApps]: opaque, and good only on this device for this run. */
+public data class AudioAppId(val value: String) {
+    init {
+        require(value.isNotBlank()) { "AudioAppId must not be blank" }
+    }
+}
+
+/** An app playing sound, as [Media.listAudioApps] found it. */
+public data class AudioApp(val id: AudioAppId, val name: String)
+
+/** What a screen share's sound captures (docs/av/plan.md 3.13). */
+public sealed interface DesktopAudio {
+    /** Everything playing except YapYap: our own playout of the call would echo back to the others. */
+    public data object AllButOurs : DesktopAudio
+
+    /** One app, with the processes it started; nothing while it plays nothing. */
+    public data class App(val app: AudioAppId) : DesktopAudio
+}
 
 /** Audio processing for a captured source; all on by default, as calls want them. */
 public data class AudioOptions(

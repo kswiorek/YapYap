@@ -84,6 +84,9 @@ public enum class SourceKind {
     MIC,
     CAMERA,
     SCREEN,
+
+    /** A screen share's sound: published after its [SCREEN] and gone with it, sent to whoever watches the screen. */
+    SCREEN_AUDIO,
 }
 
 public sealed interface PublishResult {
@@ -98,6 +101,9 @@ public enum class PublishRefusal {
 
     /** The source is closed (or was never opened); it stays the caller's to forget. */
     SOURCE_CLOSED,
+
+    /** [SourceKind.SCREEN_AUDIO] while no screen is published: a share's sound goes only with its screen. */
+    NO_SCREEN,
 }
 
 public sealed interface JoinResult {

@@ -6,10 +6,14 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.yapyap.gui.prefs.StreamAudio
 import org.yapyap.gui.prefs.UiPreferencesController
 import org.yapyap.gui.prefs.VoicePrefs
+import org.yapyap.media.AudioApp
+import org.yapyap.media.AudioAppId
 import org.yapyap.media.AudioOptions
 import org.yapyap.media.CaptureQuality
+import org.yapyap.media.DesktopAudio
 import org.yapyap.media.Media
 import org.yapyap.media.MediaDevice
 import org.yapyap.media.MediaDeviceId
@@ -103,17 +107,38 @@ class CallControllerTest {
         override val devices = MutableStateFlow<List<MediaDevice>>(emptyList())
         val playoutDevices = mutableListOf<MediaDeviceId?>()
 
+        /** Every source closed, in order. */
+        val closed = mutableListOf<LocalSourceId>()
+
+        /** What [open] answers, for the screen being shared. */
+        var screenResult: OpenResult = OpenResult.Failed
+
+        /** What [openDesktopAudio] answers. */
+        var soundResult: OpenResult = OpenResult.Failed
+
+        /** Every desktop sound asked for, in order. */
+        val desktopTargets = mutableListOf<DesktopAudio>()
+
         override suspend fun micTest(audio: AudioOptions): MicTest? = null
 
         override suspend fun listScreens(): List<MediaDevice> = emptyList()
 
-        override suspend fun open(device: MediaDeviceId, quality: CaptureQuality): OpenResult = OpenResult.Failed
+        override suspend fun listAudioApps(): List<AudioApp> = emptyList()
+
+        override suspend fun open(device: MediaDeviceId, quality: CaptureQuality): OpenResult = screenResult
+
+        override suspend fun openDesktopAudio(target: DesktopAudio): OpenResult {
+            desktopTargets += target
+            return soundResult
+        }
 
         override fun showVideo(source: LocalSourceId, frames: (VideoFrame) -> Unit): VideoSubscription? = null
 
         override fun showVideo(stream: RemoteStreamId, frames: (VideoFrame) -> Unit): VideoSubscription? = null
 
-        override fun close(source: LocalSourceId) = Unit
+        override fun close(source: LocalSourceId) {
+            closed += source
+        }
 
         override suspend fun setPlayoutDevice(device: MediaDeviceId?) {
             playoutDevices += device
@@ -331,5 +356,113 @@ class CallControllerTest {
             listOf(Triple(alice, SourceKind.CAMERA, true), Triple(alice, SourceKind.CAMERA, false)),
             service.watches,
         )
+    }
+
+    @Test
+    fun shareScreen_streamSoundAllButYapYap_publishesScreenThenDesktopSound() = runTest {
+        val service = RecordingCallService()
+        service.current.value = call()
+        val media = RecordingMedia()
+        val screen = LocalSourceId(Uuid.random())
+        val sound = LocalSourceId(Uuid.random())
+        media.screenResult = OpenResult.Opened(screen)
+        media.soundResult = OpenResult.Opened(sound)
+        val prefs = newPrefs()
+        prefs.updateVoice { copy(streamAudio = StreamAudio.ALL_EXCEPT_YAPYAP) }
+        newController(service, media, prefs).shareScreen(MediaDeviceId("screen-1"))
+        runCurrent()
+
+        assertEquals(listOf<DesktopAudio>(DesktopAudio.AllButOurs), media.desktopTargets)
+        assertEquals(
+            listOf<Pair<SourceKind, LocalSourceId?>>(SourceKind.SCREEN to screen, SourceKind.SCREEN_AUDIO to sound),
+            service.publishes,
+        )
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test
+    fun shareScreen_pickerDismissed_publishesNothingAndSaysNothing() = runTest {
+        val service = RecordingCallService()
+        service.current.value = call()
+        val media = RecordingMedia()
+        media.screenResult = OpenResult.Cancelled
+        val prefs = newPrefs()
+        prefs.updateVoice { copy(streamAudio = StreamAudio.ALL_EXCEPT_YAPYAP) }
+        newController(service, media, prefs).shareScreen(MediaDeviceId("screen-1"))
+        runCurrent()
+
+        assertTrue(service.publishes.isEmpty())
+        assertEquals(emptyList<DesktopAudio>(), media.desktopTargets)
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test
+    fun shareScreen_streamSoundOff_opensNoDesktopSound() = runTest {
+        val service = RecordingCallService()
+        service.current.value = call()
+        val media = RecordingMedia()
+        val screen = LocalSourceId(Uuid.random())
+        media.screenResult = OpenResult.Opened(screen)
+        val prefs = newPrefs()
+        prefs.updateVoice { copy(streamAudio = StreamAudio.OFF) }
+        newController(service, media, prefs).shareScreen(MediaDeviceId("screen-1"), AudioAppId("app-1"))
+        runCurrent()
+
+        assertEquals(emptyList<DesktopAudio>(), media.desktopTargets)
+        assertEquals(listOf<Pair<SourceKind, LocalSourceId?>>(SourceKind.SCREEN to screen), service.publishes)
+    }
+
+    @Test
+    fun shareScreen_streamSoundOneApp_opensChosenApp() = runTest {
+        val service = RecordingCallService()
+        service.current.value = call()
+        val media = RecordingMedia()
+        val screen = LocalSourceId(Uuid.random())
+        val sound = LocalSourceId(Uuid.random())
+        media.screenResult = OpenResult.Opened(screen)
+        media.soundResult = OpenResult.Opened(sound)
+        val prefs = newPrefs()
+        prefs.updateVoice { copy(streamAudio = StreamAudio.ONE_APP) }
+        newController(service, media, prefs).shareScreen(MediaDeviceId("screen-1"), AudioAppId("app-1"))
+        runCurrent()
+
+        assertEquals(listOf<DesktopAudio>(DesktopAudio.App(AudioAppId("app-1"))), media.desktopTargets)
+        assertEquals(
+            listOf<Pair<SourceKind, LocalSourceId?>>(SourceKind.SCREEN to screen, SourceKind.SCREEN_AUDIO to sound),
+            service.publishes,
+        )
+    }
+
+    @Test
+    fun shareScreen_streamSoundOneAppWithoutApp_opensNoDesktopSound() = runTest {
+        val service = RecordingCallService()
+        service.current.value = call()
+        val media = RecordingMedia()
+        media.screenResult = OpenResult.Opened(LocalSourceId(Uuid.random()))
+        val prefs = newPrefs()
+        prefs.updateVoice { copy(streamAudio = StreamAudio.ONE_APP) }
+        newController(service, media, prefs).shareScreen(MediaDeviceId("screen-1"), null)
+        runCurrent()
+
+        assertEquals(emptyList<DesktopAudio>(), media.desktopTargets)
+        assertEquals(1, service.publishes.size)
+    }
+
+    @Test
+    fun shareScreen_desktopSoundFailed_keepsScreenAndReportsError() = runTest {
+        val service = RecordingCallService()
+        service.current.value = call()
+        val media = RecordingMedia()
+        val screen = LocalSourceId(Uuid.random())
+        media.screenResult = OpenResult.Opened(screen)
+        media.soundResult = OpenResult.Failed
+        val prefs = newPrefs()
+        prefs.updateVoice { copy(streamAudio = StreamAudio.ALL_EXCEPT_YAPYAP) }
+        newController(service, media, prefs).shareScreen(MediaDeviceId("screen-1"))
+        runCurrent()
+
+        assertEquals(listOf<Pair<SourceKind, LocalSourceId?>>(SourceKind.SCREEN to screen), service.publishes)
+        assertEquals(emptyList<LocalSourceId>(), media.closed)
+        assertEquals(1, errors.size)
     }
 }

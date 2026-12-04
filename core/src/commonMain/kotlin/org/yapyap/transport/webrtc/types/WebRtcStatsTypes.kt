@@ -1,5 +1,6 @@
 package org.yapyap.transport.webrtc.types
 
+import org.yapyap.protocol.RemoteStreamId
 import kotlin.time.Duration
 
 /**
@@ -38,6 +39,8 @@ internal data class WebRtcInboundRtpStats(
     val packetsLost: Long,
     /** The received audio's level, 0.0 (silence) to 1.0 (full scale); null for video. */
     val audioLevel: Double?,
+    /** The stream it is, as the media service named it on arrival; null when the track is not known (yet). */
+    val stream: RemoteStreamId? = null,
 )
 
 /** A stream we send, with what the receiver reported back about it. */

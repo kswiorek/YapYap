@@ -49,7 +49,10 @@ internal data class CallFlags(
 internal enum class MediaRole(val trackId: String) {
     MIC("mic"),
     CAMERA("camera"),
-    SCREEN("screen");
+    SCREEN("screen"),
+
+    /** A screen share's sound: sent and watched with its [SCREEN]. */
+    SCREEN_AUDIO("screen-audio");
 
     companion object {
         /** The role a received track's id names; null for an id no role uses. */

@@ -59,6 +59,7 @@ import org.yapyap.gui.media.Video
 import org.yapyap.gui.media.VideoView
 import org.yapyap.gui.media.show
 import org.yapyap.gui.prefs.CameraQuality
+import org.yapyap.gui.prefs.StreamAudio
 import org.yapyap.gui.prefs.VoicePrefs
 import org.yapyap.gui.prefs.audioOptions
 import org.yapyap.gui.session.ToastKind
@@ -115,6 +116,11 @@ import yapyap.composeapp.generated.resources.settings_voice_ptt_key
 import yapyap.composeapp.generated.resources.settings_voice_ptt_key_desc
 import yapyap.composeapp.generated.resources.settings_voice_ptt_none
 import yapyap.composeapp.generated.resources.settings_voice_ptt_press
+import yapyap.composeapp.generated.resources.settings_voice_stream_all
+import yapyap.composeapp.generated.resources.settings_voice_stream_audio
+import yapyap.composeapp.generated.resources.settings_voice_stream_audio_desc
+import yapyap.composeapp.generated.resources.settings_voice_stream_off
+import yapyap.composeapp.generated.resources.settings_voice_stream_one
 import kotlin.math.sqrt
 
 /** Microphone, speaker, camera, audio processing and push-to-talk. Only writes [VoicePrefs]; the call applies them. */
@@ -158,6 +164,20 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
             options = listOf("360p" to CameraQuality.SD, "720p" to CameraQuality.HD),
             selected = voice.cameraQuality,
             onSelect = { quality -> updateVoice(session) { it.copy(cameraQuality = quality) } },
+        )
+    }
+    SettingsRow(
+        stringResource(Res.string.settings_voice_stream_audio),
+        stringResource(Res.string.settings_voice_stream_audio_desc)
+    ) {
+        YapChipChoice(
+            options = listOf(
+                stringResource(Res.string.settings_voice_stream_off) to StreamAudio.OFF,
+                stringResource(Res.string.settings_voice_stream_all) to StreamAudio.ALL_EXCEPT_YAPYAP,
+                stringResource(Res.string.settings_voice_stream_one) to StreamAudio.ONE_APP,
+            ),
+            selected = voice.streamAudio,
+            onSelect = { mode -> updateVoice(session) { it.copy(streamAudio = mode) } },
         )
     }
     CameraTestSection(session, runtime, voice.cameraDevice, voice.cameraQuality)
@@ -294,6 +314,11 @@ private fun CameraTestSection(session: YapSession, runtime: OrchestratorRuntime,
             OpenResult.Failed -> {
                 wanted = false
                 session.showToast(getString(Res.string.settings_voice_camera_failed), ToastKind.Error)
+                return@LaunchedEffect
+            }
+            // A camera has no system picker to dismiss.
+            OpenResult.Cancelled -> {
+                wanted = false
                 return@LaunchedEffect
             }
         }

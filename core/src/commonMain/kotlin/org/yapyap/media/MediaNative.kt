@@ -31,10 +31,25 @@ internal interface MediaNative : AutoCloseable {
      * Opens [device], a camera from [devices] or a screen or window from [screens], as a local video track on the
      * engine's factory, whose id is the role's ([org.yapyap.protocol.envelopes.MediaRole.CAMERA] or `SCREEN`):
      * a camera at its closest format at or below [quality], a screen at most [quality]'s size and frame rate.
-     * Closing the track stops the capture. Throws [MediaDeviceGoneException] when [device] is not there any more,
-     * and otherwise when it cannot be opened.
+     * Closing the track stops the capture. A screen behind the system's picker (Wayland) returns once the user picked
+     * one, throwing [ScreenPickCancelledException] when they dismissed it. Throws [MediaDeviceGoneException] when
+     * [device] is not there any more, and otherwise when it cannot be opened.
      */
     suspend fun openVideo(device: MediaDeviceId, quality: CaptureQuality): WebRtcMedia.VideoTrack
+
+    /** The apps playing sound now, our own process left out; blocks on the audio system. Empty without capture. */
+    fun audioApps(): List<AudioApp>
+
+    /**
+     * Opens the desktop's sound as [target] says, as a local audio track on the engine's factory whose id is
+     * [org.yapyap.protocol.envelopes.MediaRole.SCREEN_AUDIO]'s. The audio module records only the microphone, so
+     * this is our own capture pushed into the track. Closing the track stops the capture. Blocks on the audio
+     * system; throws where the platform cannot capture desktop sound, or when it fails.
+     */
+    fun openDesktopAudio(target: DesktopAudio): WebRtcMedia.AudioTrack
+
+    /** Runs [change] while no pushed source ([openDesktopAudio]) delivers audio; see `MediaTracks.changingSenders`. */
+    suspend fun <T> changingSenders(change: suspend () -> T): T
 
     /**
      * Starts handing [track]'s frames to [frames] on the platform's decode thread; the returned call stops them.

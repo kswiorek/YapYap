@@ -235,7 +235,9 @@ edge case, since this is history for the user, not state:
   same role (a new share, a reopened microphone) takes the sender over with `replaceTrack`, since libwebrtc names
   a second sender of one track id at random, which would hide its role. The receiver shows a received camera or
   screen only while it watches it.
-- **Which track is which:** the native tracks are created with our own ids (`mic`, `camera`, `screen`), and the
+- **Which track is which:** the native tracks are created with our own ids (`mic`, `camera`, `screen`, and
+  `screen-audio` for a screen share's sound, which goes to the screen's watchers and plays only while they watch
+  it), and the
   receiver tells camera from screen by the sender's track id, read from the remote description: the received
   track's transceiver `mid`, then that media section's `a=msid:<stream> <track>` (§13.1). The received track's own
   id is not used: it is the random one of this side's transceiver whenever that transceiver took the remote

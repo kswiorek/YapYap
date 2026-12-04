@@ -71,6 +71,9 @@ internal class FakeMediaNative : MediaNative {
     /** Set by a test to make [openVideo] fail the way webrtc-java's natives do: a plain [Error]. */
     var cameraNativeError: Boolean = false
 
+    /** Set by a test to make [openVideo] answer as a dismissed system picker does. */
+    var screenPickCancelled: Boolean = false
+
     /** Set by a test to hold [openVideo] until it completes. */
     var cameraGate: CompletableDeferred<Unit>? = null
 
@@ -80,8 +83,26 @@ internal class FakeMediaNative : MediaNative {
         if (cameraGone) throw MediaDeviceGoneException(device)
         if (cameraFails) throw IllegalStateException("camera busy")
         if (cameraNativeError) throw Error("Unhandled Exception")
+        if (screenPickCancelled) throw ScreenPickCancelledException()
         return FakeTrack("camera", WebRtcMedia.TrackType.VIDEO).also { openedCameras += it }
     }
+
+    /** What [audioApps] lists; set by a test. */
+    var audioAppList: List<AudioApp> = emptyList()
+
+    override fun audioApps(): List<AudioApp> = audioAppList
+
+    /** Every [openDesktopAudio] target, in call order; [desktopAudioFails] makes it throw. */
+    val desktopAudioOpens = mutableListOf<DesktopAudio>()
+    var desktopAudioFails: Boolean = false
+
+    override fun openDesktopAudio(target: DesktopAudio): WebRtcMedia.AudioTrack {
+        desktopAudioOpens += target
+        if (desktopAudioFails) throw UnsupportedOperationException("no desktop sound here")
+        return FakeTrack("screen-audio")
+    }
+
+    override suspend fun <T> changingSenders(change: suspend () -> T): T = change()
 
     /** The renderers on each track now, as [addVideoSink] added and its stop removed them. */
     val sinks = mutableMapOf<WebRtcMedia.VideoTrack, MutableList<(VideoFrame) -> Unit>>()
