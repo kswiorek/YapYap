@@ -134,6 +134,11 @@ internal sealed interface SystemPayload {
         }
     }
 
+    /**
+     * One device's place in a call (docs/av/design.md §4.1). [sentAtMillis] is the sender's clock when it sent
+     * this: presence takes Tor or WebRTC, so one can overtake an older one, and the receiver keeps the newest by
+     * comparing it with the same device's earlier ones only (no skew between devices).
+     */
     data class CallPresence(
         val roomId: RoomId,
         val state: CallPresenceState,
@@ -141,6 +146,7 @@ internal sealed interface SystemPayload {
         val flags: CallFlags,
         val watching: List<CallWatch>,
         val intervalMillis: Int,
+        val sentAtMillis: Long,
     ) : SystemPayload {
         init {
             require(joinedAgoMillis >= 0) { "joinedAgoMillis must be >= 0" }
@@ -152,7 +158,7 @@ internal sealed interface SystemPayload {
         override val kind: SystemEnvelopeKind = SystemEnvelopeKind.CALL_PRESENCE
 
         override fun encode(): ByteArray {
-            val writer = ByteWriter(1 + Uuid.SIZE_BYTES + 1 + 8 + 1 + 4 + watching.sumOf { 2 + it.account.id.length + 1 } + 4)
+            val writer = ByteWriter(1 + Uuid.SIZE_BYTES + 1 + 8 + 1 + 4 + watching.sumOf { 2 + it.account.id.length + 1 } + 4 + 8)
             writer.writeByte(kind.wireValue)
             writer.writeUuid(roomId.value)
             writer.writeByte(state.wireValue)
@@ -164,6 +170,7 @@ internal sealed interface SystemPayload {
                 writer.writeByte(it.toWire())
             }
             writer.writeInt(intervalMillis)
+            writer.writeLong(sentAtMillis)
             return writer.toByteArray()
         }
 
@@ -187,6 +194,7 @@ internal sealed interface SystemPayload {
                     },
                 )
                 val intervalMillis = reader.readInt()
+                val sentAtMillis = reader.readLong()
                 reader.requireFullyRead()
                 return CallPresence(
                     roomId = roomId,
@@ -195,6 +203,7 @@ internal sealed interface SystemPayload {
                     flags = flags,
                     watching = watching,
                     intervalMillis = intervalMillis,
+                    sentAtMillis = sentAtMillis,
                 )
             }
         }

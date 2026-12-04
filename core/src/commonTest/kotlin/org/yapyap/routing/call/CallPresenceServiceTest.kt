@@ -134,6 +134,7 @@ class CallPresenceServiceTest {
         flags = CallFlags(),
         watching = emptyList(),
         intervalMillis = 15_000,
+        sentAtMillis = 1_000L,
     )
 
     private fun decodedPresence(envelope: BinaryEnvelope): SystemPayload.CallPresence =

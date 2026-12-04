@@ -20,7 +20,9 @@ import org.jetbrains.compose.resources.getString
 import org.yapyap.gui.prefs.UiPreferencesController
 import org.yapyap.gui.prefs.audioOptions
 import org.yapyap.gui.session.runGuarded
+import org.yapyap.media.CaptureQuality
 import org.yapyap.media.Media
+import org.yapyap.media.MediaDevice
 import org.yapyap.media.MediaDeviceId
 import org.yapyap.media.MediaDeviceKind
 import org.yapyap.media.OpenResult
@@ -43,6 +45,8 @@ import yapyap.composeapp.generated.resources.call_camera_none
 import yapyap.composeapp.generated.resources.call_failed
 import yapyap.composeapp.generated.resources.call_refused_not_member
 import yapyap.composeapp.generated.resources.call_refused_room_gone
+import yapyap.composeapp.generated.resources.call_share_failed
+import yapyap.composeapp.generated.resources.call_share_gone
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
@@ -199,6 +203,29 @@ class CallController(
         (accounts - watched).forEach { calls.watch(it, SourceKind.CAMERA) }
         (watched - accounts).forEach { calls.stopWatching(it, SourceKind.CAMERA) }
     }
+
+    /** The screens and windows that can be shared now, for the picker. */
+    suspend fun listScreens(): List<MediaDevice> = media.listScreens()
+
+    /** Shares [device] (from [listScreens]) in the current call, replacing a share already running. */
+    fun shareScreen(device: MediaDeviceId) = act {
+        if (current.value == null) return@act
+        when (val opened = media.open(device, CaptureQuality.FHD)) {
+            is OpenResult.Opened -> if (calls.publish(SourceKind.SCREEN, opened.source) is PublishResult.Refused) {
+                media.close(opened.source)
+            }
+
+            OpenResult.DeviceGone -> onError(getString(Res.string.call_share_gone))
+            OpenResult.Failed -> onError(getString(Res.string.call_share_failed))
+        }
+    }
+
+    fun stopSharing() = act { calls.unpublish(SourceKind.SCREEN) }
+
+    /** "Watch stream": [account]'s screen is sent here and shown until [stopWatchingStream]. */
+    fun watchStream(account: AccountId) = act { calls.watch(account, SourceKind.SCREEN) }
+
+    fun stopWatchingStream(account: AccountId) = act { calls.stopWatching(account, SourceKind.SCREEN) }
 
     /** A received camera or screen to render; null once it ended. */
     fun remoteVideo(stream: RemoteStreamId): WebRtcMedia.VideoTrack? = media.remoteTrack(stream) as? WebRtcMedia.VideoTrack

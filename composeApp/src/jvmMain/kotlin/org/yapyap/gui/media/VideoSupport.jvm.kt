@@ -1,5 +1,6 @@
 package org.yapyap.gui.media
 
+import com.sun.jna.NativeLibrary
 import io.github.kdroidfilter.composemediaplayer.VideoPlayerState
 
 /**
@@ -31,3 +32,19 @@ private val available: Boolean by lazy {
 }
 
 actual fun videoPlaybackAvailable(): Boolean = available
+
+/**
+ * GStreamer traps SIGSEGV while it loads a plugin and exits the process (status 255) when one arrives. In a JVM
+ * that trap is wrong: the JVM raises and handles SIGSEGV itself all the time (safepoints, null checks), so one
+ * landing while a chat's video embed loads its plugins killed the app. Turned off once at startup, before any
+ * video (embed, poster or player) loads GStreamer; a plugin that really crashes then shows as a JVM crash with its
+ * report. Only Linux plays video through GStreamer; without it this does nothing.
+ */
+fun disableGstreamerSegtrap() {
+    if ("linux" !in System.getProperty("os.name").orEmpty().lowercase()) return
+    try {
+        NativeLibrary.getInstance("gstreamer-1.0").getFunction("gst_segtrap_set_enabled").invokeVoid(arrayOf(0))
+    } catch (_: UnsatisfiedLinkError) {
+        // No GStreamer.
+    }
+}

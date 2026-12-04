@@ -93,6 +93,9 @@ internal class DefaultCallService(
     private val remotes = mutableMapOf<RoomId, MutableMap<CallHandle, Remote>>()
     private val roomTypes = mutableMapOf<RoomId, RoomType>()
     private val declined = mutableSetOf<RoomId>()
+
+    // The send time (the sender's clock) of the newest presence applied from each device: an older one is stale.
+    private val lastSentAt = mutableMapOf<CallHandle, Long>()
     private var selfMuted = false
     private var selfDeafened = false
     private var transmitting = true
@@ -157,6 +160,7 @@ internal class DefaultCallService(
             remotes.clear()
             roomTypes.clear()
             declined.clear()
+            lastSentAt.clear()
             streamsEnabled.clear()
         }
         callsFlow.value = emptyMap()
@@ -373,6 +377,20 @@ internal class DefaultCallService(
     private suspend fun onPresence(event: CallInbound.Presence) {
         val presence = event.presence
         val roomId = presence.roomId
+        // Presence takes Tor or WebRTC, whichever is open, so a newer one can overtake an older: newest wins.
+        val stale = mutex.withLock {
+            val last = lastSentAt[event.handle]
+            (last != null && presence.sentAtMillis < last).also { if (!it) lastSentAt[event.handle] = presence.sentAtMillis }
+        }
+        if (stale) {
+            AppLog.debug(
+                LogComponent.CALLS,
+                LogEvent.CALL_PRESENCE_DROPPED,
+                "Stale call presence dropped",
+                mapOf("roomId" to roomId, "account" to event.account),
+            )
+            return
+        }
         if (presence.state == CallPresenceState.LEFT) {
             mutex.withLock { remotes[roomId]?.remove(event.handle) }
             return

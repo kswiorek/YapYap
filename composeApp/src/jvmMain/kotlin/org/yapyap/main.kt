@@ -50,6 +50,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.files.Path
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.YapMark
+import org.yapyap.gui.media.disableGstreamerSegtrap
 import org.yapyap.gui.platform.PrefsFile
 import org.yapyap.gui.platform.loadAppIcon
 import org.yapyap.gui.session.DESKTOP_ARGS_USAGE
@@ -118,6 +119,7 @@ fun main(args: Array<String>) {
         System.err.println(e.message)
         return
     }
+    disableGstreamerSegtrap()
     // Before anything touches AWT: the toolkit, the app id and the render path are read when AWT loads.
     val wayland = preferWaylandToolkit()
     val dataDir: Path = cli.dataDir?.let(::Path) ?: resolveDataDirectory()

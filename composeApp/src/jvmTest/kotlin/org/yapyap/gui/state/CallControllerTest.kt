@@ -103,6 +103,8 @@ class CallControllerTest {
 
         override suspend fun micTest(audio: AudioOptions): MicTest? = null
 
+        override suspend fun listScreens(): List<MediaDevice> = emptyList()
+
         override suspend fun open(device: MediaDeviceId, quality: CaptureQuality): OpenResult = OpenResult.Failed
 
         override fun localTrack(source: LocalSourceId): WebRtcMedia.Track? = null

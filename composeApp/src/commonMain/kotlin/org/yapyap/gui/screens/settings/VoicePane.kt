@@ -40,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.Check
+import compose.icons.fontawesomeicons.solid.Desktop
 import compose.icons.fontawesomeicons.solid.Microphone
 import compose.icons.fontawesomeicons.solid.Video
 import compose.icons.fontawesomeicons.solid.VolumeUp
@@ -352,6 +353,7 @@ private fun DevicePicker(
         MediaDeviceKind.MIC -> FontAwesomeIcons.Solid.Microphone
         MediaDeviceKind.SPEAKER -> FontAwesomeIcons.Solid.VolumeUp
         MediaDeviceKind.CAMERA -> FontAwesomeIcons.Solid.Video
+        MediaDeviceKind.SCREEN, MediaDeviceKind.WINDOW -> FontAwesomeIcons.Solid.Desktop
     }
     val defaultLabel = stringResource(Res.string.settings_voice_default)
     val buttonText = if (selectedId == null) {

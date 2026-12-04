@@ -113,6 +113,8 @@ kotlin {
             // gestures, moving partly off screen). Every call is guarded, so another JDK falls back.
             implementation(libs.jbr.api)
             implementation(libs.ktor.client.java)
+            // Calls into GStreamer before the video player loads it (VideoSupport.jvm.kt).
+            implementation(libs.jna)
             // Linux desktop integration: notifications and the XDG portal file dialogs.
             implementation(libs.dbus.java.core)
             implementation(libs.dbus.java.transport.native.unixsocket)

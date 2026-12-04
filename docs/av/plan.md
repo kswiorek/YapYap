@@ -203,6 +203,12 @@ steps:
 **3.12 Screen share.** Screen and window devices, the Wayland portal entry, Go Live, `streaming` flag, "Watch
 stream", the watchers list. `screenShare` flag on.
 Done when: a desktop screen share reaches a watcher on another node, on X11 and on Wayland.
+Built: `Media.listScreens` (screens and windows on demand; on Wayland one portal placeholder per kind),
+`open(…, CaptureQuality.FHD)` publishing as `SCREEN`, the share picker, LIVE badges, "Watch stream", the stream
+view and our own share with its watchers. The opt-in live test covers a synthetic screen reaching a watcher with
+its role, the watchers list and stopping; the real portal and X11 capture are checked by hand. Fixed on the way:
+a race reading the native remote description (now kept as text), presence overtaking itself across Tor and WebRTC
+(`CallPresence.sentAtMillis`, newest wins per device), and a polite rollback that never re-offered.
 
 ### Later
 

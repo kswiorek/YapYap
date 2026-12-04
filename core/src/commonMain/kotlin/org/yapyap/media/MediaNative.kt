@@ -24,13 +24,17 @@ internal interface MediaNative : AutoCloseable {
      */
     suspend fun openMic(options: AudioOptions): WebRtcMedia.AudioTrack
 
+    /** The screens and windows that can be shared now; blocks on the platform's window system. */
+    fun screens(): List<MediaDevice>
+
     /**
-     * Opens the camera [device] as a local video track whose id is [org.yapyap.protocol.envelopes.MediaRole.CAMERA]'s,
-     * built on the engine's factory, captured at the closest format at or below [quality]. Closing the track stops
-     * the capture. Throws [MediaDeviceGoneException] when [device] is not a connected camera, and otherwise when
-     * it cannot be opened.
+     * Opens [device], a camera from [devices] or a screen or window from [screens], as a local video track on the
+     * engine's factory, whose id is the role's ([org.yapyap.protocol.envelopes.MediaRole.CAMERA] or `SCREEN`):
+     * a camera at its closest format at or below [quality], a screen at most [quality]'s size and frame rate.
+     * Closing the track stops the capture. Throws [MediaDeviceGoneException] when [device] is not there any more,
+     * and otherwise when it cannot be opened.
      */
-    suspend fun openCamera(device: MediaDeviceId, quality: CaptureQuality): WebRtcMedia.VideoTrack
+    suspend fun openVideo(device: MediaDeviceId, quality: CaptureQuality): WebRtcMedia.VideoTrack
 
     /**
      * Captures microphones from [device] (null: the system's default), for every microphone track at once: the

@@ -161,6 +161,7 @@ class DefaultCallServiceTest {
         intervalMillis: Int = 15_000,
         device: Int = 1,
         watching: List<CallWatch> = emptyList(),
+        sentAtMillis: Long = receivedAt.toEpochMilliseconds(),
     ): CallInbound.Presence = CallInbound.Presence(
         account = account,
         handle = handle,
@@ -172,6 +173,7 @@ class DefaultCallServiceTest {
             flags = flags,
             watching = watching,
             intervalMillis = intervalMillis,
+            sentAtMillis = sentAtMillis,
         ),
         receivedAt = receivedAt,
     )
@@ -1234,5 +1236,16 @@ class DefaultCallServiceTest {
 
         assertFailsWith<IllegalArgumentException> { h.service.publish(SourceKind.CAMERA, mic) }
         assertEquals(emptyList(), h.media.closedSources)
+    }
+
+    @Test
+    fun presence_olderThanOneAlreadyApplied_isDropped() = runTest {
+        val h = harness(standardRooms())
+        val now = h.clock.now()
+        // The newer presence (unmuted) came over WebRTC; the older one (muted) arrives late over Tor.
+        h.inbound(presence(peer, handleA, textRoom, now, flags = CallFlags(muted = false), sentAtMillis = now.toEpochMilliseconds()))
+        h.inbound(presence(peer, handleA, textRoom, now, flags = CallFlags(muted = true), sentAtMillis = (now - 1.seconds).toEpochMilliseconds()))
+
+        assertEquals(false, h.service.calls.value[textRoom]?.participants?.single()?.muted)
     }
 }

@@ -50,19 +50,24 @@ internal class FakeMediaNative : MediaNative {
         return FakeTrack("mic").also { openedMics += it }
     }
 
-    /** Set by a test to make [openCamera] find no such camera. */
+    /** Set by a test to make [openVideo] find no such camera. */
     var cameraGone: Boolean = false
 
-    /** Set by a test to make [openCamera] fail as a camera another program holds would. */
+    /** Set by a test to make [openVideo] fail as a camera another program holds would. */
     var cameraFails: Boolean = false
 
-    /** Every [openCamera] call as (device, quality), in call order. */
+    /** Every [openVideo] call as (device, quality), in call order. */
     val cameraOpens = mutableListOf<Pair<MediaDeviceId, CaptureQuality>>()
 
-    /** The camera tracks [openCamera] handed out, in order. */
+    /** The video tracks [openVideo] handed out, in order. */
     val openedCameras = mutableListOf<FakeTrack>()
 
-    override suspend fun openCamera(device: MediaDeviceId, quality: CaptureQuality): WebRtcMedia.VideoTrack {
+    /** What [screens] lists; set by a test. */
+    var screenList: List<MediaDevice> = emptyList()
+
+    override fun screens(): List<MediaDevice> = screenList
+
+    override suspend fun openVideo(device: MediaDeviceId, quality: CaptureQuality): WebRtcMedia.VideoTrack {
         cameraOpens += device to quality
         if (cameraGone) throw MediaDeviceGoneException(device)
         if (cameraFails) throw IllegalStateException("camera busy")

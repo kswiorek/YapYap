@@ -488,8 +488,9 @@ internal class DefaultWebRtcBackend(
                 return@withLock
             }
             val state = pc.signalingState.value
+            val rolledBack = state == WebRtc.SignalingState.HAVE_LOCAL_OFFER
 
-            if (state == WebRtc.SignalingState.HAVE_LOCAL_OFFER) {
+            if (rolledBack) {
                 if (!polite) {
                     AppLog.info(
                         component = LogComponent.WEBRTC_BACKEND,
@@ -525,6 +526,7 @@ internal class DefaultWebRtcBackend(
             val offer = WebRtc.SessionDescription(WebRtc.SessionDescriptionType.OFFER, offerSdp)
             if (isIceRestart(pc.remoteDescription, offer)) session.iceRestarting = true
             val answer = try {
+                session.remoteSdp = offerSdp
                 pc.setRemoteDescription(offer)
                 session.remoteDescriptionApplied = true
                 drainPendingIce(session)
@@ -544,6 +546,10 @@ internal class DefaultWebRtcBackend(
                     payload = answer.sdp.encodeToByteArray(),
                 )
             )
+            // A rolled-back offer took what it negotiated with it (a track added meanwhile, say), and its
+            // negotiation-needed was spent on it: offer again now that the session is stable.
+            if (rolledBack) session.renegotiationPending.value = true
+            maybeRenegotiateLocked(session)
         }
     }
 
@@ -565,6 +571,7 @@ internal class DefaultWebRtcBackend(
             val answer =
                 WebRtc.SessionDescription(WebRtc.SessionDescriptionType.ANSWER, signal.payload.decodeToString())
             try {
+                session.remoteSdp = answer.sdp
                 session.peerConnection.setRemoteDescription(answer)
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
@@ -844,7 +851,7 @@ internal class DefaultWebRtcBackend(
                     WebRtcMedia.TrackType.VIDEO -> WebRtcMediaKind.VIDEO
                 }
                 // The role travels as the sender's track id, which our own track may not carry (§13.1).
-                val senderTrack = senderTrackId(session.peerConnection, event.track) ?: trackId
+                val senderTrack = senderTrackId(session.remoteSdp, session.peerConnection, event.track) ?: trackId
                 remoteStreamQueue.trySend(WebRtcRemoteStreamEvent.Added(peer, stream, kind, senderTrack))
                 AppLog.debug(
                     component = LogComponent.WEBRTC_BACKEND,
@@ -1130,6 +1137,15 @@ internal class DefaultWebRtcBackend(
 
         @Volatile
         var remoteDescriptionApplied: Boolean = false
+
+        /**
+         * The remote description last handed to the connection, kept as text for [senderTrackId]: libwebrtc's own
+         * `remote_description()` is a raw pointer that the next description frees, so it is read only under
+         * [signalMutex], and the track events that need it arrive outside it. Set before applying, so it is in
+         * place when the tracks the description adds are announced.
+         */
+        @Volatile
+        var remoteSdp: String? = null
 
         // Guarded by signalMutex.
         val pendingIceCandidates = mutableListOf<WebRtc.IceCandidate>()

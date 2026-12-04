@@ -27,7 +27,7 @@ import org.jetbrains.skia.ImageInfo
  * composition draws whichever is newest, so a slow frame never queues up behind others.
  */
 @Composable
-actual fun VideoView(track: WebRtcMedia.VideoTrack, mirrored: Boolean, modifier: Modifier) {
+actual fun VideoView(track: WebRtcMedia.VideoTrack, mirrored: Boolean, modifier: Modifier, cropped: Boolean) {
     val latest = remember(track) { MutableStateFlow<ImageBitmap?>(null) }
     DisposableEffect(track) {
         val native = track.getNative()
@@ -52,7 +52,7 @@ actual fun VideoView(track: WebRtcMedia.VideoTrack, mirrored: Boolean, modifier:
         Image(
             it,
             contentDescription = null,
-            contentScale = ContentScale.Crop,
+            contentScale = if (cropped) ContentScale.Crop else ContentScale.Fit,
             modifier = modifier.graphicsLayer { if (mirrored) scaleX = -1f },
         )
     }
