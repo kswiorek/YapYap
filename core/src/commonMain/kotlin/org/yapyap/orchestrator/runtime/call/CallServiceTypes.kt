@@ -1,6 +1,8 @@
 package org.yapyap.orchestrator.runtime.call
 
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.protocol.RoomId
 import kotlin.time.Instant
 
@@ -27,8 +29,41 @@ public data class CallParticipant(
     val watchers: Map<SourceKind, Set<AccountId>>,
 )
 
-/** The call this device is in. */
-public data class CurrentCall(val roomId: RoomId, val self: SelfCallState)
+/** The call this device is in: one peer per other device in it, since media is per device; the earliest join first. */
+public data class CurrentCall(val roomId: RoomId, val self: SelfCallState, val peers: List<CallPeer>)
+
+/**
+ * Another device in the current call, our own account's included. [device] is its identity id, for display and
+ * per-device settings (`setUserMuted`); [streams] holds what it sends us, by kind. A stream's id changes when it
+ * is received anew (after a reconnect), so a renderer keyed by it re-attaches.
+ */
+public data class CallPeer(
+    val account: AccountId,
+    val device: PeerId,
+    val connection: PeerConnectionState,
+    val streams: Map<SourceKind, RemoteStreamId>,
+)
+
+/** The direct connection that carries a peer's media. Never a reason the call itself fails (§12.4.8). */
+public enum class PeerConnectionState {
+    /** Not connected yet; the core keeps trying. */
+    CONNECTING,
+    CONNECTED,
+
+    /** Connecting timed out; the core keeps trying, and the GUI may show its network warning. */
+    FAILED,
+}
+
+/**
+ * Audio levels in the current call, 0.0 (silence) to 1.0 (full scale), about 4× a second: [self] is our
+ * microphone as captured, [peers] each peer device's received audio. What counts as speaking is the GUI's call.
+ * A device with no reading yet is absent.
+ */
+public data class AudioLevels(val self: Float, val peers: Map<PeerId, Float>) {
+    public companion object {
+        public val NONE: AudioLevels = AudioLevels(0f, emptyMap())
+    }
+}
 
 /** How this device shows in its call; [transmitting] is push-to-talk, seen only here. */
 public data class SelfCallState(val muted: Boolean, val deafened: Boolean, val transmitting: Boolean)

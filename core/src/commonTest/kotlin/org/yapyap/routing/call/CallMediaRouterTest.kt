@@ -17,6 +17,8 @@ import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.routing.link.LinkKeeper
+import org.yapyap.routing.router.CallAudioLevels
+import org.yapyap.routing.router.CallConnection
 import org.yapyap.routing.router.CallHandle
 import org.yapyap.routing.router.CallStreamKind
 import org.yapyap.routing.router.FakeIdentityResolverForRouter
@@ -29,14 +31,19 @@ import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.transport.tor.RecordingTorTransport
 import org.yapyap.transport.webrtc.RecordingWebRtcTransport
+import org.yapyap.transport.webrtc.types.WebRtcConnectionStats
+import org.yapyap.transport.webrtc.types.WebRtcInboundRtpStats
 import org.yapyap.transport.webrtc.types.WebRtcMediaKind
+import org.yapyap.transport.webrtc.types.WebRtcMediaSourceStats
 import org.yapyap.transport.webrtc.types.WebRtcRemoteStreamEvent
 import org.yapyap.transport.webrtc.types.WebRtcSessionPhase
 import org.yapyap.transport.webrtc.types.WebRtcSessionState
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
 class CallMediaRouterTest {
@@ -53,7 +60,10 @@ class CallMediaRouterTest {
         val router: CallMediaRouter,
     )
 
-    private fun setup(): Setup {
+    private fun setup(
+        clock: Clock = FakeClock(epochSeconds(10_000L)),
+        routerConfig: RouterConfig = RouterConfig()
+    ): Setup {
         val tor = RecordingTorTransport()
         val webRtc = RecordingWebRtcTransport()
         val identity = FakeIdentityResolverForRouter(
@@ -67,7 +77,6 @@ class CallMediaRouterTest {
                 peerAccount to listOf(peerDevice),
             ),
         )
-        val routerConfig = RouterConfig()
         val ctx = RoutingContext(
             localIdentity = identity,
             localDeviceId = localDevice,
@@ -78,7 +87,7 @@ class CallMediaRouterTest {
             transportLimits = MutableStateFlow(testTransportLimits()),
             fileLimits = MutableStateFlow(FileLimits(220 * 1024, 220 * 1024, maxSealBytes = 64 * 1024)),
             envelopeProtections = PassthroughFakeEnvelopeProtectionService(),
-            clock = FakeClock(epochSeconds(10_000L)),
+            clock = clock,
             routerConfig = MutableStateFlow(routerConfig),
         )
         val handles = CallHandles()
@@ -108,13 +117,22 @@ class CallMediaRouterTest {
      * Runs [block] with a fresh router scope on the test's own dispatcher. The scope is its own job, not a child of
      * the test's runBlocking, so a session opening it started is cancelled here rather than holding the test open.
      */
-    private fun routerTest(block: suspend (Setup, CoroutineScope) -> Unit) = runBlocking {
+    private fun routerTest(block: suspend (Setup, CoroutineScope) -> Unit) = routerTestWith(setup(), block)
+
+    private fun routerTestWith(s: Setup, block: suspend (Setup, CoroutineScope) -> Unit) = runBlocking {
         val scope = CoroutineScope(coroutineContext.minusKey(Job) + SupervisorJob())
         try {
-            block(setup(), scope)
+            block(s, scope)
         } finally {
             scope.cancel()
         }
+    }
+
+    /** Reads one second later on every call, so a link await reaches its deadline without waiting in real time. */
+    private class TickingClock : Clock {
+        private var reads = 0L
+
+        override fun now(): Instant = epochSeconds(10_000L + reads++)
     }
 
     @Test
@@ -212,5 +230,65 @@ class CallMediaRouterTest {
 
         awaitUntil { s.router.inboundStreams.value[handle]?.size == 1 }
         assertEquals(mapOf(handle to mapOf(audio to CallStreamKind.AUDIO)), s.router.inboundStreams.value)
+    }
+
+    // --- connections and audio levels ----------------------------------------------------------------------
+
+    @Test
+    fun connections_routedDeviceWithoutSession_isConnectingThenConnected() = routerTest { s, scope ->
+        s.router.runIn(scope)
+        val handle = s.handles.handleOf(peerDevice)
+        s.router.setRoutes(mapOf(source to setOf(handle)))
+        awaitUntil { s.router.connections.value[handle] == CallConnection.CONNECTING }
+
+        s.webRtc.setSessionState(connected(peerDevice))
+
+        awaitUntil { s.router.connections.value[handle] == CallConnection.CONNECTED }
+    }
+
+    @Test
+    fun connections_openTimesOut_isFailed() = routerTestWith(
+        setup(clock = TickingClock(), routerConfig = RouterConfig(sessionAwaitTimeout = 1.seconds)),
+    ) { s, scope ->
+        s.router.runIn(scope)
+        val handle = s.handles.handleOf(peerDevice)
+        s.router.setRoutes(mapOf(source to setOf(handle)))
+
+        awaitUntil { s.router.connections.value[handle] == CallConnection.FAILED }
+    }
+
+    @Test
+    fun audioLevels_connectedDeviceWithStats_reportsLoudestInboundAndOwnSource() = routerTest { s, scope ->
+        s.webRtc.setSessionState(connected(peerDevice))
+        s.webRtc.statsByPeer[peerDevice] = WebRtcConnectionStats(
+            selectedPair = null,
+            inbound = listOf(
+                WebRtcInboundRtpStats(
+                    kind = WebRtcMediaKind.AUDIO,
+                    trackId = null,
+                    mid = null,
+                    packetsReceived = 1,
+                    packetsLost = 0,
+                    audioLevel = 0.4,
+                ),
+            ),
+            outbound = emptyList(),
+            sources = listOf(WebRtcMediaSourceStats(WebRtcMediaKind.AUDIO, trackId = null, audioLevel = 0.7)),
+        )
+        val handle = s.handles.handleOf(peerDevice)
+        s.router.runIn(scope)
+        s.router.setRoutes(mapOf(source to setOf(handle)))
+
+        awaitUntil { s.router.audioLevels.value == CallAudioLevels(0.7, mapOf(handle to 0.4)) }
+    }
+
+    @Test
+    fun audioLevels_noMediaHandles_isNone() = routerTest { s, scope ->
+        s.webRtc.setSessionState(connected(peerDevice))
+        s.router.runIn(scope)
+
+        settle()
+
+        assertEquals(CallAudioLevels.NONE, s.router.audioLevels.value)
     }
 }

@@ -36,4 +36,16 @@ internal interface CallCarrier {
      * session closed. A device may send streams before its presence arrives.
      */
     val inboundStreams: StateFlow<Map<CallHandle, Map<RemoteStreamId, CallStreamKind>>>
+
+    /**
+     * The session state for media of each device we send to or receive from, by handle; a device the router
+     * has nothing to do with yet is absent (it is still connecting, as far as the call goes).
+     */
+    val connections: StateFlow<Map<CallHandle, CallConnection>>
+
+    /**
+     * Audio levels of the sessions carrying call media, read from statistics every `callStatsInterval`
+     * (docs/av/design.md §12.4.5); [CallAudioLevels.NONE] while none carries media.
+     */
+    val audioLevels: StateFlow<CallAudioLevels>
 }

@@ -7,8 +7,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.yapyap.logging.AppLog
@@ -19,6 +21,8 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.routing.link.LinkKeeper
 import org.yapyap.routing.link.SessionOutcome
+import org.yapyap.routing.router.CallAudioLevels
+import org.yapyap.routing.router.CallConnection
 import org.yapyap.routing.router.CallHandle
 import org.yapyap.routing.router.CallStreamKind
 import org.yapyap.routing.router.RouterService
@@ -36,6 +40,8 @@ import kotlin.coroutines.cancellation.CancellationException
  * routes gets them paused. A session that closes takes its senders with it, so its next one starts from nothing.
  *
  * Inbound, it tags each stream the transport receives with the sending device's handle ([inboundStreams]).
+ * For the call view it reports how each device's session stands ([connections]) and, while sessions carry
+ * media, their audio levels from statistics ([audioLevels]).
  */
 internal class CallMediaRouter(
     private val ctx: RoutingContext,
@@ -50,6 +56,19 @@ internal class CallMediaRouter(
     /** Received streams by the sending device's handle; see [org.yapyap.routing.router.CallCarrier.inboundStreams]. */
     val inboundStreams: StateFlow<Map<CallHandle, Map<RemoteStreamId, CallStreamKind>>> =
         inboundStreamsMutable.asStateFlow()
+
+    // Devices whose last session open for call media timed out or failed; a connect clears them.
+    private val failed = MutableStateFlow<Set<PeerId>>(emptySet())
+
+    private val connectionsMutable = MutableStateFlow<Map<CallHandle, CallConnection>>(emptyMap())
+
+    /** See [org.yapyap.routing.router.CallCarrier.connections]. */
+    val connections: StateFlow<Map<CallHandle, CallConnection>> = connectionsMutable.asStateFlow()
+
+    private val audioLevelsMutable = MutableStateFlow(CallAudioLevels.NONE)
+
+    /** See [org.yapyap.routing.router.CallCarrier.audioLevels]. */
+    val audioLevels: StateFlow<CallAudioLevels> = audioLevelsMutable.asStateFlow()
 
     // Owned by the reconcile collector: the sources attached on each device's current session.
     private val attached = mutableMapOf<PeerId, Set<LocalSourceId>>()
@@ -72,7 +91,67 @@ internal class CallMediaRouter(
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             ctx.webRtcTransport.remoteStreamEvents.collect { onRemoteStream(it) }
         },
+        scope.launch {
+            combine(mediaHandles(), ctx.webRtcTransport.sessionStates, failed) { media, states, failed ->
+                media.mapNotNull { handle ->
+                    val device = handles.deviceOf(handle) ?: return@mapNotNull null
+                    handle to when {
+                        states[device]?.phase == SessionPhase.CONNECTED -> CallConnection.CONNECTED
+                        device in failed -> CallConnection.FAILED
+                        else -> CallConnection.CONNECTING
+                    }
+                }.toMap()
+            }.collect { connectionsMutable.value = it }
+        },
+        scope.launch {
+            combine(mediaHandles(), ctx.webRtcTransport.sessionStates) { media, states ->
+                media.mapNotNull { handle ->
+                    handles.deviceOf(handle)?.takeIf { states[it]?.phase == SessionPhase.CONNECTED }
+                        ?.let { it to handle }
+                }.toMap()
+            }.distinctUntilChanged().collectLatest { connected ->
+                if (connected.isEmpty()) {
+                    audioLevelsMutable.value = CallAudioLevels.NONE
+                    return@collectLatest
+                }
+                while (true) {
+                    audioLevelsMutable.value = readLevels(connected)
+                    delay(ctx.routerConfig.value.callStatsInterval)
+                }
+            }
+        },
     )
+
+    /** The handles call media goes to or comes from: the routes' targets and the senders of received streams. */
+    private fun mediaHandles() = combine(routes, inboundStreams) { routes, inbound ->
+        routes.values.flatten().toSet() + inbound.keys
+    }.distinctUntilChanged()
+
+    /** One statistics read per connected device: the loudest audio it sends us, and our loudest captured source. */
+    private suspend fun readLevels(connected: Map<PeerId, CallHandle>): CallAudioLevels {
+        var self = 0.0
+        val byHandle = mutableMapOf<CallHandle, Double>()
+        for ((device, handle) in connected) {
+            val stats = try {
+                ctx.webRtcTransport.stats(device)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.debug(
+                    component = LogComponent.ROUTER,
+                    event = LogEvent.CALL_MEDIA_FAILED,
+                    message = "Reading call statistics failed",
+                    fields = mapOf("device" to device, "error" to e.toString()),
+                )
+                null
+            } ?: continue
+            stats.inbound.filter { it.kind == WebRtcMediaKind.AUDIO }.mapNotNull { it.audioLevel }.maxOrNull()
+                ?.let { byHandle[handle] = it }
+            stats.sources.filter { it.kind == WebRtcMediaKind.AUDIO }.mapNotNull { it.audioLevel }.maxOrNull()
+                ?.let { self = maxOf(self, it) }
+        }
+        return CallAudioLevels(self, byHandle)
+    }
 
     private fun onRemoteStream(event: WebRtcRemoteStreamEvent) {
         val handle = handles.handleOf(event.peer)
@@ -123,6 +202,7 @@ internal class CallMediaRouter(
         }
         attached.values.removeAll { it.isEmpty() }
         for (device in opening.keys - wanted.keys) opening.remove(device)?.cancel()
+        failed.update { it.intersect(wanted.keys) - connected }
     }
 
     /** Keeps opening [device]'s session while it is wanted; its connection re-runs the reconcile. */
@@ -144,7 +224,11 @@ internal class CallMediaRouter(
                     )
                     null
                 }
-                if (outcome == SessionOutcome.Connected) return@launch
+                if (outcome == SessionOutcome.Connected) {
+                    failed.update { it - device }
+                    return@launch
+                }
+                failed.update { it + device }
                 delay(config.webRtcRetryDelay)
             }
         }

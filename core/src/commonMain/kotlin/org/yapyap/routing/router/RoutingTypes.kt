@@ -100,6 +100,26 @@ internal sealed interface CallInbound {
     ) : CallInbound
 }
 
+/** How the direct session to a device in a call stands, for its media. */
+internal enum class CallConnection {
+    /** No session yet, or one being set up. */
+    CONNECTING,
+    CONNECTED,
+
+    /** Opening a session timed out; the router keeps trying, and a connect clears it. */
+    FAILED,
+}
+
+/**
+ * Audio levels, 0.0 (silence) to 1.0 (full scale): [self] is our microphone as captured, [byHandle] what each
+ * sending device's audio arrives at. Devices with no audio reading are absent.
+ */
+internal data class CallAudioLevels(val self: Double, val byHandle: Map<CallHandle, Double>) {
+    companion object {
+        val NONE = CallAudioLevels(0.0, emptyMap())
+    }
+}
+
 /** What a received call stream carries. */
 internal enum class CallStreamKind {
     AUDIO,

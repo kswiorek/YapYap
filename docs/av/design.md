@@ -525,7 +525,7 @@ public data class CurrentCall(val roomId: RoomId, val self: SelfCallState, val p
 public data class CallPeer(
     val account: AccountId, val device: PeerId,       // identity, for display and per-device settings (§4.3)
     val connection: PeerConnectionState,              // CONNECTING | CONNECTED | FAILED
-    val quality: CallQuality?,
+    val quality: CallQuality?,                        // later: with quality caps (§9)
     val streams: Map<SourceKind, RemoteStreamId>,
 )
 

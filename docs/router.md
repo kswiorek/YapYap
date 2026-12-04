@@ -11,7 +11,7 @@ interface in `routing/router` (files: `routing/file/port`):
 | `BootstrapCarrier` | `sendBootstrap`, `bootstrapPackets`, `deliveries`                                                                                  |
 | `Presence`         | `onlineAccounts`, `accountReach`, `localLinkStatus`, `localTorEndpoint`, `announceOnline`                                          |
 | `FileCarrier`      | `pushFile`, `cancelFile`, `sendState`, `startFilePull`, `abortLargeFile`, `endIncoming`, `fileEvents`                              |
-| `CallCarrier`      | `sendPresence`, `inbound`, `setOutgoingMedia`, `inboundStreams`                                                                    |
+| `CallCarrier`      | `sendPresence`, `inbound`, `setOutgoingMedia`, `inboundStreams`, `connections`, `audioLevels`                                      |
 
 The message service owns both directions: push (send, typing, receipts) and pull (asking for and serving missing
 history — the former separate sync service). Its cross-layer content ports live in `routing/message/port`.
@@ -61,7 +61,10 @@ sending device under an opaque `CallHandle` it mints (with the device's identity
 the snapshot the orchestrator supplies through `routing/call/port/CallPresenceSnapshotProvider`. It never
 interprets the room. Its media part (`CallMediaRouter`) keeps the orchestrator's outgoing routes applied on the WebRTC
 sessions (`setOutgoingMedia`), and tags every stream the transport receives with the sending device's handle
-(`inboundStreams`), so the orchestrator can tell whose audio it is without learning the device's address.
+(`inboundStreams`), so the orchestrator can tell whose audio it is without learning the device's address. It also
+reports, per handle, how the session carrying that device's media stands (`connections`: connecting, connected, or
+failed after an open timed out) and, while sessions carry media, their audio levels read from WebRTC statistics
+every `callStatsInterval` (`audioLevels`).
 
 ## Architecture
 
