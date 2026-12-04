@@ -210,6 +210,29 @@ its role, the watchers list and stopping; the real portal and X11 capture are ch
 a race reading the native remote description (now kept as text), presence overtaking itself across Tor and WebRTC
 (`CallPresence.sentAtMillis`, newest wins per device), and a polite rollback that never re-offered.
 
+**3.13 Stream audio.** A screen share carries the desktop's sound. The engine's audio module records one device (the
+microphone), so the stream's audio is our own capture pushed into webrtc-java's `CustomAudioSource` (10 ms
+blocks of 48 kHz 16-bit stereo), sent as its own sender role `SCREEN_AUDIO`: published and unpublished with its
+screen, sent to whoever watches that screen, played while we watch it (deafen applies).
+
+1. `VoicePrefs` gets the stream-audio setting, a GUI enum: off, everything except YapYap, one app. In one-app mode
+   the share picker adds an "Audio from" list of the apps playing now (`Media.listAudioApps`, an app name and an
+   opaque id); the other modes leave the picker as it is.
+2. `Media.openDesktopAudio(target)` (everything but our own process, or one app) returns an `OpenResult` like a
+   camera; `MediaNative` gains the two calls, and a platform without capture refuses them (the share goes out
+   silent): macOS, Android and iOS for now.
+3. Linux: libpulse over JNA (PulseAudio, and PipeWire through its Pulse layer). One monitor stream per sink-input,
+   skipping our own process (or keeping only the chosen app's), mixed in our code; apps starting and stopping are
+   followed. The Wayland portal gives video only, so audio is never tied to the shared window.
+4. Windows (10 2004 and later): WASAPI process loopback over JNA, one call for both modes (exclude our process tree,
+   or include the chosen app's); the app list from the default output's audio sessions.
+
+Capturing everything would capture our own playout of the call and echo it back to the others, which is why our
+process is always left out. Without headphones the microphone still picks the shared sound up from the speakers;
+echo cancellation does not remove it.
+Done when: the opt-in live test carries a synthetic stream audio to a watcher; both modes work by hand on Linux,
+and on Windows.
+
 ### Later
 
 TODO [AV tuning] (codecs, content hint, degradation, `maxBitrate`), the voice-activity threshold, the pushed video

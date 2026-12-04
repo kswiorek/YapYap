@@ -482,11 +482,15 @@ internal class NodeGraph(
     override suspend fun announceOnline() = router.presence.announceOnline()
 
     override suspend fun stop() {
-        runtime?.stop()
-        filePullCoordinator.stop()
-        fileReceiveEngine.stop()
-        router.stop()
-        // After the router: the transports it stopped borrowed the engine and the local tracks.
-        media.stop()
+        try {
+            runtime?.stop()
+            filePullCoordinator.stop()
+            fileReceiveEngine.stop()
+            router.stop()
+        } finally {
+            // After the router: the transports it stopped borrowed the engine and the local tracks. Also when a stop
+            // before it failed, so the native stack is not left behind.
+            media.stop()
+        }
     }
 }

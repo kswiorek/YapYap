@@ -380,7 +380,7 @@ class DefaultMediaTest {
         val result = media.open(device, CaptureQuality.HD)
 
         val opened = assertIs<OpenResult.Opened>(result)
-        assertSame(native.openedCameras.single(), media.localTrack(opened.source))
+        assertSame(native.openedCameras.single(), media.local(opened.source))
         assertEquals(listOf(device to CaptureQuality.HD), native.cameraOpens)
     }
 
@@ -433,32 +433,65 @@ class DefaultMediaTest {
     }
 
     @Test
-    fun changeSinks_openTrack_runsTheChange() = runTest {
+    fun showVideo_openCamera_addsARenderer_andCloseRemovesIt() = runTest {
         val native = FakeMediaNative()
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
         val source = assertIs<OpenResult.Opened>(media.open(MediaDeviceId("camera-1"), CaptureQuality.SD)).source
-        var changed = false
+        val camera = native.openedCameras.single()
 
-        media.changeSinks(assertNotNull(media.localTrack(source))) { changed = true }
+        val shown = assertNotNull(media.showVideo(source) {})
         runCurrent()
+        assertEquals(1, native.sinks[camera]?.size)
 
-        assertTrue(changed)
+        shown.close()
+        shown.close()
+        runCurrent()
+        assertEquals(0, native.sinks[camera]?.size)
     }
 
     @Test
-    fun changeSinks_afterClose_skipsTheChange() = runTest {
+    fun showVideo_sourceClosed_removesTheRendererBeforeTheTrackCloses() = runTest {
         val native = FakeMediaNative()
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
         val source = assertIs<OpenResult.Opened>(media.open(MediaDeviceId("camera-1"), CaptureQuality.SD)).source
-        val track = assertNotNull(media.localTrack(source))
-        var changed = false
+        val camera = native.openedCameras.single()
+        val shown = assertNotNull(media.showVideo(source) {})
 
         media.close(source)
-        media.changeSinks(track) { changed = true }
         runCurrent()
 
-        assertTrue(native.openedCameras.single().closed)
-        assertFalse(changed)
+        assertEquals(0, native.sinks[camera]?.size)
+        assertTrue(camera.closed)
+        shown.close()
+        runCurrent()
+        assertEquals(0, native.sinks[camera]?.size)
+    }
+
+    @Test
+    fun showVideo_streamEnded_removesTheRenderer_andLeavesTheTrackOpen() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+        val track = FakeTrack("camera", WebRtcMedia.TrackType.VIDEO)
+        val stream = media.remoteAdded(track)
+        assertNotNull(media.showVideo(stream) {})
+        runCurrent()
+        assertEquals(1, native.sinks[track]?.size)
+
+        media.remoteEnded(stream)
+        runCurrent()
+
+        assertEquals(0, native.sinks[track]?.size)
+        assertFalse(track.closed)
+        assertNull(media.showVideo(stream) {})
+    }
+
+    @Test
+    fun showVideo_audioSource_isNull() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+        val source = assertNotNull(media.openMic(AudioOptions()))
+
+        assertNull(media.showVideo(source) {})
     }
 
     @Test
@@ -472,7 +505,7 @@ class DefaultMediaTest {
         runCurrent()
 
         assertTrue(track.closed)
-        assertNull(media.localTrack(source))
+        assertNull(media.local(source))
     }
 
     @Test

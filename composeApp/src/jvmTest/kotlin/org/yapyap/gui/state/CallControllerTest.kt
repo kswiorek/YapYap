@@ -1,6 +1,5 @@
 package org.yapyap.gui.state
 
-import io.ktor.client.webrtc.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -16,6 +15,8 @@ import org.yapyap.media.MediaDevice
 import org.yapyap.media.MediaDeviceId
 import org.yapyap.media.MicTest
 import org.yapyap.media.OpenResult
+import org.yapyap.media.VideoFrame
+import org.yapyap.media.VideoSubscription
 import org.yapyap.orchestrator.runtime.call.AudioLevels
 import org.yapyap.orchestrator.runtime.call.CallPeer
 import org.yapyap.orchestrator.runtime.call.CallService
@@ -108,13 +109,11 @@ class CallControllerTest {
 
         override suspend fun open(device: MediaDeviceId, quality: CaptureQuality): OpenResult = OpenResult.Failed
 
-        override fun localTrack(source: LocalSourceId): WebRtcMedia.Track? = null
+        override fun showVideo(source: LocalSourceId, frames: (VideoFrame) -> Unit): VideoSubscription? = null
 
-        override fun remoteTrack(stream: RemoteStreamId): WebRtcMedia.Track? = null
+        override fun showVideo(stream: RemoteStreamId, frames: (VideoFrame) -> Unit): VideoSubscription? = null
 
         override fun close(source: LocalSourceId) = Unit
-
-        override fun changeSinks(track: WebRtcMedia.Track, change: () -> Unit) = Unit
 
         override suspend fun setPlayoutDevice(device: MediaDeviceId?) {
             playoutDevices += device

@@ -3,8 +3,6 @@ package org.yapyap.routing.call
 import dev.onvoid.webrtc.media.video.CustomVideoSource
 import dev.onvoid.webrtc.media.video.NativeI420Buffer
 import dev.onvoid.webrtc.media.video.VideoFrame
-import dev.onvoid.webrtc.media.video.VideoTrackSink
-import io.ktor.client.webrtc.*
 import io.ktor.client.webrtc.media.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -324,7 +322,7 @@ class CallAudioLiveIntegrationTest {
                 }
 
                 // Step 7: watching again resumes the stream: bob's track is enabled and frames reach it again.
-                val bobFrames = countFrames(bobScreen)
+                val bobFrames = countFrames(bobNode.media, screenAtBob.stream)
                 bobNode.service.watch(ALICE_ACCOUNT, SourceKind.SCREEN)
                 awaitTrue("bob's screen from alice enabled again when watched again", 10.seconds) { bobScreen.enabled }
                 val rewatched = bobFrames.get()
@@ -352,7 +350,7 @@ class CallAudioLiveIntegrationTest {
                 val secondStream = bobNode.service.current.value!!.peers
                     .first { it.device == ALICE_DEVICE }.streams.getValue(SourceKind.SCREEN)
                 val secondTrack = assertNotNull(bobNode.media.remoteTrack(secondStream))
-                val secondFrames = countFrames(secondTrack)
+                val secondFrames = countFrames(bobNode.media, secondStream)
                 awaitTrue("frames of alice's second screen reach bob", 30.seconds) { secondFrames.get() > 10 }
                 pushing.cancelAndJoin()
                 aliceNode.service.unpublish(SourceKind.SCREEN)
@@ -682,10 +680,21 @@ private fun addSyntheticVideo(node: Node, trackId: String, source: CustomVideoSo
     )
 }
 
-/** Counts the frames [track] (received video) hands its sinks from now on. */
-private fun countFrames(track: WebRtcMedia.Track): AtomicInteger {
+/**
+ * Counts the frames a received [stream] hands a renderer (`Media.showVideo`) from now on, converting each the way
+ * the GUI does; the renderer goes when the stream ends.
+ */
+private fun countFrames(media: DefaultMedia, stream: RemoteStreamId): AtomicInteger {
     val frames = AtomicInteger()
-    (track as WebRtcMedia.VideoTrack).getNative().addSink(VideoTrackSink { frames.incrementAndGet() })
+    var pixels = ByteArray(0)
+    assertNotNull(
+        media.showVideo(stream) { frame ->
+            if (pixels.size != frame.width * frame.height * 4) pixels = ByteArray(frame.width * frame.height * 4)
+            frame.writeBgra(pixels)
+            frames.incrementAndGet()
+        },
+        "no video behind $stream",
+    )
     return frames
 }
 

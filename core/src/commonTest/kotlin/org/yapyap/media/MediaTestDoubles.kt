@@ -83,6 +83,14 @@ internal class FakeMediaNative : MediaNative {
         return FakeTrack("camera", WebRtcMedia.TrackType.VIDEO).also { openedCameras += it }
     }
 
+    /** The renderers on each track now, as [addVideoSink] added and its stop removed them. */
+    val sinks = mutableMapOf<WebRtcMedia.VideoTrack, MutableList<(VideoFrame) -> Unit>>()
+
+    override fun addVideoSink(track: WebRtcMedia.VideoTrack, frames: (VideoFrame) -> Unit): () -> Unit {
+        sinks.getOrPut(track) { mutableListOf() } += frames
+        return { sinks[track]?.remove(frames) }
+    }
+
     /** Every [setRecordingDevice] call as (device, active), in call order. */
     val recordingDevices = mutableListOf<Pair<MediaDeviceId?, Boolean>>()
 

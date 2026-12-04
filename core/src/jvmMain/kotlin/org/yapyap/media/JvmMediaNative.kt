@@ -3,16 +3,20 @@ package org.yapyap.media
 import dev.onvoid.webrtc.PeerConnectionFactory
 import dev.onvoid.webrtc.media.Device
 import dev.onvoid.webrtc.media.DeviceChangeListener
+import dev.onvoid.webrtc.media.FourCC
 import dev.onvoid.webrtc.media.MediaDevices
 import dev.onvoid.webrtc.media.MediaStreamTrack
 import dev.onvoid.webrtc.media.audio.AudioDevice
 import dev.onvoid.webrtc.media.audio.AudioDeviceModule
 import dev.onvoid.webrtc.media.audio.AudioDeviceModuleBase
 import dev.onvoid.webrtc.media.audio.HeadlessAudioDeviceModule
+import dev.onvoid.webrtc.media.video.VideoBufferConverter
 import dev.onvoid.webrtc.media.video.VideoCaptureCapability
 import dev.onvoid.webrtc.media.video.VideoDesktopSource
 import dev.onvoid.webrtc.media.video.VideoDevice
 import dev.onvoid.webrtc.media.video.VideoDeviceSource
+import dev.onvoid.webrtc.media.video.VideoFrameBuffer
+import dev.onvoid.webrtc.media.video.VideoTrackSink
 import dev.onvoid.webrtc.media.video.desktop.DesktopCapturer
 import dev.onvoid.webrtc.media.video.desktop.ScreenCapturer
 import dev.onvoid.webrtc.media.video.desktop.WindowCapturer
@@ -181,6 +185,13 @@ internal class JvmMediaNative(private val audioModule: AudioDeviceModuleBase) : 
         }
     }
 
+    override fun addVideoSink(track: WebRtcMedia.VideoTrack, frames: (VideoFrame) -> Unit): () -> Unit {
+        val native = track.getNative()
+        val sink = VideoTrackSink { frame -> frames(JvmVideoFrame(frame.buffer)) }
+        native.addSink(sink)
+        return { native.removeSink(sink) }
+    }
+
     override fun setPlayoutDevice(device: MediaDeviceId?, active: Boolean) {
         val chosen = audioDevice(device, MediaDeviceKind.SPEAKER, MediaDevices.getAudioRenderDevices())
             ?: MediaDevices.getDefaultAudioRenderDevice() ?: return
@@ -264,3 +275,13 @@ private object NoEngineTracks : MediaTrackFactory {
     override suspend fun createVideoTrack(constraints: WebRtcMedia.VideoTrackConstraints): WebRtcMedia.VideoTrack =
         error("Tracks are opened through MediaNative")
 }
+
+/** A frame valid while libwebrtc's sink callback runs; converted only when asked. */
+private class JvmVideoFrame(private val buffer: VideoFrameBuffer) : VideoFrame {
+    override val width: Int get() = buffer.width
+    override val height: Int get() = buffer.height
+
+    // libyuv's ARGB is B, G, R, A in memory.
+    override fun writeBgra(into: ByteArray) = VideoBufferConverter.convertFromI420(buffer, into, FourCC.ARGB)
+}
+

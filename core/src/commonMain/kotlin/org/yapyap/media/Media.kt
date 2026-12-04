@@ -1,13 +1,12 @@
 package org.yapyap.media
 
-import io.ktor.client.webrtc.*
 import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
 
 /**
  * The devices and, with the media work that follows, the local sources and remote streams of calls
- * (docs/av/design.md §8.1, §12.3). Ids cross the layers; native objects stay here and in the GUI's renderers.
+ * (docs/av/design.md §8.1, §12.3). Ids cross the layers; native objects never leave the core.
  */
 public interface Media {
     /** This device's microphones, speakers and cameras; empty until first collected, kept current while collected. */
@@ -28,18 +27,15 @@ public interface Media {
      */
     public suspend fun open(device: MediaDeviceId, quality: CaptureQuality): OpenResult
 
-    /** The local track behind [source], for a preview; null once it is closed. */
-    public fun localTrack(source: LocalSourceId): WebRtcMedia.Track?
-
-    /** The received track behind [stream], for a renderer (§8.5); null once it ended. */
-    public fun remoteTrack(stream: RemoteStreamId): WebRtcMedia.Track?
-
     /**
-     * Runs [change] to [track]'s renderers (adding or removing a sink) in order with the native calls, and only
-     * while the track is open: the native track keeps its sinks unguarded, so a change racing its closing, or
-     * reaching it after, would corrupt or touch freed memory. Returns at once; [change] runs on the media thread.
+     * Sends [source]'s frames to [frames] (a preview of a camera or our screen), on the media stack's decode thread,
+     * until the subscription is closed or the source is. Null when [source] is closed or is not video. The native
+     * track never leaves the core: it adds and removes the renderer in order with the track's own native calls.
      */
-    public fun changeSinks(track: WebRtcMedia.Track, change: () -> Unit)
+    public fun showVideo(source: LocalSourceId, frames: (VideoFrame) -> Unit): VideoSubscription?
+
+    /** Sends a received [stream]'s frames to [frames], as for a local source, until closed or the stream ends. */
+    public fun showVideo(stream: RemoteStreamId, frames: (VideoFrame) -> Unit): VideoSubscription?
 
     /** Closes [source]; senders still holding it go blank. Unknown or closed sources are ignored. */
     public fun close(source: LocalSourceId)

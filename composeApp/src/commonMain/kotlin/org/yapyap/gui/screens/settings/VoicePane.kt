@@ -44,7 +44,6 @@ import compose.icons.fontawesomeicons.solid.Desktop
 import compose.icons.fontawesomeicons.solid.Microphone
 import compose.icons.fontawesomeicons.solid.Video
 import compose.icons.fontawesomeicons.solid.VolumeUp
-import io.ktor.client.webrtc.*
 import kotlinx.coroutines.awaitCancellation
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
@@ -56,7 +55,9 @@ import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapChipChoice
 import org.yapyap.gui.components.YapContextMenu
 import org.yapyap.gui.components.YapSwitch
+import org.yapyap.gui.media.Video
 import org.yapyap.gui.media.VideoView
+import org.yapyap.gui.media.show
 import org.yapyap.gui.prefs.CameraQuality
 import org.yapyap.gui.prefs.VoicePrefs
 import org.yapyap.gui.prefs.audioOptions
@@ -321,7 +322,6 @@ private fun CameraTestSection(session: YapSession, runtime: OrchestratorRuntime,
         )
     }
     source?.let { running ->
-        val track = runtime.media.localTrack(running) as? WebRtcMedia.VideoTrack
         Box(
             Modifier.padding(top = 8.dp)
                 .fillMaxWidth()
@@ -330,7 +330,7 @@ private fun CameraTestSection(session: YapSession, runtime: OrchestratorRuntime,
                 .clip(RoundedCornerShape(YapRadius.md))
                 .background(Color.Black),
         ) {
-            if (track != null) VideoView(track, runtime.media::changeSinks, mirrored = true, Modifier.fillMaxSize())
+            VideoView(Video.Local(running), runtime.media::show, mirrored = true, Modifier.fillMaxSize())
         }
     }
 }

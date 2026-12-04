@@ -185,7 +185,7 @@ private fun ShellContent(
     }
     LaunchedEffect(calls) { calls.start() }
     val callVideos =
-        remember(calls) { CallVideos(calls::localVideo, calls::remoteVideo, calls::showCameras, calls::changeSinks) }
+        remember(calls) { CallVideos(calls::showVideo, calls::showCameras) }
     val callScreens = remember(calls) {
         CallScreens(calls::listScreens, calls::shareScreen, calls::stopSharing, calls::watchStream, calls::stopWatchingStream)
     }

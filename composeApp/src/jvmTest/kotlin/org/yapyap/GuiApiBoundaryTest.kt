@@ -61,6 +61,8 @@ class GuiApiBoundaryTest {
         "org.yapyap.media.MicTest",
         "org.yapyap.media.CaptureQuality",
         "org.yapyap.media.OpenResult",
+        "org.yapyap.media.VideoFrame",
+        "org.yapyap.media.VideoSubscription",
         "org.yapyap.orchestrator.file.FileSource",
         "org.yapyap.orchestrator.file.FileStorage",
         "org.yapyap.config.Setting",

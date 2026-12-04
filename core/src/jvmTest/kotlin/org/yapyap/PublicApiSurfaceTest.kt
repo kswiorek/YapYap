@@ -97,6 +97,8 @@ class PublicApiSurfaceTest {
         "org.yapyap.media.MicTest",
         "org.yapyap.media.CaptureQuality",
         "org.yapyap.media.OpenResult",
+        "org.yapyap.media.VideoFrame",
+        "org.yapyap.media.VideoSubscription",
         "org.yapyap.orchestrator.runtime.onboarding.OnboardingService",
         "org.yapyap.orchestrator.runtime.onboarding.InspectInviteResult",
         "org.yapyap.orchestrator.runtime.onboarding.SponsorOutcome",
