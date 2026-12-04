@@ -332,12 +332,14 @@ module, libwebrtc's echo cancellation works, and remote audio is mixed for free.
 
 - Device choice: `devices()` lists inputs and outputs; `setPlayoutDevice` (an ADM device on desktop, OS routing
   on mobile).
-- Per-user volume: `setVolume` on the remote track. Mute and push-to-talk: `enable` on the local track. Deafen:
+- Per-user volume: `setVolume` on the remote track (not on the desktop yet, §13.6); per-user mute and gating:
+  `enable` on the remote track. Mute and push-to-talk: `enable` on the local track. Deafen:
   disabling the remote audio tracks. All of these are driven by `CallService` through `media`'s `CallMedia` (§12.4),
   never by the GUI directly.
 - Processing: echo cancellation, noise suppression and automatic gain control are options on `open` (Ktor's
   `AudioTrackConstraints` already carries them).
-- Speaking indicator: `audioLevel` from the statistics parser ([`../webrtc-health.md`](../webrtc-health.md) §3),
+- Speaking indicator: the GUI's, from the `audioLevel` the core reports (statistics parser,
+  [`../webrtc-health.md`](../webrtc-health.md) §3),
   common code.
 - Mic test: a local loopback call (§12.4).
 - Mobile OS integration (voice processing, Bluetooth routing, Android audio focus, iOS CallKit and
@@ -432,14 +434,14 @@ calls rely on from it:
 
 ## 11. Layer placement
 
-| Layer        | Owns                                                                                                                                                                                                                                                                             |
-|--------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| protocol     | the `CallPresence` SYSTEM kind and the `Call` DAG node type, with their codecs                                                                                                                                                                                                   |
-| orchestrator | `CallService` (§12.2): presence state keyed by `(account, handle)`, authorization, ringing rule, single-device rule, `watching`, writing `Call` nodes and their display items, driving `CallMedia`, volume settings; source and remote stream ids per participant (never frames) |
-| router       | new `calls` service (`CallCarrier`): presence fan-out, inbound with handles, link-up snapshots; per-participant media: handle → device, subscriptions from `watching`, attaching tracks; SIGNAL over WebRTC when open                                                            |
-| transport    | common Ktor-based `WebRtcBackend`: sessions, data channels, tracks and senders (through its `MediaTracks` port), stats; borrows the engine; no platform code                                                                                                                     |
-| `media`      | service between transport and orchestrator: common `DefaultMedia` (implements `MediaTracks`, offers `CallMedia` and `Media`, the mic test); per platform only `MediaNative` (§8.1)                                                                                               |
-| display side | device and window pickers, permissions, opening sources, auto-watching cameras in the call view, rendering, call log rendering                                                                                                                                                   |
+| Layer        | Owns                                                                                                                                                                                                                                                                                                                     |
+|--------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| protocol     | the `CallPresence` SYSTEM kind and the `Call` DAG node type, with their codecs                                                                                                                                                                                                                                           |
+| orchestrator | `CallService` (§12.2): presence state keyed by `(account, handle)`, authorization, ringing rule, single-device rule, `watching`, writing `Call` nodes and their display items, driving `CallMedia`, applying the volume and input settings the GUI hands it; source and remote stream ids per participant (never frames) |
+| router       | new `calls` service (`CallCarrier`): presence fan-out, inbound with handles, link-up snapshots; per-participant media: handle → device, subscriptions from `watching`, attaching tracks; SIGNAL over WebRTC when open                                                                                                    |
+| transport    | common Ktor-based `WebRtcBackend`: sessions, data channels, tracks and senders (through its `MediaTracks` port), stats; borrows the engine; no platform code                                                                                                                                                             |
+| `media`      | service between transport and orchestrator: common `DefaultMedia` (implements `MediaTracks`, offers `CallMedia` and `Media`, the mic test); per platform only `MediaNative` (§8.1)                                                                                                                                       |
+| display side | device and window pickers, permissions, opening sources, auto-watching cameras in the call view, rendering, call log rendering                                                                                                                                                                                           |
 
 No new tables: `Call` nodes are stored like every DAG node. `docs/guide.md` (§2 router services and the `media`
 service, §3 its dependency row, §6 SYSTEM kinds and DAG node types, §8 status), `gui-api.md`, `ArchitectureTest`,
@@ -462,7 +464,7 @@ state, ids instead of objects.
 | Self mute and deafen, kept across calls                                              | `setMuted`, `setDeafened`                                                                                          |
 | Camera with preview; Go Live with a source picker                                    | `media.open(device)` → `LocalSourceId`; `media.localTrack` for the preview; `publish(kind, id)`, `unpublish(kind)` |
 | Watch stream / stop watching; "who's watching"                                       | `watch`, `stopWatching`; `watchers` on each participant                                                            |
-| Speaking ring                                                                        | `speaking` on each peer of the current call                                                                        |
+| Speaking ring                                                                        | `audioLevels`; the GUI picks the threshold                                                                         |
 | Per-user volume and local mute (per device when an account has several)              | `setUserVolume`, `setUserMuted`                                                                                    |
 | "RTC connecting", ping and quality                                                   | `connection` and `quality` per peer; the existing `directLinkStatus` for "your network blocks direct connections"  |
 | Input/output device; echo cancellation, noise suppression, AGC                       | `media.devices()`, `media.setPlayoutDevice`, `AudioOptions` on `open`                                              |
@@ -497,9 +499,15 @@ public interface CallService {
     public suspend fun watch(account: AccountId, kind: SourceKind)
     public suspend fun stopWatching(account: AccountId, kind: SourceKind)
 
-    /** Account default, or an override for one of the account's devices. Saved on this device. */
+    /** Account default, or an override for one of the account's devices. Held while the node runs; the GUI saves them. */
     public suspend fun setUserVolume(account: AccountId, volume: Double, device: PeerId? = null)
     public suspend fun setUserMuted(account: AccountId, muted: Boolean, device: PeerId? = null)
+
+    /** The microphone and its processing for the next join; reopens the microphone when in a call. */
+    public suspend fun setInput(device: MediaDeviceId?, audio: AudioOptions)
+
+    /** Audio levels of the current call, 0..1, about 4× a second; apart from [current], which they would churn. */
+    public val audioLevels: StateFlow<AudioLevels>
 }
 
 /** A call as every member sees it: participants merged per account. */
@@ -517,9 +525,12 @@ public data class CurrentCall(val roomId: RoomId, val self: SelfCallState, val p
 public data class CallPeer(
     val account: AccountId, val device: PeerId,       // identity, for display and per-device settings (§4.3)
     val connection: PeerConnectionState,              // CONNECTING | CONNECTED | FAILED
-    val speaking: Boolean, val quality: CallQuality?,
+    val quality: CallQuality?,
     val streams: Map<SourceKind, RemoteStreamId>,
 )
+
+/** Our microphone's level and each peer device's received audio level; empty peers when not in a call. */
+public data class AudioLevels(val self: Float, val peers: Map<PeerId, Float>)
 ```
 
 - `joinedAt` and `since` are converted once from `joinedAgo` on arrival.
@@ -566,13 +577,17 @@ public interface MicTest : AutoCloseable {
    call view calls `watch(account, CAMERA)` for every camera while it is on screen and stops when it is not,
    which also saves upload while the user is in the call but looking elsewhere. Screens stay an explicit "Watch
    stream".
-5. **Speaking** comes from the statistics parser: the transport reads `audioLevel` about 4× a second while in a
-   call, the router reports it per participant, `CallService` sets `speaking`. The own level comes from the local
+5. **Speaking** is the GUI's call: the core reports levels, the GUI picks the threshold (and later the
+   voice-activity slider). The transport reads `audioLevel` about 4× a second while in a call, the router
+   reports it per participant, `CallService` publishes it in `audioLevels`. The own level comes from the local
    source's stats.
-6. **Settings.** Per-user volume and local mute are saved in this device's user settings per account, with an
-   optional override per peer device, and applied whenever that account's or device's audio appears. Input
-   settings (processing options, later gain and the voice-activity threshold) are saved per input device, keyed
-   by `MediaDeviceId`, and applied on `open`.
+6. **Settings are the GUI's; applying them is the core's.** Per-user volume and local mute (per account, with an
+   optional override per peer device) and the input settings (device and processing options, later gain and the
+   voice-activity threshold, per input device) are display preferences: the GUI saves them with its own
+   preferences and hands them to `CallService` at start and on every change. `CallService` holds them in memory (like
+   mute and deafen) and applies them whenever that account's or device's audio appears, since stream ids
+   change on every reconnect without the GUI taking part. The input settings are used on the next join, and
+   reopen the microphone when in a call.
 7. **Call log items are derived in the core.** The core already owns what a room renders. A `Call` node becomes
    `MessageDisplayItem.Call`: the account, `JOINED` or `LEFT`, whether it starts or ends the call, and on the
    opening item the duration, `ongoing` and `missed` (§6.2). The GUI picks how much to show: one Discord-style
@@ -605,6 +620,9 @@ similar extras, the voice-activity threshold (later, on `setTransmitting` and th
 5. **TODO [iOS screen share]:** stubbed for now; iOS work is far off. It uses a pushed source (§8.4); a ReplayKit
    broadcast extension runs in its own process with a ~50 MB memory cap, so its frames either cross IPC into the
    app or the extension runs its own peer connection.
+6. **Per-user volume:** TODO [AV user volume]. webrtc-java 0.16 has no per-track volume (libwebrtc's
+   `RemoteAudioSource::SetVolume` is not exposed; Android and iOS have it), so 3.9b ships per-user mute only.
+   `setUserVolume` comes once the desktop library exposes it (a small upstream JNI addition).
 
 ## 14. Order of work
 

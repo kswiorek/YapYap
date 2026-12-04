@@ -1,12 +1,15 @@
 package org.yapyap.orchestrator.runtime.call
 
 import kotlinx.coroutines.flow.StateFlow
+import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 
 /**
  * Calls as the GUI sees them (docs/av/design.md §12.2): every live call this device can see, the one it is
  * in, and the ones ringing here. A room has at most one call, which is just the set of its participants;
- * calling someone is joining the room's call. Presence-only for now: no media is connected yet.
+ * calling someone is joining the room's call. Joining sends this device's microphone to the other devices in the
+ * call and plays theirs.
  */
 public interface CallService {
     /** Every live call this device can see, from presence: sidebars, DM headers, "join" buttons. */
@@ -32,4 +35,20 @@ public interface CallService {
 
     /** Self deafen, kept across calls; deafened implies muted, and undeafening restores the self-mute. */
     public suspend fun setDeafened(deafened: Boolean)
+
+    /**
+     * Push-to-talk: while off, the microphone sends silence even when not muted. On by default; not a presence
+     * flag, so peers see no change. Kept across calls.
+     */
+    public suspend fun setTransmitting(on: Boolean)
+
+    /**
+     * Mutes [account]'s audio on this device only, or one of its devices when [device] is given; a device's
+     * setting wins over its account's. Held while the node runs and applied whenever that audio arrives; the
+     * GUI saves it and hands it over again after a restart (docs/av/design.md §12.4.6).
+     *
+     * TODO [AV user volume] per-user volume (`setUserVolume`) waits for a per-track volume in webrtc-java
+     * (libwebrtc's `RemoteAudioSource::SetVolume` is not exposed on the desktop).
+     */
+    public suspend fun setUserMuted(account: AccountId, muted: Boolean, device: PeerId? = null)
 }

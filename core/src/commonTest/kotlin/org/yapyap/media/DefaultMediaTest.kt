@@ -155,62 +155,51 @@ class DefaultMediaTest {
     }
 
     @Test
-    fun setReceivingAudio_false_disablesRemoteAudio_andLeavesVideoAlone() = runTest {
+    fun remoteAdded_anyKind_arrivesDisabled() = runTest {
         val media = DefaultMedia(FakeMediaNative(), backgroundScope, EmptyCoroutineContext)
-        media.setReceivingAudio(true)
         val audio = FakeTrack("remote-audio")
         val video = FakeTrack("remote-video", WebRtcMedia.TrackType.VIDEO)
+
         media.remoteAdded(audio)
         media.remoteAdded(video)
-
-        media.setReceivingAudio(false)
-
         runCurrent()
 
         assertFalse(audio.enabled)
-        runCurrent()
-        assertTrue(video.enabled)
+        assertFalse(video.enabled)
     }
 
     @Test
-    fun remoteAdded_audioWhileReceivingOff_arrivesDisabled() = runTest {
+    fun setStreamEnabled_switchesOnlyThatStream() = runTest {
         val media = DefaultMedia(FakeMediaNative(), backgroundScope, EmptyCoroutineContext)
-        val audio = FakeTrack("remote-audio")
+        val first = FakeTrack("first")
+        val second = FakeTrack("second")
+        val firstId = media.remoteAdded(first)
+        media.remoteAdded(second)
 
-        media.remoteAdded(audio)
-
+        media.setStreamEnabled(firstId, true)
         runCurrent()
 
-        assertFalse(audio.enabled)
+        assertTrue(first.enabled)
+        assertFalse(second.enabled)
+
+        media.setStreamEnabled(firstId, false)
+        runCurrent()
+
+        assertFalse(first.enabled)
     }
 
     @Test
-    fun remoteAdded_audioWhileReceivingOn_arrivesEnabled() = runTest {
+    fun setStreamEnabled_endedStream_isIgnored() = runTest {
         val media = DefaultMedia(FakeMediaNative(), backgroundScope, EmptyCoroutineContext)
-        media.setReceivingAudio(true)
-        val audio = FakeTrack("remote-audio")
-        audio.enable(false)
+        val track = FakeTrack("remote-audio")
+        val id = media.remoteAdded(track)
+        runCurrent()
+        media.remoteEnded(id)
 
-        media.remoteAdded(audio)
-
+        media.setStreamEnabled(id, true)
         runCurrent()
 
-        assertTrue(audio.enabled)
-    }
-
-    @Test
-    fun setReceivingAudio_true_reenablesExistingRemoteAudio() = runTest {
-        val media = DefaultMedia(FakeMediaNative(), backgroundScope, EmptyCoroutineContext)
-        val audio = FakeTrack("remote-audio")
-        media.remoteAdded(audio)
-        runCurrent()
-        assertFalse(audio.enabled)
-
-        media.setReceivingAudio(true)
-
-        runCurrent()
-
-        assertTrue(audio.enabled)
+        assertFalse(track.enabled)
     }
 
     @Test

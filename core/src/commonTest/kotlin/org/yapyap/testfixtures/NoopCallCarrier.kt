@@ -1,13 +1,17 @@
 package org.yapyap.testfixtures
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.LocalSourceId
+import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.routing.router.CallCarrier
 import org.yapyap.routing.router.CallHandle
 import org.yapyap.routing.router.CallInbound
+import org.yapyap.routing.router.CallStreamKind
 
 /** Call carrier that never receives or sends presence; for tests that never exercise calls. */
 internal open class NoopCallCarrier : CallCarrier {
@@ -16,4 +20,7 @@ internal open class NoopCallCarrier : CallCarrier {
     override suspend fun sendPresence(targets: Collection<AccountId>, presence: SystemPayload.CallPresence) = Unit
 
     override fun setOutgoingMedia(routes: Map<LocalSourceId, Set<CallHandle>>) = Unit
+
+    override val inboundStreams: StateFlow<Map<CallHandle, Map<RemoteStreamId, CallStreamKind>>> =
+        MutableStateFlow(emptyMap())
 }

@@ -12,11 +12,13 @@ import org.yapyap.crypto.e2ee.testTransportLimits
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.routing.link.LinkKeeper
 import org.yapyap.routing.router.CallHandle
+import org.yapyap.routing.router.CallStreamKind
 import org.yapyap.routing.router.FakeIdentityResolverForRouter
 import org.yapyap.routing.router.FileLimits
 import org.yapyap.routing.router.PassthroughFakeEnvelopeProtectionService
@@ -27,6 +29,8 @@ import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.transport.tor.RecordingTorTransport
 import org.yapyap.transport.webrtc.RecordingWebRtcTransport
+import org.yapyap.transport.webrtc.types.WebRtcMediaKind
+import org.yapyap.transport.webrtc.types.WebRtcRemoteStreamEvent
 import org.yapyap.transport.webrtc.types.WebRtcSessionPhase
 import org.yapyap.transport.webrtc.types.WebRtcSessionState
 import kotlin.test.Test
@@ -165,5 +169,48 @@ class CallMediaRouterTest {
         settle()
 
         assertEquals(listOf(peerDevice to source), s.webRtc.attachedTracks)
+    }
+
+    // --- inbound streams -----------------------------------------------------------------------------------
+
+    @Test
+    fun remoteStreamAdded_audio_tagsTheStreamWithThePeersHandle() = routerTest { s, scope ->
+        s.router.runIn(scope)
+        val stream = RemoteStreamId(Uuid.random())
+
+        s.webRtc.emitRemoteStream(WebRtcRemoteStreamEvent.Added(peerDevice, stream, WebRtcMediaKind.AUDIO, "mic"))
+
+        val handle = s.handles.handleOf(peerDevice)
+        awaitUntil { s.router.inboundStreams.value.isNotEmpty() }
+        assertEquals(mapOf(handle to mapOf(stream to CallStreamKind.AUDIO)), s.router.inboundStreams.value)
+    }
+
+    @Test
+    fun remoteStreamEnded_removesTheHandleWhenNoStreamsRemain() = routerTest { s, scope ->
+        s.router.runIn(scope)
+        val stream = RemoteStreamId(Uuid.random())
+        s.webRtc.emitRemoteStream(WebRtcRemoteStreamEvent.Added(peerDevice, stream, WebRtcMediaKind.AUDIO, "mic"))
+        awaitUntil { s.router.inboundStreams.value.isNotEmpty() }
+
+        s.webRtc.emitRemoteStream(WebRtcRemoteStreamEvent.Ended(peerDevice, stream))
+
+        awaitUntil { s.router.inboundStreams.value.isEmpty() }
+        assertEquals(emptyMap(), s.router.inboundStreams.value)
+    }
+
+    @Test
+    fun remoteStreamEnded_oneOfTwoStreamsFromOnePeer_keepsTheOther() = routerTest { s, scope ->
+        s.router.runIn(scope)
+        val audio = RemoteStreamId(Uuid.random())
+        val video = RemoteStreamId(Uuid.random())
+        s.webRtc.emitRemoteStream(WebRtcRemoteStreamEvent.Added(peerDevice, audio, WebRtcMediaKind.AUDIO, "mic"))
+        s.webRtc.emitRemoteStream(WebRtcRemoteStreamEvent.Added(peerDevice, video, WebRtcMediaKind.VIDEO, "cam"))
+        val handle = s.handles.handleOf(peerDevice)
+        awaitUntil { s.router.inboundStreams.value[handle]?.size == 2 }
+
+        s.webRtc.emitRemoteStream(WebRtcRemoteStreamEvent.Ended(peerDevice, video))
+
+        awaitUntil { s.router.inboundStreams.value[handle]?.size == 1 }
+        assertEquals(mapOf(handle to mapOf(audio to CallStreamKind.AUDIO)), s.router.inboundStreams.value)
     }
 }

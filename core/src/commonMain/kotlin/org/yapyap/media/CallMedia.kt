@@ -1,10 +1,11 @@
 package org.yapyap.media
 
 import org.yapyap.protocol.LocalSourceId
+import org.yapyap.protocol.RemoteStreamId
 
 /**
  * The media service's API for the orchestrator's `CallService` (docs/av/design.md §8.1, §12.4): it opens and
- * closes a call's sources and applies mute and deafen, all by id. The call never touches a track; the GUI never
+ * closes a call's sources and switches them and the received streams on and off, all by id. The call never touches a track; the GUI never
  * toggles one.
  */
 internal interface CallMedia {
@@ -18,8 +19,8 @@ internal interface CallMedia {
     fun closeSource(source: LocalSourceId)
 
     /**
-     * Whether received audio plays: off while deafened or in no call. Applies to every stream, including the
-     * ones that arrive later.
+     * Whether received [stream] plays (audio) or is shown (video). A received stream starts off, so nothing plays
+     * before the call decides it should. Unknown or ended streams are ignored.
      */
-    fun setReceivingAudio(enabled: Boolean)
+    fun setStreamEnabled(stream: RemoteStreamId, enabled: Boolean)
 }

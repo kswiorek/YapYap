@@ -33,6 +33,7 @@ import org.yapyap.orchestrator.runtime.call.LocalCallState
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.TorEndpoint
@@ -384,7 +385,7 @@ private class RecordingMicMedia(private val delegate: CallMedia) : CallMedia {
 
     override fun closeSource(source: LocalSourceId) = delegate.closeSource(source)
 
-    override fun setReceivingAudio(enabled: Boolean) = delegate.setReceivingAudio(enabled)
+    override fun setStreamEnabled(stream: RemoteStreamId, enabled: Boolean) = delegate.setStreamEnabled(stream, enabled)
 }
 
 /**
