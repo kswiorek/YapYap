@@ -40,6 +40,8 @@
     <string name="call_share_yours">You're sharing your screen</string>
     <string name="call_share_yours_watched">You're sharing your screen · watching: %1$s</string>
     <string name="call_share_live_badge">LIVE</string>
+    <string name="call_share_preview">Preview</string>
+    <string name="call_share_hide_preview">Hide preview</string>
     <string name="call_share_gone">That screen or window is gone; pick another</string>
     <string name="call_share_failed">Couldn't start sharing</string>
     <string name="call_mute_for_me">Mute for me</string>

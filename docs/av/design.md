@@ -66,15 +66,15 @@ connecting to it. Presence is live and lost on restart; the call log is history 
 A new SYSTEM kind, `CallPresence`, in the same family as typing indicators (hop-signed, never relayed, never
 stored):
 
-| Field            | Why it exists                                                                                                                                                         |
-|------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `roomId`         | which room's call; the router carries it and never interprets it                                                                                                      |
-| `joined/left`    | `left` removes the participant at once instead of waiting for expiry                                                                                                  |
-| `joinedAgo`      | relative ms since this participant joined (no clock skew). Drives ringing (§5) and "in call for 12 min" in the GUI                                                    |
-| `flags`          | bitset: muted, deafened, camera, streaming. The GUI shows them; viewers need camera/streaming to know there is something to watch                                     |
-| `watching`       | the accounts whose camera or screen this participant watches, each with a kind bitset (camera, screen). Subscription (§7.3), and the GUI's "who is watching" for free |
-| `intervalMillis` | refresh cadence; receivers expire an entry at ~2.5× it, as with typing                                                                                                |
-| `sentAtMillis`   | the sender's clock at sending: presence takes Tor or WebRTC and can overtake itself, so a receiver drops one older than the last it applied from that device (compared only with the same device's, so no skew; the envelope's `createdAt` has whole seconds) |
+| Field            | Why it exists                                                                                                                                                                                                                                                                                                                                                     |
+|------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `roomId`         | which room's call; the router carries it and never interprets it                                                                                                                                                                                                                                                                                                  |
+| `joined/left`    | `left` removes the participant at once instead of waiting for expiry                                                                                                                                                                                                                                                                                              |
+| `joinedAgo`      | relative ms since this participant joined (no clock skew). Drives ringing (§5) and "in call for 12 min" in the GUI                                                                                                                                                                                                                                                |
+| `flags`          | bitset: muted, deafened, camera, streaming. The GUI shows them; viewers need camera/streaming to know there is something to watch                                                                                                                                                                                                                                 |
+| `watching`       | the accounts whose camera or screen this participant watches, each with a kind bitset (camera, screen). Subscription (§7.3), and the GUI's "who is watching" for free                                                                                                                                                                                             |
+| `intervalMillis` | refresh cadence; receivers expire an entry at ~2.5× it, as with typing                                                                                                                                                                                                                                                                                            |
+| `sentAtMillis`   | the sender's clock at sending: presence takes Tor or WebRTC and can overtake itself, so a receiver drops one older than the last it applied from that device (compared only with the same device's, so no skew; the envelope's `createdAt` has whole seconds); one older by more than its lifetime (2.5 intervals) means the sender's clock went back, and counts |
 
 `watching` names accounts, not handles: handles are minted by each receiving router (§4.3) and mean nothing to a
 third device. When an account is in the call from several devices, a watch applies to all of them; with the
@@ -137,6 +137,8 @@ who watches whom. It needs an honest `EnvelopeObservability` profile entry.
 - A device whose link comes up mid-ring rings from the snapshot; one that comes up later just sees an ongoing
   call it can join.
 - Declining is local: the GUI stops ringing. Other devices of the same account ring until the window ends.
+- Leaving counts as declining on that device: a call we just left does not ring us back while it is young; the
+  room's next call rings again.
 - Caller side: the GUI shows "calling…" from its own state while the window lasts.
 - Sleeping phones: push notifications (planned, sent from the sending device) are sent when a call starts, so a
   phone that isn't running can ring too. The push can ride on the `Joined(first)` node (§6).
@@ -229,8 +231,10 @@ edge case, since this is history for the user, not state:
   handles of the devices that watch it (`setOutgoingMedia`, as for the microphone); the router maps handles to
   devices, and the transport attaches the track for that device (`addTrack` on the first watch, which
   renegotiates) or pauses it (`replaceTrack(null)` on the returned `RtpSender` when the watch stops;
-  `RtpParameters` has no common `active`). The receiver shows a received camera or screen only while it
-  watches it.
+  `RtpParameters` has no common `active`). There is one sender per role on a connection: a new source of the
+  same role (a new share, a reopened microphone) takes the sender over with `replaceTrack`, since libwebrtc names
+  a second sender of one track id at random, which would hide its role. The receiver shows a received camera or
+  screen only while it watches it.
 - **Which track is which:** the native tracks are created with our own ids (`mic`, `camera`, `screen`), and the
   receiver tells camera from screen by the sender's track id, read from the remote description: the received
   track's transceiver `mid`, then that media section's `a=msid:<stream> <track>` (§13.1). The received track's own

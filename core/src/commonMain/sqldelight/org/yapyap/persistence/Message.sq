@@ -83,6 +83,13 @@ CREATE INDEX messages_room_display_order_idx ON messages(
     created_at_epoch_seconds DESC,
     message_id DESC
 );
+-- A room's nodes of one payload type in order: the call log (selectRenderableCallNodes) reads only its CALL nodes.
+CREATE INDEX messages_room_payload_order_idx ON messages(
+    room_id,
+    payload_type,
+    created_at_epoch_seconds,
+    message_id
+);
 CREATE INDEX causal_hold_orphan_idx ON causal_hold(orphaned_message_id);
 CREATE INDEX messages_thread_display_order_idx ON messages(
     room_id,

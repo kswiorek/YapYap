@@ -14,8 +14,8 @@ import androidx.compose.ui.layout.ContentScale
 import dev.onvoid.webrtc.media.FourCC
 import dev.onvoid.webrtc.media.video.VideoBufferConverter
 import dev.onvoid.webrtc.media.video.VideoTrackSink
-import io.ktor.client.webrtc.WebRtcMedia
-import io.ktor.client.webrtc.media.getNative
+import io.ktor.client.webrtc.*
+import io.ktor.client.webrtc.media.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
@@ -27,7 +27,13 @@ import org.jetbrains.skia.ImageInfo
  * composition draws whichever is newest, so a slow frame never queues up behind others.
  */
 @Composable
-actual fun VideoView(track: WebRtcMedia.VideoTrack, mirrored: Boolean, modifier: Modifier, cropped: Boolean) {
+actual fun VideoView(
+    track: WebRtcMedia.VideoTrack,
+    changeSinks: SinkChanges,
+    mirrored: Boolean,
+    modifier: Modifier,
+    cropped: Boolean
+) {
     val latest = remember(track) { MutableStateFlow<ImageBitmap?>(null) }
     DisposableEffect(track) {
         val native = track.getNative()
@@ -44,8 +50,8 @@ actual fun VideoView(track: WebRtcMedia.VideoTrack, mirrored: Boolean, modifier:
                 width * 4,
             ).toComposeImageBitmap()
         }
-        native.addSink(sink)
-        onDispose { native.removeSink(sink) }
+        changeSinks(track) { native.addSink(sink) }
+        onDispose { changeSinks(track) { native.removeSink(sink) } }
     }
     val image by latest.collectAsState()
     image?.let {

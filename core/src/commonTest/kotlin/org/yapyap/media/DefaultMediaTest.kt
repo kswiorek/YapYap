@@ -1,6 +1,7 @@
 package org.yapyap.media
 
 import io.ktor.client.webrtc.*
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -150,9 +151,34 @@ class DefaultMediaTest {
 
         media.setSourceEnabled(source, false)
 
+        assertFalse(native.openedMics.single().enabled)
+    }
+
+    @Test
+    fun setSourceEnabled_whileACameraOpenHoldsTheQueue_appliesAtOnce() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val native = FakeMediaNative().apply { cameraGate = gate }
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+        val source = assertNotNull(media.openMic(AudioOptions()))
+        launch { media.open(MediaDeviceId("camera-1"), CaptureQuality.SD) }
         runCurrent()
 
+        media.setSourceEnabled(source, false)
+
         assertFalse(native.openedMics.single().enabled)
+        gate.complete(Unit)
+    }
+
+    @Test
+    fun setSourceEnabled_afterClose_leavesTheTrackAlone() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+        val source = assertNotNull(media.openMic(AudioOptions()))
+        media.close(source)
+
+        media.setSourceEnabled(source, false)
+
+        assertTrue(native.openedMics.single().enabled)
     }
 
     @Test
@@ -378,6 +404,61 @@ class DefaultMediaTest {
 
         assertEquals(OpenResult.Failed, result)
         assertTrue(native.openedCameras.isEmpty())
+    }
+
+    @Test
+    fun open_nativeError_returnsFailed_andLaterCallsStillRun() = runTest {
+        val native = FakeMediaNative().apply { cameraNativeError = true }
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+
+        val result = media.open(MediaDeviceId("camera-1"), CaptureQuality.SD)
+
+        assertEquals(OpenResult.Failed, result)
+        assertNotNull(media.openMic(AudioOptions()))
+    }
+
+    @Test
+    fun open_callerCancelled_closesTheCameraOpenedForNobody() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val native = FakeMediaNative().apply { cameraGate = gate }
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+        val opening = launch { media.open(MediaDeviceId("camera-1"), CaptureQuality.SD) }
+        runCurrent()
+
+        opening.cancel()
+        gate.complete(Unit)
+        runCurrent()
+
+        assertTrue(native.openedCameras.single().closed)
+    }
+
+    @Test
+    fun changeSinks_openTrack_runsTheChange() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+        val source = assertIs<OpenResult.Opened>(media.open(MediaDeviceId("camera-1"), CaptureQuality.SD)).source
+        var changed = false
+
+        media.changeSinks(assertNotNull(media.localTrack(source))) { changed = true }
+        runCurrent()
+
+        assertTrue(changed)
+    }
+
+    @Test
+    fun changeSinks_afterClose_skipsTheChange() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+        val source = assertIs<OpenResult.Opened>(media.open(MediaDeviceId("camera-1"), CaptureQuality.SD)).source
+        val track = assertNotNull(media.localTrack(source))
+        var changed = false
+
+        media.close(source)
+        media.changeSinks(track) { changed = true }
+        runCurrent()
+
+        assertTrue(native.openedCameras.single().closed)
+        assertFalse(changed)
     }
 
     @Test

@@ -10,8 +10,8 @@ import dev.onvoid.webrtc.media.audio.AudioDeviceModule
 import dev.onvoid.webrtc.media.audio.AudioDeviceModuleBase
 import dev.onvoid.webrtc.media.audio.HeadlessAudioDeviceModule
 import dev.onvoid.webrtc.media.video.VideoCaptureCapability
-import dev.onvoid.webrtc.media.video.VideoDevice
 import dev.onvoid.webrtc.media.video.VideoDesktopSource
+import dev.onvoid.webrtc.media.video.VideoDevice
 import dev.onvoid.webrtc.media.video.VideoDeviceSource
 import dev.onvoid.webrtc.media.video.desktop.DesktopCapturer
 import dev.onvoid.webrtc.media.video.desktop.ScreenCapturer
@@ -35,11 +35,14 @@ import dev.onvoid.webrtc.media.audio.AudioOptions as NativeAudioOptions
  * [audioModule], and the devices webrtc-java lists. Local tracks are built on [factory] (docs/av/design.md §8.1).
  * The audio module captures and plays out for every connection, so remote audio plays by itself and echo
  * cancellation sees both directions; libwebrtc starts recording and playout when the first stream needs them.
- * Cameras, screens and windows are opened per track, each on its own source. Closing this closes the engine, then disposes the
- * factory and the audio module.
+ * Cameras, screens and windows are opened per track, each on its own source; screens run a [GlibMainLoop] for the
+ * Wayland portal. Closing this closes the engine, then disposes the factory and the audio module, then stops the loop.
  */
 internal class JvmMediaNative(private val audioModule: AudioDeviceModuleBase) : MediaNative {
     internal val factory = PeerConnectionFactory(audioModule)
+
+    // Started with the first screen or window opened: only screen capture needs it (Wayland's portal).
+    private val glibLoop = GlibMainLoop()
 
     override val engine: WebRtcEngine = JvmWebRtc.create {
         rtcFactory = factory
@@ -124,12 +127,20 @@ internal class JvmMediaNative(private val audioModule: AudioDeviceModuleBase) : 
         }
     }
 
-    /** A screen or window still listed; on Wayland, starting it opens the portal dialog. */
+    /**
+     * A screen or window still listed; on Wayland, starting it opens the portal dialog. The Wayland placeholder gets
+     * a new id with every listing, so a picked placeholder opens as the one listed now.
+     */
     private fun openScreen(device: MediaDeviceId, quality: CaptureQuality): WebRtcMedia.VideoTrack {
-        val listed = screens().firstOrNull { it.id == device } ?: throw MediaDeviceGoneException(device)
+        val kind = if (device.value.startsWith("window:")) MediaDeviceKind.WINDOW else MediaDeviceKind.SCREEN
+        val current = screens().filter { it.kind == kind }
+        val listed = current.firstOrNull { it.id == device }
+            ?: current.singleOrNull()?.takeIf { it.systemPicker }
+            ?: throw MediaDeviceGoneException(device)
+        glibLoop.start()
         val source = VideoDesktopSource()
         try {
-            source.setSourceId(device.value.substringAfter(':').toLong(), listed.kind == MediaDeviceKind.WINDOW)
+            source.setSourceId(listed.id.value.substringAfter(':').toLong(), kind == MediaDeviceKind.WINDOW)
             source.setFrameRate(quality.frameRate)
             source.setMaxFrameSize(quality.width, quality.height)
             source.start()
@@ -158,12 +169,15 @@ internal class JvmMediaNative(private val audioModule: AudioDeviceModuleBase) : 
     override fun setRecordingDevice(device: MediaDeviceId?, active: Boolean) {
         val chosen = audioDevice(device, MediaDeviceKind.MIC, MediaDevices.getAudioCaptureDevices())
             ?: MediaDevices.getDefaultAudioCaptureDevice() ?: return
-        // The module switches only while stopped; a running capture restarts on the new device.
+        // The module switches only while stopped; a running capture restarts, on the old device if the switch failed.
         if (active) audioModule.stopRecording()
-        audioModule.setRecordingDevice(chosen)
-        if (active) {
-            audioModule.initRecording()
-            audioModule.startRecording()
+        try {
+            audioModule.setRecordingDevice(chosen)
+        } finally {
+            if (active) {
+                audioModule.initRecording()
+                audioModule.startRecording()
+            }
         }
     }
 
@@ -171,10 +185,13 @@ internal class JvmMediaNative(private val audioModule: AudioDeviceModuleBase) : 
         val chosen = audioDevice(device, MediaDeviceKind.SPEAKER, MediaDevices.getAudioRenderDevices())
             ?: MediaDevices.getDefaultAudioRenderDevice() ?: return
         if (active) audioModule.stopPlayout()
-        audioModule.setPlayoutDevice(chosen)
-        if (active) {
-            audioModule.initPlayout()
-            audioModule.startPlayout()
+        try {
+            audioModule.setPlayoutDevice(chosen)
+        } finally {
+            if (active) {
+                audioModule.initPlayout()
+                audioModule.startPlayout()
+            }
         }
     }
 
@@ -189,6 +206,7 @@ internal class JvmMediaNative(private val audioModule: AudioDeviceModuleBase) : 
         engine.close()
         factory.dispose()
         audioModule.dispose()
+        glibLoop.close()
     }
 
     /**
@@ -198,7 +216,7 @@ internal class JvmMediaNative(private val audioModule: AudioDeviceModuleBase) : 
      * again would touch a dead handle, so the report is only logged.
      */
     private fun release(track: MediaStreamTrack) {
-        track.setEnabled(false)
+        track.isEnabled = false
         try {
             track.dispose()
         } catch (e: Error) {

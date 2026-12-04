@@ -72,8 +72,15 @@ internal class DefaultWebRtcTransport(
      * — the map holds last-known state, not just live sessions.
      */
     private fun updateSessionState(state: WebRtcSessionState) {
-        sessionStateMap.update { it + (state.peerId to state) }
+        sessionStateMap.update { states ->
+            val connection = if (state.phase == WebRtcSessionPhase.CONNECTED) ++connections
+            else states[state.peerId]?.connection ?: 0
+            states + (state.peerId to state.copy(connection = connection))
+        }
     }
+
+    // Numbers each CONNECTED (WebRtcSessionState.connection); written only by the session-event collector.
+    private var connections = 0L
 
     override suspend fun start(deviceId: PeerId) {
         check(!started) { "WebRTC transport is already started" }

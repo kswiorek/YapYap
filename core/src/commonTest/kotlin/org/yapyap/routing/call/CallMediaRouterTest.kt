@@ -177,6 +177,20 @@ class CallMediaRouterTest {
     }
 
     @Test
+    fun sessionReplacedUnseen_newConnectionNumber_reattachesTheSource() = routerTest { s, scope ->
+        s.webRtc.setSessionState(connected(peerDevice).copy(connection = 1))
+        s.router.runIn(scope)
+        s.router.setRoutes(mapOf(source to setOf(s.handles.handleOf(peerDevice))))
+        awaitUntil { s.webRtc.attachedTracks.size == 1 }
+
+        // The close and reopen were merged away: only the connection number tells the sessions apart.
+        s.webRtc.setSessionState(connected(peerDevice).copy(connection = 2))
+
+        awaitUntil { s.webRtc.attachedTracks.size == 2 }
+        assertEquals(listOf(peerDevice to source, peerDevice to source), s.webRtc.attachedTracks)
+    }
+
+    @Test
     fun setRoutes_handleWithoutDevice_isIgnored() = routerTest { s, scope ->
         s.webRtc.setSessionState(connected(peerDevice))
         val neverMinted = CallHandle(Uuid.random())

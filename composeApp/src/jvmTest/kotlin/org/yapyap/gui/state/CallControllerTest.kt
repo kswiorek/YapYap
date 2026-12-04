@@ -1,6 +1,12 @@
 package org.yapyap.gui.state
 
 import io.ktor.client.webrtc.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.yapyap.gui.prefs.UiPreferencesController
 import org.yapyap.gui.prefs.VoicePrefs
 import org.yapyap.media.AudioOptions
@@ -29,13 +35,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.uuid.Uuid
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
 
 private const val UNUSED = "not used by CallController.start"
 
@@ -112,6 +113,8 @@ class CallControllerTest {
         override fun remoteTrack(stream: RemoteStreamId): WebRtcMedia.Track? = null
 
         override fun close(source: LocalSourceId) = Unit
+
+        override fun changeSinks(track: WebRtcMedia.Track, change: () -> Unit) = Unit
 
         override suspend fun setPlayoutDevice(device: MediaDeviceId?) {
             playoutDevices += device
@@ -273,7 +276,7 @@ class CallControllerTest {
         runCurrent()
         assertEquals(setOf(alice), controller.speaking.value.accounts)
 
-        advanceTimeBy(SPEAKING_HOLD_MILLIS)
+        advanceTimeBy(SPEAKING_HOLD_MILLIS.milliseconds)
         runCurrent()
         assertEquals(Speaking.NONE, controller.speaking.value)
     }
@@ -308,5 +311,26 @@ class CallControllerTest {
         startController(controller)
 
         assertEquals(Speaking.NONE, controller.speaking.value)
+    }
+
+    @Test
+    fun showCameras_shownAccount_watchedOnce_andHiddenOneStopped() = runTest {
+        val service = RecordingCallService()
+        service.current.value = call()
+        val controller = newController(service, RecordingMedia(), newPrefs())
+        startController(controller)
+
+        controller.showCameras(setOf(alice))
+        runCurrent()
+        service.current.value =
+            call().let { it.copy(self = it.self.copy(watching = mapOf(alice to setOf(SourceKind.CAMERA)))) }
+        runCurrent()
+        controller.showCameras(emptySet())
+        runCurrent()
+
+        assertEquals(
+            listOf(Triple(alice, SourceKind.CAMERA, true), Triple(alice, SourceKind.CAMERA, false)),
+            service.watches,
+        )
     }
 }

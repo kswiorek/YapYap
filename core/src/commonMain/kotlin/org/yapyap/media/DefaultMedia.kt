@@ -4,6 +4,7 @@ import io.ktor.client.webrtc.*
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
@@ -13,7 +14,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.internal.SynchronizedObject
 import kotlinx.coroutines.internal.synchronized
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
@@ -36,16 +36,19 @@ import kotlin.uuid.Uuid
  * A received stream starts switched off and stays off until the call enables it ([setStreamEnabled]), so it never
  * plays before the call decides it should.
  *
- * Native calls (opening the microphone, enable, close, switching devices) never run on the caller's thread: a
- * native call can block for as long as the platform's audio system does, and the caller may be the GUI's. They run
- * in order on one media coroutine, queued under the lock with the state change they follow, so they apply in the
- * order of the changes, and a device switch sees every microphone opened before it.
+ * Native calls (opening the microphone, close, switching devices) never run on the caller's thread: a native call
+ * can block for as long as the platform's audio system does, and the caller may be the GUI's. They run in order on one
+ * media coroutine, queued under the lock with the state change they follow, so they apply in the order of the
+ * changes, and a device switch sees every microphone opened before it. Two flag flips run on the caller's thread
+ * instead: switching off a received track as it arrives ([remoteAdded]), and turning a local source on or off
+ * ([setSourceEnabled]), so mute never waits behind a slow open or device switch. An opener that stops waiting
+ * (cancelled) does not leave its device open: the queue closes what it opened for nobody.
  */
 @OptIn(InternalCoroutinesApi::class)
 internal class DefaultMedia(
     private val native: MediaNative,
     private val scope: CoroutineScope,
-    private val nativeContext: CoroutineContext = Dispatchers.IO,
+    nativeContext: CoroutineContext = Dispatchers.IO,
 ) : Media, MediaTracks, CallMedia {
     override val devices: StateFlow<List<MediaDevice>> =
         native.devices().stateIn(scope, SharingStarted.WhileSubscribed(), emptyList())
@@ -54,16 +57,14 @@ internal class DefaultMedia(
 
     private val queue = scope.launch(nativeContext) {
         for (call in nativeCalls) {
-            try {
-                call()
-            } catch (e: Exception) {
+            failingAs({ e ->
                 AppLog.warn(
                     component = LogComponent.MEDIA,
                     event = LogEvent.MEDIA_SOURCE_FAILED,
                     message = "Native media call failed",
                     fields = mapOf("error" to e.toString()),
                 )
-            }
+            }) { call() }
         }
     }
 
@@ -87,28 +88,17 @@ internal class DefaultMedia(
     override fun remoteTrack(stream: RemoteStreamId): WebRtcMedia.Track? = synchronized(lock) { remotes[stream] }
 
     override suspend fun openMic(options: AudioOptions): LocalSourceId? {
-        val opened = CompletableDeferred<LocalSourceId?>()
-        val queued = later {
-            opened.complete(
-                try {
-                    addLocal(native.openMic(options))
-                } catch (e: CancellationException) {
-                    opened.complete(null)
-                    throw e
-                } catch (e: Exception) {
-                    AppLog.warn(
-                        component = LogComponent.MEDIA,
-                        event = LogEvent.MEDIA_SOURCE_FAILED,
-                        message = "Microphone could not be opened",
-                        fields = mapOf("error" to e.toString()),
-                    )
-                    null
-                }
-            )
-        }
-        // Closed media runs nothing more: no microphone.
-        if (!queued) return null
-        val id = opened.await() ?: return null
+        val id = onQueue(failed = null, abandon = { it?.let(::closeSource) }) {
+            failingAs({ e ->
+                AppLog.warn(
+                    component = LogComponent.MEDIA,
+                    event = LogEvent.MEDIA_SOURCE_FAILED,
+                    message = "Microphone could not be opened",
+                    fields = mapOf("error" to e.toString()),
+                )
+                null
+            }) { addLocal(native.openMic(options)) }
+        } ?: return null
         AppLog.info(
             component = LogComponent.MEDIA,
             event = LogEvent.MEDIA_SOURCE_OPENED,
@@ -119,17 +109,12 @@ internal class DefaultMedia(
     }
 
     override suspend fun open(device: MediaDeviceId, quality: CaptureQuality): OpenResult {
-        val opened = CompletableDeferred<OpenResult>()
-        val queued = later {
-            opened.complete(
-                try {
-                    OpenResult.Opened(addLocal(native.openVideo(device, quality)))
-                } catch (e: CancellationException) {
-                    opened.complete(OpenResult.Failed)
-                    throw e
-                } catch (e: MediaDeviceGoneException) {
+        val abandon = { result: OpenResult -> if (result is OpenResult.Opened) closeSource(result.source) }
+        val result = onQueue(failed = OpenResult.Failed, abandon = abandon) {
+            failingAs({ e ->
+                if (e is MediaDeviceGoneException) {
                     OpenResult.DeviceGone
-                } catch (e: Exception) {
+                } else {
                     AppLog.warn(
                         component = LogComponent.MEDIA,
                         event = LogEvent.MEDIA_SOURCE_FAILED,
@@ -138,10 +123,8 @@ internal class DefaultMedia(
                     )
                     OpenResult.Failed
                 }
-            )
+            }) { OpenResult.Opened(addLocal(native.openVideo(device, quality))) }
         }
-        if (!queued) return OpenResult.Failed
-        val result = opened.await()
         if (result is OpenResult.Opened) {
             AppLog.info(
                 component = LogComponent.MEDIA,
@@ -153,27 +136,16 @@ internal class DefaultMedia(
         return result
     }
 
-    override suspend fun listScreens(): List<MediaDevice> {
-        val listed = CompletableDeferred<List<MediaDevice>>()
-        val queued = later {
-            listed.complete(
-                try {
-                    native.screens()
-                } catch (e: CancellationException) {
-                    listed.complete(emptyList())
-                    throw e
-                } catch (e: Exception) {
-                    AppLog.warn(
-                        component = LogComponent.MEDIA,
-                        event = LogEvent.MEDIA_SOURCE_FAILED,
-                        message = "Screens could not be listed",
-                        fields = mapOf("error" to e.toString()),
-                    )
-                    emptyList()
-                }
+    override suspend fun listScreens(): List<MediaDevice> = onQueue(failed = emptyList()) {
+        failingAs({ e ->
+            AppLog.warn(
+                component = LogComponent.MEDIA,
+                event = LogEvent.MEDIA_SOURCE_FAILED,
+                message = "Screens could not be listed",
+                fields = mapOf("error" to e.toString()),
             )
-        }
-        return if (queued) listed.await() else emptyList()
+            emptyList()
+        }) { native.screens() }
     }
 
     override fun localTrack(source: LocalSourceId): WebRtcMedia.Track? = local(source)
@@ -181,7 +153,27 @@ internal class DefaultMedia(
     override fun close(source: LocalSourceId) = closeSource(source)
 
     override fun setSourceEnabled(source: LocalSourceId, enabled: Boolean) {
-        synchronized(lock) { locals[source]?.let { track -> later { track.enable(enabled) } } }
+        // Not behind the queue, so mute applies at once. Safe under the lock: a source leaves [locals] before its close
+        // is queued, so a track found here is not closed yet. Every enable of a local source comes this way, so no
+        // queued one can undo a later one.
+        synchronized(lock) {
+            val track = locals[source] ?: return
+            failingAs({ e ->
+                AppLog.warn(
+                    component = LogComponent.MEDIA,
+                    event = LogEvent.MEDIA_SOURCE_FAILED,
+                    message = "Source could not be switched",
+                    fields = mapOf("source" to source.value, "error" to e.toString()),
+                )
+            }) { track.enable(enabled) }
+        }
+    }
+
+    override fun changeSinks(track: WebRtcMedia.Track, change: () -> Unit) {
+        // Decided when queued: a close queued earlier runs first, so a track already out of the books is skipped.
+        synchronized(lock) {
+            if (track in locals.values || track in remotes.values) later { change() }
+        }
     }
 
     override fun isOpen(source: LocalSourceId): Boolean = synchronized(lock) { source in locals }
@@ -208,37 +200,28 @@ internal class DefaultMedia(
         }
     }
 
+    /**
+     * Opens a microphone and loops it back (DefaultMicTest). The loop is built on the media queue, like every native
+     * call, so [stop] never disposes the engine under it; a test [stop] will not end is released there and then.
+     */
     override suspend fun micTest(audio: AudioOptions): MicTest? {
         val source = openMic(audio) ?: return null
-        val track = local(source) ?: return null
-        val test = try {
-            withContext(nativeContext) {
-                DefaultMicTest.connect(
-                    this@DefaultMedia,
-                    native.engine,
-                    source,
-                    track,
-                    scope
+        val test = onQueue(failed = null, abandon = { it?.let(::endMicTest) }) {
+            val track = local(source) ?: return@onQueue null
+            val connected = failingAs({ e ->
+                AppLog.warn(
+                    component = LogComponent.MEDIA,
+                    event = LogEvent.MEDIA_SOURCE_FAILED,
+                    message = "Mic test could not start",
+                    fields = mapOf("error" to e.toString()),
                 )
-            }
-        } catch (e: CancellationException) {
-            closeSource(source)
-            throw e
-        } catch (e: Exception) {
-            AppLog.warn(
-                component = LogComponent.MEDIA,
-                event = LogEvent.MEDIA_SOURCE_FAILED,
-                message = "Mic test could not start",
-                fields = mapOf("error" to e.toString()),
-            )
-            closeSource(source)
-            return null
+                null
+            }) { DefaultMicTest.connect(this, native.engine, source, track, scope) } ?: return@onQueue null
+            val kept = synchronized(lock) { !closed && micTests.add(connected) }
+            if (kept) connected else null.also { connected.release() }
         }
-        val kept = synchronized(lock) { !closed && micTests.add(test) }
-        if (!kept) {
-            test.release()
-            return null
-        }
+        // Without a test, the microphone goes (a released test took it already).
+        if (test == null) closeSource(source)
         return test
     }
 
@@ -253,11 +236,11 @@ internal class DefaultMedia(
     override fun local(source: LocalSourceId): WebRtcMedia.Track? = synchronized(lock) { locals[source] }
 
     override fun remoteAdded(track: WebRtcMedia.Track): RemoteStreamId {
+        // Off at once, not behind the queue: nothing else holds the new track yet, and it must not play before the
+        // call decides. The connection's track collector calls this, never the GUI.
+        track.enable(false)
         val id = RemoteStreamId(Uuid.random())
-        synchronized(lock) {
-            remotes[id] = track
-            later { track.enable(false) }
-        }
+        synchronized(lock) { remotes[id] = track }
         return id
     }
 
@@ -270,6 +253,32 @@ internal class DefaultMedia(
      * changes; false once media is closed.
      */
     private fun later(call: suspend () -> Unit): Boolean = nativeCalls.trySend(call).isSuccess
+
+    /**
+     * Runs [call] on the media queue and returns its result; [failed] once media is closed. A result its caller
+     * stopped waiting for (cancelled) goes to [abandon], so a device opened for nobody does not stay open.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun <T> onQueue(failed: T, abandon: (T) -> Unit = {}, call: suspend () -> T): T {
+        val result = CompletableDeferred<T>()
+        val queued = later {
+            val value = try {
+                call()
+            } catch (e: Throwable) {
+                result.completeExceptionally(e)
+                throw e
+            }
+            if (!result.complete(value)) abandon(value)
+        }
+        if (!queued) return failed
+        return try {
+            result.await()
+        } catch (e: CancellationException) {
+            // Either the queue sees us gone and abandons its result, or it had finished and we abandon it here.
+            if (!result.completeExceptionally(e)) abandon(result.getCompleted())
+            throw e
+        }
+    }
 
     /**
      * Ends the mic tests, closes the local sources and the native stack, at node stop: the native calls already
@@ -288,3 +297,18 @@ internal class DefaultMedia(
         native.close()
     }
 }
+
+/**
+ * Runs [block], a failure of it becoming [failed]'s value: an exception, or the native library's own failure (a plain
+ * [Error], as webrtc-java throws when a busy camera will not start), which would otherwise escape the media queue and
+ * end it. Cancellation and every other error pass.
+ */
+private inline fun <T> failingAs(failed: (Throwable) -> T, block: () -> T): T =
+    try {
+        block()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        if (e !is Exception && e::class != Error::class) throw e
+        failed(e)
+    }

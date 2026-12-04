@@ -68,7 +68,7 @@ import compose.icons.fontawesomeicons.solid.Video
 import compose.icons.fontawesomeicons.solid.VideoSlash
 import compose.icons.fontawesomeicons.solid.VolumeMute
 import compose.icons.fontawesomeicons.solid.VolumeUp
-import io.ktor.client.webrtc.WebRtcMedia
+import io.ktor.client.webrtc.*
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
@@ -80,6 +80,7 @@ import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapContextMenu
 import org.yapyap.gui.components.YapDialogCard
 import org.yapyap.gui.components.YapIconButton
+import org.yapyap.gui.media.SinkChanges
 import org.yapyap.gui.media.VideoView
 import org.yapyap.gui.state.Speaking
 import org.yapyap.gui.theme.YapRadius
@@ -120,9 +121,11 @@ import yapyap.composeapp.generated.resources.call_muted_for_me
 import yapyap.composeapp.generated.resources.call_other_device
 import yapyap.composeapp.generated.resources.call_peer_connecting
 import yapyap.composeapp.generated.resources.call_peer_failed
+import yapyap.composeapp.generated.resources.call_share_hide_preview
 import yapyap.composeapp.generated.resources.call_share_live
 import yapyap.composeapp.generated.resources.call_share_live_badge
 import yapyap.composeapp.generated.resources.call_share_of
+import yapyap.composeapp.generated.resources.call_share_preview
 import yapyap.composeapp.generated.resources.call_share_start
 import yapyap.composeapp.generated.resources.call_share_stop
 import yapyap.composeapp.generated.resources.call_share_stop_watching
@@ -225,6 +228,7 @@ fun CallStrip(
                             participant = participant,
                             names = names,
                             track = tracks[participant.account],
+                            changeSinks = videos.changeSinks,
                             mirrored = isSelf,
                             speaking = (isSelf && activeSpeaking.self) || participant.account in activeSpeaking.accounts,
                         )
@@ -312,7 +316,6 @@ private fun Streams(
     videos: CallVideos,
     screens: CallScreens,
 ) {
-    val colors = yapColors
     val unknown = stringResource(Res.string.room_unknown_user)
     val watched = current.self.watching.filterValues { SourceKind.SCREEN in it }.keys
     val streamers = participants.filter { it.streaming && it.account != localId }
@@ -324,66 +327,103 @@ private fun Streams(
         streamers.filter { it.account in watched }.forEach { streamer ->
             val track = current.peers.filter { it.account == streamer.account }
                 .firstNotNullOfOrNull { it.streams[SourceKind.SCREEN] }?.let(videos.remote)
-            Column(Modifier.widthIn(max = 960.dp).fillMaxWidth()) {
-                Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    LiveBadge()
-                    BasicText(
-                        stringResource(Res.string.call_share_of, names[streamer.account] ?: unknown),
-                        style = yapType.bodySmMedium.copy(color = colors.textDefault),
-                        modifier = Modifier.weight(1f).padding(start = 8.dp),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    YapButton(
-                        stringResource(Res.string.call_share_stop_watching),
-                        { screens.stopWatching(streamer.account) },
-                        variant = YapButtonVariant.Secondary,
-                        compact = true,
-                    )
-                }
-                Box(
-                    Modifier.fillMaxWidth().aspectRatio(16f / 9f)
-                        .clip(RoundedCornerShape(YapRadius.md)).background(Color.Black),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (track != null) {
-                        VideoView(track, mirrored = false, Modifier.matchParentSize(), cropped = false)
-                    } else {
-                        BasicText(
-                            stringResource(Res.string.call_share_waiting),
-                            style = yapType.bodySm.copy(color = colors.textMuted),
-                        )
-                    }
-                }
-            }
+            StreamPanel(
+                stringResource(Res.string.call_share_of, names[streamer.account] ?: unknown),
+                stringResource(Res.string.call_share_stop_watching),
+                { screens.stopWatching(streamer.account) },
+                track,
+                videos.changeSinks,
+            )
         }
         streamers.filter { it.account !in watched }.forEach { streamer ->
             StreamLine(
                 stringResource(Res.string.call_share_live, names[streamer.account] ?: unknown),
                 stringResource(Res.string.call_share_watch),
                 YapButtonVariant.Primary,
-            ) { screens.watch(streamer.account) }
+                onAction = { screens.watch(streamer.account) },
+            )
         }
-        if (SourceKind.SCREEN in current.self.published) {
-            val watchers = participants.firstOrNull { it.account == localId }?.watchers?.get(SourceKind.SCREEN).orEmpty()
+        current.self.published[SourceKind.SCREEN]?.let { source ->
+            val watchers =
+                participants.firstOrNull { it.account == localId }?.watchers?.get(SourceKind.SCREEN).orEmpty()
             val who = watchers.map { names[it] ?: unknown }.sorted()
+            val text = if (who.isEmpty()) {
+                stringResource(Res.string.call_share_yours)
+            } else {
+                stringResource(Res.string.call_share_yours_watched, who.joinToString(", "))
+            }
+            // A preview of what we send, shown only here; a new share starts hidden.
+            var previewing by remember(source) { mutableStateOf(false) }
+            if (previewing) {
+                StreamPanel(
+                    text,
+                    stringResource(Res.string.call_share_hide_preview),
+                    { previewing = false },
+                    videos.local(source),
+                    videos.changeSinks,
+                )
+            }
             StreamLine(
-                if (who.isEmpty()) {
-                    stringResource(Res.string.call_share_yours)
-                } else {
-                    stringResource(Res.string.call_share_yours_watched, who.joinToString(", "))
-                },
+                text,
                 stringResource(Res.string.call_share_stop),
                 YapButtonVariant.Danger,
                 screens.stop,
+                secondary = if (previewing) null else stringResource(Res.string.call_share_preview) to {
+                    previewing = true
+                },
             )
+        }
+    }
+}
+
+/** A stream shown large and whole: the LIVE badge, its title and button above, the video (or a wait) below. */
+@Composable
+private fun StreamPanel(
+    title: String,
+    action: String,
+    onAction: () -> Unit,
+    track: WebRtcMedia.VideoTrack?,
+    changeSinks: SinkChanges,
+) {
+    val colors = yapColors
+    Column(Modifier.widthIn(max = 960.dp).fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            LiveBadge()
+            BasicText(
+                title,
+                style = yapType.bodySmMedium.copy(color = colors.textDefault),
+                modifier = Modifier.weight(1f).padding(start = 8.dp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            YapButton(action, onAction, variant = YapButtonVariant.Secondary, compact = true)
+        }
+        Box(
+            Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(YapRadius.md)).background(Color.Black),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (track != null) {
+                VideoView(track, changeSinks, mirrored = false, Modifier.matchParentSize(), cropped = false)
+            } else {
+                BasicText(
+                    stringResource(Res.string.call_share_waiting),
+                    style = yapType.bodySm.copy(color = colors.textMuted),
+                )
+            }
         }
     }
 }
 
 /** One line about a stream: the LIVE badge, what it is, and its button. */
 @Composable
-private fun StreamLine(text: String, action: String, variant: YapButtonVariant, onAction: () -> Unit) {
+private fun StreamLine(
+    text: String,
+    action: String,
+    variant: YapButtonVariant,
+    onAction: () -> Unit,
+    secondary: Pair<String, () -> Unit>? = null,
+) {
     val colors = yapColors
     Row(
         Modifier.widthIn(max = 960.dp).fillMaxWidth()
@@ -399,6 +439,10 @@ private fun StreamLine(text: String, action: String, variant: YapButtonVariant, 
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
+        secondary?.let { (label, onClick) ->
+            YapButton(label, onClick, variant = YapButtonVariant.Secondary, compact = true)
+            Spacer(Modifier.width(8.dp))
+        }
         YapButton(action, onAction, variant = variant, compact = true)
     }
 }
@@ -419,6 +463,7 @@ class CallVideos(
     val local: (LocalSourceId) -> WebRtcMedia.VideoTrack?,
     val remote: (RemoteStreamId) -> WebRtcMedia.VideoTrack?,
     val onShow: (Set<AccountId>) -> Unit,
+    val changeSinks: SinkChanges,
 )
 
 /**
@@ -430,6 +475,7 @@ private fun VideoTile(
     participant: CallParticipant,
     names: Map<AccountId, String>,
     track: WebRtcMedia.VideoTrack?,
+    changeSinks: SinkChanges,
     mirrored: Boolean,
     speaking: Boolean,
 ) {
@@ -443,7 +489,7 @@ private fun VideoTile(
         contentAlignment = Alignment.Center,
     ) {
         Avatar(participant.account, name, size = PARTICIPANT_AVATAR)
-        if (track != null) VideoView(track, mirrored, Modifier.matchParentSize())
+        if (track != null) VideoView(track, changeSinks, mirrored, Modifier.matchParentSize())
         Row(
             Modifier.align(Alignment.BottomStart).padding(8.dp)
                 .clip(RoundedCornerShape(YapRadius.sm)).background(colors.scrim)

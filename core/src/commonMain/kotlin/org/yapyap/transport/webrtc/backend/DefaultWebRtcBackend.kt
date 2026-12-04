@@ -10,6 +10,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -215,12 +216,12 @@ internal class DefaultWebRtcBackend(
         // Join the drainers first: their last events must not outlive the purge below.
         scope?.coroutineContext?.get(Job)?.cancelAndJoin()
         // Drop stale events so a restart does not replay pre-stop signals or channel events.
-        while (signalQueue.tryReceive().isSuccess) Unit
-        while (sessionEventQueue.tryReceive().isSuccess) Unit
-        while (fileEventQueue.tryReceive().isSuccess) Unit
-        while (remoteStreamQueue.tryReceive().isSuccess) Unit
+        signalQueue.discardQueued()
+        sessionEventQueue.discardQueued()
+        fileEventQueue.discardQueued()
+        remoteStreamQueue.discardQueued()
         scope = null
-        while (probeRequests.tryReceive().isSuccess) Unit
+        probeRequests.discardQueued()
         earlyIce.value = emptyMap()
         reachabilityFlow.value = null
         localDevice = null
@@ -429,10 +430,13 @@ internal class DefaultWebRtcBackend(
         session.signalMutex.withLock {
             check(!session.disposed.value) { "WebRTC session to $target closed" }
             val track = mediaTracks.local(source) ?: error("Local source $source is closed")
-            val sender = session.senders[source]
-            // Adding a sender raises negotiation-needed, which renegotiates; a paused one just resumes.
-            if (sender == null) session.senders[source] = session.peerConnection.addTrack(track)
+            // One sender per track id (the role, §13.1): a new source of the same role takes the existing sender
+            // over. libwebrtc names a second sender of one id at random, which would hide the role from the peer.
+            val sender = session.senders[track.id]
+            if (sender == null) session.senders[track.id] = session.peerConnection.addTrack(track)
             else sender.replaceTrack(track)
+            session.sending[source] = track.id
+            session.sending.entries.removeAll { (other, id) -> id == track.id && other != source }
         }
         AppLog.debug(
             component = LogComponent.WEBRTC_BACKEND,
@@ -443,15 +447,21 @@ internal class DefaultWebRtcBackend(
     }
 
     override suspend fun stats(peer: PeerId): WebRtcConnectionStats? {
-        val session = sessions.value[peer]?.takeUnless { it.disposed.value } ?: return null
-        return WebRtcStatsParser.parse(session.peerConnection.getStatistics())
+        val session = sessions.value[peer] ?: return null
+        // Under the session lock, as dispose runs: the connection is never closed while it reports.
+        val report = session.signalMutex.withLock {
+            if (session.disposed.value) null else session.peerConnection.getStatistics()
+        } ?: return null
+        return WebRtcStatsParser.parse(report)
     }
 
     override suspend fun detachTrack(target: PeerId, source: LocalSourceId) {
         val session = sessions.value[target] ?: return
         session.signalMutex.withLock {
             if (session.disposed.value) return
-            session.senders[source]?.replaceTrack(null)
+            // A source another one already replaced sends nothing here to pause.
+            val id = session.sending.remove(source) ?: return
+            session.senders[id]?.replaceTrack(null)
         }
     }
 
@@ -1153,8 +1163,11 @@ internal class DefaultWebRtcBackend(
         // An atomic flag, also written outside signalMutex.
         val renegotiationPending = MutableStateFlow(false)
 
-        /** Our senders by local source, kept while paused. Guarded by signalMutex. */
-        val senders = mutableMapOf<LocalSourceId, WebRtc.RtpSender>()
+        /** Our senders by the id of the tracks they send (one per role), kept while paused. Guarded by signalMutex. */
+        val senders = mutableMapOf<String, WebRtc.RtpSender>()
+
+        /** The local source each sender sends now, as source to track id; a paused sender has none. Guarded by signalMutex. */
+        val sending = mutableMapOf<LocalSourceId, String>()
 
         /** The peer's live streams by its track id. Written by the track collector, emptied by [dispose]. */
         val remoteStreams = MutableStateFlow<Map<String, RemoteStreamId>>(emptyMap())
@@ -1249,6 +1262,7 @@ internal class DefaultWebRtcBackend(
             // The remote tracks die with the connection: their holders let go first.
             onStreamsEnded(remoteStreams.getAndUpdate { emptyMap() }.values.toList())
             senders.clear()
+            sending.clear()
             // Senders waiting for a channel to open fail now instead of at their timeout.
             val closed = IllegalStateException("WebRTC session to $remotePeer closed")
             envelopeChannelOpen.completeExceptionally(closed)
@@ -1350,4 +1364,11 @@ private fun String.sdpOrigin(): Pair<String, Long>? {
     val fields = lineSequence().firstOrNull { it.startsWith("o=") }?.split(' ') ?: return null
     val version = fields.getOrNull(2)?.trim()?.toLongOrNull() ?: return null
     return fields.getOrNull(1)?.let { it to version }
+}
+
+/** Drops every element queued in this channel now, without waiting for more. */
+private fun ReceiveChannel<*>.discardQueued() {
+    do {
+        val taken = tryReceive()
+    } while (taken.isSuccess)
 }

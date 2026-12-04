@@ -70,8 +70,10 @@ internal class CallMediaRouter(
     /** See [org.yapyap.routing.router.CallCarrier.audioLevels]. */
     val audioLevels: StateFlow<CallAudioLevels> = audioLevelsMutable.asStateFlow()
 
-    // Owned by the reconcile collector: the sources attached on each device's current session.
+    // Owned by the reconcile collector: the sources attached on each device's current session, and which
+    // connection that is (WebRtcSessionState.connection).
     private val attached = mutableMapOf<PeerId, Set<LocalSourceId>>()
+    private val attachedOn = mutableMapOf<PeerId, Long>()
 
     // Devices with a session open in flight, by their opening job.
     private val opening = mutableMapOf<PeerId, Job>()
@@ -85,7 +87,7 @@ internal class CallMediaRouter(
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             // One reconcile at a time, never cancelled halfway (it tracks what it attached); the latest input wins.
             combine(routes, ctx.webRtcTransport.sessionStates) { routes, states ->
-                routes to states.filterValues { it.phase == SessionPhase.CONNECTED }.keys
+                routes to states.filterValues { it.phase == SessionPhase.CONNECTED }.mapValues { it.value.connection }
             }.conflate().collect { (routes, connected) -> reconcile(scope, routes, connected) }
         },
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -183,8 +185,9 @@ internal class CallMediaRouter(
     private suspend fun reconcile(
         scope: CoroutineScope,
         routes: Map<LocalSourceId, Set<CallHandle>>,
-        connected: Set<PeerId>,
+        connectedOn: Map<PeerId, Long>,
     ) {
+        val connected = connectedOn.keys
         val wanted = mutableMapOf<PeerId, MutableSet<LocalSourceId>>()
         for ((source, targets) in routes) {
             for (handle in targets) {
@@ -192,8 +195,9 @@ internal class CallMediaRouter(
                 wanted.getOrPut(device) { mutableSetOf() } += source
             }
         }
-        // A session that is gone took its senders along.
-        attached.keys.retainAll(connected)
+        // A session that is gone, or was replaced since (closed and reopened between two reads), took its senders along.
+        attached.keys.retainAll { attachedOn[it] == connectedOn[it] }
+        attachedOn.keys.retainAll(attached.keys)
 
         for ((device, sources) in wanted) {
             if (device !in connected) {
@@ -202,7 +206,10 @@ internal class CallMediaRouter(
             }
             val missing = sources - attached[device].orEmpty()
             for (source in missing) {
-                if (send(device, source, attach = true)) attached[device] = attached[device].orEmpty() + source
+                if (send(device, source, attach = true)) {
+                    attached[device] = attached[device].orEmpty() + source
+                    attachedOn[device] = connectedOn.getValue(device)
+                }
             }
         }
         for ((device, sources) in attached.toMap()) {

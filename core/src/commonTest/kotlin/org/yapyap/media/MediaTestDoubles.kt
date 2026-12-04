@@ -1,6 +1,7 @@
 package org.yapyap.media
 
 import io.ktor.client.webrtc.*
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
@@ -67,10 +68,18 @@ internal class FakeMediaNative : MediaNative {
 
     override fun screens(): List<MediaDevice> = screenList
 
+    /** Set by a test to make [openVideo] fail the way webrtc-java's natives do: a plain [Error]. */
+    var cameraNativeError: Boolean = false
+
+    /** Set by a test to hold [openVideo] until it completes. */
+    var cameraGate: CompletableDeferred<Unit>? = null
+
     override suspend fun openVideo(device: MediaDeviceId, quality: CaptureQuality): WebRtcMedia.VideoTrack {
         cameraOpens += device to quality
+        cameraGate?.await()
         if (cameraGone) throw MediaDeviceGoneException(device)
         if (cameraFails) throw IllegalStateException("camera busy")
+        if (cameraNativeError) throw Error("Unhandled Exception")
         return FakeTrack("camera", WebRtcMedia.TrackType.VIDEO).also { openedCameras += it }
     }
 
