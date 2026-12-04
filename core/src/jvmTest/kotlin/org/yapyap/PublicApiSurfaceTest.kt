@@ -91,6 +91,7 @@ class PublicApiSurfaceTest {
         "org.yapyap.media.MediaDevice",
         "org.yapyap.media.MediaDeviceId",
         "org.yapyap.media.MediaDeviceKind",
+        "org.yapyap.media.AudioOptions",
         "org.yapyap.orchestrator.runtime.onboarding.OnboardingService",
         "org.yapyap.orchestrator.runtime.onboarding.InspectInviteResult",
         "org.yapyap.orchestrator.runtime.onboarding.SponsorOutcome",

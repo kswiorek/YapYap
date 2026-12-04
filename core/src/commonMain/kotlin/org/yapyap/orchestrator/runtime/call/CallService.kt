@@ -1,6 +1,8 @@
 package org.yapyap.orchestrator.runtime.call
 
 import kotlinx.coroutines.flow.StateFlow
+import org.yapyap.media.AudioOptions
+import org.yapyap.media.MediaDeviceId
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
@@ -57,4 +59,11 @@ public interface CallService {
      * (libwebrtc's `RemoteAudioSource::SetVolume` is not exposed on the desktop).
      */
     public suspend fun setUserMuted(account: AccountId, muted: Boolean, device: PeerId? = null)
+
+    /**
+     * The microphone: [device] (a [org.yapyap.media.MediaDeviceKind.MIC] from `Media.devices`, null for the
+     * system's default) switches at once, also mid-call; [audio]'s processing applies from the next join, and
+     * reopens the microphone when in a call. Held while the node runs; the GUI saves it (§12.4.6).
+     */
+    public suspend fun setInput(device: MediaDeviceId?, audio: AudioOptions)
 }

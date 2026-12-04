@@ -226,6 +226,105 @@ class DefaultMediaTest {
     }
 
     @Test
+    fun openMic_afterClose_returnsNull() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+        media.close()
+
+        assertNull(media.openMic(AudioOptions()))
+        runCurrent()
+        assertTrue(native.openedMics.isEmpty())
+    }
+
+    @Test
+    fun setCaptureDevice_noMicOpen_switchesInactive() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+        val device = MediaDeviceId("mic:test")
+
+        media.setCaptureDevice(device)
+        runCurrent()
+
+        assertEquals(listOf<Pair<MediaDeviceId?, Boolean>>(device to false), native.recordingDevices)
+    }
+
+    @Test
+    fun setCaptureDevice_afterOpenMic_switchesActive() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+        media.openMic(AudioOptions())
+        val device = MediaDeviceId("mic:test")
+
+        media.setCaptureDevice(device)
+        runCurrent()
+
+        assertEquals(listOf<Pair<MediaDeviceId?, Boolean>>(device to true), native.recordingDevices)
+    }
+
+    @Test
+    fun setCaptureDevice_afterMicClosed_switchesInactive() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+        val source = assertNotNull(media.openMic(AudioOptions()))
+        media.closeSource(source)
+        runCurrent()
+        val device = MediaDeviceId("mic:test")
+
+        media.setCaptureDevice(device)
+        runCurrent()
+
+        assertEquals(listOf<Pair<MediaDeviceId?, Boolean>>(device to false), native.recordingDevices)
+    }
+
+    @Test
+    fun setCaptureDevice_null_passesNullToNative() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+
+        media.setCaptureDevice(null)
+        runCurrent()
+
+        assertEquals(listOf<Pair<MediaDeviceId?, Boolean>>(null to false), native.recordingDevices)
+    }
+
+    @Test
+    fun setPlayoutDevice_withRemoteAudio_switchesActive() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+        media.remoteAdded(FakeTrack("remote-audio"))
+        val device = MediaDeviceId("speaker:test")
+
+        media.setPlayoutDevice(device)
+        runCurrent()
+
+        assertEquals(listOf<Pair<MediaDeviceId?, Boolean>>(device to true), native.playoutDevices)
+    }
+
+    @Test
+    fun setPlayoutDevice_withoutRemoteAudio_switchesInactive() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+        media.remoteAdded(FakeTrack("remote-video", WebRtcMedia.TrackType.VIDEO))
+        val device = MediaDeviceId("speaker:test")
+
+        media.setPlayoutDevice(device)
+        runCurrent()
+
+        assertEquals(listOf<Pair<MediaDeviceId?, Boolean>>(device to false), native.playoutDevices)
+    }
+
+    @Test
+    fun setPlayoutDevice_null_passesNullToNative() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+
+        media.setPlayoutDevice(null)
+        runCurrent()
+
+        assertEquals(listOf<Pair<MediaDeviceId?, Boolean>>(null to false), native.playoutDevices)
+    }
+
+    @Test
     fun close_closesEveryLocalTrackAndTheNative() = runTest {
         val native = FakeMediaNative()
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)

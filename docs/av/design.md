@@ -331,7 +331,8 @@ The native audio device module captures and plays out on every platform. With ca
 module, libwebrtc's echo cancellation works, and remote audio is mixed for free.
 
 - Device choice: `devices()` lists inputs and outputs; `setPlayoutDevice` (an ADM device on desktop, OS routing
-  on mobile).
+  on mobile). The audio module has one input and one output, so the microphone is chosen for every microphone
+  track at once (`CallService.setInput`, which switches a running capture over), not per `open`.
 - Per-user volume: `setVolume` on the remote track (not on the desktop yet, §13.6); per-user mute and gating:
   `enable` on the remote track. Mute and push-to-talk: `enable` on the local track. Deafen:
   disabling the remote audio tracks. All of these are driven by `CallService` through `media`'s `CallMedia` (§12.4),
@@ -547,7 +548,7 @@ public interface Media {
     public fun localTrack(id: LocalSourceId): WebRtcMedia.Track?        // previews
     public fun remoteTrack(id: RemoteStreamId): WebRtcMedia.Track?      // renderers (§8.5)
     public suspend fun close(id: LocalSourceId)
-    public suspend fun setPlayoutDevice(device: MediaDeviceId)
+    public suspend fun setPlayoutDevice(device: MediaDeviceId?)        // null: the system's default
     public suspend fun micTest(device: MediaDeviceId, audio: AudioOptions): MicTest
 }
 

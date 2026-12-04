@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.yapyap.media.AudioOptions
 import org.yapyap.media.CallMedia
+import org.yapyap.media.MediaDeviceId
 import org.yapyap.orchestrator.runtime.call.CallLog
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.LocalSourceId
@@ -95,6 +96,13 @@ internal class RecordingCallMedia : CallMedia {
 
     override fun setStreamEnabled(stream: RemoteStreamId, enabled: Boolean) {
         enabledByStream[stream] = enabled
+    }
+
+    /** Every [setCaptureDevice] call, in order. */
+    val captureDevices = mutableListOf<MediaDeviceId?>()
+
+    override fun setCaptureDevice(device: MediaDeviceId?) {
+        captureDevices += device
     }
 }
 
