@@ -53,6 +53,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
@@ -384,6 +385,23 @@ class DefaultCallServiceTest {
         h.inbound(presence(peer, handleA, textRoom, h.clock.now(), state = CallPresenceState.LEFT))
         assertFalse(h.service.calls.value.containsKey(textRoom))
 
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        assertEquals(setOf(textRoom), h.service.ringing.value)
+    }
+
+    @Test
+    fun leave_youngCallStillLive_doesNotRingBack_andTheNextCallRings() = runTest {
+        val h = harness(standardRooms())
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        h.service.join(textRoom)
+        h.settle()
+
+        h.service.leave()
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        assertTrue(h.service.calls.value.containsKey(textRoom))
+        assertTrue(h.service.ringing.value.isEmpty())
+
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now(), state = CallPresenceState.LEFT))
         h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
         assertEquals(setOf(textRoom), h.service.ringing.value)
     }
@@ -1247,5 +1265,34 @@ class DefaultCallServiceTest {
         h.inbound(presence(peer, handleA, textRoom, now, flags = CallFlags(muted = true), sentAtMillis = (now - 1.seconds).toEpochMilliseconds()))
 
         assertEquals(false, h.service.calls.value[textRoom]?.participants?.single()?.muted)
+    }
+
+    @Test
+    fun presence_olderByMoreThanItLives_isAppliedAsAClockChange() = runTest {
+        val h = harness(standardRooms())
+        val now = h.clock.now()
+        // The sender's clock went back an hour: its next presence is far older than the last, not overtaken.
+        h.inbound(
+            presence(
+                peer,
+                handleA,
+                textRoom,
+                now,
+                flags = CallFlags(muted = false),
+                sentAtMillis = now.toEpochMilliseconds()
+            )
+        )
+        h.inbound(
+            presence(
+                peer,
+                handleA,
+                textRoom,
+                now,
+                flags = CallFlags(muted = true),
+                sentAtMillis = (now - 1.hours).toEpochMilliseconds()
+            )
+        )
+
+        assertEquals(true, h.service.calls.value[textRoom]?.participants?.single()?.muted)
     }
 }

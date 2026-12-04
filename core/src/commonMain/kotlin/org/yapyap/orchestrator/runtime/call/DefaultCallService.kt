@@ -88,7 +88,7 @@ internal class DefaultCallService(
     // Serializes joining, leaving and changing our own flags; never held while [mutex] is wanted by a sender.
     private val ownMutex = Mutex()
 
-    // Guarded by [mutex]: remote participants per room by handle, each room's type, declined rooms.
+    // Guarded by [mutex]: remote participants per room by handle, each room's type, rooms declined or left.
     private val mutex = Mutex()
     private val remotes = mutableMapOf<RoomId, MutableMap<CallHandle, Remote>>()
     private val roomTypes = mutableMapOf<RoomId, RoomType>()
@@ -215,6 +215,8 @@ internal class DefaultCallService(
         refreshJob?.cancel()
         refreshJob = null
         AppLog.info(LogComponent.CALLS, LogEvent.CALL_LEFT, "Left call", mapOf("roomId" to own.roomId))
+        // A call we just left does not ring us back while it is young; the room's next call rings again.
+        mutex.withLock { declined += own.roomId }
         announce(own, CallPresenceState.LEFT)
         if (logged) {
             val last = mutex.withLock { remotes[own.roomId].isNullOrEmpty() }
@@ -368,7 +370,10 @@ internal class DefaultCallService(
 
     private suspend fun onInbound(event: CallInbound) {
         when (event) {
-            is CallInbound.LoggedOff -> mutex.withLock { remotes.values.forEach { it.remove(event.handle) } }
+            is CallInbound.LoggedOff -> mutex.withLock {
+                remotes.values.forEach { it.remove(event.handle) }
+                lastSentAt.remove(event.handle)
+            }
             is CallInbound.Presence -> onPresence(event)
         }
         recompute()
@@ -377,10 +382,13 @@ internal class DefaultCallService(
     private suspend fun onPresence(event: CallInbound.Presence) {
         val presence = event.presence
         val roomId = presence.roomId
-        // Presence takes Tor or WebRTC, whichever is open, so a newer one can overtake an older: newest wins.
+        // Presence takes Tor or WebRTC, whichever is open, so a newer one can overtake an older: newest wins. One
+        // older by more than it lives was not overtaken: the sender's clock went back, and it counts.
+        val lifetime = (presence.intervalMillis * EXPIRY_FACTOR).toLong()
         val stale = mutex.withLock {
             val last = lastSentAt[event.handle]
-            (last != null && presence.sentAtMillis < last).also { if (!it) lastSentAt[event.handle] = presence.sentAtMillis }
+            (last != null && presence.sentAtMillis < last && last - presence.sentAtMillis < lifetime)
+                .also { if (!it) lastSentAt[event.handle] = presence.sentAtMillis }
         }
         if (stale) {
             AppLog.debug(
@@ -430,10 +438,13 @@ internal class DefaultCallService(
      * takes over, so this one leaves. Presence reaches our own devices, so no packet is needed.
      */
     private suspend fun enforceSingleDevice(account: AccountId, remote: Remote) {
-        if (!config.value.singleDevicePerCall) return
-        val own = localCall.own.value ?: return
-        if (account != localIdentity.getLocalAccountId() || remote.joinedAt <= own.joinedAt) return
-        leave()
+        if (!config.value.singleDevicePerCall || account != localIdentity.getLocalAccountId()) return
+        // Checked under the lock join holds: a call joined after this device's presence came in stays.
+        val left = ownMutex.withLock {
+            val own = localCall.own.value
+            (own != null && remote.joinedAt > own.joinedAt).also { if (it) leaveLocked() }
+        }
+        if (left) recompute()
     }
 
     private suspend fun onRoomChange(change: RoomStateChange) {
@@ -441,9 +452,8 @@ internal class DefaultCallService(
         mutex.withLock {
             remotes[change.roomId]?.entries?.removeAll { it.value.account == change.accountId }
         }
-        val own = localCall.own.value
-        if (own?.roomId == change.roomId && change.accountId == localIdentity.getLocalAccountId()) {
-            ownMutex.withLock { leaveLocked(logged = false) }
+        if (change.accountId == localIdentity.getLocalAccountId()) {
+            ownMutex.withLock { if (localCall.own.value?.roomId == change.roomId) leaveLocked(logged = false) }
         }
         recompute()
     }

@@ -34,6 +34,13 @@ public interface Media {
     /** The received track behind [stream], for a renderer (§8.5); null once it ended. */
     public fun remoteTrack(stream: RemoteStreamId): WebRtcMedia.Track?
 
+    /**
+     * Runs [change] to [track]'s renderers (adding or removing a sink) in order with the native calls, and only
+     * while the track is open: the native track keeps its sinks unguarded, so a change racing its closing, or
+     * reaching it after, would corrupt or touch freed memory. Returns at once; [change] runs on the media thread.
+     */
+    public fun changeSinks(track: WebRtcMedia.Track, change: () -> Unit)
+
     /** Closes [source]; senders still holding it go blank. Unknown or closed sources are ignored. */
     public fun close(source: LocalSourceId)
 

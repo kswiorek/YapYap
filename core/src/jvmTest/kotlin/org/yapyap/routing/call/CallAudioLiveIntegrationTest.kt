@@ -3,7 +3,9 @@ package org.yapyap.routing.call
 import dev.onvoid.webrtc.media.video.CustomVideoSource
 import dev.onvoid.webrtc.media.video.NativeI420Buffer
 import dev.onvoid.webrtc.media.video.VideoFrame
-import io.ktor.client.webrtc.media.JvmVideoTrack
+import dev.onvoid.webrtc.media.video.VideoTrackSink
+import io.ktor.client.webrtc.*
+import io.ktor.client.webrtc.media.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -85,6 +87,7 @@ import org.yapyap.transport.webrtc.transport.DefaultWebRtcTransport
 import org.yapyap.transport.webrtc.transport.WebRtcTransport
 import org.yapyap.transport.webrtc.types.WebRtcMediaKind
 import org.yapyap.transport.webrtc.types.WebRtcRemoteStreamEvent
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -320,12 +323,39 @@ class CallAudioLiveIntegrationTest {
                         ?.contains(BOB_ACCOUNT) != true
                 }
 
-                // Step 7: stop pushing before the unpublish closes the source; bob then sees her stop streaming.
+                // Step 7: watching again resumes the stream: bob's track is enabled and frames reach it again.
+                val bobFrames = countFrames(bobScreen)
+                bobNode.service.watch(ALICE_ACCOUNT, SourceKind.SCREEN)
+                awaitTrue("bob's screen from alice enabled again when watched again", 10.seconds) { bobScreen.enabled }
+                val rewatched = bobFrames.get()
+                awaitTrue("frames of alice's screen reach bob after watching again", 20.seconds) {
+                    bobFrames.get() > rewatched + 10
+                }
+
+                // Step 8: stop pushing before the unpublish closes the source; bob then sees her stop streaming.
                 pushing.cancelAndJoin()
                 aliceNode.service.unpublish(SourceKind.SCREEN)
                 awaitTrue("bob sees alice stop streaming her screen", 10.seconds) {
                     bobNode.participant(room, ALICE_ACCOUNT)?.streaming == false
                 }
+
+                // Step 9: a new share reaches bob, still a screen: it takes the old sender over, keeping the role.
+                val secondSource = CustomVideoSource()
+                val secondLocal = addSyntheticVideo(aliceNode, MediaRole.SCREEN.trackId, secondSource)
+                pushing = frameScope.launch { pushMovingFrames(secondSource) }
+                assertEquals(PublishResult.Published, aliceNode.service.publish(SourceKind.SCREEN, secondLocal))
+                awaitTrue("alice's second screen listed for bob's call", 30.seconds) {
+                    bobNode.service.current.value?.peers?.any {
+                        it.device == ALICE_DEVICE && it.streams[SourceKind.SCREEN] != null
+                    } == true
+                }
+                val secondStream = bobNode.service.current.value!!.peers
+                    .first { it.device == ALICE_DEVICE }.streams.getValue(SourceKind.SCREEN)
+                val secondTrack = assertNotNull(bobNode.media.remoteTrack(secondStream))
+                val secondFrames = countFrames(secondTrack)
+                awaitTrue("frames of alice's second screen reach bob", 30.seconds) { secondFrames.get() > 10 }
+                pushing.cancelAndJoin()
+                aliceNode.service.unpublish(SourceKind.SCREEN)
                 println("CallAudioLiveIntegrationTest: screen share watched and unpublished across both nodes")
             } finally {
                 withContext(NonCancellable) {
@@ -650,6 +680,13 @@ private fun addSyntheticVideo(node: Node, trackId: String, source: CustomVideoSo
             source.dispose()
         })
     )
+}
+
+/** Counts the frames [track] (received video) hands its sinks from now on. */
+private fun countFrames(track: WebRtcMedia.Track): AtomicInteger {
+    val frames = AtomicInteger()
+    (track as WebRtcMedia.VideoTrack).getNative().addSink(VideoTrackSink { frames.incrementAndGet() })
+    return frames
 }
 
 /** Sends this node's video packets to [peer] as the transport counts them now, summed over every video sender. */

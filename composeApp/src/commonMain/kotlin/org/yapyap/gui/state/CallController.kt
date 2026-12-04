@@ -1,6 +1,6 @@
 package org.yapyap.gui.state
 
-import io.ktor.client.webrtc.WebRtcMedia
+import io.ktor.client.webrtc.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -47,6 +47,7 @@ import yapyap.composeapp.generated.resources.call_refused_not_member
 import yapyap.composeapp.generated.resources.call_refused_room_gone
 import yapyap.composeapp.generated.resources.call_share_failed
 import yapyap.composeapp.generated.resources.call_share_gone
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
@@ -91,6 +92,9 @@ class CallController(
     // What this device should transmit; one collector applies it, so presses apply in order.
     private val transmit = MutableStateFlow(true)
 
+    // The accounts whose cameras the call view shows; one collector watches exactly those.
+    private val shownCameras = MutableStateFlow(emptySet<AccountId>())
+
     private val speakingMutable = MutableStateFlow(Speaking.NONE)
     val speaking: StateFlow<Speaking> = speakingMutable.asStateFlow()
 
@@ -122,6 +126,7 @@ class CallController(
             }
         }
         launch { transmit.collect { on -> guarded { calls.setTransmitting(on) } } }
+        launch { watchShownCameras() }
         launch { trackSpeaking() }
     }
 
@@ -197,11 +202,22 @@ class CallController(
      * Watches the cameras of exactly [accounts] in the current call, and stops watching the rest: the call view
      * calls it with the cameras it shows, and with none when it goes away (docs/av/design.md §12.4.4).
      */
-    fun showCameras(accounts: Set<AccountId>) = act {
-        val self = current.value?.self ?: return@act
-        val watched = self.watching.filterValues { SourceKind.CAMERA in it }.keys
-        (accounts - watched).forEach { calls.watch(it, SourceKind.CAMERA) }
-        (watched - accounts).forEach { calls.stopWatching(it, SourceKind.CAMERA) }
+    fun showCameras(accounts: Set<AccountId>) {
+        shownCameras.value = accounts
+    }
+
+    /** Brings the call's watched cameras to the shown ones, from the call's own state, one change at a time. */
+    private suspend fun watchShownCameras() {
+        combine(shownCameras, calls.current) { shown, call -> call?.let { shown to it.self.watching } }
+            .distinctUntilChanged()
+            .collect { pair ->
+                val (shown, watching) = pair ?: return@collect
+                val watched = watching.filterValues { SourceKind.CAMERA in it }.keys
+                guarded {
+                    (shown - watched).forEach { calls.watch(it, SourceKind.CAMERA) }
+                    (watched - shown).forEach { calls.stopWatching(it, SourceKind.CAMERA) }
+                }
+            }
     }
 
     /** The screens and windows that can be shared now, for the picker. */
@@ -230,6 +246,9 @@ class CallController(
     /** A received camera or screen to render; null once it ended. */
     fun remoteVideo(stream: RemoteStreamId): WebRtcMedia.VideoTrack? = media.remoteTrack(stream) as? WebRtcMedia.VideoTrack
 
+    /** Changes a shown track's sinks in order with its native calls (`Media.changeSinks`). */
+    fun changeSinks(track: WebRtcMedia.Track, change: () -> Unit) = media.changeSinks(track, change)
+
     /** Our own published camera or screen, for a self-view. */
     fun localVideo(source: LocalSourceId): WebRtcMedia.VideoTrack? = media.localTrack(source) as? WebRtcMedia.VideoTrack
 
@@ -253,7 +272,7 @@ class CallController(
                 )
             }
             decide()
-            delay(SPEAKING_HOLD_MILLIS)
+            delay(SPEAKING_HOLD_MILLIS.milliseconds)
             decide()
         }
     }

@@ -186,7 +186,7 @@ internal class SystemSender(
      * The preferred open link to [target]; with none, Tor dials a stream on demand. Fire-and-
      * forget system traffic is never parked waiting for a link.
      */
-    private suspend fun transportFor(target: PeerId): RouterTransport =
+    private fun transportFor(target: PeerId): RouterTransport =
         transportPolicy.resolve(target, ctx.peerLinks.linksOf(target), retries = 0).transport ?: RouterTransport.TOR
 
     /** SYSTEM packets are header-only and hop-signed: the payload is the routing header. */

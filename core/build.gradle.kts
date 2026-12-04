@@ -130,6 +130,8 @@ kotlin {
             implementation(libs.sqlite.driver)
             implementation(libs.sqlite.jdbc)
             implementation(libs.java.keyring)
+            // GLib's main loop for Wayland screen capture (GlibMainLoop).
+            implementation(libs.jna)
         }
         jvmTest.dependencies {
             implementation(libs.kotlin.test)

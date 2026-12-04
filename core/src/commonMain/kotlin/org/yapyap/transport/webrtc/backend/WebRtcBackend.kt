@@ -71,15 +71,16 @@ internal interface WebRtcBackend {
     suspend fun awaitBufferedBelow(channel: FileChannelId, thresholdBytes: Long)
 
     /**
-     * Sends [source]'s local track to [target] on the existing session (docs/av/design.md §7.3). The first
-     * attach adds a sender, which renegotiates; a later one resumes the paused sender without renegotiating.
-     * Fails when there is no session or the source is closed; never opens a session.
+     * Sends [source]'s local track to [target] on the existing session (docs/av/design.md §7.3). There is one
+     * sender per track id (the role): the first attach of an id adds it, which renegotiates; a later one resumes
+     * it without renegotiating, and a new source of the same id (a reopened microphone, a new share) takes it over
+     * from the old one. Fails when there is no session or the source is closed; never opens a session.
      */
     suspend fun attachTrack(target: PeerId, source: LocalSourceId)
 
     /**
      * Stops sending [source] to [target] without renegotiating: the sender stays, paused, for a later
-     * [attachTrack]. Does nothing without a session or an attached sender.
+     * [attachTrack]. Does nothing without a session, or when [source] is not what its sender sends now.
      */
     suspend fun detachTrack(target: PeerId, source: LocalSourceId)
 

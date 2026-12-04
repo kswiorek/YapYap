@@ -44,7 +44,7 @@ import compose.icons.fontawesomeicons.solid.Desktop
 import compose.icons.fontawesomeicons.solid.Microphone
 import compose.icons.fontawesomeicons.solid.Video
 import compose.icons.fontawesomeicons.solid.VolumeUp
-import io.ktor.client.webrtc.WebRtcMedia
+import io.ktor.client.webrtc.*
 import kotlinx.coroutines.awaitCancellation
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
@@ -330,7 +330,7 @@ private fun CameraTestSection(session: YapSession, runtime: OrchestratorRuntime,
                 .clip(RoundedCornerShape(YapRadius.md))
                 .background(Color.Black),
         ) {
-            if (track != null) VideoView(track, mirrored = true, Modifier.fillMaxSize())
+            if (track != null) VideoView(track, runtime.media::changeSinks, mirrored = true, Modifier.fillMaxSize())
         }
     }
 }
