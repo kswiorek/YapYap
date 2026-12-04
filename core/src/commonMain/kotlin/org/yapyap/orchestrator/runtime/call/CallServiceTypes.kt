@@ -30,8 +30,8 @@ public data class CallParticipant(
 /** The call this device is in. */
 public data class CurrentCall(val roomId: RoomId, val self: SelfCallState)
 
-/** How this device shows in its call. */
-public data class SelfCallState(val muted: Boolean, val deafened: Boolean)
+/** How this device shows in its call; [transmitting] is push-to-talk, seen only here. */
+public data class SelfCallState(val muted: Boolean, val deafened: Boolean, val transmitting: Boolean)
 
 /** A media source a participant can send. */
 public enum class SourceKind {

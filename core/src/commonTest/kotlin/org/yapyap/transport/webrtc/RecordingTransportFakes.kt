@@ -135,6 +135,9 @@ internal class RecordingWebRtcTransport : WebRtcTransport {
     /** Emits [signal] as if the backend produced it. */
     suspend fun emitOutgoingSignal(signal: OutgoingWebRtcSignal) = outgoingSignalsMutable.emit(signal)
 
+    /** Emits [event] as if the backend reported a remote stream starting or ending. */
+    suspend fun emitRemoteStream(event: WebRtcRemoteStreamEvent) = remoteStreamEventsMutable.emit(event)
+
     override fun hasSession(key: PeerId): Boolean {
         hasSessionCalls.add(key)
         return key in openChannelPeers

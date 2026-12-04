@@ -5,20 +5,27 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.routing.link.LinkKeeper
 import org.yapyap.routing.link.SessionOutcome
 import org.yapyap.routing.router.CallHandle
+import org.yapyap.routing.router.CallStreamKind
 import org.yapyap.routing.router.RouterService
 import org.yapyap.routing.router.RoutingContext
 import org.yapyap.transport.session.SessionPhase
+import org.yapyap.transport.webrtc.types.WebRtcMediaKind
+import org.yapyap.transport.webrtc.types.WebRtcRemoteStreamEvent
 import kotlin.coroutines.cancellation.CancellationException
 
 /**
@@ -27,6 +34,8 @@ import kotlin.coroutines.cancellation.CancellationException
  * sessions as they come and go: a device without a session gets one opened (explicit intent, through
  * [linkKeeper]'s `await`), a session that connects gets its sources attached, a device that drops out of the
  * routes gets them paused. A session that closes takes its senders with it, so its next one starts from nothing.
+ *
+ * Inbound, it tags each stream the transport receives with the sending device's handle ([inboundStreams]).
  */
 internal class CallMediaRouter(
     private val ctx: RoutingContext,
@@ -34,6 +43,13 @@ internal class CallMediaRouter(
     private val linkKeeper: LinkKeeper,
 ) : RouterService {
     private val routes = MutableStateFlow<Map<LocalSourceId, Set<CallHandle>>>(emptyMap())
+
+    private val inboundStreamsMutable =
+        MutableStateFlow<Map<CallHandle, Map<RemoteStreamId, CallStreamKind>>>(emptyMap())
+
+    /** Received streams by the sending device's handle; see [org.yapyap.routing.router.CallCarrier.inboundStreams]. */
+    val inboundStreams: StateFlow<Map<CallHandle, Map<RemoteStreamId, CallStreamKind>>> =
+        inboundStreamsMutable.asStateFlow()
 
     // Owned by the reconcile collector: the sources attached on each device's current session.
     private val attached = mutableMapOf<PeerId, Set<LocalSourceId>>()
@@ -53,7 +69,27 @@ internal class CallMediaRouter(
                 routes to states.filterValues { it.phase == SessionPhase.CONNECTED }.keys
             }.conflate().collect { (routes, connected) -> reconcile(scope, routes, connected) }
         },
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            ctx.webRtcTransport.remoteStreamEvents.collect { onRemoteStream(it) }
+        },
     )
+
+    private fun onRemoteStream(event: WebRtcRemoteStreamEvent) {
+        val handle = handles.handleOf(event.peer)
+        inboundStreamsMutable.update { byHandle ->
+            val streams = byHandle[handle].orEmpty()
+            val updated = when (event) {
+                is WebRtcRemoteStreamEvent.Added -> streams + (event.stream to event.kind.toStreamKind())
+                is WebRtcRemoteStreamEvent.Ended -> streams - event.stream
+            }
+            if (updated.isEmpty()) byHandle - handle else byHandle + (handle to updated)
+        }
+    }
+
+    private fun WebRtcMediaKind.toStreamKind(): CallStreamKind = when (this) {
+        WebRtcMediaKind.AUDIO -> CallStreamKind.AUDIO
+        WebRtcMediaKind.VIDEO -> CallStreamKind.VIDEO
+    }
 
     private suspend fun reconcile(
         scope: CoroutineScope,

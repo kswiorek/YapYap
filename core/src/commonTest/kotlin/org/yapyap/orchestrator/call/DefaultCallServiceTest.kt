@@ -18,6 +18,7 @@ import org.yapyap.orchestrator.runtime.call.JoinResult
 import org.yapyap.orchestrator.runtime.call.LocalCallState
 import org.yapyap.orchestrator.runtime.call.SelfCallState
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
@@ -28,6 +29,7 @@ import org.yapyap.protocol.envelopes.CallPresenceState
 import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.routing.router.CallHandle
 import org.yapyap.routing.router.CallInbound
+import org.yapyap.routing.router.CallStreamKind
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeLocalIdentity
 import org.yapyap.testfixtures.FakeRoomRepository
@@ -128,6 +130,12 @@ class DefaultCallServiceTest {
         return Harness(this, clock, carrier, media, log, rooms, roomChanges, configFlow, service)
     }
 
+    /** Replaces the received streams the carrier reports, as the router would after a stream event. */
+    private fun Harness.setStreams(vararg byHandle: Pair<CallHandle, Map<RemoteStreamId, CallStreamKind>>) {
+        carrier.inboundStreams.value = byHandle.toMap()
+        settle()
+    }
+
     private fun presence(
         account: AccountId,
         handle: CallHandle,
@@ -170,7 +178,10 @@ class DefaultCallServiceTest {
         assertEquals(setOf(local, peer), sent.targets)
         assertEquals(textRoom, sent.presence.roomId)
         assertEquals(CallPresenceState.JOINED, sent.presence.state)
-        assertEquals(CurrentCall(textRoom, SelfCallState(muted = false, deafened = false)), h.service.current.value)
+        assertEquals(
+            CurrentCall(textRoom, SelfCallState(muted = false, deafened = false, transmitting = true)),
+            h.service.current.value
+        )
     }
 
     @Test
@@ -399,7 +410,7 @@ class DefaultCallServiceTest {
         h.service.setDeafened(true)
         h.settle()
 
-        assertEquals(SelfCallState(muted = true, deafened = true), h.service.current.value?.self)
+        assertEquals(SelfCallState(muted = true, deafened = true, transmitting = true), h.service.current.value?.self)
         val deafenedSend = h.carrier.sends.last()
         assertEquals(CallPresenceState.JOINED, deafenedSend.presence.state)
         assertEquals(CallFlags(muted = true, deafened = true), deafenedSend.presence.flags)
@@ -407,7 +418,7 @@ class DefaultCallServiceTest {
         h.service.setDeafened(false)
         h.settle()
 
-        assertEquals(SelfCallState(muted = false, deafened = false), h.service.current.value?.self)
+        assertEquals(SelfCallState(muted = false, deafened = false, transmitting = true), h.service.current.value?.self)
         assertEquals(CallFlags(muted = false, deafened = false), h.carrier.sends.last().presence.flags)
     }
 
@@ -461,14 +472,14 @@ class DefaultCallServiceTest {
     // --- media (docs/av/design.md §12.4) -------------------------------------------------------------------
 
     @Test
-    fun join_opensTheMicrophoneAndTurnsReceivingOn() = runTest {
+    fun join_opensTheMicrophone_enabled() = runTest {
         val h = harness(standardRooms())
 
         h.service.join(textRoom)
         h.settle()
 
         assertEquals(1, h.media.openedMics.size)
-        assertEquals(true, h.media.receivingAudio)
+        assertEquals(true, h.media.enabledBySource[h.media.openedMics.single()])
     }
 
     @Test
@@ -506,28 +517,35 @@ class DefaultCallServiceTest {
     }
 
     @Test
-    fun setDeafened_stopsReceivingAudio() = runTest {
+    fun setDeafened_disablesReceivedAudioStreams() = runTest {
         val h = harness(standardRooms())
         h.service.join(textRoom)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        val stream = RemoteStreamId(Uuid.random())
+        h.setStreams(handleA to mapOf(stream to CallStreamKind.AUDIO))
+        assertEquals(true, h.media.enabledByStream[stream])
 
         h.service.setDeafened(true)
+        h.settle()
 
-        assertEquals(false, h.media.receivingAudio)
+        assertEquals(false, h.media.enabledByStream[stream])
     }
 
     @Test
-    fun leave_closesTheMicrophone_clearsRoutes_andStopsReceiving() = runTest {
+    fun leave_closesTheMicrophone_clearsRoutes_andDisablesReceivedStreams() = runTest {
         val h = harness(standardRooms())
         h.service.join(textRoom)
         val mic = h.media.openedMics.single()
         h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        val stream = RemoteStreamId(Uuid.random())
+        h.setStreams(handleA to mapOf(stream to CallStreamKind.AUDIO))
 
         h.service.leave()
         h.settle()
 
         assertEquals(listOf(mic), h.media.closedSources)
         assertEquals(emptyMap(), h.carrier.lastRoutes)
-        assertEquals(false, h.media.receivingAudio)
+        assertEquals(false, h.media.enabledByStream[stream])
     }
 
     @Test
@@ -555,6 +573,164 @@ class DefaultCallServiceTest {
         assertEquals(listOf(first), h.media.closedSources)
         assertEquals(2, h.media.openedMics.size)
         assertNotEquals(first, h.media.openedMics.last())
+    }
+
+    // --- received audio gating -----------------------------------------------------------------------------
+
+    @Test
+    fun audioStream_fromParticipantInOurCall_enabled() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        val stream = RemoteStreamId(Uuid.random())
+
+        h.setStreams(handleA to mapOf(stream to CallStreamKind.AUDIO))
+
+        assertEquals(true, h.media.enabledByStream[stream])
+    }
+
+    @Test
+    fun audioStream_arrivingBeforeItsPresence_disabledUntilPresenceArrives() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        val stream = RemoteStreamId(Uuid.random())
+
+        h.setStreams(handleA to mapOf(stream to CallStreamKind.AUDIO))
+        assertEquals(false, h.media.enabledByStream[stream])
+
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        assertEquals(true, h.media.enabledByStream[stream])
+    }
+
+    @Test
+    fun audioStream_fromParticipantInAnotherRoomsCall_disabled() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.inbound(presence(peer, handleB, otherTextRoom, h.clock.now()))
+        val stream = RemoteStreamId(Uuid.random())
+
+        h.setStreams(handleB to mapOf(stream to CallStreamKind.AUDIO))
+
+        assertEquals(false, h.media.enabledByStream[stream])
+    }
+
+    @Test
+    fun audioStream_whileDeafened_disabled_andUndeafenEnablesIt() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        h.service.setDeafened(true)
+        val stream = RemoteStreamId(Uuid.random())
+
+        h.setStreams(handleA to mapOf(stream to CallStreamKind.AUDIO))
+        assertEquals(false, h.media.enabledByStream[stream])
+
+        h.service.setDeafened(false)
+        h.settle()
+        assertEquals(true, h.media.enabledByStream[stream])
+    }
+
+    @Test
+    fun audioStream_userMutedAccount_disabled_andUnmuteEnablesIt() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        val stream = RemoteStreamId(Uuid.random())
+        h.setStreams(handleA to mapOf(stream to CallStreamKind.AUDIO))
+
+        h.service.setUserMuted(peer, muted = true)
+        h.settle()
+        assertEquals(false, h.media.enabledByStream[stream])
+
+        h.service.setUserMuted(peer, muted = false)
+        h.settle()
+        assertEquals(true, h.media.enabledByStream[stream])
+    }
+
+    @Test
+    fun audioStream_deviceUnmutedWhileAccountMuted_enabledForThatDeviceOnly() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now(), device = 1))
+        val stream = RemoteStreamId(Uuid.random())
+        h.setStreams(handleA to mapOf(stream to CallStreamKind.AUDIO))
+
+        h.service.setUserMuted(peer, muted = true)
+        h.service.setUserMuted(peer, muted = false, device = deviceIdOf(1))
+        h.settle()
+
+        assertEquals(true, h.media.enabledByStream[stream])
+    }
+
+    @Test
+    fun audioStream_leftTheCall_disabled() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        val stream = RemoteStreamId(Uuid.random())
+        h.setStreams(handleA to mapOf(stream to CallStreamKind.AUDIO))
+
+        h.service.leave()
+        h.settle()
+
+        assertEquals(false, h.media.enabledByStream[stream])
+    }
+
+    @Test
+    fun videoStream_fromParticipantInOurCall_isNeverSwitched() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        val stream = RemoteStreamId(Uuid.random())
+
+        h.setStreams(handleA to mapOf(stream to CallStreamKind.VIDEO))
+        h.service.setDeafened(true)
+        h.settle()
+
+        assertNull(h.media.enabledByStream[stream])
+    }
+
+    // --- push to talk --------------------------------------------------------------------------------------
+
+    @Test
+    fun setTransmitting_off_disablesTheMicrophone_andOnEnablesIt() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        val mic = h.media.openedMics.single()
+
+        h.service.setTransmitting(false)
+        assertEquals(false, h.media.enabledBySource[mic])
+        assertEquals(false, h.service.current.value?.self?.transmitting)
+
+        h.service.setTransmitting(true)
+        assertEquals(true, h.media.enabledBySource[mic])
+        assertEquals(true, h.service.current.value?.self?.transmitting)
+    }
+
+    @Test
+    fun setTransmitting_on_whileMuted_keepsTheMicrophoneDisabled() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        val mic = h.media.openedMics.single()
+        h.service.setMuted(true)
+
+        h.service.setTransmitting(true)
+
+        assertEquals(false, h.media.enabledBySource[mic])
+        assertEquals(true, h.service.current.value?.self?.transmitting)
+    }
+
+    @Test
+    fun setTransmitting_offBeforeJoin_theOpenedMicrophoneStartsDisabled() = runTest {
+        val h = harness(standardRooms())
+        h.service.setTransmitting(false)
+
+        h.service.join(textRoom)
+        h.settle()
+
+        val mic = h.media.openedMics.single()
+        assertEquals(false, h.media.enabledBySource[mic])
+        assertEquals(false, h.service.current.value?.self?.transmitting)
     }
 
     // --- call log (docs/av/design.md §6.1) -----------------------------------------------------------------

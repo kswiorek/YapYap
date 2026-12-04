@@ -2,18 +2,21 @@ package org.yapyap.orchestrator.call
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.yapyap.media.AudioOptions
 import org.yapyap.media.CallMedia
 import org.yapyap.orchestrator.runtime.call.CallLog
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.CallChange
 import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.routing.router.CallCarrier
 import org.yapyap.routing.router.CallHandle
 import org.yapyap.routing.router.CallInbound
+import org.yapyap.routing.router.CallStreamKind
 import kotlin.uuid.Uuid
 
 /** One `sendPresence` call as the carrier received it. */
@@ -32,6 +35,8 @@ internal class RecordingCallCarrier : CallCarrier {
     /** The routes the latest [setOutgoingMedia] call set; empty before any call. */
     val lastRoutes: Map<LocalSourceId, Set<CallHandle>>
         get() = routes.lastOrNull().orEmpty()
+
+    override val inboundStreams = MutableStateFlow<Map<CallHandle, Map<RemoteStreamId, CallStreamKind>>>(emptyMap())
 
     suspend fun emit(event: CallInbound) {
         events.emit(event)
@@ -62,9 +67,8 @@ internal class RecordingCallMedia : CallMedia {
     val enabledBySource = mutableMapOf<LocalSourceId, Boolean>()
     val closedSources = mutableListOf<LocalSourceId>()
 
-    /** The last value [setReceivingAudio] was given; null before any call. */
-    var receivingAudio: Boolean? = null
-        private set
+    /** The last enable state per received stream. */
+    val enabledByStream = mutableMapOf<RemoteStreamId, Boolean>()
 
     override suspend fun openMic(options: AudioOptions): LocalSourceId? {
         micOptions += options
@@ -83,8 +87,8 @@ internal class RecordingCallMedia : CallMedia {
         closedSources += source
     }
 
-    override fun setReceivingAudio(enabled: Boolean) {
-        receivingAudio = enabled
+    override fun setStreamEnabled(stream: RemoteStreamId, enabled: Boolean) {
+        enabledByStream[stream] = enabled
     }
 }
 

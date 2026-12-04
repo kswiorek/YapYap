@@ -31,8 +31,8 @@ import kotlin.uuid.Uuid
  * Owns [native]: [close] closes the local sources, then the native stack. Remote tracks belong to their
  * connections, which free them; the transport ends each one here first ([remoteEnded]).
  *
- * Received audio plays only while [setReceivingAudio] allows it; a stream that arrives is switched to match,
- * under the same lock, so it never plays in a gap.
+ * A received stream starts switched off and stays off until the call enables it ([setStreamEnabled]), so it never
+ * plays before the call decides it should.
  *
  * Native calls on tracks (enable, close) never run on the caller's thread: a native call can block for as long as
  * the platform's audio system does, and the caller may be the GUI's. They run in order on one media coroutine,
@@ -66,11 +66,10 @@ internal class DefaultMedia(
         }
     }
 
-    // Guards the maps and the receiving switch, and the queueing of the native calls that follow them.
+    // Guards the maps, and the queueing of the native calls that follow them.
     private val lock = SynchronizedObject()
     private val locals = mutableMapOf<LocalSourceId, WebRtcMedia.Track>()
     private val remotes = mutableMapOf<RemoteStreamId, WebRtcMedia.Track>()
-    private var receivingAudio = false
 
     /**
      * Takes [track] in as a local source; it must be built on [native]'s factory. Closing the source closes the
@@ -117,12 +116,8 @@ internal class DefaultMedia(
         synchronized(lock) { locals.remove(source)?.let { track -> later { track.close() } } }
     }
 
-    override fun setReceivingAudio(enabled: Boolean) {
-        synchronized(lock) {
-            receivingAudio = enabled
-            val audio = remotes.values.filter { it.kind == WebRtcMedia.TrackType.AUDIO }
-            later { audio.forEach { it.enable(enabled) } }
-        }
+    override fun setStreamEnabled(stream: RemoteStreamId, enabled: Boolean) {
+        synchronized(lock) { remotes[stream]?.let { track -> later { track.enable(enabled) } } }
     }
 
     override fun local(source: LocalSourceId): WebRtcMedia.Track? = synchronized(lock) { locals[source] }
@@ -131,8 +126,7 @@ internal class DefaultMedia(
         val id = RemoteStreamId(Uuid.random())
         synchronized(lock) {
             remotes[id] = track
-            val enabled = receivingAudio
-            if (track.kind == WebRtcMedia.TrackType.AUDIO) later { track.enable(enabled) }
+            later { track.enable(false) }
         }
         return id
     }

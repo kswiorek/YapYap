@@ -100,6 +100,12 @@ internal sealed interface CallInbound {
     ) : CallInbound
 }
 
+/** What a received call stream carries. */
+internal enum class CallStreamKind {
+    AUDIO,
+    VIDEO,
+}
+
 /**
  * One inbound ping, resolved to the sender's account.
  *

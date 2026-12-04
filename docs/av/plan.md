@@ -170,10 +170,18 @@ And received track ids are not the sender's (design §13.1, reopened).
 Done when: unit tests for `DefaultMedia`, `CallService` and `CallMediaRouter`, and the opt-in integration test
 covers the mic reaching the other node, mute and leave; then a manual two-node desktop call.
 
-**3.9b Audio settings and indicators.** `setTransmitting` and the push-to-talk key; `setUserVolume`/`setUserMuted`
-with per-user and per-device settings; per-device gating of received audio (only from devices in our call);
-`speaking` from the statistics parser; `connection` per peer (`CurrentCall.peers`); input/output device choice
-and processing settings. GUI: device and processing settings, per-user volume menu, speaking rings.
+**3.9b Audio settings and indicators.** The GUI saves the settings and hands them to `CallService`, which
+holds them in memory and applies them (design §12.4.6); the core reports levels and the GUI decides what counts
+as speaking (§12.4.5). In four steps:
+
+1. Received streams per participant (the router tags each `RemoteStreamId` with its handle); per-stream gating
+   of received audio (only from devices in our call, never while deafened); `setUserVolume`/`setUserMuted` with
+   per-device overrides; `setTransmitting` (push-to-talk).
+2. `CurrentCall.peers` with `connection` and `streams`; `audioLevels` from the statistics parser.
+3. Input and output device choice: `setInput` (device and processing), `Media.setPlayoutDevice`.
+4. GUI: device and processing settings, the push-to-talk key, the per-user volume menu, speaking rings, and
+   the voice-call event tweaks.
+
 Done when: those work in a two-node desktop call, with echo cancellation checked by ear.
 
 **3.10 Mic test** (design §12.4.9). `media.micTest` with the loopback call, the level meter and playback in the

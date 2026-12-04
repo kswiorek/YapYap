@@ -1,8 +1,10 @@
 package org.yapyap.routing.router
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.LocalSourceId
+import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.protocol.envelopes.SystemPayload
 
 /**
@@ -27,4 +29,11 @@ internal interface CallCarrier {
      * applied as direct sessions come and go (opening one where needed); empty routes send nothing.
      */
     fun setOutgoingMedia(routes: Map<LocalSourceId, Set<CallHandle>>)
+
+    /**
+     * The streams other devices send us, by the handle of the sending device (the same handle its presence
+     * carries). A stream joins when its track arrives and leaves when it ends: the peer removed it or the
+     * session closed. A device may send streams before its presence arrives.
+     */
+    val inboundStreams: StateFlow<Map<CallHandle, Map<RemoteStreamId, CallStreamKind>>>
 }
