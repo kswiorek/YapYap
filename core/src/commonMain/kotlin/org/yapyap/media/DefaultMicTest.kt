@@ -4,7 +4,6 @@ import io.ktor.client.webrtc.TrackEvent
 import io.ktor.client.webrtc.WebRtcEngine
 import io.ktor.client.webrtc.WebRtcMedia
 import io.ktor.client.webrtc.WebRtcPeerConnection
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -22,9 +21,10 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.logging.LogLevel
+import org.yapyap.logging.guarded
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.transport.webrtc.stats.WebRtcStatsParser
@@ -94,19 +94,14 @@ internal class DefaultMicTest private constructor(
         }
     }
 
-    private suspend fun readLevel(): Float? = try {
+    private suspend fun readLevel(): Float? = guarded(
+        LogComponent.MEDIA,
+        LogEvent.MEDIA_SOURCE_FAILED,
+        "Reading the mic test's level failed",
+        level = LogLevel.DEBUG,
+    ) {
         WebRtcStatsParser.parse(sender.getStatistics()).sources
             .filter { it.kind == WebRtcMediaKind.AUDIO }.mapNotNull { it.audioLevel }.maxOrNull()?.toFloat()
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        AppLog.debug(
-            component = LogComponent.MEDIA,
-            event = LogEvent.MEDIA_SOURCE_FAILED,
-            message = "Reading the mic test's level failed",
-            fields = mapOf("error" to e.toString()),
-        )
-        null
     }
 
     /** Candidates cross once both descriptions are set; the replay holds the ones gathered before. */
