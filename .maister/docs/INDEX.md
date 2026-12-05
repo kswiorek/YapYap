@@ -47,7 +47,7 @@ hardening).
 ### Tech Stack (`project/tech-stack.md`)
 
 Full technology choices with versions and rationale: Kotlin 2.3.20 (KMP) + Compose Multiplatform 1.10.3 GUI; kmp-tor
-2.6.0 (embedded Tor), ktor-client-webrtc 3.6.2 (webrtc-java 0.16.0 on the JVM), cryptography 0.6.0 (X3DH + Double
+2.6.0 (embedded Tor), ktor-client-webrtc 3.6.2 (webrtc-java 1.0.2 on the JVM), cryptography 0.6.0 (X3DH + Double
 Ratchet); SQLDelight 2.3.2 over SQLCipher
 with a keyring-held master key; Gradle 8.14.3 with a single version catalog; governance tests as build gates;
 deliberately framework-light core.
