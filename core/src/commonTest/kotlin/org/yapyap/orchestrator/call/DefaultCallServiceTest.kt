@@ -2,6 +2,7 @@
 
 package org.yapyap.orchestrator.call
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -130,10 +131,10 @@ class DefaultCallServiceTest {
         val configFlow = MutableStateFlow(config)
         val roomChanges = MutableSharedFlow<RoomStateChange>(extraBufferCapacity = 64)
         val service = DefaultCallService(
-            carrier = carrier,
+            callCarrier = carrier,
             media = media,
             log = log,
-            localCall = LocalCallState(rooms, clock, configFlow),
+            localCallState = LocalCallState(rooms, clock, configFlow),
             roomRepository = rooms,
             roomChanges = roomChanges,
             localIdentity = FakeLocalIdentity(local),
@@ -420,6 +421,28 @@ class DefaultCallServiceTest {
         val last = h.carrier.sends.last()
         assertEquals(CallPresenceState.LEFT, last.presence.state)
         assertEquals(textRoom, last.presence.roomId)
+    }
+
+    @Test
+    fun singleDevice_leaveFanoutInFlight_presenceFromOtherRoomsStillApplied() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.advanceSeconds(1)
+        val gate = CompletableDeferred<Unit>()
+        h.carrier.sendGate = gate
+
+        // Another device of our account joins later: the takeover leave starts and its fanout blocks.
+        h.inbound(presence(local, handleB, textRoom, h.clock.now(), device = 2))
+        h.settle()
+        assertEquals(textRoom, h.service.current.value?.roomId)
+
+        // The shared presence collector is free: a peer's presence in another room lands while the leave waits.
+        h.inbound(presence(peer, handleC, otherTextRoom, h.clock.now()))
+        assertTrue(h.service.calls.value.containsKey(otherTextRoom))
+
+        gate.complete(Unit)
+        h.settle()
+        assertNull(h.service.current.value)
     }
 
     @Test

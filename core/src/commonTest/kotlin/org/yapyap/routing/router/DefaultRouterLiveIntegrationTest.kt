@@ -283,10 +283,10 @@ class DefaultRouterLiveIntegrationTest {
 
         val serviceScope = CoroutineScope(SupervisorJob())
         val aliceService = DefaultCallService(
-            carrier = aliceRouter.calls,
+            callCarrier = aliceRouter.calls,
             media = RecordingCallMedia(),
             log = { _, _, _ -> }, // the call log is not under test here
-            localCall = aliceLocalCall,
+            localCallState = aliceLocalCall,
             roomRepository = callRoomRepository(room, aliceAccount, bobAccount),
             roomChanges = MutableSharedFlow<RoomStateChange>(),
             localIdentity = FakeLocalIdentity(aliceAccount),
@@ -294,10 +294,10 @@ class DefaultRouterLiveIntegrationTest {
             clock = clock,
         )
         val bobService = DefaultCallService(
-            carrier = bobRouter.calls,
+            callCarrier = bobRouter.calls,
             media = RecordingCallMedia(),
             log = { _, _, _ -> }, // the call log is not under test here
-            localCall = bobLocalCall,
+            localCallState = bobLocalCall,
             roomRepository = callRoomRepository(room, aliceAccount, bobAccount),
             roomChanges = MutableSharedFlow<RoomStateChange>(),
             localIdentity = FakeLocalIdentity(bobAccount),

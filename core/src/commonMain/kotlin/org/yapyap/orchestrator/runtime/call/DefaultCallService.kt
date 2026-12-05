@@ -2,6 +2,7 @@ package org.yapyap.orchestrator.runtime.call
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -14,6 +15,8 @@ import org.yapyap.crypto.identity.LocalIdentity
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.logging.LogLevel
+import org.yapyap.logging.guarded
 import org.yapyap.media.AudioOptions
 import org.yapyap.media.CallMedia
 import org.yapyap.media.MediaDeviceId
@@ -39,11 +42,8 @@ import org.yapyap.routing.router.CallConnection
 import org.yapyap.routing.router.CallHandle
 import org.yapyap.routing.router.CallInbound
 import kotlin.concurrent.Volatile
-import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Clock
-import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /**
@@ -52,8 +52,16 @@ import kotlin.time.Instant
  * [LocalCallState], which the router's link-up snapshot reads too. Everything is in memory: presence is live
  * and rebuilt from announcements after a restart.
  *
- * A one-second tick expires silent participants (~2.5x their announced cadence) and ends ringing windows;
- * every change also recomputes the public views at once.
+ * A one-second tick ([OrchestratorConfig.callExpiryTick]) expires silent participants (~2.5x their announced
+ * cadence) and ends ringing windows; a presence refresh ticker re-announces this device's presence while it
+ * stays in a call; every change also recomputes the public views at once.
+ *
+ * The presence and room-change collectors are shared by every room, so nothing slow runs on them: a takeover
+ * or a membership removal only posts a [LeaveIntent], which [superviseLeaves] executes — a leave fans out
+ * over the network and appends to the call log. [ownMutex] is held across those slow parts of a transition
+ * (the native microphone open, the presence and call-log fanouts, the DAG append), so a mute or
+ * push-to-talk issued at the same moment waits for them; the transitions are human-paced, and the lock buys
+ * total ordering of this device's place in the call.
  *
  * Media (§12.4): joining opens the microphone through [media] and the router sends it to every other device in
  * the call ([CallCarrier.setOutgoingMedia], recomputed with the views); mute and push-to-talk turn the microphone
@@ -64,10 +72,10 @@ import kotlin.time.Instant
  * arrives ([CallCarrier.inboundStreams]) and whenever the state changes.
  */
 internal class DefaultCallService(
-    private val carrier: CallCarrier,
+    private val callCarrier: CallCarrier,
     private val media: CallMedia,
     private val log: CallLog,
-    private val localCall: LocalCallState,
+    private val localCallState: LocalCallState,
     private val roomRepository: RoomRepository,
     private val roomChanges: Flow<RoomStateChange>,
     private val localIdentity: LocalIdentity,
@@ -84,6 +92,15 @@ internal class DefaultCallService(
         val watching: List<CallWatch>,
         val expiresAt: Instant,
     )
+
+    /** Why this device must leave its call; [superviseLeaves] re-checks it when the request runs. */
+    private sealed interface LeaveIntent {
+        /** Another device of our account joined later (§7.2); [joinedAt] is its join time. */
+        data class Takeover(val joinedAt: Instant) : LeaveIntent
+
+        /** We were removed from the room whose call we are in. */
+        data class MemberRemoval(val roomId: RoomId) : LeaveIntent
+    }
 
     // Serializes joining, leaving and changing our own flags; never held while [mutex] is wanted by a sender.
     private val ownMutex = Mutex()
@@ -129,33 +146,97 @@ internal class DefaultCallService(
     private val ringingFlow = MutableStateFlow<Set<RoomId>>(emptySet())
     override val ringing: StateFlow<Set<RoomId>> = ringingFlow.asStateFlow()
 
-    private var scope: CoroutineScope? = null
     private var jobs: List<Job> = emptyList()
-    private var refreshJob: Job? = null
+
+    // Leave requests from the shared collectors, executed by [superviseLeaves] so no leave runs on the
+    // presence path itself. Rare events: one entry per takeover or membership removal.
+    private val leaveIntents = Channel<LeaveIntent>(Channel.UNLIMITED)
 
     fun start(scope: CoroutineScope) {
-        this.scope = scope
         jobs = listOf(
-            scope.launch { carrier.inbound.collect { guarded("call presence") { onInbound(it) } } },
-            scope.launch { roomChanges.collect { guarded("room change") { onRoomChange(it) } } },
-            scope.launch { carrier.inboundStreams.collect { guarded("call streams") { recompute() } } },
-            scope.launch { carrier.connections.collect { guarded("call connections") { recompute() } } },
-            scope.launch { carrier.audioLevels.collect { guarded("call levels") { publishLevels(it) } } },
+            scope.launch {
+                callCarrier.inbound.collect {
+                    guarded(LogComponent.CALLS, LogEvent.CALL_HANDLING_FAILED, "Failed to handle call presence") {
+                        onInbound(it)
+                    }
+                }
+            },
+            scope.launch {
+                roomChanges.collect {
+                    guarded(LogComponent.CALLS, LogEvent.CALL_HANDLING_FAILED, "Failed to handle room change") {
+                        onRoomChange(it)
+                    }
+                }
+            },
+            scope.launch {
+                callCarrier.inboundStreams.collect {
+                    guarded(LogComponent.CALLS, LogEvent.CALL_HANDLING_FAILED, "Failed to handle call streams") {
+                        recompute()
+                    }
+                }
+            },
+            scope.launch {
+                callCarrier.connections.collect {
+                    guarded(LogComponent.CALLS, LogEvent.CALL_HANDLING_FAILED, "Failed to handle call connections") {
+                        recompute()
+                    }
+                }
+            },
+            scope.launch {
+                callCarrier.audioLevels.collect {
+                    guarded(LogComponent.CALLS, LogEvent.CALL_HANDLING_FAILED, "Failed to handle call levels") {
+                        publishLevels(it)
+                    }
+                }
+            },
+            scope.launch { superviseLeaves() },
             scope.launch {
                 while (true) {
-                    delay(TICK)
-                    guarded("call tick") { mutex.withLock { expireLocked(clock.now()) }; recompute() }
+                    delay(config.value.callExpiryTick)
+                    guarded(LogComponent.CALLS, LogEvent.CALL_HANDLING_FAILED, "Failed to handle call tick") {
+                        mutex.withLock { expireLocked(clock.now()) }
+                        recompute()
+                    }
+                }
+            },
+            scope.launch {
+                while (true) {
+                    delay(config.value.callPresenceInterval)
+                    guarded(LogComponent.CALLS, LogEvent.CALL_HANDLING_FAILED, "Failed to refresh call presence") {
+                        localCallState.own.value?.let { announce(it, CallPresenceState.JOINED) }
+                    }
                 }
             },
         )
     }
 
+    /**
+     * Executes the collected leave requests, one at a time, off the shared presence path: a leave fans out
+     * over the network and appends to the call log, so the collector must not run one inline. Each request
+     * re-checks its condition under [ownMutex] because the call may have moved on while it queued.
+     */
+    private suspend fun superviseLeaves() {
+        for (intent in leaveIntents) {
+            val left = guarded(LogComponent.CALLS, LogEvent.CALL_HANDLING_FAILED, "Failed to leave the call") {
+                ownMutex.withLock {
+                    val own = localCallState.own.value ?: return@withLock false
+                    val leaving = when (intent) {
+                        is LeaveIntent.Takeover -> intent.joinedAt > own.joinedAt
+                        is LeaveIntent.MemberRemoval -> own.roomId == intent.roomId
+                    }
+                    if (leaving) leaveLocked(logged = intent is LeaveIntent.Takeover)
+                    leaving
+                }
+            }
+            if (left == true) recompute()
+        }
+    }
+
     /** Leaves the current call (best effort: peers expire us anyway) and forgets every call. */
     suspend fun stop() {
-        guarded("leave on stop") { leave() }
+        guarded(LogComponent.CALLS, LogEvent.CALL_HANDLING_FAILED, "Failed to leave on stop") { leave() }
         jobs.forEach { it.cancel() }
         jobs = emptyList()
-        scope = null
         mutex.withLock {
             remotes.clear()
             roomTypes.clear()
@@ -177,7 +258,7 @@ internal class DefaultCallService(
             return JoinResult.Refused(JoinRefusal.NOT_MEMBER)
         }
         ownMutex.withLock {
-            val existing = localCall.own.value
+            val existing = localCallState.own.value
             if (existing?.roomId == roomId) return JoinResult.Joined
             if (existing != null) leaveLocked()
 
@@ -186,13 +267,14 @@ internal class DefaultCallService(
                 OwnCall(roomId = roomId, joinedAt = clock.now(), flags = selfFlagsLocked(), watching = emptyList()) to
                         remotes[roomId].isNullOrEmpty()
             }
-            localCall.set(own)
+            localCallState.set(own)
             AppLog.info(LogComponent.CALLS, LogEvent.CALL_JOINED, "Joined call", mapOf("roomId" to roomId))
             mic = media.openMic(inputOptions)
             applyFlags(own.flags)
             announce(own, CallPresenceState.JOINED)
-            guarded("call log") { log.write(roomId, CallChange.JOINED, boundary = first) }
-            refreshJob = scope?.launch { refresh(roomId) }
+            guarded(LogComponent.CALLS, LogEvent.CALL_HANDLING_FAILED, "Failed to write the call join") {
+                log.write(roomId, CallChange.JOINED, boundary = first)
+            }
         }
         recompute()
         return JoinResult.Joined
@@ -205,22 +287,22 @@ internal class DefaultCallService(
 
     /** Leaves the current call; [logged] is false once we are no longer a member and may not write in the room. */
     private suspend fun leaveLocked(logged: Boolean = true) {
-        val own = localCall.own.value ?: return
-        localCall.set(null)
-        carrier.setOutgoingMedia(emptyMap())
+        val own = localCallState.own.value ?: return
+        localCallState.set(null)
+        callCarrier.setOutgoingMedia(emptyMap())
         mic?.let { media.closeSource(it) }
         mic = null
         published.values.forEach { media.closeSource(it) }
         published = emptyMap()
-        refreshJob?.cancel()
-        refreshJob = null
         AppLog.info(LogComponent.CALLS, LogEvent.CALL_LEFT, "Left call", mapOf("roomId" to own.roomId))
         // A call we just left does not ring us back while it is young; the room's next call rings again.
         mutex.withLock { declined += own.roomId }
         announce(own, CallPresenceState.LEFT)
         if (logged) {
             val last = mutex.withLock { remotes[own.roomId].isNullOrEmpty() }
-            guarded("call log") { log.write(own.roomId, CallChange.LEFT, boundary = last) }
+            guarded(LogComponent.CALLS, LogEvent.CALL_HANDLING_FAILED, "Failed to write the call leave") {
+                log.write(own.roomId, CallChange.LEFT, boundary = last)
+            }
         }
     }
 
@@ -241,7 +323,7 @@ internal class DefaultCallService(
 
     override suspend fun setTransmitting(on: Boolean) {
         mutex.withLock { transmitting = on }
-        ownMutex.withLock { localCall.own.value?.let { applyFlags(it.flags) } }
+        ownMutex.withLock { localCallState.own.value?.let { applyFlags(it.flags) } }
         recompute()
     }
 
@@ -255,7 +337,7 @@ internal class DefaultCallService(
         ownMutex.withLock {
             if (audio == inputOptions) return@withLock
             inputOptions = audio
-            val own = localCall.own.value ?: return@withLock
+            val own = localCallState.own.value ?: return@withLock
             // Processing is fixed when a microphone opens: the open one reopens, and [publish] routes it anew.
             mic?.let { media.closeSource(it) }
             mic = media.openMic(audio)
@@ -267,7 +349,7 @@ internal class DefaultCallService(
     override suspend fun publish(kind: SourceKind, source: LocalSourceId): PublishResult {
         require(kind != SourceKind.MIC) { "The microphone opens with join; it is not published" }
         val result = ownMutex.withLock {
-            val own = localCall.own.value ?: return@withLock PublishResult.Refused(PublishRefusal.NOT_IN_CALL)
+            val own = localCallState.own.value ?: return@withLock PublishResult.Refused(PublishRefusal.NOT_IN_CALL)
             if (!media.isOpen(source)) return@withLock PublishResult.Refused(PublishRefusal.SOURCE_CLOSED)
             if (kind == SourceKind.SCREEN_AUDIO && SourceKind.SCREEN !in published) {
                 return@withLock PublishResult.Refused(PublishRefusal.NO_SCREEN)
@@ -298,7 +380,7 @@ internal class DefaultCallService(
         ownMutex.withLock {
             if (!unpublishLocked(kind)) return@withLock
             if (kind == SourceKind.SCREEN) unpublishLocked(SourceKind.SCREEN_AUDIO)
-            localCall.own.value?.let { updateOwnLocked(it) }
+            localCallState.own.value?.let { updateOwnLocked(it) }
         }
         recompute()
     }
@@ -319,7 +401,7 @@ internal class DefaultCallService(
         require(kind == SourceKind.CAMERA || kind == SourceKind.SCREEN) { "Only a camera or a screen is watched" }
         val source = kind.watched
         ownMutex.withLock {
-            val own = localCall.own.value ?: return@withLock
+            val own = localCallState.own.value ?: return@withLock
             val sources = own.watching.firstOrNull { it.account == account }?.sources.orEmpty()
             val updated = if (on) sources + source else sources - source
             if (updated == sources) return@withLock
@@ -330,16 +412,16 @@ internal class DefaultCallService(
     }
 
     private suspend fun updateOwnFlags() {
-        ownMutex.withLock { localCall.own.value?.let { updateOwnLocked(it) } }
+        ownMutex.withLock { localCallState.own.value?.let { updateOwnLocked(it) } }
         recompute()
     }
 
     /** Takes [own] with our current flags as our place in the call, and announces it if it changed. Under [ownMutex]. */
     private suspend fun updateOwnLocked(own: OwnCall) {
-        val current = localCall.own.value ?: return
+        val current = localCallState.own.value ?: return
         val updated = own.copy(flags = mutex.withLock { selfFlagsLocked() })
         if (updated != current) {
-            localCall.set(updated)
+            localCallState.set(updated)
             applyFlags(updated.flags)
             announce(updated, CallPresenceState.JOINED)
         }
@@ -359,30 +441,18 @@ internal class DefaultCallService(
         streaming = SourceKind.SCREEN in published,
     )
 
-    /** Re-announces our presence while we stay in [roomId]'s call, so receivers do not expire us. */
-    private suspend fun refresh(roomId: RoomId) {
-        while (true) {
-            delay(config.value.callPresenceInterval)
-            val own = localCall.own.value?.takeIf { it.roomId == roomId } ?: return
-            announce(own, CallPresenceState.JOINED)
-        }
-    }
-
     /** Sends [own] as [state] to the room's members, our own account's other devices included. */
     private suspend fun announce(own: OwnCall, state: CallPresenceState) {
         val members = roomRepository.membersOfRoom(own.roomId)
         if (members.isEmpty()) return
-        try {
-            carrier.sendPresence(members, localCall.presenceOf(own, state))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            AppLog.warn(
-                LogComponent.CALLS,
-                LogEvent.CALL_PRESENCE_SEND_FAILED,
-                "Call presence not sent",
-                mapOf("roomId" to own.roomId, "error" to e.toString()),
-            )
+        guarded(
+            LogComponent.CALLS,
+            LogEvent.CALL_PRESENCE_SEND_FAILED,
+            "Call presence not sent",
+            fields = mapOf("roomId" to own.roomId),
+            level = LogLevel.WARN,
+        ) {
+            callCarrier.sendPresence(members, localCallState.presenceOf(own, state))
         }
     }
 
@@ -453,16 +523,13 @@ internal class DefaultCallService(
 
     /**
      * Single device per call (§7.2): another device of our account that joined more recently than this one
-     * takes over, so this one leaves. Presence reaches our own devices, so no packet is needed.
+     * takes over, so this one leaves. Presence reaches our own devices, so no packet is needed; the leave is
+     * queued, and [superviseLeaves] re-checks it under [ownMutex] — a call joined after this device's
+     * presence came in stays.
      */
     private suspend fun enforceSingleDevice(account: AccountId, remote: Remote) {
         if (!config.value.singleDevicePerCall || account != localIdentity.getLocalAccountId()) return
-        // Checked under the lock join holds: a call joined after this device's presence came in stays.
-        val left = ownMutex.withLock {
-            val own = localCall.own.value
-            (own != null && remote.joinedAt > own.joinedAt).also { if (it) leaveLocked() }
-        }
-        if (left) recompute()
+        leaveIntents.trySend(LeaveIntent.Takeover(remote.joinedAt))
     }
 
     private suspend fun onRoomChange(change: RoomStateChange) {
@@ -471,7 +538,7 @@ internal class DefaultCallService(
             remotes[change.roomId]?.entries?.removeAll { it.value.account == change.accountId }
         }
         if (change.accountId == localIdentity.getLocalAccountId()) {
-            ownMutex.withLock { if (localCall.own.value?.roomId == change.roomId) leaveLocked(logged = false) }
+            leaveIntents.trySend(LeaveIntent.MemberRemoval(change.roomId))
         }
         recompute()
     }
@@ -484,7 +551,7 @@ internal class DefaultCallService(
     /** Recomputes [calls], [current] and [ringing] from the state. */
     private suspend fun recompute() {
         val local = localIdentity.getLocalAccountId()
-        val own = localCall.own.value
+        val own = localCallState.own.value
         val now = clock.now()
         mutex.withLock {
             expireLocked(now)
@@ -514,7 +581,7 @@ internal class DefaultCallService(
                 )
             }
             if (own == null) audioLevelsFlow.value = AudioLevels.NONE
-            carrier.setOutgoingMedia(own?.let { routesLocked(it, local) }.orEmpty())
+            callCarrier.setOutgoingMedia(own?.let { routesLocked(it, local) }.orEmpty())
             switchStreamsLocked(own)
         }
     }
@@ -536,8 +603,8 @@ internal class DefaultCallService(
 
     /** The other devices in [roomId]'s call, with how their media connects and what they send us. */
     private fun peersLocked(roomId: RoomId): List<CallPeer> {
-        val connections = carrier.connections.value
-        val inbound = carrier.inboundStreams.value
+        val connections = callCarrier.connections.value
+        val inbound = callCarrier.inboundStreams.value
         return remotes[roomId].orEmpty().entries.sortedBy { it.value.joinedAt }.map { (handle, remote) ->
             CallPeer(
                 account = remote.account,
@@ -550,7 +617,7 @@ internal class DefaultCallService(
 
     /** Hands [levels] up keyed by the peers' device ids, for the devices in our call only. */
     private suspend fun publishLevels(levels: CallAudioLevels) {
-        val own = localCall.own.value
+        val own = localCallState.own.value
         audioLevelsFlow.value = if (own == null) {
             AudioLevels.NONE
         } else {
@@ -570,7 +637,7 @@ internal class DefaultCallService(
      */
     private fun switchStreamsLocked(own: OwnCall?) {
         val inCall = own?.let { remotes[it.roomId] }.orEmpty()
-        val wanted = carrier.inboundStreams.value.flatMap { (handle, streams) ->
+        val wanted = callCarrier.inboundStreams.value.flatMap { (handle, streams) ->
             val remote = inCall[handle]
             streams.map { (stream, role) ->
                 stream to (own != null && remote != null && when (role) {
@@ -631,23 +698,7 @@ internal class DefaultCallService(
             }.map { it.account }.toSet()
         }.filterValues { it.isNotEmpty() }
 
-    private suspend fun guarded(what: String, block: suspend () -> Unit) {
-        try {
-            block()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            AppLog.warn(
-                LogComponent.CALLS,
-                LogEvent.CALL_HANDLING_FAILED,
-                "Failed to handle $what",
-                mapOf("error" to e.toString())
-            )
-        }
-    }
-
     private companion object {
-        val TICK: Duration = 1.seconds
         const val EXPIRY_FACTOR = 2.5
         val CALL_ROOM_TYPES = setOf(RoomType.TEXT_CHANNEL, RoomType.VOICE_CHANNEL)
         fun CallConnection.toPublic(): PeerConnectionState = when (this) {
