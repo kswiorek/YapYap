@@ -14,6 +14,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlin.uuid.Uuid
+import kotlin.time.Instant
 
 class SystemEnvelopeCodecTest {
 
@@ -136,7 +137,7 @@ class SystemEnvelopeCodecTest {
                 CallWatch(AccountId("bob"), setOf(WatchedSource.CAMERA, WatchedSource.SCREEN)),
             ),
             intervalMillis = 15_000,
-            sentAtMillis = 1_000L,
+            sentAt = Instant.fromEpochMilliseconds(1_000L),
         )
         val decoded = SystemPayload.CallPresence.decode(original.encode())
         assertEquals(original, decoded)
@@ -153,7 +154,7 @@ class SystemEnvelopeCodecTest {
             flags = CallFlags(),
             watching = emptyList(),
             intervalMillis = 15_000,
-            sentAtMillis = 1_000L,
+            sentAt = Instant.fromEpochMilliseconds(1_000L),
         )
         val decoded = SystemPayload.CallPresence.decode(original.encode())
         assertEquals(original, decoded)
@@ -168,7 +169,7 @@ class SystemEnvelopeCodecTest {
             flags = CallFlags(muted = true),
             watching = emptyList(),
             intervalMillis = 15_000,
-            sentAtMillis = 1_000L,
+            sentAt = Instant.fromEpochMilliseconds(1_000L),
         )
         val encoded = original.encode().copyOf()
         // layout: kind(1) + roomId(16) + state(1) + joinedAgo(8) + flags(1) + ...
@@ -186,7 +187,7 @@ class SystemEnvelopeCodecTest {
             flags = CallFlags(),
             watching = emptyList(),
             intervalMillis = 15_000,
-            sentAtMillis = 1_000L,
+            sentAt = Instant.fromEpochMilliseconds(1_000L),
         )
         val encoded = original.encode().copyOf()
         encoded[1 + 16] = 9
@@ -202,7 +203,7 @@ class SystemEnvelopeCodecTest {
             flags = CallFlags(),
             watching = listOf(CallWatch(AccountId("alice"), setOf(WatchedSource.CAMERA))),
             intervalMillis = 15_000,
-            sentAtMillis = 1_000L,
+            sentAt = Instant.fromEpochMilliseconds(1_000L),
         )
         val encoded = original.encode().copyOf()
         // sources byte follows the account string: kind(1) + roomId(16) + state(1) +
@@ -221,7 +222,7 @@ class SystemEnvelopeCodecTest {
             flags = CallFlags(),
             watching = emptyList(),
             intervalMillis = 15_000,
-            sentAtMillis = 1_000L,
+            sentAt = Instant.fromEpochMilliseconds(1_000L),
         )
         assertFailsWith<IllegalArgumentException> { SystemPayload.CallPresence.decode(original.encode() + byteArrayOf(0)) }
     }

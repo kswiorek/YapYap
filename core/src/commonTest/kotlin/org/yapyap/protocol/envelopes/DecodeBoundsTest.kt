@@ -17,6 +17,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.uuid.Uuid
+import kotlin.time.Instant
 
 /** Count prefixes from the wire are bounded before anything is allocated: huge, negative and past-the-frame counts are decode errors. */
 class DecodeBoundsTest {
@@ -116,7 +117,7 @@ class DecodeBoundsTest {
             flags = CallFlags(),
             watching = emptyList(),
             intervalMillis = 15_000,
-            sentAtMillis = 1_000L,
+            sentAt = Instant.fromEpochMilliseconds(1_000L),
         ).encode()
         val countOffset = 1 + 16 + 1 + 8 + 1
 

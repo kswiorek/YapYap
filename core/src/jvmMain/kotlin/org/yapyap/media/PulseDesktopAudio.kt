@@ -8,9 +8,10 @@ import com.sun.jna.Pointer
 import com.sun.jna.Structure
 import com.sun.jna.ptr.NativeLongByReference
 import com.sun.jna.ptr.PointerByReference
-import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.logging.LogLevel
+import org.yapyap.logging.guarded
 
 /**
  * Desktop sound on Linux through libpulse (PulseAudio, and PipeWire through its Pulse layer). Each app's playback
@@ -54,7 +55,12 @@ private class PulseCapture(
     private val recording = mutableMapOf<Int, Recording>()
 
     private val onEvent = SubscribeCallback { _, type, index, _ ->
-        guarded {
+        guarded(
+        LogComponent.MEDIA,
+        LogEvent.MEDIA_SOURCE_FAILED,
+        "Desktop sound capture callback failed",
+        level = LogLevel.WARN,
+    ) {
             if (type and PA_SUBSCRIPTION_EVENT_FACILITY_MASK != PA_SUBSCRIPTION_EVENT_SINK_INPUT) return@guarded
             when (type and PA_SUBSCRIPTION_EVENT_TYPE_MASK) {
                 PA_SUBSCRIPTION_EVENT_REMOVE -> recording.remove(index)?.stop()
@@ -65,7 +71,12 @@ private class PulseCapture(
     }
 
     private val onInfo = SinkInputInfoCallback { _, info, eol, _ ->
-        guarded {
+        guarded(
+        LogComponent.MEDIA,
+        LogEvent.MEDIA_SOURCE_FAILED,
+        "Desktop sound capture callback failed",
+        level = LogLevel.WARN,
+    ) {
             if (eol != 0 || info == null) return@guarded
             val input = readSinkInput(pa, info)
             // YapYap's own playout never: it would echo the call back to the others.
@@ -114,7 +125,12 @@ private class PulseCapture(
         private var chunk = ByteArray(0)
 
         private val onRead = StreamRequestCallback { stream, _, _ ->
-            guarded {
+            guarded(
+        LogComponent.MEDIA,
+        LogEvent.MEDIA_SOURCE_FAILED,
+        "Desktop sound capture callback failed",
+        level = LogLevel.WARN,
+    ) {
                 while (pa.pa_stream_readable_size(stream).toLong() > 0) {
                     if (pa.pa_stream_peek(stream, data, length) < 0) return@guarded
                     val size = length.value.toInt()
@@ -243,20 +259,6 @@ private fun readSinkInput(pa: PulseLibrary, pointer: Pointer): SinkInput {
         appName = prop("application.name") ?: prop("application.process.binary") ?: info.name?.getString(0, "UTF-8")
         ?: "?",
     )
-}
-
-/** Runs a callback's body, logging what it throws: an exception must not cross back into libpulse. */
-private inline fun guarded(block: () -> Unit) {
-    try {
-        block()
-    } catch (e: Exception) {
-        AppLog.warn(
-            component = LogComponent.MEDIA,
-            event = LogEvent.MEDIA_SOURCE_FAILED,
-            message = "Desktop sound capture callback failed",
-            fields = mapOf("error" to e.toString()),
-        )
-    }
 }
 
 @Suppress("FunctionName")

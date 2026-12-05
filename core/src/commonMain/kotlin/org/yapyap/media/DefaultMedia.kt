@@ -392,7 +392,7 @@ internal class DefaultMedia(
  * [Error], as webrtc-java throws when a busy camera will not start), which would otherwise escape the media queue and
  * end it. Cancellation and every other error pass.
  */
-private inline fun <T> failingAs(failed: (Throwable) -> T, block: () -> T): T =
+internal inline fun <T> failingAs(failed: (Throwable) -> T, block: () -> T): T =
     try {
         block()
     } catch (e: CancellationException) {

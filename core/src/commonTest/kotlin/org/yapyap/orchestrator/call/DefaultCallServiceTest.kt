@@ -163,7 +163,7 @@ class DefaultCallServiceTest {
         intervalMillis: Int = 15_000,
         device: Int = 1,
         watching: List<CallWatch> = emptyList(),
-        sentAtMillis: Long = receivedAt.toEpochMilliseconds(),
+        sentAt: Instant = receivedAt,
     ): CallInbound.Presence = CallInbound.Presence(
         account = account,
         handle = handle,
@@ -175,7 +175,7 @@ class DefaultCallServiceTest {
             flags = flags,
             watching = watching,
             intervalMillis = intervalMillis,
-            sentAtMillis = sentAtMillis,
+            sentAt = sentAt,
         ),
         receivedAt = receivedAt,
     )
@@ -1392,8 +1392,8 @@ class DefaultCallServiceTest {
         val h = harness(standardRooms())
         val now = h.clock.now()
         // The newer presence (unmuted) came over WebRTC; the older one (muted) arrives late over Tor.
-        h.inbound(presence(peer, handleA, textRoom, now, flags = CallFlags(muted = false), sentAtMillis = now.toEpochMilliseconds()))
-        h.inbound(presence(peer, handleA, textRoom, now, flags = CallFlags(muted = true), sentAtMillis = (now - 1.seconds).toEpochMilliseconds()))
+        h.inbound(presence(peer, handleA, textRoom, now, flags = CallFlags(muted = false), sentAt = now))
+        h.inbound(presence(peer, handleA, textRoom, now, flags = CallFlags(muted = true), sentAt = now - 1.seconds))
 
         assertEquals(false, h.service.calls.value[textRoom]?.participants?.single()?.muted)
     }
@@ -1410,7 +1410,7 @@ class DefaultCallServiceTest {
                 textRoom,
                 now,
                 flags = CallFlags(muted = false),
-                sentAtMillis = now.toEpochMilliseconds()
+                sentAt = now
             )
         )
         h.inbound(
@@ -1420,7 +1420,7 @@ class DefaultCallServiceTest {
                 textRoom,
                 now,
                 flags = CallFlags(muted = true),
-                sentAtMillis = (now - 1.hours).toEpochMilliseconds()
+                sentAt = now - 1.hours
             )
         )
 

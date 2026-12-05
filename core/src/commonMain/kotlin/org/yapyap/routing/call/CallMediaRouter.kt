@@ -16,6 +16,8 @@ import kotlinx.coroutines.launch
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.logging.LogLevel
+import org.yapyap.logging.guarded
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RemoteStreamId
@@ -30,7 +32,6 @@ import org.yapyap.routing.router.RoutingContext
 import org.yapyap.transport.session.SessionPhase
 import org.yapyap.transport.webrtc.types.WebRtcMediaKind
 import org.yapyap.transport.webrtc.types.WebRtcRemoteStreamEvent
-import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * Sends the call's local sources to the devices that should get them (docs/av/design.md §7.3). The orchestrator
@@ -134,19 +135,13 @@ internal class CallMediaRouter(
         var self = 0.0
         val byHandle = mutableMapOf<CallHandle, Double>()
         for ((device, handle) in connected) {
-            val stats = try {
-                ctx.webRtcTransport.stats(device)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                AppLog.debug(
-                    component = LogComponent.ROUTER,
-                    event = LogEvent.CALL_MEDIA_FAILED,
-                    message = "Reading call statistics failed",
-                    fields = mapOf("device" to device, "error" to e.toString()),
-                )
-                null
-            } ?: continue
+            val stats = guarded(
+                LogComponent.ROUTER,
+                LogEvent.CALL_MEDIA_FAILED,
+                "Reading call statistics failed",
+                fields = mapOf("device" to device),
+                level = LogLevel.DEBUG,
+            ) { ctx.webRtcTransport.stats(device) } ?: continue
             // A peer speaks through its microphone: a screen share's sound is not speech.
             val roles = inboundStreamsMutable.value[handle].orEmpty()
             stats.inbound.filter { it.kind == WebRtcMediaKind.AUDIO && roles[it.stream] != MediaRole.SCREEN_AUDIO }
@@ -231,19 +226,13 @@ internal class CallMediaRouter(
         opening[device] = scope.launch {
             while (true) {
                 val config = ctx.routerConfig.value
-                val outcome = try {
-                    linkKeeper.await(device, config.sessionAwaitTimeout)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    AppLog.warn(
-                        component = LogComponent.ROUTER,
-                        event = LogEvent.CALL_MEDIA_FAILED,
-                        message = "Opening a session for call media failed",
-                        fields = mapOf("device" to device, "error" to e.toString()),
-                    )
-                    null
-                }
+                val outcome = guarded(
+                    LogComponent.ROUTER,
+                    LogEvent.CALL_MEDIA_FAILED,
+                    "Opening a session for call media failed",
+                    fields = mapOf("device" to device),
+                    level = LogLevel.WARN,
+                ) { linkKeeper.await(device, config.sessionAwaitTimeout) }
                 if (outcome == SessionOutcome.Connected) {
                     failed.update { it - device }
                     return@launch
@@ -255,24 +244,21 @@ internal class CallMediaRouter(
     }
 
     /** Attaches or pauses [source] on [device]'s session; false when it failed (the next reconcile retries). */
-    private suspend fun send(device: PeerId, source: LocalSourceId, attach: Boolean): Boolean = try {
-        if (attach) ctx.webRtcTransport.attachTrack(device, source) else ctx.webRtcTransport.detachTrack(device, source)
-        AppLog.debug(
-            component = LogComponent.ROUTER,
-            event = LogEvent.CALL_MEDIA_ATTACHED,
-            message = if (attach) "Call media attached" else "Call media paused",
+    private suspend fun send(device: PeerId, source: LocalSourceId, attach: Boolean): Boolean =
+        guarded(
+            LogComponent.ROUTER,
+            LogEvent.CALL_MEDIA_FAILED,
+            if (attach) "Attaching call media failed" else "Pausing call media failed",
             fields = mapOf("device" to device, "source" to source.value),
-        )
-        true
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        AppLog.warn(
-            component = LogComponent.ROUTER,
-            event = LogEvent.CALL_MEDIA_FAILED,
-            message = if (attach) "Attaching call media failed" else "Pausing call media failed",
-            fields = mapOf("device" to device, "source" to source.value, "error" to e.toString()),
-        )
-        false
-    }
+            level = LogLevel.WARN,
+        ) {
+            if (attach) ctx.webRtcTransport.attachTrack(device, source) else ctx.webRtcTransport.detachTrack(device, source)
+            AppLog.debug(
+                component = LogComponent.ROUTER,
+                event = LogEvent.CALL_MEDIA_ATTACHED,
+                message = if (attach) "Call media attached" else "Call media paused",
+                fields = mapOf("device" to device, "source" to source.value),
+            )
+            true
+        } ?: false
 }

@@ -11,9 +11,10 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
-import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.logging.LogLevel
+import org.yapyap.logging.guarded
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
@@ -31,7 +32,6 @@ import org.yapyap.routing.router.CallInbound
 import org.yapyap.routing.router.RouterLifecycle
 import org.yapyap.routing.router.RouterService
 import org.yapyap.routing.router.RoutingContext
-import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * The router's call service (docs/av/design.md §4.2–§4.3). Today it carries call presence: fanned
@@ -60,18 +60,13 @@ internal class CallPresenceService(
             devices.map { device ->
                 async {
                     // Per-device isolation: one device's failure neither reaches the caller nor cancels the others.
-                    try {
-                        systemSender.sendCallPresence(device, presence)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        AppLog.warn(
-                            component = LogComponent.ROUTER,
-                            event = LogEvent.CALL_PRESENCE_SENT,
-                            message = "Call presence dispatch to device failed",
-                            fields = mapOf("device" to device, "roomId" to presence.roomId, "error" to e.toString()),
-                        )
-                    }
+                    guarded(
+                        LogComponent.ROUTER,
+                        LogEvent.CALL_PRESENCE_SENT,
+                        "Call presence dispatch to device failed",
+                        fields = mapOf("device" to device, "roomId" to presence.roomId),
+                        level = LogLevel.WARN,
+                    ) { systemSender.sendCallPresence(device, presence) }
                 }
             }.awaitAll()
         }
@@ -107,18 +102,13 @@ internal class CallPresenceService(
     override fun runIn(scope: CoroutineScope): List<Job> = media.runIn(scope) + listOf(
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             ctx.peerLinks.linkUps.collect { up ->
-                try {
-                    sendSnapshotTo(up)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    AppLog.warn(
-                        component = LogComponent.ROUTER,
-                        event = LogEvent.CALL_PRESENCE_SENT,
-                        message = "Call presence snapshot to a new link failed",
-                        fields = mapOf("device" to up.peer, "error" to e.toString()),
-                    )
-                }
+                guarded(
+                    LogComponent.ROUTER,
+                    LogEvent.CALL_PRESENCE_SENT,
+                    "Call presence snapshot to a new link failed",
+                    fields = mapOf("device" to up.peer),
+                    level = LogLevel.WARN,
+                ) { sendSnapshotTo(up) }
             }
         },
     )
