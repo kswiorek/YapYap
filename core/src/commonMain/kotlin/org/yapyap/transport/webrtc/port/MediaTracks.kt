@@ -1,6 +1,6 @@
 package org.yapyap.transport.webrtc.port
 
-import io.ktor.client.webrtc.*
+import io.ktor.client.webrtc.WebRtcMedia
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
 

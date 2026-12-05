@@ -1,6 +1,6 @@
 package org.yapyap.testfixtures
 
-import io.ktor.client.webrtc.*
+import io.ktor.client.webrtc.WebRtcEngine
 import org.yapyap.media.JvmMediaNative
 import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.orchestrator.file.io.JvmFileAccess

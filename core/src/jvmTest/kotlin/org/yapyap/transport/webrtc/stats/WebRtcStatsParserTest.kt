@@ -1,6 +1,6 @@
 package org.yapyap.transport.webrtc.stats
 
-import io.ktor.client.webrtc.*
+import io.ktor.client.webrtc.WebRtc
 import org.yapyap.transport.webrtc.types.WebRtcCandidateType
 import org.yapyap.transport.webrtc.types.WebRtcMediaKind
 import java.math.BigInteger

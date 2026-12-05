@@ -1,6 +1,6 @@
 package org.yapyap.media
 
-import io.ktor.client.webrtc.*
+import io.ktor.client.webrtc.WebRtcMedia
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

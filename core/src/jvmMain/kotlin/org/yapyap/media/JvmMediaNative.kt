@@ -21,8 +21,13 @@ import dev.onvoid.webrtc.media.video.VideoTrackSink
 import dev.onvoid.webrtc.media.video.desktop.DesktopCapturer
 import dev.onvoid.webrtc.media.video.desktop.ScreenCapturer
 import dev.onvoid.webrtc.media.video.desktop.WindowCapturer
-import io.ktor.client.webrtc.*
-import io.ktor.client.webrtc.media.*
+import io.ktor.client.webrtc.JvmWebRtc
+import io.ktor.client.webrtc.WebRtcEngine
+import io.ktor.client.webrtc.WebRtcMedia
+import io.ktor.client.webrtc.media.JvmAudioTrack
+import io.ktor.client.webrtc.media.JvmVideoTrack
+import io.ktor.client.webrtc.MediaTrackFactory
+import io.ktor.client.webrtc.media.getNative
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
