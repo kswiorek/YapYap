@@ -308,15 +308,10 @@ private fun WindowContent(
                                 title = title,
                                 isMaximized = isMaximized,
                                 onMinimize = onMinimize,
-                                // JBR's Wayland resize border would take the presses at the window's top corners: it
-                                // is off while the pointer is over the caption buttons, so they reach the corner.
-                                onCaptionHover = { inside -> if (waylandToolkit) window.isResizable = !inside },
-                                onToggleMax = {
-                                    // A frame that is not resizable pins its size limits to its size at the next
-                                    // resize, which would keep it from restoring: resizable again first.
-                                    if (waylandToolkit) window.isResizable = true
-                                    onToggleMax()
-                                },
+                                // Never change window.isResizable from the caption buttons: on Wayland a
+                                // non-resizable frame has its size pinned, and KWin then ignores the
+                                // maximize request even when resizable is restored just before it.
+                                onToggleMax = onToggleMax,
                                 onClose = onClose,
                             )
                         }
@@ -487,7 +482,6 @@ private fun TitleBar(
     onMinimize: () -> Unit,
     onToggleMax: () -> Unit,
     onClose: () -> Unit,
-    onCaptionHover: (inside: Boolean) -> Unit,
 ) {
     val colors = yapColors
     val isMac = captionPlatform == CaptionPlatform.Mac
@@ -512,7 +506,7 @@ private fun TitleBar(
             )
         }
         if (!isMac) {
-            Row(Modifier.fillMaxHeight().onHoverChange(onCaptionHover)) {
+            Row(Modifier.fillMaxHeight()) {
                 TitleButton(CaptionKind.Minimize, isMaximized, onMinimize)
                 TitleButton(CaptionKind.MaximizeRestore, isMaximized, onToggleMax)
                 TitleButton(CaptionKind.Close, isMaximized, onClose, hoverDanger = true)
@@ -569,19 +563,6 @@ private fun Modifier.nativeTitleBarHitTest(titleBar: WindowDecorations.CustomTit
                 if (claimed && event.type == PointerEventType.Press) inControl = true
                 titleBar.forceHitTest(claimed || inControl)
                 if (event.type == PointerEventType.Release) inControl = false
-            }
-        }
-    }
-
-/** Calls [onChange] with true when the pointer enters this element and false when it leaves. */
-private fun Modifier.onHoverChange(onChange: (Boolean) -> Unit): Modifier =
-    pointerInput(onChange) {
-        awaitPointerEventScope {
-            while (true) {
-                when (awaitPointerEvent().type) {
-                    PointerEventType.Enter -> onChange(true)
-                    PointerEventType.Exit -> onChange(false)
-                }
             }
         }
     }
