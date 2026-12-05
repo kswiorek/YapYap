@@ -1,0 +1,42 @@
+package org.yapyap.media
+
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * The media stack's local mechanics (docs/guide.md §2, kind 4): pacing, waits and buffer depths, chained
+ * by the composition root like the transport backends' own configs. None of these touches the wire, so
+ * they are plain fields, not settings.
+ */
+internal data class MediaConfig(
+    /** How often the mic test reads its level: about ten readings a second (docs/av/design.md §12.4.9). */
+    val micTestLevelInterval: Duration = 100.milliseconds,
+    /** How long a platform picker (the Wayland portal's) may stay unanswered before it counts as dismissed. */
+    val pickerTimeout: Duration = 120.seconds,
+    /** A desktop-capture block that arrives later than this restarts the mixer's clock instead of chasing it. */
+    val captureMaxLate: Duration = 200.milliseconds,
+    /** Blocks of sound gathered before a capture input starts playing, and the most it keeps while it plays. */
+    val capturePrimedBlocks: Int = 3,
+    val captureMaxBufferedBlocks: Int = 20,
+    /** PulseAudio's main-loop quit retry. */
+    val loopQuitRetry: Duration = 50.milliseconds,
+    /** WASAPI process-loopback activation: the event wait, the timeout and the buffer. */
+    val wasapiWait: Duration = 100.milliseconds,
+    val wasapiActivationTimeout: Duration = 5.seconds,
+    val wasapiBufferDuration: Duration = 200.milliseconds,
+) {
+    init {
+        require(micTestLevelInterval > Duration.ZERO) { "micTestLevelInterval must be > 0" }
+        require(pickerTimeout > Duration.ZERO) { "pickerTimeout must be > 0" }
+        require(captureMaxLate >= Duration.ZERO) { "captureMaxLate must be >= 0" }
+        require(capturePrimedBlocks > 0) { "capturePrimedBlocks must be > 0" }
+        require(captureMaxBufferedBlocks >= capturePrimedBlocks) {
+            "captureMaxBufferedBlocks must hold the primed blocks"
+        }
+        require(loopQuitRetry > Duration.ZERO) { "loopQuitRetry must be > 0" }
+        require(wasapiWait > Duration.ZERO) { "wasapiWait must be > 0" }
+        require(wasapiActivationTimeout > Duration.ZERO) { "wasapiActivationTimeout must be > 0" }
+        require(wasapiBufferDuration > Duration.ZERO) { "wasapiBufferDuration must be > 0" }
+    }
+}

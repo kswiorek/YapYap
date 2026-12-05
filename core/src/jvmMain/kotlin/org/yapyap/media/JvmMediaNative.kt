@@ -52,18 +52,21 @@ import dev.onvoid.webrtc.media.audio.AudioOptions as NativeAudioOptions
  * Cameras, screens and windows are opened per track, each on its own source; screens run a [GlibMainLoop] for the
  * Wayland portal. Closing this closes the engine, then disposes the factory and the audio module, then stops the loop.
  */
-internal class JvmMediaNative(private val audioModule: AudioDeviceModuleBase) : MediaNative {
+internal class JvmMediaNative(
+    private val audioModule: AudioDeviceModuleBase,
+    private val config: MediaConfig,
+) : MediaNative {
     internal val factory = PeerConnectionFactory(audioModule)
 
     // Desktop sound for screen shares; null where this OS has none.
-    private val desktopAudio = DesktopAudioCapture.forThisPlatform()
+    private val desktopAudio = DesktopAudioCapture.forThisPlatform(config)
 
     // A pushed audio source walks its sinks unguarded while it pushes; senders change them. One at a time: a
     // sender change waits (suspending) for a push to end, a push during a sender change is skipped (10 ms).
     private val senderChanges = Mutex()
 
     // Started with the first screen or window opened: only screen capture needs it (Wayland's portal).
-    private val glibLoop = GlibMainLoop()
+    private val glibLoop = GlibMainLoop(config.loopQuitRetry)
 
     override val engine: WebRtcEngine = JvmWebRtc.create {
         rtcFactory = factory
@@ -190,7 +193,7 @@ internal class JvmMediaNative(private val audioModule: AudioDeviceModuleBase) : 
 
     /**
      * Waits until the user answered the portal's dialog: picked (its answer, or a first frame, whichever comes
-     * first) or dismissed it; a dialog left open for [PICK_TIMEOUT_SECONDS] counts as dismissed. Blocks the media
+     * first) or dismissed it; a dialog left open for [MediaConfig.pickerTimeout] counts as dismissed. Blocks the media
      * queue meanwhile, as the dialog is modal for the share anyway. The track is new and ours alone, so its sink
      * changes here race nothing.
      */
@@ -199,7 +202,7 @@ internal class JvmMediaNative(private val audioModule: AudioDeviceModuleBase) : 
         val firstFrame = VideoTrackSink { portal.picked.complete(true) }
         native.addSink(firstFrame)
         try {
-            return portal.picked.get(PICK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            return portal.picked.get(config.pickerTimeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)
         } catch (_: TimeoutException) {
             return false
         } finally {
@@ -367,5 +370,3 @@ private class JvmVideoFrame(private val buffer: VideoFrameBuffer) : VideoFrame {
     // libyuv's ARGB is B, G, R, A in memory.
     override fun writeBgra(into: ByteArray) = VideoBufferConverter.convertFromI420(buffer, into, FourCC.ARGB)
 }
-
-private const val PICK_TIMEOUT_SECONDS = 120L

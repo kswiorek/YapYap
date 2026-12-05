@@ -2,6 +2,7 @@ package org.yapyap.media
 
 import com.sun.jna.NativeLibrary
 import com.sun.jna.Pointer
+import kotlin.time.Duration
 
 /**
  * Runs GLib's default main context on a thread of its own, on Linux. libwebrtc's Wayland screen capture talks to the
@@ -11,7 +12,7 @@ import com.sun.jna.Pointer
  * [start] starts it once (later calls do nothing); [close] stops it and waits for the thread. Off Linux, or without
  * GLib, it does nothing.
  */
-internal class GlibMainLoop {
+internal class GlibMainLoop(private val quitRetry: Duration) {
     private var loop: Pointer? = null
     private var thread: Thread? = null
 
@@ -40,7 +41,7 @@ internal class GlibMainLoop {
         val quit = glib.getFunction("g_main_loop_quit")
         while (thread?.isAlive == true) {
             quit.invokeVoid(arrayOf<Any>(running))
-            thread?.join(QUIT_RETRY_MILLIS)
+            thread?.join(quitRetry.inWholeMilliseconds)
         }
         glib.getFunction("g_main_loop_unref").invokeVoid(arrayOf<Any>(running))
         loop = null
@@ -49,5 +50,3 @@ internal class GlibMainLoop {
 
     private fun isLinux() = "linux" in System.getProperty("os.name").orEmpty().lowercase()
 }
-
-private const val QUIT_RETRY_MILLIS = 50L

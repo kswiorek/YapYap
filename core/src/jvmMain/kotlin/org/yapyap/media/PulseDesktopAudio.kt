@@ -19,7 +19,7 @@ import org.yapyap.logging.guarded
  * rest of the desktop, our own call playout included, never enters the capture, and mix them in a [BlockMixer].
  * Sink inputs coming and going are followed through the server's events.
  */
-internal class PulseDesktopAudio : DesktopAudioCapture {
+internal class PulseDesktopAudio(private val config: MediaConfig) : DesktopAudioCapture {
     override fun apps(own: ProcessHandle): List<AudioApp> = PulseConnection().use { connection ->
         connection.sinkInputs()
             .filter { it.pid != null && !isYapYap(it.pid, own) }
@@ -29,7 +29,7 @@ internal class PulseDesktopAudio : DesktopAudioCapture {
     }
 
     override fun start(target: DesktopAudio, own: ProcessHandle, blocks: (ByteArray) -> Unit): AutoCloseable =
-        PulseCapture(target, own, blocks)
+        PulseCapture(target, own, blocks, config)
 }
 
 /** One sink input as listed: its index, the process playing it (when it says) and the app's name. */
@@ -43,8 +43,9 @@ private class PulseCapture(
     private val target: DesktopAudio,
     private val own: ProcessHandle,
     blocks: (ByteArray) -> Unit,
+    config: MediaConfig,
 ) : AutoCloseable {
-    private val mixer = BlockMixer(blocks)
+    private val mixer = BlockMixer(blocks, config)
     private val connection = try {
         PulseConnection()
     } catch (e: Throwable) {

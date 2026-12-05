@@ -37,7 +37,7 @@ class MicTestIntegrationTest {
     fun micTest_syntheticMic_levelRisesAndPlaybackBecomesAvailable() = runBlocking<Unit> {
         withTimeout(60.seconds) {
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-            val native = SineMicNative(JvmMediaNative(HeadlessAudioDeviceModule()))
+            val native = SineMicNative(JvmMediaNative(HeadlessAudioDeviceModule(), MediaConfig()))
             val media = DefaultMedia(native, scope)
             var test: MicTest? = null
             var mediaClosed = false
@@ -70,7 +70,7 @@ class MicTestIntegrationTest {
     fun stop_openTest_releasesItWithoutError() = runBlocking<Unit> {
         withTimeout(60.seconds) {
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-            val native = SineMicNative(JvmMediaNative(HeadlessAudioDeviceModule()))
+            val native = SineMicNative(JvmMediaNative(HeadlessAudioDeviceModule(), MediaConfig()))
             val media = DefaultMedia(native, scope)
             var test: MicTest? = null
             var mediaClosed = false

@@ -4,6 +4,7 @@ import kotlinx.io.files.Path
 import org.yapyap.config.ConfigFileWatcher
 import org.yapyap.crypto.store.KeyringSessionFactory
 import org.yapyap.logging.AppLogger
+import org.yapyap.media.MediaConfig
 import org.yapyap.media.MediaNative
 import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.persistence.DriverFactory
@@ -30,7 +31,7 @@ internal interface Platform {
      * The platform's media stack (its WebRTC engine and devices) for one node; the node closes it on stop.
      * [withSound]: the node has a user, so it uses the system's sound devices; a relay gets none.
      */
-    fun mediaNative(withSound: Boolean): MediaNative
+    fun mediaNative(withSound: Boolean, config: MediaConfig): MediaNative
 
     fun logger(logDirectory: Path): AppLogger
 

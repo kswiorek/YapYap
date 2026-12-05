@@ -17,6 +17,7 @@ import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.media.DefaultMedia
+import org.yapyap.media.MediaConfig
 import org.yapyap.orchestrator.BootPhase
 import org.yapyap.orchestrator.BootProgress
 import org.yapyap.orchestrator.DirectLinkStatus
@@ -120,8 +121,12 @@ internal class NodeGraph(
     private val clock = Clock.System
 
     // The node's media stack: it owns the WebRTC engine the transport borrows, and lives until stop().
-    private val mediaNative = platform.mediaNative(withSound = bootConfig.mode == NodeMode.FULL_CLIENT)
-    private val media = DefaultMedia(mediaNative, scope)
+    private val mediaConfig = MediaConfig()
+    private val mediaNative = platform.mediaNative(
+        withSound = bootConfig.mode == NodeMode.FULL_CLIENT,
+        config = mediaConfig,
+    )
+    private val media = DefaultMedia(mediaNative, scope, config = mediaConfig)
 
     // Transports
     private val torTransport =

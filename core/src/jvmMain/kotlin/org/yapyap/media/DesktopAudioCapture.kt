@@ -18,11 +18,11 @@ internal interface DesktopAudioCapture {
 
     companion object {
         /** The capture this OS has: libpulse on Linux, WASAPI process loopback on Windows; null elsewhere. */
-        fun forThisPlatform(): DesktopAudioCapture? {
+        fun forThisPlatform(config: MediaConfig): DesktopAudioCapture? {
             val os = System.getProperty("os.name").orEmpty().lowercase()
             return when {
-                "linux" in os -> PulseDesktopAudio()
-                "windows" in os -> WasapiDesktopAudio()
+                "linux" in os -> PulseDesktopAudio(config)
+                "windows" in os -> WasapiDesktopAudio(config)
                 else -> null
             }
         }
@@ -65,9 +65,13 @@ internal fun descendsFrom(pid: Long, root: Long): Boolean {
 /**
  * Mixes the inputs' sound into one [BLOCK_BYTES] block every 10 ms on a thread of its own, handing each to
  * [blocks]; silence while no input has any. Each input buffers a little before it plays (and again after running
- * dry), so delivery jitter does not crackle, and keeps at most [MAX_BUFFERED] so a stalled mixer never lags behind.
+ * dry), so delivery jitter does not crackle, and keeps at most [MediaConfig.captureMaxBufferedBlocks] blocks so a
+ * stalled mixer never lags behind.
  */
-internal class BlockMixer(private val blocks: (ByteArray) -> Unit) : AutoCloseable {
+internal class BlockMixer(private val blocks: (ByteArray) -> Unit, config: MediaConfig) : AutoCloseable {
+    private val primed = config.capturePrimedBlocks * BLOCK_BYTES
+    private val maxBuffered = config.captureMaxBufferedBlocks * BLOCK_BYTES
+    private val maxLateNanos = config.captureMaxLate.inWholeNanoseconds
     private val inputs = mutableListOf<Input>()
 
     @Volatile
@@ -110,7 +114,7 @@ internal class BlockMixer(private val blocks: (ByteArray) -> Unit) : AutoCloseab
             val wait = deadline - System.nanoTime()
             if (wait > 0) {
                 LockSupport.parkNanos(wait)
-            } else if (wait < -MAX_LATE_NANOS) {
+            } else if (wait < -maxLateNanos) {
                 deadline = System.nanoTime() // fell far behind (a suspended machine): start the clock afresh
             }
         }
@@ -118,7 +122,7 @@ internal class BlockMixer(private val blocks: (ByteArray) -> Unit) : AutoCloseab
 
     /** One source's 16-bit stereo, written as it arrives. */
     inner class Input : AutoCloseable {
-        private val buffer = ByteArray(MAX_BUFFERED)
+        private val buffer = ByteArray(maxBuffered)
         private var start = 0
         private var size = 0
         private var playing = false
@@ -127,30 +131,30 @@ internal class BlockMixer(private val blocks: (ByteArray) -> Unit) : AutoCloseab
         fun write(data: ByteArray, length: Int = data.size) {
             var from = 0
             var count = length
-            if (count > MAX_BUFFERED) {
-                from = count - MAX_BUFFERED
-                count = MAX_BUFFERED
+            if (count > maxBuffered) {
+                from = count - maxBuffered
+                count = maxBuffered
             }
-            val overflow = size + count - MAX_BUFFERED
+            val overflow = size + count - maxBuffered
             if (overflow > 0) {
-                start = (start + overflow) % MAX_BUFFERED
+                start = (start + overflow) % maxBuffered
                 size -= overflow
             }
-            for (i in 0 until count) buffer[(start + size + i) % MAX_BUFFERED] = data[from + i]
+            for (i in 0 until count) buffer[(start + size + i) % maxBuffered] = data[from + i]
             size += count
         }
 
         /** Fills [into] with the next block; false while buffering. */
         @Synchronized
         fun take(into: ByteArray): Boolean {
-            if (!playing && size < PRIMED) return false
+            if (!playing && size < primed) return false
             if (size < BLOCK_BYTES) {
                 playing = false
                 return false
             }
             playing = true
-            for (i in 0 until BLOCK_BYTES) into[i] = buffer[(start + i) % MAX_BUFFERED]
-            start = (start + BLOCK_BYTES) % MAX_BUFFERED
+            for (i in 0 until BLOCK_BYTES) into[i] = buffer[(start + i) % maxBuffered]
+            start = (start + BLOCK_BYTES) % maxBuffered
             size -= BLOCK_BYTES
             return true
         }
@@ -161,9 +165,7 @@ internal class BlockMixer(private val blocks: (ByteArray) -> Unit) : AutoCloseab
     }
 
     private companion object {
-        const val BLOCK_NANOS = 10_000_000L
-        const val MAX_LATE_NANOS = 200_000_000L
-        const val PRIMED = 3 * BLOCK_BYTES
-        const val MAX_BUFFERED = 20 * BLOCK_BYTES
+        // The block's length is the pushed-audio format's (10 ms of 48 kHz stereo), not a tuning value.
+        val BLOCK_NANOS = 1_000_000_000L * BLOCK_FRAMES / SAMPLE_RATE
     }
 }
