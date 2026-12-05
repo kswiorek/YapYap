@@ -48,6 +48,7 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
+import kotlin.time.Instant
 
 class CallPresenceServiceTest {
 
@@ -134,7 +135,7 @@ class CallPresenceServiceTest {
         flags = CallFlags(),
         watching = emptyList(),
         intervalMillis = 15_000,
-        sentAtMillis = 1_000L,
+        sentAt = Instant.fromEpochMilliseconds(1_000L),
     )
 
     private fun decodedPresence(envelope: BinaryEnvelope): SystemPayload.CallPresence =

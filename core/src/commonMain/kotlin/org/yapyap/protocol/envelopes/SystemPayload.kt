@@ -10,6 +10,7 @@ import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PacketType
 import org.yapyap.protocol.RoomId
 import kotlin.math.roundToInt
+import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
 /**
@@ -135,7 +136,7 @@ internal sealed interface SystemPayload {
     }
 
     /**
-     * One device's place in a call (docs/av/design.md §4.1). [sentAtMillis] is the sender's clock when it sent
+     * One device's place in a call (docs/av/design.md §4.1). [sentAt] is the sender's clock when it sent
      * this: presence takes Tor or WebRTC, so one can overtake an older one, and the receiver keeps the newest by
      * comparing it with the same device's earlier ones only (no skew between devices).
      */
@@ -146,7 +147,7 @@ internal sealed interface SystemPayload {
         val flags: CallFlags,
         val watching: List<CallWatch>,
         val intervalMillis: Int,
-        val sentAtMillis: Long,
+        val sentAt: Instant,
     ) : SystemPayload {
         init {
             require(joinedAgoMillis >= 0) { "joinedAgoMillis must be >= 0" }
@@ -170,7 +171,7 @@ internal sealed interface SystemPayload {
                 writer.writeByte(it.toWire())
             }
             writer.writeInt(intervalMillis)
-            writer.writeLong(sentAtMillis)
+            writer.writeLong(sentAt.toEpochMilliseconds())
             return writer.toByteArray()
         }
 
@@ -194,7 +195,7 @@ internal sealed interface SystemPayload {
                     },
                 )
                 val intervalMillis = reader.readInt()
-                val sentAtMillis = reader.readLong()
+                val sentAt = Instant.fromEpochMilliseconds(reader.readLong())
                 reader.requireFullyRead()
                 return CallPresence(
                     roomId = roomId,
@@ -203,7 +204,7 @@ internal sealed interface SystemPayload {
                     flags = flags,
                     watching = watching,
                     intervalMillis = intervalMillis,
-                    sentAtMillis = sentAtMillis,
+                    sentAt = sentAt,
                 )
             }
         }

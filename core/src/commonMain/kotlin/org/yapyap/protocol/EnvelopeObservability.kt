@@ -77,6 +77,7 @@ internal object EnvelopeObservability {
             "roomFrontiers" to FieldSensitivity.ROUTING_VISIBLE,
             "callState" to FieldSensitivity.ROUTING_VISIBLE,
             "joinedAgoMillis" to FieldSensitivity.ROUTING_VISIBLE,
+            "sentAt" to FieldSensitivity.ROUTING_VISIBLE,
             "callFlags" to FieldSensitivity.ROUTING_VISIBLE,
             "watching" to FieldSensitivity.ROUTING_VISIBLE,
         ),

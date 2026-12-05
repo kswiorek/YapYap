@@ -111,8 +111,8 @@ internal class DefaultCallService(
     private val roomTypes = mutableMapOf<RoomId, RoomType>()
     private val declined = mutableSetOf<RoomId>()
 
-    // The send time (the sender's clock) of the newest presence applied from each device: an older one is stale.
-    private val lastSentAt = mutableMapOf<CallHandle, Long>()
+    // The send time of the newest presence applied from each device (the sender's clock): an older one is stale.
+    private val lastSentAt = mutableMapOf<CallHandle, Instant>()
     private var selfMuted = false
     private var selfDeafened = false
     private var transmitting = true
@@ -472,11 +472,12 @@ internal class DefaultCallService(
         val roomId = presence.roomId
         // Presence takes Tor or WebRTC, whichever is open, so a newer one can overtake an older: newest wins. One
         // older by more than it lives was not overtaken: the sender's clock went back, and it counts.
-        val lifetime = (presence.intervalMillis * EXPIRY_FACTOR).toLong()
+        val sentAt = presence.sentAt
+        val lifetime = (presence.intervalMillis * EXPIRY_FACTOR).milliseconds
         val stale = mutex.withLock {
             val last = lastSentAt[event.handle]
-            (last != null && presence.sentAtMillis < last && last - presence.sentAtMillis < lifetime)
-                .also { if (!it) lastSentAt[event.handle] = presence.sentAtMillis }
+            (last != null && sentAt < last && last - sentAt < lifetime)
+                .also { if (!it) lastSentAt[event.handle] = sentAt }
         }
         if (stale) {
             AppLog.debug(
