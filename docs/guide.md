@@ -416,9 +416,10 @@ Not done yet:
 - File transfer soak and test matrix (multi-GB fetches with forced drops, receiver restarts).
 - Audio/video media: designed in [`av/design.md`](av/design.md); call presence works (`runtime.calls`: who is in
   each room's call, ringing, join and leave) and so does the call log (`Call` DAG nodes, read into
-  `MessageDisplayItem.Call`); calls carry audio (the microphone on join, mute, deafen; no device choice, volumes,
-  push-to-talk or speaking indicator yet), and the desktop GUI shows them behind the `voice` capability (on).
-  No video or screen share yet.
+  `MessageDisplayItem.Call`); calls carry audio with device choice, mute, deafen, push-to-talk and a speaking
+  indicator; camera and screen share (with desktop sound) work on the desktop, behind the `voice`/`video`/
+  `screenShare` capabilities (on). Per-user volume waits on webrtc-java (TODO [AV user volume]); mobile media is
+  not built yet, so the mobile call UI is knowingly inert until it is.
 - Mobile: push and background behavior, network monitoring on Android/iOS.
 - `file/design.md` rewritten on seals and hops ([`envelope-redesign.md`](envelope-redesign.md) is the
   newer decision where they differ).

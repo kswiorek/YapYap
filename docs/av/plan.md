@@ -108,7 +108,7 @@ services), `router.md`, `gui-api.md`.
 Done when: tests for reading the log — a normal call, every row of the missing-nodes table (design §6.3),
 missed call on a device that was offline, multi-device grouping.
 
-**3.5 Call GUI without media.** Done behind `Capabilities.voice` (off); the manual two-node run is left for when 3.9
+**3.5 Call GUI without media.** Done behind `Capabilities.voice` (on); the manual two-node run is left for when 3.9
 makes calls audible. Live calls in the room list and DM header, join/leave, the incoming-call popup
 with accept/decline, "calling…", the "in this call on another device" banner, call log lines in the timeline (DMs and
 group DMs; nothing in voice channels), the voice channel view showing who sits there.
