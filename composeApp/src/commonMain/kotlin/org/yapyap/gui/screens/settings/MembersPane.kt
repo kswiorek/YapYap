@@ -16,8 +16,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
+import compose.icons.fontawesomeicons.solid.Ban
 import compose.icons.fontawesomeicons.solid.ChevronDown
 import compose.icons.fontawesomeicons.solid.ChevronUp
+import compose.icons.fontawesomeicons.solid.TrashAlt
+import compose.icons.fontawesomeicons.solid.UserMinus
+import compose.icons.fontawesomeicons.solid.UserShield
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.Avatar
@@ -158,6 +162,7 @@ private fun MemberAdminActions(account: AccountView, controller: MembersControll
                 onClick = controller::askStepDown,
                 variant = YapButtonVariant.Secondary,
                 compact = true,
+                icon = FontAwesomeIcons.Solid.UserMinus,
             )
 
             !own && !owner && account.role == AccountRole.MEMBER -> YapButton(
@@ -165,6 +170,7 @@ private fun MemberAdminActions(account: AccountView, controller: MembersControll
                 onClick = { controller.grantAdmin(account.accountId) },
                 variant = YapButtonVariant.Secondary,
                 compact = true,
+                icon = FontAwesomeIcons.Solid.UserShield,
             )
 
             !own && !owner && account.role == AccountRole.ADMIN -> YapButton(
@@ -172,6 +178,7 @@ private fun MemberAdminActions(account: AccountView, controller: MembersControll
                 onClick = { controller.revokeAdmin(account.accountId) },
                 variant = YapButtonVariant.Secondary,
                 compact = true,
+                icon = FontAwesomeIcons.Solid.UserMinus,
             )
         }
         if (!own && !owner) {
@@ -180,6 +187,7 @@ private fun MemberAdminActions(account: AccountView, controller: MembersControll
                 onClick = { controller.askBan(account) },
                 variant = YapButtonVariant.Danger,
                 compact = true,
+                icon = FontAwesomeIcons.Solid.Ban,
             )
         }
     }
@@ -198,11 +206,12 @@ private fun MemberDeviceRow(device: DeviceView, removable: Boolean, controller: 
             BasicText(deviceLine(device), style = yapType.bodyXs.copy(color = colors.textMuted))
         }
         if (removable) {
-            YapButton(
-                stringResource(Res.string.settings_remove),
+            YapIconButton(
+                icon = FontAwesomeIcons.Solid.TrashAlt,
+                contentDescription = stringResource(Res.string.settings_remove),
                 onClick = { controller.removeDevice(device.deviceId) },
-                variant = YapButtonVariant.Danger,
-                compact = true,
+                size = 14.dp,
+                tint = colors.danger,
             )
         }
     }

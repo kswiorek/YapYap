@@ -9,14 +9,21 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import compose.icons.FontAwesomeIcons
+import compose.icons.fontawesomeicons.Solid
+import compose.icons.fontawesomeicons.solid.Times
+import compose.icons.fontawesomeicons.solid.Undo
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.copy.RefusalText
 import org.yapyap.gui.markdown.DiscordMarkdownTransformer
@@ -39,6 +46,8 @@ import yapyap.composeapp.generated.resources.sending_preparing
  * A send with files, shown in the message list until its message lands: its text, each file's
  * hashing progress or refusal, and Cancel while preparing or Retry and Dismiss once it failed.
  */
+class OutgoingAction(val label: String, val icon: ImageVector, val onClick: () -> Unit)
+
 @Composable
 fun OutgoingSendRow(
     send: OutgoingSend,
@@ -51,12 +60,18 @@ fun OutgoingSendRow(
     val preparing = stringResource(Res.string.sending_preparing)
     val status: String
     val statusColor: Color
-    val actions: List<Pair<String, () -> Unit>>
+    val actions: List<OutgoingAction>
     when (val state = send.state) {
         OutgoingSendState.Preparing -> {
             status = preparing
             statusColor = colors.textMuted
-            actions = listOf(stringResource(Res.string.sending_cancel) to onCancel)
+            actions = listOf(
+                OutgoingAction(
+                    stringResource(Res.string.sending_cancel),
+                    FontAwesomeIcons.Solid.Times,
+                    onCancel
+                )
+            )
         }
 
         is OutgoingSendState.Sent -> {
@@ -72,8 +87,8 @@ fun OutgoingSendRow(
             )
             statusColor = colors.danger
             actions = listOf(
-                stringResource(Res.string.chat_retry) to onRetry,
-                stringResource(Res.string.chat_dismiss) to onDismiss,
+                OutgoingAction(stringResource(Res.string.chat_retry), FontAwesomeIcons.Solid.Undo, onRetry),
+                OutgoingAction(stringResource(Res.string.chat_dismiss), FontAwesomeIcons.Solid.Times, onDismiss),
             )
         }
     }
@@ -109,7 +124,7 @@ fun OutgoingRow(
     text: String,
     status: String,
     statusColor: Color,
-    actions: List<Pair<String, () -> Unit>>,
+    actions: List<OutgoingAction>,
     modifier: Modifier = Modifier,
     details: @Composable ColumnScope.() -> Unit = {},
 ) {
@@ -129,12 +144,18 @@ fun OutgoingRow(
             details()
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 BasicText(status, style = yapType.bodyXs.copy(color = statusColor), modifier = Modifier.weight(1f))
-                actions.forEach { (label, onClick) ->
-                    BasicText(
-                        label,
-                        style = yapType.bodyXs.copy(color = colors.textLink),
-                        modifier = Modifier.clickable { onClick() }.padding(4.dp),
-                    )
+                actions.forEach { action ->
+                    Row(
+                        Modifier.clickable { action.onClick() }.padding(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(action.icon, null, Modifier.size(10.dp), colors.textLink)
+                        Spacer(Modifier.width(4.dp))
+                        BasicText(
+                            action.label,
+                            style = yapType.bodyXs.copy(color = colors.textLink),
+                        )
+                    }
                 }
             }
         }

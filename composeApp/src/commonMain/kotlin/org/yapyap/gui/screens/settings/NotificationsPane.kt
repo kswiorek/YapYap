@@ -31,25 +31,37 @@ fun NotificationsPane(session: YapSession) {
         stringResource(Res.string.settings_desktop_notif),
         stringResource(Res.string.settings_desktop_notif_desc),
     ) {
-        YapSwitch(notifications.desktopNotifications, { v ->
-            session.prefsController.update { it.copy(notifications = it.notifications.copy(desktopNotifications = v)) }
-        })
+        YapSwitch(
+            checked = notifications.desktopNotifications,
+            onCheckedChange = { v ->
+                session.prefsController.update { it.copy(notifications = it.notifications.copy(desktopNotifications = v)) }
+            },
+            label = stringResource(Res.string.settings_desktop_notif),
+        )
     }
     SettingsRow(
         stringResource(Res.string.settings_notify_focused),
         stringResource(Res.string.settings_notify_focused_desc),
     ) {
-        YapSwitch(notifications.notifyWhenFocused, { v ->
-            session.prefsController.update { it.copy(notifications = it.notifications.copy(notifyWhenFocused = v)) }
-        })
+        YapSwitch(
+            checked = notifications.notifyWhenFocused,
+            onCheckedChange = { v ->
+                session.prefsController.update { it.copy(notifications = it.notifications.copy(notifyWhenFocused = v)) }
+            },
+            label = stringResource(Res.string.settings_notify_focused),
+        )
     }
     SettingsRow(
         stringResource(Res.string.settings_sound),
         stringResource(Res.string.settings_sound_desc)
     ) {
-        YapSwitch(notifications.sound, { v ->
-            session.prefsController.update { it.copy(notifications = it.notifications.copy(sound = v)) }
-        })
+        YapSwitch(
+            checked = notifications.sound,
+            onCheckedChange = { v ->
+                session.prefsController.update { it.copy(notifications = it.notifications.copy(sound = v)) }
+            },
+            label = stringResource(Res.string.settings_sound),
+        )
     }
     SettingsRow(
         stringResource(Res.string.settings_badges),

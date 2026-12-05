@@ -11,6 +11,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import compose.icons.FontAwesomeIcons
+import compose.icons.fontawesomeicons.Solid
+import compose.icons.fontawesomeicons.solid.Times
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
@@ -94,6 +97,7 @@ fun NewcomerStatusBanner(
             onClick = onCancel,
             variant = YapButtonVariant.Secondary,
             modifier = Modifier.padding(start = 12.dp),
+            icon = FontAwesomeIcons.Solid.Times,
         )
     }
 }

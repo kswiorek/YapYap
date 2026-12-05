@@ -19,6 +19,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import compose.icons.FontAwesomeIcons
+import compose.icons.fontawesomeicons.Solid
+import compose.icons.fontawesomeicons.solid.ArrowRight
+import compose.icons.fontawesomeicons.solid.Check
+import compose.icons.fontawesomeicons.solid.Copy
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.ScrimOverlay
 import org.yapyap.gui.components.YapButton
@@ -81,6 +86,7 @@ fun RecoveryKeyModal(
                     if (ack) stringResource(Res.string.setup_stored_done) else stringResource(Res.string.setup_stored),
                     onClick = { ack = !ack },
                     variant = YapButtonVariant.Secondary,
+                    icon = FontAwesomeIcons.Solid.Check,
                 )
                 Spacer(Modifier.width(8.dp))
                 YapButton(
@@ -91,12 +97,14 @@ fun RecoveryKeyModal(
                         onCopied()
                     },
                     variant = YapButtonVariant.Secondary,
+                    icon = FontAwesomeIcons.Solid.Copy,
                 )
                 Spacer(Modifier.weight(1f))
                 YapButton(
                     stringResource(Res.string.common_continue),
                     onClick = onAcknowledge,
                     enabled = ack,
+                    icon = FontAwesomeIcons.Solid.ArrowRight,
                 )
             }
         }

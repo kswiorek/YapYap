@@ -23,6 +23,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
+import compose.icons.FontAwesomeIcons
+import compose.icons.fontawesomeicons.Solid
+import compose.icons.fontawesomeicons.solid.Redo
+import compose.icons.fontawesomeicons.solid.TrashAlt
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.capabilities.Capabilities
@@ -232,12 +236,17 @@ private fun BootSplash(progress: BootProgress) {
 private fun StoppedScreen(session: YapSession) {
     SplashScreen(stringResource(Res.string.stopped_title)) {
         Spacer(Modifier.height(12.dp))
-        YapButton(stringResource(Res.string.stopped_restart), onClick = { session.start() })
+        YapButton(
+            stringResource(Res.string.stopped_restart),
+            onClick = { session.start() },
+            icon = FontAwesomeIcons.Solid.Redo,
+        )
         Spacer(Modifier.height(8.dp))
         YapButton(
             stringResource(Res.string.reset_button),
             onClick = { session.resetAndReboot() },
             variant = YapButtonVariant.Danger,
+            icon = FontAwesomeIcons.Solid.TrashAlt,
         )
     }
 }

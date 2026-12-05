@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.ExclamationTriangle
+import compose.icons.fontawesomeicons.solid.TrashAlt
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.CenterColumn
 import org.yapyap.gui.components.YapButton
@@ -77,6 +78,7 @@ fun ResetScreen(session: YapSession, reason: ResetReason, details: String) {
             variant = YapButtonVariant.Danger,
             modifier = Modifier.fillMaxWidth(),
             enabled = canReset,
+            icon = FontAwesomeIcons.Solid.TrashAlt,
         )
     }
 }

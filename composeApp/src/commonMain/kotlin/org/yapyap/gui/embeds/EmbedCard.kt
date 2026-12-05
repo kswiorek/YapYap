@@ -38,6 +38,7 @@ import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.Times
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.gui.components.YapTooltip
 import org.yapyap.gui.files.InlineImageMaxHeight
 import org.yapyap.gui.files.InlineImageMaxWidth
 import org.yapyap.gui.media.WebImage
@@ -92,19 +93,24 @@ private fun Dismissible(onDismiss: () -> Unit, modifier: Modifier, content: @Com
     Box(modifier.hoverable(hover)) {
         content()
         if (hovered) {
-            Box(
-                Modifier.align(Alignment.TopEnd).padding(6.dp)
-                    .clip(RoundedCornerShape(YapRadius.xs))
-                    .background(yapColors.bgApp.copy(alpha = 0.85f))
-                    .clickable(onClick = onDismiss)
-                    .padding(6.dp),
-            ) {
-                Icon(
-                    FontAwesomeIcons.Solid.Times,
-                    stringResource(Res.string.embed_hide),
-                    Modifier.size(12.dp),
-                    yapColors.textDefault
-                )
+            val hide = stringResource(Res.string.embed_hide)
+            Box(Modifier.align(Alignment.TopEnd).padding(6.dp)) {
+                YapTooltip(hide) {
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(YapRadius.xs))
+                            .background(yapColors.bgApp.copy(alpha = 0.85f))
+                            .clickable(onClick = onDismiss)
+                            .padding(6.dp),
+                    ) {
+                        Icon(
+                            FontAwesomeIcons.Solid.Times,
+                            hide,
+                            Modifier.size(12.dp),
+                            yapColors.textDefault
+                        )
+                    }
+                }
             }
         }
     }

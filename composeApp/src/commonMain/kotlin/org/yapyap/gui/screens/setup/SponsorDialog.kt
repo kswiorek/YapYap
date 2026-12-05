@@ -20,6 +20,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import compose.icons.FontAwesomeIcons
+import compose.icons.fontawesomeicons.Solid
+import compose.icons.fontawesomeicons.solid.Times
+import compose.icons.fontawesomeicons.solid.UserPlus
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.InlineError
 import org.yapyap.gui.components.ScrimOverlay
@@ -128,12 +132,14 @@ fun SponsorDialog(
                     variant = YapButtonVariant.Secondary,
                     enabled = !working,
                     modifier = Modifier.padding(end = 8.dp),
+                    icon = FontAwesomeIcons.Solid.Times,
                 )
                 YapButton(
                     if (state is SponsorUiState.Submitting) stringResource(Res.string.sponsor_working)
                     else stringResource(Res.string.sponsor_button),
                     onClick = ::submit,
                     enabled = canSubmit,
+                    icon = FontAwesomeIcons.Solid.UserPlus,
                 )
             }
         }
@@ -152,7 +158,11 @@ private fun InvitePreview(invite: SponsorInvite, grantAdmin: Boolean, onGrantAdm
                 Modifier.fillMaxWidth().padding(top = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                YapSwitch(checked = grantAdmin, onCheckedChange = onGrantAdminChange)
+                YapSwitch(
+                    checked = grantAdmin,
+                    onCheckedChange = onGrantAdminChange,
+                    label = stringResource(Res.string.sponsor_grant_admin),
+                )
                 BasicText(
                     stringResource(Res.string.sponsor_grant_admin),
                     style = yapType.bodySm.copy(color = yapColors.textDefault),

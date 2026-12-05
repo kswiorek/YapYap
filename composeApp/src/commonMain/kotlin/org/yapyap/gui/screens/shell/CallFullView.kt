@@ -17,8 +17,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
@@ -33,6 +33,8 @@ import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.Compress
 import compose.icons.fontawesomeicons.solid.Expand
+import compose.icons.fontawesomeicons.solid.ExternalLinkAlt
+import compose.icons.fontawesomeicons.solid.EyeSlash
 import compose.icons.fontawesomeicons.solid.Times
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.YapButton
@@ -142,6 +144,7 @@ fun CallFullView(
                     stop,
                     variant = YapButtonVariant.Secondary,
                     compact = true,
+                    icon = FontAwesomeIcons.Solid.EyeSlash,
                 )
                 Spacer(Modifier.width(8.dp))
             }
@@ -151,6 +154,7 @@ fun CallFullView(
                     popOut,
                     variant = YapButtonVariant.Secondary,
                     compact = true,
+                    icon = FontAwesomeIcons.Solid.ExternalLinkAlt,
                 )
                 Spacer(Modifier.width(8.dp))
             }

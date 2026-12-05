@@ -24,6 +24,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import compose.icons.FontAwesomeIcons
+import compose.icons.fontawesomeicons.Solid
+import compose.icons.fontawesomeicons.solid.ArrowRight
+import compose.icons.fontawesomeicons.solid.Key
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
@@ -123,6 +127,7 @@ fun SetupScreen(session: YapSession) {
                         modifier = Modifier.fillMaxWidth()
                             .onEnterConfirm(enabled = uiState != SetupUiState.Working) { controller.addDevice() },
                         enabled = uiState != SetupUiState.Working,
+                        icon = FontAwesomeIcons.Solid.ArrowRight,
                     )
                     (uiState as? SetupUiState.Error)?.let { InlineError(it.message) }
                 }
@@ -180,6 +185,7 @@ private fun NameForm(uiState: SetupUiState, onGo: (String) -> Unit) {
             onClick = ::go,
             modifier = Modifier.fillMaxWidth(),
             enabled = valid && uiState != SetupUiState.Working,
+            icon = FontAwesomeIcons.Solid.ArrowRight,
         )
         if (uiState is SetupUiState.Error) InlineError(uiState.message)
     }
@@ -215,6 +221,7 @@ private fun RecoverForm(uiState: SetupUiState, onGo: (String, String, String, In
             onClick = ::go,
             modifier = Modifier.fillMaxWidth(),
             enabled = valid,
+            icon = FontAwesomeIcons.Solid.Key,
         )
         if (uiState is SetupUiState.Error) InlineError(uiState.message)
     }

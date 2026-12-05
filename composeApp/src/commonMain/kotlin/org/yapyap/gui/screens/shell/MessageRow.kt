@@ -62,6 +62,7 @@ import org.yapyap.gui.components.FloatingSurface
 import org.yapyap.gui.components.SoonChip
 import org.yapyap.gui.components.StatusDot
 import org.yapyap.gui.components.YapContextMenu
+import org.yapyap.gui.components.YapTooltip
 import org.yapyap.gui.mentions.LocalReferenceNames
 import org.yapyap.gui.mentions.MentionMatcher
 import org.yapyap.gui.screens.setup.copyToClipboard
@@ -301,15 +302,22 @@ private fun ToolbarButton(action: MessageAction, onAction: (MessageAction) -> Un
     val colors = yapColors
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
-    Box(
-        Modifier.size(ToolbarButtonSize)
-            .clip(RoundedCornerShape(YapRadius.xs))
-            .background(if (hovered) colors.modActive else Color.Transparent)
-            .hoverable(hover)
-            .clickable(interactionSource = hover, indication = null, role = Role.Button) { onAction(action) },
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(action.icon(), action.label(), Modifier.size(14.dp), if (hovered) colors.iconHover else colors.iconDefault)
+    YapTooltip(action.label()) {
+        Box(
+            Modifier.size(ToolbarButtonSize)
+                .clip(RoundedCornerShape(YapRadius.xs))
+                .background(if (hovered) colors.modActive else Color.Transparent)
+                .hoverable(hover)
+                .clickable(interactionSource = hover, indication = null, role = Role.Button) { onAction(action) },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                action.icon(),
+                action.label(),
+                Modifier.size(14.dp),
+                if (hovered) colors.iconHover else colors.iconDefault
+            )
+        }
     }
 }
 

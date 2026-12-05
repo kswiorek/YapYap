@@ -21,6 +21,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import compose.icons.FontAwesomeIcons
+import compose.icons.fontawesomeicons.Solid
+import compose.icons.fontawesomeicons.solid.Ban
+import compose.icons.fontawesomeicons.solid.Check
+import compose.icons.fontawesomeicons.solid.Copy
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.ScrimOverlay
 import org.yapyap.gui.components.SoonChip
@@ -134,6 +139,7 @@ fun PendingInviteOverlay(
                         stringResource(Res.string.invite_cancel_onboarding),
                         onClick = onCancelOnboarding,
                         variant = YapButtonVariant.Danger,
+                        icon = FontAwesomeIcons.Solid.Ban,
                     )
                 }
                 Spacer(Modifier.weight(1f))
@@ -146,8 +152,13 @@ fun PendingInviteOverlay(
                     },
                     variant = YapButtonVariant.Secondary,
                     modifier = Modifier.padding(end = 8.dp),
+                    icon = FontAwesomeIcons.Solid.Copy,
                 )
-                YapButton(stringResource(Res.string.common_done), onClick = onDismiss)
+                YapButton(
+                    stringResource(Res.string.common_done),
+                    onClick = onDismiss,
+                    icon = FontAwesomeIcons.Solid.Check,
+                )
             }
         }
     }

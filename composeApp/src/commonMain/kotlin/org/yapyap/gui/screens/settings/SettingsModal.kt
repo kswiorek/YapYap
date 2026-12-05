@@ -4,21 +4,23 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -32,13 +34,24 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
+import compose.icons.fontawesomeicons.solid.Bell
 import compose.icons.fontawesomeicons.solid.ChevronLeft
+import compose.icons.fontawesomeicons.solid.Cog
+import compose.icons.fontawesomeicons.solid.CommentDots
+import compose.icons.fontawesomeicons.solid.Desktop
+import compose.icons.fontawesomeicons.solid.FolderOpen
+import compose.icons.fontawesomeicons.solid.Keyboard
+import compose.icons.fontawesomeicons.solid.Microphone
+import compose.icons.fontawesomeicons.solid.Palette
 import compose.icons.fontawesomeicons.solid.Times
+import compose.icons.fontawesomeicons.solid.User
+import compose.icons.fontawesomeicons.solid.Users
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.capabilities.LocalCapabilities
@@ -79,17 +92,17 @@ private enum class SectionGroup(val label: StringResource) {
     Network(Res.string.settings_nav_network),
 }
 
-private enum class Section(val group: SectionGroup, val label: StringResource) {
-    Account(SectionGroup.Account, Res.string.settings_nav_account),
-    Devices(SectionGroup.Account, Res.string.settings_nav_devices),
-    Appearance(SectionGroup.App, Res.string.settings_nav_appearance),
-    Chat(SectionGroup.App, Res.string.settings_nav_chat),
-    Voice(SectionGroup.App, Res.string.settings_nav_voice),
-    Files(SectionGroup.App, Res.string.settings_nav_files),
-    Notifications(SectionGroup.App, Res.string.settings_nav_notifications),
-    Keybinds(SectionGroup.App, Res.string.settings_nav_keybinds),
-    Members(SectionGroup.Network, Res.string.settings_nav_members),
-    Advanced(SectionGroup.Network, Res.string.settings_nav_advanced),
+private enum class Section(val group: SectionGroup, val label: StringResource, val icon: ImageVector) {
+    Account(SectionGroup.Account, Res.string.settings_nav_account, FontAwesomeIcons.Solid.User),
+    Devices(SectionGroup.Account, Res.string.settings_nav_devices, FontAwesomeIcons.Solid.Desktop),
+    Appearance(SectionGroup.App, Res.string.settings_nav_appearance, FontAwesomeIcons.Solid.Palette),
+    Chat(SectionGroup.App, Res.string.settings_nav_chat, FontAwesomeIcons.Solid.CommentDots),
+    Voice(SectionGroup.App, Res.string.settings_nav_voice, FontAwesomeIcons.Solid.Microphone),
+    Files(SectionGroup.App, Res.string.settings_nav_files, FontAwesomeIcons.Solid.FolderOpen),
+    Notifications(SectionGroup.App, Res.string.settings_nav_notifications, FontAwesomeIcons.Solid.Bell),
+    Keybinds(SectionGroup.App, Res.string.settings_nav_keybinds, FontAwesomeIcons.Solid.Keyboard),
+    Members(SectionGroup.Network, Res.string.settings_nav_members, FontAwesomeIcons.Solid.Users),
+    Advanced(SectionGroup.Network, Res.string.settings_nav_advanced, FontAwesomeIcons.Solid.Cog),
 }
 
 private val COMPACT_WIDTH = 600.dp
@@ -229,21 +242,29 @@ private fun SettingsNav(selected: Section, onSelect: (Section) -> Unit, modifier
                 style = yapType.headingXs.copy(color = yapColors.textMuted),
                 modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
             )
-            sections.forEach { NavItem(stringResource(it.label), it == selected) { onSelect(it) } }
+                sections.forEach { NavItem(stringResource(it.label), it.icon, it == selected) { onSelect(it) } }
         }
     }
 }
 
 @Composable
-private fun NavItem(text: String, selected: Boolean, onClick: () -> Unit) {
+private fun NavItem(text: String, icon: ImageVector, selected: Boolean, onClick: () -> Unit) {
     val colors = yapColors
-    Box(
+    Row(
         Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(YapRadius.sm))
             .background(if (selected) colors.modActive else Color.Transparent)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
+        Icon(
+            icon,
+            null,
+            Modifier.size(16.dp),
+            if (selected) colors.textStrong else colors.iconMuted,
+        )
+        Spacer(Modifier.width(10.dp))
         BasicText(
             text,
             style = yapType.bodySmMedium.copy(color = if (selected) colors.textStrong else colors.textSubtle),

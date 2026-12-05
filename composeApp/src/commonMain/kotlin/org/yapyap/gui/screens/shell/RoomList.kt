@@ -129,6 +129,7 @@ fun RoomList(
                 onClick = onNewRoom,
                 variant = YapButtonVariant.Secondary,
                 modifier = Modifier.padding(horizontal = 8.dp),
+                icon = FontAwesomeIcons.Solid.Plus,
             )
         } else {
             LazyColumn(Modifier.fillMaxWidth().weight(1f)) {

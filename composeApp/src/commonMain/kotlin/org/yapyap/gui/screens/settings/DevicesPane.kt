@@ -19,10 +19,9 @@ import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.Copy
+import compose.icons.fontawesomeicons.solid.TrashAlt
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.PaneTitle
-import org.yapyap.gui.components.YapButton
-import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.identity.DeviceNames
 import org.yapyap.gui.screens.setup.copyToClipboard
@@ -80,14 +79,16 @@ fun DevicesPane(session: YapSession, runtime: OrchestratorRuntime) {
                 }
             }
             Spacer(Modifier.width(12.dp))
-            YapButton(
-                stringResource(Res.string.settings_remove),
+            YapIconButton(
+                icon = FontAwesomeIcons.Solid.TrashAlt,
+                contentDescription = stringResource(Res.string.settings_remove),
                 onClick = {
                     scope.launchGlobalOp(session, success = null) {
                         if (d.isLocal) runtime.account.removeThisDevice() else runtime.account.removeOwnDevice(d.deviceId)
                     }
                 },
-                variant = YapButtonVariant.Danger,
+                size = 16.dp,
+                tint = colors.danger,
             )
         }
     }

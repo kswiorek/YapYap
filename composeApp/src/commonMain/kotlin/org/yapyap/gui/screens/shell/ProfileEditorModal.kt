@@ -25,7 +25,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
+import compose.icons.fontawesomeicons.solid.Check
 import compose.icons.fontawesomeicons.solid.Image
+import compose.icons.fontawesomeicons.solid.Times
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.capabilities.LocalCapabilities
 import org.yapyap.gui.components.Avatar
@@ -119,8 +121,18 @@ fun ProfileEditorModal(local: AccountView, onDismiss: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                YapButton(stringResource(Res.string.common_cancel), onDismiss, variant = YapButtonVariant.Secondary)
-                YapButton(stringResource(Res.string.common_save), onClick = {}, enabled = editable)
+                YapButton(
+                    stringResource(Res.string.common_cancel),
+                    onDismiss,
+                    variant = YapButtonVariant.Secondary,
+                    icon = FontAwesomeIcons.Solid.Times,
+                )
+                YapButton(
+                    stringResource(Res.string.common_save),
+                    onClick = {},
+                    enabled = editable,
+                    icon = FontAwesomeIcons.Solid.Check,
+                )
             }
         }
     }

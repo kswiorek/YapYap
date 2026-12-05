@@ -42,8 +42,12 @@ import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.Check
+import compose.icons.fontawesomeicons.solid.Cog
 import compose.icons.fontawesomeicons.solid.Desktop
+import compose.icons.fontawesomeicons.solid.Keyboard
 import compose.icons.fontawesomeicons.solid.Microphone
+import compose.icons.fontawesomeicons.solid.Play
+import compose.icons.fontawesomeicons.solid.Stop
 import compose.icons.fontawesomeicons.solid.Video
 import compose.icons.fontawesomeicons.solid.VolumeUp
 import kotlinx.coroutines.awaitCancellation
@@ -231,13 +235,25 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
     Spacer(Modifier.height(16.dp))
     PaneTitle(stringResource(Res.string.settings_voice_processing))
     SettingsRow(stringResource(Res.string.settings_voice_echo), stringResource(Res.string.settings_voice_echo_desc)) {
-        YapSwitch(voice.echoCancellation, { v -> updateVoice(session) { it.copy(echoCancellation = v) } })
+        YapSwitch(
+            checked = voice.echoCancellation,
+            onCheckedChange = { v -> updateVoice(session) { it.copy(echoCancellation = v) } },
+            label = stringResource(Res.string.settings_voice_echo),
+        )
     }
     SettingsRow(stringResource(Res.string.settings_voice_noise), stringResource(Res.string.settings_voice_noise_desc)) {
-        YapSwitch(voice.noiseSuppression, { v -> updateVoice(session) { it.copy(noiseSuppression = v) } })
+        YapSwitch(
+            checked = voice.noiseSuppression,
+            onCheckedChange = { v -> updateVoice(session) { it.copy(noiseSuppression = v) } },
+            label = stringResource(Res.string.settings_voice_noise),
+        )
     }
     SettingsRow(stringResource(Res.string.settings_voice_gain), stringResource(Res.string.settings_voice_gain_desc)) {
-        YapSwitch(voice.autoGainControl, { v -> updateVoice(session) { it.copy(autoGainControl = v) } })
+        YapSwitch(
+            checked = voice.autoGainControl,
+            onCheckedChange = { v -> updateVoice(session) { it.copy(autoGainControl = v) } },
+            label = stringResource(Res.string.settings_voice_gain),
+        )
     }
     BasicText(
         stringResource(Res.string.settings_voice_processing_note),
@@ -404,6 +420,7 @@ private fun MicTestSection(wanted: Boolean, test: MicTest?, onToggle: () -> Unit
             onClick = onToggle,
             variant = YapButtonVariant.Secondary,
             compact = true,
+            icon = if (wanted) FontAwesomeIcons.Solid.Stop else FontAwesomeIcons.Solid.Play,
         )
     }
     test?.let { running -> key(running) { MicTestMeter(running) } }
@@ -454,6 +471,7 @@ private fun MicTestMeter(test: MicTest) {
                     test.setPlayback(on)
                 },
                 enabled = playbackAvailable,
+                label = stringResource(Res.string.settings_voice_mic_test_playback),
             )
         }
     }
@@ -517,6 +535,7 @@ private fun CameraTestSection(session: YapSession, runtime: OrchestratorRuntime,
             onClick = { wanted = !wanted },
             variant = YapButtonVariant.Secondary,
             compact = true,
+            icon = if (wanted) FontAwesomeIcons.Solid.Stop else FontAwesomeIcons.Solid.Video,
         )
     }
     source?.let { running ->
@@ -628,7 +647,13 @@ private fun DevicePicker(
         }
     }
     Box {
-        YapButton(buttonText, onClick = { open = true }, variant = YapButtonVariant.Secondary, compact = true)
+        YapButton(
+            buttonText,
+            onClick = { open = true },
+            variant = YapButtonVariant.Secondary,
+            compact = true,
+            icon = kindIcon,
+        )
         if (open) {
             YapContextMenu(offset = IntOffset(0, menuOffsetY), items = items, onDismiss = { open = false })
         }
@@ -659,6 +684,7 @@ private fun SystemPushToTalkRow(keyCode: Long?) {
                 onClick = { scope.launch { hook.configure(keyCode) } },
                 variant = YapButtonVariant.Secondary,
                 compact = true,
+                icon = FontAwesomeIcons.Solid.Cog,
             )
         }
     }
@@ -690,5 +716,6 @@ private fun PushToTalkKeyButton(keyCode: Long?, onKeyChange: (Long) -> Unit) {
         },
         variant = YapButtonVariant.Secondary,
         compact = true,
+        icon = FontAwesomeIcons.Solid.Keyboard,
     )
 }
