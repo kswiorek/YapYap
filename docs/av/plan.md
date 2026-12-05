@@ -208,7 +208,7 @@ Built: `Media.listScreens` (screens and windows on demand; on Wayland one portal
 view and our own share with its watchers. The opt-in live test covers a synthetic screen reaching a watcher with
 its role, the watchers list and stopping; the real portal and X11 capture are checked by hand. Fixed on the way:
 a race reading the native remote description (now kept as text), presence overtaking itself across Tor and WebRTC
-(`CallPresence.sentAtMillis`, newest wins per device), and a polite rollback that never re-offered.
+(`CallPresence.sentAt`, newest wins per device), and a polite rollback that never re-offered.
 
 **3.13 Stream audio.** A screen share carries the desktop's sound. The engine's audio module records one device (the
 microphone), so the stream's audio is our own capture pushed into webrtc-java's `CustomAudioSource` (10 ms
