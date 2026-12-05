@@ -1299,7 +1299,7 @@ internal class FakeFrontierSnapshotProvider : FrontierSnapshotProvider {
 }
 
 /** Call presence snapshot with no calls in progress, for router tests that never touch calls. */
-internal class NoCallPresence : CallPresenceSnapshotProvider {
+internal class NoopCallPresence : CallPresenceSnapshotProvider {
     override suspend fun callPresenceFor(account: AccountId): List<SystemPayload.CallPresence> = emptyList()
 }
 
@@ -1400,7 +1400,7 @@ internal fun e2eeRouterUnderTest(
         syncAttemptStore = InMemorySyncAttemptStore(),
         syncPayloadProvider = syncPayloadProvider,
         frontierSnapshotProvider = FakeFrontierSnapshotProvider(),
-        callPresenceSnapshotProvider = NoCallPresence(),
+        callPresenceSnapshotProvider = NoopCallPresence(),
         fileIngest = filePorts,
         fileRequests = filePorts,
         filePlaintext = plaintextSource,
@@ -1490,7 +1490,7 @@ internal fun defaultRouterUnderTest(
         syncAttemptStore = InMemorySyncAttemptStore(),
         syncPayloadProvider = syncPayloadProvider,
         frontierSnapshotProvider = FakeFrontierSnapshotProvider(),
-        callPresenceSnapshotProvider = NoCallPresence(),
+        callPresenceSnapshotProvider = NoopCallPresence(),
         fileIngest = filePorts,
         fileRequests = filePorts,
         filePlaintext = plaintextSource,

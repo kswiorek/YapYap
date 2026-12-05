@@ -46,6 +46,7 @@ class GuiApiBoundaryTest {
         "org.yapyap.protocol.AccountId",
         "org.yapyap.protocol.DeviceType",
         "org.yapyap.protocol.RoomType",
+        "org.yapyap.protocol.envelopes.CallChange",
         "org.yapyap.protocol.RoomMemberRole",
         "org.yapyap.protocol.RoomMemberStatus",
         "org.yapyap.protocol.AccountRole",

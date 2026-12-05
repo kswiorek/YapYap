@@ -53,6 +53,7 @@ import org.yapyap.routing.router.MessageCarrier
 import org.yapyap.routing.router.TypingIndicatorEvent
 import kotlin.concurrent.Volatile
 import kotlin.uuid.Uuid
+import org.yapyap.orchestrator.runtime.call.RoomCall
 
 internal class DefaultMessagingService(
     private val dagEngine: DagEngine,
@@ -68,7 +69,7 @@ internal class DefaultMessagingService(
     private val orchestratorConfig: StateFlow<OrchestratorConfig>,
     private val outgoingAttachments: OutgoingAttachments,
     /** Live calls by room, from presence: a logged call still open is ongoing only while its room has one. */
-    private val liveCalls: StateFlow<Map<RoomId, *>>,
+    private val liveCalls: StateFlow<Map<RoomId, RoomCall>>,
     /** `Call` nodes this device appended; peers' arrive through the pipeline. */
     private val localCallNodes: Flow<DagPayload.Call>,
 ) : MessagingService {

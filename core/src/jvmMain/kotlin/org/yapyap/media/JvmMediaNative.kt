@@ -249,7 +249,11 @@ internal class JvmMediaNative(private val audioModule: AudioDeviceModuleBase) : 
                     }
                 }
             }
-        } catch (e: Throwable) {
+        } catch (e: Exception) {
+            release(track)
+            source.dispose()
+            throw e
+        } catch (e: Error) {
             release(track)
             source.dispose()
             throw e
@@ -309,6 +313,7 @@ internal class JvmMediaNative(private val audioModule: AudioDeviceModuleBase) : 
         try {
             track.dispose()
         } catch (e: Error) {
+            if (e::class != Error::class) throw e
             AppLog.debug(
                 component = LogComponent.MEDIA,
                 event = LogEvent.MEDIA_SOURCE_CLOSED,

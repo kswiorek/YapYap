@@ -9,6 +9,7 @@ import org.yapyap.protocol.RoomId
 import kotlin.time.Duration
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
+import org.yapyap.protocol.envelopes.CallChange
 
 public sealed interface MessageDisplayItem {
     /** Stable identity used as a Compose list key and for targeted removal (e.g. on rejection). */
@@ -68,16 +69,11 @@ public sealed interface MessageDisplayItem {
         override val messageId: MessageId,
         override val accountId: AccountId,
         override val timestamp: Instant,
-        val change: CallLogChange,
+        val change: CallChange,
         val startsCall: Boolean,
         val endsCall: Boolean,
         val call: CallLogSummary?,
     ) : MessageDisplayItem
-}
-
-public enum class CallLogChange {
-    JOINED,
-    LEFT,
 }
 
 /**

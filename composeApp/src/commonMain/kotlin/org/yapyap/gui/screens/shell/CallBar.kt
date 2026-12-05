@@ -1,0 +1,128 @@
+package org.yapyap.gui.screens.shell
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import compose.icons.FontAwesomeIcons
+import compose.icons.fontawesomeicons.Solid
+import compose.icons.fontawesomeicons.solid.Phone
+import compose.icons.fontawesomeicons.solid.PhoneSlash
+import compose.icons.fontawesomeicons.solid.Signal
+import org.jetbrains.compose.resources.stringResource
+import org.yapyap.gui.components.YapIconButton
+import org.yapyap.gui.theme.YapRadius
+import org.yapyap.gui.theme.yapColors
+import org.yapyap.gui.theme.yapType
+import org.yapyap.orchestrator.runtime.call.CurrentCall
+import org.yapyap.orchestrator.runtime.call.PeerConnectionState
+import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.call_connected
+import yapyap.composeapp.generated.resources.call_connecting
+import yapyap.composeapp.generated.resources.call_connection_failed
+import yapyap.composeapp.generated.resources.call_leave
+import yapyap.composeapp.generated.resources.call_start
+
+/**
+ * The call this device is in, pinned above the user panel like Discord's "Voice Connected" card: how the
+ * connections stand, the room (clicking it opens the room), mute, deafen and hanging up.
+ */
+@Composable
+fun CallBar(
+    roomTitle: String,
+    call: CurrentCall,
+    onOpenRoom: () -> Unit,
+    onMute: () -> Unit,
+    onDeafen: () -> Unit,
+    /** Null hides the camera button (no `video` capability). */
+    onCamera: (() -> Unit)?,
+    onLeave: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = yapColors
+    val states = call.peers.map { it.connection }
+    val (status, statusColor) = when {
+        PeerConnectionState.FAILED in states -> Res.string.call_connection_failed to colors.danger
+        PeerConnectionState.CONNECTING in states -> Res.string.call_connecting to colors.warning
+        else -> Res.string.call_connected to colors.positive
+    }
+    Column(
+        modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(YapRadius.sm)).background(colors.bgRaised)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(FontAwesomeIcons.Solid.Signal, null, Modifier.size(14.dp), statusColor)
+            Column(Modifier.weight(1f).padding(start = 8.dp)) {
+                BasicText(
+                    stringResource(status),
+                    style = yapType.bodySmMedium.copy(color = statusColor),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                RoomLink(roomTitle, onOpenRoom)
+            }
+            YapIconButton(
+                FontAwesomeIcons.Solid.PhoneSlash,
+                stringResource(Res.string.call_leave),
+                onLeave,
+                size = 16.dp,
+                tint = colors.danger,
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(top = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        ) {
+            MuteControl(call.self, onMute, size = 34.dp)
+            DeafenControl(call.self, onDeafen, size = 34.dp)
+            onCamera?.let { CameraControl(call.self, it, size = 34.dp) }
+        }
+    }
+}
+
+/** The call's room, muted until hovered; clicking opens it. */
+@Composable
+private fun RoomLink(title: String, onClick: () -> Unit) {
+    val colors = yapColors
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    BasicText(
+        title,
+        style = yapType.bodyXs.copy(
+            color = if (hovered) colors.textDefault else colors.textMuted,
+            textDecoration = if (hovered) TextDecoration.Underline else null,
+        ),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.hoverable(interaction)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick),
+    )
+}
+
+/** The header's call button: starts the room's call, or joins it when one is live. */
+@Composable
+fun StartCallButton(onClick: () -> Unit) {
+    YapIconButton(FontAwesomeIcons.Solid.Phone, stringResource(Res.string.call_start), onClick, size = 20.dp)
+}

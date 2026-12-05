@@ -1,12 +1,6 @@
 package org.yapyap.gui.screens.shell
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,14 +36,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -73,12 +65,9 @@ import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.Avatar
 import org.yapyap.gui.components.ContextMenuItem
-import org.yapyap.gui.components.ScrimOverlay
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapContextMenu
-import org.yapyap.gui.components.YapDialogCard
-import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.media.ShowVideo
 import org.yapyap.gui.media.Video
 import org.yapyap.gui.media.VideoView
@@ -100,18 +89,11 @@ import org.yapyap.orchestrator.runtime.call.SourceKind
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
 import yapyap.composeapp.generated.resources.Res
-import yapyap.composeapp.generated.resources.call_accept
 import yapyap.composeapp.generated.resources.call_calling
 import yapyap.composeapp.generated.resources.call_camera_off
 import yapyap.composeapp.generated.resources.call_camera_on
-import yapyap.composeapp.generated.resources.call_connected
-import yapyap.composeapp.generated.resources.call_connecting
-import yapyap.composeapp.generated.resources.call_connection_failed
 import yapyap.composeapp.generated.resources.call_deafen
-import yapyap.composeapp.generated.resources.call_decline
 import yapyap.composeapp.generated.resources.call_in_progress
-import yapyap.composeapp.generated.resources.call_incoming_from
-import yapyap.composeapp.generated.resources.call_incoming_title
 import yapyap.composeapp.generated.resources.call_join
 import yapyap.composeapp.generated.resources.call_join_here
 import yapyap.composeapp.generated.resources.call_leave
@@ -133,7 +115,6 @@ import yapyap.composeapp.generated.resources.call_share_waiting
 import yapyap.composeapp.generated.resources.call_share_watch
 import yapyap.composeapp.generated.resources.call_share_yours
 import yapyap.composeapp.generated.resources.call_share_yours_watched
-import yapyap.composeapp.generated.resources.call_start
 import yapyap.composeapp.generated.resources.call_status_with_time
 import yapyap.composeapp.generated.resources.call_undeafen
 import yapyap.composeapp.generated.resources.call_unmute
@@ -151,7 +132,7 @@ private val BADGE = 22.dp
 private val VIDEO_TILE_WIDTH = 320.dp
 
 /** How a round call control looks: [Toggled] is a muted mic or deafened headphones. */
-private enum class CallControlStyle { Neutral, Active, Toggled, Danger, Positive }
+enum class CallControlStyle { Neutral, Active, Toggled, Danger, Positive }
 
 /**
  * A room's call under its chat header, like Discord's DM call panel: who is in it, with their mute and deafen
@@ -699,7 +680,7 @@ private fun Modifier.slash(on: Boolean, color: Color): Modifier =
     }
 
 @Composable
-private fun MuteControl(self: SelfCallState, onMute: () -> Unit, size: Dp) {
+fun MuteControl(self: SelfCallState, onMute: () -> Unit, size: Dp) {
     CallControl(
         if (self.muted) FontAwesomeIcons.Solid.MicrophoneSlash else FontAwesomeIcons.Solid.Microphone,
         stringResource(if (self.muted) Res.string.call_unmute else Res.string.call_mute),
@@ -710,7 +691,7 @@ private fun MuteControl(self: SelfCallState, onMute: () -> Unit, size: Dp) {
 }
 
 @Composable
-private fun CameraControl(self: SelfCallState, onCamera: () -> Unit, size: Dp) {
+fun CameraControl(self: SelfCallState, onCamera: () -> Unit, size: Dp) {
     val on = SourceKind.CAMERA in self.published
     CallControl(
         if (on) FontAwesomeIcons.Solid.Video else FontAwesomeIcons.Solid.VideoSlash,
@@ -722,7 +703,7 @@ private fun CameraControl(self: SelfCallState, onCamera: () -> Unit, size: Dp) {
 }
 
 @Composable
-private fun DeafenControl(self: SelfCallState, onDeafen: () -> Unit, size: Dp) {
+fun DeafenControl(self: SelfCallState, onDeafen: () -> Unit, size: Dp) {
     CallControl(
         FontAwesomeIcons.Solid.Headphones,
         stringResource(if (self.deafened) Res.string.call_undeafen else Res.string.call_deafen),
@@ -735,7 +716,7 @@ private fun DeafenControl(self: SelfCallState, onDeafen: () -> Unit, size: Dp) {
 
 /** A round call button that lightens on hover; [style] carries its meaning, so it needs no label. */
 @Composable
-private fun CallControl(
+fun CallControl(
     icon: ImageVector,
     description: String,
     onClick: () -> Unit,
@@ -787,180 +768,4 @@ private fun JoinPill(label: String, onClick: () -> Unit) {
         Spacer(Modifier.width(8.dp))
         BasicText(label, style = yapType.bodySmMedium.copy(color = Color.White))
     }
-}
-
-/**
- * The call this device is in, pinned above the user panel like Discord's "Voice Connected" card: how the
- * connections stand, the room (clicking it opens the room), mute, deafen and hanging up.
- */
-@Composable
-fun CallBar(
-    roomTitle: String,
-    call: CurrentCall,
-    onOpenRoom: () -> Unit,
-    onMute: () -> Unit,
-    onDeafen: () -> Unit,
-    /** Null hides the camera button (no `video` capability). */
-    onCamera: (() -> Unit)?,
-    onLeave: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val colors = yapColors
-    val states = call.peers.map { it.connection }
-    val (status, statusColor) = when {
-        PeerConnectionState.FAILED in states -> Res.string.call_connection_failed to colors.danger
-        PeerConnectionState.CONNECTING in states -> Res.string.call_connecting to colors.warning
-        else -> Res.string.call_connected to colors.positive
-    }
-    Column(
-        modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(YapRadius.sm)).background(colors.bgRaised)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(FontAwesomeIcons.Solid.Signal, null, Modifier.size(14.dp), statusColor)
-            Column(Modifier.weight(1f).padding(start = 8.dp)) {
-                BasicText(
-                    stringResource(status),
-                    style = yapType.bodySmMedium.copy(color = statusColor),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                RoomLink(roomTitle, onOpenRoom)
-            }
-            YapIconButton(
-                FontAwesomeIcons.Solid.PhoneSlash,
-                stringResource(Res.string.call_leave),
-                onLeave,
-                size = 16.dp,
-                tint = colors.danger,
-            )
-        }
-        Row(
-            Modifier.fillMaxWidth().padding(top = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-        ) {
-            MuteControl(call.self, onMute, size = 34.dp)
-            DeafenControl(call.self, onDeafen, size = 34.dp)
-            onCamera?.let { CameraControl(call.self, it, size = 34.dp) }
-        }
-    }
-}
-
-/** The call's room, muted until hovered; clicking opens it. */
-@Composable
-private fun RoomLink(title: String, onClick: () -> Unit) {
-    val colors = yapColors
-    val interaction = remember { MutableInteractionSource() }
-    val hovered by interaction.collectIsHoveredAsState()
-    BasicText(
-        title,
-        style = yapType.bodyXs.copy(
-            color = if (hovered) colors.textDefault else colors.textMuted,
-            textDecoration = if (hovered) TextDecoration.Underline else null,
-        ),
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.hoverable(interaction)
-            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick),
-    )
-}
-
-/**
- * A call ringing on this device (docs/av/design.md §5): accept joins it, decline (or Esc) stops it ringing
- * here only. The caller's avatar pulses while it rings.
- */
-@Composable
-fun IncomingCallDialog(
-    roomTitle: String,
-    caller: String,
-    callerId: AccountId?,
-    onAccept: () -> Unit,
-    onDecline: () -> Unit,
-) {
-    val colors = yapColors
-    ScrimOverlay(onDismiss = onDecline, maxContentWidth = 320.dp, onConfirm = onAccept) {
-        YapDialogCard {
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                if (callerId != null) {
-                    Box(Modifier.padding(top = 8.dp).ringPulse(colors.statusOnline)) {
-                        Avatar(callerId, caller, size = 88.dp)
-                    }
-                }
-                BasicText(
-                    stringResource(Res.string.call_incoming_title),
-                    style = yapType.headingMd.copy(color = colors.textStrong),
-                    modifier = Modifier.padding(top = 20.dp),
-                )
-                BasicText(
-                    stringResource(Res.string.call_incoming_from, caller),
-                    style = yapType.bodySm.copy(color = colors.textSubtle),
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-                BasicText(
-                    roomTitle,
-                    style = yapType.bodyXs.copy(color = colors.textMuted),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
-                Row(Modifier.padding(top = 24.dp), horizontalArrangement = Arrangement.spacedBy(40.dp)) {
-                    LabelledControl(stringResource(Res.string.call_decline)) {
-                        CallControl(
-                            FontAwesomeIcons.Solid.PhoneSlash,
-                            stringResource(Res.string.call_decline),
-                            onDecline,
-                            CallControlStyle.Danger,
-                            size = 52.dp,
-                        )
-                    }
-                    LabelledControl(stringResource(Res.string.call_accept)) {
-                        CallControl(
-                            FontAwesomeIcons.Solid.Phone,
-                            stringResource(Res.string.call_accept),
-                            onAccept,
-                            CallControlStyle.Positive,
-                            size = 52.dp,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun LabelledControl(label: String, control: @Composable () -> Unit) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        control()
-        BasicText(
-            label,
-            style = yapType.bodyXs.copy(color = yapColors.textSubtle),
-            modifier = Modifier.padding(top = 6.dp),
-        )
-    }
-}
-
-/** Rings of [color] spreading out from behind the content and fading, over and over, like a phone ringing. */
-@Composable
-private fun Modifier.ringPulse(color: Color): Modifier {
-    val transition = rememberInfiniteTransition()
-    val progress by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(1400, easing = LinearEasing), RepeatMode.Restart),
-    )
-    return drawBehind {
-        val base = size.minDimension / 2
-        for (offset in listOf(0f, 0.5f)) {
-            val p = (progress + offset) % 1f
-            drawCircle(color.copy(alpha = 0.35f * (1f - p)), radius = base * (1f + 0.45f * p))
-        }
-    }
-}
-
-/** The header's call button: starts the room's call, or joins it when one is live. */
-@Composable
-fun StartCallButton(onClick: () -> Unit) {
-    YapIconButton(FontAwesomeIcons.Solid.Phone, stringResource(Res.string.call_start), onClick, size = 20.dp)
 }

@@ -1,6 +1,6 @@
 package org.yapyap.gui.screens.shell
 
-import org.yapyap.orchestrator.runtime.message.CallLogChange
+import org.yapyap.protocol.envelopes.CallChange
 import org.yapyap.orchestrator.runtime.message.CallLogSummary
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.protocol.AccountId
@@ -139,7 +139,7 @@ class ChatRowsTest {
             id,
             author,
             now - secondsAgo.seconds,
-            CallLogChange.JOINED,
+            CallChange.JOINED,
             startsCall = startsCall,
             endsCall = false,
             call = CallLogSummary(duration = 1.minutes, ongoing = false, missed = false),

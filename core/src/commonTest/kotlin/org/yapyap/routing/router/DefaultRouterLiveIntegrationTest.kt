@@ -163,8 +163,8 @@ class DefaultRouterLiveIntegrationTest {
             )
 
         val clock = FakeClock(epochSeconds(10_000L))
-        val aliceRouter = buildRouter(aliceIdentity, aliceTorTransport, aliceWebRtc, clock, NoCallPresence())
-        val bobRouter = buildRouter(bobIdentity, bobTorTransport, bobWebRtc, clock, NoCallPresence())
+        val aliceRouter = buildRouter(aliceIdentity, aliceTorTransport, aliceWebRtc, clock, NoopCallPresence())
+        val bobRouter = buildRouter(bobIdentity, bobTorTransport, bobWebRtc, clock, NoopCallPresence())
 
         try {
             bobRouter.start()
