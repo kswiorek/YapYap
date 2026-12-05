@@ -34,6 +34,7 @@ import org.yapyap.media.CallMedia
 import org.yapyap.media.DefaultMedia
 import org.yapyap.media.JvmMediaNative
 import org.yapyap.media.MediaDeviceId
+import org.yapyap.media.MediaConfig
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.fold.room.RoomStateChange
 import org.yapyap.orchestrator.runtime.call.CallParticipant
@@ -550,7 +551,7 @@ class CallAudioLiveIntegrationTest {
         val webRtcConfig = MutableStateFlow(WebRtcBackendConfig())
         val torTransport = DefaultTorTransport(KmpTorBackend(torStateRootPath = torDir, config = torConfig))
 
-        val native = JvmMediaNative(JvmMediaNative.audioModule(withSound = false))
+        val native = JvmMediaNative(JvmMediaNative.audioModule(withSound = false), MediaConfig())
         val media = DefaultMedia(native, mediaScope)
         val webRtc = DefaultWebRtcTransport(
             DefaultWebRtcBackend(

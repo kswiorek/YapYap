@@ -25,7 +25,7 @@ import java.util.concurrent.TimeUnit
  * running on the same desktop is still captured in [DesktopAudio.AllButOurs]. The app list is the default output's audio sessions. All COM
  * runs on the calling thread (apps) or the capture's own thread, each in the multithreaded apartment.
  */
-internal class WasapiDesktopAudio : DesktopAudioCapture {
+internal class WasapiDesktopAudio(private val config: MediaConfig) : DesktopAudioCapture {
     override fun apps(own: ProcessHandle): List<AudioApp> = inComApartment {
         sessionProcessIds()
             .filter { it != 0L && !isYapYap(it, own) }
@@ -41,13 +41,18 @@ internal class WasapiDesktopAudio : DesktopAudioCapture {
                 ?: error("Not a process id: ${target.app.value}")) to
                     PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE
         }
-        return LoopbackCapture(pid.toInt(), mode, blocks)
+        return LoopbackCapture(pid.toInt(), mode, blocks, config)
     }
 }
 
 /** One process-loopback capture on a thread of its own, feeding a [BlockMixer]. */
-private class LoopbackCapture(pid: Int, mode: Int, blocks: (ByteArray) -> Unit) : AutoCloseable {
-    private val mixer = BlockMixer(blocks)
+private class LoopbackCapture(
+    pid: Int,
+    mode: Int,
+    blocks: (ByteArray) -> Unit,
+    private val config: MediaConfig,
+) : AutoCloseable {
+    private val mixer = BlockMixer(blocks, config)
     private val input = mixer.input()
     private val started = CompletableFuture<Unit>()
 
@@ -61,7 +66,7 @@ private class LoopbackCapture(pid: Int, mode: Int, blocks: (ByteArray) -> Unit) 
 
     init {
         try {
-            started.get(ACTIVATION_TIMEOUT_SECONDS + 5, TimeUnit.SECONDS)
+            started.get(config.wasapiActivationTimeout.inWholeSeconds + 5, TimeUnit.SECONDS)
         } catch (e: Exception) {
             close()
             throw (e as? ExecutionException)?.cause ?: e
@@ -72,7 +77,7 @@ private class LoopbackCapture(pid: Int, mode: Int, blocks: (ByteArray) -> Unit) 
         try {
             inComApartment {
                 // The handler stays referenced while the client lives: the system may still call it.
-                val activation = activateLoopbackClient(pid, mode)
+                val activation = activateLoopbackClient(pid, mode, config)
                 val client = checkNotNull(activation.client) { "Process loopback activation gave no client" }
                 try {
                     capture(client)
@@ -104,7 +109,15 @@ private class LoopbackCapture(pid: Int, mode: Int, blocks: (ByteArray) -> Unit) 
         }
         val flags = AUDCLNT_STREAMFLAGS_LOOPBACK or AUDCLNT_STREAMFLAGS_EVENTCALLBACK or
                 AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM or AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY
-        client.call(IAUDIOCLIENT_INITIALIZE, AUDCLNT_SHAREMODE_SHARED, flags, BUFFER_DURATION_100NS, 0L, format, null)
+        client.call(
+            IAUDIOCLIENT_INITIALIZE,
+            AUDCLNT_SHAREMODE_SHARED,
+            flags,
+            config.wasapiBufferDuration.inWholeNanoseconds / 100,
+            0L,
+            format,
+            null,
+        )
             .check("IAudioClient::Initialize")
         val event = kernel32.getFunction("CreateEventW").invokePointer(arrayOf(null, 0, 0, null))
             ?: error("CreateEventW failed")
@@ -135,7 +148,7 @@ private class LoopbackCapture(pid: Int, mode: Int, blocks: (ByteArray) -> Unit) 
         val bufferFlags = IntByReference()
         var chunk = ByteArray(0)
         while (running) {
-            waitForEvent.invokeInt(arrayOf(event, WAIT_MILLIS))
+            waitForEvent.invokeInt(arrayOf(event, config.wasapiWait.inWholeMilliseconds.toInt()))
             while (running) {
                 captureClient.call(IAUDIOCAPTURECLIENT_GET_NEXT_PACKET_SIZE, packet).check("GetNextPacketSize")
                 if (packet.value == 0) break
@@ -166,7 +179,7 @@ private class LoopbackCapture(pid: Int, mode: Int, blocks: (ByteArray) -> Unit) 
  * Activates an IAudioClient on the process-loopback virtual device for [pid]'s tree in [mode]. The activation is
  * asynchronous: libraries call back on an agile completion handler, built here as a bare COM object.
  */
-private fun activateLoopbackClient(pid: Int, mode: Int): CompletionHandler {
+private fun activateLoopbackClient(pid: Int, mode: Int, config: MediaConfig): CompletionHandler {
     val params = Memory(ACTIVATION_PARAMS_SIZE).apply {
         setInt(0, AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK)
         setInt(4, pid)
@@ -195,7 +208,7 @@ private fun activateLoopbackClient(pid: Int, mode: Int): CompletionHandler {
     try {
         check(
             handler.done.await(
-                ACTIVATION_TIMEOUT_SECONDS,
+                config.wasapiActivationTimeout.inWholeSeconds,
                 TimeUnit.SECONDS
             )
         ) { "Process loopback activation timed out" }
@@ -424,7 +437,6 @@ private const val AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK = 1
 private const val PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE = 0
 private const val PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE = 1
 private const val ACTIVATION_PARAMS_SIZE = 12L
-private const val ACTIVATION_TIMEOUT_SECONDS = 5L
 private val PROPVARIANT_SIZE = 8L + 2L * Native.POINTER_SIZE
 private const val WAVEFORMATEX_SIZE = 18L
 private const val WAVE_FORMAT_PCM: Short = 1
@@ -434,5 +446,3 @@ private const val AUDCLNT_STREAMFLAGS_EVENTCALLBACK = 0x00040000
 private const val AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY = 0x08000000
 private const val AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM = 0x80000000.toInt()
 private const val AUDCLNT_BUFFERFLAGS_SILENT = 0x2
-private const val BUFFER_DURATION_100NS = 2_000_000L
-private const val WAIT_MILLIS = 100

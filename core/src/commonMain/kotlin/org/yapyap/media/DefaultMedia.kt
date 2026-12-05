@@ -55,6 +55,7 @@ internal class DefaultMedia(
     private val native: MediaNative,
     private val scope: CoroutineScope,
     nativeContext: CoroutineContext = Dispatchers.IO,
+    val config: MediaConfig = MediaConfig(),
 ) : Media, MediaTracks, CallMedia {
     override val devices: StateFlow<List<MediaDevice>> =
         native.devices().stateIn(scope, SharingStarted.WhileSubscribed(), emptyList())

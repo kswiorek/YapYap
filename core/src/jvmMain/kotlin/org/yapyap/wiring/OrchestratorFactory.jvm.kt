@@ -9,6 +9,7 @@ import org.yapyap.logging.AppLogger
 import org.yapyap.logging.JvmAppLogger
 import org.yapyap.media.JvmMediaNative
 import org.yapyap.media.MediaNative
+import org.yapyap.media.MediaConfig
 import org.yapyap.orchestrator.NodeMode
 import org.yapyap.orchestrator.Orchestrator
 import org.yapyap.orchestrator.boot.BootConfig
@@ -49,8 +50,8 @@ internal class JvmPlatform(
     override fun driverFactory(masterKey: ByteArray, databaseFile: Path): DriverFactory =
         JvmEncryptedDriverFactory(databaseFile, masterKey)
 
-    override fun mediaNative(withSound: Boolean): MediaNative =
-        JvmMediaNative(JvmMediaNative.audioModule(withSound))
+    override fun mediaNative(withSound: Boolean, config: MediaConfig): MediaNative =
+        JvmMediaNative(JvmMediaNative.audioModule(withSound), config)
 
     override fun logger(logDirectory: Path): AppLogger = JvmAppLogger(logDirectory = logDirectory)
 

@@ -12,6 +12,7 @@ import org.yapyap.logging.AppLogger
 import org.yapyap.logging.NoopAppLogger
 import org.yapyap.media.JvmMediaNative
 import org.yapyap.media.MediaNative
+import org.yapyap.media.MediaConfig
 import org.yapyap.orchestrator.boot.BootConfig
 import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.orchestrator.file.io.JvmFileAccess
@@ -32,8 +33,8 @@ internal class TestPlatform(
             override fun createDriver(): SqlDriver = JdbcSqliteDriver("jdbc:sqlite:$databaseFile")
         }
 
-    override fun mediaNative(withSound: Boolean): MediaNative =
-        JvmMediaNative(JvmMediaNative.audioModule(withSound = false))
+    override fun mediaNative(withSound: Boolean, config: MediaConfig): MediaNative =
+        JvmMediaNative(JvmMediaNative.audioModule(withSound = false), config)
 
     override fun logger(logDirectory: Path): AppLogger = NoopAppLogger
 

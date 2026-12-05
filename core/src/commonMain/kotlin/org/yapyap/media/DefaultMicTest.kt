@@ -29,7 +29,6 @@ import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.transport.webrtc.stats.WebRtcStatsParser
 import org.yapyap.transport.webrtc.types.WebRtcMediaKind
-import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * The mic test's loopback call (docs/av/design.md §12.4.9): [sender] sends the microphone [source] to [receiver],
@@ -90,7 +89,7 @@ internal class DefaultMicTest private constructor(
         scope.launch {
             while (true) {
                 levelMutable.value = readLevel() ?: levelMutable.value
-                delay(LEVEL_INTERVAL)
+                delay(media.config.micTestLevelInterval)
             }
         }
     }
@@ -117,9 +116,6 @@ internal class DefaultMicTest private constructor(
     }
 
     companion object {
-        /** About 10 readings a second (§12.4.9). */
-        private val LEVEL_INTERVAL = 100.milliseconds
-
         // Deep enough for every candidate of one in-process connection.
         private const val CANDIDATE_REPLAY = 64
 
