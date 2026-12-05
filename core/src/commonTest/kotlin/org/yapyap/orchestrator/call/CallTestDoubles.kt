@@ -1,5 +1,6 @@
 package org.yapyap.orchestrator.call
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,6 +33,9 @@ internal class RecordingCallCarrier : CallCarrier {
 
     val sends = mutableListOf<SentPresence>()
 
+    /** When set, [sendPresence] waits on it after recording the send: a held-open fanout for a test. */
+    var sendGate: CompletableDeferred<Unit>? = null
+
     /** Every [setOutgoingMedia] call, in order. */
     val routes = mutableListOf<Map<LocalSourceId, Set<CallHandle>>>()
 
@@ -51,6 +55,7 @@ internal class RecordingCallCarrier : CallCarrier {
 
     override suspend fun sendPresence(targets: Collection<AccountId>, presence: SystemPayload.CallPresence) {
         sends += SentPresence(targets.toSet(), presence)
+        sendGate?.await()
     }
 
     override fun setOutgoingMedia(routes: Map<LocalSourceId, Set<CallHandle>>) {

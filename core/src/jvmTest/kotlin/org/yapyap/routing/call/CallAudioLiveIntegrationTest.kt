@@ -576,10 +576,10 @@ class CallAudioLiveIntegrationTest {
 
         val micSpy = RecordingMicMedia(media)
         val service = DefaultCallService(
-            carrier = router.calls,
+            callCarrier = router.calls,
             media = micSpy,
             log = { _, _, _ -> }, // the call log is not under test here
-            localCall = localCall,
+            localCallState = localCall,
             roomRepository = roomRepository,
             roomChanges = MutableSharedFlow<RoomStateChange>(),
             localIdentity = FakeLocalIdentity(account),

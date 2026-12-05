@@ -68,6 +68,8 @@ internal data class OrchestratorConfig(
     val callPresenceInterval: Duration = 15.seconds,
     /** A call rings while every participant joined less than this long ago (docs/av/design.md §5). */
     val callRingWindow: Duration = 45.seconds,
+    /** Expiry and ringing tick of the call service: silent participants age out and ringing windows end. */
+    val callExpiryTick: Duration = 1.seconds,
     /**
      * Single device per call (docs/av/design.md §7.2): this device leaves a call when another device of
      * its account joins it later. On by default, since two devices in one physical room feed back.

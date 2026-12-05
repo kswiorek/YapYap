@@ -122,10 +122,10 @@ internal class DefaultOrchestratorRuntime(
     private val callLog = CallLogWriter(dagEngine, roomRepository, messageCarrier)
 
     override val calls = DefaultCallService(
-        carrier = callCarrier,
+        callCarrier = callCarrier,
         media = callMedia,
         log = callLog,
-        localCall = localCallState,
+        localCallState = localCallState,
         roomRepository = roomRepository,
         roomChanges = roomEventProjector.stateChanges,
         localIdentity = localIdentity,
