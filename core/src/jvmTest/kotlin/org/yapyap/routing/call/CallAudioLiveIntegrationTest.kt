@@ -4,7 +4,8 @@ import dev.onvoid.webrtc.media.audio.CustomAudioSource
 import dev.onvoid.webrtc.media.video.CustomVideoSource
 import dev.onvoid.webrtc.media.video.NativeI420Buffer
 import dev.onvoid.webrtc.media.video.VideoFrame
-import io.ktor.client.webrtc.media.*
+import io.ktor.client.webrtc.media.JvmAudioTrack
+import io.ktor.client.webrtc.media.JvmVideoTrack
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers

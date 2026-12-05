@@ -1,6 +1,6 @@
 package org.yapyap.testfixtures
 
-import io.ktor.client.webrtc.*
+import io.ktor.client.webrtc.WebRtcMedia
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.transport.webrtc.port.MediaTracks

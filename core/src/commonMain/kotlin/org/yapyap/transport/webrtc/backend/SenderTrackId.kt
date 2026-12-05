@@ -1,6 +1,7 @@
 package org.yapyap.transport.webrtc.backend
 
-import io.ktor.client.webrtc.*
+import io.ktor.client.webrtc.WebRtcMedia
+import io.ktor.client.webrtc.WebRtcPeerConnection
 
 /**
  * The sender's own id for [track], which [connection] receives (docs/av/design.md §13.1): the track's transceiver
