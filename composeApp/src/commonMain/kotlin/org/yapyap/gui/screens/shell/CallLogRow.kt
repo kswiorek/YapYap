@@ -23,7 +23,6 @@ import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
-import org.yapyap.orchestrator.runtime.message.CallLogSummary
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.protocol.AccountId
 import yapyap.composeapp.generated.resources.Res
@@ -87,13 +86,14 @@ private const val CALL_NAME_MARK = ""
 @Composable
 internal fun CallLogRow(
     item: MessageDisplayItem.Call,
+    call: CallLogSummary?,
     authorName: String,
     localId: AccountId?,
     timestamps24h: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val colors = yapColors
-    val line = callLogLine(item.call, own = localId != null && item.accountId == localId)
+    val line = callLogLine(call, own = localId != null && item.accountId == localId)
     val sentence = callLogSentence(line)
     val text = remember(sentence, authorName, colors.textStrong, colors.textMuted) {
         buildAnnotatedString {

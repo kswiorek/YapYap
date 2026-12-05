@@ -146,7 +146,6 @@ internal class DefaultOrchestratorRuntime(
         maxContentBytes = maxContentBytes,
         orchestratorConfig = orchestratorConfig,
         outgoingAttachments = outgoingAttachments,
-        liveCalls = calls.calls,
         localCallNodes = callLog.appended,
     )
 

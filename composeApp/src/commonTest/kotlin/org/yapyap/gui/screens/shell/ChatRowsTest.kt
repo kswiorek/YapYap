@@ -1,15 +1,14 @@
 package org.yapyap.gui.screens.shell
 
-import org.yapyap.protocol.envelopes.CallChange
-import org.yapyap.orchestrator.runtime.message.CallLogSummary
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
+import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.envelopes.CallChange
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.time.Clock
-import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 
@@ -132,34 +131,35 @@ class ChatRowsTest {
     private fun call(
         author: AccountId,
         secondsAgo: Int,
-        startsCall: Boolean,
-        id: MessageId = MessageId(Uuid.random())
+        id: MessageId = MessageId(Uuid.random()),
     ) =
         MessageDisplayItem.Call(
-            id,
-            author,
-            now - secondsAgo.seconds,
-            CallChange.JOINED,
-            startsCall = startsCall,
-            endsCall = false,
-            call = CallLogSummary(duration = 1.minutes, ongoing = false, missed = false),
+            messageId = id,
+            accountId = author,
+            timestamp = now - secondsAgo.seconds,
+            device = PeerId("device-1"),
+            change = CallChange.JOINED,
+            boundary = true,
         )
 
+    private fun openerLog(id: MessageId) =
+        mapOf(id to CallLogSummary(duration = null, ongoing = true, missed = false))
+
     @Test
-    fun callLinesOff_dropsEveryCallLine_andTextGroupsAcrossIt() {
+    fun callNodeOpeningNoCall_isDropped_andTextGroupsAcrossIt() {
         val rows = groupItems(
-            listOf(text(alice, secondsAgo = 30), call(alice, 20, startsCall = true), text(alice, secondsAgo = 10)),
-            callLines = false,
+            listOf(text(alice, secondsAgo = 30), call(alice, 20), text(alice, secondsAgo = 10)),
         )
 
         assertEquals(listOf(2), rows.map { it.items.size })
     }
 
     @Test
-    fun callLinesOn_openerIsItsOwnGroup_andSurroundingTextStaysGrouped() {
-        val opener = call(alice, 20, startsCall = true)
+    fun callOpener_isItsOwnGroup_andSurroundingTextStaysGrouped() {
+        val opener = call(alice, 20)
         val rows = groupItems(
             listOf(text(alice, secondsAgo = 30), opener, text(alice, secondsAgo = 10), text(alice, secondsAgo = 5)),
+            calls = openerLog(opener.messageId),
         )
 
         assertEquals(listOf(1, 1, 2), rows.map { it.items.size })
@@ -168,17 +168,24 @@ class ChatRowsTest {
     }
 
     @Test
-    fun callLinesOn_otherCallLinesAreDropped_andTakeNoPartInGrouping() {
+    fun callNodeInsideACall_isDropped_andTakesNoPartInGrouping() {
+        val opener = call(bob, 40)
+        val join = call(alice, 25)
         val rows = groupItems(
-            listOf(text(alice, secondsAgo = 30), call(bob, 25, startsCall = false), text(alice, secondsAgo = 10)),
+            listOf(opener, text(alice, secondsAgo = 30), join, text(alice, secondsAgo = 10)),
+            calls = openerLog(opener.messageId),
         )
 
-        assertEquals(listOf(2), rows.map { it.items.size })
+        assertEquals(listOf(1, 2), rows.map { it.items.size })
     }
 
     @Test
-    fun callLinesOn_openerAfterSameAuthorText_doesNotJoinItsGroup() {
-        val rows = groupItems(listOf(text(alice, secondsAgo = 30), call(alice, 20, startsCall = true)))
+    fun callOpener_afterSameAuthorText_doesNotJoinItsGroup() {
+        val opener = call(alice, 20)
+        val rows = groupItems(
+            listOf(text(alice, secondsAgo = 30), opener),
+            calls = openerLog(opener.messageId),
+        )
 
         assertEquals(listOf(1, 1), rows.map { it.items.size })
     }

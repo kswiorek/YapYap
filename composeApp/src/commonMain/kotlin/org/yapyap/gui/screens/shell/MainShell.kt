@@ -587,6 +587,7 @@ private fun ShellContent(
                                             null
                                         },
                                         callLines = voice && roomType == RoomType.TEXT_CHANNEL,
+                                        callLive = roomId in liveCalls,
                                         initialDraft = prefs.drafts[roomKey(roomId)] ?: "",
                                         modifier = Modifier.fillMaxSize(),
                                     )

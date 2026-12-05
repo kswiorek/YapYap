@@ -53,7 +53,7 @@ parallel with the large-file direct channel path.
 |---------------|------------------------------------------------------------|-----------------------------------------------------------|--------------------|
 | Call presence | "A and B are in room R's call; A is muted; B is streaming" | soft state, every member device, open Tor or WebRTC links | orchestrator       |
 | Ringing       | "A is calling you"                                         | derived from presence; no packet                          | orchestrator / GUI |
-| Call log      | "A started the call", "B joined", "call ended · 14 min"    | DAG nodes, like any room content                          | orchestrator / GUI |
+| Call log      | "A started the call", "B joined", "call ended · 14 min"    | DAG nodes, like any room content                          | GUI                |
 | Media         | audio, camera and screen between participants              | WebRTC only, per participant device                       | router + transport |
 
 Presence never requires media, which is what hides the phone-call mechanics: members see a call without
@@ -170,12 +170,14 @@ A new DAG node type, `Call`, with two variants and one flag each:
 - **A call** runs from a `Joined(first)` to the next `Left(last)`, or to the next `Joined(first)` in the room (one more
   than 10 s later: two closer together are one call started from two devices at once), whichever
   comes first. Closed by a `Left(last)`, it lasted until it; closed otherwise, until its latest logged leave, or
-  for an unknown time when none was logged. The reading is `CallLogReader`.
-- The GUI renders "A started the call" (the opening `Joined`), "B joined", "A left" and "Call ended · lasted
-  14 min" (the closing node). Durations are differences of `createdAt`; skew between devices does not matter at
-  minute precision.
-- Several devices of one account are grouped: "A joined" once, "A left" when A's last device leaves. A
-  device switch from the single-device rule (§7.2) collapses to nothing or "A switched device".
+  for an unknown time when none was logged. The reading is the GUI's `CallLogReader`: the core hands over the
+  nodes as they are (§13 item 7).
+- The GUI renders one line per call, on its opening `Joined`: "A started a call", "…that lasted 14 minutes" once
+  it ended, or "You missed a call from A". Joins and leaves get no lines of their own; who is in a live call shows
+  in the call strip. Durations are differences of `createdAt`; skew between devices does not matter at minute
+  precision.
+- A device switch from the single-device rule (§7.2) is an ordinary join and leave inside the call: it neither
+  ends nor lengthens it.
 - **Missed call:** a call in which this account wrote no `Joined`. This is exact even on a device that was
   offline the whole time, since every participant logs its own join.
 - The ongoing call itself is shown from presence, not from the log.
@@ -191,8 +193,8 @@ edge case, since this is history for the user, not state:
 | A crashes alone                         | the next `Joined(first)` in the room                                                              | closed once anyone calls again                                  |
 | A crashes alone, nobody calls again     | the GUI: no live call in presence means the call is over                                          | "call ended" without a duration; display only                   |
 | A and B leave at the same moment        | neither saw the other gone, so no `last`; the next `Joined(first)`                                | like a lone crash; the later `Left` gives the end if both exist |
-| Two devices start at once               | two `Joined(first)` nodes, the later within 10 s of the earlier                                   | the earlier renders as "started", the later as a plain join     |
-| A false `last` (partition, link not up) | a later `Left` from the hidden participant falls after the close                                  | rendered as "B left" in or after the closed call                |
+| Two devices start at once               | two `Joined(first)` nodes, the later within 10 s of the earlier                                   | one call, opened by the earlier                                 |
+| A false `last` (partition, link not up) | a later `Left` from the hidden participant falls after the close                                  | belongs to no call; the call ends at the false `last`           |
 
 ## 7. Media plane
 
@@ -449,14 +451,14 @@ calls rely on from it:
 
 ## 11. Layer placement
 
-| Layer        | Owns                                                                                                                                                                                                                                                                                                                     |
-|--------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| protocol     | the `CallPresence` SYSTEM kind and the `Call` DAG node type, with their codecs                                                                                                                                                                                                                                           |
-| orchestrator | `CallService` (§12.2): presence state keyed by `(account, handle)`, authorization, ringing rule, single-device rule, `watching`, writing `Call` nodes and their display items, driving `CallMedia`, applying the volume and input settings the GUI hands it; source and remote stream ids per participant (never frames) |
-| router       | new `calls` service (`CallCarrier`): presence fan-out, inbound with handles, link-up snapshots; per-participant media: handle → device, subscriptions from `watching`, attaching tracks; SIGNAL over WebRTC when open                                                                                                    |
-| transport    | common Ktor-based `WebRtcBackend`: sessions, data channels, tracks and senders (through its `MediaTracks` port), stats; borrows the engine; no platform code                                                                                                                                                             |
-| `media`      | service between transport and orchestrator: common `DefaultMedia` (implements `MediaTracks`, offers `CallMedia` and `Media`, the mic test); per platform only `MediaNative` (§8.1)                                                                                                                                       |
-| display side | device and window pickers, permissions, opening sources, auto-watching cameras in the call view, rendering, call log rendering                                                                                                                                                                                           |
+| Layer        | Owns                                                                                                                                                                                                                                                                                             |
+|--------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| protocol     | the `CallPresence` SYSTEM kind and the `Call` DAG node type, with their codecs                                                                                                                                                                                                                   |
+| orchestrator | `CallService` (§12.2): presence state keyed by `(account, handle)`, authorization, ringing rule, single-device rule, `watching`, writing `Call` nodes, driving `CallMedia`, applying the volume and input settings the GUI hands it; source and remote stream ids per participant (never frames) |
+| router       | new `calls` service (`CallCarrier`): presence fan-out, inbound with handles, link-up snapshots; per-participant media: handle → device, subscriptions from `watching`, attaching tracks; SIGNAL over WebRTC when open                                                                            |
+| transport    | common Ktor-based `WebRtcBackend`: sessions, data channels, tracks and senders (through its `MediaTracks` port), stats; borrows the engine; no platform code                                                                                                                                     |
+| `media`      | service between transport and orchestrator: common `DefaultMedia` (implements `MediaTracks`, offers `CallMedia` and `Media`, the mic test); per platform only `MediaNative` (§8.1)                                                                                                               |
+| display side | device and window pickers, permissions, opening sources, auto-watching cameras in the call view, rendering, reading and rendering the call log                                                                                                                                                   |
 
 No new tables: `Call` nodes are stored like every DAG node. `docs/guide.md` (§2 router services and the `media`
 service, §3 its dependency row, §6 SYSTEM kinds and DAG node types, §8 status), `gui-api.md`, `ArchitectureTest`,
@@ -485,7 +487,7 @@ state, ids instead of objects.
 | Input/output device; echo cancellation, noise suppression, AGC                       | `media.devices()`, `media.setPlayoutDevice`, `AudioOptions` on `open`                                             |
 | Mic test ("Let's check")                                                             | `media.micTest`                                                                                                   |
 | Push-to-talk                                                                         | `setTransmitting`                                                                                                 |
-| Call lines in the timeline, missed call                                              | `MessageDisplayItem.Call` in room windows                                                                         |
+| Call lines in the timeline, missed call                                              | `MessageDisplayItem.Call` in room windows and `RoomMessageWindow.calls`, read by the GUI's `CallLogReader`        |
 
 ### 12.2 `CallService`
 
@@ -612,10 +614,13 @@ public interface MicTest : AutoCloseable {
    mute and deafen) and applies them whenever that account's or device's audio appears, since stream ids
    change on every reconnect without the GUI taking part. The input settings are used on the next join, and
    reopen the microphone when in a call.
-7. **Call log items are derived in the core.** The core already owns what a room renders. A `Call` node becomes
-   `MessageDisplayItem.Call`: the account, `JOINED` or `LEFT`, whether it starts or ends the call, and on the
-   opening item the duration, `ongoing` and `missed` (§6.2). The GUI picks how much to show: one Discord-style
-   line in DMs, nothing in voice channels for now.
+7. **The core hands over call log nodes; the GUI reads them.** The core owns which nodes a room has, their order
+   and visibility, not how they read as calls. A `Call` node becomes `MessageDisplayItem.Call` with only its facts:
+   the account, the device, `JOINED` or `LEFT`, and the `first`/`last` flag. A main chat's window places them among
+   its items and also offers the room's whole log as `RoomMessageWindow.calls`, since reading a call takes nodes
+   outside the loaded page. The GUI's `CallLogReader` groups devices, finds the calls and their duration,
+   `ongoing` (from the call presence it already watches) and `missed` (§6.2), and picks how much to show: one
+   Discord-style line in DMs, nothing in voice channels for now.
 8. **Joining is never refused for a missing direct connection.** The user is in the call and visible; peers
    show `CONNECTING` or `FAILED`, and the GUI shows the network warning it already has.
 9. **Mic test** is a local loopback call in `DefaultMedia`, common code on every platform: two throwaway peer

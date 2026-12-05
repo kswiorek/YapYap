@@ -5,11 +5,11 @@ import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.MessageId
+import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
-import kotlin.time.Duration
+import org.yapyap.protocol.envelopes.CallChange
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
-import org.yapyap.protocol.envelopes.CallChange
 
 public sealed interface MessageDisplayItem {
     /** Stable identity used as a Compose list key and for targeted removal (e.g. on rejection). */
@@ -58,34 +58,21 @@ public sealed interface MessageDisplayItem {
     ) : MessageDisplayItem
 
     /**
-     * A line of the room's call log (docs/av/design.md §6.2): [accountId] joined or left the room's call.
-     * An account's devices are grouped, so it shows as joined once and as left when its last device leaves;
-     * a device's join or leave that changes nothing for its account has no line. [startsCall] marks the line
-     * that opens a call ("A started the call"), [endsCall] the one that closes it ("Call ended"); the opening
-     * line carries [call], the call as a whole. Never in previews, incoming events or search: a call line is
-     * not a message.
+     * One `Call` node of the room's call log (docs/av/design.md §6): [device] of [accountId] joined or left
+     * the room's call. [boundary] is the writer's view when it wrote the node: on a join, it saw nobody else
+     * in the call (it started one); on a leave, it left nobody behind (the call ended). How the nodes read as
+     * calls (grouping, durations, missed calls) is the GUI's; [RoomMessageWindow.calls] has all of a room's.
+     * Only in a room's main chat: never in threads, previews, incoming events or search.
      */
     public data class Call(
         override val messageId: MessageId,
         override val accountId: AccountId,
         override val timestamp: Instant,
+        val device: PeerId,
         val change: CallChange,
-        val startsCall: Boolean,
-        val endsCall: Boolean,
-        val call: CallLogSummary?,
+        val boundary: Boolean,
     ) : MessageDisplayItem
 }
-
-/**
- * A logged call as a whole. [duration] is null while it is [ongoing], and when no one's leave was logged
- * (every participant crashed): it ended, but when is unknown. [missed]: it ended and this account never
- * joined it.
- */
-public data class CallLogSummary(
-    val duration: Duration?,
-    val ongoing: Boolean,
-    val missed: Boolean,
-)
 
 /**
  * One result of [MessagingService.search]: the matching message, shown in [roomId]. Open the message in
@@ -256,6 +243,12 @@ public data class RoomPreview(
 public interface RoomMessageWindow {
     /** Current loaded messages (oldest→newest). Bind this to the GUI list. */
     public val displayItems: StateFlow<List<MessageDisplayItem>>
+
+    /**
+     * The room's whole call log (oldest→newest), loaded or not: reading a call takes the nodes around it,
+     * which may lie outside [displayItems]. Empty for a thread.
+     */
+    public val calls: StateFlow<List<MessageDisplayItem.Call>>
 
     /** Whether older messages exist beyond the currently loaded window. */
     public val hasMoreOlder: StateFlow<Boolean>
