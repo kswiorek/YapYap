@@ -21,6 +21,7 @@ import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.protocol.envelopes.MediaRole
 import org.yapyap.transport.webrtc.port.MediaTracks
+import org.yapyap.transport.webrtc.types.SenderEncoding
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.uuid.Uuid
@@ -80,6 +81,9 @@ internal class DefaultMedia(
     private val locals = mutableMapOf<LocalSourceId, WebRtcMedia.Track>()
     private val remotes = mutableMapOf<RemoteStreamId, WebRtcMedia.Track>()
     private val micTests = mutableSetOf<DefaultMicTest>()
+    private val videoSources = mutableMapOf<LocalSourceId, VideoSource>()
+    private val hardware: Set<VideoCodec> by lazy { native.hardwareVideoCodecs() }
+    private var videoSettings = VideoSettings()
     private val renderers = mutableMapOf<WebRtcMedia.Track, MutableSet<Renderer>>()
     private var closed = false
 
@@ -90,6 +94,14 @@ internal class DefaultMedia(
     fun addLocal(track: WebRtcMedia.Track): LocalSourceId {
         val id = LocalSourceId(Uuid.random())
         synchronized(lock) { locals[id] = track }
+        return id
+    }
+
+    /** Takes a video [track] in as a local source, remembering its role and [format] for [encoding]. */
+    private fun addVideo(track: WebRtcMedia.VideoTrack, format: VideoFormat): LocalSourceId {
+        val id = addLocal(track)
+        val role = MediaRole.ofTrackId(track.id) ?: return id
+        synchronized(lock) { videoSources[id] = VideoSource(role, format) }
         return id
     }
 
@@ -117,7 +129,7 @@ internal class DefaultMedia(
         return id
     }
 
-    override suspend fun open(device: MediaDeviceId, quality: CaptureQuality): OpenResult {
+    override suspend fun open(device: MediaDeviceId, format: VideoFormat): OpenResult {
         val abandon = { result: OpenResult -> if (result is OpenResult.Opened) closeSource(result.source) }
         val result = onQueue(failed = OpenResult.Failed, abandon = abandon) {
             failingAs({ e ->
@@ -134,7 +146,7 @@ internal class DefaultMedia(
                     )
                     OpenResult.Failed
                 }
-            }) { OpenResult.Opened(addLocal(native.openVideo(device, quality))) }
+            }) { OpenResult.Opened(addVideo(native.openVideo(device, format), format)) }
         }
         if (result is OpenResult.Opened) {
             AppLog.info(
@@ -225,9 +237,22 @@ internal class DefaultMedia(
     override fun closeSource(source: LocalSourceId) {
         synchronized(lock) {
             val track = locals.remove(source) ?: return
+            videoSources.remove(source)
             removeRenderers(track)
             later { track.close() }
         }
+    }
+
+    override fun hardwareVideoCodecs(): Set<VideoCodec> = hardware
+
+    override fun setVideoSettings(settings: VideoSettings) {
+        synchronized(lock) { videoSettings = settings }
+    }
+
+    override fun encoding(source: LocalSourceId): SenderEncoding? {
+        val (video, settings) = synchronized(lock) { videoSources[source] to videoSettings }
+        video ?: return null
+        return senderEncoding(video.role, video.format, settings, hardware)
     }
 
     override fun setStreamEnabled(stream: RemoteStreamId, enabled: Boolean) {
@@ -387,11 +412,17 @@ internal class DefaultMedia(
         tests.forEach { test -> later { test.release() } }
         nativeCalls.close()
         queue.join()
-        val open = synchronized(lock) { locals.values.toList().also { locals.clear() } }
+        val open = synchronized(lock) {
+            videoSources.clear()
+            locals.values.toList().also { locals.clear() }
+        }
         open.forEach { it.close() }
         native.close()
     }
 }
+
+/** A local video source's role and the format it is captured at. */
+private class VideoSource(val role: MediaRole, val format: VideoFormat)
 
 /**
  * Runs [block], a failure of it becoming [failed]'s value: an exception, or the native library's own failure (a plain

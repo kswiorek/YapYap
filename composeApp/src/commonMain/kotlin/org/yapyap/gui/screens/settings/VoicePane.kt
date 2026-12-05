@@ -50,6 +50,8 @@ import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.ContextMenuItem
 import org.yapyap.gui.components.PaneTitle
 import org.yapyap.gui.components.SettingsRow
+import org.yapyap.gui.components.StreamFrameRateChips
+import org.yapyap.gui.components.StreamResolutionChips
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapChipChoice
@@ -59,6 +61,7 @@ import org.yapyap.gui.media.Video
 import org.yapyap.gui.media.VideoView
 import org.yapyap.gui.media.show
 import org.yapyap.gui.prefs.CameraQuality
+import org.yapyap.gui.prefs.CodecChoice
 import org.yapyap.gui.prefs.StreamAudio
 import org.yapyap.gui.prefs.VoicePrefs
 import org.yapyap.gui.prefs.audioOptions
@@ -84,6 +87,17 @@ import yapyap.composeapp.generated.resources.settings_voice_camera_gone
 import yapyap.composeapp.generated.resources.settings_voice_camera_none
 import yapyap.composeapp.generated.resources.settings_voice_camera_quality
 import yapyap.composeapp.generated.resources.settings_voice_camera_quality_desc
+import yapyap.composeapp.generated.resources.settings_voice_advanced_video
+import yapyap.composeapp.generated.resources.settings_voice_codec_auto
+import yapyap.composeapp.generated.resources.settings_voice_codec_desc
+import yapyap.composeapp.generated.resources.settings_voice_camera_codec
+import yapyap.composeapp.generated.resources.settings_voice_screen_codec
+import yapyap.composeapp.generated.resources.settings_voice_stream_quality
+import yapyap.composeapp.generated.resources.settings_voice_stream_quality_desc
+import yapyap.composeapp.generated.resources.settings_voice_upload_desc
+import yapyap.composeapp.generated.resources.settings_voice_upload_limit
+import yapyap.composeapp.generated.resources.settings_voice_upload_mbps
+import yapyap.composeapp.generated.resources.settings_voice_upload_none
 import yapyap.composeapp.generated.resources.settings_voice_camera_stop
 import yapyap.composeapp.generated.resources.settings_voice_camera_test
 import yapyap.composeapp.generated.resources.settings_voice_camera_test_desc
@@ -207,6 +221,66 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
     ) {
         PushToTalkKeyButton(voice.pushToTalkKey) { code -> updateVoice(session) { it.copy(pushToTalkKey = code) } }
     }
+    Spacer(Modifier.height(16.dp))
+    PaneTitle(stringResource(Res.string.settings_voice_advanced_video))
+    SettingsRow(
+        stringResource(Res.string.settings_voice_camera_codec),
+        stringResource(Res.string.settings_voice_codec_desc),
+    ) {
+        CodecChoices(voice.cameraCodec) { codec -> updateVoice(session) { it.copy(cameraCodec = codec) } }
+    }
+    SettingsRow(
+        stringResource(Res.string.settings_voice_screen_codec),
+        stringResource(Res.string.settings_voice_codec_desc),
+    ) {
+        CodecChoices(voice.screenCodec) { codec -> updateVoice(session) { it.copy(screenCodec = codec) } }
+    }
+    SettingsRow(
+        stringResource(Res.string.settings_voice_upload_limit),
+        stringResource(Res.string.settings_voice_upload_desc),
+    ) {
+        val limits = buildList<Pair<String, Int?>> {
+            add(stringResource(Res.string.settings_voice_upload_none) to null)
+            listOf(2, 4, 8, 16).forEach { mbps -> add(stringResource(Res.string.settings_voice_upload_mbps, mbps) to mbps) }
+        }
+        YapChipChoice(
+            options = limits,
+            selected = voice.uploadBudgetMbps,
+            onSelect = { mbps -> updateVoice(session) { it.copy(uploadBudgetMbps = mbps) } },
+        )
+    }
+    SettingsRow(
+        stringResource(Res.string.settings_voice_stream_quality),
+        stringResource(Res.string.settings_voice_stream_quality_desc),
+    ) {
+        Column {
+            StreamResolutionChips(
+                voice.streamResolution,
+                onSelect = { size -> updateVoice(session) { it.copy(streamResolution = size) } },
+            )
+            Spacer(Modifier.height(6.dp))
+            StreamFrameRateChips(
+                voice.streamFrameRate,
+                onSelect = { fps -> updateVoice(session) { it.copy(streamFrameRate = fps) } },
+            )
+        }
+    }
+}
+
+/** The codec choices for one kind of video: automatic (the GPU's), then the four codecs. */
+@Composable
+private fun CodecChoices(selected: CodecChoice, onSelect: (CodecChoice) -> Unit) {
+    YapChipChoice(
+        options = listOf(
+            stringResource(Res.string.settings_voice_codec_auto) to CodecChoice.AUTO,
+            "VP8" to CodecChoice.VP8,
+            "VP9" to CodecChoice.VP9,
+            "H.264" to CodecChoice.H264,
+            "AV1" to CodecChoice.AV1,
+        ),
+        selected = selected,
+        onSelect = onSelect,
+    )
 }
 
 /**
@@ -303,7 +377,7 @@ private fun CameraTestSection(session: YapSession, runtime: OrchestratorRuntime,
             session.showToast(getString(Res.string.settings_voice_camera_none), ToastKind.Error)
             return@LaunchedEffect
         }
-        val result = runGuarded { runtime.media.open(device.id, quality.capture) }.getOrElse { OpenResult.Failed }
+        val result = runGuarded { runtime.media.open(device.id, quality.format) }.getOrElse { OpenResult.Failed }
         val opened = when (result) {
             is OpenResult.Opened -> result.source
             OpenResult.DeviceGone -> {

@@ -1,5 +1,6 @@
 package org.yapyap.media
 
+import kotlin.jvm.JvmInline
 import org.yapyap.protocol.LocalSourceId
 
 /** A device's id, stable while it stays connected; it means nothing outside this device. */
@@ -33,17 +34,56 @@ public data class MediaDevice(
     val systemPicker: Boolean = false,
 )
 
-/**
- * The format a camera is captured at (docs/av/design.md §8.2); the closest the camera offers at or below it is
- * used, and libwebrtc lowers it further under load.
- */
-public enum class CaptureQuality(public val width: Int, public val height: Int, public val frameRate: Int) {
-    SD(640, 360, 30),
-    HD(1280, 720, 30),
-
-    /** For screens, whose text needs the pixels. */
-    FHD(1920, 1080, 30),
+/** A frame size in pixels. */
+public data class VideoSize(val width: Int, val height: Int) {
+    init {
+        require(width > 0 && height > 0) { "A frame size is positive: ${width}x$height" }
+    }
 }
+
+/**
+ * The format a camera or screen is captured at (docs/av/design.md §9): frames of at most [maxSize] (null: the
+ * source's own size) at [frameRate] frames a second. A camera takes its closest format at or below it; libwebrtc
+ * lowers it further under load.
+ */
+public data class VideoFormat(val maxSize: VideoSize?, val frameRate: Int) {
+    init {
+        require(frameRate in 1..MAX_FRAME_RATE) { "Frame rate is 1 to $MAX_FRAME_RATE: $frameRate" }
+    }
+
+    public companion object {
+        public const val MAX_FRAME_RATE: Int = 60
+        public val CAMERA_360P: VideoFormat = VideoFormat(VideoSize(640, 360), 30)
+        public val CAMERA_720P: VideoFormat = VideoFormat(VideoSize(1280, 720), 30)
+    }
+}
+
+/** A video codec a sender may prefer (docs/av/design.md §9). */
+public enum class VideoCodec(public val mimeType: String) {
+    VP8("video/VP8"),
+    VP9("video/VP9"),
+    H264("video/H264"),
+    AV1("video/AV1"),
+}
+
+/** A rate of bits a second, as an upload budget. */
+@JvmInline
+public value class Bitrate(public val bitsPerSecond: Long) {
+    init {
+        require(bitsPerSecond > 0) { "A bitrate is positive: $bitsPerSecond" }
+    }
+}
+
+/**
+ * The video settings the GUI saves and hands to [Media.setVideoSettings] (docs/av/design.md §12.4.11): a codec to
+ * prefer for cameras and for screens (null: the GPU's, else VP8 for cameras and VP9 for screens), and the most one
+ * source sends in total over every connection (null: no cap). They apply to the next track a connection takes.
+ */
+public data class VideoSettings(
+    val cameraCodec: VideoCodec? = null,
+    val screenCodec: VideoCodec? = null,
+    val uploadBudget: Bitrate? = null,
+)
 
 /** What [Media.open] gave. */
 public sealed interface OpenResult {

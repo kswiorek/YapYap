@@ -301,7 +301,15 @@ so step 1 needed only the view state. Left: the hand checks below.
 Done when: `CallController` tests for watching across views; by hand, on X11 and Wayland: focus, full view, pop
 out, fullscreen, bring back, the stream ending while popped out.
 
-**3.16 Encoder tuning** (design §9, §12.3). TODO [AV tuning].
+**3.16 Encoder tuning** (design §9, §12.3). TODO [AV tuning]. Built: `VideoFormat` in place of `CaptureQuality`;
+`SenderEncoding` per source from `senderEncoding` (codec, bitrate table, frame rate, degradation, budget), applied by
+the backend's `tuneSender` on attach (codec preferences on a new sender, before the offer) and re-split over the
+connections on every attach and detach when there is a budget; content hints at open; the hardware encoder factory,
+always. `VideoSenderTuningIntegrationTest` (opt-in) shows on the native stack that VP9 and H.264 preferences lead the
+negotiated m-line and the outbound codec, that bitrate, frame rate and degradation reach the sender, and that a
+budget splits over two connections and returns when one goes. GUI: stream quality in the share picker (the next
+share's default), Advanced video in the voice settings. Left: the two-node check by hand (stats, upload drop, CPU at
+60 fps).
 
 1. Check first, in an opt-in test and by hand: that a codec preference set on one side lands in the negotiated
    SDP; what `VideoDesktopSource` reports as content (screen content gets libwebrtc's screen-content mode);

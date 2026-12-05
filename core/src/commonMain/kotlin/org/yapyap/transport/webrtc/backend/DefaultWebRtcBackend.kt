@@ -43,6 +43,7 @@ import org.yapyap.transport.webrtc.stats.WebRtcStatsParser
 import org.yapyap.transport.webrtc.types.FILE_CHANNEL_PREFIX
 import org.yapyap.transport.webrtc.types.FileChannelId
 import org.yapyap.transport.webrtc.types.OutgoingWebRtcSignal
+import org.yapyap.transport.webrtc.types.SenderEncoding
 import org.yapyap.transport.webrtc.types.WebRtcConnectionStats
 import org.yapyap.transport.webrtc.types.WebRtcEnvelopeFrame
 import org.yapyap.transport.webrtc.types.WebRtcFileChannelEvent
@@ -430,17 +431,31 @@ internal class DefaultWebRtcBackend(
     override suspend fun attachTrack(target: PeerId, source: LocalSourceId) {
         check(localDevice != null) { "WebRTC backend must be started before attaching a track" }
         val session = sessions.value[target] ?: error("Unknown session for target: $target")
+        val encoding = mediaTracks.encoding(source)
+        // Read before the session's lock: other sessions' locks are taken one at a time, never under this one.
+        val others = if (encoding == null) emptyList() else sendingSessions(source).filter { it !== session }
         session.signalMutex.withLock {
             check(!session.disposed.value) { "WebRTC session to $target closed" }
             val track = mediaTracks.local(source) ?: error("Local source $source is closed")
             // One sender per track id (the role, §13.1): a new source of the same role takes the existing sender
             // over. libwebrtc names a second sender of one id at random, which would hide the role from the peer.
-            val sender = session.senders[track.id]
-            if (sender == null) session.senders[track.id] = session.peerConnection.addTrack(track)
-            else sender.replaceTrack(track)
+            val existing = session.senders[track.id]
+            val sender = existing ?: session.peerConnection.addTrack(track).also { session.senders[track.id] = it }
+            if (existing != null) sender.replaceTrack(track)
             session.sending[source] = track.id
             session.sending.entries.removeAll { (other, id) -> id == track.id && other != source }
+            // Before negotiation when the sender is new: the codec preferences must be in the first offer.
+            if (encoding != null) {
+                tuneSenderSafely(
+                    session,
+                    sender,
+                    encoding,
+                    perConnectionBitrate(encoding, others.size + 1),
+                    preferCodecs = existing == null,
+                )
+            }
         }
+        if (encoding?.budgetBps != null) retuneSharers(source, encoding, others, connections = others.size + 1)
         AppLog.debug(
             component = LogComponent.WEBRTC_BACKEND,
             event = LogEvent.SESSION_STATE_CHANGED,
@@ -462,11 +477,65 @@ internal class DefaultWebRtcBackend(
 
     override suspend fun detachTrack(target: PeerId, source: LocalSourceId) {
         val session = sessions.value[target] ?: return
+        var detached = false
         session.signalMutex.withLock {
             if (session.disposed.value) return
             // A source another one already replaced sends nothing here to pause.
             val id = session.sending.remove(source) ?: return
             session.senders[id]?.replaceTrack(null)
+            detached = true
+        }
+        val encoding = mediaTracks.encoding(source)
+        if (detached && encoding != null && encoding.budgetBps != null) {
+            val sharers = sendingSessions(source)
+            retuneSharers(source, encoding, sharers, connections = sharers.size)
+        }
+    }
+
+    /** The sessions still sending [source], each read under its own lock, never two at once. */
+    private suspend fun sendingSessions(source: LocalSourceId): List<Session> =
+        sessions.value.values.filter { session ->
+            session.signalMutex.withLock { !session.disposed.value && session.sending.containsKey(source) }
+        }
+
+    /**
+     * Re-tunes the senders of [source] in [sharers] to their share of [encoding]'s budget over [connections]
+     * (docs/av/design.md §9), one session's lock at a time; senders not tuned again keep their last bitrate.
+     */
+    private suspend fun retuneSharers(
+        source: LocalSourceId,
+        encoding: SenderEncoding,
+        sharers: List<Session>,
+        connections: Int,
+    ) {
+        val bitrate = perConnectionBitrate(encoding, connections)
+        for (session in sharers) {
+            session.signalMutex.withLock {
+                if (session.disposed.value) return@withLock
+                val sender = session.sending[source]?.let { session.senders[it] } ?: return@withLock
+                tuneSenderSafely(session, sender, encoding, bitrate, preferCodecs = false)
+            }
+        }
+    }
+
+    /** Applies [encoding] to [sender]; a failure is logged, never thrown, so the attach or re-split still lands. */
+    private fun tuneSenderSafely(
+        session: Session,
+        sender: WebRtc.RtpSender,
+        encoding: SenderEncoding,
+        bitrate: Int,
+        preferCodecs: Boolean,
+    ) {
+        try {
+            tuneSender(engine, session.peerConnection, sender, encoding, bitrate, preferCodecs)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            AppLog.warn(
+                component = LogComponent.WEBRTC_BACKEND,
+                event = LogEvent.CALL_MEDIA_FAILED,
+                message = "Could not tune a video sender",
+                fields = mapOf("peer" to session.remotePeer, "error" to e.toString()),
+            )
         }
     }
 

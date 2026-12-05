@@ -4,6 +4,7 @@ import io.ktor.client.webrtc.WebRtcMedia
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.transport.webrtc.port.MediaTracks
+import org.yapyap.transport.webrtc.types.SenderEncoding
 import kotlin.uuid.Uuid
 
 /**
@@ -11,6 +12,8 @@ import kotlin.uuid.Uuid
  */
 internal object NoopMediaTracks : MediaTracks {
     override fun local(source: LocalSourceId): WebRtcMedia.Track? = null
+
+    override fun encoding(source: LocalSourceId): SenderEncoding? = null
 
     override fun remoteAdded(track: WebRtcMedia.Track): RemoteStreamId = RemoteStreamId(Uuid.random())
 

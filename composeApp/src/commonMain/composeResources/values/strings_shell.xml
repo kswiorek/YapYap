@@ -55,6 +55,12 @@
     <string name="call_share_audio_from">Audio from</string>
     <string name="call_share_no_sound">No sound</string>
     <string name="call_share_no_app_sound">No app is playing sound</string>
+    <string name="call_share_quality">Stream quality · %1$s %2$d fps</string>
+    <string name="call_share_resolution">Resolution</string>
+    <string name="call_share_frame_rate">Frame rate</string>
+    <string name="call_share_source">Source</string>
+    <string name="call_share_fps">%1$d fps</string>
+    <string name="call_share_cpu_warning">Without a hardware encoder, this may use a lot of CPU.</string>
     <string name="call_mute_for_me">Mute for me</string>
     <string name="call_unmute_for_me">Unmute for me</string>
     <string name="call_user_volume">User volume</string>

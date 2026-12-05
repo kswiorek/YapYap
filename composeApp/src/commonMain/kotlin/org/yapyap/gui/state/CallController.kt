@@ -19,12 +19,15 @@ import org.jetbrains.compose.resources.getString
 import org.yapyap.gui.media.Video
 import org.yapyap.gui.media.show
 import org.yapyap.gui.prefs.StreamAudio
+import org.yapyap.gui.prefs.StreamQuality
 import org.yapyap.gui.prefs.UiPreferencesController
 import org.yapyap.gui.prefs.audioOptions
+import org.yapyap.gui.prefs.streamFormat
+import org.yapyap.gui.prefs.streamQuality
+import org.yapyap.gui.prefs.videoSettings
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.media.AudioApp
 import org.yapyap.media.AudioAppId
-import org.yapyap.media.CaptureQuality
 import org.yapyap.media.DesktopAudio
 import org.yapyap.media.Media
 import org.yapyap.media.MediaDevice
@@ -177,6 +180,10 @@ class CallController(
             }
         }
         launch { transmit.collect { on -> guarded { calls.setTransmitting(on) } } }
+        launch {
+            voice.map { it.videoSettings() }.distinctUntilChanged()
+                .collect { settings -> guarded { media.setVideoSettings(settings) } }
+        }
         launch { watchShownCameras() }
         launch { trackSpeaking() }
         launch { pruneVideos() }
@@ -262,7 +269,7 @@ class CallController(
         }
         val voice = prefs.prefs.value.voice
         val device = chosenCamera(voice.cameraDevice) ?: return@act onError(getString(Res.string.call_camera_none))
-        when (val opened = media.open(device, voice.cameraQuality.capture)) {
+        when (val opened = media.open(device, voice.cameraQuality.format)) {
             is OpenResult.Opened -> if (calls.publish(SourceKind.CAMERA, opened.source) is PublishResult.Refused) {
                 media.close(opened.source)
             }
@@ -313,15 +320,30 @@ class CallController(
     /** True when the saved stream sound is one app, so the share dialog asks which app to send. */
     fun shareOneApp(): Boolean = prefs.prefs.value.voice.streamAudio == StreamAudio.ONE_APP
 
+    /** The screen share quality saved as the default, for the share dialog's first choice. */
+    fun savedStreamQuality(): StreamQuality = prefs.prefs.value.voice.streamQuality()
+
+    /** True when this device's GPU encodes video, so the high quality choices cost little CPU. */
+    fun hardwareEncoding(): Boolean = media.hardwareVideoCodecs().isNotEmpty()
+
     /**
-     * Shares [device] (from [listScreens]) in the current call, replacing a share already running. Then the saved
+     * Shares [device] (from [listScreens]) in the current call, replacing a share already running, at [quality] (the
+     * saved default when null). A quality given is saved as the new default. Then the saved
      * [VoicePrefs.streamAudio][org.yapyap.gui.prefs.VoicePrefs.streamAudio] decides the desktop sound sent with it:
      * everything but YapYap, [audioApp] alone, or none. When that sound cannot be captured the screen stays shared
      * and a toast says so.
      */
-    fun shareScreen(device: MediaDeviceId, audioApp: AudioAppId? = null) = act {
+    fun shareScreen(device: MediaDeviceId, audioApp: AudioAppId? = null, quality: StreamQuality? = null) = act {
         if (current.value == null) return@act
-        when (val opened = media.open(device, CaptureQuality.FHD)) {
+        if (quality != null) {
+            prefs.update { p ->
+                p.copy(
+                    voice = p.voice.copy(streamResolution = quality.resolution, streamFrameRate = quality.frameRate),
+                )
+            }
+        }
+        val format = quality?.format() ?: prefs.prefs.value.voice.streamFormat()
+        when (val opened = media.open(device, format)) {
             is OpenResult.Opened -> if (calls.publish(SourceKind.SCREEN, opened.source) is PublishResult.Refused) {
                 media.close(opened.source)
             } else {

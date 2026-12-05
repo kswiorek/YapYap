@@ -63,4 +63,15 @@
     <string name="settings_voice_camera_none">No camera found</string>
     <string name="settings_voice_camera_gone">That camera is not connected</string>
     <string name="settings_voice_camera_failed">Couldn't open the camera; another app may be using it</string>
+    <string name="settings_voice_advanced_video">Advanced video</string>
+    <string name="settings_voice_camera_codec">Camera codec</string>
+    <string name="settings_voice_screen_codec">Screen codec</string>
+    <string name="settings_voice_codec_auto">Auto</string>
+    <string name="settings_voice_codec_desc">Auto uses this device's GPU when it has a codec for video.</string>
+    <string name="settings_voice_upload_limit">Upload limit per stream</string>
+    <string name="settings_voice_upload_desc">The most one camera or screen sends in total, split between its viewers.</string>
+    <string name="settings_voice_upload_none">No limit</string>
+    <string name="settings_voice_upload_mbps">%1$d Mbps</string>
+    <string name="settings_voice_stream_quality">Default stream quality</string>
+    <string name="settings_voice_stream_quality_desc">Used for screen shares unless the share dialog picks another.</string>
 </resources>

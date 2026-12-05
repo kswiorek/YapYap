@@ -12,12 +12,14 @@ import dev.onvoid.webrtc.media.audio.AudioDeviceModuleBase
 import dev.onvoid.webrtc.media.audio.CustomAudioSource
 import dev.onvoid.webrtc.media.audio.HeadlessAudioDeviceModule
 import dev.onvoid.webrtc.media.video.VideoBufferConverter
+import dev.onvoid.webrtc.media.video.VideoContentHint
 import dev.onvoid.webrtc.media.video.VideoCaptureCapability
 import dev.onvoid.webrtc.media.video.VideoDesktopSource
 import dev.onvoid.webrtc.media.video.VideoDevice
 import dev.onvoid.webrtc.media.video.VideoDeviceSource
 import dev.onvoid.webrtc.media.video.VideoFrameBuffer
 import dev.onvoid.webrtc.media.video.VideoTrackSink
+import dev.onvoid.webrtc.media.video.codec.HardwareVideoEncoderFactory
 import dev.onvoid.webrtc.media.video.desktop.DesktopCapturer
 import dev.onvoid.webrtc.media.video.desktop.ScreenCapturer
 import dev.onvoid.webrtc.media.video.desktop.WindowCapturer
@@ -54,7 +56,13 @@ internal class JvmMediaNative(
     private val audioModule: AudioDeviceModuleBase,
     private val config: MediaConfig,
 ) : MediaNative {
-    internal val factory = PeerConnectionFactory(audioModule)
+    // Hardware encoders where the GPU has them, software where it does not (docs/av/design.md §9).
+    private val videoEncoders = HardwareVideoEncoderFactory()
+
+    internal val factory: PeerConnectionFactory = PeerConnectionFactory.builder()
+        .setAudioDeviceModule(audioModule)
+        .setVideoEncoderFactory(videoEncoders)
+        .build()
 
     // Desktop sound for screen shares; null where this OS has none.
     private val desktopAudio = DesktopAudioCapture.forThisPlatform(config)
@@ -119,24 +127,30 @@ internal class JvmMediaNative(
             capturer.dispose()
         }
 
-    override suspend fun openVideo(device: MediaDeviceId, quality: CaptureQuality): WebRtcMedia.VideoTrack =
+    override suspend fun openVideo(device: MediaDeviceId, format: VideoFormat): WebRtcMedia.VideoTrack =
         withContext(Dispatchers.IO) {
             when (device.value.substringBefore(':')) {
-                "camera" -> openCamera(device, quality)
-                "screen", "window" -> openScreen(device, quality)
+                "camera" -> openCamera(device, format)
+                "screen", "window" -> openScreen(device, format)
                 else -> throw MediaDeviceGoneException(device)
             }
         }
 
-    private fun openCamera(device: MediaDeviceId, quality: CaptureQuality): WebRtcMedia.VideoTrack {
+    override fun hardwareVideoCodecs(): Set<VideoCodec> =
+        videoEncoders.hardwareCodecs.mapNotNull { info ->
+            VideoCodec.entries.firstOrNull { it.name.equals(info.name, ignoreCase = true) }
+        }.toSet()
+
+    private fun openCamera(device: MediaDeviceId, format: VideoFormat): WebRtcMedia.VideoTrack {
         val camera = MediaDevices.getVideoCaptureDevices().firstOrNull { it.toMediaDevice(MediaDeviceKind.CAMERA).id == device }
             ?: throw MediaDeviceGoneException(device)
         val source = VideoDeviceSource()
         try {
             source.setVideoCaptureDevice(camera)
-            source.setVideoCaptureCapability(captureFormat(camera, quality))
+            source.setVideoCaptureCapability(captureFormat(camera, format))
             source.start()
             val track = factory.createVideoTrack(MediaRole.CAMERA.trackId, source)
+                .apply { setContentHint(VideoContentHint.MOTION) }
             return JvmVideoTrack(track, onDispose = {
                 release(track)
                 source.stop()
@@ -152,7 +166,7 @@ internal class JvmMediaNative(
      * A screen or window still listed; on Wayland, starting it opens the portal dialog. The Wayland placeholder gets
      * a new id with every listing, so a picked placeholder opens as the one listed now.
      */
-    private fun openScreen(device: MediaDeviceId, quality: CaptureQuality): WebRtcMedia.VideoTrack {
+    private fun openScreen(device: MediaDeviceId, format: VideoFormat): WebRtcMedia.VideoTrack {
         val kind = if (device.value.startsWith("window:")) MediaDeviceKind.WINDOW else MediaDeviceKind.SCREEN
         val current = screens().filter { it.kind == kind }
         val listed = current.firstOrNull { it.id == device }
@@ -165,10 +179,11 @@ internal class JvmMediaNative(
             val source = VideoDesktopSource()
             val opened = try {
                 source.setSourceId(listed.id.value.substringAfter(':').toLong(), kind == MediaDeviceKind.WINDOW)
-                source.setFrameRate(quality.frameRate)
-                source.setMaxFrameSize(quality.width, quality.height)
+                source.setFrameRate(format.frameRate)
+                format.maxSize?.let { source.setMaxFrameSize(it.width, it.height) }
                 source.start()
                 val track = factory.createVideoTrack(MediaRole.SCREEN.trackId, source)
+                    .apply { setContentHint(VideoContentHint.DETAIL) }
                 JvmVideoTrack(track, onDispose = {
                     release(track)
                     source.stop()
@@ -208,14 +223,17 @@ internal class JvmMediaNative(
     }
 
     /**
-     * The camera's largest format no bigger than [quality], at the highest frame rate up to [quality]'s; [quality]
-     * itself when the camera lists none that fits (libwebrtc then picks the nearest).
+     * The camera's largest format no bigger than [format]'s size, at the highest frame rate up to [format]'s; the size
+     * itself when the camera lists none that fits (libwebrtc then picks the nearest). A camera without a size asked
+     * for is captured at 720p.
      */
-    private fun captureFormat(camera: VideoDevice, quality: CaptureQuality): VideoCaptureCapability =
-        MediaDevices.getVideoCaptureCapabilities(camera)
-            .filter { it.width <= quality.width && it.height <= quality.height && it.frameRate <= quality.frameRate }
+    private fun captureFormat(camera: VideoDevice, format: VideoFormat): VideoCaptureCapability {
+        val size = format.maxSize ?: VideoSize(1280, 720)
+        return MediaDevices.getVideoCaptureCapabilities(camera)
+            .filter { it.width <= size.width && it.height <= size.height && it.frameRate <= format.frameRate }
             .maxWithOrNull(compareBy<VideoCaptureCapability> { it.width * it.height }.thenBy { it.frameRate })
-            ?: VideoCaptureCapability(quality.width, quality.height, quality.frameRate)
+            ?: VideoCaptureCapability(size.width, size.height, format.frameRate)
+    }
 
     override fun setRecordingDevice(device: MediaDeviceId?, active: Boolean) {
         val chosen = audioDevice(device, MediaDeviceKind.MIC, MediaDevices.getAudioCaptureDevices())

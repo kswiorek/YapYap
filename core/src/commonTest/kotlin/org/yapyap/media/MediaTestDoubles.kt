@@ -58,8 +58,8 @@ internal class FakeMediaNative : MediaNative {
     /** Set by a test to make [openVideo] fail as a camera another program holds would. */
     var cameraFails: Boolean = false
 
-    /** Every [openVideo] call as (device, quality), in call order. */
-    val cameraOpens = mutableListOf<Pair<MediaDeviceId, CaptureQuality>>()
+    /** Every [openVideo] call as (device, format), in call order. */
+    val cameraOpens = mutableListOf<Pair<MediaDeviceId, VideoFormat>>()
 
     /** The video tracks [openVideo] handed out, in order. */
     val openedCameras = mutableListOf<FakeTrack>()
@@ -78,8 +78,8 @@ internal class FakeMediaNative : MediaNative {
     /** Set by a test to hold [openVideo] until it completes. */
     var cameraGate: CompletableDeferred<Unit>? = null
 
-    override suspend fun openVideo(device: MediaDeviceId, quality: CaptureQuality): WebRtcMedia.VideoTrack {
-        cameraOpens += device to quality
+    override suspend fun openVideo(device: MediaDeviceId, format: VideoFormat): WebRtcMedia.VideoTrack {
+        cameraOpens += device to format
         cameraGate?.await()
         if (cameraGone) throw MediaDeviceGoneException(device)
         if (cameraFails) throw IllegalStateException("camera busy")
@@ -87,6 +87,11 @@ internal class FakeMediaNative : MediaNative {
         if (screenPickCancelled) throw ScreenPickCancelledException()
         return FakeTrack("camera", WebRtcMedia.TrackType.VIDEO).also { openedCameras += it }
     }
+
+    /** The codecs [hardwareVideoCodecs] reports; set by a test. */
+    var hardware: Set<VideoCodec> = emptySet()
+
+    override fun hardwareVideoCodecs(): Set<VideoCodec> = hardware
 
     /** What [audioApps] lists; set by a test. */
     var audioAppList: List<AudioApp> = emptyList()

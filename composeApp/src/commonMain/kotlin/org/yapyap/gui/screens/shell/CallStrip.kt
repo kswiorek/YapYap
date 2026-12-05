@@ -73,6 +73,7 @@ import org.yapyap.gui.components.YapContextMenu
 import org.yapyap.gui.media.ShowVideo
 import org.yapyap.gui.media.Video
 import org.yapyap.gui.media.VideoView
+import org.yapyap.gui.prefs.StreamQuality
 import org.yapyap.gui.state.CallVideoKey
 import org.yapyap.gui.state.Speaking
 import org.yapyap.gui.theme.YapRadius
@@ -350,9 +351,11 @@ fun CallStrip(
         ScreenPickerDialog(
             load = screens.list,
             loadAudioApps = if (screens.oneApp()) screens.listAudioApps else null,
-            onPick = { device, app ->
+            saved = screens.savedQuality(),
+            hardwareEncoding = screens.hardwareEncoding(),
+            onPick = { device, app, quality ->
                 picking = false
-                screens.share(device, app)
+                screens.share(device, app, quality)
             },
             onDismiss = { picking = false },
         )
@@ -365,7 +368,11 @@ class CallScreens(
     val listAudioApps: suspend () -> List<AudioApp>,
     /** True when the share asks which app's sound to send along (the saved stream sound is one app). */
     val oneApp: () -> Boolean,
-    val share: (MediaDeviceId, AudioAppId?) -> Unit,
+    /** The screen share quality saved as the default, where the share dialog starts. */
+    val savedQuality: () -> StreamQuality,
+    /** True when this device encodes video in hardware; the share dialog warns about the high choices otherwise. */
+    val hardwareEncoding: () -> Boolean,
+    val share: (MediaDeviceId, AudioAppId?, StreamQuality) -> Unit,
     val stop: () -> Unit,
     val watch: (AccountId) -> Unit,
     val stopWatching: (AccountId) -> Unit,

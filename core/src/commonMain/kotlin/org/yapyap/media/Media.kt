@@ -21,11 +21,17 @@ public interface Media {
 
     /**
      * Opens [device], a [MediaDeviceKind.CAMERA] from [devices] or a screen or window from [listScreens], captured at
-     * [quality] (for a screen, the largest frame size and the frame rate). The source is the caller's
+     * [format] (for a screen, the largest frame size and the frame rate). The source is the caller's
      * until it hands it to a call (`CallService.publish`), which then closes it; a preview-only source the caller
      * closes itself ([close]).
      */
-    public suspend fun open(device: MediaDeviceId, quality: CaptureQuality): OpenResult
+    public suspend fun open(device: MediaDeviceId, format: VideoFormat): OpenResult
+
+    /** The codecs this device's GPU encodes; empty where every video is encoded in software. */
+    public fun hardwareVideoCodecs(): Set<VideoCodec>
+
+    /** How video is sent from now on: the codecs to prefer and the upload budget; applies to the next track sent. */
+    public fun setVideoSettings(settings: VideoSettings)
 
     /**
      * The apps playing sound now, YapYap left out: the choices for [DesktopAudio.App]. Empty where the platform

@@ -6,20 +6,29 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.yapyap.gui.prefs.CodecChoice
 import org.yapyap.gui.prefs.StreamAudio
+import org.yapyap.gui.prefs.StreamFrameRate
+import org.yapyap.gui.prefs.StreamQuality
+import org.yapyap.gui.prefs.StreamResolution
 import org.yapyap.gui.prefs.UiPreferencesController
 import org.yapyap.gui.prefs.VoicePrefs
+import org.yapyap.gui.prefs.videoSettings
 import org.yapyap.media.AudioApp
 import org.yapyap.media.AudioAppId
 import org.yapyap.media.AudioOptions
-import org.yapyap.media.CaptureQuality
+import org.yapyap.media.Bitrate
 import org.yapyap.media.DesktopAudio
 import org.yapyap.media.Media
 import org.yapyap.media.MediaDevice
 import org.yapyap.media.MediaDeviceId
 import org.yapyap.media.MicTest
 import org.yapyap.media.OpenResult
+import org.yapyap.media.VideoCodec
+import org.yapyap.media.VideoFormat
 import org.yapyap.media.VideoFrame
+import org.yapyap.media.VideoSettings
+import org.yapyap.media.VideoSize
 import org.yapyap.media.VideoSubscription
 import org.yapyap.orchestrator.runtime.call.AudioLevels
 import org.yapyap.orchestrator.runtime.call.CallParticipant
@@ -127,6 +136,15 @@ class CallControllerTest {
         /** What [open] answers, for the screen being shared. */
         var screenResult: OpenResult = OpenResult.Failed
 
+        /** Every format a device was opened at, in order. */
+        val openedFormats = mutableListOf<VideoFormat>()
+
+        /** The codecs the GPU encodes; set it to test the share dialog's warning. */
+        var hardwareCodecs: Set<VideoCodec> = emptySet()
+
+        /** Every video setting handed to the core, in order. */
+        val videoSettings = mutableListOf<VideoSettings>()
+
         /** What [openDesktopAudio] answers. */
         var soundResult: OpenResult = OpenResult.Failed
 
@@ -139,7 +157,16 @@ class CallControllerTest {
 
         override suspend fun listAudioApps(): List<AudioApp> = emptyList()
 
-        override suspend fun open(device: MediaDeviceId, quality: CaptureQuality): OpenResult = screenResult
+        override suspend fun open(device: MediaDeviceId, format: VideoFormat): OpenResult {
+            openedFormats += format
+            return screenResult
+        }
+
+        override fun hardwareVideoCodecs(): Set<VideoCodec> = hardwareCodecs
+
+        override fun setVideoSettings(settings: VideoSettings) {
+            videoSettings += settings
+        }
 
         override suspend fun openDesktopAudio(target: DesktopAudio): OpenResult {
             desktopTargets += target
@@ -482,6 +509,50 @@ class CallControllerTest {
     }
 
     @Test
+    fun start_savedVideoPrefs_handsVideoSettingsToMedia() = runTest {
+        val media = RecordingMedia()
+        val prefs = newPrefs()
+        prefs.updateVoice { copy(screenCodec = CodecChoice.AV1, uploadBudgetMbps = 4) }
+        startController(newController(RecordingCallService(), media, prefs))
+
+        assertEquals(
+            listOf(VideoSettings(screenCodec = VideoCodec.AV1, uploadBudget = Bitrate(4_000_000))),
+            media.videoSettings,
+        )
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test
+    fun shareScreen_noQualityGiven_opensSavedStreamFormat() = runTest {
+        val service = RecordingCallService()
+        service.current.value = call()
+        val media = RecordingMedia()
+        media.screenResult = OpenResult.Cancelled
+        val prefs = newPrefs()
+        prefs.updateVoice { copy(streamResolution = StreamResolution.P720, streamFrameRate = StreamFrameRate.FPS_15) }
+        newController(service, media, prefs).shareScreen(MediaDeviceId("screen-1"))
+        runCurrent()
+
+        assertEquals(listOf(VideoFormat(VideoSize(1280, 720), 15)), media.openedFormats)
+    }
+
+    @Test
+    fun shareScreen_qualityGiven_opensItAndSavesItAsDefault() = runTest {
+        val service = RecordingCallService()
+        service.current.value = call()
+        val media = RecordingMedia()
+        media.screenResult = OpenResult.Cancelled
+        val prefs = newPrefs()
+        val quality = StreamQuality(StreamResolution.SOURCE, StreamFrameRate.FPS_60)
+        newController(service, media, prefs).shareScreen(MediaDeviceId("screen-1"), quality = quality)
+        runCurrent()
+
+        assertEquals(listOf(VideoFormat(null, 60)), media.openedFormats)
+        assertEquals(StreamResolution.SOURCE, prefs.prefs.value.voice.streamResolution)
+        assertEquals(StreamFrameRate.FPS_60, prefs.prefs.value.voice.streamFrameRate)
+    }
+
+    @Test
     fun shareScreen_pickerDismissed_publishesNothingAndSaysNothing() = runTest {
         val service = RecordingCallService()
         service.current.value = call()
@@ -697,5 +768,16 @@ class CallControllerTest {
         assertNull(controller.focused.value)
         assertNull(controller.fullView.value)
         assertEquals(emptySet<CallVideoKey>(), controller.poppedOut.value)
+    }
+
+    @Test
+    fun videoSettings_codecAndBudget_mapToCoreTypes() {
+        val prefs = VoicePrefs(cameraCodec = CodecChoice.VP8, screenCodec = CodecChoice.AUTO, uploadBudgetMbps = 8)
+
+        assertEquals(
+            VideoSettings(cameraCodec = VideoCodec.VP8, screenCodec = null, uploadBudget = Bitrate(8_000_000)),
+            prefs.videoSettings(),
+        )
+        assertEquals(VideoSettings(), VoicePrefs().videoSettings())
     }
 }

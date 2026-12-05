@@ -195,6 +195,8 @@ private fun ShellContent(
             calls::listScreens,
             calls::listAudioApps,
             calls::shareOneApp,
+            calls::savedStreamQuality,
+            calls::hardwareEncoding,
             calls::shareScreen,
             calls::stopSharing,
             calls::watchStream,

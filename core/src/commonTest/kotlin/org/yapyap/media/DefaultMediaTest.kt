@@ -160,7 +160,7 @@ class DefaultMediaTest {
         val native = FakeMediaNative().apply { cameraGate = gate }
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
         val source = assertNotNull(media.openMic(AudioOptions()))
-        launch { media.open(MediaDeviceId("camera-1"), CaptureQuality.SD) }
+        launch { media.open(MediaDeviceId("camera-1"), VideoFormat.CAMERA_360P) }
         runCurrent()
 
         media.setSourceEnabled(source, false)
@@ -401,11 +401,11 @@ class DefaultMediaTest {
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
         val device = MediaDeviceId("camera-1")
 
-        val result = media.open(device, CaptureQuality.HD)
+        val result = media.open(device, VideoFormat.CAMERA_720P)
 
         val opened = assertIs<OpenResult.Opened>(result)
         assertSame(native.openedCameras.single(), media.local(opened.source))
-        assertEquals(listOf(device to CaptureQuality.HD), native.cameraOpens)
+        assertEquals(listOf(device to VideoFormat.CAMERA_720P), native.cameraOpens)
     }
 
     @Test
@@ -413,7 +413,7 @@ class DefaultMediaTest {
         val native = FakeMediaNative().apply { cameraGone = true }
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
 
-        val result = media.open(MediaDeviceId("camera-1"), CaptureQuality.SD)
+        val result = media.open(MediaDeviceId("camera-1"), VideoFormat.CAMERA_360P)
 
         assertEquals(OpenResult.DeviceGone, result)
         assertTrue(native.openedCameras.isEmpty())
@@ -424,7 +424,7 @@ class DefaultMediaTest {
         val native = FakeMediaNative().apply { cameraFails = true }
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
 
-        val result = media.open(MediaDeviceId("camera-1"), CaptureQuality.SD)
+        val result = media.open(MediaDeviceId("camera-1"), VideoFormat.CAMERA_360P)
 
         assertEquals(OpenResult.Failed, result)
         assertTrue(native.openedCameras.isEmpty())
@@ -435,7 +435,7 @@ class DefaultMediaTest {
         val native = FakeMediaNative().apply { cameraNativeError = true }
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
 
-        val result = media.open(MediaDeviceId("camera-1"), CaptureQuality.SD)
+        val result = media.open(MediaDeviceId("camera-1"), VideoFormat.CAMERA_360P)
 
         assertEquals(OpenResult.Failed, result)
         assertNotNull(media.openMic(AudioOptions()))
@@ -446,7 +446,7 @@ class DefaultMediaTest {
         val gate = CompletableDeferred<Unit>()
         val native = FakeMediaNative().apply { cameraGate = gate }
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
-        val opening = launch { media.open(MediaDeviceId("camera-1"), CaptureQuality.SD) }
+        val opening = launch { media.open(MediaDeviceId("camera-1"), VideoFormat.CAMERA_360P) }
         runCurrent()
 
         opening.cancel()
@@ -460,7 +460,7 @@ class DefaultMediaTest {
     fun showVideo_openCamera_addsARenderer_andCloseRemovesIt() = runTest {
         val native = FakeMediaNative()
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
-        val source = assertIs<OpenResult.Opened>(media.open(MediaDeviceId("camera-1"), CaptureQuality.SD)).source
+        val source = assertIs<OpenResult.Opened>(media.open(MediaDeviceId("camera-1"), VideoFormat.CAMERA_360P)).source
         val camera = native.openedCameras.single()
 
         val shown = assertNotNull(media.showVideo(source) {})
@@ -477,7 +477,7 @@ class DefaultMediaTest {
     fun showVideo_sourceClosed_removesTheRendererBeforeTheTrackCloses() = runTest {
         val native = FakeMediaNative()
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
-        val source = assertIs<OpenResult.Opened>(media.open(MediaDeviceId("camera-1"), CaptureQuality.SD)).source
+        val source = assertIs<OpenResult.Opened>(media.open(MediaDeviceId("camera-1"), VideoFormat.CAMERA_360P)).source
         val camera = native.openedCameras.single()
         val shown = assertNotNull(media.showVideo(source) {})
 
@@ -514,7 +514,7 @@ class DefaultMediaTest {
         val native = FakeMediaNative().apply { screenPickCancelled = true }
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
 
-        assertEquals(OpenResult.Cancelled, media.open(MediaDeviceId("screen:0"), CaptureQuality.FHD))
+        assertEquals(OpenResult.Cancelled, media.open(MediaDeviceId("screen:0"), VideoFormat(VideoSize(1920, 1080), 30)))
     }
 
     @Test
@@ -562,7 +562,7 @@ class DefaultMediaTest {
     fun close_openedCamera_closesTheTrackAndForgetsIt() = runTest {
         val native = FakeMediaNative()
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
-        val source = assertIs<OpenResult.Opened>(media.open(MediaDeviceId("camera-1"), CaptureQuality.SD)).source
+        val source = assertIs<OpenResult.Opened>(media.open(MediaDeviceId("camera-1"), VideoFormat.CAMERA_360P)).source
         val track = native.openedCameras.single()
 
         media.close(source)
@@ -573,12 +573,54 @@ class DefaultMediaTest {
     }
 
     @Test
+    fun encoding_openCamera_followsFormatAndSettings() = runTest {
+        val native = FakeMediaNative().apply { hardware = setOf(VideoCodec.H264, VideoCodec.AV1) }
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+        val source = assertIs<OpenResult.Opened>(media.open(MediaDeviceId("camera-1"), VideoFormat.CAMERA_720P)).source
+
+        val encoding = assertNotNull(media.encoding(source))
+
+        assertEquals(listOf("video/AV1"), encoding.codecs)
+        assertEquals(1_500_000, encoding.maxBitrateBps)
+        assertEquals(30, encoding.maxFrameRate)
+        assertNull(encoding.budgetBps)
+    }
+
+    @Test
+    fun encoding_afterSetVideoSettings_usesNewCodec() = runTest {
+        val media = DefaultMedia(FakeMediaNative(), backgroundScope, EmptyCoroutineContext)
+        val source = assertIs<OpenResult.Opened>(media.open(MediaDeviceId("camera-1"), VideoFormat.CAMERA_360P)).source
+
+        media.setVideoSettings(VideoSettings(cameraCodec = VideoCodec.VP9))
+
+        assertEquals(listOf("video/VP9"), assertNotNull(media.encoding(source)).codecs)
+    }
+
+    @Test
+    fun encoding_closedSource_isNull() = runTest {
+        val media = DefaultMedia(FakeMediaNative(), backgroundScope, EmptyCoroutineContext)
+        val source = assertIs<OpenResult.Opened>(media.open(MediaDeviceId("camera-1"), VideoFormat.CAMERA_360P)).source
+
+        media.close(source)
+
+        assertNull(media.encoding(source))
+    }
+
+    @Test
+    fun encoding_micSource_isNull() = runTest {
+        val media = DefaultMedia(FakeMediaNative(), backgroundScope, EmptyCoroutineContext)
+        val source = assertNotNull(media.openMic(AudioOptions()))
+
+        assertNull(media.encoding(source))
+    }
+
+    @Test
     fun open_afterStop_returnsFailed() = runTest {
         val native = FakeMediaNative()
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
         media.stop()
 
-        val result = media.open(MediaDeviceId("camera-1"), CaptureQuality.SD)
+        val result = media.open(MediaDeviceId("camera-1"), VideoFormat.CAMERA_360P)
         runCurrent()
 
         assertEquals(OpenResult.Failed, result)

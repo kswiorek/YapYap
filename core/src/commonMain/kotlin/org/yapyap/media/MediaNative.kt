@@ -30,13 +30,17 @@ internal interface MediaNative : AutoCloseable {
 
     /**
      * Opens [device], a camera from [devices] or a screen or window from [screens], as a local video track on the
-     * engine's factory, whose id is the role's ([org.yapyap.protocol.envelopes.MediaRole.CAMERA] or `SCREEN`):
-     * a camera at its closest format at or below [quality], a screen at most [quality]'s size and frame rate.
+     * engine's factory, whose id is the role's ([org.yapyap.protocol.envelopes.MediaRole.CAMERA] or `SCREEN`), with
+     * the role's content hint (motion for a camera, detail for a screen): a camera at its closest format at or below
+     * [format], a screen at most [format]'s size and frame rate.
      * Closing the track stops the capture. A screen behind the system's picker (Wayland) returns once the user picked
      * one, throwing [ScreenPickCancelledException] when they dismissed it. Throws [MediaDeviceGoneException] when
      * [device] is not there any more, and otherwise when it cannot be opened.
      */
-    suspend fun openVideo(device: MediaDeviceId, quality: CaptureQuality): WebRtcMedia.VideoTrack
+    suspend fun openVideo(device: MediaDeviceId, format: VideoFormat): WebRtcMedia.VideoTrack
+
+    /** The codecs the engine's encoder factory encodes on the GPU here; empty without hardware encoders. */
+    fun hardwareVideoCodecs(): Set<VideoCodec>
 
     /** The apps playing sound now, our own process left out; blocks on the audio system. Empty without capture. */
     fun audioApps(): List<AudioApp>
