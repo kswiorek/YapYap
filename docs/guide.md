@@ -418,8 +418,9 @@ Not done yet:
   each room's call, ringing, join and leave) and so does the call log (`Call` DAG nodes, read into
   `MessageDisplayItem.Call`); calls carry audio with device choice, mute, deafen, push-to-talk and a speaking
   indicator; camera and screen share (with desktop sound) work on the desktop, behind the `voice`/`video`/
-  `screenShare` capabilities (on). Per-user volume waits on webrtc-java (TODO [AV user volume]); mobile media is
-  not built yet, so the mobile call UI is knowingly inert until it is.
+  `screenShare` capabilities (on). Left for the branch ([`av/plan.md`](av/plan.md) 3.14–3.17), on webrtc-java
+  1.0.2: per-user volume, the stream viewer (focus, full view, pop-out), encoder tuning and voice activity. Mobile
+  media is not built yet, so the mobile call UI is knowingly inert until it is.
 - Mobile: push and background behavior, network monitoring on Android/iOS.
 - `file/design.md` rewritten on seals and hops ([`envelope-redesign.md`](envelope-redesign.md) is the
   newer decision where they differ).

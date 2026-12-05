@@ -1,9 +1,8 @@
 # AV streams — implementation plan
 
 Status: rough plan (2026-12-03); phase 1 and the phase 2 rewrite implemented on `webrtc-rewrite` (2026-12-03),
-pending the manual desktop large-file run; WebRTC health implemented; phase 3 steps 3.1–3.6 implemented (3.5's two-node
-desktop check waits for audio, 3.9) on
-`av-streams` (2026-12-03). How the codebase gets from today to the AV
+pending the manual desktop large-file run; WebRTC health implemented; phase 3 steps 3.1–3.13 implemented on `av-streams`
+(2026-12-05); 3.14–3.17, planned 2026-12-05, finish the branch. How the codebase gets from today to the AV
 design in [`design.md`](design.md).
 Three phases, each its own change that leaves the app working: a refactor that changes no behaviour, the WebRTC
 backend (rewritten without behaviour change, then made healthy), then the feature. Detail is worked out per phase when
@@ -247,8 +246,98 @@ main class), not just our process: a second instance playing the share fed it ba
 one process tree can be excluded, so a second instance there is still captured). A dismissed Wayland portal is
 `OpenResult.Cancelled` (its D-Bus answer, or a first frame for a pick), so nothing is published.
 
+### Finishing the branch
+
+What 3.1–3.13 left for later, except advanced capture and mobile. Most of it waited on webrtc-java 0.16, the line
+Ktor's JVM engine is built on. webrtc-java 1.0.2 has what was missing: per-track volume
+(`AudioTrack.setVolume`), native voice activity detection (`PeerConnectionFactory.addVoiceActivityListener`),
+video content hints, degradation preference and hardware encoders (`HardwareVideoEncoderFactory`). It is
+binary-compatible with Ktor 3.6.2's engine: every webrtc-java member the engine and the core use (312) resolves in
+1.0.2 with the same signature, and the observer interfaces they implement gained only default methods.
+
+**3.14 webrtc-java 1.0.2 and per-user volume** (design §8.3, §13.6). `core` declares webrtc-java 1.0.2, which
+Gradle resolves for Ktor's engine too. Done: all unit tests and the opt-in WebRTC and media tests pass on it. Then:
+
+1. A manual two-node desktop call on 1.0.2: microphone, camera, a screen share through the X11 list and the
+   Wayland portal, with its sound; a large file transfer.
+2. Our workarounds against 0.16, rechecked one at a time against the 1.0 changelog, and removed where the library
+   now covers them: `changingSenders` (0.18 guards `CustomAudioSource`'s sinks), the double-dispose guard in
+   `release` (1.0.0 disposes native objects once), the media queue around video sinks (1.0.0 makes track sinks safe
+   from any thread). A peer connection's native stack leaking on close (`docs/av/code-review-report.md`, W1) is
+   checked again.
+3. `MediaNative.setVolume(track, volume)` over `AudioTrack.setVolume` (0 to 10, 1 as received; mixer gain, so
+   echo cancellation is untouched). `CallService.setUserVolume(account, volume, device)` beside `setUserMuted`,
+   with the same per-device override and held like it (§12.4.6); `setStreamVolume(account, volume)` for a screen
+   share's sound. Volumes are 0 to 2 in the API (200 % in the GUI, as Discord); mute stays apart, so unmuting
+   restores the volume.
+4. GUI: the volume slider in the participant menu, saved per account in `VoicePrefs` like the user mutes.
+
+Done when: unit tests for `CallService` (override order, reapplied on a new stream id) and `DefaultMedia`; the
+two-node call above, with a peer's volume and stream volume changed by ear. TODO [AV user volume] goes.
+
+**3.15 Stream viewer** (design §12.1, §12.4.10). GUI only; Discord's stream window.
+
+1. Watching moves into `CallController`: a stream stays watched while any view shows it, the call view or its
+   own window. Cameras stay watched only while a view shows them (§12.4.4).
+2. Focus: clicking a watched stream or a camera tile makes it the stage, large, with the others in a row below it.
+   Clicking it again goes back to the grid.
+3. Full view: the focused stream over the whole window, like the lightbox for videos: a top bar (name, LIVE,
+   stream volume, stop watching, pop out), Esc closes.
+4. Pop out: the stream in its own OS window, through a GUI `StreamWindows` that both desktop window hosts
+   implement (Compose's `Window`, and a `JFrame` with a `ComposePanel` on Wayland). The call view shows "Shown in
+   a separate window · Bring back" in its place. The window has fullscreen (F11, double-click); closing it brings
+   the stream back; leaving the call or the stream ending closes it. Mobile has no windows, so it has no pop-out:
+   its full view is the whole screen.
+
+Done when: `CallController` tests for watching across views; by hand, on X11 and Wayland: focus, full view, pop
+out, fullscreen, bring back, the stream ending while popped out.
+
+**3.16 Encoder tuning** (design §9, §12.3). TODO [AV tuning].
+
+1. Check first, in an opt-in test and by hand: that a codec preference set on one side lands in the negotiated
+   SDP; what `VideoDesktopSource` reports as content (screen content gets libwebrtc's screen-content mode);
+   whether `setFrameRate`/`setMaxFrameSize` take effect live; that a hardware encoder is picked where present and
+   software is used where not.
+2. `CaptureQuality` becomes a `VideoFormat`: a size cap (or none: the source's own size) and a frame rate, with the
+   camera presets (360p, 720p at 30 fps) and the screen choices (720p, 1080p, 1440p, Source × 15, 30, 60 fps).
+3. Sender tuning per source, kept by `media` beside the track and applied by the transport on `attachTrack` through
+   one platform function over the native sender (like `receiverMid`; iOS stubbed): codec preference (VP8 for
+   cameras, VP9 for screens, the rest after them), max bitrate and frame rate from the format (design §9),
+   degradation preference (screens keep resolution, cameras keep frame rate), and the content hint on the track
+   (`motion` for cameras, `detail` for screens).
+4. Upload budget: an optional cap on what one source sends in total, split over the connections it goes to and
+   applied again when a watcher comes or goes.
+5. Hardware encoding: `MediaNative` builds its factory with `HardwareVideoEncoderFactory` unless the setting says
+   off; it takes effect on the next start.
+6. GUI: "Stream quality" in the share picker (resolution, frame rate; the choice is the next share's default; a
+   warning at 60 fps or Source when hardware encoding is off); Settings → Voice & Video → Advanced: hardware
+   encoding, camera and screen codec, upload budget, default stream quality. All in `VoicePrefs`, handed to the
+   core like the input settings.
+
+Done when: in a two-node share, the stats show the chosen codec, frame-rate cap and bitrate limit, and the sender's
+upload drops when one of two watchers stops watching. TODO [AV tuning] goes.
+
+**3.17 Voice activity** (design §8.3, §12.4.5). TODO [AV voice activity].
+
+1. `MediaNative.voiceActivity(threshold, hangover): Flow<Boolean>` over webrtc-java's native detector: libwebrtc's
+   voice detector, rating every 30 ms of microphone audio after echo cancellation and noise suppression with the
+   probability that it holds a voice, and reporting only when speech starts and stops. Android and iOS have no such
+   listener in their libraries; they fill the same call when mobile media is built.
+2. `media` gates the microphone track on those events, with push-to-talk and mute: the track sends while not
+   muted and, in voice-activity mode, while speech goes on, or in push-to-talk mode, while the key is held.
+   `CallService.setInput` takes the mode and the sensitivity (`VoiceGate`); our own speaking ring follows the
+   gate (`AudioLevels.selfSpeaking`).
+3. The mic test runs the same gate: `MicTest.speaking`, and playback lets through only what the gate lets through.
+4. GUI: the input mode (voice activity or push-to-talk) replaces the push-to-talk switch; voice activity has
+   "Automatically determine sensitivity" (on: the detector's default threshold) and, off, a sensitivity slider
+   beside the mic test's meter and its speech light.
+
+Done when: unit tests for the gate with mute and push-to-talk; in a two-node call, speech passes, keyboard and fan
+noise do not, the first syllable is not lost, and the slider works live in the mic test. TODO [AV voice activity]
+goes: received audio keeps the fixed speaking threshold, since a gated peer sends silence.
+
 ### Later
 
-TODO [AV tuning] (codecs, content hint, degradation, `maxBitrate`), the voice-activity threshold, the pushed video
-source with Tablet capture, mobile `media`, TODO [iOS screen share], encoded input and hardware encoding, TURN on
-relay nodes, SFU, moderation (server mute, move, disconnect), stage channels.
+The pushed video source with Tablet capture, mobile `media`, TODO [iOS screen share], encoded input, changing a
+share's quality while it is live, TURN on relay nodes, SFU, moderation (server mute, move, disconnect), stage
+channels.

@@ -1,6 +1,6 @@
 # AV streams — design draft
 
-Status: draft (2026-12-02, updated 2026-12-03). Records what has been agreed so far for voice/video calls, screen
+Status: draft (2026-12-02, updated 2026-12-05). Records what has been agreed so far for voice/video calls, screen
 sharing, call presence, the call log and the call API. Not yet the design of record; §13 lists what is still open. Every
 wire
 type, field and table below has to justify itself: if another part of the design already covers it, it is left
@@ -34,6 +34,9 @@ parallel with the large-file direct channel path.
   renegotiation over data channels, repairs broken sessions and restarts ICE on network changes ([
   `../webrtc-health.md`](../webrtc-health.md)); it has no media tracks yet. Today it builds its engine at
   `start` and closes it at `stop`; §8.1 changes that.
+- Ktor's JVM engine is built on webrtc-java 0.16; the core lifts it to 1.0.2, which is binary-compatible with it
+  and adds what §8.3 and §9 need (per-track volume, voice activity detection, content hints, degradation
+  preference, hardware encoders), all reached through the native objects (`getNative()`), never through Ktor.
 - What Ktor gives media (checked against its source):
     - common: `addTrack` and `RtpSender` (`replaceTrack`, `get`/`setParameters`), remote `trackEvents`,
       `Track.enable`, `restartIce()`, statistics as untyped maps;
@@ -288,9 +291,10 @@ native objects behind them stay here. It is two parts:
   internal interface MediaNative : AutoCloseable {
       val engine: WebRtcEngine                                          // built around its own factory
       fun devices(): Flow<List<MediaDevice>>                            // mic, camera, screen/window, speaker
-      suspend fun openTrack(device: MediaDevice, quality: CaptureQuality): WebRtcMedia.Track
+      suspend fun openTrack(device: MediaDevice, format: VideoFormat): WebRtcMedia.Track
       fun setPlayoutDevice(device: MediaDevice)
       fun setVolume(track: WebRtcMedia.AudioTrack, volume: Double)      // per-user volume
+      fun voiceActivity(threshold: Double, hangover: Duration): Flow<Boolean> // speech in the microphone (§8.3)
   }
   ```
 
@@ -336,7 +340,7 @@ by id (`Media.showVideo`, §8.5), so `:composeApp` does not depend on ktor-clien
 - **Consent** happens inside `openTrack` on every platform: the Wayland portal and macOS already work that way;
   on Android, `MediaNative` launches the `MediaProjection` consent itself through an activity hook that the
   Android `Platform` receives as an input (an app input, like `Context`).
-- Cameras and microphones come from the library on every platform; `CaptureQuality` picks the capture format.
+- Cameras and microphones come from the library on every platform; `VideoFormat` picks the capture format.
 
 ### 8.3 Audio
 
@@ -346,12 +350,18 @@ module, libwebrtc's echo cancellation works, and remote audio is mixed for free.
 - Device choice: `devices()` lists inputs and outputs; `setPlayoutDevice` (an ADM device on desktop, OS routing
   on mobile). The audio module has one input and one output, so the microphone is chosen for every microphone
   track at once (`CallService.setInput`, which switches a running capture over), not per `open`.
-- Per-user volume: `setVolume` on the remote track (not on the desktop yet, §13.6); per-user mute and gating:
-  `enable` on the remote track. Mute and push-to-talk: `enable` on the local track. Deafen:
-  disabling the remote audio tracks. All of these are driven by `CallService` through `media`'s `CallMedia` (§12.4),
-  never by the GUI directly.
+- Per-user volume: `setVolume` on the remote track, the mixer's gain for that stream, so echo cancellation still
+  hears what plays; per-user mute and gating: `enable` on the remote track. Mute, push-to-talk and voice activity:
+  `enable` on the local track. Deafen: disabling the remote audio tracks. All of these are driven by
+  `CallService` through `media`'s `CallMedia` (§12.4), never by the GUI directly.
 - Processing: echo cancellation, noise suppression and automatic gain control are options on `open` (Ktor's
   `AudioTrackConstraints` already carries them).
+- Voice activity: libwebrtc's voice detector rates every 30 ms of the microphone, after echo cancellation and noise
+  suppression, with the probability that it holds a voice; `voiceActivity` reports when speech starts and ends
+  (a threshold on that probability, and a hangover that bridges the pauses between words). `media` sends the
+  microphone only while speech goes on, unless push-to-talk is the mode (§12.4.5). Gating on events from the
+  capture thread loses no syllable, which polling a level would. Android's and iOS's libraries have no such
+  detector; they fill the same call when mobile media is built.
 - Speaking indicator: the GUI's, from the `audioLevel` the core reports (statistics parser,
   [`../webrtc-health.md`](../webrtc-health.md) §3),
   common code.
@@ -420,23 +430,31 @@ estimate and so its own encoder. A pre-encoded stream cannot follow any of that 
 
 ## 9. Encoding and performance
 
-- webrtc-java 0.16 (the line Ktor's JVM engine is built on) on Linux ships **software** encoders only: VP8, VP9,
-  OpenH264, AV1 (libaom); decoders VP8, VP9, OpenH264, dav1d. The encoder set is fixed in the native library.
-  Mobile libraries already include hardware encoders.
-- In a mesh, each sender encodes once per viewer.
-- **Now:** software encoding with libwebrtc's defaults and built-in CPU adaptation, plus watch-to-subscribe and a
-  viewer cap.
-- **TODO [AV tuning]:** codec per kind (VP8 for camera; VP9 or H.264 in screen-content mode for screens), screen
-  tracks marked as detail/text content, "maintain resolution" degradation, capped frame rate and per-viewer
-  `maxBitrate`. None of these is in Ktor's common API (codec preference needs transceivers; content hint,
-  degradation preference and encodings need the native sender or track), so they need a common interface with
-  native leaves. Designed after the main media work.
-- **Later:** a webrtc-java fork (or upstream change) adding an encoder-factory hook, giving an **encoded
-  input** path: one encode shared by every viewer, and hardware encoders (VA-API, NVENC, …). The Tablet
-  project's capture (kmsgrab, x11grab, NvFBC, screen listing via `kscreen-doctor`, fallback chain) is reused as a
-  capture provider (§8.4); its encoding moves from the ffmpeg CLI to a library, because WebRTC needs on-demand
-  keyframes and runtime bitrate changes. Not built until needed.
-- GStreamer `webrtcbin` is the fallback if the fork turns out impractical.
+- webrtc-java 1.0.2 has libwebrtc's **software** encoders (VP8, VP9, OpenH264, AV1) and **hardware** ones
+  (`HardwareVideoEncoderFactory`: VA-API on Linux, NVENC, Media Foundation on Windows, VideoToolbox on macOS),
+  falling back to software where a hardware encoder is missing or fails. libwebrtc alone has no desktop hardware
+  encoders (Chrome's are in Chromium, not in libwebrtc), so 0.16 had only the software ones. Mobile libraries
+  include hardware encoders.
+- In a mesh, each sender encodes once per viewer. Hardware makes that cheap, but consumer GPUs cap the encodes
+  running at once.
+- **Capture format** (`VideoFormat`, §12.3): a size cap, or none (the source's own size), and a frame rate. Cameras
+  360p or 720p at 30 fps; screens 720p, 1080p, 1440p or Source at 15, 30 or 60 fps, chosen in the share picker.
+  Changing it while live is not offered: stop and share again.
+- **Sender tuning per source**, kept by `media` beside the track and applied by the transport when it attaches the
+  track, through one platform function over the native sender and transceiver (as `receiverMid`, §13.1):
+
+  | Source | Codec preference   | Content hint | Degradation     | Max bitrate                                                                   |
+  |--------|--------------------|--------------|-----------------|-------------------------------------------------------------------------------|
+  | Camera | VP8, then the rest | `motion`     | keep frame rate | 0.6 Mbps at 360p, 1.5 Mbps at 720p                                            |
+  | Screen | VP9, then the rest | `detail`     | keep resolution | 720p 2.5, 1080p 4, 1440p and Source 6 Mbps at 30 fps; ×1.5 at 60, ×0.6 at 15 |
+
+  The rest of the codecs stay in the list, so two sides that share no preferred codec still agree on one. The
+  frame-rate cap is the format's. The settings may override the codecs (§12.4.11).
+- **Upload budget**: an optional cap on what one source sends in total, split evenly over the connections it goes
+  to and applied again when a watcher comes or goes. Without one, each viewer gets the full bitrate.
+- **Later:** encoded input, one encode shared by every viewer, through webrtc-java's encoder factory hook
+  (`VideoEncoderFactory`); the Tablet project's capture (kmsgrab, x11grab, NvFBC, screen listing via
+  `kscreen-doctor`, fallback chain) as a capture provider (§8.4). Not built until needed.
 
 ## 10. WebRTC health
 
@@ -482,11 +500,15 @@ state, ids instead of objects.
 | Camera with preview; Go Live with a source picker                                    | `media.open(device)` → `LocalSourceId`; `media.showVideo` for the preview; `publish(kind, id)`, `unpublish(kind)` |
 | Watch stream / stop watching; "who's watching"                                       | `watch`, `stopWatching`; `watchers` on each participant                                                           |
 | Speaking ring                                                                        | `audioLevels`; the GUI picks the threshold                                                                        |
-| Per-user volume and local mute (per device when an account has several)              | `setUserVolume`, `setUserMuted`                                                                                   |
+| Per-user volume and local mute (per device when an account has several)              | `setUserVolume`, `setUserMuted` (volume 0 to 2: 200 %)                                                            |
 | "RTC connecting", ping and quality                                                   | `connection` and `quality` per peer; the existing `directLinkStatus` for "your network blocks direct connections" |
 | Input/output device; echo cancellation, noise suppression, AGC                       | `media.devices()`, `media.setPlayoutDevice`, `AudioOptions` on `open`                                             |
 | Mic test ("Let's check")                                                             | `media.micTest`                                                                                                   |
 | Push-to-talk                                                                         | `setTransmitting`                                                                                                 |
+| Voice activity with automatic or manual sensitivity                                  | `setInput(…, gate)`; `AudioLevels.selfSpeaking`; `MicTest.speaking`                                               |
+| Stream volume                                                                        | `setStreamVolume`                                                                                                 |
+| Stream quality (resolution, frame rate) in Go Live                                   | `VideoFormat` on `media.open`                                                                                     |
+| Focus a stream or camera, full view, pop out to its own window                       | the GUI's (§12.4.10), on `watch` and `media.showVideo`                                                            |
 | Call lines in the timeline, missed call                                              | `MessageDisplayItem.Call` in room windows and `RoomMessageWindow.calls`, read by the GUI's `CallLogReader`        |
 
 ### 12.2 `CallService`
@@ -520,8 +542,14 @@ public interface CallService {
     public suspend fun setUserVolume(account: AccountId, volume: Double, device: PeerId? = null)
     public suspend fun setUserMuted(account: AccountId, muted: Boolean, device: PeerId? = null)
 
-    /** The microphone and its processing for the next join; reopens the microphone when in a call. */
-    public suspend fun setInput(device: MediaDeviceId?, audio: AudioOptions)
+    /** The volume of [account]'s screen share sound, 0 to 2; held like [setUserVolume]. */
+    public suspend fun setStreamVolume(account: AccountId, volume: Double)
+
+    /**
+     * The microphone, its processing for the next join (reopening the microphone when in a call), and when it
+     * sends: on voice activity at a sensitivity, or on push-to-talk.
+     */
+    public suspend fun setInput(device: MediaDeviceId?, audio: AudioOptions, gate: VoiceGate)
 
     /** Audio levels of the current call, 0..1, about 4× a second; apart from [current], which they would churn. */
     public val audioLevels: StateFlow<AudioLevels>
@@ -546,12 +574,24 @@ public data class CallPeer(
     val streams: Map<SourceKind, RemoteStreamId>,
 )
 
-/** Our microphone's level and each peer device's received audio level; empty peers when not in a call. */
-public data class AudioLevels(val self: Float, val peers: Map<PeerId, Float>)
+/**
+ * Our microphone's level, whether voice activity hears us speak, and each peer device's received audio level; empty
+ * peers when not in a call.
+ */
+public data class AudioLevels(val self: Float, val selfSpeaking: Boolean, val peers: Map<PeerId, Float>)
+
+/** When the microphone sends, besides mute. */
+public sealed interface VoiceGate {
+    /** While speech goes on; [threshold] is the voice probability (0..1] from which audio counts, null for the default. */
+    public data class VoiceActivity(val threshold: Double?) : VoiceGate
+    /** While the push-to-talk key is held (`setTransmitting`). */
+    public data object PushToTalk : VoiceGate
+}
 ```
 
 - `joinedAt` and `since` are converted once from `joinedAgo` on arrival.
 - `SelfCallState` holds muted, deafened, transmitting and the published source per kind.
+- Volumes are 0 to 2, 1 as received; mute stays apart from them, so unmuting restores the volume.
 - `JoinResult` and `PublishResult` are sealed; `PublishResult` refuses when not in a call or the source is
   closed.
 
@@ -561,17 +601,19 @@ public data class AudioLevels(val self: Float, val peers: Map<PeerId, Float>)
 public interface Media {
     public val devices: StateFlow<List<MediaDevice>>        // id, kind (MIC, SPEAKER, CAMERA, SCREEN), label
     public suspend fun listScreens(): List<MediaDevice>       // screens and windows, listed on each call
-    public suspend fun open(device: MediaDeviceId, quality: CaptureQuality): OpenResult   // camera, screen, window
+    public suspend fun open(device: MediaDeviceId, format: VideoFormat): OpenResult      // camera, screen, window
     public fun showVideo(source: LocalSourceId, frames: (VideoFrame) -> Unit): VideoSubscription?  // previews (§8.5)
     public fun showVideo(stream: RemoteStreamId, frames: (VideoFrame) -> Unit): VideoSubscription? // renderers
     public fun close(id: LocalSourceId)
     public suspend fun setPlayoutDevice(device: MediaDeviceId?)        // null: the system's default
-    public suspend fun micTest(audio: AudioOptions): MicTest?            // the chosen input; null: no microphone
+    public suspend fun micTest(audio: AudioOptions, gate: VoiceGate): MicTest?  // the chosen input; null: no microphone
+    public fun setVideoSettings(settings: VideoSettings)                // codecs, upload budget, hardware (§12.4.11)
 }
 
 public interface MicTest : AutoCloseable {
-    public val level: StateFlow<Float>     // 0..1; later also the voice-activity threshold slider
+    public val level: StateFlow<Float>     // 0..1, for the meter beside the sensitivity slider
     public val playbackAvailable: StateFlow<Boolean>   // the loopback call delivered the microphone (§13.3)
+    public val speaking: StateFlow<Boolean>            // the gate is open; playback lets through only that
     public fun setPlayback(on: Boolean)    // off at start
 }
 ```
@@ -579,8 +621,9 @@ public interface MicTest : AutoCloseable {
 - `OpenResult` is sealed: `Opened(LocalSourceId)`, `DeviceGone` or `Failed` (the device is there but would not
   open, e.g. another program holds it); screen share adds `PermissionDenied` and `Cancelled` (the portal or consent
   dialog was dismissed). The microphone is never opened here: joining opens it (§12.4.2), with the input settings.
-- `CaptureQuality` is `SD` (640×360), `HD` (1280×720) or `FHD` (1920×1080, for screens), at 30 fps: a camera's
-  closest format at or below it, a screen's largest frame size and frame rate.
+- `VideoFormat` is a size cap (null: the source's own size) and a frame rate (§9): a camera's closest format at or
+  below it, a screen's largest frame size and frame rate. Presets name the camera's (360p, 720p) and the screen's
+  choices.
 - Screens and windows are not in `devices`: windows come and go without a device event, so the GUI lists them
   with `listScreens` each time its picker opens. On Wayland the library lists one placeholder per kind
   (`MediaDevice.systemPicker`, kinds `SCREEN` and `WINDOW`): opening it shows the portal dialog, which picks.
@@ -602,14 +645,17 @@ public interface MicTest : AutoCloseable {
    call view calls `watch(account, CAMERA)` for every camera while it is on screen and stops when it is not,
    which also saves upload while the user is in the call but looking elsewhere. Screens stay an explicit "Watch
    stream".
-5. **Speaking** is the GUI's call: the core reports levels, the GUI picks the threshold (and later the
-   voice-activity slider). The transport reads `audioLevel` about 4× a second while in a call, the router
+5. **Speaking** is the GUI's call for others: the core reports levels, the GUI picks the threshold. Our own ring
+   follows voice activity (`AudioLevels.selfSpeaking`) while the mode is voice activity, and the key while it is
+   push-to-talk; a gated peer sends silence, so a fixed threshold on received levels stays right. The transport reads `audioLevel` about 4× a second while in a call, the router
    reports it per participant, `CallService` publishes it in `audioLevels`. The own level comes from the local
    source's stats. The GUI's first pick: a level of 0.015 (about -36 dBov) or more, held 500 ms so a ring stays
-   lit between words; our own ring only while unmuted and transmitting.
+   lit between words; our own ring only while unmuted and transmitting. Voice activity's sensitivity is an input
+   setting (rule 6): automatic is the detector's default threshold, manual a slider over it, beside the mic test's
+   meter and its speech light.
 6. **Settings are the GUI's; applying them is the core's.** Per-user volume and local mute (per account, with an
-   optional override per peer device) and the input settings (device and processing options, later gain and the
-   voice-activity threshold, per input device) are display preferences: the GUI saves them with its own
+   optional override per peer device) and the input settings (device, processing options and the voice gate; later gain, per input
+   device) are display preferences: the GUI saves them with its own
    preferences and hands them to `CallService` at start and on every change. `CallService` holds them in memory (like
    mute and deafen) and applies them whenever that account's or device's audio appears, since stream ids
    change on every reconnect without the GUI taking part. The input settings are used on the next join, and
@@ -632,11 +678,19 @@ public interface MicTest : AutoCloseable {
    stream is registered like a call's, so a playout switch during the test restarts playout. Unchecked: libwebrtc
    ignores the loopback interface
    by default, so a machine with no network interface up may not connect the two.
+10. **Stream viewer** is the GUI's, as Discord's: a watched stream or camera can be focused (large, the others in a
+    row below), shown over the whole window, or popped out to its own OS window with fullscreen. Watching is held by
+    the GUI's call controller, not by a view, so a popped-out stream stays watched while the call view is away; the
+    window closes when the stream ends or the call is left. Mobile has no windows and no pop-out.
+11. **Video settings** are the GUI's, applied by the core like the input settings: the share picker's format (the
+    next share's default), and in the advanced settings hardware encoding (on by default; it takes effect on the
+    next start, since the encoder factory is the media stack's), the camera and screen codec preferences and the
+    upload budget (§9). They reach `media` through `Media.setVideoSettings` and apply to the next attached track.
 
 ### 12.5 Left out
 
 Server mute, move and disconnect (needs wire and RBAC), voice channel user limits, stage channels, soundboard and
-similar extras, the voice-activity threshold (later, on `setTransmitting` and the mic test's `level`).
+similar extras, changing a share's quality while it is live.
 
 ## 13. Open
 
@@ -649,20 +703,21 @@ similar extras, the voice-activity threshold (later, on `setTransmitting` and th
    transceivers, and webrtc-java no receiver streams, so the SDP is the one place the role survives; announcing
    the mid in presence would add a wire field for the same lookup. The two-node audio test checks both sides read
    `mic`.
-2. **Desktop details to verify at the media step:** device choice through Ktor's JVM `VideoFactory` (or
-   webrtc-java directly) for cameras and screens/windows, and remote audio volume in webrtc-java.
+2. **Desktop details to verify on webrtc-java 1.0.2 (plan 3.14, 3.16):** a codec preference reaching the
+   negotiated SDP, what `VideoDesktopSource` reports as content, live frame-rate and size changes, hardware encoder
+   choice and fallback, and which of our 0.16 workarounds (unguarded sinks, double dispose) the library now covers.
 3. **Mic test on a machine without a network interface** (§12.4.9).
-4. **Encoder tuning:** TODO [AV tuning] (§9).
+4. **Encoder tuning:** TODO [AV tuning] (§9), plan 3.16.
 5. **TODO [iOS screen share]:** stubbed for now; iOS work is far off. It uses a pushed source (§8.4); a ReplayKit
    broadcast extension runs in its own process with a ~50 MB memory cap, so its frames either cross IPC into the
    app or the extension runs its own peer connection.
-6. **Per-user volume:** TODO [AV user volume]. webrtc-java 0.16 has no per-track volume (libwebrtc's
-   `RemoteAudioSource::SetVolume` is not exposed; Android and iOS have it), so 3.9b ships per-user mute only.
-   `setUserVolume` comes once the desktop library exposes it (a small upstream JNI addition).
+6. **Per-user volume: decided.** webrtc-java 1.0.2 exposes libwebrtc's per-stream gain (`AudioTrack.setVolume`);
+   Android and iOS have it too. Plan 3.14.
 
 ## 14. Order of work
 
 The AV steps, after the refactors and WebRTC health, are phase 3 of [`plan.md`](plan.md), in small steps that
 each leave the app working: SIGNAL over WebRTC, the call wire types, presence, the call log, the call GUI without
 media, the `media` skeleton, the statistics parser, the first media test (a track from `MediaNative`'s factory
-reaching a second peer with its own id), audio, the mic test, camera, then screen share.
+reaching a second peer with its own id), audio, the mic test, camera, screen share and its sound; then webrtc-java
+1.0.2 with per-user volume, the stream viewer, encoder tuning and voice activity.
