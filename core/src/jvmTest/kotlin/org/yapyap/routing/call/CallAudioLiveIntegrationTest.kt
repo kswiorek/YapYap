@@ -18,6 +18,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -35,6 +36,7 @@ import org.yapyap.media.DefaultMedia
 import org.yapyap.media.JvmMediaNative
 import org.yapyap.media.MediaDeviceId
 import org.yapyap.media.MediaConfig
+import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.fold.room.RoomStateChange
 import org.yapyap.orchestrator.runtime.call.CallParticipant
@@ -499,6 +501,10 @@ class CallAudioLiveIntegrationTest {
             aliceNode.router.presence.announceOnline()
             bobNode.router.presence.announceOnline()
 
+            // Headless audio has no speech, so the microphone is gated by push-to-talk here: it is on unless muted.
+            aliceNode.service.setInput(null, AudioOptions(), VoiceGate.PushToTalk)
+            bobNode.service.setInput(null, AudioOptions(), VoiceGate.PushToTalk)
+
             // Step 1: alice joins, bob sees her, bob joins, and each sees the other in the call.
             assertEquals(JoinResult.Joined, aliceNode.service.join(room))
             val aliceMic = aliceNode.micSpy.openedMics.single()
@@ -717,6 +723,8 @@ private class RecordingMicMedia(private val delegate: CallMedia) : CallMedia {
     override fun setStreamVolume(stream: RemoteStreamId, volume: Double) = delegate.setStreamVolume(stream, volume)
 
     override fun setCaptureDevice(device: MediaDeviceId?) = delegate.setCaptureDevice(device)
+
+    override fun voiceActivity(threshold: Double?): Flow<Boolean> = delegate.voiceActivity(threshold)
 }
 
 /**

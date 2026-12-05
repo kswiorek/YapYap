@@ -23,6 +23,7 @@ import org.yapyap.gui.prefs.StreamQuality
 import org.yapyap.gui.prefs.UiPreferencesController
 import org.yapyap.gui.prefs.audioOptions
 import org.yapyap.gui.prefs.streamFormat
+import org.yapyap.gui.prefs.voiceGate
 import org.yapyap.gui.prefs.streamQuality
 import org.yapyap.gui.prefs.videoSettings
 import org.yapyap.gui.session.runGuarded
@@ -36,6 +37,7 @@ import org.yapyap.media.MediaDeviceKind
 import org.yapyap.media.OpenResult
 import org.yapyap.media.VideoFrame
 import org.yapyap.media.VideoSubscription
+import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.runtime.call.CallService
 import org.yapyap.orchestrator.runtime.call.CurrentCall
 import org.yapyap.orchestrator.runtime.call.JoinRefusal
@@ -154,8 +156,9 @@ class CallController(
     suspend fun start() = coroutineScope {
         val voice = prefs.prefs.map { it.voice }.distinctUntilChanged()
         launch {
-            voice.map { it.inputDevice?.let(::MediaDeviceId) to it.audioOptions() }.distinctUntilChanged()
-                .collect { (device, options) -> guarded { calls.setInput(device, options) } }
+            voice.map { Triple(it.inputDevice?.let(::MediaDeviceId), it.audioOptions(), it.voiceGate()) }
+                .distinctUntilChanged()
+                .collect { (device, options, gate) -> guarded { calls.setInput(device, options, gate) } }
         }
         launch {
             voice.map { it.outputDevice?.let(::MediaDeviceId) }.distinctUntilChanged()
@@ -174,7 +177,7 @@ class CallController(
         launch { applyVolumes(userVolumes) { account, volume -> calls.setUserVolume(account, volume) } }
         launch { applyVolumes(streamVolumes, calls::setStreamVolume) }
         launch {
-            voice.map { it.pushToTalk && it.pushToTalkKey != null }.distinctUntilChanged().collect { on ->
+            voice.map { it.voiceGate() == VoiceGate.PushToTalk }.distinctUntilChanged().collect { on ->
                 pushToTalkMutable.value = on
                 transmit.value = !on
             }
@@ -420,22 +423,23 @@ class CallController(
     /** Sends a camera or screen's frames, ours (a self-view) or received, to a renderer: `Media.showVideo`. */
     fun showVideo(video: Video, frames: (VideoFrame) -> Unit): VideoSubscription? = media.show(video, frames)
 
-    /** Each level update decides, and once more after the hold, so a ring goes out when the levels stop changing. */
+    /**
+     * Each level update decides, and once more after the hold, so a ring goes out when the levels stop changing. Our
+     * own ring follows the core's microphone state as it is; other participants go through [SpeakingDetector].
+     */
     private suspend fun trackSpeaking() {
-        // A null key is this device.
-        val detector = SpeakingDetector<PeerId?>()
+        val detector = SpeakingDetector<PeerId>()
         combine(calls.audioLevels, calls.current) { levels, call -> levels to call }.collectLatest { (levels, call) ->
             if (call == null) {
                 detector.clear()
                 speakingMutable.value = Speaking.NONE
                 return@collectLatest
             }
-            val self = if (call.self.muted || !call.self.transmitting) 0f else levels.self
-            val all: Map<PeerId?, Float> = levels.peers + (null to self)
+            val self = !call.self.muted && call.self.transmitting && levels.selfSpeaking
             fun decide() {
-                val loud = detector.update(all, clock())
+                val loud = detector.update(levels.peers, clock())
                 speakingMutable.value = Speaking(
-                    self = null in loud,
+                    self = self,
                     accounts = call.peers.filter { it.device in loud }.map { it.account }.toSet(),
                 )
             }

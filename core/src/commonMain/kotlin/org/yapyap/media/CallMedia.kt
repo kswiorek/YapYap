@@ -1,5 +1,6 @@
 package org.yapyap.media
 
+import kotlinx.coroutines.flow.Flow
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
 
@@ -29,6 +30,12 @@ internal interface CallMedia {
 
     /** Plays received audio [stream] at [volume] (0 to 2, 1 as received). Unknown, ended or video streams are ignored. */
     fun setStreamVolume(stream: RemoteStreamId, volume: Double)
+
+    /**
+     * Speech in the microphone as libwebrtc's voice detector hears it, at [threshold] (null: the configured default);
+     * see `MediaNative.voiceActivity`.
+     */
+    fun voiceActivity(threshold: Double?): Flow<Boolean>
 
     /**
      * Captures every microphone from [device] (null: the system's default), switching an open one over at once.

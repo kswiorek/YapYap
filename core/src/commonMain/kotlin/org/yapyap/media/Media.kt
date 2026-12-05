@@ -68,7 +68,8 @@ public interface Media {
     /**
      * Starts a mic test (docs/av/design.md §12.4.9): the chosen microphone (`CallService.setInput`) opened with
      * [audio], sent through a local loopback call, so its [MicTest.level] and, with playback on, what peers would
-     * hear. Null when the microphone cannot be opened. The caller closes it.
+     * hear; [gate] says when it is heard, as the call's microphone is gated. Null when the microphone cannot be
+     * opened. The caller closes it.
      */
-    public suspend fun micTest(audio: AudioOptions): MicTest?
+    public suspend fun micTest(audio: AudioOptions, gate: VoiceGate): MicTest?
 }

@@ -10,6 +10,8 @@ import dev.onvoid.webrtc.media.audio.AudioDevice
 import dev.onvoid.webrtc.media.audio.AudioDeviceModule
 import dev.onvoid.webrtc.media.audio.AudioDeviceModuleBase
 import dev.onvoid.webrtc.media.audio.CustomAudioSource
+import dev.onvoid.webrtc.media.audio.VoiceActivityConfig
+import dev.onvoid.webrtc.media.audio.VoiceActivityListener
 import dev.onvoid.webrtc.media.audio.HeadlessAudioDeviceModule
 import dev.onvoid.webrtc.media.video.VideoBufferConverter
 import dev.onvoid.webrtc.media.video.VideoContentHint
@@ -34,6 +36,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 import org.yapyap.logging.AppLog
@@ -41,6 +44,7 @@ import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.protocol.envelopes.MediaRole
 import java.util.concurrent.TimeUnit
+import kotlin.time.Duration
 import java.util.concurrent.TimeoutException
 import dev.onvoid.webrtc.media.audio.AudioOptions as NativeAudioOptions
 
@@ -302,6 +306,15 @@ internal class JvmMediaNative(
     override fun setVolume(track: WebRtcMedia.AudioTrack, volume: Double) {
         track.getNative().setVolume(volume)
     }
+
+    override fun voiceActivity(threshold: Double, hangover: Duration): Flow<Boolean> = callbackFlow {
+        val listener = VoiceActivityListener { speaking -> trySend(speaking) }
+        factory.addVoiceActivityListener(
+            VoiceActivityConfig(threshold, java.time.Duration.ofMillis(hangover.inWholeMilliseconds)),
+            listener,
+        )
+        awaitClose { factory.removeVoiceActivityListener(listener) }
+    }.conflate().flowOn(Dispatchers.IO)
 
     /** The connected device behind [id] among [devices]; null for no [id]; throws when it is gone. */
     private fun audioDevice(id: MediaDeviceId?, kind: MediaDeviceKind, devices: List<AudioDevice>): AudioDevice? =

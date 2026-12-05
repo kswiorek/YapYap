@@ -3,6 +3,7 @@ package org.yapyap.orchestrator.runtime.call
 import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.media.AudioOptions
 import org.yapyap.media.MediaDeviceId
+import org.yapyap.media.VoiceGate
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
@@ -46,8 +47,9 @@ public interface CallService {
     public suspend fun setDeafened(deafened: Boolean)
 
     /**
-     * Push-to-talk: while off, the microphone sends silence even when not muted. On by default; not a presence
-     * flag, so peers see no change. Kept across calls.
+     * Push-to-talk: while off, the microphone sends silence even when not muted, under [VoiceGate.PushToTalk] only;
+     * under [VoiceGate.VoiceActivity] it does nothing. On by default; not a presence flag, so peers see no change.
+     * Kept across calls.
      */
     public suspend fun setTransmitting(on: Boolean)
 
@@ -93,7 +95,9 @@ public interface CallService {
     /**
      * The microphone: [device] (a [org.yapyap.media.MediaDeviceKind.MIC] from `Media.devices`, null for the
      * system's default) switches at once, also mid-call; [audio]'s processing applies from the next join, and
-     * reopens the microphone when in a call. Held while the node runs; the GUI saves it (§12.4.6).
+     * reopens the microphone when in a call. [gate] says when it sends, besides mute: on voice activity at a
+     * sensitivity, or on push-to-talk; it applies at once, also mid-call. Held while the node runs; the GUI saves
+     * them (§12.4.6).
      */
-    public suspend fun setInput(device: MediaDeviceId?, audio: AudioOptions)
+    public suspend fun setInput(device: MediaDeviceId?, audio: AudioOptions, gate: VoiceGate)
 }

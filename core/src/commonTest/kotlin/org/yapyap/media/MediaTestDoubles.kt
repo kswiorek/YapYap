@@ -4,8 +4,10 @@ import io.ktor.client.webrtc.WebRtcEngine
 import io.ktor.client.webrtc.WebRtcMedia
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
+import kotlin.time.Duration
 
 /** A [MediaNative] whose device list the test sets; [activeCollectors] counts how many listings are running. */
 internal class FakeMediaNative : MediaNative {
@@ -128,6 +130,17 @@ internal class FakeMediaNative : MediaNative {
 
     override fun setPlayoutDevice(device: MediaDeviceId?, active: Boolean) {
         playoutDevices += device to active
+    }
+
+    /** The speech the voice detector reports to every [voiceActivity] collector; set by a test. */
+    val speech = MutableSharedFlow<Boolean>(replay = 1)
+
+    /** Every [voiceActivity] threshold asked for, in call order. */
+    val voiceThresholds = mutableListOf<Double>()
+
+    override fun voiceActivity(threshold: Double, hangover: Duration): Flow<Boolean> {
+        voiceThresholds += threshold
+        return speech
     }
 
     /** Every [setVolume] call as (track, volume), in call order. */

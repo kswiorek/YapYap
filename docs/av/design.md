@@ -585,7 +585,7 @@ public data class CallPeer(
  */
 public data class AudioLevels(val self: Float, val selfSpeaking: Boolean, val peers: Map<PeerId, Float>)
 
-/** When the microphone sends, besides mute. */
+/** When the microphone sends, besides mute. In `media`, since the mic test takes it too. */
 public sealed interface VoiceGate {
     /** While speech goes on; [threshold] is the voice probability (0..1] from which audio counts, null for the default. */
     public data class VoiceActivity(val threshold: Double?) : VoiceGate

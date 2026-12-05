@@ -25,6 +25,17 @@ class DefaultMediaTest {
     private val speaker = MediaDevice(MediaDeviceId("speaker-1"), MediaDeviceKind.SPEAKER, "Built-in speaker")
 
     @Test
+    fun voiceActivity_nullThreshold_usesConfiguredDefault() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext, MediaConfig(voiceActivityThreshold = 0.7))
+
+        media.voiceActivity(null)
+        media.voiceActivity(0.8)
+
+        assertEquals(listOf(0.7, 0.8), native.voiceThresholds)
+    }
+
+    @Test
     fun devices_notCollected_neverListsDevices() = runTest {
         val native = FakeMediaNative()
         native.setDevices(listOf(mic))

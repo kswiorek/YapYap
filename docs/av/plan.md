@@ -335,7 +335,13 @@ share's default), Advanced video in the voice settings. Left: the two-node check
 Done when: in a two-node share, the stats show the chosen codec, frame-rate cap and bitrate limit, and the sender's
 upload drops when one of two watchers stops watching. TODO [AV tuning] goes.
 
-**3.17 Voice activity** (design §8.3, §12.4.5). TODO [AV voice activity].
+**3.17 Voice activity** (design §8.3, §12.4.5). TODO [AV voice activity]. Built: `VoiceGate` (in `media`, since
+the mic test takes it), `MediaNative.voiceActivity` over webrtc-java's detector, one speech collector per open
+microphone in `CallService` (restarted on a reopen or a gate change, stopped on leave), `AudioLevels.selfSpeaking`,
+the gated mic test, and in the GUI the input mode, automatic or manual sensitivity and the mic test's speech light.
+Known: the detector reports only changes, so after the microphone reopens mid-sentence the gate opens at the next
+start of speech. Saved settings from before lose a push-to-talk choice (the old switch is gone). Left: the two-node
+check by hand.
 
 1. `MediaNative.voiceActivity(threshold, hangover): Flow<Boolean>` over webrtc-java's native detector: libwebrtc's
    voice detector, rating every 30 ms of microphone audio after echo cancellation and noise suppression with the

@@ -149,3 +149,21 @@ public interface VideoSubscription {
     /** Stops the frames, once; later calls do nothing. Frames may still arrive until the media thread gets to it. */
     public fun close()
 }
+
+/** When the microphone sends, besides mute (docs/av/design.md §8.3, §12.4.5). In `media`, since the mic test takes it too. */
+public sealed interface VoiceGate {
+    /**
+     * While speech goes on; [threshold] is the voice probability (0..1] from which audio counts as speech, null for
+     * the configured default.
+     */
+    public data class VoiceActivity(val threshold: Double? = null) : VoiceGate {
+        init {
+            require(threshold == null || threshold > 0.0 && threshold <= 1.0) {
+                "A voice activity threshold is in (0, 1]: $threshold"
+            }
+        }
+    }
+
+    /** While the push-to-talk key is held (`CallService.setTransmitting`). */
+    public data object PushToTalk : VoiceGate
+}

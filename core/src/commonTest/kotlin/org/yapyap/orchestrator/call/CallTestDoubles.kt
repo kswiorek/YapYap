@@ -4,6 +4,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.flow.onStart
 import org.yapyap.media.AudioOptions
 import org.yapyap.media.CallMedia
 import org.yapyap.media.MediaDeviceId
@@ -118,6 +120,21 @@ internal class RecordingCallMedia : CallMedia {
 
     /** Every [setCaptureDevice] call, in order. */
     val captureDevices = mutableListOf<MediaDeviceId?>()
+
+    /** The speech the voice detector reports; a test sets it, and [voiceActivity] collectors see it. */
+    val speech = MutableStateFlow(false)
+
+    /** Every [voiceActivity] threshold asked for, null for the configured default. */
+    val voiceThresholds = mutableListOf<Double?>()
+
+    /** How many [voiceActivity] collectors run now. */
+    var voiceListeners: Int = 0
+        private set
+
+    override fun voiceActivity(threshold: Double?): Flow<Boolean> {
+        voiceThresholds += threshold
+        return speech.onStart { voiceListeners++ }.onCompletion { voiceListeners-- }
+    }
 
     override fun setCaptureDevice(device: MediaDeviceId?) {
         captureDevices += device

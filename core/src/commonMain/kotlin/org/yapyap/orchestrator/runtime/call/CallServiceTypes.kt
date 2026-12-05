@@ -58,11 +58,12 @@ public enum class PeerConnectionState {
 /**
  * Audio levels in the current call, 0.0 (silence) to 1.0 (full scale), about 4× a second: [self] is our
  * microphone as captured, [peers] each peer device's received audio. What counts as speaking is the GUI's call.
- * A device with no reading yet is absent.
+ * A device with no reading yet is absent. [selfSpeaking] is true while our microphone is switched on to send, so
+ * our ring follows the voice gate (or push-to-talk) rather than the level.
  */
-public data class AudioLevels(val self: Float, val peers: Map<PeerId, Float>) {
+public data class AudioLevels(val self: Float, val selfSpeaking: Boolean, val peers: Map<PeerId, Float>) {
     public companion object {
-        public val NONE: AudioLevels = AudioLevels(0f, emptyMap())
+        public val NONE: AudioLevels = AudioLevels(0f, false, emptyMap())
     }
 }
 

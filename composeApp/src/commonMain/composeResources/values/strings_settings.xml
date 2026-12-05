@@ -33,9 +33,16 @@
     <string name="settings_voice_gain">Automatic gain control</string>
     <string name="settings_voice_gain_desc">Keeps your volume at a steady level</string>
     <string name="settings_voice_processing_note">Changes apply to the next call, or when the microphone reopens during a call.</string>
+    <string name="settings_voice_input_mode">Input mode</string>
+    <string name="settings_voice_input_mode_desc">When your microphone sends: as you speak, or only while a key is held.</string>
+    <string name="settings_voice_input_voice_activity">Voice activity</string>
     <string name="settings_voice_ptt">Push to talk</string>
-    <string name="settings_voice_ptt_desc">Transmit only while the key is held. Works while the YapYap window is focused.</string>
-    <string name="settings_voice_ptt_key">Push-to-talk key</string>
+    <string name="settings_voice_auto_sensitivity">Automatically determine sensitivity</string>
+    <string name="settings_voice_auto_sensitivity_desc">Let YapYap decide how loud a voice must be to send.</string>
+    <string name="settings_voice_sensitivity">Sensitivity</string>
+    <string name="settings_voice_sensitivity_desc">Lower catches only clear speech; higher catches quiet speech and more noise.</string>
+    <string name="settings_voice_speech_detected">Speech detected</string>
+    <string name="settings_voice_silence">Silence</string>    <string name="settings_voice_ptt_key">Push-to-talk key</string>
     <string name="settings_voice_ptt_key_desc">The key to hold while transmitting</string>
     <string name="settings_voice_ptt_press">Press a key…</string>
     <string name="settings_voice_ptt_none">No key</string>

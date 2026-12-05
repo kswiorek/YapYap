@@ -93,6 +93,7 @@ class PublicApiSurfaceTest {
         "org.yapyap.media.MediaDeviceKind",
         "org.yapyap.media.AudioOptions",
         "org.yapyap.media.MicTest",
+        "org.yapyap.media.VoiceGate",
         "org.yapyap.media.VideoSize",
         "org.yapyap.media.VideoFormat",
         "org.yapyap.media.VideoCodec",

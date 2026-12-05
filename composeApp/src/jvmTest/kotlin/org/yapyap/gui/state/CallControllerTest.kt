@@ -13,7 +13,9 @@ import org.yapyap.gui.prefs.StreamQuality
 import org.yapyap.gui.prefs.StreamResolution
 import org.yapyap.gui.prefs.UiPreferencesController
 import org.yapyap.gui.prefs.VoicePrefs
+import org.yapyap.gui.prefs.InputMode
 import org.yapyap.gui.prefs.videoSettings
+import org.yapyap.gui.prefs.voiceGate
 import org.yapyap.media.AudioApp
 import org.yapyap.media.AudioAppId
 import org.yapyap.media.AudioOptions
@@ -28,6 +30,7 @@ import org.yapyap.media.VideoCodec
 import org.yapyap.media.VideoFormat
 import org.yapyap.media.VideoFrame
 import org.yapyap.media.VideoSettings
+import org.yapyap.media.VoiceGate
 import org.yapyap.media.VideoSize
 import org.yapyap.media.VideoSubscription
 import org.yapyap.orchestrator.runtime.call.AudioLevels
@@ -71,6 +74,7 @@ class CallControllerTest {
         override val ringing = MutableStateFlow<Set<RoomId>>(emptySet())
 
         val inputs = mutableListOf<Pair<MediaDeviceId?, AudioOptions>>()
+        val gates = mutableListOf<VoiceGate>()
         val transmitting = mutableListOf<Boolean>()
         val userMuted = mutableListOf<Pair<AccountId, Boolean>>()
         val userVolume = mutableListOf<Triple<AccountId, PeerId?, Double>>()
@@ -113,8 +117,9 @@ class CallControllerTest {
             userMuted += account to muted
         }
 
-        override suspend fun setInput(device: MediaDeviceId?, audio: AudioOptions) {
+        override suspend fun setInput(device: MediaDeviceId?, audio: AudioOptions, gate: VoiceGate) {
             inputs += device to audio
+            gates += gate
         }
 
         override suspend fun setUserVolume(account: AccountId, volume: Double, device: PeerId?) {
@@ -151,7 +156,7 @@ class CallControllerTest {
         /** Every desktop sound asked for, in order. */
         val desktopTargets = mutableListOf<DesktopAudio>()
 
-        override suspend fun micTest(audio: AudioOptions): MicTest? = null
+        override suspend fun micTest(audio: AudioOptions, gate: VoiceGate): MicTest? = null
 
         override suspend fun listScreens(): List<MediaDevice> = emptyList()
 
@@ -255,10 +260,39 @@ class CallControllerTest {
     }
 
     @Test
+    fun voiceGate_auto_isVoiceActivityWithDefault() {
+        assertEquals(VoiceGate.VoiceActivity(null), VoicePrefs().voiceGate())
+    }
+
+    @Test
+    fun voiceGate_manualSensitivity_mapsToThreshold() {
+        val voice = VoicePrefs(voiceActivityAuto = false, voiceActivitySensitivity = 0.75)
+
+        assertEquals(VoiceGate.VoiceActivity(threshold = 0.25), voice.voiceGate())
+    }
+
+    @Test
+    fun voiceGate_pushToTalkWithoutKey_isVoiceActivity() {
+        val voice = VoicePrefs(inputMode = InputMode.PUSH_TO_TALK, pushToTalkKey = null)
+
+        assertEquals(VoiceGate.VoiceActivity(), voice.voiceGate())
+    }
+
+    @Test
+    fun start_savedInputMode_handsGateToCore() = runTest {
+        val service = RecordingCallService()
+        val prefs = newPrefs()
+        prefs.updateVoice { copy(inputMode = InputMode.PUSH_TO_TALK, pushToTalkKey = 42L) }
+        startController(newController(service, RecordingMedia(), prefs))
+
+        assertEquals(listOf<VoiceGate>(VoiceGate.PushToTalk), service.gates)
+    }
+
+    @Test
     fun pushToTalkOn_withKey_transmitsOnlyWhileHeld() = runTest {
         val service = RecordingCallService()
         val prefs = newPrefs()
-        prefs.updateVoice { copy(pushToTalk = true, pushToTalkKey = 42L) }
+        prefs.updateVoice { copy(inputMode = InputMode.PUSH_TO_TALK, pushToTalkKey = 42L) }
         val controller = newController(service, RecordingMedia(), prefs)
         startController(controller)
 
@@ -278,7 +312,7 @@ class CallControllerTest {
     fun pushToTalkOn_withoutKey_transmitsAndIgnoresHeld() = runTest {
         val service = RecordingCallService()
         val prefs = newPrefs()
-        prefs.updateVoice { copy(pushToTalk = true, pushToTalkKey = null) }
+        prefs.updateVoice { copy(inputMode = InputMode.PUSH_TO_TALK, pushToTalkKey = null) }
         val controller = newController(service, RecordingMedia(), prefs)
         startController(controller)
 
@@ -409,7 +443,7 @@ class CallControllerTest {
     fun speaking_peerLevelAboveThreshold_accountSpeaks() = runTest {
         val service = RecordingCallService()
         service.current.value = call()
-        service.audioLevels.value = AudioLevels(self = 0f, peers = mapOf(alicePeer to 0.5f))
+        service.audioLevels.value = AudioLevels(self = 0f, selfSpeaking = false, peers = mapOf(alicePeer to 0.5f))
         val controller = newController(service, RecordingMedia(), newPrefs())
         startController(controller)
 
@@ -420,11 +454,11 @@ class CallControllerTest {
     fun speaking_peerLevelsDropToZero_accountStopsAfterHold() = runTest {
         val service = RecordingCallService()
         service.current.value = call()
-        service.audioLevels.value = AudioLevels(self = 0f, peers = mapOf(alicePeer to 0.5f))
+        service.audioLevels.value = AudioLevels(self = 0f, selfSpeaking = false, peers = mapOf(alicePeer to 0.5f))
         val controller = newController(service, RecordingMedia(), newPrefs())
         startController(controller)
 
-        service.audioLevels.value = AudioLevels(self = 0f, peers = mapOf(alicePeer to 0f))
+        service.audioLevels.value = AudioLevels(self = 0f, selfSpeaking = false, peers = mapOf(alicePeer to 0f))
         runCurrent()
         assertEquals(setOf(alice), controller.speaking.value.accounts)
 
@@ -437,7 +471,7 @@ class CallControllerTest {
     fun speaking_unmutedLoudSelf_selfSpeaks() = runTest {
         val service = RecordingCallService()
         service.current.value = call(muted = false, transmitting = true)
-        service.audioLevels.value = AudioLevels(self = 0.5f, peers = emptyMap())
+        service.audioLevels.value = AudioLevels(self = 0.5f, selfSpeaking = true, peers = emptyMap())
         val controller = newController(service, RecordingMedia(), newPrefs())
         startController(controller)
 
@@ -445,10 +479,24 @@ class CallControllerTest {
     }
 
     @Test
+    fun speaking_selfRing_followsSelfSpeaking() = runTest {
+        val service = RecordingCallService()
+        service.current.value = call(muted = false, transmitting = true)
+        service.audioLevels.value = AudioLevels(self = 0.001f, selfSpeaking = true, peers = emptyMap())
+        val controller = newController(service, RecordingMedia(), newPrefs())
+        startController(controller)
+        assertEquals(true, controller.speaking.value.self)
+
+        service.audioLevels.value = AudioLevels(self = 0.5f, selfSpeaking = false, peers = emptyMap())
+        runCurrent()
+        assertEquals(false, controller.speaking.value.self)
+    }
+
+    @Test
     fun speaking_selfMuted_selfNotSpeaking() = runTest {
         val service = RecordingCallService()
         service.current.value = call(muted = true, transmitting = true)
-        service.audioLevels.value = AudioLevels(self = 0.5f, peers = emptyMap())
+        service.audioLevels.value = AudioLevels(self = 0.5f, selfSpeaking = false, peers = emptyMap())
         val controller = newController(service, RecordingMedia(), newPrefs())
         startController(controller)
 
@@ -458,7 +506,7 @@ class CallControllerTest {
     @Test
     fun speaking_noCurrentCall_isNone() = runTest {
         val service = RecordingCallService()
-        service.audioLevels.value = AudioLevels(self = 0.5f, peers = mapOf(alicePeer to 0.5f))
+        service.audioLevels.value = AudioLevels(self = 0.5f, selfSpeaking = true, peers = mapOf(alicePeer to 0.5f))
         val controller = newController(service, RecordingMedia(), newPrefs())
         startController(controller)
 

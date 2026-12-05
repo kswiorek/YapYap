@@ -3,6 +3,7 @@ package org.yapyap.media
 import io.ktor.client.webrtc.WebRtcEngine
 import io.ktor.client.webrtc.WebRtcMedia
 import kotlinx.coroutines.flow.Flow
+import kotlin.time.Duration
 
 /**
  * The platform's native media stack (docs/av/design.md §8.1), a `Platform` primitive: the WebRTC engine,
@@ -75,4 +76,12 @@ internal interface MediaNative : AutoCloseable {
      * cancellation still hears what plays.
      */
     fun setVolume(track: WebRtcMedia.AudioTrack, volume: Double)
+
+    /**
+     * Speech starting and ending in the microphone's audio after processing, as libwebrtc's voice detector hears it:
+     * [threshold] is the voice probability from which audio counts, [hangover] how long speech lasts after the voice
+     * stops. Reports only the changes, and only while the microphone records; a platform without a detector never
+     * reports. Collecting adds the listener and closing the flow removes it.
+     */
+    fun voiceActivity(threshold: Double, hangover: Duration): Flow<Boolean>
 }

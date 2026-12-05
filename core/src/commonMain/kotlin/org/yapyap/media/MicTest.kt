@@ -13,6 +13,12 @@ public interface MicTest : AutoCloseable {
      */
     public val playbackAvailable: StateFlow<Boolean>
 
+    /**
+     * The gate is open: speech heard under [VoiceGate.VoiceActivity], always under [VoiceGate.PushToTalk]. Playback
+     * lets through only what the gate does.
+     */
+    public val speaking: StateFlow<Boolean>
+
     /** Plays the microphone back, processed as peers would hear it; off at start. */
     public fun setPlayback(on: Boolean)
 }

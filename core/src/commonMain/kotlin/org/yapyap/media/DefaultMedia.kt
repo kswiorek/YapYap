@@ -8,6 +8,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.InternalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
@@ -281,11 +282,14 @@ internal class DefaultMedia(
         }
     }
 
+    override fun voiceActivity(threshold: Double?): Flow<Boolean> =
+        native.voiceActivity(threshold ?: config.voiceActivityThreshold, config.voiceActivityHangover)
+
     /**
      * Opens a microphone and loops it back (DefaultMicTest). The loop is built on the media queue, like every native
      * call, so [stop] never disposes the engine under it; a test [stop] will not end is released there and then.
      */
-    override suspend fun micTest(audio: AudioOptions): MicTest? {
+    override suspend fun micTest(audio: AudioOptions, gate: VoiceGate): MicTest? {
         val source = openMic(audio) ?: return null
         val test = onQueue(failed = null, abandon = { it?.let(::endMicTest) }) {
             val track = local(source) ?: return@onQueue null
@@ -297,7 +301,7 @@ internal class DefaultMedia(
                     fields = mapOf("error" to e.toString()),
                 )
                 null
-            }) { DefaultMicTest.connect(this, native.engine, source, track, scope) } ?: return@onQueue null
+            }) { DefaultMicTest.connect(this, native.engine, source, track, gate, scope) } ?: return@onQueue null
             val kept = synchronized(lock) { !closed && micTests.add(connected) }
             if (kept) connected else null.also { connected.release() }
         }

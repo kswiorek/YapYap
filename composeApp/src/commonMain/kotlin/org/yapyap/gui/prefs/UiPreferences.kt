@@ -9,6 +9,7 @@ import org.yapyap.media.VideoCodec
 import org.yapyap.media.VideoFormat
 import org.yapyap.media.VideoSettings
 import org.yapyap.media.VideoSize
+import org.yapyap.media.VoiceGate
 
 /**
  * Local-only GUI state. Everything here is per-device by design (see
@@ -135,6 +136,16 @@ data class FilePrefs(
     val keepCopyMaxBytes: Long = 250L * 1024 * 1024,
 )
 
+/** When the microphone sends: when the voice is heard, or only while the push-to-talk key is held. */
+@Serializable
+enum class InputMode {
+    @SerialName("voice_activity")
+    VOICE_ACTIVITY,
+
+    @SerialName("push_to_talk")
+    PUSH_TO_TALK,
+}
+
 /**
  * Call audio settings (docs/av/design.md §12.4.6): saved here, handed to the core at start and on every change.
  * Device ids are `MediaDeviceId.value`; null follows the system default.
@@ -146,10 +157,14 @@ data class VoicePrefs(
     val echoCancellation: Boolean = true,
     val noiseSuppression: Boolean = true,
     val autoGainControl: Boolean = true,
-    /** Transmit only while [pushToTalkKey] is held; without a key set, the microphone stays open. */
-    val pushToTalk: Boolean = false,
+    /** Voice activity (the default) or push to talk; push to talk without [pushToTalkKey] set keeps the microphone open. */
+    val inputMode: InputMode = InputMode.VOICE_ACTIVITY,
     /** `Key.keyCode` of the push-to-talk key. */
     val pushToTalkKey: Long? = null,
+    /** Voice activity decides its own threshold; off, [voiceActivitySensitivity] does. */
+    val voiceActivityAuto: Boolean = true,
+    /** 0 to 1; higher catches quieter speech and more noise. Used only when [voiceActivityAuto] is off. */
+    val voiceActivitySensitivity: Double = 0.5,
     /** `AccountId.id` of the accounts this user muted for themselves, on every device of theirs. */
     val mutedUsers: List<String> = emptyList(),
     /** `AccountId.id` → this user's playback volume for that account's voice, 0 to 2; missing is 1 (as received). */
@@ -239,6 +254,17 @@ fun VoicePrefs.videoSettings(): VideoSettings = VideoSettings(
 
 /** The capture format a screen share opens at by default. */
 fun VoicePrefs.streamFormat(): VideoFormat = streamQuality().format()
+
+/**
+ * When the microphone sends. Push to talk needs a key; without one it falls back to plain voice activity so the
+ * microphone still works. Voice activity uses the core's default unless the sensitivity is set by hand.
+ */
+fun VoicePrefs.voiceGate(): VoiceGate = when {
+    inputMode == InputMode.PUSH_TO_TALK && pushToTalkKey != null -> VoiceGate.PushToTalk
+    inputMode == InputMode.PUSH_TO_TALK -> VoiceGate.VoiceActivity()
+    voiceActivityAuto -> VoiceGate.VoiceActivity()
+    else -> VoiceGate.VoiceActivity((1.0 - voiceActivitySensitivity).coerceIn(0.05, 0.95))
+}
 
 private const val BITS_PER_MEGABIT = 1_000_000L
 
