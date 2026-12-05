@@ -234,6 +234,13 @@ internal class DefaultMedia(
         synchronized(lock) { remotes[stream]?.let { track -> later { track.enable(enabled) } } }
     }
 
+    override fun setStreamVolume(stream: RemoteStreamId, volume: Double) {
+        synchronized(lock) {
+            val track = remotes[stream] as? WebRtcMedia.AudioTrack ?: return
+            later { native.setVolume(track, volume) }
+        }
+    }
+
     override fun setCaptureDevice(device: MediaDeviceId?) {
         later {
             // Only microphones record through the audio module; desktop sound is our own capture.
@@ -292,8 +299,6 @@ internal class DefaultMedia(
         synchronized(lock) { remotes[id] = track }
         return id
     }
-
-    override suspend fun <T> changingSenders(change: suspend () -> T): T = native.changingSenders(change)
 
     override fun remoteEnded(stream: RemoteStreamId) {
         synchronized(lock) { remotes.remove(stream)?.let(::removeRenderers) }

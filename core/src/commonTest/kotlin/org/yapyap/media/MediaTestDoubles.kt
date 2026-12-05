@@ -103,8 +103,6 @@ internal class FakeMediaNative : MediaNative {
         return FakeTrack("screen-audio")
     }
 
-    override suspend fun <T> changingSenders(change: suspend () -> T): T = change()
-
     /** The renderers on each track now, as [addVideoSink] added and its stop removed them. */
     val sinks = mutableMapOf<WebRtcMedia.VideoTrack, MutableList<(VideoFrame) -> Unit>>()
 
@@ -125,6 +123,13 @@ internal class FakeMediaNative : MediaNative {
 
     override fun setPlayoutDevice(device: MediaDeviceId?, active: Boolean) {
         playoutDevices += device to active
+    }
+
+    /** Every [setVolume] call as (track, volume), in call order. */
+    val volumes = mutableListOf<Pair<WebRtcMedia.AudioTrack, Double>>()
+
+    override fun setVolume(track: WebRtcMedia.AudioTrack, volume: Double) {
+        volumes += track to volume
     }
 }
 

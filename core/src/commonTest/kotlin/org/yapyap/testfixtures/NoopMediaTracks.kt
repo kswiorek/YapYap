@@ -15,6 +15,4 @@ internal object NoopMediaTracks : MediaTracks {
     override fun remoteAdded(track: WebRtcMedia.Track): RemoteStreamId = RemoteStreamId(Uuid.random())
 
     override fun remoteEnded(stream: RemoteStreamId) = Unit
-
-    override suspend fun <T> changingSenders(change: suspend () -> T): T = change()
 }

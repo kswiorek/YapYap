@@ -90,6 +90,24 @@ class CallController(
         .map { p -> p.voice.mutedUsers.map(::AccountId).toSet() }
         .stateIn(scope, SharingStarted.Eagerly, prefs.prefs.value.voice.mutedUsers.map(::AccountId).toSet())
 
+    /** This user's playback volume per account, 0 to 2; an account missing here plays at 1 (as received). */
+    val userVolumes: StateFlow<Map<AccountId, Double>> = prefs.prefs
+        .map { p -> p.voice.userVolumes.mapKeys { AccountId(it.key) } }
+        .stateIn(
+            scope,
+            SharingStarted.Eagerly,
+            prefs.prefs.value.voice.userVolumes.mapKeys { AccountId(it.key) },
+        )
+
+    /** This user's screen share sound volume per account, 0 to 2; missing is 1. */
+    val streamVolumes: StateFlow<Map<AccountId, Double>> = prefs.prefs
+        .map { p -> p.voice.streamVolumes.mapKeys { AccountId(it.key) } }
+        .stateIn(
+            scope,
+            SharingStarted.Eagerly,
+            prefs.prefs.value.voice.streamVolumes.mapKeys { AccountId(it.key) },
+        )
+
     private val pushToTalkMutable = MutableStateFlow(false)
 
     /** Push-to-talk is on (and has a key): the microphone transmits only while the key is held. */
@@ -125,6 +143,8 @@ class CallController(
                 applied = muted
             }
         }
+        launch { applyVolumes(userVolumes) { account, volume -> calls.setUserVolume(account, volume) } }
+        launch { applyVolumes(streamVolumes, calls::setStreamVolume) }
         launch {
             voice.map { it.pushToTalk && it.pushToTalkKey != null }.distinctUntilChanged().collect { on ->
                 pushToTalkMutable.value = on
@@ -147,6 +167,37 @@ class CallController(
             val muted = p.voice.mutedUsers
             val next = if (account.id in muted) muted - account.id else muted + account.id
             p.copy(voice = p.voice.copy(mutedUsers = next))
+        }
+    }
+
+    /** Hands the core every volume that changed in [volumes], 1 for one no longer saved; runs until cancelled. */
+    private suspend fun applyVolumes(
+        volumes: StateFlow<Map<AccountId, Double>>,
+        apply: suspend (AccountId, Double) -> Unit,
+    ) {
+        var applied = emptyMap<AccountId, Double>()
+        volumes.collect { current ->
+            guarded {
+                (current.keys + applied.keys).forEach { account ->
+                    val volume = current[account] ?: 1.0
+                    if (volume != (applied[account] ?: 1.0)) apply(account, volume)
+                }
+            }
+            applied = current
+        }
+    }
+
+    /** Sets how loud [account]'s voice plays for this user, 0 to 2 (1 as received); saved, and handed to the core. */
+    fun setUserVolume(account: AccountId, volume: Double) {
+        prefs.update { p ->
+            p.copy(voice = p.voice.copy(userVolumes = p.voice.userVolumes.withVolume(account.id, volume)))
+        }
+    }
+
+    /** Sets how loud [account]'s screen share sound plays for this user, 0 to 2 (1 as received); saved. */
+    fun setStreamVolume(account: AccountId, volume: Double) {
+        prefs.update { p ->
+            p.copy(voice = p.voice.copy(streamVolumes = p.voice.streamVolumes.withVolume(account.id, volume)))
         }
     }
 
@@ -321,6 +372,12 @@ class CallController(
     private fun act(block: suspend () -> Unit) {
         scope.launch { guarded(block) }
     }
+}
+
+/** A volume clamped to 0 to 2; exactly 1 (the default) is not stored. */
+private fun Map<String, Double>.withVolume(key: String, volume: Double): Map<String, Double> {
+    val clamped = volume.coerceIn(0.0, 2.0)
+    return if (clamped == 1.0) this - key else this + (key to clamped)
 }
 
 /** How long [CallController.toggleCamera] waits for a first device listing. */

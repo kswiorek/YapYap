@@ -739,6 +739,90 @@ class DefaultCallServiceTest {
     }
 
     @Test
+    fun setUserVolume_micStream_reachesMedia() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        val stream = RemoteStreamId(Uuid.random())
+        h.setStreams(handleA to mapOf(stream to MediaRole.MIC))
+
+        h.service.setUserVolume(peer, 0.5)
+        h.settle()
+
+        assertEquals(0.5, h.media.volumeByStream[stream])
+    }
+
+    @Test
+    fun setUserVolume_deviceOverride_winsOverAccountVolume() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now(), device = 1))
+        val stream = RemoteStreamId(Uuid.random())
+        h.setStreams(handleA to mapOf(stream to MediaRole.MIC))
+
+        h.service.setUserVolume(peer, 0.5)
+        h.service.setUserVolume(peer, 1.5, device = deviceIdOf(1))
+        h.settle()
+
+        assertEquals(1.5, h.media.volumeByStream[stream])
+    }
+
+    @Test
+    fun setUserVolume_reconnectWithNewStream_appliesVolumeAgain() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        val first = RemoteStreamId(Uuid.random())
+        h.setStreams(handleA to mapOf(first to MediaRole.MIC))
+        h.service.setUserVolume(peer, 0.5)
+        h.settle()
+
+        val second = RemoteStreamId(Uuid.random())
+        h.setStreams(handleA to mapOf(second to MediaRole.MIC))
+
+        assertEquals(0.5, h.media.volumeByStream[second])
+    }
+
+    @Test
+    fun setStreamVolume_screenAudio_reachesMediaButNotMic() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        val mic = RemoteStreamId(Uuid.random())
+        val screenAudio = RemoteStreamId(Uuid.random())
+        h.setStreams(handleA to mapOf(mic to MediaRole.MIC, screenAudio to MediaRole.SCREEN_AUDIO))
+
+        h.service.setStreamVolume(peer, 2.0)
+        h.settle()
+
+        assertEquals(2.0, h.media.volumeByStream[screenAudio])
+        assertNull(h.media.volumeByStream[mic])
+    }
+
+    @Test
+    fun setUserVolume_whileMuted_appliedAndStreamStaysDisabled() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        val stream = RemoteStreamId(Uuid.random())
+        h.setStreams(handleA to mapOf(stream to MediaRole.MIC))
+
+        h.service.setUserMuted(peer, muted = true)
+        h.service.setUserVolume(peer, 0.25)
+        h.settle()
+
+        assertEquals(false, h.media.enabledByStream[stream])
+        assertEquals(0.25, h.media.volumeByStream[stream])
+    }
+
+    @Test
+    fun setUserVolume_aboveRange_throwsIllegalArgument() = runTest {
+        val h = harness(standardRooms())
+
+        assertFailsWith<IllegalArgumentException> { h.service.setUserVolume(peer, 2.5) }
+    }
+
+    @Test
     fun audioStream_leftTheCall_disabled() = runTest {
         val h = harness(standardRooms())
         h.service.join(textRoom)

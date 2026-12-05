@@ -389,7 +389,7 @@ library's capturer; the library still encodes and sends it. Every library has on
 
 The GUI asks `Media.showVideo(id, frames)` for a `LocalSourceId` (a preview) or a `RemoteStreamId`, and gets
 `VideoFrame`s on the media stack's decode thread until it closes the `VideoSubscription`. The core adds and removes
-the renderer on the native track, on the media queue (webrtc-java keeps a track's sinks unguarded), and removes it
+the renderer on the native track, on the media queue, in order with the track's other native calls, and removes it
 itself first when the source closes or the stream ends, so no native object reaches composition. A frame is valid
 only during its callback and converts on demand (`writeBgra`): the desktop view converts one only once the last was
 drawn, into a buffer it keeps, and skips the rest. Received tracks stay their connection's: webrtc-java hands them
@@ -705,7 +705,8 @@ similar extras, changing a share's quality while it is live.
    `mic`.
 2. **Desktop details to verify on webrtc-java 1.0.2 (plan 3.14, 3.16):** a codec preference reaching the
    negotiated SDP, what `VideoDesktopSource` reports as content, live frame-rate and size changes, hardware encoder
-   choice and fallback, and which of our 0.16 workarounds (unguarded sinks, double dispose) the library now covers.
+   choice and fallback. Of our 0.16 workarounds, the lock around a pushed audio source's sinks went (1.0.2 guards
+   them); the guard against disposing a track a sender still holds stays (1.0.2 still refuses it).
 3. **Mic test on a machine without a network interface** (§12.4.9).
 4. **Encoder tuning:** TODO [AV tuning] (§9), plan 3.16.
 5. **TODO [iOS screen share]:** stubbed for now; iOS work is far off. It uses a pushed source (§8.4); a ReplayKit

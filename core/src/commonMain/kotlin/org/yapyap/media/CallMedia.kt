@@ -27,6 +27,9 @@ internal interface CallMedia {
      */
     fun setStreamEnabled(stream: RemoteStreamId, enabled: Boolean)
 
+    /** Plays received audio [stream] at [volume] (0 to 2, 1 as received). Unknown, ended or video streams are ignored. */
+    fun setStreamVolume(stream: RemoteStreamId, volume: Double)
+
     /**
      * Captures every microphone from [device] (null: the system's default), switching an open one over at once.
      * A device that is gone leaves the input as it was.

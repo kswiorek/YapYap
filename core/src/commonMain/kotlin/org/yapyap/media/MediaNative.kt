@@ -49,9 +49,6 @@ internal interface MediaNative : AutoCloseable {
      */
     fun openDesktopAudio(target: DesktopAudio): WebRtcMedia.AudioTrack
 
-    /** Runs [change] while no pushed source ([openDesktopAudio]) delivers audio; see `MediaTracks.changingSenders`. */
-    suspend fun <T> changingSenders(change: suspend () -> T): T
-
     /**
      * Starts handing [track]'s frames to [frames] on the platform's decode thread; the returned call stops them.
      * Both touch the native track's renderers, which are unguarded, so they run only on the media queue.
@@ -68,4 +65,10 @@ internal interface MediaNative : AutoCloseable {
 
     /** Plays received audio on [device] (null: the system's default), as [setRecordingDevice] does for input. */
     fun setPlayoutDevice(device: MediaDeviceId?, active: Boolean)
+
+    /**
+     * Plays received [track] at [volume] (0 to 2, 1 as received): the mixer's gain for that stream, so echo
+     * cancellation still hears what plays.
+     */
+    fun setVolume(track: WebRtcMedia.AudioTrack, volume: Double)
 }

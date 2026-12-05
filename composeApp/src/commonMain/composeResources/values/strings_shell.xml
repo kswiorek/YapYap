@@ -50,6 +50,9 @@
     <string name="call_share_no_app_sound">No app is playing sound</string>
     <string name="call_mute_for_me">Mute for me</string>
     <string name="call_unmute_for_me">Unmute for me</string>
+    <string name="call_user_volume">User volume</string>
+    <string name="call_stream_volume">Stream volume</string>
+    <string name="call_volume_percent">%1$d %%</string>
     <string name="call_muted_for_me">Muted for you</string>
     <string name="call_calling">Calling…</string>
     <string name="call_in_progress">In call</string>

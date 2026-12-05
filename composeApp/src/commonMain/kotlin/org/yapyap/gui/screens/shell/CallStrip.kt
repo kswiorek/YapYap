@@ -24,6 +24,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -116,10 +118,13 @@ import yapyap.composeapp.generated.resources.call_share_watch
 import yapyap.composeapp.generated.resources.call_share_yours
 import yapyap.composeapp.generated.resources.call_share_yours_watched
 import yapyap.composeapp.generated.resources.call_status_with_time
+import yapyap.composeapp.generated.resources.call_stream_volume
 import yapyap.composeapp.generated.resources.call_undeafen
 import yapyap.composeapp.generated.resources.call_unmute
 import yapyap.composeapp.generated.resources.call_unmute_for_me
+import yapyap.composeapp.generated.resources.call_user_volume
 import yapyap.composeapp.generated.resources.call_voice_empty
+import yapyap.composeapp.generated.resources.call_volume_percent
 import yapyap.composeapp.generated.resources.room_unknown_user
 import kotlin.math.roundToInt
 import kotlin.time.Clock
@@ -151,6 +156,11 @@ fun CallStrip(
     speaking: Speaking,
     mutedForMe: Set<AccountId>,
     onToggleUserMuted: (AccountId) -> Unit,
+    /** This user's volume for each account's voice and screen share sound; missing is 1. */
+    volumes: Map<AccountId, Double>,
+    streamVolumes: Map<AccountId, Double>,
+    onUserVolume: (AccountId, Double) -> Unit,
+    onStreamVolume: (AccountId, Double) -> Unit,
     videos: CallVideos,
     /** Null hides screen sharing (no `screenShare` capability). */
     screens: CallScreens?,
@@ -224,6 +234,10 @@ fun CallStrip(
                         mutedForMe = participant.account in mutedForMe,
                         menuEnabled = !isSelf,
                         onToggleUserMuted = { onToggleUserMuted(participant.account) },
+                        volume = volumes[participant.account] ?: 1.0,
+                        streamVolume = streamVolumes[participant.account] ?: 1.0,
+                        onUserVolume = { onUserVolume(participant.account, it) },
+                        onStreamVolume = { onStreamVolume(participant.account, it) },
                     )
                 }
             }
@@ -550,6 +564,10 @@ private fun ParticipantTile(
     mutedForMe: Boolean,
     menuEnabled: Boolean,
     onToggleUserMuted: () -> Unit,
+    volume: Double,
+    streamVolume: Double,
+    onUserVolume: (Double) -> Unit,
+    onStreamVolume: (Double) -> Unit,
 ) {
     val colors = yapColors
     val name = names[participant.account] ?: stringResource(Res.string.room_unknown_user)
@@ -639,8 +657,53 @@ private fun ParticipantTile(
                     ),
                 ),
                 onDismiss = { menuAt = null },
+                header = {
+                    Column {
+                        VolumeSlider(stringResource(Res.string.call_user_volume), volume, onUserVolume)
+                        if (participant.streaming) {
+                            VolumeSlider(stringResource(Res.string.call_stream_volume), streamVolume, onStreamVolume)
+                        }
+                    }
+                },
             )
         }
+    }
+}
+
+/**
+ * A 0 to 200 % volume slider with its label and percentage. The dragged value is held here and saved once the
+ * drag ends; [saved] is the value the prefs hold and takes over again when it changes.
+ */
+@Composable
+private fun VolumeSlider(label: String, saved: Double, onSave: (Double) -> Unit) {
+    val colors = yapColors
+    var dragging by remember { mutableStateOf<Float?>(null) }
+    LaunchedEffect(saved) { dragging = null }
+    val shown = dragging ?: saved.toFloat()
+    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            BasicText(
+                label.uppercase(),
+                style = yapType.headingXs.copy(color = colors.textMuted),
+                modifier = Modifier.weight(1f),
+            )
+            BasicText(
+                stringResource(Res.string.call_volume_percent, (shown * 100).roundToInt()),
+                style = yapType.bodySmMedium.copy(color = colors.textDefault),
+            )
+        }
+        Slider(
+            value = shown,
+            onValueChange = { dragging = it },
+            onValueChangeFinished = { dragging?.let { onSave(it.toDouble()) } },
+            valueRange = 0f..2f,
+            colors = SliderDefaults.colors(
+                thumbColor = colors.brand,
+                activeTrackColor = colors.brand,
+                inactiveTrackColor = colors.borderNormal,
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 

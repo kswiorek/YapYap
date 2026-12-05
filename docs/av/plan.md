@@ -256,7 +256,11 @@ binary-compatible with Ktor 3.6.2's engine: every webrtc-java member the engine 
 1.0.2 with the same signature, and the observer interfaces they implement gained only default methods.
 
 **3.14 webrtc-java 1.0.2 and per-user volume** (design §8.3, §13.6). `core` declares webrtc-java 1.0.2, which
-Gradle resolves for Ktor's engine too. Done: all unit tests and the opt-in WebRTC and media tests pass on it. Then:
+Gradle resolves for Ktor's engine too. Done: all unit tests and the opt-in WebRTC and media tests pass on it; the
+workarounds are rechecked against 1.0.2's source (`changingSenders` removed; the `release` guard kept, since
+disposing a track a sender holds still throws; video sinks are now safe from any thread, the media queue keeps them
+in order anyway; `RTCPeerConnection.close()` now frees the native connection, which settles W1's leak); per-user and
+stream volume are built, core and GUI. Left: the manual call (1). Then:
 
 1. A manual two-node desktop call on 1.0.2: microphone, camera, a screen share through the X11 list and the
    Wayland portal, with its sound; a large file transfer.

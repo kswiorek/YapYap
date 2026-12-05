@@ -148,6 +148,10 @@ data class VoicePrefs(
     val pushToTalkKey: Long? = null,
     /** `AccountId.id` of the accounts this user muted for themselves, on every device of theirs. */
     val mutedUsers: List<String> = emptyList(),
+    /** `AccountId.id` → this user's playback volume for that account's voice, 0 to 2; missing is 1 (as received). */
+    val userVolumes: Map<String, Double> = emptyMap(),
+    /** `AccountId.id` → this user's volume for that account's screen share sound, 0 to 2; missing is 1. */
+    val streamVolumes: Map<String, Double> = emptyMap(),
     /** `MediaDeviceId.value` of the chosen camera; null (or one no longer connected) takes the first camera. */
     val cameraDevice: String? = null,
     val cameraQuality: CameraQuality = CameraQuality.HD,

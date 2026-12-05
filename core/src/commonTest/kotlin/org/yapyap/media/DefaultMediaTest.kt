@@ -196,6 +196,30 @@ class DefaultMediaTest {
     }
 
     @Test
+    fun setStreamVolume_registeredAudioTrack_reachesNative() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+        val track = FakeTrack("remote-audio")
+        val id = media.remoteAdded(track)
+
+        media.setStreamVolume(id, 0.5)
+        runCurrent()
+
+        assertEquals(listOf<Pair<WebRtcMedia.AudioTrack, Double>>(track to 0.5), native.volumes)
+    }
+
+    @Test
+    fun setStreamVolume_unknownStream_isIgnored() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+
+        media.setStreamVolume(RemoteStreamId(Uuid.random()), 0.5)
+        runCurrent()
+
+        assertTrue(native.volumes.isEmpty())
+    }
+
+    @Test
     fun setStreamEnabled_switchesOnlyThatStream() = runTest {
         val media = DefaultMedia(FakeMediaNative(), backgroundScope, EmptyCoroutineContext)
         val first = FakeTrack("first")

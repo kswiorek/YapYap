@@ -33,8 +33,6 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOn
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
@@ -63,7 +61,6 @@ internal class JvmMediaNative(
 
     // A pushed audio source walks its sinks unguarded while it pushes; senders change them. One at a time: a
     // sender change waits (suspending) for a push to end, a push during a sender change is skipped (10 ms).
-    private val senderChanges = Mutex()
 
     // Started with the first screen or window opened: only screen capture needs it (Wayland's portal).
     private val glibLoop = GlibMainLoop(config.loopQuitRetry)
@@ -243,14 +240,9 @@ internal class JvmMediaNative(
         val source = CustomAudioSource()
         val track = factory.createAudioTrack(MediaRole.SCREEN_AUDIO.trackId, source)
         val running = try {
+            // The source guards its sinks itself, so senders may take or drop the track while it pushes.
             capture.start(target, ProcessHandle.current()) { block ->
-                if (senderChanges.tryLock()) {
-                    try {
-                        source.pushAudio(block, 16, SAMPLE_RATE, CHANNELS, BLOCK_FRAMES)
-                    } finally {
-                        senderChanges.unlock()
-                    }
-                }
+                source.pushAudio(block, 16, SAMPLE_RATE, CHANNELS, BLOCK_FRAMES)
             }
         } catch (e: Exception) {
             release(track)
@@ -267,8 +259,6 @@ internal class JvmMediaNative(
             source.dispose()
         })
     }
-
-    override suspend fun <T> changingSenders(change: suspend () -> T): T = senderChanges.withLock { change() }
 
     override fun addVideoSink(track: WebRtcMedia.VideoTrack, frames: (VideoFrame) -> Unit): () -> Unit {
         val native = track.getNative()
@@ -289,6 +279,10 @@ internal class JvmMediaNative(
                 audioModule.startPlayout()
             }
         }
+    }
+
+    override fun setVolume(track: WebRtcMedia.AudioTrack, volume: Double) {
+        track.getNative().setVolume(volume)
     }
 
     /** The connected device behind [id] among [devices]; null for no [id]; throws when it is gone. */

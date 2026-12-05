@@ -204,6 +204,8 @@ private fun ShellContent(
     val currentCall by calls.current.collectAsState()
     val speaking by calls.speaking.collectAsState()
     val mutedForMe by calls.mutedUsers.collectAsState()
+    val userVolumes by calls.userVolumes.collectAsState()
+    val streamVolumes by calls.streamVolumes.collectAsState()
     val ringing by calls.ringing.collectAsState()
     val items by roomsController.items.collectAsState()
     val accounts by runtime.identity.accounts.collectAsState(initial = emptyList())
@@ -569,6 +571,10 @@ private fun ShellContent(
                                                     speaking = speaking,
                                                     mutedForMe = mutedForMe,
                                                     onToggleUserMuted = calls::toggleUserMuted,
+                                                    volumes = userVolumes,
+                                                    streamVolumes = streamVolumes,
+                                                    onUserVolume = calls::setUserVolume,
+                                                    onStreamVolume = calls::setStreamVolume,
                                                     videos = callVideos,
                                                     screens = if (screenShare) callScreens else null,
                                                     onJoin = { calls.join(roomId) },

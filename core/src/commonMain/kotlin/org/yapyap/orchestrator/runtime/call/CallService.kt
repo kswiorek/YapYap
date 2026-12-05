@@ -77,11 +77,18 @@ public interface CallService {
      * Mutes [account]'s audio on this device only, or one of its devices when [device] is given; a device's
      * setting wins over its account's. Held while the node runs and applied whenever that audio arrives; the
      * GUI saves it and hands it over again after a restart (docs/av/design.md §12.4.6).
-     *
-     * TODO [AV user volume] per-user volume (`setUserVolume`) waits for a per-track volume in webrtc-java
-     * (libwebrtc's `RemoteAudioSource::SetVolume` is not exposed on the desktop).
      */
     public suspend fun setUserMuted(account: AccountId, muted: Boolean, device: PeerId? = null)
+
+    /**
+     * Plays [account]'s voice at [volume] on this device, 0 to 2 with 1 as received, or only one of its devices'
+     * when [device] is given; a device's setting wins over its account's. Held and applied like [setUserMuted],
+     * and apart from it: unmuting plays at the volume set here.
+     */
+    public suspend fun setUserVolume(account: AccountId, volume: Double, device: PeerId? = null)
+
+    /** Plays [account]'s screen share sound at [volume], 0 to 2 with 1 as received; held like [setUserVolume]. */
+    public suspend fun setStreamVolume(account: AccountId, volume: Double)
 
     /**
      * The microphone: [device] (a [org.yapyap.media.MediaDeviceKind.MIC] from `Media.devices`, null for the

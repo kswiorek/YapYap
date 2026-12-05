@@ -436,10 +436,8 @@ internal class DefaultWebRtcBackend(
             // One sender per track id (the role, §13.1): a new source of the same role takes the existing sender
             // over. libwebrtc names a second sender of one id at random, which would hide the role from the peer.
             val sender = session.senders[track.id]
-            mediaTracks.changingSenders {
-                if (sender == null) session.senders[track.id] = session.peerConnection.addTrack(track)
-                else sender.replaceTrack(track)
-            }
+            if (sender == null) session.senders[track.id] = session.peerConnection.addTrack(track)
+            else sender.replaceTrack(track)
             session.sending[source] = track.id
             session.sending.entries.removeAll { (other, id) -> id == track.id && other != source }
         }
@@ -468,7 +466,7 @@ internal class DefaultWebRtcBackend(
             if (session.disposed.value) return
             // A source another one already replaced sends nothing here to pause.
             val id = session.sending.remove(source) ?: return
-            session.senders[id]?.let { sender -> mediaTracks.changingSenders { sender.replaceTrack(null) } }
+            session.senders[id]?.replaceTrack(null)
         }
     }
 
@@ -779,7 +777,7 @@ internal class DefaultWebRtcBackend(
                 mediaTracks.remoteEnded(stream)
                 remoteStreamQueue.trySend(WebRtcRemoteStreamEvent.Ended(peer, stream))
             }
-        }, changingSenders = { change -> mediaTracks.changingSenders(change) })
+        })
         subscribe(local, session)
         sessions.update { it + (peer to session) }
         return session
@@ -1127,8 +1125,6 @@ internal class DefaultWebRtcBackend(
         val peerConnection: WebRtcPeerConnection,
         val scope: CoroutineScope,
         private val onStreamsEnded: (List<RemoteStreamId>) -> Unit,
-        /** `MediaTracks.changingSenders`: closing the connection lets go of every sender's track. */
-        private val changingSenders: suspend (suspend () -> Unit) -> Unit,
     ) {
         val signalMutex = Mutex()
         val disposed = MutableStateFlow(false)
@@ -1282,7 +1278,7 @@ internal class DefaultWebRtcBackend(
             for ((rtc, channel) in known.getAndUpdate { emptyMap() }) {
                 closeQuietly("channel ${channel.label}") { rtc.close() }
             }
-            changingSenders { closeQuietly("peer connection") { peerConnection.close() } }
+            closeQuietly("peer connection") { peerConnection.close() }
         }
 
         suspend fun drainEnvelopeChannel(timeout: Duration) {

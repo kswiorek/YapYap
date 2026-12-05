@@ -82,6 +82,9 @@ internal class RecordingCallMedia : CallMedia {
     /** The last enable state per received stream. */
     val enabledByStream = mutableMapOf<RemoteStreamId, Boolean>()
 
+    /** The last volume per received audio stream. */
+    val volumeByStream = mutableMapOf<RemoteStreamId, Double>()
+
     override suspend fun openMic(options: AudioOptions): LocalSourceId? {
         micOptions += options
         if (noMic) return null
@@ -107,6 +110,10 @@ internal class RecordingCallMedia : CallMedia {
 
     override fun setStreamEnabled(stream: RemoteStreamId, enabled: Boolean) {
         enabledByStream[stream] = enabled
+    }
+
+    override fun setStreamVolume(stream: RemoteStreamId, volume: Double) {
+        volumeByStream[stream] = volume
     }
 
     /** Every [setCaptureDevice] call, in order. */

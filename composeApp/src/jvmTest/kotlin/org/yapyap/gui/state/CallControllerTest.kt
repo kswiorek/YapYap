@@ -60,6 +60,8 @@ class CallControllerTest {
         val inputs = mutableListOf<Pair<MediaDeviceId?, AudioOptions>>()
         val transmitting = mutableListOf<Boolean>()
         val userMuted = mutableListOf<Pair<AccountId, Boolean>>()
+        val userVolume = mutableListOf<Triple<AccountId, PeerId?, Double>>()
+        val streamVolume = mutableListOf<Pair<AccountId, Double>>()
 
         override suspend fun join(roomId: RoomId): JoinResult = error(UNUSED)
         override suspend fun leave() = error(UNUSED)
@@ -100,6 +102,14 @@ class CallControllerTest {
 
         override suspend fun setInput(device: MediaDeviceId?, audio: AudioOptions) {
             inputs += device to audio
+        }
+
+        override suspend fun setUserVolume(account: AccountId, volume: Double, device: PeerId?) {
+            userVolume += Triple(account, device, volume)
+        }
+
+        override suspend fun setStreamVolume(account: AccountId, volume: Double) {
+            streamVolume += account to volume
         }
     }
 
@@ -275,6 +285,93 @@ class CallControllerTest {
 
         assertEquals(emptyList<String>(), prefs.prefs.value.voice.mutedUsers)
         assertEquals(listOf(alice to true, alice to false), service.userMuted)
+    }
+
+    @Test
+    fun userVolume_savedAtStart_handedToCore() = runTest {
+        val service = RecordingCallService()
+        val prefs = newPrefs()
+        prefs.updateVoice { copy(userVolumes = mapOf(alice.id to 1.5)) }
+        startController(newController(service, RecordingMedia(), prefs))
+
+        assertEquals(listOf<Triple<AccountId, PeerId?, Double>>(Triple(alice, null, 1.5)), service.userVolume)
+    }
+
+    @Test
+    fun setUserVolume_halfVolume_savesAndReachesCore() = runTest {
+        val service = RecordingCallService()
+        val prefs = newPrefs()
+        val controller = newController(service, RecordingMedia(), prefs)
+        startController(controller)
+
+        controller.setUserVolume(alice, 0.5)
+        runCurrent()
+
+        assertEquals(mapOf(alice.id to 0.5), prefs.prefs.value.voice.userVolumes)
+        assertEquals(listOf<Triple<AccountId, PeerId?, Double>>(Triple(alice, null, 0.5)), service.userVolume)
+    }
+
+    @Test
+    fun setUserVolume_back_toDefault_removesEntryAndHandsOneToCore() = runTest {
+        val service = RecordingCallService()
+        val prefs = newPrefs()
+        val controller = newController(service, RecordingMedia(), prefs)
+        startController(controller)
+
+        controller.setUserVolume(alice, 1.5)
+        runCurrent()
+        controller.setUserVolume(alice, 1.0)
+        runCurrent()
+
+        assertEquals(emptyMap<String, Double>(), prefs.prefs.value.voice.userVolumes)
+        assertEquals(
+            listOf<Triple<AccountId, PeerId?, Double>>(Triple(alice, null, 1.5), Triple(alice, null, 1.0)),
+            service.userVolume,
+        )
+    }
+
+    @Test
+    fun setStreamVolume_halfVolume_savesAndReachesCore() = runTest {
+        val service = RecordingCallService()
+        val prefs = newPrefs()
+        val controller = newController(service, RecordingMedia(), prefs)
+        startController(controller)
+
+        controller.setStreamVolume(alice, 0.5)
+        runCurrent()
+
+        assertEquals(mapOf(alice.id to 0.5), prefs.prefs.value.voice.streamVolumes)
+        assertEquals(listOf(alice to 0.5), service.streamVolume)
+    }
+
+    @Test
+    fun setStreamVolume_back_toDefault_removesEntryAndHandsOneToCore() = runTest {
+        val service = RecordingCallService()
+        val prefs = newPrefs()
+        val controller = newController(service, RecordingMedia(), prefs)
+        startController(controller)
+
+        controller.setStreamVolume(alice, 0.5)
+        runCurrent()
+        controller.setStreamVolume(alice, 1.0)
+        runCurrent()
+
+        assertEquals(emptyMap<String, Double>(), prefs.prefs.value.voice.streamVolumes)
+        assertEquals(listOf(alice to 0.5, alice to 1.0), service.streamVolume)
+    }
+
+    @Test
+    fun setUserVolume_aboveTwo_coercedToTwo() = runTest {
+        val service = RecordingCallService()
+        val prefs = newPrefs()
+        val controller = newController(service, RecordingMedia(), prefs)
+        startController(controller)
+
+        controller.setUserVolume(alice, 3.0)
+        runCurrent()
+
+        assertEquals(mapOf(alice.id to 2.0), prefs.prefs.value.voice.userVolumes)
+        assertEquals(listOf<Triple<AccountId, PeerId?, Double>>(Triple(alice, null, 2.0)), service.userVolume)
     }
 
     @Test

@@ -120,8 +120,15 @@ internal class DefaultCallService(
     // Local mute per account (device null) and per device; a device's entry wins over its account's.
     private val userMuted = mutableMapOf<Pair<AccountId, PeerId?>, Boolean>()
 
+    // Playback volume per account (device null) and per device, and per account's screen share sound.
+    private val userVolume = mutableMapOf<Pair<AccountId, PeerId?>, Double>()
+    private val streamVolume = mutableMapOf<AccountId, Double>()
+
     // Whether each received audio stream was last switched on, so only changes reach [media].
     private val streamsEnabled = mutableMapOf<RemoteStreamId, Boolean>()
+
+    // The volume each received audio stream was last set to, so only changes reach [media].
+    private val streamVolumes = mutableMapOf<RemoteStreamId, Double>()
 
     // The microphone's processing for the next join; guarded by [ownMutex].
     private var inputOptions = AudioOptions()
@@ -243,6 +250,7 @@ internal class DefaultCallService(
             declined.clear()
             lastSentAt.clear()
             streamsEnabled.clear()
+            streamVolumes.clear()
         }
         callsFlow.value = emptyMap()
         currentFlow.value = null
@@ -329,6 +337,18 @@ internal class DefaultCallService(
 
     override suspend fun setUserMuted(account: AccountId, muted: Boolean, device: PeerId?) {
         mutex.withLock { userMuted[account to device] = muted }
+        recompute()
+    }
+
+    override suspend fun setUserVolume(account: AccountId, volume: Double, device: PeerId?) {
+        require(volume in 0.0..2.0) { "Volume is 0 to 2, not $volume" }
+        mutex.withLock { userVolume[account to device] = volume }
+        recompute()
+    }
+
+    override suspend fun setStreamVolume(account: AccountId, volume: Double) {
+        require(volume in 0.0..2.0) { "Volume is 0 to 2, not $volume" }
+        mutex.withLock { streamVolume[account] = volume }
         recompute()
     }
 
@@ -655,6 +675,22 @@ internal class DefaultCallService(
         }
         streamsEnabled.clear()
         streamsEnabled.putAll(wanted)
+        val volumes = callCarrier.inboundStreams.value.flatMap { (handle, streams) ->
+            val remote = inCall[handle]
+            streams.mapNotNull { (stream, role) ->
+                val volume = when (role) {
+                    MediaRole.MIC -> remote?.let { userVolumeLocked(it) }
+                    MediaRole.SCREEN_AUDIO -> remote?.let { streamVolume[it.account] ?: 1.0 }
+                    MediaRole.CAMERA, MediaRole.SCREEN -> null
+                }
+                volume?.let { stream to it }
+            }
+        }.toMap()
+        for ((stream, volume) in volumes) {
+            if ((streamVolumes[stream] ?: 1.0) != volume) media.setStreamVolume(stream, volume)
+        }
+        streamVolumes.clear()
+        streamVolumes.putAll(volumes)
     }
 
     private fun Remote.watches(account: AccountId, source: WatchedSource): Boolean =
@@ -665,6 +701,9 @@ internal class DefaultCallService(
 
     private fun userMutedLocked(remote: Remote): Boolean =
         userMuted[remote.account to remote.device] ?: userMuted[remote.account to null] ?: false
+
+    private fun userVolumeLocked(remote: Remote): Double =
+        userVolume[remote.account to remote.device] ?: userVolume[remote.account to null] ?: 1.0
 
     private fun roomCallLocked(roomId: RoomId, local: AccountId, own: OwnCall?): RoomCall {
         val devices = remotes[roomId].orEmpty().values.map { Device(it.account, it.joinedAt, it.flags, it.watching) } +
