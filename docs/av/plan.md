@@ -279,7 +279,12 @@ stream volume are built, core and GUI. Left: the manual call (1). Then:
 Done when: unit tests for `CallService` (override order, reapplied on a new stream id) and `DefaultMedia`; the
 two-node call above, with a peer's volume and stream volume changed by ear. TODO [AV user volume] goes.
 
-**3.15 Stream viewer** (design §12.1, §12.4.10). GUI only; Discord's stream window.
+**3.15 Stream viewer** (design §12.1, §12.4.10). GUI only; Discord's stream window. Built: the view state in
+`CallController` (`CallVideoKey`, `focused`, `fullView`, `poppedOut`, pruned when a video ends, is no longer watched
+or the call is left); the stage and small screen tiles in the call view; `CallFullView` as the full-window overlay and
+as a pop-out window's content; `StreamWindows`, on the desktop one `JFrame` with a `ComposePanel` for X11 and Wayland
+alike, fullscreen by the display's exclusive mode or else maximized. Screens already stayed watched apart from the view,
+so step 1 needed only the view state. Left: the hand checks below.
 
 1. Watching moves into `CallController`: a stream stays watched while any view shows it, the call view or its
    own window. Cameras stay watched only while a view shows them (§12.4.4).
@@ -306,16 +311,17 @@ out, fullscreen, bring back, the stream ending while popped out.
    camera presets (360p, 720p at 30 fps) and the screen choices (720p, 1080p, 1440p, Source × 15, 30, 60 fps).
 3. Sender tuning per source, kept by `media` beside the track and applied by the transport on `attachTrack` through
    one platform function over the native sender (like `receiverMid`; iOS stubbed): codec preference (VP8 for
-   cameras, VP9 for screens, the rest after them), max bitrate and frame rate from the format (design §9),
+   cameras, VP9 for screens, the rest after them; decided 2026-12-05: the GPU's codec, AV1 or H.264, comes first
+   where the GPU encodes one), max bitrate and frame rate from the format (design §9),
    degradation preference (screens keep resolution, cameras keep frame rate), and the content hint on the track
    (`motion` for cameras, `detail` for screens).
 4. Upload budget: an optional cap on what one source sends in total, split over the connections it goes to and
    applied again when a watcher comes or goes.
-5. Hardware encoding: `MediaNative` builds its factory with `HardwareVideoEncoderFactory` unless the setting says
-   off; it takes effect on the next start.
+5. Hardware encoding: `MediaNative` builds its factory with `HardwareVideoEncoderFactory`, always (decided
+   2026-12-05: no switch; its per-stream fallback to software covers a failing GPU).
 6. GUI: "Stream quality" in the share picker (resolution, frame rate; the choice is the next share's default; a
-   warning at 60 fps or Source when hardware encoding is off); Settings → Voice & Video → Advanced: hardware
-   encoding, camera and screen codec, upload budget, default stream quality. All in `VoicePrefs`, handed to the
+   warning at 60 fps or Source when the GPU encodes none of the codecs); Settings → Voice & Video → Advanced: camera
+   and screen codec (Auto: the GPU's), upload budget, default stream quality. All in `VoicePrefs`, handed to the
    core like the input settings.
 
 Done when: in a two-node share, the stats show the chosen codec, frame-rate cap and bitrate limit, and the sender's

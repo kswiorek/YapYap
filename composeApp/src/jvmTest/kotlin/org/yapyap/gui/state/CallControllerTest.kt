@@ -22,6 +22,7 @@ import org.yapyap.media.OpenResult
 import org.yapyap.media.VideoFrame
 import org.yapyap.media.VideoSubscription
 import org.yapyap.orchestrator.runtime.call.AudioLevels
+import org.yapyap.orchestrator.runtime.call.CallParticipant
 import org.yapyap.orchestrator.runtime.call.CallPeer
 import org.yapyap.orchestrator.runtime.call.CallService
 import org.yapyap.orchestrator.runtime.call.CurrentCall
@@ -38,9 +39,12 @@ import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.protocol.RoomId
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
 private const val UNUSED = "not used by CallController.start"
@@ -561,5 +565,137 @@ class CallControllerTest {
         assertEquals(listOf<Pair<SourceKind, LocalSourceId?>>(SourceKind.SCREEN to screen), service.publishes)
         assertEquals(emptyList<LocalSourceId>(), media.closed)
         assertEquals(1, errors.size)
+    }
+
+    private val aliceScreen = CallVideoKey(alice, SourceKind.SCREEN)
+    private val aliceCamera = CallVideoKey(alice, SourceKind.CAMERA)
+
+    /** The room's call with alice in it, sending a camera and/or a screen as given. */
+    private fun roomWith(camera: Boolean = false, streaming: Boolean = false) = mapOf(
+        roomId to RoomCall(
+            roomId = roomId,
+            participants = listOf(
+                CallParticipant(
+                    account = alice,
+                    joinedAt = Instant.fromEpochMilliseconds(0),
+                    muted = false,
+                    deafened = false,
+                    camera = camera,
+                    streaming = streaming,
+                    watchers = emptyMap(),
+                ),
+            ),
+            since = Instant.fromEpochMilliseconds(0),
+        ),
+    )
+
+    /** This device's call, watching alice's screen. */
+    private fun watchingScreen() = call().let { it.copy(self = it.self.copy(watching = mapOf(alice to setOf(SourceKind.SCREEN)))) }
+
+    @Test
+    fun toggleFocus_twice_clearsFocus() = runTest {
+        val controller = newController(RecordingCallService(), RecordingMedia(), newPrefs())
+        startController(controller)
+
+        controller.toggleFocus(aliceScreen)
+        assertEquals(aliceScreen, controller.focused.value)
+
+        controller.toggleFocus(aliceScreen)
+        assertNull(controller.focused.value)
+    }
+
+    @Test
+    fun popOut_focusedScreen_clearsFocusAndFullView() = runTest {
+        val service = RecordingCallService()
+        service.current.value = watchingScreen()
+        service.calls.value = roomWith(streaming = true)
+        val controller = newController(service, RecordingMedia(), newPrefs())
+        startController(controller)
+
+        controller.toggleFocus(aliceScreen)
+        controller.showFull(aliceScreen)
+        controller.popOut(aliceScreen)
+
+        assertNull(controller.focused.value)
+        assertNull(controller.fullView.value)
+        assertEquals(setOf(aliceScreen), controller.poppedOut.value)
+    }
+
+    @Test
+    fun popOut_camera_throws() = runTest {
+        assertFailsWith<IllegalArgumentException> {
+            newController(RecordingCallService(), RecordingMedia(), newPrefs()).popOut(aliceCamera)
+        }
+    }
+
+    @Test
+    fun bringBack_poppedScreen_focusesIt() = runTest {
+        val service = RecordingCallService()
+        service.current.value = watchingScreen()
+        service.calls.value = roomWith(streaming = true)
+        val controller = newController(service, RecordingMedia(), newPrefs())
+        startController(controller)
+
+        controller.popOut(aliceScreen)
+        controller.bringBack(aliceScreen)
+
+        assertEquals(emptySet<CallVideoKey>(), controller.poppedOut.value)
+        assertEquals(aliceScreen, controller.focused.value)
+    }
+
+    @Test
+    fun stopWatchingStream_poppedOutScreen_dropsItEverywhere() = runTest {
+        val service = RecordingCallService()
+        service.current.value = watchingScreen()
+        service.calls.value = roomWith(streaming = true)
+        val controller = newController(service, RecordingMedia(), newPrefs())
+        startController(controller)
+
+        controller.popOut(aliceScreen)
+        controller.showFull(aliceScreen)
+        controller.toggleFocus(aliceScreen)
+        controller.stopWatchingStream(alice)
+
+        assertNull(controller.focused.value)
+        assertNull(controller.fullView.value)
+        assertEquals(emptySet<CallVideoKey>(), controller.poppedOut.value)
+    }
+
+    @Test
+    fun streamEnds_poppedOutScreen_isDropped() = runTest {
+        val service = RecordingCallService()
+        service.current.value = watchingScreen()
+        service.calls.value = roomWith(streaming = true)
+        val controller = newController(service, RecordingMedia(), newPrefs())
+        startController(controller)
+
+        controller.popOut(aliceScreen)
+        runCurrent()
+        assertEquals(setOf(aliceScreen), controller.poppedOut.value)
+
+        service.calls.value = roomWith(streaming = false)
+        runCurrent()
+
+        assertEquals(emptySet<CallVideoKey>(), controller.poppedOut.value)
+    }
+
+    @Test
+    fun leave_noCurrentCall_clearsAllViewState() = runTest {
+        val service = RecordingCallService()
+        service.current.value = watchingScreen()
+        service.calls.value = roomWith(camera = true, streaming = true)
+        val controller = newController(service, RecordingMedia(), newPrefs())
+        startController(controller)
+
+        controller.popOut(aliceScreen)
+        controller.showFull(aliceCamera)
+        controller.toggleFocus(aliceCamera)
+        runCurrent()
+        service.current.value = null
+        runCurrent()
+
+        assertNull(controller.focused.value)
+        assertNull(controller.fullView.value)
+        assertEquals(emptySet<CallVideoKey>(), controller.poppedOut.value)
     }
 }

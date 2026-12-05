@@ -64,6 +64,13 @@ data class Speaking(val self: Boolean, val accounts: Set<AccountId>) {
     }
 }
 
+/** A participant's camera or screen as the call view shows it: what can be focused, shown full or popped out. */
+data class CallVideoKey(val account: AccountId, val kind: SourceKind) {
+    init {
+        require(kind == SourceKind.CAMERA || kind == SourceKind.SCREEN) { "Only a camera or screen is shown: $kind" }
+    }
+}
+
 /**
  * The shell's calls: the live calls, the one this device is in and the rooms ringing here, straight from
  * `runtime.calls`, plus the user's call actions. Refusals and failures become toasts; nothing is thrown
@@ -122,7 +129,25 @@ class CallController(
     private val speakingMutable = MutableStateFlow(Speaking.NONE)
     val speaking: StateFlow<Speaking> = speakingMutable.asStateFlow()
 
-    /** Applies the saved settings and keeps them applied, and keeps [speaking] current; runs until cancelled. */
+    private val focusedMutable = MutableStateFlow<CallVideoKey?>(null)
+
+    /** The video the call view shows as its stage. */
+    val focused: StateFlow<CallVideoKey?> = focusedMutable.asStateFlow()
+
+    private val fullViewMutable = MutableStateFlow<CallVideoKey?>(null)
+
+    /** The video shown over the whole window. */
+    val fullView: StateFlow<CallVideoKey?> = fullViewMutable.asStateFlow()
+
+    private val poppedOutMutable = MutableStateFlow<Set<CallVideoKey>>(emptySet())
+
+    /** The screens shown in their own OS windows. */
+    val poppedOut: StateFlow<Set<CallVideoKey>> = poppedOutMutable.asStateFlow()
+
+    /**
+     * Applies the saved settings and keeps them applied, and keeps [speaking] and the video state current; runs
+     * until cancelled.
+     */
     suspend fun start() = coroutineScope {
         val voice = prefs.prefs.map { it.voice }.distinctUntilChanged()
         launch {
@@ -154,6 +179,7 @@ class CallController(
         launch { transmit.collect { on -> guarded { calls.setTransmitting(on) } } }
         launch { watchShownCameras() }
         launch { trackSpeaking() }
+        launch { pruneVideos() }
     }
 
     /** The push-to-talk key went down or up; ignored unless push-to-talk is on. */
@@ -335,7 +361,39 @@ class CallController(
     /** "Watch stream": [account]'s screen is sent here and shown until [stopWatchingStream]. */
     fun watchStream(account: AccountId) = act { calls.watch(account, SourceKind.SCREEN) }
 
-    fun stopWatchingStream(account: AccountId) = act { calls.stopWatching(account, SourceKind.SCREEN) }
+    fun stopWatchingStream(account: AccountId) {
+        dropVideo(CallVideoKey(account, SourceKind.SCREEN))
+        act { calls.stopWatching(account, SourceKind.SCREEN) }
+    }
+
+    /** Focuses [key] in the call view, or clears the focus when [key] is already focused. */
+    fun toggleFocus(key: CallVideoKey) {
+        focusedMutable.value = if (focusedMutable.value == key) null else key
+    }
+
+    /** Shows [key] over the whole window. */
+    fun showFull(key: CallVideoKey) {
+        fullViewMutable.value = key
+    }
+
+    /** Stops showing the video over the whole window. */
+    fun closeFull() {
+        fullViewMutable.value = null
+    }
+
+    /** Shows [key], a screen, in its own OS window, and takes it off the stage and the whole window. */
+    fun popOut(key: CallVideoKey) {
+        require(key.kind == SourceKind.SCREEN) { "Only a screen is popped out: ${key.kind}" }
+        poppedOutMutable.value += key
+        if (fullViewMutable.value == key) fullViewMutable.value = null
+        if (focusedMutable.value == key) focusedMutable.value = null
+    }
+
+    /** Takes [key] back from its own OS window into the call view, focused. */
+    fun bringBack(key: CallVideoKey) {
+        poppedOutMutable.value -= key
+        focusedMutable.value = key
+    }
 
     /** Sends a camera or screen's frames, ours (a self-view) or received, to a renderer: `Media.showVideo`. */
     fun showVideo(video: Video, frames: (VideoFrame) -> Unit): VideoSubscription? = media.show(video, frames)
@@ -365,6 +423,23 @@ class CallController(
         }
     }
 
+    /** Keeps the video state to what the current call still shows: a camera or screen that is still sent and watched. */
+    private suspend fun pruneVideos() {
+        combine(calls.current, calls.calls) { call, rooms -> call to rooms }.collect { (call, rooms) ->
+            val stillShown = { key: CallVideoKey -> call != null && isShown(call, rooms, key) }
+            focusedMutable.value = focusedMutable.value?.takeIf(stillShown)
+            fullViewMutable.value = fullViewMutable.value?.takeIf(stillShown)
+            poppedOutMutable.value = poppedOutMutable.value.filter(stillShown).toSet()
+        }
+    }
+
+    /** Takes [key] off the stage, the whole window and its own window, wherever it is shown. */
+    private fun dropVideo(key: CallVideoKey) {
+        if (focusedMutable.value == key) focusedMutable.value = null
+        if (fullViewMutable.value == key) fullViewMutable.value = null
+        poppedOutMutable.value -= key
+    }
+
     private suspend fun guarded(block: suspend () -> Unit) {
         if (runGuarded { block() }.isFailure) onError(getString(Res.string.call_failed))
     }
@@ -378,6 +453,18 @@ class CallController(
 private fun Map<String, Double>.withVolume(key: String, volume: Double): Map<String, Double> {
     val clamped = volume.coerceIn(0.0, 2.0)
     return if (clamped == 1.0) this - key else this + (key to clamped)
+}
+
+/** True while [key] is still sent in [call]; a screen also only while this device watches it. */
+private fun isShown(call: CurrentCall, rooms: Map<RoomId, RoomCall>, key: CallVideoKey): Boolean {
+    val participant = rooms[call.roomId]?.participants?.firstOrNull { it.account == key.account } ?: return false
+    return when (key.kind) {
+        SourceKind.CAMERA -> participant.camera
+        SourceKind.SCREEN ->
+            participant.streaming && SourceKind.SCREEN in call.self.watching[key.account].orEmpty()
+
+        SourceKind.MIC, SourceKind.SCREEN_AUDIO -> false
+    }
 }
 
 /** How long [CallController.toggleCamera] waits for a first device listing. */

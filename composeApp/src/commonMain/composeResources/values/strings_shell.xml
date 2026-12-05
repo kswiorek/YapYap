@@ -42,6 +42,13 @@
     <string name="call_share_live_badge">LIVE</string>
     <string name="call_share_preview">Preview</string>
     <string name="call_share_hide_preview">Hide preview</string>
+    <string name="call_share_popped_out">%1$s's screen is in a separate window</string>
+    <string name="call_video_full_view">Full view</string>
+    <string name="call_video_pop_out">Pop out</string>
+    <string name="call_video_fullscreen">Fullscreen</string>
+    <string name="call_video_exit_fullscreen">Exit fullscreen</string>
+    <string name="call_video_bring_back">Bring back</string>
+    <string name="call_video_close">Close</string>
     <string name="call_share_gone">That screen or window is gone; pick another</string>
     <string name="call_share_failed">Couldn't start sharing</string>
     <string name="call_share_sound_failed">Sound could not be captured; sharing without it</string>

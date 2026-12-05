@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -50,6 +51,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.io.files.Path
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.YapMark
+import org.yapyap.gui.media.JvmStreamWindows
+import org.yapyap.gui.media.LocalStreamWindows
 import org.yapyap.gui.media.disableGstreamerSegtrap
 import org.yapyap.gui.platform.PrefsFile
 import org.yapyap.gui.platform.loadAppIcon
@@ -244,79 +247,82 @@ private fun WindowContent(
     val uiPrefs by session.prefsController.prefs.collectAsState()
     val dark = resolveDarkTheme(uiPrefs.appearance.theme)
     YapTheme(darkTheme = dark) {
-        val colors = yapColors
-        // AWT background tracks the theme: no light flash behind Compose
-        // content in either palette.
-        LaunchedEffect(window, colors.bgApp) {
-            window.background = AwtColor(
-                (colors.bgApp.red * 255).toInt(),
-                (colors.bgApp.green * 255).toInt(),
-                (colors.bgApp.blue * 255).toInt(),
-            )
-        }
-        // Brand icon instead of the generic Java one.
-        LaunchedEffect(window) {
-            loadAppIcon()?.let { window.iconImage = it }
-        }
-        DisposableEffect(window, session) {
-            val listener = object : WindowAdapter() {
-                override fun windowGainedFocus(e: WindowEvent) = session.setWindowFocused(true)
+        val streamWindows = remember { JvmStreamWindows() }
+        CompositionLocalProvider(LocalStreamWindows provides streamWindows) {
+            val colors = yapColors
+            // AWT background tracks the theme: no light flash behind Compose
+            // content in either palette.
+            LaunchedEffect(window, colors.bgApp) {
+                window.background = AwtColor(
+                    (colors.bgApp.red * 255).toInt(),
+                    (colors.bgApp.green * 255).toInt(),
+                    (colors.bgApp.blue * 255).toInt(),
+                )
+            }
+            // Brand icon instead of the generic Java one.
+            LaunchedEffect(window) {
+                loadAppIcon()?.let { window.iconImage = it }
+            }
+            DisposableEffect(window, session) {
+                val listener = object : WindowAdapter() {
+                    override fun windowGainedFocus(e: WindowEvent) = session.setWindowFocused(true)
 
-                override fun windowLostFocus(e: WindowEvent) = session.setWindowFocused(false)
-            }
-            session.setWindowFocused(window.isFocused)
-            window.addWindowFocusListener(listener)
-            onDispose { window.removeWindowFocusListener(listener) }
-        }
-        if (cli.nativeTitlebar) {
-            // OS frame owns min/max/close: no custom bar, no edge overlay.
-            Box(Modifier.fillMaxSize().background(colors.bgApp)) {
-                App(session)
-            }
-        } else if (windowsCaptionBar) {
-            // Windows draws the caption buttons and owns move, snap and the resize borders.
-            val baseDensity = LocalDensity.current.density
-            Column(Modifier.fillMaxSize().background(colors.bgApp)) {
-                WithUiZoom(uiPrefs) {
-                    WindowsCaptionBar(window, title, dark, baseDensity)
+                    override fun windowLostFocus(e: WindowEvent) = session.setWindowFocused(false)
                 }
-                Box(Modifier.weight(1f).fillMaxWidth()) {
+                session.setWindowFocused(window.isFocused)
+                window.addWindowFocusListener(listener)
+                onDispose { window.removeWindowFocusListener(listener) }
+            }
+            if (cli.nativeTitlebar) {
+                // OS frame owns min/max/close: no custom bar, no edge overlay.
+                Box(Modifier.fillMaxSize().background(colors.bgApp)) {
                     App(session)
                 }
-            }
-        } else {
-            val mover = remember(window) { WindowMover(window) }
-            val resizer = remember(window) { WindowResizer(window) }
-            // Same UI zoom as App content (WithUiZoom is a sibling wrapper here,
-            // so the bar and the content each scale exactly once).
-            Box(Modifier.fillMaxSize()) {
+            } else if (windowsCaptionBar) {
+                // Windows draws the caption buttons and owns move, snap and the resize borders.
+                val baseDensity = LocalDensity.current.density
                 Column(Modifier.fillMaxSize().background(colors.bgApp)) {
                     WithUiZoom(uiPrefs) {
-                        TitleBar(
-                            mover = mover,
-                            title = title,
-                            isMaximized = isMaximized,
-                            onMinimize = onMinimize,
-                            // JBR's Wayland resize border would take the presses at the window's top corners: it
-                            // is off while the pointer is over the caption buttons, so they reach the corner.
-                            onCaptionHover = { inside -> if (waylandToolkit) window.isResizable = !inside },
-                            onToggleMax = {
-                                // A frame that is not resizable pins its size limits to its size at the next
-                                // resize, which would keep it from restoring: resizable again first.
-                                if (waylandToolkit) window.isResizable = true
-                                onToggleMax()
-                            },
-                            onClose = onClose,
-                        )
+                        WindowsCaptionBar(window, title, dark, baseDensity)
                     }
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         App(session)
                     }
                 }
-                WithUiZoom(uiPrefs) {
-                    // A maximized window has no edges to drag: the bar and content reach the screen edge.
-                    // On Wayland JBR's own border resizes natively (the app cannot place its window there).
-                    if (!isMaximized && !waylandToolkit) ResizeOverlay(resizer)
+            } else {
+                val mover = remember(window) { WindowMover(window) }
+                val resizer = remember(window) { WindowResizer(window) }
+                // Same UI zoom as App content (WithUiZoom is a sibling wrapper here,
+                // so the bar and the content each scale exactly once).
+                Box(Modifier.fillMaxSize()) {
+                    Column(Modifier.fillMaxSize().background(colors.bgApp)) {
+                        WithUiZoom(uiPrefs) {
+                            TitleBar(
+                                mover = mover,
+                                title = title,
+                                isMaximized = isMaximized,
+                                onMinimize = onMinimize,
+                                // JBR's Wayland resize border would take the presses at the window's top corners: it
+                                // is off while the pointer is over the caption buttons, so they reach the corner.
+                                onCaptionHover = { inside -> if (waylandToolkit) window.isResizable = !inside },
+                                onToggleMax = {
+                                    // A frame that is not resizable pins its size limits to its size at the next
+                                    // resize, which would keep it from restoring: resizable again first.
+                                    if (waylandToolkit) window.isResizable = true
+                                    onToggleMax()
+                                },
+                                onClose = onClose,
+                            )
+                        }
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            App(session)
+                        }
+                    }
+                    WithUiZoom(uiPrefs) {
+                        // A maximized window has no edges to drag: the bar and content reach the screen edge.
+                        // On Wayland JBR's own border resizes natively (the app cannot place its window there).
+                        if (!isMaximized && !waylandToolkit) ResizeOverlay(resizer)
+                    }
                 }
             }
         }

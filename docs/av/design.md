@@ -436,7 +436,12 @@ estimate and so its own encoder. A pre-encoded stream cannot follow any of that 
   encoders (Chrome's are in Chromium, not in libwebrtc), so 0.16 had only the software ones. Mobile libraries
   include hardware encoders.
 - In a mesh, each sender encodes once per viewer. Hardware makes that cheap, but consumer GPUs cap the encodes
-  running at once.
+  running at once; past the cap, or when a GPU encoder fails, the factory falls back to software per stream.
+- The GPU encoders mostly do H.264 (NVENC, VA-API, Media Foundation) and, on newer GPUs, AV1; VP9 only on Intel,
+  VP8 never. So the preferred codec is **the GPU's**: the first of AV1 and H.264 this device's GPU encodes, else
+  VP8 for cameras and VP9 for screens. Peers decode H.264 and AV1 in software where they must (OpenH264, dav1d).
+  H.265 is never preferred: a peer without a decoder for it could not fall back. The media stack always uses the
+  hardware factory; there is no switch, since its fallback already covers a failing GPU.
 - **Capture format** (`VideoFormat`, §12.3): a size cap, or none (the source's own size), and a frame rate. Cameras
   360p or 720p at 30 fps; screens 720p, 1080p, 1440p or Source at 15, 30 or 60 fps, chosen in the share picker.
   Changing it while live is not offered: stop and share again.
@@ -445,8 +450,8 @@ estimate and so its own encoder. A pre-encoded stream cannot follow any of that 
 
   | Source | Codec preference   | Content hint | Degradation     | Max bitrate                                                                   |
   |--------|--------------------|--------------|-----------------|-------------------------------------------------------------------------------|
-  | Camera | VP8, then the rest | `motion`     | keep frame rate | 0.6 Mbps at 360p, 1.5 Mbps at 720p                                            |
-  | Screen | VP9, then the rest | `detail`     | keep resolution | 720p 2.5, 1080p 4, 1440p and Source 6 Mbps at 30 fps; ×1.5 at 60, ×0.6 at 15 |
+  | Camera | the GPU's, else VP8, then the rest | `motion`     | keep frame rate | 0.6 Mbps at 360p, 1.5 Mbps at 720p                                            |
+  | Screen | the GPU's, else VP9, then the rest | `detail`     | keep resolution | 720p 2.5, 1080p 4, 1440p and Source 6 Mbps at 30 fps; ×1.5 at 60, ×0.6 at 15 |
 
   The rest of the codecs stay in the list, so two sides that share no preferred codec still agree on one. The
   frame-rate cap is the format's. The settings may override the codecs (§12.4.11).
@@ -607,7 +612,7 @@ public interface Media {
     public fun close(id: LocalSourceId)
     public suspend fun setPlayoutDevice(device: MediaDeviceId?)        // null: the system's default
     public suspend fun micTest(audio: AudioOptions, gate: VoiceGate): MicTest?  // the chosen input; null: no microphone
-    public fun setVideoSettings(settings: VideoSettings)                // codecs, upload budget, hardware (§12.4.11)
+    public fun setVideoSettings(settings: VideoSettings)                // codecs, upload budget (§12.4.11)
 }
 
 public interface MicTest : AutoCloseable {
@@ -683,9 +688,8 @@ public interface MicTest : AutoCloseable {
     the GUI's call controller, not by a view, so a popped-out stream stays watched while the call view is away; the
     window closes when the stream ends or the call is left. Mobile has no windows and no pop-out.
 11. **Video settings** are the GUI's, applied by the core like the input settings: the share picker's format (the
-    next share's default), and in the advanced settings hardware encoding (on by default; it takes effect on the
-    next start, since the encoder factory is the media stack's), the camera and screen codec preferences and the
-    upload budget (§9). They reach `media` through `Media.setVideoSettings` and apply to the next attached track.
+    next share's default), and in the advanced settings the camera and screen codec preferences (Auto: the GPU's,
+    §9) and the upload budget. They reach `media` through `Media.setVideoSettings` and apply to the next attached track.
 
 ### 12.5 Left out
 
