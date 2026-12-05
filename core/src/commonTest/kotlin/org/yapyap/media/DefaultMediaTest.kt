@@ -3,6 +3,10 @@ package org.yapyap.media
 import io.ktor.client.webrtc.WebRtcMedia
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -19,6 +23,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 
@@ -28,14 +33,79 @@ class DefaultMediaTest {
     private val speaker = MediaDevice(MediaDeviceId("speaker-1"), MediaDeviceKind.SPEAKER, "Built-in speaker")
 
     @Test
-    fun voiceActivity_nullThreshold_usesConfiguredDefault() = runTest {
+    fun speech_voiceOnly_silentUntilTheDetectorHearsSpeechAndNeverReadsLevels() = runTest {
         val native = FakeMediaNative()
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext, MediaConfig(voiceActivityThreshold = 0.7))
+        var levelsRead = false
+        val heard = mutableListOf<Boolean>()
+        backgroundScope.launch {
+            media.speech(VoiceGate.VoiceActivity(), flow { levelsRead = true }).collect { heard += it }
+        }
+        runCurrent()
 
-        media.voiceActivity(null)
-        media.voiceActivity(0.8)
+        native.speech.emit(true)
+        runCurrent()
+        native.speech.emit(false)
+        runCurrent()
 
-        assertEquals(listOf(0.7, 0.8), native.voiceThresholds)
+        assertEquals(listOf(false, true, false), heard)
+        assertEquals(listOf(0.7), native.voiceThresholds)
+        assertFalse(levelsRead)
+    }
+
+    @Test
+    fun speech_neitherCheck_alwaysOn() = runTest {
+        val media = DefaultMedia(FakeMediaNative(), backgroundScope, EmptyCoroutineContext)
+
+        assertEquals(listOf(true), media.speech(VoiceGate.VoiceActivity(voice = false), emptyFlow()).toList())
+        assertEquals(
+            listOf(true),
+            media.speech(VoiceGate.VoiceActivity(voice = false, loudness = 0.0), emptyFlow()).toList(),
+        )
+    }
+
+    @Test
+    fun speech_loudness_opensAtTheThresholdAndClosesAfterTheHangover() = runTest {
+        val config = MediaConfig(voiceActivityHangover = 400.milliseconds)
+        val media = DefaultMedia(FakeMediaNative(), backgroundScope, EmptyCoroutineContext, config, testScheduler.timeSource)
+        val levels = MutableSharedFlow<Double>()
+        val heard = mutableListOf<Boolean>()
+        backgroundScope.launch {
+            media.speech(VoiceGate.VoiceActivity(voice = false, loudness = 0.2), levels).collect { heard += it }
+        }
+        runCurrent()
+
+        levels.emit(0.1)
+        levels.emit(0.2)
+        advanceTimeBy(300.milliseconds)
+        levels.emit(0.05)
+        runCurrent()
+        assertEquals(listOf(false, true), heard)
+
+        advanceTimeBy(200.milliseconds)
+        levels.emit(0.05)
+        runCurrent()
+        assertEquals(listOf(false, true, false), heard)
+    }
+
+    @Test
+    fun speech_bothChecks_sendsOnlyWhileBothAgree() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext, MediaConfig(), testScheduler.timeSource)
+        val levels = MutableSharedFlow<Double>()
+        val heard = mutableListOf<Boolean>()
+        backgroundScope.launch {
+            media.speech(VoiceGate.VoiceActivity(voice = true, loudness = 0.2), levels).collect { heard += it }
+        }
+        runCurrent()
+
+        levels.emit(0.5)
+        runCurrent()
+        assertEquals(listOf(false), heard)
+
+        native.speech.emit(true)
+        runCurrent()
+        assertEquals(listOf(false, true), heard)
     }
 
     @Test

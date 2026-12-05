@@ -501,7 +501,8 @@ internal class DefaultCallService(
         val gate = inputGate
         if (mic == null || gate !is VoiceGate.VoiceActivity) return
         speechJob = checkNotNull(serviceScope).launch {
-            media.voiceActivity(gate.threshold).collect { heard ->
+            // Our level is read (fast) only while a loudness check collects it.
+            media.speech(gate, callCarrier.inputLevel()).collect { heard ->
                 ownMutex.withLock {
                     // A listener cancelled while it waited for the lock must not change the gate after its successor.
                     currentCoroutineContext().ensureActive()

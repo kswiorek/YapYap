@@ -17,7 +17,12 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.internal.SynchronizedObject
 import kotlinx.coroutines.internal.synchronized
@@ -34,6 +39,8 @@ import org.yapyap.transport.webrtc.types.SenderEncoding
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 import kotlin.uuid.Uuid
 
 /**
@@ -71,6 +78,7 @@ internal class DefaultMedia(
     private val scope: CoroutineScope,
     nativeContext: CoroutineContext = Dispatchers.IO,
     val config: MediaConfig = MediaConfig(),
+    private val timeSource: TimeSource = TimeSource.Monotonic,
 ) : Media, MediaTracks, CallMedia {
     override val devices: StateFlow<List<MediaDevice>> =
         native.devices().stateIn(scope, SharingStarted.WhileSubscribed(), emptyList())
@@ -323,8 +331,19 @@ internal class DefaultMedia(
         }
     }
 
-    override fun voiceActivity(threshold: Double?): Flow<Boolean> =
-        native.voiceActivity(threshold ?: config.voiceActivityThreshold, config.voiceActivityHangover)
+    override fun speech(gate: VoiceGate.VoiceActivity, levels: Flow<Double>): Flow<Boolean> {
+        val hangover = config.voiceActivityHangover
+        // The detector reports only changes, from its first speech on: silent until then.
+        val voice = if (gate.voice) {
+            native.voiceActivity(config.voiceActivityThreshold, hangover).onStart { emit(false) }
+        } else {
+            flowOf(true)
+        }
+        val loud = gate.loudness?.takeIf { it > 0.0 }
+            ?.let { threshold -> loudnessSpeech(levels, threshold, hangover, timeSource) }
+            ?: flowOf(true)
+        return combine(voice, loud) { speaking, loudEnough -> speaking && loudEnough }.distinctUntilChanged()
+    }
 
     /**
      * Opens a microphone and loops it back (DefaultMicTest). The loop is built on the media queue, like every native
@@ -490,6 +509,23 @@ internal class DefaultMedia(
         }.also { stall.cancel() }
     }
 }
+
+/**
+ * Loud enough to send, from [levels]: from a level at or above [threshold] until [hangover] after the last such level.
+ * Answers on each level, so it needs levels at a steady pace; changes only.
+ */
+internal fun loudnessSpeech(
+    levels: Flow<Double>,
+    threshold: Double,
+    hangover: Duration,
+    timeSource: TimeSource,
+): Flow<Boolean> = flow {
+    var lastLoud: TimeMark? = null
+    levels.collect { level ->
+        if (level >= threshold) lastLoud = timeSource.markNow()
+        emit(lastLoud?.let { it.elapsedNow() <= hangover } ?: false)
+    }
+}.distinctUntilChanged()
 
 /** A native call queued with how long it may run before media counts as stalled. */
 private data class QueuedCall(val limit: Duration, val call: suspend () -> Unit)

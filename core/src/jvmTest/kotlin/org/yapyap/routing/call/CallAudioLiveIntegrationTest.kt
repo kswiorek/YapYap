@@ -724,7 +724,8 @@ private class RecordingMicMedia(private val delegate: CallMedia) : CallMedia {
 
     override fun setCaptureDevice(device: MediaDeviceId?) = delegate.setCaptureDevice(device)
 
-    override fun voiceActivity(threshold: Double?): Flow<Boolean> = delegate.voiceActivity(threshold)
+    override fun speech(gate: VoiceGate.VoiceActivity, levels: Flow<Double>): Flow<Boolean> =
+        delegate.speech(gate, levels)
 }
 
 /**

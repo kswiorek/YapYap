@@ -32,10 +32,11 @@ internal interface CallMedia {
     fun setStreamVolume(stream: RemoteStreamId, volume: Double)
 
     /**
-     * Speech in the microphone as libwebrtc's voice detector hears it, at [threshold] (null: the configured default);
-     * see `MediaNative.voiceActivity`.
+     * Whether [gate] lets the microphone send now, changes only, starting with the first answer: the voice check from
+     * libwebrtc's voice detector (`MediaNative.voiceActivity`), the loudness check from [levels], the microphone's
+     * level read at a steady pace. [levels] is collected only for a loudness check above 0.
      */
-    fun voiceActivity(threshold: Double?): Flow<Boolean>
+    fun speech(gate: VoiceGate.VoiceActivity, levels: Flow<Double>): Flow<Boolean>
 
     /**
      * Captures every microphone from [device] (null: the system's default), switching an open one over at once.

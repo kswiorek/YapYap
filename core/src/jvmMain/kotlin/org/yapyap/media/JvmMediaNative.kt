@@ -63,7 +63,11 @@ internal class JvmMediaNative(
     // Hardware encoders where the GPU has them, software where it does not (docs/av/design.md §9).
     private val videoEncoders = HardwareVideoEncoderFactory()
 
+    // Audio processing keeps running while every microphone sender is muted (libwebrtc skips it otherwise): the voice
+    // gate mutes the microphone between words, and the voice detector and the input level need the audio to hear the
+    // next one.
     internal val factory: PeerConnectionFactory = PeerConnectionFactory.builder()
+        .setFieldTrials(mapOf("WebRTC-MutedStateKillSwitch" to "Enabled"))
         .setAudioDeviceModule(audioModule)
         .setVideoEncoderFactory(videoEncoders)
         .build()

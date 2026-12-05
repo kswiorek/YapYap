@@ -7,13 +7,16 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.gui.prefs.CodecChoice
+import org.yapyap.gui.prefs.InputMode
 import org.yapyap.gui.prefs.StreamAudio
 import org.yapyap.gui.prefs.StreamFrameRate
 import org.yapyap.gui.prefs.StreamQuality
 import org.yapyap.gui.prefs.StreamResolution
 import org.yapyap.gui.prefs.UiPreferencesController
+import org.yapyap.gui.prefs.VoiceDetection
 import org.yapyap.gui.prefs.VoicePrefs
-import org.yapyap.gui.prefs.InputMode
+import org.yapyap.gui.prefs.loudnessLevel
+import org.yapyap.gui.prefs.loudnessPosition
 import org.yapyap.gui.prefs.videoSettings
 import org.yapyap.gui.prefs.voiceGate
 import org.yapyap.media.AudioApp
@@ -30,9 +33,9 @@ import org.yapyap.media.VideoCodec
 import org.yapyap.media.VideoFormat
 import org.yapyap.media.VideoFrame
 import org.yapyap.media.VideoSettings
-import org.yapyap.media.VoiceGate
 import org.yapyap.media.VideoSize
 import org.yapyap.media.VideoSubscription
+import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.runtime.call.AudioLevels
 import org.yapyap.orchestrator.runtime.call.CallParticipant
 import org.yapyap.orchestrator.runtime.call.CallPeer
@@ -53,6 +56,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
@@ -275,15 +280,32 @@ class CallControllerTest {
     }
 
     @Test
-    fun voiceGate_auto_isVoiceActivityWithDefault() {
-        assertEquals(VoiceGate.VoiceActivity(null), VoicePrefs().voiceGate())
+    fun voiceGate_default_isTheVoiceDetectorAlone() {
+        assertEquals(VoiceGate.VoiceActivity(voice = true, loudness = null), VoicePrefs().voiceGate())
     }
 
     @Test
-    fun voiceGate_manualSensitivity_mapsToThreshold() {
-        val voice = VoicePrefs(voiceActivityAuto = false, voiceActivitySensitivity = 0.75)
+    fun voiceGate_loudness_mapsThePositionOnTheDecibelScale() {
+        val voice = VoicePrefs(voiceDetection = VoiceDetection.LOUDNESS, loudnessThreshold = 0.5)
 
-        assertEquals(VoiceGate.VoiceActivity(threshold = 0.25), voice.voiceGate())
+        val gate = assertIs<VoiceGate.VoiceActivity>(voice.voiceGate())
+        assertFalse(gate.voice)
+        assertEquals(0.0316, assertNotNull(gate.loudness), 0.0001)
+    }
+
+    @Test
+    fun voiceGate_bothAtTheLeftEnd_isTheVoiceDetectorAlone() {
+        val voice = VoicePrefs(voiceDetection = VoiceDetection.BOTH, loudnessThreshold = 0.0)
+
+        assertEquals(VoiceGate.VoiceActivity(voice = true, loudness = 0.0), voice.voiceGate())
+    }
+
+    @Test
+    fun loudnessPosition_ofLoudnessLevel_isThePosition() {
+        listOf(0.1, 0.5, 0.9, 1.0).forEach { position ->
+            assertEquals(position, loudnessPosition(loudnessLevel(position)), 1e-9)
+        }
+        assertEquals(0.0, loudnessPosition(0.0))
     }
 
     @Test

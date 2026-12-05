@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.onStart
 import org.yapyap.media.AudioOptions
 import org.yapyap.media.CallMedia
 import org.yapyap.media.MediaDeviceId
+import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.runtime.call.CallLog
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.LocalSourceId
@@ -50,6 +51,11 @@ internal class RecordingCallCarrier : CallCarrier {
     override val connections = MutableStateFlow<Map<CallHandle, CallConnection>>(emptyMap())
 
     override val audioLevels = MutableStateFlow(CallAudioLevels.NONE)
+
+    /** Our microphone's level as the test sets it; see [inputLevel]. */
+    val micLevels = MutableSharedFlow<Double>()
+
+    override fun inputLevel(): Flow<Double> = micLevels
 
     suspend fun emit(event: CallInbound) {
         events.emit(event)
@@ -124,15 +130,20 @@ internal class RecordingCallMedia : CallMedia {
     /** The speech the voice detector reports; a test sets it, and [voiceActivity] collectors see it. */
     val speech = MutableStateFlow(false)
 
-    /** Every [voiceActivity] threshold asked for, null for the configured default. */
-    val voiceThresholds = mutableListOf<Double?>()
+    /** Every gate [speech] was asked about, in order. */
+    val speechGates = mutableListOf<VoiceGate.VoiceActivity>()
 
-    /** How many [voiceActivity] collectors run now. */
+    /** The levels the latest [speech] call was handed. */
+    var speechLevels: Flow<Double>? = null
+        private set
+
+    /** How many [speech] collectors run now. */
     var voiceListeners: Int = 0
         private set
 
-    override fun voiceActivity(threshold: Double?): Flow<Boolean> {
-        voiceThresholds += threshold
+    override fun speech(gate: VoiceGate.VoiceActivity, levels: Flow<Double>): Flow<Boolean> {
+        speechGates += gate
+        speechLevels = levels
         return speech.onStart { voiceListeners++ }.onCompletion { voiceListeners-- }
     }
 

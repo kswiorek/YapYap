@@ -339,8 +339,11 @@ upload drops when one of two watchers stops watching. TODO [AV tuning] goes.
 the mic test takes it), `MediaNative.voiceActivity` over webrtc-java's detector, one speech collector per open
 microphone in `CallService` (restarted on a reopen or a gate change, stopped on leave), `AudioLevels.selfSpeaking`,
 the gated mic test, and in the GUI the input mode, automatic or manual sensitivity and the mic test's speech light.
-Known: the detector reports only changes, so after the microphone reopens mid-sentence the gate opens at the next
-start of speech. Saved settings from before lose a push-to-talk choice (the old switch is gone). Left: the two-node
+Fixed after the first two-node test: muting the track between words stopped libwebrtc's audio processing, so the
+detector never heard the next word (the field trial `WebRTC-MutedStateKillSwitch` keeps it running); and the
+manual sensitivity became a choice of checks, voice, loudness or both, with a loudness threshold on a live level
+meter (§8.3 of the design). Known: the detector reports only changes, so after the microphone reopens mid-sentence
+the gate opens at the next start of speech. Saved settings from before lose a push-to-talk choice (the old switch is gone). Left: the two-node
 check by hand.
 
 1. `MediaNative.voiceActivity(threshold, hangover): Flow<Boolean>` over webrtc-java's native detector: libwebrtc's

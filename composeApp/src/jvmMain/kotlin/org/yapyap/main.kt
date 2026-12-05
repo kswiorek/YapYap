@@ -54,7 +54,9 @@ import org.yapyap.gui.components.YapMark
 import org.yapyap.gui.media.JvmStreamWindows
 import org.yapyap.gui.media.LocalStreamWindows
 import org.yapyap.gui.media.disableGstreamerSegtrap
+import org.yapyap.gui.platform.LocalPushToTalkHook
 import org.yapyap.gui.platform.PrefsFile
+import org.yapyap.gui.platform.desktopPushToTalkHook
 import org.yapyap.gui.platform.loadAppIcon
 import org.yapyap.gui.session.DESKTOP_ARGS_USAGE
 import org.yapyap.gui.session.DesktopArgs
@@ -248,7 +250,11 @@ private fun WindowContent(
     val dark = resolveDarkTheme(uiPrefs.appearance.theme)
     YapTheme(darkTheme = dark) {
         val streamWindows = remember { JvmStreamWindows() }
-        CompositionLocalProvider(LocalStreamWindows provides streamWindows) {
+        val pushToTalkHook = remember { desktopPushToTalkHook() }
+        CompositionLocalProvider(
+            LocalStreamWindows provides streamWindows,
+            LocalPushToTalkHook provides pushToTalkHook,
+        ) {
             val colors = yapColors
             // AWT background tracks the theme: no light flash behind Compose
             // content in either palette.

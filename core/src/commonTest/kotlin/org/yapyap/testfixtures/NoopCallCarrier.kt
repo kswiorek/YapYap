@@ -29,4 +29,6 @@ internal open class NoopCallCarrier : CallCarrier {
     override val connections: StateFlow<Map<CallHandle, CallConnection>> = MutableStateFlow(emptyMap())
 
     override val audioLevels: StateFlow<CallAudioLevels> = MutableStateFlow(CallAudioLevels.NONE)
+
+    override fun inputLevel(): Flow<Double> = emptyFlow()
 }

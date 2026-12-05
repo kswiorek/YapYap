@@ -10,7 +10,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -47,6 +49,9 @@ internal class DefaultMicTest private constructor(
 ) : MicTest {
     private val levelMutable = MutableStateFlow(0f)
     override val level: StateFlow<Float> = levelMutable.asStateFlow()
+
+    // Every level read, repeats included: a loudness gate answers on each one.
+    private val readings = MutableSharedFlow<Double>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
     private val playback = MutableStateFlow(false)
     private val stream = MutableStateFlow<RemoteStreamId?>(null)
@@ -89,8 +94,8 @@ internal class DefaultMicTest private constructor(
             }
         }
         when (gate) {
-            is VoiceGate.VoiceActivity -> scope.launch {
-                media.voiceActivity(gate.threshold).collect { gateOpen.value = it }
+            is VoiceGate.VoiceActivity -> scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                media.speech(gate, readings).collect { gateOpen.value = it }
             }
             VoiceGate.PushToTalk -> gateOpen.value = true
         }
@@ -101,7 +106,10 @@ internal class DefaultMicTest private constructor(
         }
         scope.launch {
             while (true) {
-                levelMutable.value = readLevel() ?: levelMutable.value
+                readLevel()?.let { read ->
+                    levelMutable.value = read
+                    readings.emit(read.toDouble())
+                }
                 delay(media.config.micTestLevelInterval)
             }
         }

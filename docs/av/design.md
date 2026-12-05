@@ -372,6 +372,14 @@ module, libwebrtc's echo cancellation works, and remote audio is mixed for free.
   microphone only while speech goes on, unless push-to-talk is the mode (§12.4.5). Gating on events from the
   capture thread loses no syllable, which polling a level would. Android's and iOS's libraries have no such
   detector; they fill the same call when mobile media is built.
+- Loudness: the other check voice activity can make, alone or with the detector (Discord's manual sensitivity): the
+  microphone sends while its level, our sender's `audioLevel` read about 20× a second (`CallCarrier.inputLevel`,
+  only while a loudness check needs it), is at or above a threshold, with the detector's hangover. Both checks:
+  speech that is also loud enough. A threshold of 0, or no check at all, sends always.
+- Gating mutes the local track, and libwebrtc then skips the audio processing once every microphone sender is
+  muted, which is where the detector listens: the gate would never hear the next word. The factory is built with
+  the field trial `WebRTC-MutedStateKillSwitch` on, which keeps the processing running; the sender's level is
+  measured before its mute, so the loudness check keeps hearing too.
 - Speaking indicator: the GUI's, from the `audioLevel` the core reports (statistics parser,
   [`../webrtc-health.md`](../webrtc-health.md) §3),
   common code.
@@ -597,8 +605,8 @@ public data class AudioLevels(val self: Float, val selfSpeaking: Boolean, val pe
 
 /** When the microphone sends, besides mute. In `media`, since the mic test takes it too. */
 public sealed interface VoiceGate {
-    /** While speech goes on; [threshold] is the voice probability (0..1] from which audio counts, null for the default. */
-    public data class VoiceActivity(val threshold: Double?) : VoiceGate
+    /** While both checks asked for agree: the voice detector hears a voice, the level is at or above [loudness]. */
+    public data class VoiceActivity(val voice: Boolean = true, val loudness: Double? = null) : VoiceGate
     /** While the push-to-talk key is held (`setTransmitting`). */
     public data object PushToTalk : VoiceGate
 }
@@ -663,12 +671,16 @@ public interface MicTest : AutoCloseable {
    stream".
 5. **Speaking** is the GUI's call for others: the core reports levels, the GUI picks the threshold. Our own ring
    follows voice activity (`AudioLevels.selfSpeaking`) while the mode is voice activity, and the key while it is
-   push-to-talk; a gated peer sends silence, so a fixed threshold on received levels stays right. The transport reads `audioLevel` about 4× a second while in a call, the router
+   push-to-talk (its key heard anywhere on the desktop while in a call: the portal's global shortcuts on Wayland, a
+   global keyboard hook elsewhere, the window's own keys as the fallback; docs/gui/05-settings.md); a gated peer
+   sends silence, so a fixed threshold on received levels stays right. The transport reads `audioLevel` about 4× a
+   second while in a call, the router
    reports it per participant, `CallService` publishes it in `audioLevels`. The own level comes from the local
    source's stats. The GUI's first pick: a level of 0.015 (about -36 dBov) or more, held 500 ms so a ring stays
-   lit between words; our own ring only while unmuted and transmitting. Voice activity's sensitivity is an input
-   setting (rule 6): automatic is the detector's default threshold, manual a slider over it, beside the mic test's
-   meter and its speech light.
+   lit between words; our own ring only while unmuted and transmitting. What voice activity checks is an input
+   setting (rule 6): the voice, the loudness or both. The loudness threshold is a slider on a decibel scale
+   (−60 dB to 0 dB, all the way left sending always) with the microphone's live level behind it, green while it
+   would send, from a mic test the settings pane runs (playback off) while loudness is checked.
 6. **Settings are the GUI's; applying them is the core's.** Per-user volume and local mute (per account, with an
    optional override per peer device) and the input settings (device, processing options and the voice gate; later gain, per input
    device) are display preferences: the GUI saves them with its own

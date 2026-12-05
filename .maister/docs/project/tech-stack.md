@@ -29,6 +29,9 @@ framework on the wire — the novel complexity lives in hand-written protocol, r
 - **Compose Multiplatform 1.10.3** (Compose compiler plugin 2.3.20, hot-reload 1.0.0) — one declarative GUI across
   desktop/Android/iOS
 - **Material3 1.10.0-alpha05**, `compose-icons` FontAwesome 1.1.1, jsvg 2.2.0 (SVG rendering)
+- Desktop integration: dbus-java 4.2.1 (notifications, portal file dialogs, the portal's global shortcuts for
+  push-to-talk on Wayland), JNativeHook 2.2.2 (GPL-3.0 or LGPL-3.0; the global push-to-talk key on X11, Windows,
+  macOS)
 - GUI design spec pack in `docs/gui/` (tokens captured from Discord via `tools/discord-capture`)
 
 ### Backend

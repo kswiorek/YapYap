@@ -10,6 +10,8 @@ import org.yapyap.media.VideoFormat
 import org.yapyap.media.VideoSettings
 import org.yapyap.media.VideoSize
 import org.yapyap.media.VoiceGate
+import kotlin.math.log10
+import kotlin.math.pow
 
 /**
  * Local-only GUI state. Everything here is per-device by design (see
@@ -136,6 +138,19 @@ data class FilePrefs(
     val keepCopyMaxBytes: Long = 250L * 1024 * 1024,
 )
 
+/** What voice activity listens for (`VoiceGate.VoiceActivity`'s two checks). */
+@Serializable
+enum class VoiceDetection {
+    @SerialName("voice")
+    VOICE,
+
+    @SerialName("loudness")
+    LOUDNESS,
+
+    @SerialName("both")
+    BOTH,
+}
+
 /** When the microphone sends: when the voice is heard, or only while the push-to-talk key is held. */
 @Serializable
 enum class InputMode {
@@ -161,10 +176,13 @@ data class VoicePrefs(
     val inputMode: InputMode = InputMode.VOICE_ACTIVITY,
     /** `Key.keyCode` of the push-to-talk key. */
     val pushToTalkKey: Long? = null,
-    /** Voice activity decides its own threshold; off, [voiceActivitySensitivity] does. */
-    val voiceActivityAuto: Boolean = true,
-    /** 0 to 1; higher catches quieter speech and more noise. Used only when [voiceActivityAuto] is off. */
-    val voiceActivitySensitivity: Double = 0.5,
+    /** What voice activity listens for: a voice, loudness past [loudnessThreshold], or both. */
+    val voiceDetection: VoiceDetection = VoiceDetection.VOICE,
+    /**
+     * The loudness threshold as the slider's position, 0 to 1 on [loudnessLevel]'s decibel scale; 0 sends always.
+     * Used when [voiceDetection] checks loudness.
+     */
+    val loudnessThreshold: Double = 0.5,
     /** `AccountId.id` of the accounts this user muted for themselves, on every device of theirs. */
     val mutedUsers: List<String> = emptyList(),
     /** `AccountId.id` → this user's playback volume for that account's voice, 0 to 2; missing is 1 (as received). */
@@ -257,14 +275,35 @@ fun VoicePrefs.streamFormat(): VideoFormat = streamQuality().format()
 
 /**
  * When the microphone sends. Push to talk needs a key; without one it falls back to plain voice activity so the
- * microphone still works. Voice activity uses the core's default unless the sensitivity is set by hand.
+ * microphone still works.
  */
 fun VoicePrefs.voiceGate(): VoiceGate = when {
     inputMode == InputMode.PUSH_TO_TALK && pushToTalkKey != null -> VoiceGate.PushToTalk
     inputMode == InputMode.PUSH_TO_TALK -> VoiceGate.VoiceActivity()
-    voiceActivityAuto -> VoiceGate.VoiceActivity()
-    else -> VoiceGate.VoiceActivity((1.0 - voiceActivitySensitivity).coerceIn(0.05, 0.95))
+    else -> when (voiceDetection) {
+        VoiceDetection.VOICE -> VoiceGate.VoiceActivity()
+        VoiceDetection.LOUDNESS -> VoiceGate.VoiceActivity(voice = false, loudness = loudnessLevel(loudnessThreshold))
+        VoiceDetection.BOTH -> VoiceGate.VoiceActivity(voice = true, loudness = loudnessLevel(loudnessThreshold))
+    }
 }
+
+/** Whether voice activity checks loudness, so its threshold (and a live level beside it) matters. */
+fun VoicePrefs.checksLoudness(): Boolean =
+    inputMode == InputMode.VOICE_ACTIVITY && voiceDetection != VoiceDetection.VOICE
+
+/**
+ * The microphone level (0..1, linear as the core reports it) at slider [position] 0..1: [LOUDNESS_FLOOR_DB] to 0 dB,
+ * so the quiet end, where speech and noise differ, gets most of the slider; 0 is no threshold at all.
+ */
+fun loudnessLevel(position: Double): Double =
+    if (position <= 0.0) 0.0 else 10.0.pow(LOUDNESS_FLOOR_DB * (1.0 - position.coerceAtMost(1.0)) / 20.0)
+
+/** The slider position 0..1 of microphone [level], [loudnessLevel]'s inverse; silence is 0. */
+fun loudnessPosition(level: Double): Double =
+    if (level <= 0.0) 0.0 else (1.0 - 20.0 * log10(level) / LOUDNESS_FLOOR_DB).coerceIn(0.0, 1.0)
+
+/** The quietest level the loudness slider reaches, in dB below full scale. */
+const val LOUDNESS_FLOOR_DB = -60.0
 
 private const val BITS_PER_MEGABIT = 1_000_000L
 

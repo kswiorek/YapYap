@@ -56,6 +56,7 @@ import org.yapyap.gui.media.LocalYapImageLoader
 import org.yapyap.gui.media.yapImageLoader
 import org.yapyap.gui.mentions.LocalReferenceNames
 import org.yapyap.gui.mentions.ReferenceNames
+import org.yapyap.gui.platform.LocalPushToTalkHook
 import org.yapyap.gui.prefs.LocalUiPreferences
 import org.yapyap.gui.screens.setup.Base64Encoder
 import org.yapyap.gui.screens.setup.NewcomerStatusBanner
@@ -80,9 +81,9 @@ import org.yapyap.orchestrator.DirectLinkStatus
 import org.yapyap.orchestrator.LocalTransportStatus
 import org.yapyap.orchestrator.OnboardingState
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
+import org.yapyap.orchestrator.runtime.call.SourceKind
 import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
-import org.yapyap.orchestrator.runtime.call.SourceKind
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.orchestrator.runtime.room.RoomDetails
 import org.yapyap.protocol.AccountId
@@ -203,11 +204,29 @@ private fun ShellContent(
             calls::stopWatchingStream,
         )
     }
-    // Push-to-talk hears keys only in this window: a key released elsewhere never comes back up here.
-    val windowFocused = LocalWindowInfo.current.isWindowFocused
-    LaunchedEffect(windowFocused) { if (!windowFocused) calls.setPushToTalkHeld(false) }
     val liveCalls by calls.live.collectAsState()
     val currentCall by calls.current.collectAsState()
+    // Push-to-talk hears the key anywhere on the desktop through the platform's hook, only while in a call with
+    // push-to-talk on (the hook sees the keyboard outside this window). Without the hook it hears keys in this window
+    // only, and a key released elsewhere never comes back up here.
+    val pushToTalkHook = LocalPushToTalkHook.current
+    val pushToTalkOn by calls.pushToTalk.collectAsState()
+    val pushToTalkKey = prefs.voice.pushToTalkKey
+    var hookHeard by remember { mutableStateOf(false) }
+    LaunchedEffect(pushToTalkHook, pushToTalkOn, pushToTalkKey, currentCall != null) {
+        hookHeard = false
+        if (pushToTalkHook == null || !pushToTalkOn || pushToTalkKey == null || currentCall == null) return@LaunchedEffect
+        try {
+            pushToTalkHook.presses(pushToTalkKey).collect { held ->
+                hookHeard = true
+                calls.setPushToTalkHeld(held)
+            }
+        } finally {
+            hookHeard = false
+        }
+    }
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(windowFocused, hookHeard) { if (!windowFocused && !hookHeard) calls.setPushToTalkHeld(false) }
     val speaking by calls.speaking.collectAsState()
     val mutedForMe by calls.mutedUsers.collectAsState()
     val userVolumes by calls.userVolumes.collectAsState()
@@ -361,7 +380,7 @@ private fun ShellContent(
             modifier.fillMaxSize().background(colors.bgApp)
                 .onPreviewKeyEvent { event ->
                     // Never consumed: the key still types where it would.
-                    if (event.key.keyCode == prefs.voice.pushToTalkKey) {
+                    if (!hookHeard && event.key.keyCode == prefs.voice.pushToTalkKey) {
                         when (event.type) {
                             KeyEventType.KeyDown -> calls.setPushToTalkHeld(true)
                             KeyEventType.KeyUp -> calls.setPushToTalkHeld(false)

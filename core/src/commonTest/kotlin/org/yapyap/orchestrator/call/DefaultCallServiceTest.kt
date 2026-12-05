@@ -50,6 +50,7 @@ import org.yapyap.testfixtures.FakeLocalIdentity
 import org.yapyap.testfixtures.FakeRoomRepository
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertSame
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
@@ -1077,7 +1078,7 @@ class DefaultCallServiceTest {
         h.settle()
 
         assertEquals(false, h.media.enabledBySource[h.media.openedMics.single()])
-        assertEquals(listOf<Double?>(null), h.media.voiceThresholds)
+        assertEquals(listOf(VoiceGate.VoiceActivity()), h.media.speechGates)
     }
 
     @Test
@@ -1094,6 +1095,18 @@ class DefaultCallServiceTest {
         h.media.speech.value = false
         h.settle()
         assertEquals(false, h.media.enabledBySource[mic])
+    }
+
+    @Test
+    fun voiceActivity_loudnessGate_readsTheCarriersMicLevel() = runTest {
+        val h = harness(standardRooms())
+        val gate = VoiceGate.VoiceActivity(voice = false, loudness = 0.1)
+        h.service.setInput(null, AudioOptions(), gate)
+        h.service.join(textRoom)
+        h.settle()
+
+        assertEquals(gate, h.media.speechGates.last())
+        assertSame(h.carrier.micLevels, h.media.speechLevels)
     }
 
     @Test

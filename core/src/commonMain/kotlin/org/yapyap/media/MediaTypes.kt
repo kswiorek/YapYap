@@ -153,14 +153,14 @@ public interface VideoSubscription {
 /** When the microphone sends, besides mute (docs/av/design.md §8.3, §12.4.5). In `media`, since the mic test takes it too. */
 public sealed interface VoiceGate {
     /**
-     * While speech goes on; [threshold] is the voice probability (0..1] from which audio counts as speech, null for
-     * the configured default.
+     * While the microphone hears speech, as both checks asked for agree: [voice] while libwebrtc's voice detector
+     * hears a voice, [loudness] while the microphone's level (0..1, as the level meters show it) is at or above it.
+     * Each goes on for a short hangover after it stops, bridging the pauses between words. With neither (no voice
+     * check, and no loudness or 0) the microphone always sends.
      */
-    public data class VoiceActivity(val threshold: Double? = null) : VoiceGate {
+    public data class VoiceActivity(val voice: Boolean = true, val loudness: Double? = null) : VoiceGate {
         init {
-            require(threshold == null || threshold > 0.0 && threshold <= 1.0) {
-                "A voice activity threshold is in (0, 1]: $threshold"
-            }
+            require(loudness == null || loudness in 0.0..1.0) { "A loudness threshold is in [0, 1]: $loudness" }
         }
     }
 

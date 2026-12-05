@@ -142,23 +142,30 @@ Shown only with the `voice` capability. Saved in `UiPreferences.voice` (`VoicePr
 every value to the core at start and on each change (docs/av/design.md §12.4.6), so the pane only writes
 preferences.
 
-| Row                    | Control                                            | Default        |
-|------------------------|----------------------------------------------------|----------------|
-| Input device           | picker: System default + the connected microphones | System default |
-| Output device          | picker: System default + the connected speakers    | System default |
-| Echo cancellation      | switch                                             | on             |
-| Noise suppression      | switch                                             | on             |
-| Automatic gain control | switch                                             | on             |
-| Push to talk           | switch                                             | off            |
-| Push-to-talk key       | press-a-key capture (Esc cancels)                  | none           |
-| Mic test               | Let's check / Stop: level meter, play back my voice | off            |
-| Camera                 | picker: the connected cameras                      | first camera   |
-| Camera quality         | chips: 360p / 720p                                 | 720p           |
-| Test video             | Test video / Stop: a mirrored preview              | off            |
+| Row                    | Control                                                   | Default         |
+|------------------------|-----------------------------------------------------------|-----------------|
+| Input device           | picker: System default + the connected microphones        | System default  |
+| Output device          | picker: System default + the connected speakers           | System default  |
+| Echo cancellation      | switch                                                    | on              |
+| Noise suppression      | switch                                                    | on              |
+| Automatic gain control | switch                                                    | on              |
+| Input mode             | chips: Voice activity / Push to talk                      | Voice activity  |
+| Detect speech by       | chips: Voice / Loudness / Both (voice activity)           | Voice           |
+| Loudness threshold     | slider on a dB scale over the live level (Loudness, Both) | middle (−30 dB) |
+| Push-to-talk key       | press-a-key capture (Esc or a second click cancels)       | none            |
+| Desktop shortcut       | the key the desktop bound, Change… (Wayland only)         | —               |
+| Mic test               | Let's check / Stop: level meter, play back my voice       | off             |
+| Camera                 | picker: the connected cameras                             | first camera    |
+| Camera quality         | chips: 360p / 720p                                        | 720p            |
+| Test video             | Test video / Stop: a mirrored preview                     | off             |
 
 A saved device that is not connected shows as "Not connected" and stays saved; the core plays and records on the
-system default meanwhile. Push-to-talk needs a key, and hears it only while the window is focused (the key is not
-consumed; leaving the window releases it). Per-user mute lives on the call strip (right-click a participant), saved
+system default meanwhile. Push-to-talk needs a key and, in a call, hears it wherever focus is: on Wayland through
+the portal's global shortcuts, where the desktop holds the key (ours is its suggestion, confirmed in the desktop's
+dialog on the first call, and Change… opens its settings); elsewhere through a global keyboard hook (JNativeHook;
+macOS asks for the Accessibility permission). The hook is in only while in a call with push-to-talk on. Where neither
+works it hears the key in this window only (the key is not consumed; leaving the window releases it). Per-user mute
+lives on the call strip (right-click a participant), saved
 as `VoicePrefs.mutedUsers`. The camera button in a call opens the saved camera (or the first connected one) at
 the saved quality and publishes it; the call view watches the cameras it shows, everyone becomes a 16:9 tile
 once anyone has a camera on, and our own camera shows mirrored.
