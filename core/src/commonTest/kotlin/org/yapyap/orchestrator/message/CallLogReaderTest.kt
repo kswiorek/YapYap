@@ -1,6 +1,6 @@
 package org.yapyap.orchestrator.message
 
-import org.yapyap.orchestrator.runtime.message.CallLogChange
+import org.yapyap.protocol.envelopes.CallChange
 import org.yapyap.orchestrator.runtime.message.CallLogReader
 import org.yapyap.orchestrator.runtime.message.CallLogSummary
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
@@ -8,7 +8,6 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
-import org.yapyap.protocol.envelopes.CallChange
 import org.yapyap.protocol.envelopes.DagPayload
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -55,7 +54,7 @@ class CallLogReaderTest {
         messageId = node.messageId,
         accountId = node.senderAccountId,
         timestamp = node.createdAt,
-        change = if (node.change == CallChange.JOINED) CallLogChange.JOINED else CallLogChange.LEFT,
+        change = if (node.change == CallChange.JOINED) CallChange.JOINED else CallChange.LEFT,
         startsCall = startsCall,
         endsCall = endsCall,
         call = call,

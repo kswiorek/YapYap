@@ -80,7 +80,7 @@ import org.yapyap.routing.router.FakeSyncPayloadProvider
 import org.yapyap.routing.router.FileLimits
 import org.yapyap.routing.router.InMemoryPacketDeduplicator
 import org.yapyap.routing.router.InMemorySyncAttemptStore
-import org.yapyap.routing.router.NoCallPresence
+import org.yapyap.routing.router.NoopCallPresence
 import org.yapyap.routing.router.RouterConfig
 import org.yapyap.routing.router.RoutingContext
 import org.yapyap.routing.router.TrackingPacketOutbox
@@ -270,7 +270,7 @@ class FileLargePullTwoRouterTest {
             syncAttemptStore = InMemorySyncAttemptStore(),
             syncPayloadProvider = FakeSyncPayloadProvider(),
             frontierSnapshotProvider = FakeFrontierSnapshotProvider(),
-            callPresenceSnapshotProvider = NoCallPresence(),
+            callPresenceSnapshotProvider = NoopCallPresence(),
             fileIngest = engine,
             fileRequests = requestSource,
             filePlaintext = DefaultFilePlaintextSource(descriptors, fileStore, files, crypto),

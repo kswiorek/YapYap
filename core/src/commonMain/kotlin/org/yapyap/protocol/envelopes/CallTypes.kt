@@ -89,8 +89,8 @@ internal data class CallWatch(
     }
 }
 
-/** A device's own join to or leave from the room's call. */
-internal enum class CallChange {
+/** A device's own join to or leave from the room's call (the wire value and the call log's line vocabulary). */
+public enum class CallChange {
     JOINED,
     LEFT,
 }

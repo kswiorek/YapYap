@@ -161,7 +161,7 @@ class CallControllerTest {
         calls = service,
         media = media,
         prefs = prefs,
-        clockMillis = { testScheduler.currentTime },
+        clock = { testScheduler.currentTime.milliseconds },
         onError = { errors += it },
     )
 
@@ -300,7 +300,7 @@ class CallControllerTest {
         runCurrent()
         assertEquals(setOf(alice), controller.speaking.value.accounts)
 
-        advanceTimeBy(SPEAKING_HOLD_MILLIS.milliseconds)
+        advanceTimeBy(SPEAKING_HOLD)
         runCurrent()
         assertEquals(Speaking.NONE, controller.speaking.value)
     }

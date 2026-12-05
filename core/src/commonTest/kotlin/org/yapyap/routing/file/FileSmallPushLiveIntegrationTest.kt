@@ -59,7 +59,7 @@ import org.yapyap.routing.router.FileLimits
 import org.yapyap.routing.router.InMemoryPacketDeduplicator
 import org.yapyap.routing.router.InMemorySyncAttemptStore
 import org.yapyap.routing.router.LocalLinkStatus
-import org.yapyap.routing.router.NoCallPresence
+import org.yapyap.routing.router.NoopCallPresence
 import org.yapyap.routing.router.RefusingFilePorts
 import org.yapyap.routing.router.RouterConfig
 import org.yapyap.routing.router.RoutingContext
@@ -287,7 +287,7 @@ class FileSmallPushLiveIntegrationTest {
                 syncAttemptStore = InMemorySyncAttemptStore(),
                 syncPayloadProvider = FakeSyncPayloadProvider(),
                 frontierSnapshotProvider = FakeFrontierSnapshotProvider(),
-                callPresenceSnapshotProvider = NoCallPresence(),
+                callPresenceSnapshotProvider = NoopCallPresence(),
                 fileIngest = ingest,
                 fileRequests = RefusingFilePorts(),
                 filePlaintext = plaintext,

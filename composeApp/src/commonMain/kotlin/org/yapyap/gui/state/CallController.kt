@@ -53,6 +53,7 @@ import yapyap.composeapp.generated.resources.call_refused_room_gone
 import yapyap.composeapp.generated.resources.call_share_failed
 import yapyap.composeapp.generated.resources.call_share_gone
 import yapyap.composeapp.generated.resources.call_share_sound_failed
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -77,8 +78,8 @@ class CallController(
     private val calls: CallService,
     private val media: Media,
     private val prefs: UiPreferencesController,
-    private val clockMillis: () -> Long = TimeSource.Monotonic.markNow()
-        .let { start -> { start.elapsedNow().inWholeMilliseconds } },
+    private val clock: () -> Duration = TimeSource.Monotonic.markNow()
+        .let { start -> { start.elapsedNow() } },
     private val onError: (String) -> Unit,
 ) {
     val live: StateFlow<Map<RoomId, RoomCall>> = calls.calls
@@ -302,14 +303,14 @@ class CallController(
             val self = if (call.self.muted || !call.self.transmitting) 0f else levels.self
             val all: Map<PeerId?, Float> = levels.peers + (null to self)
             fun decide() {
-                val loud = detector.update(all, clockMillis())
+                val loud = detector.update(all, clock())
                 speakingMutable.value = Speaking(
                     self = null in loud,
                     accounts = call.peers.filter { it.device in loud }.map { it.account }.toSet(),
                 )
             }
             decide()
-            delay(SPEAKING_HOLD_MILLIS.milliseconds)
+            delay(SPEAKING_HOLD)
             decide()
         }
     }

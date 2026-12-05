@@ -1,7 +1,8 @@
 package org.yapyap.routing.call
 
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.InternalCoroutinesApi
+import kotlinx.coroutines.internal.SynchronizedObject
+import kotlinx.coroutines.internal.synchronized
 import org.yapyap.protocol.PeerId
 import org.yapyap.routing.router.CallHandle
 import kotlin.uuid.Uuid
@@ -11,19 +12,25 @@ import kotlin.uuid.Uuid
  * use and kept for the router's lifetime. In memory only; a restart mints new handles, and presence
  * is rebuilt from announcements anyway (docs/av/design.md §4.3).
  */
+@OptIn(InternalCoroutinesApi::class)
 internal class CallHandles {
-    private val byDevice = MutableStateFlow<Map<PeerId, CallHandle>>(emptyMap())
+    private val lock = SynchronizedObject()
+
+    // Both directions of the same one-to-one mapping, so a handle and a device each resolve in O(1).
+    private val byDevice = mutableMapOf<PeerId, CallHandle>()
+    private val byHandle = mutableMapOf<CallHandle, PeerId>()
 
     /** The handle for [device], minted when it has none yet. */
-    fun handleOf(device: PeerId): CallHandle {
-        // Handles are never removed, so the value read back is the one this call (or an earlier one) minted.
-        byDevice.update { if (device in it) it else it + (device to CallHandle(Uuid.random())) }
-        return byDevice.value.getValue(device)
+    fun handleOf(device: PeerId): CallHandle = synchronized(lock) {
+        byDevice[device] ?: CallHandle(Uuid.random()).also { handle ->
+            byDevice[device] = handle
+            byHandle[handle] = device
+        }
     }
 
     /** The handle already minted for [device], or null when it never sent call presence. */
-    fun existingHandleOf(device: PeerId): CallHandle? = byDevice.value[device]
+    fun existingHandleOf(device: PeerId): CallHandle? = synchronized(lock) { byDevice[device] }
 
     /** The device behind [handle], or null when this router never minted it. */
-    fun deviceOf(handle: CallHandle): PeerId? = byDevice.value.entries.firstOrNull { it.value == handle }?.key
+    fun deviceOf(handle: CallHandle): PeerId? = synchronized(lock) { byHandle[handle] }
 }

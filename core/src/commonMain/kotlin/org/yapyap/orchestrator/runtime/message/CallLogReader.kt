@@ -115,10 +115,7 @@ internal object CallLogReader {
         messageId = messageId,
         accountId = senderAccountId,
         timestamp = createdAt,
-        change = when (change) {
-            CallChange.JOINED -> CallLogChange.JOINED
-            CallChange.LEFT -> CallLogChange.LEFT
-        },
+        change = change,
         startsCall = startsCall,
         endsCall = endsCall,
         call = null,
