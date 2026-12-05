@@ -121,6 +121,8 @@ fun ChatView(
     onStartCall: (() -> Unit)? = null,
     /** Whether the timeline shows call log lines (DMs and group DMs; never voice channels). */
     callLines: Boolean = false,
+    /** Whether the room has a call right now: its last logged call is still going. */
+    callLive: Boolean = false,
 ) {
     val colors = yapColors
     val scope = rememberCoroutineScope()
@@ -181,7 +183,10 @@ fun ChatView(
             unreadResolved = true
         }
     }
-    val rows = remember(ui.items, firstUnread, callLines) { groupItems(ui.items, firstUnread, callLines) }
+    val calls = remember(ui.calls, localId, callLive, callLines) {
+        if (callLines) CallLogReader.read(ui.calls, localId, callLive) else emptyMap()
+    }
+    val rows = remember(ui.items, firstUnread, calls) { groupItems(ui.items, firstUnread, calls) }
     LaunchedEffect(jumpTo) { jumpTo?.let { controller.jumpTo(it.messageId) } }
     // A jump to a message that is not loaded reloads the window first: wait until its row is in the list.
     LaunchedEffect(ui.scrollTarget, rows) {
@@ -196,10 +201,11 @@ fun ChatView(
     var replyTarget by remember(roomId) { mutableStateOf<ReplyTarget?>(null) }
     val quoteOf = rememberQuoteOf(quotes, ui.items)
     val messageContext =
-        remember(names, availability, localId, roomNames, chatPrefs.timestamps24h, quoteOf, ui.highlighted) {
+        remember(names, availability, localId, roomNames, chatPrefs.timestamps24h, quoteOf, ui.highlighted, calls) {
             MessageContext(
                 names, availability, localId, roomNames, chatPrefs.timestamps24h, quoteOf,
                 flashed = ui.highlighted,
+                calls = calls,
             )
         }
     val messageCallbacks = remember(onAuthorClick, onRoomRef, onError, onNotice, onOpenThread, controller) {

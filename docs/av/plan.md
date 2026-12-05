@@ -103,7 +103,9 @@ services), `router.md`, `gui-api.md`.
 
 **3.4 Call log** (design §6, §12.4.7). Done; the GUI draws no call lines yet (3.5). `CallService` writes
 `Joined(first)`/`Left(last)` in every room;
-`MessageDisplayItem.Call` with duration, `ongoing` and `missed`; unread counts, notifications and search skip
+`MessageDisplayItem.Call` (the node's facts) and `RoomMessageWindow.calls`; the GUI's `CallLogReader` reads them
+into calls with duration, `ongoing` and `missed` (moved out of the core after 3.13, design §13 item 7); unread counts,
+notifications and search skip
 `Call` nodes.
 Done when: tests for reading the log — a normal call, every row of the missing-nodes table (design §6.3),
 missed call on a device that was offline, multi-device grouping.

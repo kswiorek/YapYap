@@ -1,9 +1,9 @@
 package org.yapyap.gui.state
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
 import org.yapyap.orchestrator.runtime.message.IncomingMessageEvent
 import org.yapyap.orchestrator.runtime.message.Message
@@ -16,8 +16,8 @@ import org.yapyap.orchestrator.runtime.message.RoomMessageWindow
 import org.yapyap.orchestrator.runtime.message.RoomPreview
 import org.yapyap.orchestrator.runtime.message.SearchCursor
 import org.yapyap.orchestrator.runtime.message.SearchTerms
-import org.yapyap.orchestrator.runtime.message.ThreadSummary
 import org.yapyap.orchestrator.runtime.message.SendMessageResult
+import org.yapyap.orchestrator.runtime.message.ThreadSummary
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
@@ -117,6 +117,7 @@ class FakeMessagingService : MessagingService {
     class FakeWindow : RoomMessageWindow {
         val items = MutableStateFlow<List<MessageDisplayItem>>(emptyList())
         override val displayItems: StateFlow<List<MessageDisplayItem>> = items
+        override val calls: StateFlow<List<MessageDisplayItem.Call>> = MutableStateFlow(emptyList())
         override val hasMoreOlder: StateFlow<Boolean> = MutableStateFlow(false)
         val moreNewer = MutableStateFlow(false)
         override val hasMoreNewer: StateFlow<Boolean> = moreNewer

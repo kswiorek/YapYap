@@ -97,7 +97,8 @@ generated SQLDelight queries stay in their owner's package; the ownership excerp
 
 #### Data Types (`standards/architecture/data-types.md`)
 
-Keys, ids and entities are typed with fail-fast `require()` validation (never raw bytes/strings), keyring entries are
+Keys, ids and entities are typed with fail-fast `require()` validation (never raw bytes/strings), time values are
+`Instant`/`Duration` (bare millisecond/second numbers only at the wire and storage columns), keyring entries are
 KeySlots with stable names, one entity per table named for what it is, generated SQLDelight classes never leave their
 store.
 
@@ -422,8 +423,6 @@ overrides them.**
 **Last Generated**: 2026-11-25 — standards-discover Phase 8 (153 standards applied from discovery findings in
 config/code/docs/external analysis; three new categories added — architecture/, protocol/, build/; web-only baseline
 files backend/api.md and frontend/css.md pruned; INDEX regenerated)
-**Last Updated**: 2026-12-02 — e2ee-redesign (key lifecycle) and message-storage-redesign merged to master; E2EE
-standard and test matrix rewritten for the one-lane/prekey-lifecycle model, data-ownership and events excerpts fixed,
-schema counts restated (17 `.sq` files, no migrations at present, a temporary state), envelope `6.sq` wording marked as
-history
+**Last Updated**: 2026-12-05 — data-types standard gains "Time values are typed" (`Instant`/`Duration`, bare numbers
+only at wire and storage columns; owner decision on the AV streams branch)
 **Maintained by**: Documentation Manager skill

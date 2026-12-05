@@ -1,6 +1,5 @@
 package org.yapyap.gui.screens.shell
 
-import org.yapyap.orchestrator.runtime.message.CallLogSummary
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.hours

@@ -57,6 +57,8 @@ data class PendingMessage(
 
 data class ChatUiState(
     val items: List<MessageDisplayItem> = emptyList(),
+    /** The room's whole call log, loaded or not: reading a call takes the nodes around it. */
+    val calls: List<MessageDisplayItem.Call> = emptyList(),
     val pending: List<PendingMessage> = emptyList(),
     /** Files picked or dropped and not sent yet. */
     val tray: List<AttachedFile> = emptyList(),
@@ -118,6 +120,7 @@ class ChatController(
             }
             window = w
             try {
+                launch { w.calls.collect { calls -> _state.update { it.copy(calls = calls) } } }
                 launch {
                     w.displayItems.collect { items ->
                         // Dedupe: drop pending rows whose text now appears as a real item

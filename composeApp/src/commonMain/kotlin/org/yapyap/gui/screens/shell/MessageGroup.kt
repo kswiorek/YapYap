@@ -51,6 +51,8 @@ internal class MessageContext(
     val highlight: SearchTerms? = null,
     /** The message a jump just landed on: its row is tinted until the owner clears it. */
     val flashed: MessageId? = null,
+    /** The room's calls, keyed by the call log node that opened each (empty where none are shown). */
+    val calls: Map<MessageId, CallLogSummary> = emptyMap(),
 )
 
 /** What a message can ask of the view around it; the callbacks a surface does not offer an action for keep their no-op defaults. */
@@ -78,6 +80,7 @@ internal fun MessageGroup(row: ChatGroup, context: MessageContext, callbacks: Me
     if (first is MessageDisplayItem.Call) {
         CallLogRow(
             first,
+            call = context.calls[first.messageId],
             authorName = context.names[first.accountId] ?: stringResource(Res.string.room_unknown_user),
             localId = context.localId,
             timestamps24h = context.timestamps24h,

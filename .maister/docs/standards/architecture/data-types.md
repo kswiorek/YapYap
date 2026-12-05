@@ -1,7 +1,8 @@
 ## Data Types
 
-Typed keys, ids and entities — never raw bytes and strings. This file derives from docs/guide.md §4 (Data types — the
-authoritative rules-of-the-code document), corroborated by the core's own type definitions.
+Typed keys, ids, entities and time values — never raw bytes, strings or bare millisecond numbers. This file derives
+from docs/guide.md §4 (Data types — the authoritative rules-of-the-code document), corroborated by the core's own type
+definitions and owner decisions.
 
 ### Keys, ids and entities are typed
 
@@ -35,6 +36,33 @@ public data class PeerId(val id: String) {
 @JvmInline public value class RoomId(public val value: Uuid) {
     public companion object { public val GLOBAL: RoomId = RoomId(Uuid.NIL) }
 }
+```
+
+### Time values are typed
+
+A point in time is `kotlin.time.Instant` and a span is `kotlin.time.Duration`, in fields, parameters, constants and
+return types — never a bare `Long`/`Int` of milliseconds or seconds. Bare numbers appear only where the value goes on
+the
+wire (protocol codecs, envelope fields) and at storage columns; convert at that edge, as with raw key bytes. A `Long`
+named `…Ms`, `…Millis` or `…AtMillis` is the smell.
+
+Sources: owner decision (2026-12-05, AV streams branch) · confidence 95.
+Evidence:
+
+- Owner (2026-12-05): time-related fields should not be bare longs or ints unless they go on the wire; everything else
+  is Instant or Duration.
+- code: the GUI call-log reader (`composeApp/.../screens/shell/CallLogReader.kt`) uses `Instant`/`Duration` throughout;
+  `ChatRows.kt` `GROUP_WINDOW_MS` and `firstUnreadId(lastReadAtMillis: Long)` are the pattern being removed by a cleanup
+  pass.
+
+```kotlin
+// Yes
+val GROUP_WINDOW: Duration = 5.minutes
+fun firstUnreadId(items: List<MessageDisplayItem>, lastReadAt: Instant?, ...): MessageId?
+
+// No
+const val GROUP_WINDOW_MS: Long = 5 * 60 * 1000L
+fun firstUnreadId(items: List<MessageDisplayItem>, lastReadAtMillis: Long, ...): MessageId?
 ```
 
 ### Keyring entries are KeySlots with stable names

@@ -40,14 +40,14 @@ data class ChatGroup(
  * reply starts a group too (it carries its quote above the header), and so does [firstUnread],
  * which the NEW divider precedes.
  *
- * With [callLines], the call that opens a call (`startsCall`) is a group of its own, like a gap;
- * every other call log line is dropped, as are all call lines without it. Dropped lines take no
- * part in grouping, so the messages around them group as if they were not there.
+ * A call log node that opens one of the [calls] is a group of its own, like a gap; every other call log
+ * node is dropped, so with no [calls] all of them are. Dropped nodes take no part in grouping, so the
+ * messages around them group as if they were not there.
  */
 fun groupItems(
     items: List<MessageDisplayItem>,
     firstUnread: MessageId? = null,
-    callLines: Boolean = true,
+    calls: Map<MessageId, CallLogSummary> = emptyMap(),
 ): List<ChatGroup> {
     val out = mutableListOf<ChatGroup>()
     var lastDayEpoch: Int? = null
@@ -62,7 +62,7 @@ fun groupItems(
 
     val tz = TimeZone.currentSystemDefault()
     for (item in items) {
-        if (item is MessageDisplayItem.Call && !(callLines && item.startsCall)) continue
+        if (item is MessageDisplayItem.Call && item.messageId !in calls) continue
         val dayEpoch = item.timestamp.toLocalDateTime(tz).date.toEpochDays().toInt()
         if (dayEpoch != lastDayEpoch) {
             flush()

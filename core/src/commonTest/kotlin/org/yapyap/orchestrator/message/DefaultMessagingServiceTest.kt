@@ -33,8 +33,6 @@ import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.orchestrator.file.OutgoingAttachments
 import org.yapyap.orchestrator.file.PrepareResult
 import org.yapyap.orchestrator.pipeline.DefaultInboundMessagePipeline
-import org.yapyap.protocol.envelopes.CallChange
-import org.yapyap.orchestrator.runtime.message.CallLogSummary
 import org.yapyap.orchestrator.runtime.message.DefaultMessagingService
 import org.yapyap.orchestrator.runtime.message.FanoutReport
 import org.yapyap.orchestrator.runtime.message.IncomingMessageEvent
@@ -72,6 +70,7 @@ import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.TorEndpoint
+import org.yapyap.protocol.envelopes.CallChange
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.RoomEventPayload
 import org.yapyap.protocol.identity.AccountIdentity
@@ -99,7 +98,6 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
-import org.yapyap.orchestrator.runtime.call.RoomCall
 
 /**
  * Pure-Kotlin contract tests for [org.yapyap.orchestrator.runtime.message.DefaultMessagingService] backed by fake in-memory repos.
@@ -158,7 +156,6 @@ class DefaultMessagingServiceTest {
         maxTextMessageBytes: Int = testMessageLimits().maxTextMessageBytes,
         maxContentBytes: Int = testMessageLimits().maxContentBytes,
         outgoingAttachments: OutgoingAttachments = FakeOutgoingAttachments(),
-        liveCalls: MutableStateFlow<Map<RoomId, RoomCall>> = MutableStateFlow(emptyMap()),
         localCallNodes: Flow<DagPayload.Call> = emptyFlow(),
     ): DefaultMessagingService {
         return DefaultMessagingService(
@@ -174,7 +171,6 @@ class DefaultMessagingServiceTest {
             maxContentBytes = MutableStateFlow(maxContentBytes),
             orchestratorConfig = MutableStateFlow(OrchestratorConfig()),
             outgoingAttachments = outgoingAttachments,
-            liveCalls = liveCalls,
             localCallNodes = localCallNodes,
         )
     }
@@ -2063,62 +2059,34 @@ class DefaultMessagingServiceTest {
         assertEquals(3, items.size)
         assertIs<MessageDisplayItem.Text>(items[0])
         val opener = assertIs<MessageDisplayItem.Call>(items[1])
+        assertEquals(remoteAccount, opener.accountId)
+        assertEquals(PeerId("test-device"), opener.device)
         assertEquals(CallChange.JOINED, opener.change)
-        assertTrue(opener.startsCall)
-        assertFalse(opener.endsCall)
-        assertEquals(CallLogSummary(duration = 15.seconds, ongoing = false, missed = true), opener.call)
+        assertTrue(opener.boundary)
         val closing = assertIs<MessageDisplayItem.Call>(items[2])
         assertEquals(CallChange.LEFT, closing.change)
-        assertFalse(closing.startsCall)
-        assertTrue(closing.endsCall)
+        assertTrue(closing.boundary)
+        assertEquals(listOf(opener, closing), window.calls.value)
         window.close()
     }
 
     @Test
-    fun incomingCallNode_updatesTheOpenersSummary() = runTest(UnconfinedTestDispatcher()) {
+    fun incomingCallNode_appearsInDisplayItemsAndInCalls() = runTest(UnconfinedTestDispatcher()) {
         val joined = seedCall(CallChange.JOINED, boundary = true, tick = 10L)
-        val liveCalls = MutableStateFlow(mapOf(roomId to RoomCall(roomId, emptyList(), Instant.fromEpochMilliseconds(0))))
         val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
-        val service = newService(pipeline, liveCalls = liveCalls)
+        val service = newService(pipeline)
         startStack(this, pipeline, service)
         val window = service.openRoom(roomId, initialPageSize = 100)
         advanceUntilIdle()
-        assertEquals(
-            CallLogSummary(duration = null, ongoing = true, missed = false),
-            window.callLines().single().call,
-        )
+        assertEquals(1, window.calls.value.size)
 
         router.emitIncoming(remoteCall(CallChange.LEFT, boundary = true, tick = 25L, prev = listOf(joined.messageId)))
         advanceUntilIdle()
 
         val lines = window.callLines()
         assertEquals(2, lines.size)
-        assertEquals(CallLogSummary(duration = 15.seconds, ongoing = false, missed = true), lines[0].call)
-        assertTrue(lines[1].endsCall)
-        window.close()
-    }
-
-    @Test
-    fun liveCallEnds_openerStopsBeingOngoing() = runTest(UnconfinedTestDispatcher()) {
-        seedCall(CallChange.JOINED, boundary = true, tick = 10L)
-        val liveCalls = MutableStateFlow(mapOf(roomId to RoomCall(roomId, emptyList(), Instant.fromEpochMilliseconds(0))))
-        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
-        val service = newService(pipeline, liveCalls = liveCalls)
-        startStack(this, pipeline, service)
-        val window = service.openRoom(roomId, initialPageSize = 100)
-        advanceUntilIdle()
-        assertEquals(
-            CallLogSummary(duration = null, ongoing = true, missed = false),
-            window.callLines().single().call,
-        )
-
-        liveCalls.value = emptyMap()
-        advanceUntilIdle()
-
-        assertEquals(
-            CallLogSummary(duration = null, ongoing = false, missed = true),
-            window.callLines().single().call,
-        )
+        assertEquals(CallChange.LEFT, lines[1].change)
+        assertEquals(lines, window.calls.value)
         window.close()
     }
 
@@ -2140,7 +2108,8 @@ class DefaultMessagingServiceTest {
         assertEquals(node.messageId, line.messageId)
         assertEquals(localAccount, line.accountId)
         assertEquals(CallChange.JOINED, line.change)
-        assertTrue(line.startsCall)
+        assertTrue(line.boundary)
+        assertEquals(listOf(line), window.calls.value)
         window.close()
     }
 
@@ -2197,7 +2166,8 @@ class DefaultMessagingServiceTest {
         advanceUntilIdle()
 
         // The main chat does carry the call, so the thread's empty call list is not vacuous.
-        assertEquals(2, main.callLines().size)
+        assertEquals(2, main.calls.value.size)
+        assertTrue(thread.calls.value.isEmpty())
         assertTrue(thread.displayItems.value.none { it is MessageDisplayItem.Call })
         assertEquals(listOf("reply"), thread.displayItems.value.map { assertIs<MessageDisplayItem.Text>(it).text })
         main.close()
