@@ -69,6 +69,7 @@
     <string name="call_muted_for_me">Muted for you</string>
     <string name="call_calling">Calling…</string>
     <string name="call_in_progress">In call</string>
+    <string name="call_media_stalled">Audio stopped responding; restart YapYap to use calls again</string>
     <string name="call_other_device">You\'re in this call on another device.</string>
     <string name="call_voice_empty">No one is here yet.</string>
     <string name="call_connected">Call connected</string>

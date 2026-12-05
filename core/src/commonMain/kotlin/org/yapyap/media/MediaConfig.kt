@@ -16,6 +16,12 @@ internal data class MediaConfig(
     val voiceActivityThreshold: Double = 0.5,
     /** How long speech lasts after the voice stops, bridging the pauses between words. */
     val voiceActivityHangover: Duration = 400.milliseconds,
+    /**
+     * How long a native media call may run before media counts as stalled ([Media.stalled]); past libwebrtc's own
+     * waits (10 s for a recording to start), so only a call that will not return trips it. A call that waits for the
+     * platform's picker gets [pickerTimeout] on top.
+     */
+    val nativeCallStall: Duration = 20.seconds,
     /** How long a platform picker (the Wayland portal's) may stay unanswered before it counts as dismissed. */
     val pickerTimeout: Duration = 120.seconds,
     /** A desktop-capture block that arrives later than this restarts the mixer's clock instead of chasing it. */
@@ -36,6 +42,7 @@ internal data class MediaConfig(
             "voiceActivityThreshold is in (0, 1]"
         }
         require(voiceActivityHangover >= Duration.ZERO) { "voiceActivityHangover must be >= 0" }
+        require(nativeCallStall > Duration.ZERO) { "nativeCallStall must be > 0" }
         require(pickerTimeout > Duration.ZERO) { "pickerTimeout must be > 0" }
         require(captureMaxLate >= Duration.ZERO) { "captureMaxLate must be >= 0" }
         require(capturePrimedBlocks > 0) { "capturePrimedBlocks must be > 0" }

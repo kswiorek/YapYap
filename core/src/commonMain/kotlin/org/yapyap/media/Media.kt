@@ -13,6 +13,14 @@ public interface Media {
     public val devices: StateFlow<List<MediaDevice>>
 
     /**
+     * True while a call into the platform's media stack has gone unanswered far longer than any should
+     * (docs/av/design.md §8.1): the audio or video system stopped responding, as libwebrtc's PulseAudio module does
+     * when a recording stream never starts. Sound, video and joining calls stay stuck until YapYap restarts;
+     * false again if the call returns after all.
+     */
+    public val stalled: StateFlow<Boolean>
+
+    /**
      * The screens and windows that can be shared now, listed on each call: windows come and go without a device
      * event, so they are not in [devices]. On Wayland one [MediaDevice.systemPicker] entry per kind stands for the
      * portal dialog.

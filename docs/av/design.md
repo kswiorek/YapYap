@@ -303,6 +303,16 @@ native objects behind them stay here. It is two parts:
   by many connections, enabling and volume by id, the merged device lists for the pickers, the mic test. It is
   tested in `commonTest` against a fake `MediaNative`.
 
+**The media queue.** Every native call `DefaultMedia` makes (opening, closing, switching devices, mute, renderers)
+runs in order on one media coroutine, never on the caller's thread: a native call can wait on the platform's audio
+system for good, and the callers include the GUI's thread. This happens: when a recording stream never becomes ready,
+libwebrtc's PulseAudio module waits for it forever under its own lock, and every call that needs the WebRTC worker
+thread waits behind it (seen after re-plugging a microphone mid-call). A watchdog times the queue's calls: one still
+running after `MediaConfig.nativeCallStall` (20 s, past libwebrtc's own 10 s wait for a recording to start; an open
+that may show the platform's picker gets the picker's timeout on top) sets `Media.stalled`, the GUI tells the user to
+restart, and `stop` leaves the native stack as it is instead of waiting on it. Only one native flag flip runs on its
+caller's thread: switching off a received track as it arrives, on the connection's collector.
+
 **Lifetime.** `MediaNative` owns the native factory, the audio device module and the engine for the node's
 lifetime. The backend borrows the engine and no longer closes it at `stop`; it closes only its own peer
 connections. Local tracks therefore survive a backend restart.
@@ -605,6 +615,7 @@ public sealed interface VoiceGate {
 ```kotlin
 public interface Media {
     public val devices: StateFlow<List<MediaDevice>>        // id, kind (MIC, SPEAKER, CAMERA, SCREEN), label
+    public val stalled: StateFlow<Boolean>                    // a native call stopped returning (§8.1): restart
     public suspend fun listScreens(): List<MediaDevice>       // screens and windows, listed on each call
     public suspend fun open(device: MediaDeviceId, format: VideoFormat): OpenResult      // camera, screen, window
     public fun showVideo(source: LocalSourceId, frames: (VideoFrame) -> Unit): VideoSubscription?  // previews (§8.5)

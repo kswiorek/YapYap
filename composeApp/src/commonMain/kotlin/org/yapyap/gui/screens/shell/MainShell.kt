@@ -215,6 +215,7 @@ private fun ShellContent(
     val focused by calls.focused.collectAsState()
     val fullView by calls.fullView.collectAsState()
     val poppedOut by calls.poppedOut.collectAsState()
+    val mediaStalled by calls.mediaStalled.collectAsState()
     val windows = LocalStreamWindows.current
     val ringing by calls.ringing.collectAsState()
     val items by roomsController.items.collectAsState()
@@ -598,6 +599,7 @@ private fun ShellContent(
                                                     onMute = calls::toggleMute,
                                                     onDeafen = calls::toggleDeafen,
                                                     onCamera = if (videoCalls) calls::toggleCamera else null,
+                                                    mediaStalled = mediaStalled,
                                                 )
                                             }
                                         } else {

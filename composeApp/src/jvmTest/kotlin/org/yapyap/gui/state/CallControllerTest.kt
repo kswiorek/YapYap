@@ -133,6 +133,7 @@ class CallControllerTest {
 
     private class RecordingMedia : Media {
         override val devices = MutableStateFlow<List<MediaDevice>>(emptyList())
+        override val stalled = MutableStateFlow(false)
         val playoutDevices = mutableListOf<MediaDeviceId?>()
 
         /** Every source closed, in order. */
@@ -224,6 +225,20 @@ class CallControllerTest {
         self = SelfCallState(muted = muted, deafened = false, transmitting = transmitting, published = emptyMap(), watching = emptyMap()),
         peers = listOf(CallPeer(alice, alicePeer, PeerConnectionState.CONNECTED, emptyMap())),
     )
+
+    @Test
+    fun mediaStalled_coreReportsStall_toastsOnce() = runTest {
+        val media = RecordingMedia()
+        val controller = newController(RecordingCallService(), media, newPrefs())
+        startController(controller)
+        assertTrue(errors.isEmpty())
+
+        media.stalled.value = true
+        runCurrent()
+
+        assertTrue(controller.mediaStalled.value)
+        assertEquals(1, errors.size)
+    }
 
     @Test
     fun start_savedSettings_appliedToCore() = runTest {

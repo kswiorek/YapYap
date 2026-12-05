@@ -2,7 +2,9 @@ package org.yapyap.media
 
 import io.ktor.client.webrtc.WebRtcMedia
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.protocol.LocalSourceId
@@ -17,6 +19,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 
 class DefaultMediaTest {
@@ -161,12 +164,13 @@ class DefaultMediaTest {
         val source = assertNotNull(media.openMic(AudioOptions()))
 
         media.setSourceEnabled(source, false)
+        runCurrent()
 
         assertFalse(native.openedMics.single().enabled)
     }
 
     @Test
-    fun setSourceEnabled_whileACameraOpenHoldsTheQueue_appliesAtOnce() = runTest {
+    fun setSourceEnabled_whileACameraOpenHoldsTheQueue_returnsAndAppliesAfterIt() = runTest {
         val gate = CompletableDeferred<Unit>()
         val native = FakeMediaNative().apply { cameraGate = gate }
         val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
@@ -175,9 +179,63 @@ class DefaultMediaTest {
         runCurrent()
 
         media.setSourceEnabled(source, false)
+        runCurrent()
+        assertTrue(native.openedMics.single().enabled)
 
-        assertFalse(native.openedMics.single().enabled)
         gate.complete(Unit)
+        runCurrent()
+        assertFalse(native.openedMics.single().enabled)
+    }
+
+    @Test
+    fun stalled_nativeCallRunsPastItsLimit_isTrueUntilItReturns() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val native = FakeMediaNative().apply { cameraGate = gate }
+        val config = MediaConfig(nativeCallStall = 10.seconds, pickerTimeout = 30.seconds)
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext, config)
+        launch { media.open(MediaDeviceId("camera-1"), VideoFormat.CAMERA_360P) }
+        runCurrent()
+
+        // An open may wait for the picker: it gets the picker's time on top.
+        advanceTimeBy(39.seconds)
+        assertFalse(media.stalled.value)
+        advanceTimeBy(2.seconds)
+        assertTrue(media.stalled.value)
+
+        gate.complete(Unit)
+        runCurrent()
+        assertFalse(media.stalled.value)
+    }
+
+    @Test
+    fun stalled_shortCallsInARow_neverStall() = runTest {
+        val native = FakeMediaNative()
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext, MediaConfig(nativeCallStall = 10.seconds))
+        val source = assertNotNull(media.openMic(AudioOptions()))
+
+        repeat(5) {
+            media.setSourceEnabled(source, it % 2 == 0)
+            advanceTimeBy(4.seconds)
+        }
+
+        assertFalse(media.stalled.value)
+    }
+
+    @Test
+    fun stop_whileStalled_returnsWithoutTouchingTheNativeStack() = runTest {
+        val native = FakeMediaNative().apply { cameraGate = CompletableDeferred() }
+        val config = MediaConfig(nativeCallStall = 10.seconds, pickerTimeout = 30.seconds)
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext, config)
+        assertNotNull(media.openMic(AudioOptions()))
+        backgroundScope.launch { media.open(MediaDeviceId("camera-1"), VideoFormat.CAMERA_360P) }
+        runCurrent()
+
+        val stopped = async { media.stop() }
+        advanceTimeBy(41.seconds)
+
+        assertTrue(stopped.isCompleted)
+        assertFalse(native.closed)
+        assertFalse(native.openedMics.single().closed)
     }
 
     @Test

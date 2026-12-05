@@ -53,6 +53,7 @@ import yapyap.composeapp.generated.resources.call_camera_failed
 import yapyap.composeapp.generated.resources.call_camera_gone
 import yapyap.composeapp.generated.resources.call_camera_none
 import yapyap.composeapp.generated.resources.call_failed
+import yapyap.composeapp.generated.resources.call_media_stalled
 import yapyap.composeapp.generated.resources.call_refused_not_member
 import yapyap.composeapp.generated.resources.call_refused_room_gone
 import yapyap.composeapp.generated.resources.call_share_failed
@@ -96,6 +97,9 @@ class CallController(
     val live: StateFlow<Map<RoomId, RoomCall>> = calls.calls
     val current: StateFlow<CurrentCall?> = calls.current
     val ringing: StateFlow<Set<RoomId>> = calls.ringing
+
+    /** The platform's audio or video system stopped responding: calls stay stuck until the app restarts. */
+    val mediaStalled: StateFlow<Boolean> = media.stalled
 
     /** Accounts this user muted for themselves. */
     val mutedUsers: StateFlow<Set<AccountId>> = prefs.prefs
@@ -190,6 +194,7 @@ class CallController(
         launch { watchShownCameras() }
         launch { trackSpeaking() }
         launch { pruneVideos() }
+        launch { mediaStalled.collect { stalled -> if (stalled) onError(getString(Res.string.call_media_stalled)) } }
     }
 
     /** The push-to-talk key went down or up; ignored unless push-to-talk is on. */

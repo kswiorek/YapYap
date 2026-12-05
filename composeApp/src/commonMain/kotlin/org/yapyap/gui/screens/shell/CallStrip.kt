@@ -101,6 +101,7 @@ import yapyap.composeapp.generated.resources.call_in_progress
 import yapyap.composeapp.generated.resources.call_join
 import yapyap.composeapp.generated.resources.call_join_here
 import yapyap.composeapp.generated.resources.call_leave
+import yapyap.composeapp.generated.resources.call_media_stalled
 import yapyap.composeapp.generated.resources.call_mute
 import yapyap.composeapp.generated.resources.call_mute_for_me
 import yapyap.composeapp.generated.resources.call_muted_for_me
@@ -186,6 +187,8 @@ fun CallStrip(
     onDeafen: () -> Unit,
     /** Null hides the camera button (no `video` capability). */
     onCamera: (() -> Unit)?,
+    /** The audio or video system stopped responding; the status says to restart. */
+    mediaStalled: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val colors = yapColors
@@ -231,6 +234,7 @@ fun CallStrip(
     val anyVideo = inThisCall && participants.any { it.camera }
     var picking by remember { mutableStateOf(false) }
     val status = when {
+        mediaStalled -> Res.string.call_media_stalled
         inThisCall && participants.all { it.account == localId } -> Res.string.call_calling
         elsewhere -> Res.string.call_other_device
         participants.isEmpty() -> Res.string.call_voice_empty
@@ -312,7 +316,7 @@ fun CallStrip(
                 }
             }
         }
-        CallStatus(status, call?.since?.takeIf { participants.isNotEmpty() && !elsewhere })
+        CallStatus(status, call?.since?.takeIf { participants.isNotEmpty() && !elsewhere && !mediaStalled }, mediaStalled)
         Row(
             Modifier.padding(top = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -724,12 +728,12 @@ private fun VideoTile(
 
 /** The status line, with the call's running time once someone is in it. */
 @Composable
-private fun CallStatus(status: StringResource, since: Instant?) {
+private fun CallStatus(status: StringResource, since: Instant?, alarming: Boolean) {
     val label = stringResource(status)
     val text = if (since == null) label else stringResource(Res.string.call_status_with_time, label, elapsed(since))
     BasicText(
         text,
-        style = yapType.bodySm.copy(color = yapColors.textSubtle),
+        style = yapType.bodySm.copy(color = if (alarming) yapColors.danger else yapColors.textSubtle),
         modifier = Modifier.padding(top = 12.dp),
     )
 }
