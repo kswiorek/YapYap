@@ -31,6 +31,7 @@ import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.Copy
 import compose.icons.fontawesomeicons.solid.Plus
 import compose.icons.fontawesomeicons.solid.Times
+import compose.icons.fontawesomeicons.solid.UserCog
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
@@ -356,6 +357,7 @@ fun ProfileBody(
                     onClick = onManage,
                     variant = YapButtonVariant.Secondary,
                     modifier = Modifier.padding(start = 12.dp, top = 12.dp),
+                    icon = FontAwesomeIcons.Solid.UserCog,
                 )
             }
         }

@@ -11,6 +11,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import compose.icons.FontAwesomeIcons
+import compose.icons.fontawesomeicons.Solid
+import compose.icons.fontawesomeicons.solid.TrashAlt
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.config.UpdateResult
@@ -64,5 +67,6 @@ fun AdvancedPane(session: YapSession, runtime: OrchestratorRuntime, onResetReque
         stringResource(Res.string.settings_reset_app),
         onClick = onResetRequest,
         variant = YapButtonVariant.Danger,
+        icon = FontAwesomeIcons.Solid.TrashAlt,
     )
 }

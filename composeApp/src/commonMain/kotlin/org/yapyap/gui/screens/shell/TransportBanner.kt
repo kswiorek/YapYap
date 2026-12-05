@@ -6,7 +6,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -15,6 +17,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import compose.icons.FontAwesomeIcons
+import compose.icons.fontawesomeicons.Solid
+import compose.icons.fontawesomeicons.solid.ChevronDown
+import compose.icons.fontawesomeicons.solid.ChevronUp
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -160,11 +166,22 @@ fun TransportBanner(status: LocalTransportStatus, directLink: DirectLinkStatus) 
             }
         }
         if (problem != null) {
-            BasicText(
-                if (showDetails) stringResource(Res.string.transport_hide) else stringResource(Res.string.transport_details),
-                style = yapType.bodyXs.copy(color = colors.textSubtle),
-                modifier = Modifier.clickable { showDetails = !showDetails }.padding(4.dp),
-            )
+            Row(
+                Modifier.clickable { showDetails = !showDetails }.padding(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    if (showDetails) FontAwesomeIcons.Solid.ChevronUp else FontAwesomeIcons.Solid.ChevronDown,
+                    null,
+                    Modifier.size(10.dp),
+                    colors.textSubtle,
+                )
+                BasicText(
+                    if (showDetails) stringResource(Res.string.transport_hide) else stringResource(Res.string.transport_details),
+                    style = yapType.bodyXs.copy(color = colors.textSubtle),
+                    modifier = Modifier.padding(start = 4.dp),
+                )
+            }
         }
     }
 }

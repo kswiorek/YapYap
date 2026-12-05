@@ -3,9 +3,13 @@ package org.yapyap.gui.screens.settings
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -16,6 +20,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import compose.icons.FontAwesomeIcons
+import compose.icons.fontawesomeicons.Solid
+import compose.icons.fontawesomeicons.solid.Check
+import compose.icons.fontawesomeicons.solid.Undo
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.config.ConfigValue
 import org.yapyap.config.NumberSetting
@@ -51,7 +59,12 @@ private const val MAX_NUMBER_DIGITS = 19
 fun BackendRow(setting: Setting, onUpdate: (ConfigValue?) -> Unit) {
     when (setting) {
         is ToggleSetting -> SettingsRow(setting.title, setting.description) {
-            YapSwitch(setting.value, { onUpdate(ConfigValue.Toggle(it)) }, enabled = setting.editable)
+            YapSwitch(
+                checked = setting.value,
+                onCheckedChange = { onUpdate(ConfigValue.Toggle(it)) },
+                enabled = setting.editable,
+                label = setting.title,
+            )
         }
 
         is TextSetting -> if (setting.editable) {
@@ -130,16 +143,23 @@ private fun EditableRowFrame(
                 style = yapType.bodySmMedium.copy(color = yapColors.textDefault),
                 modifier = Modifier.weight(1f),
             )
-            BasicText(
-                stringResource(Res.string.common_reset),
-                style = yapType.bodyXs.copy(color = yapColors.textLink),
-                modifier = Modifier.clickable(onClick = onReset).padding(4.dp),
-            )
+            Row(
+                Modifier.clickable(onClick = onReset).padding(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(FontAwesomeIcons.Solid.Undo, null, Modifier.size(10.dp), yapColors.textLink)
+                Spacer(Modifier.width(4.dp))
+                BasicText(
+                    stringResource(Res.string.common_reset),
+                    style = yapType.bodyXs.copy(color = yapColors.textLink),
+                )
+            }
             YapButton(
                 stringResource(Res.string.common_save),
                 onClick = onSave,
                 enabled = canSave,
                 variant = YapButtonVariant.Secondary,
+                icon = FontAwesomeIcons.Solid.Check,
             )
         }
         BasicText(

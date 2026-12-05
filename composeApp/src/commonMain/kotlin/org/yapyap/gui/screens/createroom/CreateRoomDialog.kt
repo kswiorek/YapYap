@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
+import compose.icons.fontawesomeicons.solid.Plus
 import compose.icons.fontawesomeicons.solid.Times
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.AccountPickRow
@@ -125,12 +126,14 @@ fun CreateRoomDialog(
                     stringResource(Res.string.common_cancel),
                     onClick = onDismiss,
                     variant = YapButtonVariant.Secondary,
+                    icon = FontAwesomeIcons.Solid.Times,
                 )
                 Spacer(Modifier.width(8.dp))
                 YapButton(
                     stringResource(Res.string.common_create),
                     onClick = ::create,
                     enabled = canCreate,
+                    icon = FontAwesomeIcons.Solid.Plus,
                 )
             }
         }

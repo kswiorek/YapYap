@@ -19,12 +19,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import org.yapyap.gui.theme.yapColors
 
+/**
+ * A small on/off switch. [label] names what it toggles as a hover tooltip; pass it wherever the
+ * control is not already next to its own visible title.
+ */
 @Composable
 fun YapSwitch(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    label: String? = null,
 ) {
     val colors = yapColors
     val interaction = remember { MutableInteractionSource() }
@@ -34,23 +39,26 @@ fun YapSwitch(
         checked -> colors.brand
         else -> colors.bgAccent
     }
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(track.copy(alpha = if (enabled) 1f else 0.5f))
-            .border(1.dp, colors.borderNormal, RoundedCornerShape(12.dp))
-            .clickable(interactionSource = interaction, indication = null, enabled = enabled) {
-                onCheckedChange(!checked)
-            }
-            .size(width = 40.dp, height = 24.dp)
-            .padding(4.dp),
-        contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
-    ) {
+    val switch: @Composable (Modifier) -> Unit = { switchModifier ->
         Box(
-            Modifier
-                .size(16.dp)
-                .clip(CircleShape)
-                .background(colors.textStrong),
-        )
+            modifier = switchModifier
+                .clip(RoundedCornerShape(12.dp))
+                .background(track.copy(alpha = if (enabled) 1f else 0.5f))
+                .border(1.dp, colors.borderNormal, RoundedCornerShape(12.dp))
+                .clickable(interactionSource = interaction, indication = null, enabled = enabled) {
+                    onCheckedChange(!checked)
+                }
+                .size(width = 40.dp, height = 24.dp)
+                .padding(4.dp),
+            contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
+        ) {
+            Box(
+                Modifier
+                    .size(16.dp)
+                    .clip(CircleShape)
+                    .background(colors.textStrong),
+            )
+        }
     }
+    if (label.isNullOrBlank()) switch(modifier) else YapTooltip(label, modifier) { switch(Modifier) }
 }

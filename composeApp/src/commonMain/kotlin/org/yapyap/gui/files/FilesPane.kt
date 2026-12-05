@@ -3,6 +3,7 @@ package org.yapyap.gui.files
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -32,16 +33,19 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
+import compose.icons.fontawesomeicons.solid.Download
 import compose.icons.fontawesomeicons.solid.FileAlt
+import compose.icons.fontawesomeicons.solid.FolderOpen
+import compose.icons.fontawesomeicons.solid.Times
+import compose.icons.fontawesomeicons.solid.TrashAlt
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.ConfirmDialog
 import org.yapyap.gui.components.PaneTitle
-import org.yapyap.gui.components.YapButton
-import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapChipChoice
+import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.media.LocalYapImageLoader
 import org.yapyap.gui.media.isImage
 import org.yapyap.gui.media.mediaKind
@@ -288,37 +292,46 @@ private fun StoredFileRow(
                 }
             }
         }
-        Row(Modifier.horizontalScroll(rememberScrollState()).padding(top = 4.dp)) {
+        Row(
+            Modifier.horizontalScroll(rememberScrollState()).padding(top = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
             if (source != null) {
-                YapButton(
-                    text = stringResource(Res.string.files_action_open),
+                YapIconButton(
+                    icon = FontAwesomeIcons.Solid.FolderOpen,
+                    contentDescription = stringResource(Res.string.files_action_open),
                     onClick = { onOpen(source) },
-                    variant = YapButtonVariant.Ghost,
+                    size = 16.dp,
                 )
-                YapButton(
-                    text = stringResource(Res.string.files_action_save),
+                YapIconButton(
+                    icon = FontAwesomeIcons.Solid.Download,
+                    contentDescription = stringResource(Res.string.files_action_save),
                     onClick = { onSave(source) },
-                    variant = YapButtonVariant.Ghost,
+                    size = 16.dp,
                 )
             }
             if (state is FileState.NotDownloaded || state is FileState.NoSpace || state is FileState.Failed) {
-                YapButton(
-                    text = stringResource(Res.string.attachment_download),
+                YapIconButton(
+                    icon = FontAwesomeIcons.Solid.Download,
+                    contentDescription = stringResource(Res.string.attachment_download),
                     onClick = onDownload,
-                    variant = YapButtonVariant.Ghost,
+                    size = 16.dp,
                 )
             }
             if (state is FileState.Receiving || state is FileState.Requesting) {
-                YapButton(
-                    text = stringResource(Res.string.common_cancel),
+                YapIconButton(
+                    icon = FontAwesomeIcons.Solid.Times,
+                    contentDescription = stringResource(Res.string.common_cancel),
                     onClick = onCancel,
-                    variant = YapButtonVariant.Ghost,
+                    size = 16.dp,
                 )
             }
-            YapButton(
-                text = stringResource(Res.string.files_action_delete),
+            YapIconButton(
+                icon = FontAwesomeIcons.Solid.TrashAlt,
+                contentDescription = stringResource(Res.string.files_action_delete),
                 onClick = onDelete,
-                variant = YapButtonVariant.Danger,
+                size = 16.dp,
+                tint = colors.danger,
             )
         }
     }

@@ -27,6 +27,8 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
+import compose.icons.fontawesomeicons.solid.Download
+import compose.icons.fontawesomeicons.solid.FolderOpen
 import compose.icons.fontawesomeicons.solid.Times
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.YapButton
@@ -103,23 +105,26 @@ fun Lightbox(
                     onClick = { actions.open(media.source) },
                     variant = YapButtonVariant.Secondary,
                     compact = true,
+                    icon = FontAwesomeIcons.Solid.FolderOpen,
                 )
                 YapButton(
                     stringResource(Res.string.attachment_save_copy),
                     onClick = { actions.saveCopy(media.source, media.name) },
                     variant = YapButtonVariant.Secondary,
                     compact = true,
+                    icon = FontAwesomeIcons.Solid.Download,
                 )
             }
         }
-        YapIconButton(
-            FontAwesomeIcons.Solid.Times,
-            stringResource(Res.string.desc_close_lightbox),
-            onClose,
-            Modifier.align(Alignment.TopEnd).padding(16.dp),
-            size = 20.dp,
-            tint = colors.textStrong,
-        )
+        Box(Modifier.align(Alignment.TopEnd).padding(16.dp)) {
+            YapIconButton(
+                FontAwesomeIcons.Solid.Times,
+                stringResource(Res.string.desc_close_lightbox),
+                onClose,
+                size = 20.dp,
+                tint = colors.textStrong,
+            )
+        }
     }
 }
 

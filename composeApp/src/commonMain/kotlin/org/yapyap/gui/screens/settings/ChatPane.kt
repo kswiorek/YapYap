@@ -8,6 +8,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import compose.icons.FontAwesomeIcons
+import compose.icons.fontawesomeicons.Solid
+import compose.icons.fontawesomeicons.solid.Broom
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.PaneTitle
@@ -61,14 +64,22 @@ fun ChatPane(session: YapSession) {
     val prefs by session.prefsController.prefs.collectAsState()
     PaneTitle(stringResource(Res.string.settings_nav_chat))
     SettingsRow(stringResource(Res.string.settings_send_enter), stringResource(Res.string.settings_send_enter_desc)) {
-        YapSwitch(prefs.chat.sendWithEnter, { v ->
-            session.prefsController.update { it.copy(chat = it.chat.copy(sendWithEnter = v)) }
-        })
+        YapSwitch(
+            checked = prefs.chat.sendWithEnter,
+            onCheckedChange = { v ->
+                session.prefsController.update { it.copy(chat = it.chat.copy(sendWithEnter = v)) }
+            },
+            label = stringResource(Res.string.settings_send_enter),
+        )
     }
     SettingsRow(stringResource(Res.string.settings_char_count), stringResource(Res.string.settings_char_count_desc)) {
-        YapSwitch(prefs.chat.showCharCount, { v ->
-            session.prefsController.update { it.copy(chat = it.chat.copy(showCharCount = v)) }
-        })
+        YapSwitch(
+            checked = prefs.chat.showCharCount,
+            onCheckedChange = { v ->
+                session.prefsController.update { it.copy(chat = it.chat.copy(showCharCount = v)) }
+            },
+            label = stringResource(Res.string.settings_char_count),
+        )
     }
     SettingsRow(
         stringResource(Res.string.settings_preview_typing),
@@ -89,17 +100,25 @@ private fun TextAndImagesRows(session: YapSession) {
     val cleared = stringResource(Res.string.settings_embed_cleared)
     val clearFailed = stringResource(Res.string.settings_embed_clear_failed)
     SettingsRow(stringResource(Res.string.settings_embeds), stringResource(Res.string.settings_embeds_desc)) {
-        YapSwitch(embeds.previewsEnabled, { v ->
-            session.prefsController.update { it.copy(embeds = it.embeds.copy(previewsEnabled = v)) }
-        })
+        YapSwitch(
+            checked = embeds.previewsEnabled,
+            onCheckedChange = { v ->
+                session.prefsController.update { it.copy(embeds = it.embeds.copy(previewsEnabled = v)) }
+            },
+            label = stringResource(Res.string.settings_embeds),
+        )
     }
     SettingsRow(
         stringResource(Res.string.settings_embed_gif_pages),
         stringResource(Res.string.settings_embed_gif_pages_desc),
     ) {
-        YapSwitch(embeds.gifPagesAsGifs, { v ->
-            session.prefsController.update { it.copy(embeds = it.embeds.copy(gifPagesAsGifs = v)) }
-        })
+        YapSwitch(
+            checked = embeds.gifPagesAsGifs,
+            onCheckedChange = { v ->
+                session.prefsController.update { it.copy(embeds = it.embeds.copy(gifPagesAsGifs = v)) }
+            },
+            label = stringResource(Res.string.settings_embed_gif_pages),
+        )
     }
     SettingsRow(
         stringResource(Res.string.settings_embed_cache_size),
@@ -156,6 +175,7 @@ private fun TextAndImagesRows(session: YapSession) {
             },
             variant = YapButtonVariant.Secondary,
             compact = true,
+            icon = FontAwesomeIcons.Solid.Broom,
         )
     }
 }

@@ -2,8 +2,8 @@ package org.yapyap.gui.screens.shell
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Box
@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,7 +87,6 @@ import yapyap.composeapp.generated.resources.mention_unknown_name
 import yapyap.composeapp.generated.resources.mention_unknown_room
 import kotlin.math.roundToInt
 import kotlin.uuid.Uuid
-import androidx.compose.runtime.collectAsState
 
 /** Link schemes a message may open; any other link stays text that can still be copied. */
 private val OPENABLE_SCHEMES = setOf("http", "https", "mailto")
@@ -281,15 +281,18 @@ private fun CodeBlock(code: String, language: String?) {
             modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 10.dp),
         )
         if (hovered) {
-            YapIconButton(
-                FontAwesomeIcons.Regular.Copy,
-                stringResource(Res.string.code_copy),
-                onClick = { copyToClipboard(code) },
-                modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)
+            Box(
+                Modifier.align(Alignment.TopEnd).padding(4.dp)
                     .clip(RoundedCornerShape(4.dp)).background(colors.bgSurfaceHigh),
-                size = 14.dp,
-                tint = colors.iconHover,
-            )
+            ) {
+                YapIconButton(
+                    FontAwesomeIcons.Regular.Copy,
+                    stringResource(Res.string.code_copy),
+                    onClick = { copyToClipboard(code) },
+                    size = 14.dp,
+                    tint = colors.iconHover,
+                )
+            }
         } else if (!language.isNullOrBlank()) {
             BasicText(
                 language,

@@ -39,6 +39,7 @@ import compose.icons.fontawesomeicons.solid.Check
 import compose.icons.fontawesomeicons.solid.ChevronDown
 import compose.icons.fontawesomeicons.solid.ChevronUp
 import compose.icons.fontawesomeicons.solid.Desktop
+import compose.icons.fontawesomeicons.solid.Times
 import compose.icons.fontawesomeicons.solid.WindowMaximize
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.ScrimOverlay
@@ -161,6 +162,7 @@ fun ScreenPickerDialog(
                     stringResource(Res.string.call_share_cancel),
                     onDismiss,
                     variant = YapButtonVariant.Secondary,
+                    icon = FontAwesomeIcons.Solid.Times,
                 )
             }
         }

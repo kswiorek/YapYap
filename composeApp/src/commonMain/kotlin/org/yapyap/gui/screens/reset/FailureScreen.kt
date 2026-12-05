@@ -15,7 +15,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
+import compose.icons.fontawesomeicons.solid.ChevronDown
+import compose.icons.fontawesomeicons.solid.ChevronUp
+import compose.icons.fontawesomeicons.solid.Redo
 import compose.icons.fontawesomeicons.solid.Times
+import compose.icons.fontawesomeicons.solid.TrashAlt
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
@@ -51,6 +55,7 @@ fun FailureScreen(session: YapSession, cause: Throwable) {
             if (showDetails) stringResource(Res.string.failure_toggle_hide) else stringResource(Res.string.failure_toggle_show),
             onClick = { showDetails = !showDetails },
             variant = YapButtonVariant.Secondary,
+            icon = if (showDetails) FontAwesomeIcons.Solid.ChevronUp else FontAwesomeIcons.Solid.ChevronDown,
         )
         if (showDetails) {
             SelectionContainer(Modifier.padding(top = 8.dp)) {
@@ -65,6 +70,7 @@ fun FailureScreen(session: YapSession, cause: Throwable) {
             stringResource(Res.string.failure_retry),
             onClick = { session.start() },
             modifier = Modifier.fillMaxWidth(),
+            icon = FontAwesomeIcons.Solid.Redo,
         )
         Spacer(Modifier.height(8.dp))
         YapButton(
@@ -72,6 +78,7 @@ fun FailureScreen(session: YapSession, cause: Throwable) {
             onClick = { session.resetAndReboot() },
             variant = YapButtonVariant.Danger,
             modifier = Modifier.fillMaxWidth(),
+            icon = FontAwesomeIcons.Solid.TrashAlt,
         )
     }
 }

@@ -28,6 +28,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
@@ -35,10 +36,12 @@ import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
+import compose.icons.fontawesomeicons.solid.Download
 import compose.icons.fontawesomeicons.solid.FileAlt
+import compose.icons.fontawesomeicons.solid.FolderOpen
+import compose.icons.fontawesomeicons.solid.Times
 import org.jetbrains.compose.resources.stringResource
-import org.yapyap.gui.components.YapButton
-import org.yapyap.gui.components.YapButtonVariant
+import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.markdown.highlighted
 import org.yapyap.gui.media.AnimatedImage
 import org.yapyap.gui.media.LightboxMedia
@@ -225,18 +228,20 @@ private fun MediaHoverPanel(
             maxLines = 1,
         )
         BasicText(formatBytes(attachment.totalBytes), style = yapType.bodyXs.copy(color = colors.textMuted))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            YapButton(
-                stringResource(Res.string.attachment_open),
+        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            YapIconButton(
+                icon = FontAwesomeIcons.Solid.FolderOpen,
+                contentDescription = stringResource(Res.string.attachment_open),
                 onClick = { actions.open(source) },
-                variant = YapButtonVariant.Secondary,
-                compact = true,
+                size = 16.dp,
+                tint = colors.textStrong,
             )
-            YapButton(
-                stringResource(Res.string.attachment_save_copy),
+            YapIconButton(
+                icon = FontAwesomeIcons.Solid.Download,
+                contentDescription = stringResource(Res.string.attachment_save_copy),
                 onClick = { actions.saveCopy(source, attachment.fileName) },
-                variant = YapButtonVariant.Secondary,
-                compact = true,
+                size = 16.dp,
+                tint = colors.textStrong,
             )
         }
     }
@@ -281,13 +286,14 @@ private fun FileCard(
             BasicText(formatBytes(attachment.totalBytes), style = yapType.bodyXs.copy(color = colors.textMuted))
             CardStatusLine(presentation.status)
         }
-        Row(Modifier.padding(start = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.padding(start = 8.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             presentation.actions.forEach { action ->
-                YapButton(
-                    cardActionLabel(action),
+                YapIconButton(
+                    icon = cardActionIcon(action),
+                    contentDescription = cardActionLabel(action),
                     onClick = { onAction(action) },
-                    variant = if (action == CardAction.Cancel) YapButtonVariant.Ghost else YapButtonVariant.Secondary,
-                    compact = true,
+                    size = 15.dp,
+                    tint = if (action == CardAction.Cancel) colors.danger else colors.iconDefault,
                 )
             }
         }
@@ -345,3 +351,9 @@ private fun cardActionLabel(action: CardAction): String = stringResource(
         CardAction.Cancel -> Res.string.attachment_cancel
     },
 )
+
+private fun cardActionIcon(action: CardAction): ImageVector = when (action) {
+    CardAction.Open -> FontAwesomeIcons.Solid.FolderOpen
+    CardAction.SaveCopy, CardAction.Download -> FontAwesomeIcons.Solid.Download
+    CardAction.Cancel -> FontAwesomeIcons.Solid.Times
+}

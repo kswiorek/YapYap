@@ -1,6 +1,5 @@
 package org.yapyap.gui.composer
 
-import org.yapyap.gui.components.FloatingSurface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
@@ -59,6 +58,8 @@ import compose.icons.fontawesomeicons.solid.ThumbsUp
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.gui.components.FloatingSurface
+import org.yapyap.gui.components.YapTooltip
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -230,14 +231,21 @@ private fun CategoryTabs(onSelect: (EmojiCategory) -> Unit) {
             val source = remember { MutableInteractionSource() }
             val hover by source.collectIsHoveredAsState()
             val title = stringResource(category.title())
-            Box(
-                Modifier.size(34.dp).clip(RoundedCornerShape(YapRadius.xs))
-                    .background(if (hover) colors.modHover else Color.Transparent)
-                    .hoverable(source)
-                    .clickable(role = Role.Button) { onSelect(category) },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(category.icon(), title, Modifier.size(16.dp), if (hover) colors.iconHover else colors.iconDefault)
+            YapTooltip(title) {
+                Box(
+                    Modifier.size(34.dp).clip(RoundedCornerShape(YapRadius.xs))
+                        .background(if (hover) colors.modHover else Color.Transparent)
+                        .hoverable(source)
+                        .clickable(role = Role.Button) { onSelect(category) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        category.icon(),
+                        title,
+                        Modifier.size(16.dp),
+                        if (hover) colors.iconHover else colors.iconDefault
+                    )
+                }
             }
         }
     }

@@ -8,6 +8,11 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import compose.icons.FontAwesomeIcons
+import compose.icons.fontawesomeicons.Solid
+import compose.icons.fontawesomeicons.solid.Check
+import compose.icons.fontawesomeicons.solid.ExclamationTriangle
+import compose.icons.fontawesomeicons.solid.Times
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -61,12 +66,14 @@ fun ConfirmDialog(
                     onClick = onCancel,
                     variant = YapButtonVariant.Secondary,
                     modifier = Modifier.padding(end = 8.dp),
+                    icon = FontAwesomeIcons.Solid.Times,
                 )
                 YapButton(
                     confirmLabel,
                     onClick = onConfirm,
                     variant = if (dangerous) YapButtonVariant.Danger else YapButtonVariant.Primary,
                     enabled = requireTypedText == null || typedText == requireTypedText,
+                    icon = if (dangerous) FontAwesomeIcons.Solid.ExclamationTriangle else FontAwesomeIcons.Solid.Check,
                 )
             }
         }

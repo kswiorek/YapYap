@@ -33,7 +33,12 @@ import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.ChevronDown
 import compose.icons.fontawesomeicons.solid.ChevronUp
 import compose.icons.fontawesomeicons.solid.DotCircle
+import compose.icons.fontawesomeicons.solid.SignOutAlt
 import compose.icons.fontawesomeicons.solid.Times
+import compose.icons.fontawesomeicons.solid.TrashAlt
+import compose.icons.fontawesomeicons.solid.UserMinus
+import compose.icons.fontawesomeicons.solid.UserPlus
+import compose.icons.fontawesomeicons.solid.UserShield
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.AccountPickRow
 import org.yapyap.gui.components.ScrimOverlay
@@ -225,13 +230,15 @@ fun AddMembersDialog(
                 YapButton(
                     stringResource(Res.string.common_cancel),
                     onClick = onDismiss,
-                    variant = YapButtonVariant.Secondary
+                    variant = YapButtonVariant.Secondary,
+                    icon = FontAwesomeIcons.Solid.Times,
                 )
                 Spacer(Modifier.width(8.dp))
                 YapButton(
                     stringResource(Res.string.room_add_confirm),
                     onClick = ::confirm,
                     enabled = selected.isNotEmpty(),
+                    icon = FontAwesomeIcons.Solid.UserPlus,
                 )
             }
         }
@@ -295,6 +302,8 @@ fun MemberActionDialog(
                             .padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        Icon(FontAwesomeIcons.Solid.UserShield, null, Modifier.size(14.dp), colors.textDefault)
+                        Spacer(Modifier.width(10.dp))
                         BasicText(
                             stringResource(Res.string.room_make_admin),
                             style = yapType.bodySmMedium.copy(color = colors.textDefault),
@@ -310,6 +319,8 @@ fun MemberActionDialog(
                             .padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        Icon(FontAwesomeIcons.Solid.UserMinus, null, Modifier.size(14.dp), colors.textDefault)
+                        Spacer(Modifier.width(10.dp))
                         BasicText(
                             stringResource(Res.string.room_revoke_admin),
                             style = yapType.bodySmMedium.copy(color = colors.textDefault),
@@ -325,6 +336,8 @@ fun MemberActionDialog(
                             .padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        Icon(FontAwesomeIcons.Solid.TrashAlt, null, Modifier.size(14.dp), colors.danger)
+                        Spacer(Modifier.width(10.dp))
                         BasicText(
                             stringResource(Res.string.room_remove_member),
                             style = yapType.bodySmMedium.copy(color = colors.danger),
@@ -397,6 +410,7 @@ fun LeaveRoomDialog(
                     onClick = onDismiss,
                     variant = YapButtonVariant.Secondary,
                     modifier = Modifier.padding(end = 8.dp),
+                    icon = FontAwesomeIcons.Solid.Times,
                 )
                 YapButton(
                     if (isOwner) stringResource(Res.string.leave_transfer_confirm)
@@ -404,6 +418,7 @@ fun LeaveRoomDialog(
                     onClick = ::confirm,
                     enabled = canConfirm,
                     variant = YapButtonVariant.Danger,
+                    icon = FontAwesomeIcons.Solid.SignOutAlt,
                 )
             }
         }

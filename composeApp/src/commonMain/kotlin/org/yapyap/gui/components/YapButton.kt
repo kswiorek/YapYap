@@ -6,12 +6,18 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -19,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
@@ -36,6 +43,8 @@ fun YapButton(
     contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
     /** Dense inline-row action (settings rows, member lists): 28 dp, smaller type. */
     compact: Boolean = false,
+    /** Optional leading icon naming the action; the text stays for clarity. */
+    icon: ImageVector? = null,
 ) {
     val colors = yapColors
     val interaction = remember { MutableInteractionSource() }
@@ -79,9 +88,19 @@ fun YapButton(
             .defaultMinSize(minHeight = if (compact) 28.dp else 38.dp),
         contentAlignment = Alignment.Center,
     ) {
-        BasicText(
-            text,
-            style = (if (compact) yapType.bodySmMedium else yapType.bodyMdMedium).copy(color = fg)
-        )
+        Row(
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (icon != null) {
+                Icon(icon, null, Modifier.size(if (compact) 12.dp else 14.dp), fg)
+                Spacer(Modifier.width(if (compact) 6.dp else 8.dp))
+            }
+            BasicText(
+                text,
+                style = (if (compact) yapType.bodySmMedium else yapType.bodyMdMedium).copy(color = fg),
+                maxLines = 1,
+            )
+        }
     }
 }

@@ -50,14 +50,20 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
+import compose.icons.fontawesomeicons.solid.Compress
 import compose.icons.fontawesomeicons.solid.Desktop
 import compose.icons.fontawesomeicons.solid.ExclamationTriangle
+import compose.icons.fontawesomeicons.solid.Expand
+import compose.icons.fontawesomeicons.solid.ExternalLinkAlt
+import compose.icons.fontawesomeicons.solid.Eye
+import compose.icons.fontawesomeicons.solid.EyeSlash
 import compose.icons.fontawesomeicons.solid.Headphones
 import compose.icons.fontawesomeicons.solid.Microphone
 import compose.icons.fontawesomeicons.solid.MicrophoneSlash
 import compose.icons.fontawesomeicons.solid.Phone
 import compose.icons.fontawesomeicons.solid.PhoneSlash
 import compose.icons.fontawesomeicons.solid.Signal
+import compose.icons.fontawesomeicons.solid.Stop
 import compose.icons.fontawesomeicons.solid.Video
 import compose.icons.fontawesomeicons.solid.VideoSlash
 import compose.icons.fontawesomeicons.solid.VolumeMute
@@ -70,6 +76,7 @@ import org.yapyap.gui.components.ContextMenuItem
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapContextMenu
+import org.yapyap.gui.components.YapTooltip
 import org.yapyap.gui.media.ShowVideo
 import org.yapyap.gui.media.Video
 import org.yapyap.gui.media.VideoView
@@ -414,6 +421,7 @@ private fun Streams(
                     stringResource(Res.string.call_video_bring_back),
                     YapButtonVariant.Secondary,
                     onAction = { focus.onBringBack(key) },
+                    actionIcon = FontAwesomeIcons.Solid.Compress,
                 )
             } else if (focus.stage == null) {
                 FocusPanel(
@@ -433,6 +441,7 @@ private fun Streams(
                 stringResource(Res.string.call_share_watch),
                 YapButtonVariant.Primary,
                 onAction = { screens.watch(streamer.account) },
+                actionIcon = FontAwesomeIcons.Solid.Eye,
             )
         }
         current.self.published[SourceKind.SCREEN]?.let { source ->
@@ -460,6 +469,7 @@ private fun Streams(
                             { previewing = false },
                             variant = YapButtonVariant.Secondary,
                             compact = true,
+                            icon = FontAwesomeIcons.Solid.EyeSlash,
                         )
                     },
                 )
@@ -469,9 +479,11 @@ private fun Streams(
                 stringResource(Res.string.call_share_stop),
                 YapButtonVariant.Danger,
                 screens.stop,
+                actionIcon = FontAwesomeIcons.Solid.Stop,
                 secondary = if (previewing) null else stringResource(Res.string.call_share_preview) to {
                     previewing = true
                 },
+                secondaryIcon = FontAwesomeIcons.Solid.Eye,
             )
         }
     }
@@ -553,6 +565,7 @@ private fun VideoButtons(key: CallVideoKey, focus: VideoFocus, stop: (() -> Unit
             { focus.onFullView(key) },
             variant = YapButtonVariant.Secondary,
             compact = true,
+            icon = FontAwesomeIcons.Solid.Expand,
         )
         if (key.kind == SourceKind.SCREEN) {
             focus.onPopOut?.let { popOut ->
@@ -561,6 +574,7 @@ private fun VideoButtons(key: CallVideoKey, focus: VideoFocus, stop: (() -> Unit
                     { popOut(key) },
                     variant = YapButtonVariant.Secondary,
                     compact = true,
+                    icon = FontAwesomeIcons.Solid.ExternalLinkAlt,
                 )
             }
         }
@@ -570,6 +584,7 @@ private fun VideoButtons(key: CallVideoKey, focus: VideoFocus, stop: (() -> Unit
                 it,
                 variant = YapButtonVariant.Secondary,
                 compact = true,
+                icon = FontAwesomeIcons.Solid.EyeSlash,
             )
         }
     }
@@ -632,7 +647,9 @@ private fun StreamLine(
     action: String,
     variant: YapButtonVariant,
     onAction: () -> Unit,
+    actionIcon: ImageVector? = null,
     secondary: Pair<String, () -> Unit>? = null,
+    secondaryIcon: ImageVector? = null,
 ) {
     val colors = yapColors
     Row(
@@ -650,10 +667,10 @@ private fun StreamLine(
             overflow = TextOverflow.Ellipsis,
         )
         secondary?.let { (label, onClick) ->
-            YapButton(label, onClick, variant = YapButtonVariant.Secondary, compact = true)
+            YapButton(label, onClick, variant = YapButtonVariant.Secondary, compact = true, icon = secondaryIcon)
             Spacer(Modifier.width(8.dp))
         }
-        YapButton(action, onAction, variant = variant, compact = true)
+        YapButton(action, onAction, variant = variant, compact = true, icon = actionIcon)
     }
 }
 
@@ -1017,13 +1034,15 @@ fun CallControl(
         CallControlStyle.Positive -> Triple(colors.statusOnline, colors.statusOnline.copy(alpha = 0.85f), Color.White)
     }
     val fill by animateColorAsState(if (hovered) hoverBackground else background)
-    Box(
-        Modifier.size(size).clip(CircleShape).background(fill)
-            .hoverable(interaction)
-            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(icon, description, Modifier.size(size * 0.4f).slash(slashed, tint), tint)
+    YapTooltip(description) {
+        Box(
+            Modifier.size(size).clip(CircleShape).background(fill)
+                .hoverable(interaction)
+                .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, description, Modifier.size(size * 0.4f).slash(slashed, tint), tint)
+        }
     }
 }
 

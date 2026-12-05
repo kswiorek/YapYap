@@ -39,12 +39,16 @@ import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.ArrowDown
+import compose.icons.fontawesomeicons.solid.Times
+import compose.icons.fontawesomeicons.solid.Undo
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.composer.MentionCandidate
 import org.yapyap.gui.composer.RoomCandidate
 import org.yapyap.gui.files.AttachTray
+import org.yapyap.gui.files.OutgoingAction
 import org.yapyap.gui.files.OutgoingRow
 import org.yapyap.gui.files.OutgoingSendRow
 import org.yapyap.gui.platform.fileDropTarget
@@ -281,8 +285,10 @@ fun ChatView(
                             stringResource(Res.string.chat_not_sent, state.reason),
                             colors.danger,
                             actions = listOf(
-                                stringResource(Res.string.chat_retry) to
-                                        { controller.retryPending(p.localKey, maxBytes) },
+                                OutgoingAction(
+                                    stringResource(Res.string.chat_retry),
+                                    FontAwesomeIcons.Solid.Undo,
+                                ) { controller.retryPending(p.localKey, maxBytes) },
                             ),
                         )
                     }
@@ -375,10 +381,13 @@ private fun ErrorLine(message: String, onDismiss: (() -> Unit)? = null) {
     ) {
         BasicText(message, style = yapType.bodyXs.copy(color = colors.danger), modifier = Modifier.weight(1f))
         if (onDismiss != null) {
-            BasicText(
+            YapIconButton(
+                FontAwesomeIcons.Solid.Times,
                 stringResource(Res.string.chat_dismiss),
-                style = yapType.bodyXs.copy(color = colors.textSubtle),
-                modifier = Modifier.clickable { onDismiss() }.padding(4.dp),
+                onDismiss,
+                size = 10.dp,
+                tint = colors.textSubtle,
+                padding = 4.dp,
             )
         }
     }

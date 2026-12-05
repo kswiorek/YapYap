@@ -373,6 +373,9 @@
     <string name="desc_search">Search messages</string>
     <string name="desc_clear_search">Clear search</string>
     <string name="desc_inbox">Inbox</string>
+    <string name="desc_home">Home</string>
+    <string name="desc_friends">Friends</string>
+    <string name="desc_sponsor">Sponsor a device</string>
     <string name="desc_edit_profile">Edit profile</string>
     <string name="desc_attachment">Attachment</string>
 
