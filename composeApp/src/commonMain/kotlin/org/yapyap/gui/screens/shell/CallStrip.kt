@@ -24,6 +24,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -71,6 +73,8 @@ import org.yapyap.gui.components.YapContextMenu
 import org.yapyap.gui.media.ShowVideo
 import org.yapyap.gui.media.Video
 import org.yapyap.gui.media.VideoView
+import org.yapyap.gui.prefs.StreamQuality
+import org.yapyap.gui.state.CallVideoKey
 import org.yapyap.gui.state.Speaking
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
@@ -97,6 +101,7 @@ import yapyap.composeapp.generated.resources.call_in_progress
 import yapyap.composeapp.generated.resources.call_join
 import yapyap.composeapp.generated.resources.call_join_here
 import yapyap.composeapp.generated.resources.call_leave
+import yapyap.composeapp.generated.resources.call_media_stalled
 import yapyap.composeapp.generated.resources.call_mute
 import yapyap.composeapp.generated.resources.call_mute_for_me
 import yapyap.composeapp.generated.resources.call_muted_for_me
@@ -107,6 +112,7 @@ import yapyap.composeapp.generated.resources.call_share_hide_preview
 import yapyap.composeapp.generated.resources.call_share_live
 import yapyap.composeapp.generated.resources.call_share_live_badge
 import yapyap.composeapp.generated.resources.call_share_of
+import yapyap.composeapp.generated.resources.call_share_popped_out
 import yapyap.composeapp.generated.resources.call_share_preview
 import yapyap.composeapp.generated.resources.call_share_start
 import yapyap.composeapp.generated.resources.call_share_stop
@@ -116,10 +122,16 @@ import yapyap.composeapp.generated.resources.call_share_watch
 import yapyap.composeapp.generated.resources.call_share_yours
 import yapyap.composeapp.generated.resources.call_share_yours_watched
 import yapyap.composeapp.generated.resources.call_status_with_time
+import yapyap.composeapp.generated.resources.call_stream_volume
 import yapyap.composeapp.generated.resources.call_undeafen
 import yapyap.composeapp.generated.resources.call_unmute
 import yapyap.composeapp.generated.resources.call_unmute_for_me
+import yapyap.composeapp.generated.resources.call_user_volume
+import yapyap.composeapp.generated.resources.call_video_bring_back
+import yapyap.composeapp.generated.resources.call_video_full_view
+import yapyap.composeapp.generated.resources.call_video_pop_out
 import yapyap.composeapp.generated.resources.call_voice_empty
+import yapyap.composeapp.generated.resources.call_volume_percent
 import yapyap.composeapp.generated.resources.room_unknown_user
 import kotlin.math.roundToInt
 import kotlin.time.Clock
@@ -151,15 +163,32 @@ fun CallStrip(
     speaking: Speaking,
     mutedForMe: Set<AccountId>,
     onToggleUserMuted: (AccountId) -> Unit,
+    /** This user's volume for each account's voice and screen share sound; missing is 1. */
+    volumes: Map<AccountId, Double>,
+    streamVolumes: Map<AccountId, Double>,
+    onUserVolume: (AccountId, Double) -> Unit,
+    onStreamVolume: (AccountId, Double) -> Unit,
     videos: CallVideos,
     /** Null hides screen sharing (no `screenShare` capability). */
     screens: CallScreens?,
+    /** The focused video; it shows as the stage above the rest when it is on screen here. */
+    focused: CallVideoKey?,
+    /** Screens shown in their own OS window, so not drawn here. */
+    poppedOut: Set<CallVideoKey>,
+    /** A click on a video: toggles its focus. */
+    onFocus: (CallVideoKey) -> Unit,
+    onFullView: (CallVideoKey) -> Unit,
+    /** Null where a screen cannot be popped out. */
+    onPopOut: ((CallVideoKey) -> Unit)?,
+    onBringBack: (CallVideoKey) -> Unit,
     onJoin: () -> Unit,
     onLeave: () -> Unit,
     onMute: () -> Unit,
     onDeafen: () -> Unit,
     /** Null hides the camera button (no `video` capability). */
     onCamera: (() -> Unit)?,
+    /** The audio or video system stopped responding; the status says to restart. */
+    mediaStalled: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val colors = yapColors
@@ -172,19 +201,40 @@ fun CallStrip(
     val cameras = if (inThisCall) participants.filter { it.camera && it.account != localId }.map { it.account }.toSet() else emptySet()
     LaunchedEffect(cameras) { videos.onShow(cameras) }
     DisposableEffect(Unit) { onDispose { videos.onShow(emptySet()) } }
+    val unknown = stringResource(Res.string.room_unknown_user)
+    // The screens this device watches (none while screens are hidden), and the cameras in the call: what can hold focus.
+    val watched: Set<AccountId> = if (inThisCall && screens != null) {
+        current.self.watching.filterValues { SourceKind.SCREEN in it }.keys
+    } else {
+        emptySet()
+    }
+    val screenKeys = participants.filter { it.streaming && it.account != localId && it.account in watched }
+        .map { CallVideoKey(it.account, SourceKind.SCREEN) }
+        .filter { it !in poppedOut }
+    val cameraKeys = if (inThisCall) {
+        participants.filter { it.camera }.map { CallVideoKey(it.account, SourceKind.CAMERA) }
+    } else {
+        emptyList()
+    }
+    val focus = VideoFocus(
+        stage = focused?.takeIf { it in screenKeys || it in cameraKeys },
+        poppedOut = poppedOut,
+        onFocus = onFocus,
+        onFullView = onFullView,
+        onPopOut = onPopOut,
+        onBringBack = onBringBack,
+    )
     val shownVideos = participants.associate { participant ->
-        participant.account to if (!inThisCall || !participant.camera) {
-            null
-        } else if (participant.account == localId) {
-            current.self.published[SourceKind.CAMERA]?.let(Video::Local)
+        participant.account to if (inThisCall && participant.camera) {
+            videoFor(CallVideoKey(participant.account, SourceKind.CAMERA), current, localId)
         } else {
-            current.peers.filter { it.account == participant.account }
-                .firstNotNullOfOrNull { it.streams[SourceKind.CAMERA] }?.let(Video::Remote)
+            null
         }
     }
     val anyVideo = inThisCall && participants.any { it.camera }
     var picking by remember { mutableStateOf(false) }
     val status = when {
+        mediaStalled -> Res.string.call_media_stalled
         inThisCall && participants.all { it.account == localId } -> Res.string.call_calling
         elsewhere -> Res.string.call_other_device
         participants.isEmpty() -> Res.string.call_voice_empty
@@ -194,17 +244,50 @@ fun CallStrip(
         modifier.fillMaxWidth().background(colors.bgApp).padding(horizontal = 16.dp, vertical = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        focus.stage?.let { key ->
+            val stopWatching: () -> Unit = { screens?.stopWatching(key.account) }
+            FocusPanel(
+                key = key,
+                title = if (key.kind == SourceKind.SCREEN) {
+                    stringResource(Res.string.call_share_of, names[key.account] ?: unknown)
+                } else {
+                    names[key.account] ?: unknown
+                },
+                video = videoFor(key, current, localId),
+                mirrored = key.account == localId,
+                show = videos.show,
+                focus = focus,
+                stop = if (key.kind == SourceKind.SCREEN && screens != null) {
+                    stopWatching
+                } else {
+                    null
+                },
+            )
+        }
         if (inThisCall && screens != null) {
-            Streams(participants, current, localId, names, videos, screens)
+            Streams(participants, current, localId, names, videos, screens, watched, focus)
         }
         if (participants.isNotEmpty()) {
             Row(
                 Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(20.dp),
             ) {
+                // Watched screens other than the stage: small tiles at the start of the row.
+                if (focus.stage != null) {
+                    screenKeys.filter { it != focus.stage }.forEach { key ->
+                        ScreenTile(
+                            name = names[key.account] ?: unknown,
+                            video = videoFor(key, current, localId),
+                            show = videos.show,
+                            onClick = { focus.onFocus(key) },
+                        )
+                    }
+                }
                 participants.forEach { participant ->
                     val isSelf = participant.account == localId
                     if (anyVideo) {
+                        // A focused camera is the stage; its tile is not repeated here.
+                        if (focus.stage == CallVideoKey(participant.account, SourceKind.CAMERA)) return@forEach
                         VideoTile(
                             participant = participant,
                             names = names,
@@ -212,6 +295,7 @@ fun CallStrip(
                             show = videos.show,
                             mirrored = isSelf,
                             speaking = (isSelf && activeSpeaking.self) || participant.account in activeSpeaking.accounts,
+                            onFocus = { focus.onFocus(CallVideoKey(participant.account, SourceKind.CAMERA)) },
                         )
                         return@forEach
                     }
@@ -224,11 +308,15 @@ fun CallStrip(
                         mutedForMe = participant.account in mutedForMe,
                         menuEnabled = !isSelf,
                         onToggleUserMuted = { onToggleUserMuted(participant.account) },
+                        volume = volumes[participant.account] ?: 1.0,
+                        streamVolume = streamVolumes[participant.account] ?: 1.0,
+                        onUserVolume = { onUserVolume(participant.account, it) },
+                        onStreamVolume = { onStreamVolume(participant.account, it) },
                     )
                 }
             }
         }
-        CallStatus(status, call?.since?.takeIf { participants.isNotEmpty() && !elsewhere })
+        CallStatus(status, call?.since?.takeIf { participants.isNotEmpty() && !elsewhere && !mediaStalled }, mediaStalled)
         Row(
             Modifier.padding(top = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -267,9 +355,11 @@ fun CallStrip(
         ScreenPickerDialog(
             load = screens.list,
             loadAudioApps = if (screens.oneApp()) screens.listAudioApps else null,
-            onPick = { device, app ->
+            saved = screens.savedQuality(),
+            hardwareEncoding = screens.hardwareEncoding(),
+            onPick = { device, app, quality ->
                 picking = false
-                screens.share(device, app)
+                screens.share(device, app, quality)
             },
             onDismiss = { picking = false },
         )
@@ -282,14 +372,19 @@ class CallScreens(
     val listAudioApps: suspend () -> List<AudioApp>,
     /** True when the share asks which app's sound to send along (the saved stream sound is one app). */
     val oneApp: () -> Boolean,
-    val share: (MediaDeviceId, AudioAppId?) -> Unit,
+    /** The screen share quality saved as the default, where the share dialog starts. */
+    val savedQuality: () -> StreamQuality,
+    /** True when this device encodes video in hardware; the share dialog warns about the high choices otherwise. */
+    val hardwareEncoding: () -> Boolean,
+    val share: (MediaDeviceId, AudioAppId?, StreamQuality) -> Unit,
     val stop: () -> Unit,
     val watch: (AccountId) -> Unit,
     val stopWatching: (AccountId) -> Unit,
 )
 
 /**
- * The screens in the call, above the participants: the streams this device watches, large and whole, then a
+ * The screens in the call, above the participants. With no focus, the streams this device watches are large and
+ * whole; a popped-out one is a line, and the others are tiles in the participants' row (see [CallStrip]). Then a
  * "Watch stream" line for every other one, and our own share with who watches it.
  */
 @Composable
@@ -300,9 +395,10 @@ private fun Streams(
     names: Map<AccountId, String>,
     videos: CallVideos,
     screens: CallScreens,
+    watched: Set<AccountId>,
+    focus: VideoFocus,
 ) {
     val unknown = stringResource(Res.string.room_unknown_user)
-    val watched = current.self.watching.filterValues { SourceKind.SCREEN in it }.keys
     val streamers = participants.filter { it.streaming && it.account != localId }
     Column(
         Modifier.fillMaxWidth().padding(bottom = 16.dp),
@@ -310,15 +406,26 @@ private fun Streams(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         streamers.filter { it.account in watched }.forEach { streamer ->
-            val video = current.peers.filter { it.account == streamer.account }
-                .firstNotNullOfOrNull { it.streams[SourceKind.SCREEN] }?.let(Video::Remote)
-            StreamPanel(
-                stringResource(Res.string.call_share_of, names[streamer.account] ?: unknown),
-                stringResource(Res.string.call_share_stop_watching),
-                { screens.stopWatching(streamer.account) },
-                video,
-                videos.show,
-            )
+            val key = CallVideoKey(streamer.account, SourceKind.SCREEN)
+            val name = names[streamer.account] ?: unknown
+            if (key in focus.poppedOut) {
+                StreamLine(
+                    stringResource(Res.string.call_share_popped_out, name),
+                    stringResource(Res.string.call_video_bring_back),
+                    YapButtonVariant.Secondary,
+                    onAction = { focus.onBringBack(key) },
+                )
+            } else if (focus.stage == null) {
+                FocusPanel(
+                    key = key,
+                    title = stringResource(Res.string.call_share_of, name),
+                    video = videoFor(key, current, localId),
+                    mirrored = false,
+                    show = videos.show,
+                    focus = focus,
+                    stop = { screens.stopWatching(streamer.account) },
+                )
+            }
         }
         streamers.filter { it.account !in watched }.forEach { streamer ->
             StreamLine(
@@ -341,11 +448,20 @@ private fun Streams(
             var previewing by remember(source) { mutableStateOf(false) }
             if (previewing) {
                 StreamPanel(
-                    text,
-                    stringResource(Res.string.call_share_hide_preview),
-                    { previewing = false },
-                    Video.Local(source),
-                    videos.show,
+                    title = text,
+                    live = true,
+                    video = Video.Local(source),
+                    show = videos.show,
+                    mirrored = false,
+                    onVideoClick = null,
+                    actions = {
+                        YapButton(
+                            stringResource(Res.string.call_share_hide_preview),
+                            { previewing = false },
+                            variant = YapButtonVariant.Secondary,
+                            compact = true,
+                        )
+                    },
                 )
             }
             StreamLine(
@@ -361,35 +477,41 @@ private fun Streams(
     }
 }
 
-/** A stream shown large and whole: the LIVE badge, its title and button above, the video (or a wait) below. */
+/**
+ * A video shown large and whole: the LIVE badge (for a screen), its title and [actions] above, the video (or a wait)
+ * below. A click on the video is [onVideoClick].
+ */
 @Composable
 private fun StreamPanel(
     title: String,
-    action: String,
-    onAction: () -> Unit,
+    live: Boolean,
     video: Video?,
     show: ShowVideo,
+    mirrored: Boolean,
+    onVideoClick: (() -> Unit)?,
+    actions: @Composable () -> Unit,
 ) {
     val colors = yapColors
     Column(Modifier.widthIn(max = 960.dp).fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            LiveBadge()
+            if (live) LiveBadge()
             BasicText(
                 title,
                 style = yapType.bodySmMedium.copy(color = colors.textDefault),
-                modifier = Modifier.weight(1f).padding(start = 8.dp),
+                modifier = Modifier.weight(1f).padding(start = if (live) 8.dp else 0.dp),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            YapButton(action, onAction, variant = YapButtonVariant.Secondary, compact = true)
+            actions()
         }
         Box(
             Modifier.fillMaxWidth().aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(YapRadius.md)).background(Color.Black),
+                .clip(RoundedCornerShape(YapRadius.md)).background(Color.Black)
+                .then(onVideoClick?.let { Modifier.clickable(role = Role.Button, onClick = it) } ?: Modifier),
             contentAlignment = Alignment.Center,
         ) {
             if (video != null) {
-                VideoView(video, show, mirrored = false, Modifier.matchParentSize(), cropped = false)
+                VideoView(video, show, mirrored, Modifier.matchParentSize(), cropped = false)
             } else {
                 BasicText(
                     stringResource(Res.string.call_share_waiting),
@@ -398,6 +520,109 @@ private fun StreamPanel(
             }
         }
     }
+}
+
+/** A focusable video shown large; a click on it focuses it, and its buttons sit above it. */
+@Composable
+private fun FocusPanel(
+    key: CallVideoKey,
+    title: String,
+    video: Video?,
+    mirrored: Boolean,
+    show: ShowVideo,
+    focus: VideoFocus,
+    stop: (() -> Unit)?,
+) {
+    StreamPanel(
+        title = title,
+        live = key.kind == SourceKind.SCREEN,
+        video = video,
+        show = show,
+        mirrored = mirrored,
+        onVideoClick = { focus.onFocus(key) },
+        actions = { VideoButtons(key, focus, stop) },
+    )
+}
+
+/** Full view, pop out (a screen only, and where the platform has windows) and [stop] when given. */
+@Composable
+private fun VideoButtons(key: CallVideoKey, focus: VideoFocus, stop: (() -> Unit)?) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        YapButton(
+            stringResource(Res.string.call_video_full_view),
+            { focus.onFullView(key) },
+            variant = YapButtonVariant.Secondary,
+            compact = true,
+        )
+        if (key.kind == SourceKind.SCREEN) {
+            focus.onPopOut?.let { popOut ->
+                YapButton(
+                    stringResource(Res.string.call_video_pop_out),
+                    { popOut(key) },
+                    variant = YapButtonVariant.Secondary,
+                    compact = true,
+                )
+            }
+        }
+        stop?.let {
+            YapButton(
+                stringResource(Res.string.call_share_stop_watching),
+                it,
+                variant = YapButtonVariant.Secondary,
+                compact = true,
+            )
+        }
+    }
+}
+
+/** A watched screen as a small 16:9 tile beside the stage: its LIVE badge and name; a click focuses it. */
+@Composable
+private fun ScreenTile(name: String, video: Video?, show: ShowVideo, onClick: () -> Unit) {
+    val colors = yapColors
+    Box(
+        Modifier.width(VIDEO_TILE_WIDTH).aspectRatio(16f / 9f)
+            .clip(RoundedCornerShape(YapRadius.md)).background(Color.Black)
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (video != null) VideoView(video, show, mirrored = false, Modifier.matchParentSize())
+        Box(Modifier.align(Alignment.TopStart).padding(8.dp)) { LiveBadge() }
+        BasicText(
+            name,
+            style = yapType.bodyXsMedium.copy(color = Color.White),
+            modifier = Modifier.align(Alignment.BottomStart).padding(8.dp)
+                .clip(RoundedCornerShape(YapRadius.sm)).background(colors.scrim)
+                .padding(horizontal = 8.dp, vertical = 3.dp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * The call view's focus: the [stage] (the focused video, when it is on screen here), the screens in their own
+ * windows, and what a video's clicks and buttons do.
+ */
+private class VideoFocus(
+    val stage: CallVideoKey?,
+    val poppedOut: Set<CallVideoKey>,
+    val onFocus: (CallVideoKey) -> Unit,
+    val onFullView: (CallVideoKey) -> Unit,
+    val onPopOut: ((CallVideoKey) -> Unit)?,
+    val onBringBack: (CallVideoKey) -> Unit,
+)
+
+/**
+ * The video for [key] in [current]: our own camera (what we send), or a camera or screen another account sends to
+ * this device. Null while there is none, and for a screen of our own.
+ */
+internal fun videoFor(key: CallVideoKey, current: CurrentCall?, localId: AccountId?): Video? {
+    if (current == null) return null
+    if (key.account == localId) {
+        return if (key.kind == SourceKind.CAMERA) current.self.published[SourceKind.CAMERA]?.let(Video::Local) else null
+    }
+    return current.peers.filter { it.account == key.account }
+        .firstNotNullOfOrNull { it.streams[key.kind] }?.let(Video::Remote)
 }
 
 /** One line about a stream: the LIVE badge, what it is, and its button. */
@@ -434,7 +659,7 @@ private fun StreamLine(
 
 /** The red LIVE pill of a participant sharing their screen. */
 @Composable
-private fun LiveBadge() {
+internal fun LiveBadge() {
     BasicText(
         stringResource(Res.string.call_share_live_badge),
         style = yapType.bodyXsMedium.copy(color = Color.White),
@@ -461,6 +686,8 @@ private fun VideoTile(
     show: ShowVideo,
     mirrored: Boolean,
     speaking: Boolean,
+    /** A click on the video focuses it; a tile with no video takes no click. */
+    onFocus: () -> Unit,
 ) {
     val colors = yapColors
     val name = names[participant.account] ?: stringResource(Res.string.room_unknown_user)
@@ -468,7 +695,8 @@ private fun VideoTile(
     Box(
         Modifier.width(VIDEO_TILE_WIDTH).aspectRatio(16f / 9f)
             .clip(RoundedCornerShape(YapRadius.md)).background(colors.bgRaised)
-            .border(3.dp, ring, RoundedCornerShape(YapRadius.md)),
+            .border(3.dp, ring, RoundedCornerShape(YapRadius.md))
+            .then(if (video != null) Modifier.clickable(role = Role.Button, onClick = onFocus) else Modifier),
         contentAlignment = Alignment.Center,
     ) {
         Avatar(participant.account, name, size = PARTICIPANT_AVATAR)
@@ -500,12 +728,12 @@ private fun VideoTile(
 
 /** The status line, with the call's running time once someone is in it. */
 @Composable
-private fun CallStatus(status: StringResource, since: Instant?) {
+private fun CallStatus(status: StringResource, since: Instant?, alarming: Boolean) {
     val label = stringResource(status)
     val text = if (since == null) label else stringResource(Res.string.call_status_with_time, label, elapsed(since))
     BasicText(
         text,
-        style = yapType.bodySm.copy(color = yapColors.textSubtle),
+        style = yapType.bodySm.copy(color = if (alarming) yapColors.danger else yapColors.textSubtle),
         modifier = Modifier.padding(top = 12.dp),
     )
 }
@@ -550,6 +778,10 @@ private fun ParticipantTile(
     mutedForMe: Boolean,
     menuEnabled: Boolean,
     onToggleUserMuted: () -> Unit,
+    volume: Double,
+    streamVolume: Double,
+    onUserVolume: (Double) -> Unit,
+    onStreamVolume: (Double) -> Unit,
 ) {
     val colors = yapColors
     val name = names[participant.account] ?: stringResource(Res.string.room_unknown_user)
@@ -639,8 +871,53 @@ private fun ParticipantTile(
                     ),
                 ),
                 onDismiss = { menuAt = null },
+                header = {
+                    Column {
+                        VolumeSlider(stringResource(Res.string.call_user_volume), volume, onUserVolume)
+                        if (participant.streaming) {
+                            VolumeSlider(stringResource(Res.string.call_stream_volume), streamVolume, onStreamVolume)
+                        }
+                    }
+                },
             )
         }
+    }
+}
+
+/**
+ * A 0 to 200 % volume slider with its label and percentage. The dragged value is held here and saved once the
+ * drag ends; [saved] is the value the prefs hold and takes over again when it changes.
+ */
+@Composable
+internal fun VolumeSlider(label: String, saved: Double, onSave: (Double) -> Unit) {
+    val colors = yapColors
+    var dragging by remember { mutableStateOf<Float?>(null) }
+    LaunchedEffect(saved) { dragging = null }
+    val shown = dragging ?: saved.toFloat()
+    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            BasicText(
+                label.uppercase(),
+                style = yapType.headingXs.copy(color = colors.textMuted),
+                modifier = Modifier.weight(1f),
+            )
+            BasicText(
+                stringResource(Res.string.call_volume_percent, (shown * 100).roundToInt()),
+                style = yapType.bodySmMedium.copy(color = colors.textDefault),
+            )
+        }
+        Slider(
+            value = shown,
+            onValueChange = { dragging = it },
+            onValueChangeFinished = { dragging?.let { onSave(it.toDouble()) } },
+            valueRange = 0f..2f,
+            colors = SliderDefaults.colors(
+                thumbColor = colors.brand,
+                activeTrackColor = colors.brand,
+                inactiveTrackColor = colors.borderNormal,
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        )
     }
 }
 

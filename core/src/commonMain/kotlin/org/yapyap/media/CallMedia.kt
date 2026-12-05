@@ -1,5 +1,6 @@
 package org.yapyap.media
 
+import kotlinx.coroutines.flow.Flow
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
 
@@ -26,6 +27,16 @@ internal interface CallMedia {
      * before the call decides it should. Unknown or ended streams are ignored.
      */
     fun setStreamEnabled(stream: RemoteStreamId, enabled: Boolean)
+
+    /** Plays received audio [stream] at [volume] (0 to 2, 1 as received). Unknown, ended or video streams are ignored. */
+    fun setStreamVolume(stream: RemoteStreamId, volume: Double)
+
+    /**
+     * Whether [gate] lets the microphone send now, changes only, starting with the first answer: the voice check from
+     * libwebrtc's voice detector (`MediaNative.voiceActivity`), the loudness check from [levels], the microphone's
+     * level read at a steady pace. [levels] is collected only for a loudness check above 0.
+     */
+    fun speech(gate: VoiceGate.VoiceActivity, levels: Flow<Double>): Flow<Boolean>
 
     /**
      * Captures every microphone from [device] (null: the system's default), switching an open one over at once.

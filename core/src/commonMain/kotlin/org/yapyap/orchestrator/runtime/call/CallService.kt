@@ -3,6 +3,7 @@ package org.yapyap.orchestrator.runtime.call
 import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.media.AudioOptions
 import org.yapyap.media.MediaDeviceId
+import org.yapyap.media.VoiceGate
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
@@ -46,8 +47,9 @@ public interface CallService {
     public suspend fun setDeafened(deafened: Boolean)
 
     /**
-     * Push-to-talk: while off, the microphone sends silence even when not muted. On by default; not a presence
-     * flag, so peers see no change. Kept across calls.
+     * Push-to-talk: while off, the microphone sends silence even when not muted, under [VoiceGate.PushToTalk] only;
+     * under [VoiceGate.VoiceActivity] it does nothing. On by default; not a presence flag, so peers see no change.
+     * Kept across calls.
      */
     public suspend fun setTransmitting(on: Boolean)
 
@@ -77,16 +79,25 @@ public interface CallService {
      * Mutes [account]'s audio on this device only, or one of its devices when [device] is given; a device's
      * setting wins over its account's. Held while the node runs and applied whenever that audio arrives; the
      * GUI saves it and hands it over again after a restart (docs/av/design.md §12.4.6).
-     *
-     * TODO [AV user volume] per-user volume (`setUserVolume`) waits for a per-track volume in webrtc-java
-     * (libwebrtc's `RemoteAudioSource::SetVolume` is not exposed on the desktop).
      */
     public suspend fun setUserMuted(account: AccountId, muted: Boolean, device: PeerId? = null)
 
     /**
+     * Plays [account]'s voice at [volume] on this device, 0 to 2 with 1 as received, or only one of its devices'
+     * when [device] is given; a device's setting wins over its account's. Held and applied like [setUserMuted],
+     * and apart from it: unmuting plays at the volume set here.
+     */
+    public suspend fun setUserVolume(account: AccountId, volume: Double, device: PeerId? = null)
+
+    /** Plays [account]'s screen share sound at [volume], 0 to 2 with 1 as received; held like [setUserVolume]. */
+    public suspend fun setStreamVolume(account: AccountId, volume: Double)
+
+    /**
      * The microphone: [device] (a [org.yapyap.media.MediaDeviceKind.MIC] from `Media.devices`, null for the
      * system's default) switches at once, also mid-call; [audio]'s processing applies from the next join, and
-     * reopens the microphone when in a call. Held while the node runs; the GUI saves it (§12.4.6).
+     * reopens the microphone when in a call. [gate] says when it sends, besides mute: on voice activity at a
+     * sensitivity, or on push-to-talk; it applies at once, also mid-call. Held while the node runs; the GUI saves
+     * them (§12.4.6).
      */
-    public suspend fun setInput(device: MediaDeviceId?, audio: AudioOptions)
+    public suspend fun setInput(device: MediaDeviceId?, audio: AudioOptions, gate: VoiceGate)
 }

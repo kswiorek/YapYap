@@ -3,11 +3,14 @@ package org.yapyap.orchestrator.runtime.call
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -20,6 +23,7 @@ import org.yapyap.logging.guarded
 import org.yapyap.media.AudioOptions
 import org.yapyap.media.CallMedia
 import org.yapyap.media.MediaDeviceId
+import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.fold.room.RoomStateChange
 import org.yapyap.orchestrator.store.RoomRepository
@@ -64,8 +68,9 @@ import kotlin.time.Instant
  * total ordering of this device's place in the call.
  *
  * Media (§12.4): joining opens the microphone through [media] and the router sends it to every other device in
- * the call ([CallCarrier.setOutgoingMedia], recomputed with the views); mute and push-to-talk turn the microphone
- * off, and leaving closes it. A device with no microphone joins listen-only. A published camera or screen goes
+ * the call ([CallCarrier.setOutgoingMedia], recomputed with the views); mute and the voice gate (or push-to-talk) turn
+ * the microphone off, and leaving closes it. Under a voice gate, a listener on [CallMedia.voiceActivity] reports
+ * when speech is heard, so the microphone sends only then. A device with no microphone joins listen-only. A published camera or screen goes
  * only to the devices whose presence watches it from our account, and the call closes it on unpublish or leave.
  * Received audio plays only from devices in our call, never while deafened, and not from accounts or devices the
  * user muted here; a received camera or screen shows only while we watch it. Each stream is switched as it
@@ -120,11 +125,30 @@ internal class DefaultCallService(
     // Local mute per account (device null) and per device; a device's entry wins over its account's.
     private val userMuted = mutableMapOf<Pair<AccountId, PeerId?>, Boolean>()
 
+    // Playback volume per account (device null) and per device, and per account's screen share sound.
+    private val userVolume = mutableMapOf<Pair<AccountId, PeerId?>, Double>()
+    private val streamVolume = mutableMapOf<AccountId, Double>()
+
     // Whether each received audio stream was last switched on, so only changes reach [media].
     private val streamsEnabled = mutableMapOf<RemoteStreamId, Boolean>()
 
-    // The microphone's processing for the next join; guarded by [ownMutex].
+    // The volume each received audio stream was last set to, so only changes reach [media].
+    private val streamVolumes = mutableMapOf<RemoteStreamId, Double>()
+
+    // The microphone's processing for the next join, and when it sends besides mute; guarded by [ownMutex].
     private var inputOptions = AudioOptions()
+    private var inputGate: VoiceGate = VoiceGate.VoiceActivity()
+
+    // Whether speech is heard now, and the listener that hears it for the open microphone; guarded by [ownMutex].
+    private var speaking = false
+    private var speechJob: Job? = null
+
+    // Whether our microphone is switched on to send; read by [publishLevels].
+    @Volatile
+    private var micOn = false
+
+    // The scope [start] runs in, where the speech listener is launched.
+    private var serviceScope: CoroutineScope? = null
 
     // The current call's microphone; written under [ownMutex], read by [recompute].
     @Volatile
@@ -153,6 +177,7 @@ internal class DefaultCallService(
     private val leaveIntents = Channel<LeaveIntent>(Channel.UNLIMITED)
 
     fun start(scope: CoroutineScope) {
+        serviceScope = scope
         jobs = listOf(
             scope.launch {
                 callCarrier.inbound.collect {
@@ -243,6 +268,7 @@ internal class DefaultCallService(
             declined.clear()
             lastSentAt.clear()
             streamsEnabled.clear()
+            streamVolumes.clear()
         }
         callsFlow.value = emptyMap()
         currentFlow.value = null
@@ -270,6 +296,7 @@ internal class DefaultCallService(
             localCallState.set(own)
             AppLog.info(LogComponent.CALLS, LogEvent.CALL_JOINED, "Joined call", mapOf("roomId" to roomId))
             mic = media.openMic(inputOptions)
+            restartSpeechLocked()
             applyFlags(own.flags)
             announce(own, CallPresenceState.JOINED)
             guarded(LogComponent.CALLS, LogEvent.CALL_HANDLING_FAILED, "Failed to write the call join") {
@@ -292,6 +319,8 @@ internal class DefaultCallService(
         callCarrier.setOutgoingMedia(emptyMap())
         mic?.let { media.closeSource(it) }
         mic = null
+        restartSpeechLocked()
+        micOn = false
         published.values.forEach { media.closeSource(it) }
         published = emptyMap()
         AppLog.info(LogComponent.CALLS, LogEvent.CALL_LEFT, "Left call", mapOf("roomId" to own.roomId))
@@ -332,15 +361,33 @@ internal class DefaultCallService(
         recompute()
     }
 
-    override suspend fun setInput(device: MediaDeviceId?, audio: AudioOptions) {
+    override suspend fun setUserVolume(account: AccountId, volume: Double, device: PeerId?) {
+        require(volume in 0.0..2.0) { "Volume is 0 to 2, not $volume" }
+        mutex.withLock { userVolume[account to device] = volume }
+        recompute()
+    }
+
+    override suspend fun setStreamVolume(account: AccountId, volume: Double) {
+        require(volume in 0.0..2.0) { "Volume is 0 to 2, not $volume" }
+        mutex.withLock { streamVolume[account] = volume }
+        recompute()
+    }
+
+    override suspend fun setInput(device: MediaDeviceId?, audio: AudioOptions, gate: VoiceGate) {
         media.setCaptureDevice(device)
         ownMutex.withLock {
-            if (audio == inputOptions) return@withLock
+            val own = localCallState.own.value
+            val reopen = audio != inputOptions
+            val regate = gate != inputGate
             inputOptions = audio
-            val own = localCallState.own.value ?: return@withLock
-            // Processing is fixed when a microphone opens: the open one reopens, and [publish] routes it anew.
-            mic?.let { media.closeSource(it) }
-            mic = media.openMic(audio)
+            inputGate = gate
+            if (own == null || !(reopen || regate)) return@withLock
+            if (reopen) {
+                // Processing is fixed when a microphone opens: the open one reopens, and [publish] routes it anew.
+                mic?.let { media.closeSource(it) }
+                mic = media.openMic(audio)
+            }
+            restartSpeechLocked()
             applyFlags(own.flags)
         }
         recompute()
@@ -427,11 +474,43 @@ internal class DefaultCallService(
         }
     }
 
-    /** Mute and push-to-talk turn our microphone off. Under [ownMutex], while in a call. */
+    /**
+     * Mute, and the voice gate or push-to-talk, turn our microphone off. Under [ownMutex], while in a call; the
+     * self-speaking ring follows the result.
+     */
     private suspend fun applyFlags(flags: CallFlags) {
         val source = mic ?: return
-        val on = !flags.muted && mutex.withLock { transmitting }
+        val on = !flags.muted && when (inputGate) {
+            is VoiceGate.VoiceActivity -> speaking
+            VoiceGate.PushToTalk -> mutex.withLock { transmitting }
+        }
         media.setSourceEnabled(source, enabled = on)
+        micOn = on
+        audioLevelsFlow.update { it.copy(selfSpeaking = on) }
+    }
+
+    /**
+     * Stops the speech listener and, when the microphone is open under a voice gate, starts a new one for it. A new
+     * listener does not learn the speech before it, so speaking starts false. Under [ownMutex]; the caller applies
+     * the flags.
+     */
+    private fun restartSpeechLocked() {
+        speechJob?.cancel()
+        speechJob = null
+        speaking = false
+        val gate = inputGate
+        if (mic == null || gate !is VoiceGate.VoiceActivity) return
+        speechJob = checkNotNull(serviceScope).launch {
+            // Our level is read (fast) only while a loudness check collects it.
+            media.speech(gate, callCarrier.inputLevel()).collect { heard ->
+                ownMutex.withLock {
+                    // A listener cancelled while it waited for the lock must not change the gate after its successor.
+                    currentCoroutineContext().ensureActive()
+                    speaking = heard
+                    localCallState.own.value?.let { applyFlags(it.flags) }
+                }
+            }
+        }
     }
 
     private fun selfFlagsLocked(): CallFlags = CallFlags(
@@ -625,6 +704,7 @@ internal class DefaultCallService(
             val inCall = mutex.withLock { remotes[own.roomId].orEmpty().toMap() }
             AudioLevels(
                 self = levels.self.toFloat(),
+                selfSpeaking = micOn,
                 peers = levels.byHandle.mapNotNull { (handle, level) ->
                     inCall[handle]?.let { it.device to level.toFloat() }
                 }.toMap(),
@@ -655,6 +735,22 @@ internal class DefaultCallService(
         }
         streamsEnabled.clear()
         streamsEnabled.putAll(wanted)
+        val volumes = callCarrier.inboundStreams.value.flatMap { (handle, streams) ->
+            val remote = inCall[handle]
+            streams.mapNotNull { (stream, role) ->
+                val volume = when (role) {
+                    MediaRole.MIC -> remote?.let { userVolumeLocked(it) }
+                    MediaRole.SCREEN_AUDIO -> remote?.let { streamVolume[it.account] ?: 1.0 }
+                    MediaRole.CAMERA, MediaRole.SCREEN -> null
+                }
+                volume?.let { stream to it }
+            }
+        }.toMap()
+        for ((stream, volume) in volumes) {
+            if ((streamVolumes[stream] ?: 1.0) != volume) media.setStreamVolume(stream, volume)
+        }
+        streamVolumes.clear()
+        streamVolumes.putAll(volumes)
     }
 
     private fun Remote.watches(account: AccountId, source: WatchedSource): Boolean =
@@ -665,6 +761,9 @@ internal class DefaultCallService(
 
     private fun userMutedLocked(remote: Remote): Boolean =
         userMuted[remote.account to remote.device] ?: userMuted[remote.account to null] ?: false
+
+    private fun userVolumeLocked(remote: Remote): Double =
+        userVolume[remote.account to remote.device] ?: userVolume[remote.account to null] ?: 1.0
 
     private fun roomCallLocked(roomId: RoomId, local: AccountId, own: OwnCall?): RoomCall {
         val devices = remotes[roomId].orEmpty().values.map { Device(it.account, it.joinedAt, it.flags, it.watching) } +

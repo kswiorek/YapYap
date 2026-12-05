@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.media.AudioOptions
 import org.yapyap.media.MediaDeviceId
+import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.fold.room.RoomStateChange
 import org.yapyap.orchestrator.runtime.call.AudioLevels
@@ -49,6 +50,7 @@ import org.yapyap.testfixtures.FakeLocalIdentity
 import org.yapyap.testfixtures.FakeRoomRepository
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertSame
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
@@ -530,9 +532,10 @@ class DefaultCallServiceTest {
     // --- media (docs/av/design.md §12.4) -------------------------------------------------------------------
 
     @Test
-    fun join_opensTheMicrophone_enabled() = runTest {
+    fun join_opensTheMicrophone_enabledUnderPushToTalk() = runTest {
         val h = harness(standardRooms())
 
+        h.service.setInput(null, AudioOptions(), VoiceGate.PushToTalk)
         h.service.join(textRoom)
         h.settle()
 
@@ -564,6 +567,7 @@ class DefaultCallServiceTest {
     @Test
     fun setMuted_disablesTheMicrophone_andUnmuteEnablesIt() = runTest {
         val h = harness(standardRooms())
+        h.service.setInput(null, AudioOptions(), VoiceGate.PushToTalk)
         h.service.join(textRoom)
         val mic = h.media.openedMics.single()
 
@@ -739,6 +743,90 @@ class DefaultCallServiceTest {
     }
 
     @Test
+    fun setUserVolume_micStream_reachesMedia() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        val stream = RemoteStreamId(Uuid.random())
+        h.setStreams(handleA to mapOf(stream to MediaRole.MIC))
+
+        h.service.setUserVolume(peer, 0.5)
+        h.settle()
+
+        assertEquals(0.5, h.media.volumeByStream[stream])
+    }
+
+    @Test
+    fun setUserVolume_deviceOverride_winsOverAccountVolume() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now(), device = 1))
+        val stream = RemoteStreamId(Uuid.random())
+        h.setStreams(handleA to mapOf(stream to MediaRole.MIC))
+
+        h.service.setUserVolume(peer, 0.5)
+        h.service.setUserVolume(peer, 1.5, device = deviceIdOf(1))
+        h.settle()
+
+        assertEquals(1.5, h.media.volumeByStream[stream])
+    }
+
+    @Test
+    fun setUserVolume_reconnectWithNewStream_appliesVolumeAgain() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        val first = RemoteStreamId(Uuid.random())
+        h.setStreams(handleA to mapOf(first to MediaRole.MIC))
+        h.service.setUserVolume(peer, 0.5)
+        h.settle()
+
+        val second = RemoteStreamId(Uuid.random())
+        h.setStreams(handleA to mapOf(second to MediaRole.MIC))
+
+        assertEquals(0.5, h.media.volumeByStream[second])
+    }
+
+    @Test
+    fun setStreamVolume_screenAudio_reachesMediaButNotMic() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        val mic = RemoteStreamId(Uuid.random())
+        val screenAudio = RemoteStreamId(Uuid.random())
+        h.setStreams(handleA to mapOf(mic to MediaRole.MIC, screenAudio to MediaRole.SCREEN_AUDIO))
+
+        h.service.setStreamVolume(peer, 2.0)
+        h.settle()
+
+        assertEquals(2.0, h.media.volumeByStream[screenAudio])
+        assertNull(h.media.volumeByStream[mic])
+    }
+
+    @Test
+    fun setUserVolume_whileMuted_appliedAndStreamStaysDisabled() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+        val stream = RemoteStreamId(Uuid.random())
+        h.setStreams(handleA to mapOf(stream to MediaRole.MIC))
+
+        h.service.setUserMuted(peer, muted = true)
+        h.service.setUserVolume(peer, 0.25)
+        h.settle()
+
+        assertEquals(false, h.media.enabledByStream[stream])
+        assertEquals(0.25, h.media.volumeByStream[stream])
+    }
+
+    @Test
+    fun setUserVolume_aboveRange_throwsIllegalArgument() = runTest {
+        val h = harness(standardRooms())
+
+        assertFailsWith<IllegalArgumentException> { h.service.setUserVolume(peer, 2.5) }
+    }
+
+    @Test
     fun audioStream_leftTheCall_disabled() = runTest {
         val h = harness(standardRooms())
         h.service.join(textRoom)
@@ -771,6 +859,7 @@ class DefaultCallServiceTest {
     @Test
     fun setTransmitting_off_disablesTheMicrophone_andOnEnablesIt() = runTest {
         val h = harness(standardRooms())
+        h.service.setInput(null, AudioOptions(), VoiceGate.PushToTalk)
         h.service.join(textRoom)
         val mic = h.media.openedMics.single()
 
@@ -786,6 +875,7 @@ class DefaultCallServiceTest {
     @Test
     fun setTransmitting_on_whileMuted_keepsTheMicrophoneDisabled() = runTest {
         val h = harness(standardRooms())
+        h.service.setInput(null, AudioOptions(), VoiceGate.PushToTalk)
         h.service.join(textRoom)
         val mic = h.media.openedMics.single()
         h.service.setMuted(true)
@@ -799,6 +889,7 @@ class DefaultCallServiceTest {
     @Test
     fun setTransmitting_offBeforeJoin_theOpenedMicrophoneStartsDisabled() = runTest {
         val h = harness(standardRooms())
+        h.service.setInput(null, AudioOptions(), VoiceGate.PushToTalk)
         h.service.setTransmitting(false)
 
         h.service.join(textRoom)
@@ -882,7 +973,10 @@ class DefaultCallServiceTest {
         h.carrier.audioLevels.value = CallAudioLevels(self = 0.3, byHandle = mapOf(handleA to 0.6, handleC to 0.9))
         h.settle()
 
-        assertEquals(AudioLevels(self = 0.3f, peers = mapOf(deviceIdOf(1) to 0.6f)), h.service.audioLevels.value)
+        assertEquals(
+            AudioLevels(self = 0.3f, selfSpeaking = false, peers = mapOf(deviceIdOf(1) to 0.6f)),
+            h.service.audioLevels.value,
+        )
     }
 
     @Test
@@ -914,8 +1008,8 @@ class DefaultCallServiceTest {
         val h = harness(standardRooms())
         val device = MediaDeviceId("mic:test")
 
-        h.service.setInput(device, AudioOptions())
-        h.service.setInput(null, AudioOptions())
+        h.service.setInput(device, AudioOptions(), VoiceGate.PushToTalk)
+        h.service.setInput(null, AudioOptions(), VoiceGate.PushToTalk)
 
         assertEquals(listOf(device, null), h.media.captureDevices)
     }
@@ -925,7 +1019,7 @@ class DefaultCallServiceTest {
         val h = harness(standardRooms())
         val options = AudioOptions(noiseSuppression = false)
 
-        h.service.setInput(null, options)
+        h.service.setInput(null, options, VoiceGate.PushToTalk)
         h.service.join(textRoom)
         h.settle()
 
@@ -938,7 +1032,7 @@ class DefaultCallServiceTest {
         h.service.join(textRoom)
         val old = h.media.openedMics.single()
 
-        h.service.setInput(MediaDeviceId("mic:test"), AudioOptions(noiseSuppression = false))
+        h.service.setInput(MediaDeviceId("mic:test"), AudioOptions(noiseSuppression = false), VoiceGate.PushToTalk)
         h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
 
         assertEquals(listOf(old), h.media.closedSources)
@@ -953,7 +1047,7 @@ class DefaultCallServiceTest {
         h.service.join(textRoom)
         h.service.setMuted(true)
 
-        h.service.setInput(null, AudioOptions(noiseSuppression = false))
+        h.service.setInput(null, AudioOptions(noiseSuppression = false), VoiceGate.PushToTalk)
         h.settle()
 
         val new = h.media.openedMics.last()
@@ -966,12 +1060,138 @@ class DefaultCallServiceTest {
         val h = harness(standardRooms())
         h.service.join(textRoom)
 
-        h.service.setInput(null, AudioOptions())
+        h.service.setInput(null, AudioOptions(), VoiceGate.PushToTalk)
         h.settle()
 
         assertEquals(1, h.media.openedMics.size)
         assertTrue(h.media.closedSources.isEmpty())
         assertEquals(1, h.media.micOptions.size)
+    }
+
+    // --- voice activity (docs/av/design.md §8.3, §12.4.5) --------------------------------------------------
+
+    @Test
+    fun voiceActivity_noSpeech_micOff() = runTest {
+        val h = harness(standardRooms())
+
+        h.service.join(textRoom)
+        h.settle()
+
+        assertEquals(false, h.media.enabledBySource[h.media.openedMics.single()])
+        assertEquals(listOf(VoiceGate.VoiceActivity()), h.media.speechGates)
+    }
+
+    @Test
+    fun voiceActivity_speech_micOn() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        val mic = h.media.openedMics.single()
+        h.settle()
+
+        h.media.speech.value = true
+        h.settle()
+        assertEquals(true, h.media.enabledBySource[mic])
+
+        h.media.speech.value = false
+        h.settle()
+        assertEquals(false, h.media.enabledBySource[mic])
+    }
+
+    @Test
+    fun voiceActivity_loudnessGate_readsTheCarriersMicLevel() = runTest {
+        val h = harness(standardRooms())
+        val gate = VoiceGate.VoiceActivity(voice = false, loudness = 0.1)
+        h.service.setInput(null, AudioOptions(), gate)
+        h.service.join(textRoom)
+        h.settle()
+
+        assertEquals(gate, h.media.speechGates.last())
+        assertSame(h.carrier.micLevels, h.media.speechLevels)
+    }
+
+    @Test
+    fun voiceActivity_speechWhileMuted_micStaysOff() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        val mic = h.media.openedMics.single()
+        h.service.setMuted(true)
+
+        h.media.speech.value = true
+        h.settle()
+
+        assertEquals(false, h.media.enabledBySource[mic])
+    }
+
+    @Test
+    fun pushToTalk_speechIgnored_followsTransmitting() = runTest {
+        val h = harness(standardRooms())
+        h.service.setInput(null, AudioOptions(), VoiceGate.PushToTalk)
+        h.service.join(textRoom)
+        val mic = h.media.openedMics.single()
+        h.settle()
+        assertEquals(true, h.media.enabledBySource[mic])
+
+        h.service.setTransmitting(false)
+        h.media.speech.value = true
+        h.settle()
+
+        assertEquals(false, h.media.enabledBySource[mic])
+        assertEquals(0, h.media.voiceListeners)
+
+        h.service.setTransmitting(true)
+        assertEquals(true, h.media.enabledBySource[mic])
+    }
+
+    @Test
+    fun setInput_gateChangedMidCall_appliesAtOnce() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        val mic = h.media.openedMics.single()
+        h.settle()
+        assertEquals(false, h.media.enabledBySource[mic])
+        assertEquals(1, h.media.voiceListeners)
+
+        h.service.setInput(null, AudioOptions(), VoiceGate.PushToTalk)
+        h.settle()
+
+        assertEquals(1, h.media.openedMics.size)
+        assertEquals(true, h.media.enabledBySource[mic])
+        assertEquals(0, h.media.voiceListeners)
+    }
+
+    @Test
+    fun audioLevels_selfSpeaking_followsGate() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.settle()
+        assertEquals(false, h.service.audioLevels.value.selfSpeaking)
+
+        h.media.speech.value = true
+        h.settle()
+        h.carrier.audioLevels.value = CallAudioLevels(self = 0.4, byHandle = emptyMap())
+        h.settle()
+        assertEquals(true, h.service.audioLevels.value.selfSpeaking)
+
+        h.service.setInput(null, AudioOptions(), VoiceGate.PushToTalk)
+        assertEquals(true, h.service.audioLevels.value.selfSpeaking)
+
+        h.service.setTransmitting(false)
+        assertEquals(false, h.service.audioLevels.value.selfSpeaking)
+    }
+
+    @Test
+    fun leave_voiceActivity_stopsListening() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.media.speech.value = true
+        h.settle()
+        assertEquals(1, h.media.voiceListeners)
+
+        h.service.leave()
+        h.settle()
+
+        assertEquals(0, h.media.voiceListeners)
+        assertEquals(false, h.service.audioLevels.value.selfSpeaking)
     }
 
     // --- call log (docs/av/design.md §6.1) -----------------------------------------------------------------

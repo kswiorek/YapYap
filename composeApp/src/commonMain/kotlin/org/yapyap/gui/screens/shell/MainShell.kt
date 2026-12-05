@@ -51,10 +51,12 @@ import org.yapyap.gui.files.rememberFileActions
 import org.yapyap.gui.media.Lightbox
 import org.yapyap.gui.media.LightboxMedia
 import org.yapyap.gui.media.LocalOpenLightbox
+import org.yapyap.gui.media.LocalStreamWindows
 import org.yapyap.gui.media.LocalYapImageLoader
 import org.yapyap.gui.media.yapImageLoader
 import org.yapyap.gui.mentions.LocalReferenceNames
 import org.yapyap.gui.mentions.ReferenceNames
+import org.yapyap.gui.platform.LocalPushToTalkHook
 import org.yapyap.gui.prefs.LocalUiPreferences
 import org.yapyap.gui.screens.setup.Base64Encoder
 import org.yapyap.gui.screens.setup.NewcomerStatusBanner
@@ -63,6 +65,7 @@ import org.yapyap.gui.session.ToastKind
 import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.gui.state.CallController
+import org.yapyap.gui.state.CallVideoKey
 import org.yapyap.gui.state.MessageNotifier
 import org.yapyap.gui.state.QuoteCache
 import org.yapyap.gui.state.ReadStateStore
@@ -78,6 +81,7 @@ import org.yapyap.orchestrator.DirectLinkStatus
 import org.yapyap.orchestrator.LocalTransportStatus
 import org.yapyap.orchestrator.OnboardingState
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
+import org.yapyap.orchestrator.runtime.call.SourceKind
 import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
@@ -87,6 +91,7 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.call_share_of
 import yapyap.composeapp.generated.resources.chat_message_unavailable
 import yapyap.composeapp.generated.resources.mention_unknown_room
 import yapyap.composeapp.generated.resources.room_unknown_user
@@ -191,19 +196,46 @@ private fun ShellContent(
             calls::listScreens,
             calls::listAudioApps,
             calls::shareOneApp,
+            calls::savedStreamQuality,
+            calls::hardwareEncoding,
             calls::shareScreen,
             calls::stopSharing,
             calls::watchStream,
             calls::stopWatchingStream,
         )
     }
-    // Push-to-talk hears keys only in this window: a key released elsewhere never comes back up here.
-    val windowFocused = LocalWindowInfo.current.isWindowFocused
-    LaunchedEffect(windowFocused) { if (!windowFocused) calls.setPushToTalkHeld(false) }
     val liveCalls by calls.live.collectAsState()
     val currentCall by calls.current.collectAsState()
+    // Push-to-talk hears the key anywhere on the desktop through the platform's hook, only while in a call with
+    // push-to-talk on (the hook sees the keyboard outside this window). Without the hook it hears keys in this window
+    // only, and a key released elsewhere never comes back up here.
+    val pushToTalkHook = LocalPushToTalkHook.current
+    val pushToTalkOn by calls.pushToTalk.collectAsState()
+    val pushToTalkKey = prefs.voice.pushToTalkKey
+    var hookHeard by remember { mutableStateOf(false) }
+    LaunchedEffect(pushToTalkHook, pushToTalkOn, pushToTalkKey, currentCall != null) {
+        hookHeard = false
+        if (pushToTalkHook == null || !pushToTalkOn || pushToTalkKey == null || currentCall == null) return@LaunchedEffect
+        try {
+            pushToTalkHook.presses(pushToTalkKey).collect { held ->
+                hookHeard = true
+                calls.setPushToTalkHeld(held)
+            }
+        } finally {
+            hookHeard = false
+        }
+    }
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(windowFocused, hookHeard) { if (!windowFocused && !hookHeard) calls.setPushToTalkHeld(false) }
     val speaking by calls.speaking.collectAsState()
     val mutedForMe by calls.mutedUsers.collectAsState()
+    val userVolumes by calls.userVolumes.collectAsState()
+    val streamVolumes by calls.streamVolumes.collectAsState()
+    val focused by calls.focused.collectAsState()
+    val fullView by calls.fullView.collectAsState()
+    val poppedOut by calls.poppedOut.collectAsState()
+    val mediaStalled by calls.mediaStalled.collectAsState()
+    val windows = LocalStreamWindows.current
     val ringing by calls.ringing.collectAsState()
     val items by roomsController.items.collectAsState()
     val accounts by runtime.identity.accounts.collectAsState(initial = emptyList())
@@ -348,7 +380,7 @@ private fun ShellContent(
             modifier.fillMaxSize().background(colors.bgApp)
                 .onPreviewKeyEvent { event ->
                     // Never consumed: the key still types where it would.
-                    if (event.key.keyCode == prefs.voice.pushToTalkKey) {
+                    if (!hookHeard && event.key.keyCode == prefs.voice.pushToTalkKey) {
                         when (event.type) {
                             KeyEventType.KeyDown -> calls.setPushToTalkHeld(true)
                             KeyEventType.KeyUp -> calls.setPushToTalkHeld(false)
@@ -569,13 +601,24 @@ private fun ShellContent(
                                                     speaking = speaking,
                                                     mutedForMe = mutedForMe,
                                                     onToggleUserMuted = calls::toggleUserMuted,
+                                                    volumes = userVolumes,
+                                                    streamVolumes = streamVolumes,
+                                                    onUserVolume = calls::setUserVolume,
+                                                    onStreamVolume = calls::setStreamVolume,
                                                     videos = callVideos,
                                                     screens = if (screenShare) callScreens else null,
+                                                    focused = focused,
+                                                    poppedOut = poppedOut,
+                                                    onFocus = calls::toggleFocus,
+                                                    onFullView = calls::showFull,
+                                                    onPopOut = if (windows != null) calls::popOut else null,
+                                                    onBringBack = calls::bringBack,
                                                     onJoin = { calls.join(roomId) },
                                                     onLeave = calls::leave,
                                                     onMute = calls::toggleMute,
                                                     onDeafen = calls::toggleDeafen,
                                                     onCamera = if (videoCalls) calls::toggleCamera else null,
+                                                    mediaStalled = mediaStalled,
                                                 )
                                             }
                                         } else {
@@ -620,6 +663,64 @@ private fun ShellContent(
                 onCancelOnboarding = { dialog = ShellDialog.ConfirmCancelOnboarding },
                 onDismiss = { showInvite = false },
                 onCopied = { session.showToast(inviteCopiedMsg, ToastKind.Success) },
+            )
+        }
+        // The full view of a stream: over the window, or in its own OS window (where [overlay] is false).
+        @Composable
+        fun StreamFullView(
+            key: CallVideoKey,
+            overlay: Boolean,
+            fullscreen: Boolean,
+            onToggleFullscreen: (() -> Unit)?,
+            onPopOut: (() -> Unit)?,
+            onClose: () -> Unit,
+        ) {
+            val name = names[key.account] ?: unknownUser
+            val isScreen = key.kind == SourceKind.SCREEN
+            val stopWatching: () -> Unit = { calls.stopWatchingStream(key.account) }
+            CallFullView(
+                key = key,
+                title = if (isScreen) stringResource(Res.string.call_share_of, name) else name,
+                video = videoFor(key, currentCall, localId),
+                show = callVideos.show,
+                mirrored = key.account == localId,
+                streamVolume = if (isScreen) streamVolumes[key.account] ?: 1.0 else null,
+                onStreamVolume = { calls.setStreamVolume(key.account, it) },
+                onStopWatching = if (isScreen) stopWatching else null,
+                onPopOut = onPopOut,
+                onClose = onClose,
+                fullscreen = fullscreen,
+                onToggleFullscreen = onToggleFullscreen,
+                overlay = overlay,
+            )
+        }
+        fullView?.let { key ->
+            StreamFullView(
+                key = key,
+                overlay = true,
+                fullscreen = false,
+                onToggleFullscreen = null,
+                onPopOut = if (windows != null) ({ calls.popOut(key) }) else null,
+                onClose = calls::closeFull,
+            )
+        }
+        windows?.let { streams ->
+            PoppedOutStreams(
+                windows = streams,
+                keys = poppedOut,
+                theme = prefs.appearance.theme,
+                title = { key -> stringResource(Res.string.call_share_of, names[key.account] ?: unknownUser) },
+                onBringBack = calls::bringBack,
+                fullView = { key, fullscreen, toggle, close ->
+                    StreamFullView(
+                        key = key,
+                        overlay = false,
+                        fullscreen = fullscreen,
+                        onToggleFullscreen = toggle,
+                        onPopOut = null,
+                        onClose = close,
+                    )
+                },
             )
         }
         // One ringing call at a time, like Discord; the rest ring once it is answered or declined.

@@ -4,9 +4,12 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.flow.onStart
 import org.yapyap.media.AudioOptions
 import org.yapyap.media.CallMedia
 import org.yapyap.media.MediaDeviceId
+import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.runtime.call.CallLog
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.LocalSourceId
@@ -49,6 +52,11 @@ internal class RecordingCallCarrier : CallCarrier {
 
     override val audioLevels = MutableStateFlow(CallAudioLevels.NONE)
 
+    /** Our microphone's level as the test sets it; see [inputLevel]. */
+    val micLevels = MutableSharedFlow<Double>()
+
+    override fun inputLevel(): Flow<Double> = micLevels
+
     suspend fun emit(event: CallInbound) {
         events.emit(event)
     }
@@ -82,6 +90,9 @@ internal class RecordingCallMedia : CallMedia {
     /** The last enable state per received stream. */
     val enabledByStream = mutableMapOf<RemoteStreamId, Boolean>()
 
+    /** The last volume per received audio stream. */
+    val volumeByStream = mutableMapOf<RemoteStreamId, Double>()
+
     override suspend fun openMic(options: AudioOptions): LocalSourceId? {
         micOptions += options
         if (noMic) return null
@@ -109,8 +120,32 @@ internal class RecordingCallMedia : CallMedia {
         enabledByStream[stream] = enabled
     }
 
+    override fun setStreamVolume(stream: RemoteStreamId, volume: Double) {
+        volumeByStream[stream] = volume
+    }
+
     /** Every [setCaptureDevice] call, in order. */
     val captureDevices = mutableListOf<MediaDeviceId?>()
+
+    /** The speech the voice detector reports; a test sets it, and [voiceActivity] collectors see it. */
+    val speech = MutableStateFlow(false)
+
+    /** Every gate [speech] was asked about, in order. */
+    val speechGates = mutableListOf<VoiceGate.VoiceActivity>()
+
+    /** The levels the latest [speech] call was handed. */
+    var speechLevels: Flow<Double>? = null
+        private set
+
+    /** How many [speech] collectors run now. */
+    var voiceListeners: Int = 0
+        private set
+
+    override fun speech(gate: VoiceGate.VoiceActivity, levels: Flow<Double>): Flow<Boolean> {
+        speechGates += gate
+        speechLevels = levels
+        return speech.onStart { voiceListeners++ }.onCompletion { voiceListeners-- }
+    }
 
     override fun setCaptureDevice(device: MediaDeviceId?) {
         captureDevices += device

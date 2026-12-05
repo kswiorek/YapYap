@@ -32,6 +32,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
@@ -115,10 +116,15 @@ fun SettingsModal(
     val overlay = remember { SettingsOverlayHost() }
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
-    ScrimOverlay(onDismiss = onClose) {
-        CompositionLocalProvider(LocalSettingsOverlay provides overlay) {
+    val keyCapture = remember { KeyCapture(focusRequester) }
+    // Escape or a click outside while a key binding waits for its key cancels the wait, not the modal.
+    ScrimOverlay(onDismiss = { if (!keyCapture.cancel()) onClose() }) {
+        CompositionLocalProvider(LocalSettingsOverlay provides overlay, LocalKeyCapture provides keyCapture) {
             BoxWithConstraints(
-                Modifier.fillMaxSize().focusRequester(focusRequester).focusable(),
+                Modifier.fillMaxSize()
+                    .focusRequester(focusRequester)
+                    .onPreviewKeyEvent(keyCapture::onPreviewKey)
+                    .focusable(),
                 contentAlignment = Alignment.Center,
             ) {
                 val compact = maxWidth < COMPACT_WIDTH

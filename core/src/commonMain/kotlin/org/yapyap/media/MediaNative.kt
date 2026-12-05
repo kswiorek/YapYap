@@ -3,6 +3,7 @@ package org.yapyap.media
 import io.ktor.client.webrtc.WebRtcEngine
 import io.ktor.client.webrtc.WebRtcMedia
 import kotlinx.coroutines.flow.Flow
+import kotlin.time.Duration
 
 /**
  * The platform's native media stack (docs/av/design.md §8.1), a `Platform` primitive: the WebRTC engine,
@@ -30,13 +31,17 @@ internal interface MediaNative : AutoCloseable {
 
     /**
      * Opens [device], a camera from [devices] or a screen or window from [screens], as a local video track on the
-     * engine's factory, whose id is the role's ([org.yapyap.protocol.envelopes.MediaRole.CAMERA] or `SCREEN`):
-     * a camera at its closest format at or below [quality], a screen at most [quality]'s size and frame rate.
+     * engine's factory, whose id is the role's ([org.yapyap.protocol.envelopes.MediaRole.CAMERA] or `SCREEN`), with
+     * the role's content hint (motion for a camera, detail for a screen): a camera at its closest format at or below
+     * [format], a screen at most [format]'s size and frame rate.
      * Closing the track stops the capture. A screen behind the system's picker (Wayland) returns once the user picked
      * one, throwing [ScreenPickCancelledException] when they dismissed it. Throws [MediaDeviceGoneException] when
      * [device] is not there any more, and otherwise when it cannot be opened.
      */
-    suspend fun openVideo(device: MediaDeviceId, quality: CaptureQuality): WebRtcMedia.VideoTrack
+    suspend fun openVideo(device: MediaDeviceId, format: VideoFormat): WebRtcMedia.VideoTrack
+
+    /** The codecs the engine's encoder factory encodes on the GPU here; empty without hardware encoders. */
+    fun hardwareVideoCodecs(): Set<VideoCodec>
 
     /** The apps playing sound now, our own process left out; blocks on the audio system. Empty without capture. */
     fun audioApps(): List<AudioApp>
@@ -48,9 +53,6 @@ internal interface MediaNative : AutoCloseable {
      * system; throws where the platform cannot capture desktop sound, or when it fails.
      */
     fun openDesktopAudio(target: DesktopAudio): WebRtcMedia.AudioTrack
-
-    /** Runs [change] while no pushed source ([openDesktopAudio]) delivers audio; see `MediaTracks.changingSenders`. */
-    suspend fun <T> changingSenders(change: suspend () -> T): T
 
     /**
      * Starts handing [track]'s frames to [frames] on the platform's decode thread; the returned call stops them.
@@ -68,4 +70,18 @@ internal interface MediaNative : AutoCloseable {
 
     /** Plays received audio on [device] (null: the system's default), as [setRecordingDevice] does for input. */
     fun setPlayoutDevice(device: MediaDeviceId?, active: Boolean)
+
+    /**
+     * Plays received [track] at [volume] (0 to 2, 1 as received): the mixer's gain for that stream, so echo
+     * cancellation still hears what plays.
+     */
+    fun setVolume(track: WebRtcMedia.AudioTrack, volume: Double)
+
+    /**
+     * Speech starting and ending in the microphone's audio after processing, as libwebrtc's voice detector hears it:
+     * [threshold] is the voice probability from which audio counts, [hangover] how long speech lasts after the voice
+     * stops. Reports only the changes, and only while the microphone records; a platform without a detector never
+     * reports. Collecting adds the listener and closing the flow removes it.
+     */
+    fun voiceActivity(threshold: Double, hangover: Duration): Flow<Boolean>
 }

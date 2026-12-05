@@ -66,7 +66,8 @@ ignored) (`inboundStreams`), so the orchestrator can tell whose stream it is wit
 also
 reports, per handle, how the session carrying that device's media stands (`connections`: connecting, connected, or
 failed after an open timed out) and, while sessions carry media, their audio levels read from WebRTC statistics
-every `callStatsInterval` (`audioLevels`).
+every `callStatsInterval` (`audioLevels`), and, only while the voice gate's loudness check collects it, our
+microphone's level from one such session every `callInputLevelInterval` (`inputLevel`, 20× a second).
 
 ## Architecture
 

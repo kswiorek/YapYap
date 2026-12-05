@@ -4,8 +4,10 @@ import io.ktor.client.webrtc.WebRtcEngine
 import io.ktor.client.webrtc.WebRtcMedia
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
+import kotlin.time.Duration
 
 /** A [MediaNative] whose device list the test sets; [activeCollectors] counts how many listings are running. */
 internal class FakeMediaNative : MediaNative {
@@ -58,8 +60,8 @@ internal class FakeMediaNative : MediaNative {
     /** Set by a test to make [openVideo] fail as a camera another program holds would. */
     var cameraFails: Boolean = false
 
-    /** Every [openVideo] call as (device, quality), in call order. */
-    val cameraOpens = mutableListOf<Pair<MediaDeviceId, CaptureQuality>>()
+    /** Every [openVideo] call as (device, format), in call order. */
+    val cameraOpens = mutableListOf<Pair<MediaDeviceId, VideoFormat>>()
 
     /** The video tracks [openVideo] handed out, in order. */
     val openedCameras = mutableListOf<FakeTrack>()
@@ -78,8 +80,8 @@ internal class FakeMediaNative : MediaNative {
     /** Set by a test to hold [openVideo] until it completes. */
     var cameraGate: CompletableDeferred<Unit>? = null
 
-    override suspend fun openVideo(device: MediaDeviceId, quality: CaptureQuality): WebRtcMedia.VideoTrack {
-        cameraOpens += device to quality
+    override suspend fun openVideo(device: MediaDeviceId, format: VideoFormat): WebRtcMedia.VideoTrack {
+        cameraOpens += device to format
         cameraGate?.await()
         if (cameraGone) throw MediaDeviceGoneException(device)
         if (cameraFails) throw IllegalStateException("camera busy")
@@ -87,6 +89,11 @@ internal class FakeMediaNative : MediaNative {
         if (screenPickCancelled) throw ScreenPickCancelledException()
         return FakeTrack("camera", WebRtcMedia.TrackType.VIDEO).also { openedCameras += it }
     }
+
+    /** The codecs [hardwareVideoCodecs] reports; set by a test. */
+    var hardware: Set<VideoCodec> = emptySet()
+
+    override fun hardwareVideoCodecs(): Set<VideoCodec> = hardware
 
     /** What [audioApps] lists; set by a test. */
     var audioAppList: List<AudioApp> = emptyList()
@@ -102,8 +109,6 @@ internal class FakeMediaNative : MediaNative {
         if (desktopAudioFails) throw UnsupportedOperationException("no desktop sound here")
         return FakeTrack("screen-audio")
     }
-
-    override suspend fun <T> changingSenders(change: suspend () -> T): T = change()
 
     /** The renderers on each track now, as [addVideoSink] added and its stop removed them. */
     val sinks = mutableMapOf<WebRtcMedia.VideoTrack, MutableList<(VideoFrame) -> Unit>>()
@@ -125,6 +130,24 @@ internal class FakeMediaNative : MediaNative {
 
     override fun setPlayoutDevice(device: MediaDeviceId?, active: Boolean) {
         playoutDevices += device to active
+    }
+
+    /** The speech the voice detector reports to every [voiceActivity] collector; set by a test. */
+    val speech = MutableSharedFlow<Boolean>(replay = 1)
+
+    /** Every [voiceActivity] threshold asked for, in call order. */
+    val voiceThresholds = mutableListOf<Double>()
+
+    override fun voiceActivity(threshold: Double, hangover: Duration): Flow<Boolean> {
+        voiceThresholds += threshold
+        return speech
+    }
+
+    /** Every [setVolume] call as (track, volume), in call order. */
+    val volumes = mutableListOf<Pair<WebRtcMedia.AudioTrack, Double>>()
+
+    override fun setVolume(track: WebRtcMedia.AudioTrack, volume: Double) {
+        volumes += track to volume
     }
 }
 

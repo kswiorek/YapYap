@@ -19,12 +19,16 @@ import org.jetbrains.compose.resources.getString
 import org.yapyap.gui.media.Video
 import org.yapyap.gui.media.show
 import org.yapyap.gui.prefs.StreamAudio
+import org.yapyap.gui.prefs.StreamQuality
 import org.yapyap.gui.prefs.UiPreferencesController
 import org.yapyap.gui.prefs.audioOptions
+import org.yapyap.gui.prefs.streamFormat
+import org.yapyap.gui.prefs.voiceGate
+import org.yapyap.gui.prefs.streamQuality
+import org.yapyap.gui.prefs.videoSettings
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.media.AudioApp
 import org.yapyap.media.AudioAppId
-import org.yapyap.media.CaptureQuality
 import org.yapyap.media.DesktopAudio
 import org.yapyap.media.Media
 import org.yapyap.media.MediaDevice
@@ -33,6 +37,7 @@ import org.yapyap.media.MediaDeviceKind
 import org.yapyap.media.OpenResult
 import org.yapyap.media.VideoFrame
 import org.yapyap.media.VideoSubscription
+import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.runtime.call.CallService
 import org.yapyap.orchestrator.runtime.call.CurrentCall
 import org.yapyap.orchestrator.runtime.call.JoinRefusal
@@ -48,6 +53,7 @@ import yapyap.composeapp.generated.resources.call_camera_failed
 import yapyap.composeapp.generated.resources.call_camera_gone
 import yapyap.composeapp.generated.resources.call_camera_none
 import yapyap.composeapp.generated.resources.call_failed
+import yapyap.composeapp.generated.resources.call_media_stalled
 import yapyap.composeapp.generated.resources.call_refused_not_member
 import yapyap.composeapp.generated.resources.call_refused_room_gone
 import yapyap.composeapp.generated.resources.call_share_failed
@@ -61,6 +67,13 @@ import kotlin.time.TimeSource
 data class Speaking(val self: Boolean, val accounts: Set<AccountId>) {
     companion object {
         val NONE = Speaking(false, emptySet())
+    }
+}
+
+/** A participant's camera or screen as the call view shows it: what can be focused, shown full or popped out. */
+data class CallVideoKey(val account: AccountId, val kind: SourceKind) {
+    init {
+        require(kind == SourceKind.CAMERA || kind == SourceKind.SCREEN) { "Only a camera or screen is shown: $kind" }
     }
 }
 
@@ -85,10 +98,31 @@ class CallController(
     val current: StateFlow<CurrentCall?> = calls.current
     val ringing: StateFlow<Set<RoomId>> = calls.ringing
 
+    /** The platform's audio or video system stopped responding: calls stay stuck until the app restarts. */
+    val mediaStalled: StateFlow<Boolean> = media.stalled
+
     /** Accounts this user muted for themselves. */
     val mutedUsers: StateFlow<Set<AccountId>> = prefs.prefs
         .map { p -> p.voice.mutedUsers.map(::AccountId).toSet() }
         .stateIn(scope, SharingStarted.Eagerly, prefs.prefs.value.voice.mutedUsers.map(::AccountId).toSet())
+
+    /** This user's playback volume per account, 0 to 2; an account missing here plays at 1 (as received). */
+    val userVolumes: StateFlow<Map<AccountId, Double>> = prefs.prefs
+        .map { p -> p.voice.userVolumes.mapKeys { AccountId(it.key) } }
+        .stateIn(
+            scope,
+            SharingStarted.Eagerly,
+            prefs.prefs.value.voice.userVolumes.mapKeys { AccountId(it.key) },
+        )
+
+    /** This user's screen share sound volume per account, 0 to 2; missing is 1. */
+    val streamVolumes: StateFlow<Map<AccountId, Double>> = prefs.prefs
+        .map { p -> p.voice.streamVolumes.mapKeys { AccountId(it.key) } }
+        .stateIn(
+            scope,
+            SharingStarted.Eagerly,
+            prefs.prefs.value.voice.streamVolumes.mapKeys { AccountId(it.key) },
+        )
 
     private val pushToTalkMutable = MutableStateFlow(false)
 
@@ -104,12 +138,31 @@ class CallController(
     private val speakingMutable = MutableStateFlow(Speaking.NONE)
     val speaking: StateFlow<Speaking> = speakingMutable.asStateFlow()
 
-    /** Applies the saved settings and keeps them applied, and keeps [speaking] current; runs until cancelled. */
+    private val focusedMutable = MutableStateFlow<CallVideoKey?>(null)
+
+    /** The video the call view shows as its stage. */
+    val focused: StateFlow<CallVideoKey?> = focusedMutable.asStateFlow()
+
+    private val fullViewMutable = MutableStateFlow<CallVideoKey?>(null)
+
+    /** The video shown over the whole window. */
+    val fullView: StateFlow<CallVideoKey?> = fullViewMutable.asStateFlow()
+
+    private val poppedOutMutable = MutableStateFlow<Set<CallVideoKey>>(emptySet())
+
+    /** The screens shown in their own OS windows. */
+    val poppedOut: StateFlow<Set<CallVideoKey>> = poppedOutMutable.asStateFlow()
+
+    /**
+     * Applies the saved settings and keeps them applied, and keeps [speaking] and the video state current; runs
+     * until cancelled.
+     */
     suspend fun start() = coroutineScope {
         val voice = prefs.prefs.map { it.voice }.distinctUntilChanged()
         launch {
-            voice.map { it.inputDevice?.let(::MediaDeviceId) to it.audioOptions() }.distinctUntilChanged()
-                .collect { (device, options) -> guarded { calls.setInput(device, options) } }
+            voice.map { Triple(it.inputDevice?.let(::MediaDeviceId), it.audioOptions(), it.voiceGate()) }
+                .distinctUntilChanged()
+                .collect { (device, options, gate) -> guarded { calls.setInput(device, options, gate) } }
         }
         launch {
             voice.map { it.outputDevice?.let(::MediaDeviceId) }.distinctUntilChanged()
@@ -125,15 +178,23 @@ class CallController(
                 applied = muted
             }
         }
+        launch { applyVolumes(userVolumes) { account, volume -> calls.setUserVolume(account, volume) } }
+        launch { applyVolumes(streamVolumes, calls::setStreamVolume) }
         launch {
-            voice.map { it.pushToTalk && it.pushToTalkKey != null }.distinctUntilChanged().collect { on ->
+            voice.map { it.voiceGate() == VoiceGate.PushToTalk }.distinctUntilChanged().collect { on ->
                 pushToTalkMutable.value = on
                 transmit.value = !on
             }
         }
         launch { transmit.collect { on -> guarded { calls.setTransmitting(on) } } }
+        launch {
+            voice.map { it.videoSettings() }.distinctUntilChanged()
+                .collect { settings -> guarded { media.setVideoSettings(settings) } }
+        }
         launch { watchShownCameras() }
         launch { trackSpeaking() }
+        launch { pruneVideos() }
+        launch { mediaStalled.collect { stalled -> if (stalled) onError(getString(Res.string.call_media_stalled)) } }
     }
 
     /** The push-to-talk key went down or up; ignored unless push-to-talk is on. */
@@ -147,6 +208,37 @@ class CallController(
             val muted = p.voice.mutedUsers
             val next = if (account.id in muted) muted - account.id else muted + account.id
             p.copy(voice = p.voice.copy(mutedUsers = next))
+        }
+    }
+
+    /** Hands the core every volume that changed in [volumes], 1 for one no longer saved; runs until cancelled. */
+    private suspend fun applyVolumes(
+        volumes: StateFlow<Map<AccountId, Double>>,
+        apply: suspend (AccountId, Double) -> Unit,
+    ) {
+        var applied = emptyMap<AccountId, Double>()
+        volumes.collect { current ->
+            guarded {
+                (current.keys + applied.keys).forEach { account ->
+                    val volume = current[account] ?: 1.0
+                    if (volume != (applied[account] ?: 1.0)) apply(account, volume)
+                }
+            }
+            applied = current
+        }
+    }
+
+    /** Sets how loud [account]'s voice plays for this user, 0 to 2 (1 as received); saved, and handed to the core. */
+    fun setUserVolume(account: AccountId, volume: Double) {
+        prefs.update { p ->
+            p.copy(voice = p.voice.copy(userVolumes = p.voice.userVolumes.withVolume(account.id, volume)))
+        }
+    }
+
+    /** Sets how loud [account]'s screen share sound plays for this user, 0 to 2 (1 as received); saved. */
+    fun setStreamVolume(account: AccountId, volume: Double) {
+        prefs.update { p ->
+            p.copy(voice = p.voice.copy(streamVolumes = p.voice.streamVolumes.withVolume(account.id, volume)))
         }
     }
 
@@ -185,7 +277,7 @@ class CallController(
         }
         val voice = prefs.prefs.value.voice
         val device = chosenCamera(voice.cameraDevice) ?: return@act onError(getString(Res.string.call_camera_none))
-        when (val opened = media.open(device, voice.cameraQuality.capture)) {
+        when (val opened = media.open(device, voice.cameraQuality.format)) {
             is OpenResult.Opened -> if (calls.publish(SourceKind.CAMERA, opened.source) is PublishResult.Refused) {
                 media.close(opened.source)
             }
@@ -236,15 +328,30 @@ class CallController(
     /** True when the saved stream sound is one app, so the share dialog asks which app to send. */
     fun shareOneApp(): Boolean = prefs.prefs.value.voice.streamAudio == StreamAudio.ONE_APP
 
+    /** The screen share quality saved as the default, for the share dialog's first choice. */
+    fun savedStreamQuality(): StreamQuality = prefs.prefs.value.voice.streamQuality()
+
+    /** True when this device's GPU encodes video, so the high quality choices cost little CPU. */
+    fun hardwareEncoding(): Boolean = media.hardwareVideoCodecs().isNotEmpty()
+
     /**
-     * Shares [device] (from [listScreens]) in the current call, replacing a share already running. Then the saved
+     * Shares [device] (from [listScreens]) in the current call, replacing a share already running, at [quality] (the
+     * saved default when null). A quality given is saved as the new default. Then the saved
      * [VoicePrefs.streamAudio][org.yapyap.gui.prefs.VoicePrefs.streamAudio] decides the desktop sound sent with it:
      * everything but YapYap, [audioApp] alone, or none. When that sound cannot be captured the screen stays shared
      * and a toast says so.
      */
-    fun shareScreen(device: MediaDeviceId, audioApp: AudioAppId? = null) = act {
+    fun shareScreen(device: MediaDeviceId, audioApp: AudioAppId? = null, quality: StreamQuality? = null) = act {
         if (current.value == null) return@act
-        when (val opened = media.open(device, CaptureQuality.FHD)) {
+        if (quality != null) {
+            prefs.update { p ->
+                p.copy(
+                    voice = p.voice.copy(streamResolution = quality.resolution, streamFrameRate = quality.frameRate),
+                )
+            }
+        }
+        val format = quality?.format() ?: prefs.prefs.value.voice.streamFormat()
+        when (val opened = media.open(device, format)) {
             is OpenResult.Opened -> if (calls.publish(SourceKind.SCREEN, opened.source) is PublishResult.Refused) {
                 media.close(opened.source)
             } else {
@@ -284,27 +391,60 @@ class CallController(
     /** "Watch stream": [account]'s screen is sent here and shown until [stopWatchingStream]. */
     fun watchStream(account: AccountId) = act { calls.watch(account, SourceKind.SCREEN) }
 
-    fun stopWatchingStream(account: AccountId) = act { calls.stopWatching(account, SourceKind.SCREEN) }
+    fun stopWatchingStream(account: AccountId) {
+        dropVideo(CallVideoKey(account, SourceKind.SCREEN))
+        act { calls.stopWatching(account, SourceKind.SCREEN) }
+    }
+
+    /** Focuses [key] in the call view, or clears the focus when [key] is already focused. */
+    fun toggleFocus(key: CallVideoKey) {
+        focusedMutable.value = if (focusedMutable.value == key) null else key
+    }
+
+    /** Shows [key] over the whole window. */
+    fun showFull(key: CallVideoKey) {
+        fullViewMutable.value = key
+    }
+
+    /** Stops showing the video over the whole window. */
+    fun closeFull() {
+        fullViewMutable.value = null
+    }
+
+    /** Shows [key], a screen, in its own OS window, and takes it off the stage and the whole window. */
+    fun popOut(key: CallVideoKey) {
+        require(key.kind == SourceKind.SCREEN) { "Only a screen is popped out: ${key.kind}" }
+        poppedOutMutable.value += key
+        if (fullViewMutable.value == key) fullViewMutable.value = null
+        if (focusedMutable.value == key) focusedMutable.value = null
+    }
+
+    /** Takes [key] back from its own OS window into the call view, focused. */
+    fun bringBack(key: CallVideoKey) {
+        poppedOutMutable.value -= key
+        focusedMutable.value = key
+    }
 
     /** Sends a camera or screen's frames, ours (a self-view) or received, to a renderer: `Media.showVideo`. */
     fun showVideo(video: Video, frames: (VideoFrame) -> Unit): VideoSubscription? = media.show(video, frames)
 
-    /** Each level update decides, and once more after the hold, so a ring goes out when the levels stop changing. */
+    /**
+     * Each level update decides, and once more after the hold, so a ring goes out when the levels stop changing. Our
+     * own ring follows the core's microphone state as it is; other participants go through [SpeakingDetector].
+     */
     private suspend fun trackSpeaking() {
-        // A null key is this device.
-        val detector = SpeakingDetector<PeerId?>()
+        val detector = SpeakingDetector<PeerId>()
         combine(calls.audioLevels, calls.current) { levels, call -> levels to call }.collectLatest { (levels, call) ->
             if (call == null) {
                 detector.clear()
                 speakingMutable.value = Speaking.NONE
                 return@collectLatest
             }
-            val self = if (call.self.muted || !call.self.transmitting) 0f else levels.self
-            val all: Map<PeerId?, Float> = levels.peers + (null to self)
+            val self = !call.self.muted && call.self.transmitting && levels.selfSpeaking
             fun decide() {
-                val loud = detector.update(all, clock())
+                val loud = detector.update(levels.peers, clock())
                 speakingMutable.value = Speaking(
-                    self = null in loud,
+                    self = self,
                     accounts = call.peers.filter { it.device in loud }.map { it.account }.toSet(),
                 )
             }
@@ -314,12 +454,47 @@ class CallController(
         }
     }
 
+    /** Keeps the video state to what the current call still shows: a camera or screen that is still sent and watched. */
+    private suspend fun pruneVideos() {
+        combine(calls.current, calls.calls) { call, rooms -> call to rooms }.collect { (call, rooms) ->
+            val stillShown = { key: CallVideoKey -> call != null && isShown(call, rooms, key) }
+            focusedMutable.value = focusedMutable.value?.takeIf(stillShown)
+            fullViewMutable.value = fullViewMutable.value?.takeIf(stillShown)
+            poppedOutMutable.value = poppedOutMutable.value.filter(stillShown).toSet()
+        }
+    }
+
+    /** Takes [key] off the stage, the whole window and its own window, wherever it is shown. */
+    private fun dropVideo(key: CallVideoKey) {
+        if (focusedMutable.value == key) focusedMutable.value = null
+        if (fullViewMutable.value == key) fullViewMutable.value = null
+        poppedOutMutable.value -= key
+    }
+
     private suspend fun guarded(block: suspend () -> Unit) {
         if (runGuarded { block() }.isFailure) onError(getString(Res.string.call_failed))
     }
 
     private fun act(block: suspend () -> Unit) {
         scope.launch { guarded(block) }
+    }
+}
+
+/** A volume clamped to 0 to 2; exactly 1 (the default) is not stored. */
+private fun Map<String, Double>.withVolume(key: String, volume: Double): Map<String, Double> {
+    val clamped = volume.coerceIn(0.0, 2.0)
+    return if (clamped == 1.0) this - key else this + (key to clamped)
+}
+
+/** True while [key] is still sent in [call]; a screen also only while this device watches it. */
+private fun isShown(call: CurrentCall, rooms: Map<RoomId, RoomCall>, key: CallVideoKey): Boolean {
+    val participant = rooms[call.roomId]?.participants?.firstOrNull { it.account == key.account } ?: return false
+    return when (key.kind) {
+        SourceKind.CAMERA -> participant.camera
+        SourceKind.SCREEN ->
+            participant.streaming && SourceKind.SCREEN in call.self.watching[key.account].orEmpty()
+
+        SourceKind.MIC, SourceKind.SCREEN_AUDIO -> false
     }
 }
 

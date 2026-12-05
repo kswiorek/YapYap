@@ -29,6 +29,9 @@ framework on the wire — the novel complexity lives in hand-written protocol, r
 - **Compose Multiplatform 1.10.3** (Compose compiler plugin 2.3.20, hot-reload 1.0.0) — one declarative GUI across
   desktop/Android/iOS
 - **Material3 1.10.0-alpha05**, `compose-icons` FontAwesome 1.1.1, jsvg 2.2.0 (SVG rendering)
+- Desktop integration: dbus-java 4.2.1 (notifications, portal file dialogs, the portal's global shortcuts for
+  push-to-talk on Wayland), JNativeHook 2.2.2 (GPL-3.0 or LGPL-3.0; the global push-to-talk key on X11, Windows,
+  macOS)
 - GUI design spec pack in `docs/gui/` (tokens captured from Discord via `tools/discord-capture`)
 
 ### Backend
@@ -38,8 +41,9 @@ No backend framework — the core is a hand-layered network stack. Key libraries
 - **kmp-tor 2.6.0** (runtime) + resource-exec/noexec-tor 409.5.0 (io.matthewnelson) — embedded Tor, so peers accept
   unsolicited inbound traffic on any network
 - **ktor-client-webrtc 3.6.2** (io.ktor) — WebRTC data channels for low-latency messaging and large file transfers,
-  one common backend (signaling over Tor); the JVM engine wraps **webrtc-java 0.16.0** (dev.onvoid.webrtc, per-OS
-  native classifiers declared in `core`), Android and iOS have their own engines
+  one common backend (signaling over Tor); the JVM engine wraps **webrtc-java 1.0.2** (dev.onvoid.webrtc), declared in `core` above the 0.16 line
+  Ktor is built on (binary compatible: every member Ktor's engine uses resolves in 1.0.2), with its per-OS native
+  classifiers; Android and iOS have their own engines
 - **cryptography 0.6.0** (dev.whyoleg; core + provider-optimal, jdk-bc on JVM/Android) — X3DH + Double Ratchet E2EE
 - **Ktor 3.6.2** (ktor-network, ktor-io) — network plumbing beneath transports
 - **tomlkt 0.5.0** — TOML configuration

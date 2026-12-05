@@ -10,7 +10,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -48,8 +50,14 @@ internal class DefaultMicTest private constructor(
     private val levelMutable = MutableStateFlow(0f)
     override val level: StateFlow<Float> = levelMutable.asStateFlow()
 
+    // Every level read, repeats included: a loudness gate answers on each one.
+    private val readings = MutableSharedFlow<Double>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
     private val playback = MutableStateFlow(false)
     private val stream = MutableStateFlow<RemoteStreamId?>(null)
+
+    private val gateOpen = MutableStateFlow(false)
+    override val speaking: StateFlow<Boolean> = gateOpen.asStateFlow()
 
     override val playbackAvailable: StateFlow<Boolean> =
         stream.map { it != null }.stateIn(scope, SharingStarted.Eagerly, false)
@@ -72,8 +80,11 @@ internal class DefaultMicTest private constructor(
         media.takeLocal(source)?.close()
     }
 
-    /** Takes the received track in, plays it back as asked, and reads the level; before negotiating. */
-    private fun subscribe() {
+    /**
+     * Takes the received track in, plays it back as [gate] and the playback ask, and reads the level; before
+     * negotiating.
+     */
+    private fun subscribe(gate: VoiceGate) {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             receiver.trackEvents.collect { event ->
                 if (event is TrackEvent.Add && event.track.kind == WebRtcMedia.TrackType.AUDIO) {
@@ -82,13 +93,23 @@ internal class DefaultMicTest private constructor(
                 }
             }
         }
+        when (gate) {
+            is VoiceGate.VoiceActivity -> scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                media.speech(gate, readings).collect { gateOpen.value = it }
+            }
+            VoiceGate.PushToTalk -> gateOpen.value = true
+        }
         scope.launch {
-            combine(stream, playback) { stream, on -> stream?.let { it to on } }.distinctUntilChanged()
+            combine(stream, playback, gateOpen) { stream, on, open -> stream?.let { it to (on && open) } }
+                .distinctUntilChanged()
                 .collect { pair -> pair?.let { (stream, on) -> media.setStreamEnabled(stream, on) } }
         }
         scope.launch {
             while (true) {
-                levelMutable.value = readLevel() ?: levelMutable.value
+                readLevel()?.let { read ->
+                    levelMutable.value = read
+                    readings.emit(read.toDouble())
+                }
                 delay(media.config.micTestLevelInterval)
             }
         }
@@ -115,8 +136,8 @@ internal class DefaultMicTest private constructor(
         private const val CANDIDATE_REPLAY = 64
 
         /**
-         * Builds the loopback call around [track], the microphone behind [source], on [engine]; its coroutines
-         * are children of [parent]. Throws when the connections cannot be built or negotiated, having freed them
+         * Builds the loopback call around [track], the microphone behind [source], on [engine], gated by [gate]; its
+         * coroutines are children of [parent]. Throws when the connections cannot be built or negotiated, having freed them
          * (not [source]: the caller's).
          */
         suspend fun connect(
@@ -124,6 +145,7 @@ internal class DefaultMicTest private constructor(
             engine: WebRtcEngine,
             source: LocalSourceId,
             track: WebRtcMedia.Track,
+            gate: VoiceGate,
             parent: CoroutineScope,
         ): DefaultMicTest {
             val sender = engine.createPeerConnection { iceCandidatesReplay = CANDIDATE_REPLAY }
@@ -136,7 +158,7 @@ internal class DefaultMicTest private constructor(
             val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
             val test = DefaultMicTest(media, source, sender, receiver, scope)
             try {
-                test.subscribe()
+                test.subscribe(gate)
                 sender.addTrack(track)
                 val offer = sender.createOffer()
                 sender.setLocalDescription(offer)

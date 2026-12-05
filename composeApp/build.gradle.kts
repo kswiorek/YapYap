@@ -118,6 +118,8 @@ kotlin {
             // Linux desktop integration: notifications and the XDG portal file dialogs.
             implementation(libs.dbus.java.core)
             implementation(libs.dbus.java.transport.native.unixsocket)
+            // The push-to-talk key while another window has focus, where no portal offers global shortcuts.
+            implementation(libs.jnativehook)
         }
         iosMain.dependencies {
             implementation(libs.ktor.client.darwin)

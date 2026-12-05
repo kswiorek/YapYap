@@ -3,6 +3,7 @@ package org.yapyap.transport.webrtc.port
 import io.ktor.client.webrtc.WebRtcMedia
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
+import org.yapyap.transport.webrtc.types.SenderEncoding
 
 /**
  * Where the WebRTC backend gets local tracks and leaves remote ones (docs/av/design.md §8.1). The media service
@@ -12,12 +13,8 @@ internal interface MediaTracks {
     /** The local track behind [source]; null once the source is closed. */
     fun local(source: LocalSourceId): WebRtcMedia.Track?
 
-    /**
-     * Runs [change] to a connection's senders (adding or replacing a local track, detaching one, closing the
-     * connection) while no pushed source delivers audio: webrtc-java's pushed audio source keeps its sinks
-     * unguarded, and a sender taking or letting go of its track adds or removes one.
-     */
-    suspend fun <T> changingSenders(change: suspend () -> T): T
+    /** How [source] is sent when it is video; null for audio, or once the source is closed. */
+    fun encoding(source: LocalSourceId): SenderEncoding?
 
     /** Takes in a track a peer started sending us; the returned id names it from here on. */
     fun remoteAdded(track: WebRtcMedia.Track): RemoteStreamId

@@ -48,28 +48,35 @@ class ContextMenuItem(
 
 /**
  * A right-click menu at [offset] from its parent's top-left: icon rows that highlight on hover,
- * close on a pick, an outside click or Esc. A null entry in [items] draws a divider.
+ * close on a pick, an outside click or Esc. A null entry in [items] draws a divider. A [header], when given, sits
+ * above the items and is followed by a divider; it must fit the menu's width.
  */
 @Composable
-fun YapContextMenu(offset: IntOffset, items: List<ContextMenuItem?>, onDismiss: () -> Unit) {
+fun YapContextMenu(
+    offset: IntOffset,
+    items: List<ContextMenuItem?>,
+    onDismiss: () -> Unit,
+    header: (@Composable () -> Unit)? = null,
+) {
     Popup(offset = offset, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
         // A popup is its own layout hierarchy but inherits the selection registrar of a SelectionContainer
         // around its caller (a message group): its labels must not join that selection, or pressing one
         // starts a selection across two hierarchies and Compose throws.
-        DisableSelection { MenuItems(items, onDismiss) }
+        DisableSelection { MenuItems(items, onDismiss, header) }
     }
 }
 
 @Composable
-private fun MenuItems(items: List<ContextMenuItem?>, onDismiss: () -> Unit) {
+private fun MenuItems(items: List<ContextMenuItem?>, onDismiss: () -> Unit, header: (@Composable () -> Unit)?) {
     FloatingSurface(Modifier.width(IntrinsicSize.Max).widthIn(min = 188.dp, max = 280.dp)) {
         Column(Modifier.padding(6.dp)) {
+            header?.let {
+                it()
+                MenuDivider()
+            }
             items.forEach { item ->
                 if (item == null) {
-                    Spacer(
-                        Modifier.padding(horizontal = 4.dp, vertical = 4.dp).fillMaxWidth().height(1.dp)
-                            .background(yapColors.borderNormal),
-                    )
+                    MenuDivider()
                 } else {
                     MenuRow(item) {
                         onDismiss()
@@ -79,6 +86,14 @@ private fun MenuItems(items: List<ContextMenuItem?>, onDismiss: () -> Unit) {
             }
         }
     }
+}
+
+@Composable
+private fun MenuDivider() {
+    Spacer(
+        Modifier.padding(horizontal = 4.dp, vertical = 4.dp).fillMaxWidth().height(1.dp)
+            .background(yapColors.borderNormal),
+    )
 }
 
 @Composable

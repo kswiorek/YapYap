@@ -42,7 +42,7 @@ class MicTestIntegrationTest {
             var test: MicTest? = null
             var mediaClosed = false
             try {
-                val mic = assertNotNull(media.micTest(AudioOptions()))
+                val mic = assertNotNull(media.micTest(AudioOptions(), VoiceGate.PushToTalk))
                 test = mic
                 native.startPushing(scope)
                 withTimeout(15.seconds) { mic.level.first { it > 0.01f } }
@@ -75,7 +75,7 @@ class MicTestIntegrationTest {
             var test: MicTest? = null
             var mediaClosed = false
             try {
-                val mic = assertNotNull(media.micTest(AudioOptions()))
+                val mic = assertNotNull(media.micTest(AudioOptions(), VoiceGate.PushToTalk))
                 test = mic
                 mediaClosed = true
                 media.stop()

@@ -49,4 +49,11 @@ internal interface CallCarrier {
      * (docs/av/design.md §12.4.5); [CallAudioLevels.NONE] while none carries media.
      */
     val audioLevels: StateFlow<CallAudioLevels>
+
+    /**
+     * Our microphone's level as it is sent, 0..1, read from one session carrying call media every
+     * `callInputLevelInterval` while collected: faster than [audioLevels], for the loudness gate. Silent while no
+     * session carries media.
+     */
+    fun inputLevel(): Flow<Double>
 }

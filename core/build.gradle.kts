@@ -122,7 +122,9 @@ kotlin {
         }
         jvmMain.dependencies {
             implementation(libs.cryptography.provider.jdk.bc)
-            // ktor-client-webrtc brings webrtc-java; its natives are per-OS classifier jars Gradle can't pick.
+            // ktor-client-webrtc brings webrtc-java 0.16; this lifts it to our line. Its natives are per-OS
+            // classifier jars Gradle can't pick.
+            implementation("dev.onvoid.webrtc:webrtc-java:${libs.versions.webrtcJava.get()}")
             if (webrtcNativeClassifier != null) {
                 runtimeOnly("dev.onvoid.webrtc:webrtc-java:${libs.versions.webrtcJava.get()}:$webrtcNativeClassifier")
             }
@@ -184,6 +186,7 @@ tasks.withType<AbstractTestTask>().configureEach {
             excludeTestsMatching("*MediaTrackIntegrationTest")
             excludeTestsMatching("*CallAudioLiveIntegrationTest")
             excludeTestsMatching("*MicTestIntegrationTest")
+            excludeTestsMatching("*VideoSenderTuningIntegrationTest")
         }
     }
 }

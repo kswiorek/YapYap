@@ -36,13 +36,21 @@ import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.Check
+import compose.icons.fontawesomeicons.solid.ChevronDown
+import compose.icons.fontawesomeicons.solid.ChevronUp
 import compose.icons.fontawesomeicons.solid.Desktop
 import compose.icons.fontawesomeicons.solid.WindowMaximize
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.ScrimOverlay
+import org.yapyap.gui.components.StreamFrameRateChips
+import org.yapyap.gui.components.StreamResolutionChips
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapDialogCard
+import org.yapyap.gui.components.streamResolutionLabel
+import org.yapyap.gui.prefs.StreamFrameRate
+import org.yapyap.gui.prefs.StreamQuality
+import org.yapyap.gui.prefs.StreamResolution
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
@@ -57,10 +65,14 @@ import yapyap.composeapp.generated.resources.call_share_audio_from
 import yapyap.composeapp.generated.resources.call_share_cancel
 import yapyap.composeapp.generated.resources.call_share_choose_screen
 import yapyap.composeapp.generated.resources.call_share_choose_window
+import yapyap.composeapp.generated.resources.call_share_cpu_warning
+import yapyap.composeapp.generated.resources.call_share_frame_rate
 import yapyap.composeapp.generated.resources.call_share_loading
 import yapyap.composeapp.generated.resources.call_share_no_app_sound
 import yapyap.composeapp.generated.resources.call_share_no_sound
 import yapyap.composeapp.generated.resources.call_share_none
+import yapyap.composeapp.generated.resources.call_share_quality
+import yapyap.composeapp.generated.resources.call_share_resolution
 import yapyap.composeapp.generated.resources.call_share_screen
 import yapyap.composeapp.generated.resources.call_share_screens
 import yapyap.composeapp.generated.resources.call_share_system_hint
@@ -71,19 +83,23 @@ import yapyap.composeapp.generated.resources.call_share_windows
 /**
  * Picks a screen or window to share; [load] lists them each time it opens (windows come and go). With
  * [loadAudioApps] the dialog also asks whose sound goes along: "No sound" (the default) or one app playing now.
- * [onPick] gets the chosen screen and that app (null for no sound).
+ * [onPick] gets the chosen screen, that app (null for no sound) and the quality, which starts at [saved].
+ * [hardwareEncoding] tells whether the high quality choices come with a hardware encoder (else a warning shows).
  */
 @Composable
 fun ScreenPickerDialog(
     load: suspend () -> List<MediaDevice>,
     loadAudioApps: (suspend () -> List<AudioApp>)?,
-    onPick: (MediaDeviceId, AudioAppId?) -> Unit,
+    saved: StreamQuality,
+    hardwareEncoding: Boolean,
+    onPick: (MediaDeviceId, AudioAppId?, StreamQuality) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = yapColors
     var devices by remember { mutableStateOf<List<MediaDevice>?>(null) }
     var apps by remember { mutableStateOf<List<AudioApp>?>(null) }
     var selectedApp by remember { mutableStateOf<AudioAppId?>(null) }
+    var quality by remember { mutableStateOf(saved) }
     LaunchedEffect(Unit) { devices = runGuarded { load() }.getOrDefault(emptyList()) }
     LaunchedEffect(Unit) {
         loadAudioApps?.let { list -> apps = runGuarded { list() }.getOrDefault(emptyList()) }
@@ -117,7 +133,8 @@ fun ScreenPickerDialog(
                     if (loadAudioApps != null) {
                         AudioFromSection(apps, selectedApp) { selectedApp = it }
                     }
-                    val pick: (MediaDeviceId) -> Unit = { id -> onPick(id, selectedApp) }
+                    StreamQualitySection(quality, hardwareEncoding) { quality = it }
+                    val pick: (MediaDeviceId) -> Unit = { id -> onPick(id, selectedApp, quality) }
                     if (screens.isNotEmpty()) {
                         PickerSection(
                             stringResource(Res.string.call_share_screens),
@@ -182,6 +199,76 @@ private fun AudioFromSection(apps: List<AudioApp>?, selected: AudioAppId?, onSel
                 style = yapType.bodySm.copy(color = yapColors.textMuted),
                 modifier = Modifier.padding(10.dp),
             )
+        }
+    }
+}
+
+/**
+ * The "Stream quality" choice: a row showing the current size and frame rate, collapsed by default. Expanded, the
+ * size and the frame rate are single-select chips. The high choices warn when there is no hardware encoder.
+ */
+@Composable
+private fun StreamQualitySection(quality: StreamQuality, hardwareEncoding: Boolean, onChange: (StreamQuality) -> Unit) {
+    val colors = yapColors
+    var expanded by remember { mutableStateOf(false) }
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val heavy = quality.frameRate == StreamFrameRate.FPS_60 || quality.resolution == StreamResolution.SOURCE
+    Column(Modifier.fillMaxWidth().padding(top = 16.dp)) {
+        Row(
+            Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(YapRadius.sm))
+                .background(if (hovered) colors.modHover else Color.Transparent)
+                .hoverable(interaction)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = { expanded = !expanded },
+                )
+                .padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BasicText(
+                stringResource(
+                    Res.string.call_share_quality,
+                    streamResolutionLabel(quality.resolution),
+                    quality.frameRate.fps,
+                ),
+                style = yapType.bodySmMedium.copy(color = colors.textDefault),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                if (expanded) FontAwesomeIcons.Solid.ChevronUp else FontAwesomeIcons.Solid.ChevronDown,
+                null,
+                Modifier.size(14.dp),
+                colors.iconDefault,
+            )
+        }
+        if (expanded) {
+            Column(Modifier.fillMaxWidth().padding(start = 10.dp, top = 8.dp)) {
+                BasicText(
+                    stringResource(Res.string.call_share_resolution).uppercase(),
+                    style = yapType.headingXs.copy(color = colors.textMuted),
+                    modifier = Modifier.padding(bottom = 6.dp),
+                )
+                StreamResolutionChips(quality.resolution, onSelect = { onChange(quality.copy(resolution = it)) })
+                BasicText(
+                    stringResource(Res.string.call_share_frame_rate).uppercase(),
+                    style = yapType.headingXs.copy(color = colors.textMuted),
+                    modifier = Modifier.padding(top = 10.dp, bottom = 6.dp),
+                )
+                StreamFrameRateChips(quality.frameRate, onSelect = { onChange(quality.copy(frameRate = it)) })
+                if (heavy && !hardwareEncoding) {
+                    BasicText(
+                        stringResource(Res.string.call_share_cpu_warning),
+                        style = yapType.bodyXs.copy(color = colors.textMuted),
+                        modifier = Modifier.padding(top = 10.dp),
+                    )
+                }
+            }
         }
     }
 }

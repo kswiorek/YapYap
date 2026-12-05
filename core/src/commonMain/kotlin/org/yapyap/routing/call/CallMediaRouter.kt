@@ -2,8 +2,10 @@ package org.yapyap.routing.call
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -11,6 +13,10 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import org.yapyap.logging.AppLog
@@ -107,12 +113,7 @@ internal class CallMediaRouter(
             }.collect { connectionsMutable.value = it }
         },
         scope.launch {
-            combine(mediaHandles(), ctx.webRtcTransport.sessionStates) { media, states ->
-                media.mapNotNull { handle ->
-                    handles.deviceOf(handle)?.takeIf { states[it]?.phase == SessionPhase.CONNECTED }
-                        ?.let { it to handle }
-                }.toMap()
-            }.distinctUntilChanged().collectLatest { connected ->
+            connectedMedia().collectLatest { connected ->
                 if (connected.isEmpty()) {
                     audioLevelsMutable.value = CallAudioLevels.NONE
                     return@collectLatest
@@ -124,6 +125,41 @@ internal class CallMediaRouter(
             }
         },
     )
+
+    /** See [org.yapyap.routing.router.CallCarrier.inputLevel]. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun inputLevel(): Flow<Double> = connectedMedia().map { it.keys.firstOrNull() }.distinctUntilChanged()
+        .flatMapLatest { device ->
+            if (device == null) {
+                emptyFlow()
+            } else {
+                flow {
+                    while (true) {
+                        readInputLevel(device)?.let { emit(it) }
+                        delay(ctx.routerConfig.value.callInputLevelInterval)
+                    }
+                }
+            }
+        }
+
+    /** The connected devices carrying call media, with their handles. */
+    private fun connectedMedia() = combine(mediaHandles(), ctx.webRtcTransport.sessionStates) { media, states ->
+        media.mapNotNull { handle ->
+            handles.deviceOf(handle)?.takeIf { states[it]?.phase == SessionPhase.CONNECTED }?.let { it to handle }
+        }.toMap()
+    }.distinctUntilChanged()
+
+    /** Our microphone's level on [device]'s session; null when it is not sent there or the read failed. */
+    private suspend fun readInputLevel(device: PeerId): Double? = guarded(
+        LogComponent.ROUTER,
+        LogEvent.CALL_MEDIA_FAILED,
+        "Reading the microphone level failed",
+        fields = mapOf("device" to device),
+        level = LogLevel.DEBUG,
+    ) {
+        ctx.webRtcTransport.stats(device)?.sources
+            ?.firstOrNull { it.kind == WebRtcMediaKind.AUDIO && it.trackId == MediaRole.MIC.trackId }?.audioLevel
+    }
 
     /** The handles call media goes to or comes from: the routes' targets and the senders of received streams. */
     private fun mediaHandles() = combine(routes, inboundStreams) { routes, inbound ->

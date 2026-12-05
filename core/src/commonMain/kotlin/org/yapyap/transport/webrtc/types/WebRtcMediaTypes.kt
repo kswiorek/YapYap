@@ -5,6 +5,28 @@ import org.yapyap.protocol.RemoteStreamId
 
 internal enum class WebRtcMediaKind { AUDIO, VIDEO }
 
+/**
+ * How a local video track is sent (docs/av/design.md §9), set by the media service per source and applied by the
+ * backend to every sender of it.
+ */
+internal data class SenderEncoding(
+    /** Codec mime types (`video/H264`) to prefer, in order; the rest the engine offers follow them. */
+    val codecs: List<String>,
+    val maxBitrateBps: Int,
+    val maxFrameRate: Int,
+    /** What the encoder keeps when the network or the CPU cannot hold both. */
+    val keep: SenderDegradation,
+    /** The most the source sends in total over every connection, split evenly between them; null: no cap. */
+    val budgetBps: Int?,
+) {
+    init {
+        require(maxBitrateBps > 0 && maxFrameRate > 0) { "Bitrate and frame rate are positive" }
+        require(budgetBps == null || budgetBps > 0) { "A budget is positive" }
+    }
+}
+
+internal enum class SenderDegradation { FRAME_RATE, RESOLUTION }
+
 /** A stream a peer device sends us, started or ended (docs/av/design.md §8.6). */
 internal sealed interface WebRtcRemoteStreamEvent {
     val peer: PeerId

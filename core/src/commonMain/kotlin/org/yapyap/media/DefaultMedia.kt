@@ -7,13 +7,27 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.InternalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.internal.SynchronizedObject
 import kotlinx.coroutines.internal.synchronized
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
@@ -21,8 +35,12 @@ import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.protocol.envelopes.MediaRole
 import org.yapyap.transport.webrtc.port.MediaTracks
+import org.yapyap.transport.webrtc.types.SenderEncoding
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.time.Duration
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 import kotlin.uuid.Uuid
 
 /**
@@ -45,10 +63,14 @@ import kotlin.uuid.Uuid
  * Native calls (opening the microphone, close, switching devices) never run on the caller's thread: a native call
  * can block for as long as the platform's audio system does, and the caller may be the GUI's. They run in order on one
  * media coroutine, queued under the lock with the state change they follow, so they apply in the order of the
- * changes, and a device switch sees every microphone opened before it. Two flag flips run on the caller's thread
- * instead: switching off a received track as it arrives ([remoteAdded]), and turning a local source on or off
- * ([setSourceEnabled]), so mute never waits behind a slow open or device switch. An opener that stops waiting
- * (cancelled) does not leave its device open: the queue closes what it opened for nobody.
+ * changes, and a device switch sees every microphone opened before it. Mute ([setSourceEnabled]) is queued too:
+ * a native call can wait on the platform's audio system for good, and mute is called from the GUI. One flag flip runs
+ * on the caller's thread instead: switching off a received track as it arrives ([remoteAdded]), on the connection's
+ * collector. An opener that stops waiting (cancelled) does not leave its device open: the queue closes what it opened
+ * for nobody.
+ *
+ * A watchdog times the queue's calls: one still running after [MediaConfig.nativeCallStall] makes media [stalled],
+ * and [stop] then leaves the native stack as it is instead of waiting on it for good.
  */
 @OptIn(InternalCoroutinesApi::class)
 internal class DefaultMedia(
@@ -56,22 +78,49 @@ internal class DefaultMedia(
     private val scope: CoroutineScope,
     nativeContext: CoroutineContext = Dispatchers.IO,
     val config: MediaConfig = MediaConfig(),
+    private val timeSource: TimeSource = TimeSource.Monotonic,
 ) : Media, MediaTracks, CallMedia {
     override val devices: StateFlow<List<MediaDevice>> =
         native.devices().stateIn(scope, SharingStarted.WhileSubscribed(), emptyList())
 
-    private val nativeCalls = Channel<suspend () -> Unit>(Channel.UNLIMITED)
+    private val nativeCalls = Channel<QueuedCall>(Channel.UNLIMITED)
+
+    // The queue's running call, a new value per call so the watchdog times each one afresh; null while idle.
+    private val running = MutableStateFlow<RunningCall?>(null)
+    private val stalledFlow = MutableStateFlow(false)
+    override val stalled: StateFlow<Boolean> = stalledFlow.asStateFlow()
 
     private val queue = scope.launch(nativeContext) {
-        for (call in nativeCalls) {
-            failingAs({ e ->
-                AppLog.warn(
-                    component = LogComponent.MEDIA,
-                    event = LogEvent.MEDIA_SOURCE_FAILED,
-                    message = "Native media call failed",
-                    fields = mapOf("error" to e.toString()),
-                )
-            }) { call() }
+        var started = 0L
+        for ((limit, call) in nativeCalls) {
+            running.value = RunningCall(++started, limit)
+            try {
+                failingAs({ e ->
+                    AppLog.warn(
+                        component = LogComponent.MEDIA,
+                        event = LogEvent.MEDIA_SOURCE_FAILED,
+                        message = "Native media call failed",
+                        fields = mapOf("error" to e.toString()),
+                    )
+                }) { call() }
+            } finally {
+                running.value = null
+            }
+        }
+    }
+
+    private val watchdog = scope.launch {
+        running.collectLatest { call ->
+            stalledFlow.value = false
+            call ?: return@collectLatest
+            delay(call.limit)
+            stalledFlow.value = true
+            AppLog.error(
+                component = LogComponent.MEDIA,
+                event = LogEvent.MEDIA_NATIVE_STALLED,
+                message = "A native media call has not returned; media is stuck until restart",
+                fields = mapOf("after" to call.limit.toString()),
+            )
         }
     }
 
@@ -80,6 +129,9 @@ internal class DefaultMedia(
     private val locals = mutableMapOf<LocalSourceId, WebRtcMedia.Track>()
     private val remotes = mutableMapOf<RemoteStreamId, WebRtcMedia.Track>()
     private val micTests = mutableSetOf<DefaultMicTest>()
+    private val videoSources = mutableMapOf<LocalSourceId, VideoSource>()
+    private val hardware: Set<VideoCodec> by lazy { native.hardwareVideoCodecs() }
+    private var videoSettings = VideoSettings()
     private val renderers = mutableMapOf<WebRtcMedia.Track, MutableSet<Renderer>>()
     private var closed = false
 
@@ -90,6 +142,14 @@ internal class DefaultMedia(
     fun addLocal(track: WebRtcMedia.Track): LocalSourceId {
         val id = LocalSourceId(Uuid.random())
         synchronized(lock) { locals[id] = track }
+        return id
+    }
+
+    /** Takes a video [track] in as a local source, remembering its role and [format] for [encoding]. */
+    private fun addVideo(track: WebRtcMedia.VideoTrack, format: VideoFormat): LocalSourceId {
+        val id = addLocal(track)
+        val role = MediaRole.ofTrackId(track.id) ?: return id
+        synchronized(lock) { videoSources[id] = VideoSource(role, format) }
         return id
     }
 
@@ -117,9 +177,11 @@ internal class DefaultMedia(
         return id
     }
 
-    override suspend fun open(device: MediaDeviceId, quality: CaptureQuality): OpenResult {
+    override suspend fun open(device: MediaDeviceId, format: VideoFormat): OpenResult {
         val abandon = { result: OpenResult -> if (result is OpenResult.Opened) closeSource(result.source) }
-        val result = onQueue(failed = OpenResult.Failed, abandon = abandon) {
+        // A screen may wait for the platform's picker first.
+        val limit = config.pickerTimeout + config.nativeCallStall
+        val result = onQueue(failed = OpenResult.Failed, abandon = abandon, limit = limit) {
             failingAs({ e ->
                 if (e is MediaDeviceGoneException) {
                     OpenResult.DeviceGone
@@ -134,7 +196,7 @@ internal class DefaultMedia(
                     )
                     OpenResult.Failed
                 }
-            }) { OpenResult.Opened(addLocal(native.openVideo(device, quality))) }
+            }) { OpenResult.Opened(addVideo(native.openVideo(device, format), format)) }
         }
         if (result is OpenResult.Opened) {
             AppLog.info(
@@ -204,19 +266,19 @@ internal class DefaultMedia(
     override fun close(source: LocalSourceId) = closeSource(source)
 
     override fun setSourceEnabled(source: LocalSourceId, enabled: Boolean) {
-        // Not behind the queue, so mute applies at once. Safe under the lock: a source leaves [locals] before its close
-        // is queued, so a track found here is not closed yet. Every enable of a local source comes this way, so no
-        // queued one can undo a later one.
+        // Queued under the lock: a source leaves [locals] before its close is queued, so the switch runs before it.
         synchronized(lock) {
             val track = locals[source] ?: return
-            failingAs({ e ->
-                AppLog.warn(
-                    component = LogComponent.MEDIA,
-                    event = LogEvent.MEDIA_SOURCE_FAILED,
-                    message = "Source could not be switched",
-                    fields = mapOf("source" to source.value, "error" to e.toString()),
-                )
-            }) { track.enable(enabled) }
+            later {
+                failingAs({ e ->
+                    AppLog.warn(
+                        component = LogComponent.MEDIA,
+                        event = LogEvent.MEDIA_SOURCE_FAILED,
+                        message = "Source could not be switched",
+                        fields = mapOf("source" to source.value, "error" to e.toString()),
+                    )
+                }) { track.enable(enabled) }
+            }
         }
     }
 
@@ -225,13 +287,33 @@ internal class DefaultMedia(
     override fun closeSource(source: LocalSourceId) {
         synchronized(lock) {
             val track = locals.remove(source) ?: return
+            videoSources.remove(source)
             removeRenderers(track)
             later { track.close() }
         }
     }
 
+    override fun hardwareVideoCodecs(): Set<VideoCodec> = hardware
+
+    override fun setVideoSettings(settings: VideoSettings) {
+        synchronized(lock) { videoSettings = settings }
+    }
+
+    override fun encoding(source: LocalSourceId): SenderEncoding? {
+        val (video, settings) = synchronized(lock) { videoSources[source] to videoSettings }
+        video ?: return null
+        return senderEncoding(video.role, video.format, settings, hardware)
+    }
+
     override fun setStreamEnabled(stream: RemoteStreamId, enabled: Boolean) {
         synchronized(lock) { remotes[stream]?.let { track -> later { track.enable(enabled) } } }
+    }
+
+    override fun setStreamVolume(stream: RemoteStreamId, volume: Double) {
+        synchronized(lock) {
+            val track = remotes[stream] as? WebRtcMedia.AudioTrack ?: return
+            later { native.setVolume(track, volume) }
+        }
     }
 
     override fun setCaptureDevice(device: MediaDeviceId?) {
@@ -249,11 +331,25 @@ internal class DefaultMedia(
         }
     }
 
+    override fun speech(gate: VoiceGate.VoiceActivity, levels: Flow<Double>): Flow<Boolean> {
+        val hangover = config.voiceActivityHangover
+        // The detector reports only changes, from its first speech on: silent until then.
+        val voice = if (gate.voice) {
+            native.voiceActivity(config.voiceActivityThreshold, hangover).onStart { emit(false) }
+        } else {
+            flowOf(true)
+        }
+        val loud = gate.loudness?.takeIf { it > 0.0 }
+            ?.let { threshold -> loudnessSpeech(levels, threshold, hangover, timeSource) }
+            ?: flowOf(true)
+        return combine(voice, loud) { speaking, loudEnough -> speaking && loudEnough }.distinctUntilChanged()
+    }
+
     /**
      * Opens a microphone and loops it back (DefaultMicTest). The loop is built on the media queue, like every native
      * call, so [stop] never disposes the engine under it; a test [stop] will not end is released there and then.
      */
-    override suspend fun micTest(audio: AudioOptions): MicTest? {
+    override suspend fun micTest(audio: AudioOptions, gate: VoiceGate): MicTest? {
         val source = openMic(audio) ?: return null
         val test = onQueue(failed = null, abandon = { it?.let(::endMicTest) }) {
             val track = local(source) ?: return@onQueue null
@@ -265,7 +361,7 @@ internal class DefaultMedia(
                     fields = mapOf("error" to e.toString()),
                 )
                 null
-            }) { DefaultMicTest.connect(this, native.engine, source, track, scope) } ?: return@onQueue null
+            }) { DefaultMicTest.connect(this, native.engine, source, track, gate, scope) } ?: return@onQueue null
             val kept = synchronized(lock) { !closed && micTests.add(connected) }
             if (kept) connected else null.also { connected.release() }
         }
@@ -292,8 +388,6 @@ internal class DefaultMedia(
         synchronized(lock) { remotes[id] = track }
         return id
     }
-
-    override suspend fun <T> changingSenders(change: suspend () -> T): T = native.changingSenders(change)
 
     override fun remoteEnded(stream: RemoteStreamId) {
         synchronized(lock) { remotes.remove(stream)?.let(::removeRenderers) }
@@ -341,16 +435,22 @@ internal class DefaultMedia(
      * Queues a native call, called under [lock] where it follows a state change so calls keep the order of the
      * changes; false once media is closed.
      */
-    private fun later(call: suspend () -> Unit): Boolean = nativeCalls.trySend(call).isSuccess
+    private fun later(limit: Duration = config.nativeCallStall, call: suspend () -> Unit): Boolean =
+        nativeCalls.trySend(QueuedCall(limit, call)).isSuccess
 
     /**
      * Runs [call] on the media queue and returns its result; [failed] once media is closed. A result its caller
      * stopped waiting for (cancelled) goes to [abandon], so a device opened for nobody does not stay open.
      */
     @OptIn(ExperimentalCoroutinesApi::class)
-    private suspend fun <T> onQueue(failed: T, abandon: (T) -> Unit = {}, call: suspend () -> T): T {
+    private suspend fun <T> onQueue(
+        failed: T,
+        abandon: (T) -> Unit = {},
+        limit: Duration = config.nativeCallStall,
+        call: suspend () -> T,
+    ): T {
         val result = CompletableDeferred<T>()
-        val queued = later {
+        val queued = later(limit) {
             val value = try {
                 call()
             } catch (e: Throwable) {
@@ -371,7 +471,8 @@ internal class DefaultMedia(
 
     /**
      * Ends the mic tests, closes the local sources and the native stack, at node stop: the native calls already
-     * queued run first, so none meets a disposed engine.
+     * queued run first, so none meets a disposed engine. When media stalled, the queue never drains: the sources and
+     * the native stack are left as they are, as every call into them would wait for good too.
      */
     suspend fun stop() {
         val tests = synchronized(lock) {
@@ -381,12 +482,59 @@ internal class DefaultMedia(
         }
         tests.forEach { test -> later { test.release() } }
         nativeCalls.close()
-        queue.join()
-        val open = synchronized(lock) { locals.values.toList().also { locals.clear() } }
+        val drained = drained()
+        watchdog.cancel()
+        if (!drained) {
+            AppLog.warn(
+                component = LogComponent.MEDIA,
+                event = LogEvent.MEDIA_NATIVE_STALLED,
+                message = "Media stalled; the native stack is left open at stop",
+            )
+            return
+        }
+        val open = synchronized(lock) {
+            videoSources.clear()
+            locals.values.toList().also { locals.clear() }
+        }
         open.forEach { it.close() }
         native.close()
     }
+
+    /** Waits for the queue to run out: true once it did, false when media stalled first. */
+    private suspend fun drained(): Boolean = coroutineScope {
+        val stall = async { stalledFlow.first { it } }
+        select {
+            queue.onJoin { true }
+            stall.onAwait { false }
+        }.also { stall.cancel() }
+    }
 }
+
+/**
+ * Loud enough to send, from [levels]: from a level at or above [threshold] until [hangover] after the last such level.
+ * Answers on each level, so it needs levels at a steady pace; changes only.
+ */
+internal fun loudnessSpeech(
+    levels: Flow<Double>,
+    threshold: Double,
+    hangover: Duration,
+    timeSource: TimeSource,
+): Flow<Boolean> = flow {
+    var lastLoud: TimeMark? = null
+    levels.collect { level ->
+        if (level >= threshold) lastLoud = timeSource.markNow()
+        emit(lastLoud?.let { it.elapsedNow() <= hangover } ?: false)
+    }
+}.distinctUntilChanged()
+
+/** A native call queued with how long it may run before media counts as stalled. */
+private data class QueuedCall(val limit: Duration, val call: suspend () -> Unit)
+
+/** The queue's running call: [seq] tells two calls with the same [limit] apart. */
+private data class RunningCall(val seq: Long, val limit: Duration)
+
+/** A local video source's role and the format it is captured at. */
+private class VideoSource(val role: MediaRole, val format: VideoFormat)
 
 /**
  * Runs [block], a failure of it becoming [failed]'s value: an exception, or the native library's own failure (a plain

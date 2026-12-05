@@ -6,6 +6,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -79,6 +80,8 @@ internal class CallPresenceService(
     override val connections: StateFlow<Map<CallHandle, CallConnection>> get() = media.connections
 
     override val audioLevels: StateFlow<CallAudioLevels> get() = media.audioLevels
+
+    override fun inputLevel(): Flow<Double> = media.inputLevel()
 
     override suspend fun onCallPresence(source: PeerId, presence: SystemPayload.CallPresence) {
         val account = ctx.devices.getAccountIdForDevice(source) ?: return
