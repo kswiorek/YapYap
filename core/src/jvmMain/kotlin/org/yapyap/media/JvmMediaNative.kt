@@ -10,12 +10,12 @@ import dev.onvoid.webrtc.media.audio.AudioDevice
 import dev.onvoid.webrtc.media.audio.AudioDeviceModule
 import dev.onvoid.webrtc.media.audio.AudioDeviceModuleBase
 import dev.onvoid.webrtc.media.audio.CustomAudioSource
+import dev.onvoid.webrtc.media.audio.HeadlessAudioDeviceModule
 import dev.onvoid.webrtc.media.audio.VoiceActivityConfig
 import dev.onvoid.webrtc.media.audio.VoiceActivityListener
-import dev.onvoid.webrtc.media.audio.HeadlessAudioDeviceModule
 import dev.onvoid.webrtc.media.video.VideoBufferConverter
-import dev.onvoid.webrtc.media.video.VideoContentHint
 import dev.onvoid.webrtc.media.video.VideoCaptureCapability
+import dev.onvoid.webrtc.media.video.VideoContentHint
 import dev.onvoid.webrtc.media.video.VideoDesktopSource
 import dev.onvoid.webrtc.media.video.VideoDevice
 import dev.onvoid.webrtc.media.video.VideoDeviceSource
@@ -25,13 +25,8 @@ import dev.onvoid.webrtc.media.video.codec.HardwareVideoEncoderFactory
 import dev.onvoid.webrtc.media.video.desktop.DesktopCapturer
 import dev.onvoid.webrtc.media.video.desktop.ScreenCapturer
 import dev.onvoid.webrtc.media.video.desktop.WindowCapturer
-import io.ktor.client.webrtc.JvmWebRtc
-import io.ktor.client.webrtc.WebRtcEngine
-import io.ktor.client.webrtc.WebRtcMedia
-import io.ktor.client.webrtc.media.JvmAudioTrack
-import io.ktor.client.webrtc.media.JvmVideoTrack
-import io.ktor.client.webrtc.MediaTrackFactory
-import io.ktor.client.webrtc.media.getNative
+import io.ktor.client.webrtc.*
+import io.ktor.client.webrtc.media.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -44,8 +39,8 @@ import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.protocol.envelopes.MediaRole
 import java.util.concurrent.TimeUnit
-import kotlin.time.Duration
 import java.util.concurrent.TimeoutException
+import kotlin.time.Duration
 import dev.onvoid.webrtc.media.audio.AudioOptions as NativeAudioOptions
 
 /**
@@ -118,17 +113,18 @@ internal class JvmMediaNative(
         desktopSources(ScreenCapturer(), MediaDeviceKind.SCREEN) + desktopSources(WindowCapturer(), MediaDeviceKind.WINDOW)
 
     /**
-     * [capturer]'s sources as [kind] devices, the capturer freed after. A source without a title is the PipeWire
-     * placeholder on Wayland: the portal dialog picks what it shares when it starts.
+     * [capturer]'s sources as [kind] devices, the capturer freed after. On Wayland the PipeWire capturer lists one
+     * placeholder without a title: the portal dialog picks what it shares when it starts.
      */
     private fun desktopSources(capturer: DesktopCapturer, kind: MediaDeviceKind): List<MediaDevice> =
         try {
+            val picker = systemPickerAvailable()
             capturer.desktopSources.map { source ->
                 MediaDevice(
                     id = MediaDeviceId("${kind.name.lowercase()}:${source.id}"),
                     kind = kind,
                     label = source.title.orEmpty(),
-                    systemPicker = source.title == null,
+                    systemPicker = isSystemPickerSource(source.title, picker),
                 )
             }
         } finally {
@@ -219,7 +215,10 @@ internal class JvmMediaNative(
      */
     private fun awaitPick(track: JvmVideoTrack, portal: PortalResponses): Boolean {
         val native = track.getNative()
-        val firstFrame = VideoTrackSink { portal.picked.complete(true) }
+        val firstFrame = VideoTrackSink { frame ->
+            frame.release()
+            portal.picked.complete(true)
+        }
         native.addSink(firstFrame)
         try {
             return portal.picked.get(config.pickerTimeout.inWholeMilliseconds, TimeUnit.MILLISECONDS)
@@ -288,7 +287,15 @@ internal class JvmMediaNative(
 
     override fun addVideoSink(track: WebRtcMedia.VideoTrack, frames: (VideoFrame) -> Unit): () -> Unit {
         val native = track.getNative()
-        val sink = VideoTrackSink { frame -> frames(JvmVideoFrame(frame.buffer)) }
+        // Each frame holds a reference to its buffer, the capturer's own for a shared one, until released: one kept
+        // starves a capturer with a fixed pool after its first frame.
+        val sink = VideoTrackSink { frame ->
+            try {
+                frames(JvmVideoFrame(frame.buffer))
+            } finally {
+                frame.release()
+            }
+        }
         native.addSink(sink)
         return { native.removeSink(sink) }
     }
@@ -399,3 +406,16 @@ private class JvmVideoFrame(private val buffer: VideoFrameBuffer) : VideoFrame {
     // libyuv's ARGB is B, G, R, A in memory.
     override fun writeBgra(into: ByteArray) = VideoBufferConverter.convertFromI420(buffer, into, FourCC.ARGB)
 }
+
+/**
+ * Whether a desktop source titled [title] is the portal picker's placeholder rather than a screen or window: where
+ * the picker is in use ([pickerAvailable]), its one entry has no title, which webrtc-java hands over as null (0.16)
+ * or empty (1.0, from libwebrtc's `std::string`). Elsewhere an untitled source is a real, nameless window.
+ */
+internal fun isSystemPickerSource(title: String?, pickerAvailable: Boolean): Boolean =
+    pickerAvailable && title.isNullOrEmpty()
+
+/** Whether libwebrtc captures the desktop through PipeWire and the portal picker: a Wayland session, as it decides. */
+internal fun systemPickerAvailable(): Boolean =
+    System.getenv("XDG_SESSION_TYPE").orEmpty().contains("wayland", ignoreCase = true) &&
+            !System.getenv("WAYLAND_DISPLAY").isNullOrEmpty()
