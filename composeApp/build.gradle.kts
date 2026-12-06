@@ -14,6 +14,8 @@ plugins {
     kotlin("plugin.serialization") version "2.3.20"
 }
 
+val appVersion = "0.2.2"
+
 fun hasAndroidSdkConfigured(): Boolean {
     val localPropertiesFile = rootProject.file("local.properties")
 
@@ -142,7 +144,7 @@ if (enableAndroid) {
             minSdk = libs.versions.android.minSdk.get().toInt()
             targetSdk = libs.versions.android.targetSdk.get().toInt()
             versionCode = 1
-            versionName = "0.2.0"
+            versionName = appVersion
         }
         packaging {
             resources {
@@ -194,7 +196,7 @@ compose.desktop {
                 TargetFormat.Exe
             )
             packageName = "YapYap"
-            packageVersion = "0.2.0"
+            packageVersion = appVersion
             // Ship the full JDK runtime instead of a jdeps-stripped image.
             // Stripped images break libraries that load JDK classes reflectively
             // (dbus-java SASL needs jdk.security.auth, sqlite needs java.sql, ...):

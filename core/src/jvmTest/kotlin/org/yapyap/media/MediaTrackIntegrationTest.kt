@@ -3,7 +3,8 @@ package org.yapyap.media
 import dev.onvoid.webrtc.PeerConnectionFactory
 import dev.onvoid.webrtc.media.audio.CustomAudioSource
 import dev.onvoid.webrtc.media.audio.HeadlessAudioDeviceModule
-import io.ktor.client.webrtc.media.JvmAudioTrack
+import dev.onvoid.webrtc.media.video.CustomVideoSource
+import io.ktor.client.webrtc.media.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +25,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.envelopes.MediaRole
 import org.yapyap.transport.webrtc.backend.DefaultWebRtcBackend
 import org.yapyap.transport.webrtc.backend.WebRtcBackendConfig
 import org.yapyap.transport.webrtc.transport.DefaultWebRtcTransport
@@ -133,6 +135,37 @@ class MediaTrackIntegrationTest {
             }
         }
     }
+
+    @Test
+    fun attachTrack_firstVideoAfterPeerVideo_keepsTheSendersOwnId() = runBlocking<Unit> {
+        withTimeout(60.seconds) {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val peers = TwoPeers(scope)
+            val camera = SyntheticVideo(peers.alice.native.factory, MediaRole.CAMERA.trackId)
+            val screen = SyntheticVideo(peers.bob.native.factory, MediaRole.SCREEN.trackId)
+            try {
+                peers.connect()
+                // Alice's camera is negotiated first, so bob ends up with a video transceiver that has no sender
+                // track of its own (the one libwebrtc created while answering alice's offer).
+                peers.alice.backend.attachTrack(bobPeer, peers.alice.media.addLocal(camera.track))
+                val cameraAtBob = assertIs<WebRtcRemoteStreamEvent.Added>(peers.nextEvent())
+                assertEquals(MediaRole.CAMERA.trackId, cameraAtBob.trackId)
+
+                // Bob's screen is the first video bob sends: its role must reach alice unchanged. addTrack would
+                // reuse that empty transceiver and inherit its random sender id, hiding the role.
+                peers.bob.backend.attachTrack(alicePeer, peers.bob.media.addLocal(screen.track))
+                val screenAtAlice = assertIs<WebRtcRemoteStreamEvent.Added>(peers.nextAliceEvent())
+                assertEquals(MediaRole.SCREEN.trackId, screenAtAlice.trackId)
+            } finally {
+                withContext(NonCancellable) {
+                    peers.close()
+                    camera.dispose()
+                    screen.dispose()
+                    scope.cancel()
+                }
+            }
+        }
+    }
 }
 
 private val alicePeer = PeerId("a".repeat(64))
@@ -152,16 +185,20 @@ private class MediaPeer(val id: PeerId, scope: CoroutineScope) {
     val transport = DefaultWebRtcTransport(backend)
 }
 
-/** Two connected peers; bob's remote stream events are queued in order for the tests to take one at a time. */
+/** Two connected peers; each side's remote stream events are queued in order for the tests to take one at a time. */
 private class TwoPeers(val scope: CoroutineScope) {
     val alice = MediaPeer(alicePeer, scope)
     val bob = MediaPeer(bobPeer, scope)
+    private val aliceEvents = Channel<WebRtcRemoteStreamEvent>(Channel.UNLIMITED)
     private val remoteEvents = Channel<WebRtcRemoteStreamEvent>(Channel.UNLIMITED)
     private val jobs = mutableListOf<Job>()
 
     init {
         jobs += scope.launch(start = CoroutineStart.UNDISPATCHED) {
             bob.backend.remoteStreamEvents.collect { remoteEvents.send(it) }
+        }
+        jobs += scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            alice.backend.remoteStreamEvents.collect { aliceEvents.send(it) }
         }
     }
 
@@ -180,6 +217,8 @@ private class TwoPeers(val scope: CoroutineScope) {
     }
 
     suspend fun nextEvent(): WebRtcRemoteStreamEvent = remoteEvents.receive()
+
+    suspend fun nextAliceEvent(): WebRtcRemoteStreamEvent = aliceEvents.receive()
 
     suspend fun close() {
         jobs.forEach { it.cancelAndJoin() }
@@ -221,6 +260,14 @@ private class SyntheticMic(factory: PeerConnectionFactory) {
         pusher?.cancelAndJoin()
         pusher = null
     }
+
+    fun dispose() = source.dispose()
+}
+
+/** A synthetic video track of the role [trackId], capturing nothing: negotiation alone carries its id. */
+private class SyntheticVideo(factory: PeerConnectionFactory, trackId: String) {
+    private val source = CustomVideoSource()
+    val track = JvmVideoTrack(factory.createVideoTrack(trackId, source), onDispose = {})
 
     fun dispose() = source.dispose()
 }

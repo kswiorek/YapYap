@@ -246,7 +246,9 @@ edge case, since this is history for the user, not state:
   receiver tells camera from screen by the sender's track id, read from the remote description: the received
   track's transceiver `mid`, then that media section's `a=msid:<stream> <track>` (§13.1). The received track's own
   id is not used: it is the random one of this side's transceiver whenever that transceiver took the remote
-  m-line. No wire field: the SDP already carries it.
+  m-line. No wire field: the SDP already carries it. On the sending side the first sender of a role gets a
+  transceiver of its own (`addTransceiver`, not `addTrack`): the `a=msid` track id is the sender's id, and a
+  sender that `addTrack` reused from the peer's offer keeps the random id it got then, which would hide the role.
 - **SIGNAL envelopes go over the open WebRTC envelope channel when there is one, and over Tor otherwise.**
   This makes renegotiation take milliseconds instead of a Tor round trip. An ICE restart (after the connection
   dropped, or after a network change) still goes over Tor, on both sides, until the session's envelope channel
@@ -729,7 +731,12 @@ similar extras, changing a share's quality while it is live.
    through Ktor's `getNative()` on desktop and Android, none on iOS yet). Ktor exposes no stream ids or
    transceivers, and webrtc-java no receiver streams, so the SDP is the one place the role survives; announcing
    the mid in presence would add a wire field for the same lookup. The two-node audio test checks both sides read
-   `mic`.
+   `mic`. **The sender must not reuse a transceiver either:** the `a=msid` track id is the `RtpSender`'s id, and
+   `addTrack` reuses a transceiver libwebrtc created while answering the peer's offer, whose sender was created
+   with a random id (`rtc::CreateRandomUuid`). The first sender of a role therefore goes on a transceiver of its
+   own (`addTransceiver`; `addTrackOnOwnTransceiver` in the transport), which takes the track's id as the sender
+   id. Without that, a peer that answers our video and then publishes its own sends a random id and its video is
+   dropped (`MediaTrackIntegrationTest.attachTrack_firstVideoAfterPeerVideo_keepsTheSendersOwnId`).
 2. **Desktop details to verify on webrtc-java 1.0.2 (plan 3.14, 3.16):** a codec preference reaching the
    negotiated SDP, what `VideoDesktopSource` reports as content, live frame-rate and size changes, hardware encoder
    choice and fallback. Of our 0.16 workarounds, the lock around a pushed audio source's sinks went (1.0.2 guards
