@@ -439,8 +439,12 @@ internal class DefaultWebRtcBackend(
             val track = mediaTracks.local(source) ?: error("Local source $source is closed")
             // One sender per track id (the role, §13.1): a new source of the same role takes the existing sender
             // over. libwebrtc names a second sender of one id at random, which would hide the role from the peer.
+            // A first sender gets a transceiver of its own: addTrack may reuse one libwebrtc created answering the
+            // peer's offer, whose sender keeps its random id and would hide the role just the same.
             val existing = session.senders[track.id]
-            val sender = existing ?: session.peerConnection.addTrack(track).also { session.senders[track.id] = it }
+            val sender = existing
+                ?: (addTrackOnOwnTransceiver(session.peerConnection, track) ?: session.peerConnection.addTrack(track))
+                    .also { session.senders[track.id] = it }
             if (existing != null) sender.replaceTrack(track)
             session.sending[source] = track.id
             session.sending.entries.removeAll { (other, id) -> id == track.id && other != source }
