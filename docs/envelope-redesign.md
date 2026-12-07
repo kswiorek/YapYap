@@ -13,8 +13,10 @@ It replaces two things at once, because the second only makes sense with the fir
   are single hops that move chunks of that seal (§5). The large path (WebRTC fetch,
   [`file/design.md`](file/design.md) §6.6) is untouched.
 
-The `files` branch resets every database when it merges, so wire and schema changes are made plainly:
-no version negotiation, no decoders for old layouts, and `6.sq` remains the whole migration.
+Wire and schema changes are made plainly while no fleet exists: no version negotiation, no
+decoders for old *envelope* layouts, and every schema change ships with a `.sqm` migration (the `6.sq` of the original
+redesign is schema history; signed DAG history keeps its decoders —
+the exception [docs/message-storage.md](message-storage.md) §2 states).
 
 ## 1. Why
 

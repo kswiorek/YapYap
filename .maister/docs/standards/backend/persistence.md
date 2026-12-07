@@ -8,14 +8,16 @@ events.md.
 
 Every schema change ships with a migration — the database is the only thing that has to survive a rewrite. Migrations
 run with foreign keys off and are checked with `foreign_key_check` before they come back on, so a table can be rebuilt
-in place (SQLite's procedure for changes `ALTER TABLE` can't make).
+in place (SQLite's procedure for changes `ALTER TABLE` can't make). The one exception is a structural change existing
+stores cannot migrate from — it must say so in the same change, and those stores are then cleared by hand.
 
 Sources: docs (guide.md §4) · confidence 91.
 Evidence:
 
 - guide.md §4 rules: "Schema changes ship with a migration; the database is the only thing that has to survive a
-  rewrite. Migrations run with foreign keys off and are checked with `foreign_key_check` before they come back on, so a
-  table can be rebuilt in place."
+  rewrite. Migrations (`.sqm`) run with foreign keys off and are checked with `foreign_key_check` before they come
+  back on, so a table can be rebuilt in place. The one exception is a structural change existing stores cannot
+  migrate from — it must say so in the same change, and those stores are then cleared by hand."
 
 ### persistence is infrastructure, not a layer; stores live with their owner
 

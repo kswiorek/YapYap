@@ -120,8 +120,8 @@ Evidence:
 
 ### Pre-fleet schema/wire changes are made plainly (no version negotiation)
 
-While no fleet exists (the files branch resets every database on merge), wire and schema changes are made plainly: no
-version negotiation, no decoders for old layouts (the envelope v2 change landed as `6.sq`, the whole migration of its
+While no fleet exists, wire and schema changes are made plainly: no version negotiation, no
+decoders for old *envelope* layouts (the envelope v2 change landed as `6.sq`, the whole migration of its
 time: schema history, not a current rule). Old nodes failing decode on a new
 payload type NACK `DECODE_FAILED` without storing — acceptable pre-fleet; bump nothing, document it.
 
@@ -134,6 +134,8 @@ Evidence:
 
 - envelope-redesign.md (intro): "The `files` branch resets every database when it merges, so wire and schema changes are
   made plainly: no version negotiation, no decoders for old layouts, and `6.sq` remains the whole migration." (historical wording for
-  the envelope v2 change; the schema has since been consolidated and numbered migrations are currently absent)
+  the envelope v2 change; numbered migrations were later dropped and, since the av-streams merge, are back — schema
+  changes ship
+  with `.sqm` migrations again)
 - room events.md §2 (Protocol note): "old nodes fail decode on the new payload type and NACK `DECODE_FAILED` without
   storing — acceptable pre-fleet; bump nothing, document it."

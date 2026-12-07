@@ -125,7 +125,7 @@ lose the boundary that matters most here: who knows about devices and packets, a
 - **protection** — the hop layer (`HopProtection`: every envelope is signed by the device that sends it,
   relays included, and verified by the device that receives it) and each family's content protection (encrypt, decrypt;
   file seals and chunk AEAD). Used by the router; built on crypto.
-- **persistence** — the database only: SQLDelight schema (`.sq`), driver and column
+- **persistence** — the database only: SQLDelight schema (`.sq`, `.sqm`), driver and column
   adapters, and the generated queries. It is infrastructure, not a layer. Stores — interface and SQL
   implementation — live with the layer that owns their tables: `crypto/store`, `routing/store`,
   `orchestrator/store`, `orchestrator/identity` (§4). So do the types a column maps to (`OpkStatus` in
@@ -218,10 +218,11 @@ Rules:
   `PeerKeyDirectory`, `DeviceDirectory`.
 - Each `.sq` file's generated `*Queries` is used only in its owner's package; `ArchitectureTest` checks it.
   Adding a table means adding a row here and an owner there in the same change.
-- For now the schema has no migrations: schema changes edit the `.sq` files directly, and the database
-  initializer only creates the schema in a new store (development stores are cleared by hand). Migrations
-  (`.sqm`, run with foreign keys off and checked with `foreign_key_check`) come back later, once stores have to
-  survive an upgrade; from then on the database is the only thing that has to survive a rewrite.
+- Schema changes ship with a migration; the database is the only thing that has to survive a
+  rewrite. Migrations (`.sqm`) run with foreign keys off and are checked with `foreign_key_check`
+  before they come back on, so a table can be rebuilt in place. The one exception is a structural
+  change existing stores cannot migrate from — it must say so in the same change, and those stores
+  are then cleared by hand.
 
 ### Data types
 

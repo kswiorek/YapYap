@@ -67,7 +67,8 @@ No backend framework — the core is a hand-layered network stack. Key libraries
 ### SQLDelight (2.3.2) over SQLCipher
 
 - **Type**: relational, Kotlin APIs generated from `.sq`/`.sqm` files (database `YapYapDatabase`, package
-  `org.yapyap.persistence`; 17 `.sq` files; no `.sqm` migrations at present — they were removed temporarily before the first release because the database is cleared on a schema mismatch, and will return later)
+  `org.yapyap.persistence`; 17 `.sq` files; schema changes ship with `.sqm` migrations, run with FKs off and
+  checked with `foreign_key_check` — a structural break old stores cannot migrate from is the one exception)
 - **Client/ORM**: SQLDelight; JVM driver is a SQLCipher build (`willena` sqlite-jdbc 3.51.2.0) so the DB is encrypted at
   rest, with the master key held in the OS keyring
 - **Rationale**: type-safe SQL with a strict one-owner-per-table data-ownership rule (guide §4); encryption at rest fits

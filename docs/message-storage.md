@@ -41,8 +41,7 @@ allocated, and the body decoder must consume exactly `bodyLength` bytes.
   a PING carries at most `MAX_PING_ROOMS` rooms and a room starts with at most `MAX_ROOM_CREATED_MEMBERS` members;
   `ByteReader.readCount` checks a count against its bound and the remaining bytes before allocating. Senders cap their
   own lists at the same bounds.
-- No layout older than this one is readable. The schema has no migrations yet: a database written by an
-  earlier schema version has to be cleared by hand, so no old-layout rows survive.
+- No layout older than this one is readable.
 
 ### Bodies this device cannot read
 
@@ -63,7 +62,7 @@ version it would mislead, and it carries nothing a device needs beyond the heade
 ## 3. Transient bytes
 
 Outbox, dedup and file-transfer rows hold short-lived envelopes, not history. A breaking wire change may clear
-them (once migrations exist, in its migration); the pull path recovers anything lost. Only signed history needs decoders kept forever.
+them in its migration; the pull path recovers anything lost. Only signed history needs decoders kept forever.
 
 ## 4. Projections and reprojection
 
@@ -82,7 +81,7 @@ plus `message_attachments` and `message_fts` (§5).
   both use it, so a row is never projected two ways.
 - `CURRENT_PROJECTION_VERSION` is bumped whenever the projection changes (a new column, a decoder fix, a new body
   decoder that can read rows previously `UNREADABLE`).
-- SQL migrations (once they exist) only change shape: new columns are added nullable / defaulted, with `projection_version` left
+- SQL migrations only change shape: new columns are added nullable / defaulted, with `projection_version` left
   behind. They never try to decode blobs.
 - At node start the `MessageReprojector` (orchestrator, started by the node graph before the router) re-decodes every row with
   `projection_version < CURRENT_PROJECTION_VERSION` in batches, one transaction per batch, and rewrites its
