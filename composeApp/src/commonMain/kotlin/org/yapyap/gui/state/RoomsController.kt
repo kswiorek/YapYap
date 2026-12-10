@@ -20,6 +20,7 @@ import org.yapyap.orchestrator.runtime.message.RoomPreview
 import org.yapyap.orchestrator.runtime.room.RoomDetails
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.RoomType
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.room_empty_title
 import kotlin.time.Clock
@@ -33,7 +34,10 @@ data class RoomListItem(
     /** Honest mention signal: true = latest preview mentions me (count unknown). */
     val mentionDot: Boolean,
     val title: String,
-)
+) {
+    /** False for a room of a type this version does not know: it is listed but never opened. */
+    val openable: Boolean get() = details.type != RoomType.UNSUPPORTED
+}
 
 fun roomKey(id: RoomId): String = id.value.toString()
 
@@ -93,7 +97,10 @@ class RoomsController(
         val previews = coroutineScope {
             rooms.map { details ->
                 // A failed read shows the room without a preview; the next message event reads it again.
-                async { runGuarded { runtime.messaging.roomPreview(details.roomId) }.getOrNull() }
+                async {
+                    if (details.type == RoomType.UNSUPPORTED) null
+                    else runGuarded { runtime.messaging.roomPreview(details.roomId) }.getOrNull()
+                }
             }.awaitAll()
         }
         return rooms.zip(previews) { details, preview ->

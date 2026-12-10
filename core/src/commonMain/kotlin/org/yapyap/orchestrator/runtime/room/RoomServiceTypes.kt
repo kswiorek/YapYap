@@ -1,6 +1,10 @@
 package org.yapyap.orchestrator.runtime.room
 
-import org.yapyap.protocol.*
+import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.RoomMemberRole
+import org.yapyap.protocol.RoomMemberStatus
+import org.yapyap.protocol.RoomType
 
 /**
  * A room as the GUI sees it (GLOBAL control room excluded): room-list rows and
@@ -17,6 +21,8 @@ public data class RoomDetails(
     val name: String,
     val type: RoomType,
     val members: List<RoomMemberView>,
+    /** True while the room holds a node this version cannot read; the GUI shows an "update" notice. */
+    val hasNewerContent: Boolean,
 )
 
 public data class RoomMemberView(

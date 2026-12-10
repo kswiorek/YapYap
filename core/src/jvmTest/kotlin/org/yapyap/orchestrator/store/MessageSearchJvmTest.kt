@@ -199,6 +199,27 @@ class MessageSearchJvmTest {
     }
 
     @Test
+    fun search_unsupportedMessage_isNeverReturned() = runTest {
+        open()
+        store(text("hidden needle"), VerificationState.UNSUPPORTED)
+        val ok = store(text("honest needle"))
+
+        assertEquals(listOf(ok.messageId), search("needle"))
+    }
+
+    @Test
+    fun search_roomOfUnsupportedType_isNeverReturned() = runTest {
+        open()
+        val future = RoomId(Uuid.random())
+        rooms.ensureRoomExists(future, RoomType.UNSUPPORTED, "future")
+        rooms.upsertMember(future, FixtureAccountId, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE)
+        store(text("future needle", inRoom = future))
+        val ok = store(text("honest needle"))
+
+        assertEquals(listOf(ok.messageId), search("needle"))
+    }
+
+    @Test
     fun search_neverMember_isNeverReturned() = runTest {
         open()
         store(text("stranger needle", sender = AccountId("stranger")))

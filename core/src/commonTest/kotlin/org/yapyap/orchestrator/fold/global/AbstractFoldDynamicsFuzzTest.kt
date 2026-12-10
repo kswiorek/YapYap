@@ -1,6 +1,7 @@
 package org.yapyap.orchestrator.fold.global
 
 import kotlinx.coroutines.test.runTest
+import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.AccountRole
 import org.yapyap.protocol.DeviceType
@@ -32,6 +33,9 @@ private data class FuzzWorld(
     val genesis: GenesisInfo,
     val genesisKey: GenesisKey,
     val attacker: PeerId,
+    /** An authentic node this version cannot read, and its child; null when the seed plants none. */
+    val unsupportedNode: MessageId?,
+    val unsupportedChild: MessageId?,
 )
 
 private object StubCrypto : FoldCrypto {
@@ -60,7 +64,12 @@ private fun genWorld(seed: Int): FuzzWorld {
     val order = ArrayList<MessageId>()
     val nodes = HashMap<MessageId, FoldNode>()
     val ancestors = HashMap<MessageId, Set<MessageId>>()
-    fun emit(author: Int, event: GlobalEventPayload?, anc: Set<MessageId>): MessageId {
+    fun emit(
+        author: Int,
+        event: GlobalEventPayload?,
+        anc: Set<MessageId>,
+        unsupported: Boolean = false,
+    ): MessageId {
         val id = MessageId(Uuid.random())
         order.add(id)
         nodes[id] = FoldNode(
@@ -71,6 +80,7 @@ private fun genWorld(seed: Int): FuzzWorld {
             authorSignature = byteArrayOf(0x01),
             signingBytes = byteArrayOf(0x02),
             event = event,
+            unsupported = unsupported,
             derivationOk = true,
         )
         ancestors[id] = anc
@@ -149,8 +159,19 @@ private fun genWorld(seed: Int): FuzzWorld {
         }
     }
 
-    // 0..4 forgeries with small stale ancestries (backdated/concurrent).
+    // The forgeries below are concurrent with, never descendants of, the planted unreadable node.
     val stalePool = order.toList()
+
+    // Sometimes the genesis device publishes an event of a kind this version cannot read, then a readable
+    // event on top of it: the unreadable node must never fold, and nothing built on it may verify.
+    var unsupportedNode: MessageId? = null
+    var unsupportedChild: MessageId? = null
+    if (r.nextInt(4) == 0) {
+        unsupportedNode = emit(0, null, frontier(), unsupported = true)
+        unsupportedChild = emit(0, GlobalEventPayload.SetSignedPreKey(fuzzKey(0, 7), fuzzKey(0, 8)), frontier())
+    }
+
+    // 0..4 forgeries with small stale ancestries (backdated/concurrent).
     repeat(r.nextInt(5)) {
         val stale = stalePool.shuffled(r).take(r.nextInt(stalePool.size + 1)).toSet()
         when (r.nextInt(120)) {
@@ -218,6 +239,8 @@ private fun genWorld(seed: Int): FuzzWorld {
         genesis = GenesisInfo(genesisId, fuzzAccount(0)),
         genesisKey = GenesisKey(fuzzDevice(0), fuzzKey(0, 2)),
         attacker = fuzzDevice(attacker),
+        unsupportedNode = unsupportedNode,
+        unsupportedChild = unsupportedChild,
     )
 }
 
@@ -227,6 +250,7 @@ class AbstractFoldDynamicsFuzzTest {
         val seeds = 20000
         var oscillations = 0
         var maxWalks = 0
+        var unsupportedPlanted = 0
         repeat(seeds) { seed ->
             val world = genWorld(seed)
             var walks = 0
@@ -256,6 +280,21 @@ class AbstractFoldDynamicsFuzzTest {
             if (result.output.accounts[fuzzAccount(0)]?.role != AccountRole.OWNER) {
                 fail("seed $seed: genesis account lost the OWNER role")
             }
+            val unsupported = world.unsupportedNode
+            val child = world.unsupportedChild
+            if (unsupported != null && child != null) {
+                unsupportedPlanted++
+                val ancestorsVerified =
+                    world.ancestors.getValue(unsupported).all { result.verdicts[it] == VerificationState.VERIFIED }
+                if (ancestorsVerified && result.verdicts[unsupported] != VerificationState.UNSUPPORTED) {
+                    fail("seed $seed: authentic unreadable node got ${result.verdicts[unsupported]}")
+                }
+                if (result.verdicts[unsupported] == VerificationState.VERIFIED ||
+                    result.verdicts[child] == VerificationState.VERIFIED
+                ) {
+                    fail("seed $seed: an unreadable node or its child was verified")
+                }
+            }
             for ((deviceId, device) in result.output.devices) {
                 val spkNode = device.signedPreKeyNodeId?.let { world.nodes.getValue(it) } ?: continue
                 if (spkNode.event is GlobalEventPayload.SetSignedPreKey && spkNode.authorDeviceId != deviceId) {
@@ -265,5 +304,6 @@ class AbstractFoldDynamicsFuzzTest {
         }
         println("dynamics-fuzz: $seeds seeds, oscillations=$oscillations maxWalks=$maxWalks")
         assertTrue(oscillations > 0, "expected some oscillations (counter-ban seeds)")
+        assertTrue(unsupportedPlanted > 0, "expected some seeds with an unreadable node")
     }
 }

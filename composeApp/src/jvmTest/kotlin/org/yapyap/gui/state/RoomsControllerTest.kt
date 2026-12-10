@@ -52,7 +52,8 @@ class RoomsControllerTest {
     private val roomB = details("Beta")
     private val roomC = details("Gamma")
 
-    private fun details(name: String) = RoomDetails(RoomId(Uuid.random()), name, RoomType.TEXT_CHANNEL, emptyList())
+    private fun details(name: String, type: RoomType = RoomType.TEXT_CHANNEL) =
+        RoomDetails(RoomId(Uuid.random()), name, type, emptyList(), hasNewerContent = false)
 
     private fun account(id: AccountId, name: String, local: Boolean) = AccountView(
         accountId = id,
@@ -183,5 +184,21 @@ class RoomsControllerTest {
         val controller = items(listOf(unnamed), PreviewMessaging(emptyMap()))
         awaitItems(controller)
         assertTrue(controller.items.value.single().title.isNotBlank())
+    }
+
+    @Test
+    fun items_unsupportedRoom_isListedButNotOpenableAndHasNoPreview() = runTest {
+        val unsupported = details("Future", RoomType.UNSUPPORTED)
+        val messaging = PreviewMessaging(
+            mapOf(unsupported.roomId to preview(alice, 500, "hidden"), roomA.roomId to preview(alice, 100, "hi")),
+        )
+        val controller = items(listOf(roomA, unsupported), messaging)
+        awaitItems(controller)
+        val byTitle = controller.items.value.associateBy { it.title }
+        assertEquals(2, byTitle.size)
+        assertFalse(byTitle.getValue("Future").openable)
+        assertNull(byTitle.getValue("Future").preview)
+        assertFalse(byTitle.getValue("Future").unread)
+        assertTrue(byTitle.getValue("Alpha").openable)
     }
 }

@@ -38,7 +38,11 @@ import kotlin.uuid.Uuid
 class MessageNotifierTest {
     private val me = AccountId("me")
     private val alice = AccountId("alice")
-    private val room = RoomDetails(RoomId(Uuid.random()), "General", RoomType.TEXT_CHANNEL, emptyList())
+    private val room =
+        RoomDetails(RoomId(Uuid.random()), "General", RoomType.TEXT_CHANNEL, emptyList(), hasNewerContent = false)
+
+    private val unsupportedRoom =
+        RoomDetails(RoomId(Uuid.random()), "Future", RoomType.UNSUPPORTED, emptyList(), hasNewerContent = false)
 
     private val events = MutableSharedFlow<IncomingMessageEvent>()
     private val prefs = MutableStateFlow(UiPreferences.DEFAULT)
@@ -91,7 +95,7 @@ class MessageNotifierTest {
             events = events,
             accounts = MutableStateFlow(accounts),
             localAccount = MutableStateFlow(accounts.first()),
-            rooms = MutableStateFlow(listOf(room)),
+            rooms = MutableStateFlow(listOf(room, unsupportedRoom)),
             prefs = prefs,
             windowFocused = focused,
             sink = sink,
@@ -104,11 +108,12 @@ class MessageNotifierTest {
         from: AccountId = alice,
         text: String = "hello",
         attachments: List<MessageAttachment> = emptyList(),
+        inRoom: RoomDetails = room,
     ) {
         val id = MessageId(Uuid.random())
         events.emit(
             IncomingMessageEvent(
-                room.roomId,
+                inRoom.roomId,
                 from,
                 MessageDisplayItem.Text(id, from, Instant.fromEpochMilliseconds(0), text, attachments),
             ),
@@ -129,6 +134,13 @@ class MessageNotifierTest {
     fun message_fromMe_isSkipped() = runTest {
         start()
         deliver(from = me)
+        assertNothingNotifiedBeforeProbe()
+    }
+
+    @Test
+    fun message_inRoomOfUnsupportedType_isSkipped() = runTest {
+        start()
+        deliver(inRoom = unsupportedRoom)
         assertNothingNotifiedBeforeProbe()
     }
 

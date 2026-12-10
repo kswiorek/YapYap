@@ -73,6 +73,7 @@ import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.CallChange
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.RoomEventPayload
+import org.yapyap.protocol.envelopes.encodeNode
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.SignedPreKeyId
@@ -2070,6 +2071,64 @@ class DefaultMessagingServiceTest {
         window.close()
     }
 
+    private suspend fun seedOpaque(node: DagPayload.Opaque) {
+        messageRepo.insert(
+            payload = node,
+            isOrphaned = false,
+            ancestryComplete = true,
+            verificationState = VerificationState.VERIFIED,
+        )
+    }
+
+    @Test
+    fun openRoom_opaqueNodeThatIsNotText_mapsToNoDisplayItem() = runTest(UnconfinedTestDispatcher()) {
+        val opaqueCall = DagPayload.decode(
+            remoteCall(CallChange.JOINED, boundary = true, tick = 10L).encodeNode(
+                bodyVersion = 2,
+                body = byteArrayOf(0, 0)
+            ),
+        )
+        assertIs<DagPayload.Opaque>(opaqueCall)
+        seedOpaque(opaqueCall)
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+
+        val window = service.openRoom(roomId, initialPageSize = 100)
+        advanceUntilIdle()
+
+        assertTrue(window.displayItems.value.isEmpty())
+        assertTrue(window.calls.value.isEmpty())
+        window.close()
+    }
+
+    @Test
+    fun openRoom_opaqueText_mapsToAnUnreadableItem() = runTest(UnconfinedTestDispatcher()) {
+        val text = DagPayload.Text(
+            messageId = MessageId(Uuid.random()),
+            roomId = roomId,
+            senderAccountId = remoteAccount,
+            prevIds = emptyList(),
+            createdAt = epochSeconds(10L),
+            text = "unused",
+            authorDeviceId = PeerId("test-device"),
+            authorSignature = byteArrayOf(0x01, 0x02, 0x03),
+        )
+        val opaqueText = DagPayload.decode(text.encodeNode(bodyVersion = 2, body = byteArrayOf(9)))
+        assertIs<DagPayload.Opaque>(opaqueText)
+        seedOpaque(opaqueText)
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+
+        val window = service.openRoom(roomId, initialPageSize = 100)
+        advanceUntilIdle()
+
+        val item = assertIs<MessageDisplayItem.Unreadable>(window.displayItems.value.single())
+        assertEquals(text.messageId, item.messageId)
+        window.close()
+    }
+
     @Test
     fun incomingCallNode_appearsInDisplayItemsAndInCalls() = runTest(UnconfinedTestDispatcher()) {
         val joined = seedCall(CallChange.JOINED, boundary = true, tick = 10L)
@@ -2344,31 +2403,6 @@ private class FakeMessageRepository : MessageRepository {
             row.payload.roomId == roomId && parentId in parentIds[row.payload.messageId].orEmpty()
         }
 
-    override suspend fun findMessagesInRoomPageDesc(
-        roomId: RoomId,
-        limit: Int,
-        cursor: MessageCursor?,
-    ): List<StoredMessage> {
-        val all = byId.values
-            .filter { it.payload.roomId == roomId && it.verificationState != VerificationState.REJECTED }
-            .sortedWith(
-                compareByDescending<StoredMessage> { it.payload.createdAt }
-                    .thenByDescending { it.payload.messageId }
-            )
-        val filtered = if (cursor == null) {
-            all
-        } else {
-            // Strictly older than the cursor row (both key sub-comparisons).
-            all.filter { row ->
-                val rowCreated = row.payload.createdAt
-                val rowId = row.payload.messageId
-                rowCreated < cursor.createdAt ||
-                        (rowCreated == cursor.createdAt && rowId < cursor.messageId)
-            }
-        }
-        return filtered.take(limit)
-    }
-
     override suspend fun findAllInRoom(roomId: RoomId): List<StoredMessage> =
         byId.values
             .filter { it.payload.roomId == roomId }
@@ -2553,6 +2587,14 @@ private class FakeMessageRepository : MessageRepository {
 
     override suspend fun findAllPending(): List<StoredMessage> =
         byId.values.filter { it.verificationState == VerificationState.PENDING }.toList()
+
+    override suspend fun findAllUnsupportedInRooms(): List<StoredMessage> =
+        byId.values
+            .filter { it.verificationState == VerificationState.UNSUPPORTED && it.payload.roomId != RoomId.GLOBAL }
+            .toList()
+
+    override suspend fun hasUnsupported(roomId: RoomId): Boolean =
+        byId.values.any { it.payload.roomId == roomId && it.verificationState == VerificationState.UNSUPPORTED }
 
     override suspend fun findFoldableInRoom(roomId: RoomId): List<StoredMessage> =
         byId.values.filter {

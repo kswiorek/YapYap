@@ -44,6 +44,7 @@ class GlobalFoldSetSignedPreKeyTest {
                 authorSignature = byteArrayOf(1),
                 signingBytes = byteArrayOf(2),
                 event = event,
+                unsupported = false,
                 derivationOk = true,
             )
             ancestors[id] = anc

@@ -22,10 +22,11 @@ import org.yapyap.protocol.TorEndpoint
  *  - envelope-level signature: transport integrity only.
  * The node header's `senderAccountId`/`authorDeviceId` identify the INSERTER; [AddDevice.accountId]
  * identifies the TARGET account. Never conflate them.
+ *
+ * A kind byte this version does not know decodes to [Unknown] instead of failing. Every known
+ * body ends in an optional [WireExtensions] block, left out when empty.
  */
 internal sealed interface GlobalEventPayload {
-    val kind: GlobalEventKind
-
     fun encode(): ByteArray
 
     /**
@@ -42,8 +43,10 @@ internal sealed interface GlobalEventPayload {
         val accountId: AccountId,
         val accountSigningPublicKey: ByteArray,
         val displayName: String,
+        /** Fields from a newer writer that this version does not know, kept so the event encodes back unchanged. */
+        val unknownExtensions: List<WireExtension> = emptyList(),
     ) : GlobalEventPayload {
-        override val kind: GlobalEventKind = GlobalEventKind.ADD_ACCOUNT
+        val kind: GlobalEventKind = GlobalEventKind.ADD_ACCOUNT
 
         init {
             require(accountSigningPublicKey.isNotEmpty()) { "accountSigningPublicKey must not be empty" }
@@ -56,6 +59,7 @@ internal sealed interface GlobalEventPayload {
             writer.writeString(accountId.id)
             writer.writeByteArray(accountSigningPublicKey)
             writer.writeString(displayName)
+            WireExtensions.writeTrailing(writer, emptyList(), unknownExtensions)
             return writer.toByteArray()
         }
 
@@ -66,7 +70,8 @@ internal sealed interface GlobalEventPayload {
             return kind == other.kind &&
                     accountId == other.accountId &&
                     accountSigningPublicKey.contentEquals(other.accountSigningPublicKey) &&
-                    displayName == other.displayName
+                    displayName == other.displayName &&
+                    unknownExtensions == other.unknownExtensions
         }
 
         override fun hashCode(): Int {
@@ -74,20 +79,22 @@ internal sealed interface GlobalEventPayload {
             result = 31 * result + accountId.hashCode()
             result = 31 * result + accountSigningPublicKey.contentHashCode()
             result = 31 * result + displayName.hashCode()
+            result = 31 * result + unknownExtensions.hashCode()
             return result
         }
 
         companion object {
             fun decode(bytes: ByteArray): AddAccount {
                 val reader = ByteReader(bytes)
-                require(GlobalEventKind.fromWireValue(reader.readByte()) == GlobalEventKind.ADD_ACCOUNT) {
+                require(reader.readByte() == GlobalEventKind.ADD_ACCOUNT.wireValue) {
                     "Expected ADD_ACCOUNT event kind"
                 }
                 val accountId = AccountId(reader.readString())
                 val accountSigningPublicKey = reader.readByteArray()
                 val displayName = reader.readString()
+                val unknownExtensions = WireExtensions.readTrailing(reader)
                 reader.requireFullyRead()
-                return AddAccount(accountId, accountSigningPublicKey, displayName)
+                return AddAccount(accountId, accountSigningPublicKey, displayName, unknownExtensions)
             }
         }
     }
@@ -123,8 +130,10 @@ internal sealed interface GlobalEventPayload {
         val signedPreKeyId: String? = null,
         val signedPreKeyPublicKey: ByteArray? = null,
         val signedPreKeySignature: ByteArray? = null,
+        /** Fields from a newer writer that this version does not know, kept so the event encodes back unchanged. */
+        val unknownExtensions: List<WireExtension> = emptyList(),
     ) : GlobalEventPayload {
-        override val kind: GlobalEventKind = GlobalEventKind.ADD_DEVICE
+        val kind: GlobalEventKind = GlobalEventKind.ADD_DEVICE
 
         init {
             require(signingPublicKey.isNotEmpty()) { "signingPublicKey must not be empty" }
@@ -173,6 +182,7 @@ internal sealed interface GlobalEventPayload {
             writer.writeNullableString(signedPreKeyId)
             writer.writeNullableByteArray(signedPreKeyPublicKey)
             writer.writeNullableByteArray(signedPreKeySignature)
+            WireExtensions.writeTrailing(writer, emptyList(), unknownExtensions)
             return writer.toByteArray()
         }
 
@@ -190,7 +200,8 @@ internal sealed interface GlobalEventPayload {
                     keySignature.contentEquals(other.keySignature) &&
                     signedPreKeyId == other.signedPreKeyId &&
                     signedPreKeyPublicKey.contentEquals(other.signedPreKeyPublicKey) &&
-                    signedPreKeySignature.contentEquals(other.signedPreKeySignature)
+                    signedPreKeySignature.contentEquals(other.signedPreKeySignature) &&
+                    unknownExtensions == other.unknownExtensions
         }
 
         override fun hashCode(): Int {
@@ -205,13 +216,14 @@ internal sealed interface GlobalEventPayload {
             result = 31 * result + (signedPreKeyId?.hashCode() ?: 0)
             result = 31 * result + (signedPreKeyPublicKey?.contentHashCode() ?: 0)
             result = 31 * result + (signedPreKeySignature?.contentHashCode() ?: 0)
+            result = 31 * result + unknownExtensions.hashCode()
             return result
         }
 
         companion object {
             fun decode(bytes: ByteArray): AddDevice {
                 val reader = ByteReader(bytes)
-                require(GlobalEventKind.fromWireValue(reader.readByte()) == GlobalEventKind.ADD_DEVICE) {
+                require(reader.readByte() == GlobalEventKind.ADD_DEVICE.wireValue) {
                     "Expected ADD_DEVICE event kind"
                 }
                 val accountId = AccountId(reader.readString())
@@ -225,6 +237,7 @@ internal sealed interface GlobalEventPayload {
                 val signedPreKeyId = reader.readNullableString()
                 val signedPreKeyPublicKey = reader.readNullableByteArray()
                 val signedPreKeySignature = reader.readNullableByteArray()
+                val unknownExtensions = WireExtensions.readTrailing(reader)
                 reader.requireFullyRead()
                 return AddDevice(
                     accountId = accountId,
@@ -237,6 +250,7 @@ internal sealed interface GlobalEventPayload {
                     signedPreKeyId = signedPreKeyId,
                     signedPreKeyPublicKey = signedPreKeyPublicKey,
                     signedPreKeySignature = signedPreKeySignature,
+                    unknownExtensions = unknownExtensions,
                 )
             }
         }
@@ -247,49 +261,61 @@ internal sealed interface GlobalEventPayload {
      * (ADMIN or OWNER) at that fold position. Admin status is derived from the log — never
      * a field of [AddAccount].
      */
-    data class GrantAdmin(val targetAccountId: AccountId) : GlobalEventPayload {
-        override val kind: GlobalEventKind = GlobalEventKind.GRANT_ADMIN
+    data class GrantAdmin(
+        val targetAccountId: AccountId,
+        /** Fields from a newer writer that this version does not know, kept so the event encodes back unchanged. */
+        val unknownExtensions: List<WireExtension> = emptyList(),
+    ) : GlobalEventPayload {
+        val kind: GlobalEventKind = GlobalEventKind.GRANT_ADMIN
 
         override fun encode(): ByteArray {
             val writer = ByteWriter(64)
             writer.writeByte(kind.wireValue)
             writer.writeString(targetAccountId.id)
+            WireExtensions.writeTrailing(writer, emptyList(), unknownExtensions)
             return writer.toByteArray()
         }
 
         companion object {
             fun decode(bytes: ByteArray): GrantAdmin {
                 val reader = ByteReader(bytes)
-                require(GlobalEventKind.fromWireValue(reader.readByte()) == GlobalEventKind.GRANT_ADMIN) {
+                require(reader.readByte() == GlobalEventKind.GRANT_ADMIN.wireValue) {
                     "Expected GRANT_ADMIN event kind"
                 }
                 val targetAccountId = AccountId(reader.readString())
+                val unknownExtensions = WireExtensions.readTrailing(reader)
                 reader.requireFullyRead()
-                return GrantAdmin(targetAccountId)
+                return GrantAdmin(targetAccountId, unknownExtensions)
             }
         }
     }
 
     /** Revokes admin from [targetAccountId]; same authorization as [GrantAdmin]. */
-    data class RemoveAdmin(val targetAccountId: AccountId) : GlobalEventPayload {
-        override val kind: GlobalEventKind = GlobalEventKind.REMOVE_ADMIN
+    data class RemoveAdmin(
+        val targetAccountId: AccountId,
+        /** Fields from a newer writer that this version does not know, kept so the event encodes back unchanged. */
+        val unknownExtensions: List<WireExtension> = emptyList(),
+    ) : GlobalEventPayload {
+        val kind: GlobalEventKind = GlobalEventKind.REMOVE_ADMIN
 
         override fun encode(): ByteArray {
             val writer = ByteWriter(64)
             writer.writeByte(kind.wireValue)
             writer.writeString(targetAccountId.id)
+            WireExtensions.writeTrailing(writer, emptyList(), unknownExtensions)
             return writer.toByteArray()
         }
 
         companion object {
             fun decode(bytes: ByteArray): RemoveAdmin {
                 val reader = ByteReader(bytes)
-                require(GlobalEventKind.fromWireValue(reader.readByte()) == GlobalEventKind.REMOVE_ADMIN) {
+                require(reader.readByte() == GlobalEventKind.REMOVE_ADMIN.wireValue) {
                     "Expected REMOVE_ADMIN event kind"
                 }
                 val targetAccountId = AccountId(reader.readString())
+                val unknownExtensions = WireExtensions.readTrailing(reader)
                 reader.requireFullyRead()
-                return RemoveAdmin(targetAccountId)
+                return RemoveAdmin(targetAccountId, unknownExtensions)
             }
         }
     }
@@ -309,27 +335,31 @@ internal sealed interface GlobalEventPayload {
     data class RemoveAccount(
         val targetAccountId: AccountId,
         val successorAccountId: AccountId? = null,
+        /** Fields from a newer writer that this version does not know, kept so the event encodes back unchanged. */
+        val unknownExtensions: List<WireExtension> = emptyList(),
     ) : GlobalEventPayload {
-        override val kind: GlobalEventKind = GlobalEventKind.REMOVE_ACCOUNT
+        val kind: GlobalEventKind = GlobalEventKind.REMOVE_ACCOUNT
 
         override fun encode(): ByteArray {
             val writer = ByteWriter(64 + (successorAccountId?.id?.length ?: 0))
             writer.writeByte(kind.wireValue)
             writer.writeString(targetAccountId.id)
             writer.writeNullableString(successorAccountId?.id)
+            WireExtensions.writeTrailing(writer, emptyList(), unknownExtensions)
             return writer.toByteArray()
         }
 
         companion object {
             fun decode(bytes: ByteArray): RemoveAccount {
                 val reader = ByteReader(bytes)
-                require(GlobalEventKind.fromWireValue(reader.readByte()) == GlobalEventKind.REMOVE_ACCOUNT) {
+                require(reader.readByte() == GlobalEventKind.REMOVE_ACCOUNT.wireValue) {
                     "Expected REMOVE_ACCOUNT event kind"
                 }
                 val targetAccountId = AccountId(reader.readString())
                 val successorAccountId = reader.readNullableString()?.let { AccountId(it) }
+                val unknownExtensions = WireExtensions.readTrailing(reader)
                 reader.requireFullyRead()
-                return RemoveAccount(targetAccountId, successorAccountId)
+                return RemoveAccount(targetAccountId, successorAccountId, unknownExtensions)
             }
         }
     }
@@ -341,25 +371,31 @@ internal sealed interface GlobalEventPayload {
      * target device's account (own-device removal, OWNER included).
      * Re-adding after removal requires a fresh key set (new device id) — removal is a ban.
      */
-    data class RemoveDevice(val targetDeviceId: PeerId) : GlobalEventPayload {
-        override val kind: GlobalEventKind = GlobalEventKind.REMOVE_DEVICE
+    data class RemoveDevice(
+        val targetDeviceId: PeerId,
+        /** Fields from a newer writer that this version does not know, kept so the event encodes back unchanged. */
+        val unknownExtensions: List<WireExtension> = emptyList(),
+    ) : GlobalEventPayload {
+        val kind: GlobalEventKind = GlobalEventKind.REMOVE_DEVICE
 
         override fun encode(): ByteArray {
             val writer = ByteWriter(1 + 66)
             writer.writeByte(kind.wireValue)
             writer.writePeerId(targetDeviceId)
+            WireExtensions.writeTrailing(writer, emptyList(), unknownExtensions)
             return writer.toByteArray()
         }
 
         companion object {
             fun decode(bytes: ByteArray): RemoveDevice {
                 val reader = ByteReader(bytes)
-                require(GlobalEventKind.fromWireValue(reader.readByte()) == GlobalEventKind.REMOVE_DEVICE) {
+                require(reader.readByte() == GlobalEventKind.REMOVE_DEVICE.wireValue) {
                     "Expected REMOVE_DEVICE event kind"
                 }
                 val targetDeviceId = reader.readPeerId()
+                val unknownExtensions = WireExtensions.readTrailing(reader)
                 reader.requireFullyRead()
-                return RemoveDevice(targetDeviceId)
+                return RemoveDevice(targetDeviceId, unknownExtensions)
             }
         }
     }
@@ -374,8 +410,10 @@ internal sealed interface GlobalEventPayload {
     data class SetSignedPreKey(
         val publicKey: ByteArray,
         val signature: ByteArray,
+        /** Fields from a newer writer that this version does not know, kept so the event encodes back unchanged. */
+        val unknownExtensions: List<WireExtension> = emptyList(),
     ) : GlobalEventPayload {
-        override val kind: GlobalEventKind = GlobalEventKind.SET_SIGNED_PRE_KEY
+        val kind: GlobalEventKind = GlobalEventKind.SET_SIGNED_PRE_KEY
 
         init {
             require(publicKey.size in 1..MAX_KEY_BYTES) { "publicKey size ${publicKey.size} out of range" }
@@ -387,6 +425,7 @@ internal sealed interface GlobalEventPayload {
             writer.writeByte(kind.wireValue)
             writer.writeByteArray(publicKey, MAX_KEY_BYTES)
             writer.writeByteArray(signature, MAX_KEY_BYTES)
+            WireExtensions.writeTrailing(writer, emptyList(), unknownExtensions)
             return writer.toByteArray()
         }
 
@@ -394,10 +433,13 @@ internal sealed interface GlobalEventPayload {
             if (this === other) return true
             if (other == null || this::class != other::class) return false
             other as SetSignedPreKey
-            return publicKey.contentEquals(other.publicKey) && signature.contentEquals(other.signature)
+            return publicKey.contentEquals(other.publicKey) &&
+                    signature.contentEquals(other.signature) &&
+                    unknownExtensions == other.unknownExtensions
         }
 
-        override fun hashCode(): Int = 31 * publicKey.contentHashCode() + signature.contentHashCode()
+        override fun hashCode(): Int =
+            31 * (31 * publicKey.contentHashCode() + signature.contentHashCode()) + unknownExtensions.hashCode()
 
         companion object {
             /** Generous cap for a DER-encoded public key or a detached signature. */
@@ -405,20 +447,40 @@ internal sealed interface GlobalEventPayload {
 
             fun decode(bytes: ByteArray): SetSignedPreKey {
                 val reader = ByteReader(bytes)
-                require(GlobalEventKind.fromWireValue(reader.readByte()) == GlobalEventKind.SET_SIGNED_PRE_KEY) {
+                require(reader.readByte() == GlobalEventKind.SET_SIGNED_PRE_KEY.wireValue) {
                     "Expected SET_SIGNED_PRE_KEY event kind"
                 }
                 val publicKey = reader.readByteArray(MAX_KEY_BYTES)
                 val signature = reader.readByteArray(MAX_KEY_BYTES)
+                val unknownExtensions = WireExtensions.readTrailing(reader)
                 reader.requireFullyRead()
-                return SetSignedPreKey(publicKey, signature)
+                return SetSignedPreKey(publicKey, signature, unknownExtensions)
             }
         }
     }
 
+    /**
+     * An event of a kind this version does not know, produced only by [decode]; this device never
+     * builds one. Its node is never folded: it gets the `UNSUPPORTED` verdict, and is judged again
+     * after an upgrade. The bytes are kept so the event encodes back unchanged.
+     */
+    class Unknown(val kindWire: Byte, bytes: ByteArray) : GlobalEventPayload {
+        private val bytes: ByteArray = bytes.copyOf()
+
+        override fun encode(): ByteArray = bytes.copyOf()
+
+        override fun equals(other: Any?): Boolean =
+            other is Unknown && kindWire == other.kindWire && bytes.contentEquals(other.bytes)
+
+        override fun hashCode(): Int = 31 * kindWire + bytes.contentHashCode()
+
+        override fun toString(): String = "Unknown(kindWire=$kindWire, ${bytes.size} bytes)"
+    }
+
     companion object {
         fun decode(bytes: ByteArray): GlobalEventPayload {
-            val kind = GlobalEventKind.fromWireValue(ByteReader(bytes).readByte())
+            val first = ByteReader(bytes).readByte()
+            val kind = GlobalEventKind.fromWireValue(first) ?: return Unknown(first, bytes)
             return when (kind) {
                 GlobalEventKind.ADD_ACCOUNT -> AddAccount.decode(bytes)
                 GlobalEventKind.ADD_DEVICE -> AddDevice.decode(bytes)
@@ -442,9 +504,8 @@ internal enum class GlobalEventKind(val wireValue: Byte) {
     SET_SIGNED_PRE_KEY(7);
 
     companion object {
-        fun fromWireValue(value: Byte): GlobalEventKind =
-            entries.firstOrNull { it.wireValue == value }
-                ?: error("Unsupported global event kind wire value: $value")
+        /** The kind written as [value], or null for a kind this version does not know. */
+        fun fromWireValue(value: Byte): GlobalEventKind? = entries.firstOrNull { it.wireValue == value }
     }
 }
 

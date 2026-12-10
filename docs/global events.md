@@ -46,7 +46,10 @@ Related: [`guide.md`](guide.md), [`e2ee.md`](e2ee.md), [`ban diagram.mmd`](ban d
 | `RemoveDevice`  | target device_id                                                                                                                                                                                                                   | Owner's devices unbannable by admins (§3)                                  |
 | `SetSignedPreKey`| signed prekey pub key + device-key signature over it (the author device is the subject; SPK id derives from the key)                                                                                                               | Device-authored SPK rotation (docs/e2ee.md "SPK rotation")                 |
 
-Codec style mirrors `SystemPayload` (sealed interface, kind byte, encode/decode per type).
+Codec style mirrors `SystemPayload` (sealed interface, kind byte, encode/decode per type). Every event body ends in an
+optional `WireExtensions` block (an empty block is not written; a body ending where it would start reads as empty; a
+present block holds at least one entry); each kind keeps unknown tags (`unknownExtensions`) and re-encodes them. An
+unknown kind decodes to `GlobalEventPayload.Unknown`.
 
 ## 2. Canonical order and the fold
 
@@ -85,6 +88,13 @@ Codec style mirrors `SystemPayload` (sealed interface, kind byte, encode/decode 
   is still REJECTED). VERIFIED is
   terminal (crypto facts never change, ancestry only grows, the genesis margin only grows),
   so chaining off VERIFIED is safe forever.
+- **Unknown kind, body version or node type → UNSUPPORTED, never REJECTED for being unreadable.** The global fold
+  assigns the verdict (`FoldNode.unsupported`) only after the reachability and ancestor gate, derivation, author key
+  and signature checks: a forged unreadable node is REJECTED (poisoning its descendants) and one with an unresolvable
+  author PENDING. An authentic one is stored, advertised and served, never folded, and its descendants are PENDING.
+  Relevance is per DAG: only `GLOBAL_EVENT` nodes and unknown types are unreadable here; an unreadable `ROOM_EVENT` in
+  GLOBAL is a wrong payload type, a forgery. The fold re-reads every node on each fold, so an upgrade that adds the
+  decoder needs no separate sweep (spaces.md §C.10).
 - **Unresolvable author → PENDING, never REJECTED.** An event whose author is not in shadow
   state (its credentials sit in a gap, or never existed) is skipped and stays PENDING — the
   global-room analogue of `UNKNOWN_AUTHOR → PENDING` in the chat tier. We cannot confirm any
@@ -385,7 +395,8 @@ revocation semantics.
   ingest stores global events as `PENDING` (per-room verification policy) and the **projector owns
   verification**: during the fold it verifies each event's signature against its running shadow-state
   keys and writes verdicts via `updateVerificationState` — PENDING → VERIFIED flips as the stored
-  set grows, REJECTED permanent once proven (`verification_state` is an output cache, never a
+  set grows, UNSUPPORTED while an authentic node's kind or version is unknown to this device, REJECTED permanent once
+  proven (`verification_state` is an output cache, never a
   fold input; §2). Verdicts are authenticity-only: authorization-invalid / sealed / duplicate
   events are stored VERIFIED and ignored (no shadow effect).
 - This is principled, not a special-case hack: the two tiers already differ by design
@@ -430,8 +441,8 @@ revocation semantics.
   extended to verification. Nothing is ever missing from the DB, so the sync machinery never chases
   a message it will re-drop (the neverending sync-loop is structurally impossible).
 - **Structural queries see everything; behavioral queries filter.** Gap closure,
-  counts, orphan checks are unfiltered. Only tail computation (`selectRoomTail`) and display
-  (`selectMessagesInRoomPageDesc`) exclude `REJECTED`. Never chain off a `REJECTED` message.
+  counts, orphan checks are unfiltered. Only tail computation (`selectRoomTail`) and display (the renderable queries)
+  exclude `REJECTED` and `UNSUPPORTED`. Never chain off a `REJECTED` message.
 - **Sync serves stored messages regardless of verification state** — they are signed, tamper-evident
   bytes; each node verifies independently. Refusing to serve `REJECTED` exports the loop to peers.
 - **No positional checks.** There is no scalar clock to forge: causal order is derived

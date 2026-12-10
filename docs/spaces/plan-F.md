@@ -23,7 +23,8 @@ freeze rooms on devices one version behind. F has no dependency on A, B or C.
 Files: `protocol/envelopes/DagPayload.kt`, `GlobalEventPayload.kt`, `RoomEventPayload.kt`, `ProtocolTypes.kt`.
 
 - **Unknown node type:** `DagFrame.read` maps an unknown type byte to a local-only `DagPayloadType.UNSUPPORTED`
-  (never written; `fromWireValue` keeps throwing for every other caller). The node decodes to `Opaque`.
+  (never written). `DagPayloadType.fromWireValue` itself maps an unknown byte to `UNSUPPORTED`; the frame is its only
+  caller. The node decodes to `Opaque`.
 - **`Opaque`** generalizes from "a `TEXT` with a newer body": it carries the frame's `payloadType` (possibly
   `UNSUPPORTED`) and the body version, and keeps the received bytes, so the real type byte is never lost. Add
   `val foldRelevant: Boolean` — false for `TEXT`, `CALL` (and `REACTION` once B adds it), true for every other type
@@ -33,9 +34,10 @@ Files: `protocol/envelopes/DagPayload.kt`, `GlobalEventPayload.kt`, `RoomEventPa
 - **Unknown event kinds:** `GlobalEventPayload.decode` and `RoomEventPayload.decode` return a new
   `Unknown(kindWire: Byte, bytes: ByteArray)` variant instead of throwing. `Unknown` is never encoded by this device.
   Every exhaustive `when` over the payloads gains its branch (no `else`).
-- **Extension blocks (R18):** every event kind's body gains a trailing `WireExtensions` block. Decode: a body that ends
-  before the block reads it as empty (stored nodes); unknown tags are kept and re-encoded. Kinds get the block now even
-  with no tags, so later fields never need a position.
+- **Extension blocks (R18):** every event kind's body gains a trailing `WireExtensions` block. An empty block is not
+  written; a body that ends where the block would start reads as empty (stored nodes, and devices on the previous
+  build keep reading what is written today); a present block holds at least one entry. Unknown tags are kept
+  (`unknownExtensions`) and re-encoded, so a later field is a tag, never a position.
 - **Room type (R19):** `RoomType.fromWireValue` used by the event codecs maps an unknown value to a local-only
   `RoomType.UNSUPPORTED` (like `UNKNOWN`, never written). `RoomCreated`'s `init` refuses it only for nodes this device
   builds.
@@ -59,24 +61,34 @@ Files: `orchestrator/dag/DagTypes.kt`, `DefaultDagEngine.kt`, `fold/global/Globa
 
 - `VerificationState.UNSUPPORTED`. The column is `TEXT`, so no schema change; fix every exhaustive `when`, GUI
   included.
-- **Rooms (the engine writes verdicts):** `structuralCheck` returns `UNSUPPORTED` for an `Opaque` with `foldRelevant`
-  and for a `RoomEvent` whose event decodes to `Unknown`. `REJECTED` stays for a known kind that fails to decode, the
-  genesis rules and authorship. An `Opaque` that is not fold-relevant goes through authorship only, as today.
-- **GLOBAL (the fold writes verdicts):** the fold input treats `Unknown` events and fold-relevant `Opaque` nodes as
-  `UNSUPPORTED`: excluded from the fold set like `PENDING`, never `REJECTED`. Only known kinds that fail to decode stay
-  proven forgeries.
+- **Fold relevance is per DAG:** `Opaque.foldRelevant` is false for `TEXT` and `CALL`, true for `GLOBAL_EVENT` only in
+  GLOBAL, true for `ROOM_EVENT` only outside GLOBAL, and true for `UNSUPPORTED`. An unreadable event in the other DAG
+  is judged like its readable twin: authorship in a room, a wrong-type forgery (`REJECTED`) in GLOBAL.
+- **Rooms (the engine writes verdicts):** an unreadable node is judged on its header and signature first.
+  `structuralCheck` returns `REJECTED` (final) for the genesis rules and a known kind that fails to decode, and
+  `UNSUPPORTED` for a fold-relevant `Opaque` or a `RoomEvent` whose event decodes to `Unknown`. Authorship then decides:
+  `INVALID` is `REJECTED`, `UNKNOWN_AUTHOR` is `PENDING`, and only an authentic node is `UNSUPPORTED`. An `Opaque` that
+  is not fold-relevant goes through authorship only, as today.
+- **GLOBAL (the fold writes verdicts):** the fold input marks `Unknown` events and fold-relevant `Opaque` nodes
+  `unsupported`. The fold judges such a node through the reachability and ancestor gate, derivation, author key and
+  signature checks first (`REJECTED` poisons descendants, an unresolvable author is `PENDING`), then gives it
+  `UNSUPPORTED`: excluded from the fold set, never folded. Only a null event without `unsupported` is a forgery.
 - **Chainability:** nothing new — `ancestry_complete` already requires every ancestor `VERIFIED`, so the frontier skips
   `UNSUPPORTED` nodes and their descendants. Confirm no gap row is minted for them (the parent is present).
 - **Render:** `UNSUPPORTED` rows never render; fold-irrelevant `Opaque` `CALL` rows do not render either (only `TEXT`
   shows the "newer version" placeholder).
 - **Room flag for the GUI:** `RoomDetails.hasNewerContent` (true while the room holds an `UNSUPPORTED` node), read by
-  a cheap `EXISTS` query.
+  a cheap `EXISTS` query. The room service refreshes it on projector state changes, on an `UNSUPPORTED` ingest and on
+  a verdict change from or to `UNSUPPORTED`.
 
 **Tests:**
 
-- Engine: unknown kind → `UNSUPPORTED`; malformed known kind → `REJECTED`; a child of an `UNSUPPORTED` node is
-  `VERIFIED` but not chainable; no gap row.
-- Global fold: an unknown kind is excluded, not rejected, and the global dynamics fuzzer still passes.
+- Engine: unknown kind → `UNSUPPORTED`; malformed known kind → `REJECTED`; an unreadable node with a bad signature is
+  `REJECTED` and with an unknown author `PENDING`; an opaque `GLOBAL_EVENT` in a room is judged by authorship only; a
+  child of an `UNSUPPORTED` node is `VERIFIED` but not chainable; no gap row.
+- Global fold: an unknown kind is excluded, not rejected; a bad signature is `REJECTED` and poisons descendants; an
+  unresolvable author is `PENDING`; an opaque `ROOM_EVENT` in GLOBAL is `REJECTED`. The global dynamics fuzzer plants
+  unreadable nodes.
 - Render queries hide `UNSUPPORTED` and opaque `CALL` rows (one test per render path, governance standard).
 
 **Verify:** `./gradlew :core:jvmTest --tests '*DagEngine*' --tests '*GlobalFold*' --tests '*Message*Query*'`
@@ -85,15 +97,15 @@ Files: `orchestrator/dag/DagTypes.kt`, `DefaultDagEngine.kt`, `fold/global/Globa
 
 ## F3 — Judging again after an upgrade
 
-Files: `orchestrator/store/MessageReprojector.kt`, the engine's reverify path, the projectors' boot sweeps.
+Files: `orchestrator/dag/DagEngine.kt`, `DefaultDagEngine.kt`, `orchestrator/store/MessageReprojector.kt`.
 
-- The reprojector already re-decodes rows below `CURRENT_PROJECTION_VERSION`. For a row now decodable where it was
-  `UNREADABLE`:
-    - a room node goes through the engine's classification again (`structuralCheck` + authorship) and gets `VERIFIED` or
-      `REJECTED`, through the same path `reverifyPendingFor` uses, so the up-cascade releases its descendants;
-    - a GLOBAL node is left to the global fold, whose next commit folds it.
-- After the reprojector finishes, the room and global projectors re-fold the rooms whose verdicts changed (their
-  existing triggers on verdict changes).
+- A boot sweep in the engine, `DagEngine.reverifyAllUnsupported()`, re-classifies every `UNSUPPORTED` room row with
+  the current decoders (`structuralCheck` + authorship). The room projector's boot runs it before its full re-fold
+  of every room. A row that becomes `VERIFIED` releases its descendants through the existing ancestry cascade, and the
+  projector re-folds on the verdict change.
+- GLOBAL needs nothing: the global fold re-reads every node on each fold.
+- The reprojector additionally rewrites `payload_type`, so a node stored as `UNSUPPORTED` gets its real type once
+  readable.
 - Bump `CURRENT_PROJECTION_VERSION` whenever a decoder is added — already the rule in message-storage.md §4.
 
 **Tests:** a stored `UNSUPPORTED` room event becomes `VERIFIED` after a simulated upgrade (a test decoder registered
@@ -109,7 +121,8 @@ for the kind) and its descendants become chainable; a GLOBAL equivalent.
   message list. Rooms of an `UNSUPPORTED` type are hidden from lists with an "update to open" entry. Single-line string
   resources.
 - `docs/message-storage.md` §2: replace "unreadable event bodies are rejected with `DECODE_FAILED`" and the `CALL` rule
-  with the three outcomes of spaces.md §C.10; §4: the reprojector re-judges.
+  with the three outcomes of spaces.md §C.10; §4: the reprojector rewrites `payload_type`; the engine's boot sweep
+  re-judges.
 - `docs/room events.md` §3 and `docs/global events.md` §4: the `UNSUPPORTED` verdict and that `REJECTED` covers only
   known kinds.
 - `docs/guide.md`: the verdict vocabulary.

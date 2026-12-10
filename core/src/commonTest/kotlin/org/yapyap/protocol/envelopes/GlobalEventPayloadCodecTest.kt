@@ -2,11 +2,17 @@ package org.yapyap.protocol.envelopes
 
 import kotlinx.coroutines.test.runTest
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
+import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.ByteWriter
 import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.identity.SigningPublicKey
-import kotlin.test.*
+import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
 
 class GlobalEventPayloadCodecTest {
 
@@ -183,5 +189,76 @@ class GlobalEventPayloadCodecTest {
         val ok = ByteArray(32) { 1 }
         val bytes = GlobalEventPayload.SetSignedPreKey(ok, ok).encode() + byteArrayOf(0)
         assertFailsWith<IllegalArgumentException> { GlobalEventPayload.SetSignedPreKey.decode(bytes) }
+    }
+
+    private val extensionBlock = byteArrayOf(0, 1, 0x40, 0x00, 0, 2, 7, 9)
+    private val unknownTags = listOf(WireExtension(0x4000, byteArrayOf(7, 9)))
+
+    private suspend fun everyKind(): List<GlobalEventPayload> {
+        val key = ByteArray(32) { 1 }
+        val device = sampleAddDevice(withSpk = true)
+        return listOf(
+            GlobalEventPayload.AddAccount(AccountId("acc"), key, "Name"),
+            device,
+            GlobalEventPayload.GrantAdmin(AccountId("acc")),
+            GlobalEventPayload.RemoveAdmin(AccountId("acc")),
+            GlobalEventPayload.RemoveAccount(AccountId("acc"), AccountId("next")),
+            GlobalEventPayload.RemoveDevice(device.deviceId),
+            GlobalEventPayload.SetSignedPreKey(key, key),
+        )
+    }
+
+    private fun GlobalEventPayload.unknownExtensions(): List<WireExtension> = when (this) {
+        is GlobalEventPayload.AddAccount -> unknownExtensions
+        is GlobalEventPayload.AddDevice -> unknownExtensions
+        is GlobalEventPayload.GrantAdmin -> unknownExtensions
+        is GlobalEventPayload.RemoveAdmin -> unknownExtensions
+        is GlobalEventPayload.RemoveAccount -> unknownExtensions
+        is GlobalEventPayload.RemoveDevice -> unknownExtensions
+        is GlobalEventPayload.SetSignedPreKey -> unknownExtensions
+        is GlobalEventPayload.Unknown -> error("not a known kind")
+    }
+
+    @Test
+    fun decode_unknownKindByte_yieldsUnknownThatEncodesBack() {
+        val bytes = byteArrayOf(0x55, 1, 2, 3)
+
+        val decoded = GlobalEventPayload.decode(bytes)
+
+        assertIs<GlobalEventPayload.Unknown>(decoded)
+        assertEquals(0x55.toByte(), decoded.kindWire)
+        assertContentEquals(bytes, decoded.encode())
+        assertEquals(GlobalEventPayload.Unknown(0x55, bytes), decoded)
+    }
+
+    @Test
+    fun decode_bodyWithUnknownExtensions_roundTripsByteForByte() = runTest {
+        everyKind().forEach { event ->
+            val bytes = event.encode() + extensionBlock
+
+            val decoded = GlobalEventPayload.decode(bytes)
+
+            assertContentEquals(bytes, decoded.encode(), event::class.simpleName)
+            assertEquals(unknownTags, decoded.unknownExtensions(), event::class.simpleName)
+        }
+    }
+
+    @Test
+    fun decode_bodyWithoutExtensionBlock_hasNoUnknownExtensions() = runTest {
+        everyKind().forEach { event ->
+            val decoded = GlobalEventPayload.decode(event.encode())
+
+            assertEquals(emptyList(), decoded.unknownExtensions(), event::class.simpleName)
+            assertContentEquals(event.encode(), decoded.encode(), event::class.simpleName)
+        }
+    }
+
+    @Test
+    fun decode_explicitEmptyExtensionBlock_fails() = runTest {
+        everyKind().forEach { event ->
+            assertFailsWith<IllegalArgumentException>(event::class.simpleName) {
+                GlobalEventPayload.decode(event.encode() + byteArrayOf(0, 0))
+            }
+        }
     }
 }

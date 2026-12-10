@@ -51,4 +51,12 @@ internal interface DagEngine {
      * per message whose state actually changed and emits each to [verificationStateChanges].
      */
     suspend fun reverifyAllPending(): List<VerificationStateChange>
+
+    /**
+     * Judges every UNSUPPORTED room message again with this version's decoders (boot sweep after an
+     * upgrade, docs/spaces/spaces.md §C.10): one this version now reads becomes VERIFIED, PENDING or
+     * REJECTED, and what was built on it may become chainable. GLOBAL is left to the global fold,
+     * which re-reads every node. Returns and emits each change like [reverifyAllPending].
+     */
+    suspend fun reverifyAllUnsupported(): List<VerificationStateChange>
 }

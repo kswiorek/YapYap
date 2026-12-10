@@ -49,6 +49,10 @@ import kotlin.uuid.Uuid
  * messaging and dag tests can reuse them instead of duplicating private copies.
  */
 
+/** Mirrors the render predicate `verification_state NOT IN ('REJECTED', 'UNSUPPORTED')`. */
+private fun VerificationState.isHidden(): Boolean =
+    this == VerificationState.REJECTED || this == VerificationState.UNSUPPORTED
+
 internal class FakeMessageRepository : MessageRepository {
     val byId = mutableMapOf<MessageId, StoredMessage>()
     private val parentIds = mutableMapOf<MessageId, MutableList<MessageId>>()
@@ -168,30 +172,6 @@ internal class FakeMessageRepository : MessageRepository {
             row.payload.roomId == roomId && parentId in parentIds[row.payload.messageId].orEmpty()
         }
 
-    override suspend fun findMessagesInRoomPageDesc(
-        roomId: RoomId,
-        limit: Int,
-        cursor: MessageCursor?
-    ): List<StoredMessage> {
-        val all = byId.values
-            .filter { it.payload.roomId == roomId && it.verificationState != VerificationState.REJECTED }
-            .sortedWith(
-                compareByDescending<StoredMessage> { it.payload.createdAt }
-                    .thenByDescending { it.payload.messageId }
-            )
-        val filtered = if (cursor == null) {
-            all
-        } else {
-            all.filter { row ->
-                val rowCreated = row.payload.createdAt
-                val rowId = row.payload.messageId
-                rowCreated < cursor.createdAt ||
-                        (rowCreated == cursor.createdAt && rowId < cursor.messageId)
-            }
-        }
-        return filtered.take(limit)
-    }
-
     override suspend fun findAllInRoom(roomId: RoomId): List<StoredMessage> =
         byId.values
             .filter { it.payload.roomId == roomId }
@@ -290,14 +270,14 @@ internal class FakeMessageRepository : MessageRepository {
     private suspend fun renderableRows(roomId: RoomId): List<StoredMessage> =
         byId.values.filter { row ->
             row.payload.roomId == roomId &&
-                    row.verificationState != VerificationState.REJECTED &&
+                    !row.verificationState.isHidden() &&
                     isVisible(roomId, row.payload.senderAccountId, row.payload.messageId)
         }
 
     override suspend fun isRenderable(roomId: RoomId, messageId: MessageId): Boolean {
         val row = byId[messageId] ?: return false
         if (row.payload.roomId != roomId) return false
-        if (row.verificationState == VerificationState.REJECTED) return false
+        if (row.verificationState.isHidden()) return false
         return isVisible(roomId, row.payload.senderAccountId, messageId)
     }
 
@@ -337,7 +317,7 @@ internal class FakeMessageRepository : MessageRepository {
         for (row in byId.values) {
             val document = MessageProjection.of(row.payload).searchDocument ?: continue
             if (roomId != null && row.payload.roomId != roomId) continue
-            if (row.verificationState == VerificationState.REJECTED) continue
+            if (row.verificationState.isHidden()) continue
             if (!isVisible(row.payload.roomId, row.payload.senderAccountId, row.payload.messageId)) continue
             val words = MessageSearchQuery.terms("${document.body} ${document.threadName.orEmpty()} ${document.fileNames}")
                 
@@ -385,6 +365,14 @@ internal class FakeMessageRepository : MessageRepository {
 
     override suspend fun findAllPending(): List<StoredMessage> =
         byId.values.filter { it.verificationState == VerificationState.PENDING }.toList()
+
+    override suspend fun findAllUnsupportedInRooms(): List<StoredMessage> =
+        byId.values
+            .filter { it.verificationState == VerificationState.UNSUPPORTED && it.payload.roomId != RoomId.GLOBAL }
+            .toList()
+
+    override suspend fun hasUnsupported(roomId: RoomId): Boolean =
+        byId.values.any { it.payload.roomId == roomId && it.verificationState == VerificationState.UNSUPPORTED }
 }
 
 /**

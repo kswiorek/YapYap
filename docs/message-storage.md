@@ -45,19 +45,26 @@ allocated, and the body decoder must consume exactly `bodyLength` bytes.
 
 ### Bodies this device cannot read
 
-A format-1 `TEXT` node whose body version is newer than this device knows is not refused: its header is
-readable, so it is stored, verified, placed in the DAG, advertised and served like any other node, as
-`DagPayload.Opaque` with `decode_state = 'UNREADABLE'`. The GUI shows it as a message from a newer version. When
-an upgrade adds the decoder, reprojection (§4) turns it into a real message.
+The frame, header and signature of a node are always readable; if the frame itself does not parse, the packet is
+refused with `DECODE_FAILED`. Otherwise a body this device cannot read has one of three outcomes:
+
+1. **Content the fold never reads** (`TEXT`, `CALL`) with an unknown body version is stored as `DagPayload.Opaque`
+   with `decode_state = 'UNREADABLE'`, `VERIFIED` and chainable, advertised and served like any other node. Only
+   `TEXT` shows in the GUI as a message from a newer version; an unreadable `CALL` renders nothing. When an upgrade
+   adds the decoder, reprojection (§4) turns it into a real row.
+2. **Anything the fold may read** gets the verdict `UNSUPPORTED`: an event node of an unknown kind
+   (`GlobalEventPayload.Unknown` / `RoomEventPayload.Unknown`) or body version, read only in its own DAG (`GLOBAL_EVENT`
+   in GLOBAL, `ROOM_EVENT` in a room), and a node of an unknown type byte (`Opaque` with the local-only
+   `DagPayloadType.UNSUPPORTED`; the stored bytes keep the real type byte). Its header and signature are still judged:
+   a forgery stays `REJECTED` and an unknown author `PENDING`. An `UNSUPPORTED` node is stored, advertised and served,
+   never folded, never chainable and never rendered; its descendants stay ancestry-incomplete, like the children of a
+   `PENDING` node ([`room events.md`](room%20events.md) §3). Its `decode_state` is `UNREADABLE`, event nodes of an
+   unknown kind included.
+3. **`REJECTED`** stays for proven forgery and for malformed bytes of a kind and body version this device knows.
 
 An unreadable message's thread placement is unknown: only the frozen header is readable, so its `thread_root`
 is null and it shows in the main chat, even if its author posted it inside a thread. It moves into its thread
 when an upgrade makes it readable and reprojection (§4) rewrites the row.
-
-Unreadable **event** bodies (`GLOBAL_EVENT`, `ROOM_EVENT`) are still rejected with `DECODE_FAILED`: folding
-around an event the device cannot interpret could silently change identity or membership state. So are unknown
-`CALL` body versions (a call log entry, [`av/design.md`](av/design.md) §6): shown as a message from a newer
-version it would mislead, and it carries nothing a device needs beyond the header.
 
 ## 3. Transient bytes
 
@@ -85,7 +92,11 @@ plus `message_attachments` and `message_fts` (§5).
   behind. They never try to decode blobs.
 - At node start the `MessageReprojector` (orchestrator, started by the node graph before the router) re-decodes every row with
   `projection_version < CURRENT_PROJECTION_VERSION` in batches, one transaction per batch, and rewrites its
-  projected columns, attachments and search rows. It runs in the background; rows it has not reached yet keep
+  projected columns (including `payload_type`, so a node stored as `UNSUPPORTED` gets its real type once readable),
+  attachments and search rows. It does not judge verdicts: re-judging `UNSUPPORTED` room rows after an upgrade is the
+  DAG engine's boot sweep (`reverifyAllUnsupported()`, run by the room projector's boot before its re-fold); the global
+  fold re-reads
+  every node on each fold. It runs in the background; rows it has not reached yet keep
   their old projection. A row whose bytes do not decode is logged and left alone (store-don't-drop); the scan pages
   by `message_id`, so it moves past such a row instead of looping on it. Rows ingested after start are written at
   the current version, so the scan never races ingest.

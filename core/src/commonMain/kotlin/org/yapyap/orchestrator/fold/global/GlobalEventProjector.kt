@@ -386,7 +386,7 @@ internal class DefaultGlobalEventProjector(
             event = LogEvent.MESSAGE_APPENDED,
             message = "Global events published to the control DAG",
             fields = mapOf(
-                "eventKinds" to events.map { it.kind },
+                "eventKinds" to events.map { it::class.simpleName },
                 "nodeCount" to nodes.size,
             ),
         )
@@ -464,8 +464,9 @@ internal class DefaultGlobalEventProjector(
     }
 
     /**
-     * Storage→core adapter: decodes one row; null event = proven forgery (the core
-     * assigns REJECTED). Id-derivation is precomputed here.
+     * Storage→core adapter: decodes one row. A node this version cannot read is unsupported
+     * (the core assigns UNSUPPORTED); otherwise a null event = proven forgery (the core assigns
+     * REJECTED). Id-derivation is precomputed here.
      */
     private suspend fun foldNodeOf(row: StoredMessage): FoldNode {
         val payload = row.payload
@@ -481,7 +482,13 @@ internal class DefaultGlobalEventProjector(
             is GlobalEventPayload.AddDevice ->
                 cryptoProvider.peerIdFromPublicKey(SigningPublicKey(event.signingPublicKey)) == event.deviceId
 
-            else -> true
+            is GlobalEventPayload.GrantAdmin,
+            is GlobalEventPayload.RemoveAdmin,
+            is GlobalEventPayload.RemoveAccount,
+            is GlobalEventPayload.RemoveDevice,
+            is GlobalEventPayload.SetSignedPreKey,
+            is GlobalEventPayload.Unknown,
+            null -> true
         }
         return FoldNode(
             id = payload.messageId,
@@ -489,9 +496,9 @@ internal class DefaultGlobalEventProjector(
             senderAccountId = payload.senderAccountId,
             prevIds = payload.prevIds,
             authorSignature = payload.authorSignature,
-            signingBytes = (payload as? DagPayload.GlobalEvent)?.signedBytes()
-                ?: ByteArray(0),
+            signingBytes = payload.signedBytes(),
             event = event,
+            unsupported = (payload is DagPayload.Opaque && payload.foldRelevant) || event is GlobalEventPayload.Unknown,
             derivationOk = derivationOk,
         )
     }

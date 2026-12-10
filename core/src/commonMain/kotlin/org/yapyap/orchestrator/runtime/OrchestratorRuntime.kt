@@ -176,6 +176,9 @@ internal class DefaultOrchestratorRuntime(
     override val rooms = DefaultRoomService(
         projector = roomEventProjector,
         roomRepository = roomRepository,
+        messageRepository = messageRepository,
+        pipeline = pipeline,
+        dagEngine = dagEngine,
         identityReader = identityReader,
         localIdentity = localIdentity,
     )

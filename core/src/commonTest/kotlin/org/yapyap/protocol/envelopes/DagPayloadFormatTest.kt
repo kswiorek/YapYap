@@ -62,6 +62,18 @@ class DagPayloadFormatTest {
         authorSignature = signature,
     )
 
+    private fun call() = DagPayload.Call(
+        messageId = MessageId(Uuid.parse("00000000-0000-0000-0000-0000000000c7")),
+        roomId = RoomId(Uuid.parse("00000000-0000-0000-0000-0000000000c3")),
+        senderAccountId = account,
+        authorDeviceId = device,
+        prevIds = listOf(parent),
+        createdAt = at,
+        change = CallChange.JOINED,
+        boundary = true,
+        authorSignature = signature,
+    )
+
     private fun allTypes(): List<DagPayload> = listOf(text(), globalEvent(), roomEvent())
 
     private fun signatureFieldSize(): Int =
@@ -145,12 +157,55 @@ class DagPayloadFormatTest {
     }
 
     @Test
-    fun decode_eventWithUnknownBodyVersion_fails() {
+    fun decode_textWithUnknownBodyVersion_isNotFoldRelevant() {
+        val decoded = decodeNode<DagPayload.Opaque>(text().encodeNode(bodyVersion = 2, body = byteArrayOf(1)))
+
+        assertEquals(false, decoded.foldRelevant)
+    }
+
+    @Test
+    fun decode_eventWithUnknownBodyVersion_becomesFoldRelevantOpaque() {
         for (node in listOf(globalEvent(), roomEvent())) {
             val bytes = node.encodeNode(bodyVersion = 2, body = byteArrayOf(1, 2))
 
-            assertFailsWith<IllegalArgumentException>("${node.payloadType}") { DagPayload.decode(bytes) }
+            val decoded = decodeNode<DagPayload.Opaque>(bytes)
+
+            assertEquals(node.payloadType, decoded.payloadType, "${node.payloadType}")
+            assertEquals(true, decoded.foldRelevant, "${node.payloadType}")
+            assertEquals(2, decoded.bodyVersion)
+            assertContentEquals(bytes, decoded.encode())
         }
+    }
+
+    @Test
+    fun decode_globalEventWithUnknownBodyVersionInARoom_isNotFoldRelevant() {
+        val bytes = globalEvent().encodeNode(bodyVersion = 2, body = byteArrayOf(1), inRoom = RoomId(Uuid.random()))
+
+        val decoded = decodeNode<DagPayload.Opaque>(bytes)
+
+        assertEquals(DagPayloadType.GLOBAL_EVENT, decoded.payloadType)
+        assertEquals(false, decoded.foldRelevant)
+    }
+
+    @Test
+    fun decode_roomEventWithUnknownBodyVersionInGlobal_isNotFoldRelevant() {
+        val bytes = roomEvent().encodeNode(bodyVersion = 2, body = byteArrayOf(1), inRoom = RoomId.GLOBAL)
+
+        val decoded = decodeNode<DagPayload.Opaque>(bytes)
+
+        assertEquals(DagPayloadType.ROOM_EVENT, decoded.payloadType)
+        assertEquals(false, decoded.foldRelevant)
+    }
+
+    @Test
+    fun decode_callWithUnknownBodyVersion_becomesOpaqueThatIsNotFoldRelevant() {
+        val bytes = call().encodeNode(bodyVersion = 2, body = byteArrayOf(0, 0))
+
+        val decoded = decodeNode<DagPayload.Opaque>(bytes)
+
+        assertEquals(DagPayloadType.CALL, decoded.payloadType)
+        assertEquals(false, decoded.foldRelevant)
+        assertContentEquals(bytes, decoded.encode())
     }
 
     @Test
@@ -182,11 +237,20 @@ class DagPayloadFormatTest {
     }
 
     @Test
-    fun decode_unknownTypeByte_fails() {
-        for (value in listOf(0, 5, 0x10)) {
+    fun decode_unknownTypeByte_becomesFoldRelevantOpaqueWithVerbatimBytes() {
+        for (value in listOf(0, 5, 0x10, 0x7F)) {
             val bytes = text().encode().also { it[2] = value.toByte() }
 
-            assertFailsWith<IllegalStateException>("type $value") { DagPayload.decode(bytes) }
+            val decoded = decodeNode<DagPayload.Opaque>(bytes)
+
+            assertEquals(DagPayloadType.UNSUPPORTED, decoded.payloadType, "type $value")
+            assertEquals(true, decoded.foldRelevant, "type $value")
+            assertContentEquals(bytes, decoded.encode(), "type $value")
+            assertContentEquals(
+                bytes.copyOfRange(0, bytes.size - signatureFieldSize()),
+                decoded.signedBytes(),
+                "type $value"
+            )
         }
     }
 

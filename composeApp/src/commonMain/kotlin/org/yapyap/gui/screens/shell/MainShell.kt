@@ -246,9 +246,10 @@ private fun ShellContent(
     val accountMap = remember(accounts) { accounts.associateBy { it.accountId } }
 
     val unknownUser = stringResource(Res.string.room_unknown_user)
-    val roomRefs = remember(items) { items.map { RoomCandidate(it.details.roomId, it.title) } }
+    val roomRefs = remember(items) { items.filter { it.openable }.map { RoomCandidate(it.details.roomId, it.title) } }
     var selectedId by remember { mutableStateOf<RoomId?>(null) }
-    val selectedItem = remember(items, selectedId) { items.firstOrNull { it.details.roomId == selectedId } }
+    val selectedItem =
+        remember(items, selectedId) { items.firstOrNull { it.openable && it.details.roomId == selectedId } }
     val selected = selectedItem?.details?.roomId
     val mentionMembers = remember(selectedItem, names, unknownUser) {
         selectedItem?.details?.members.orEmpty().filter { it.status == RoomMemberStatus.ACTIVE }
@@ -566,6 +567,7 @@ private fun ShellContent(
                                         chatPrefs = prefs.chat,
                                         mentionMembers = mentionMembers,
                                         roomRefs = roomRefs,
+                                        newerContent = selectedItem.details.hasNewerContent,
                                         trailingOverlay = {
                                             if (!wide && showRight) {
                                                 Box(

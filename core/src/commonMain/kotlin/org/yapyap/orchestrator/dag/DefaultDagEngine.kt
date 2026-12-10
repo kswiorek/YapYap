@@ -357,7 +357,9 @@ internal class DefaultDagEngine(
         if (payload.roomId == RoomId.GLOBAL) {
             return VerificationState.PENDING
         }
-        return structuralCheck(payload) ?: when (signatureProvider.classifyMessageAuthorship(
+        val structural = structuralCheck(payload)
+        if (structural == VerificationState.REJECTED) return structural
+        val authorship = when (signatureProvider.classifyMessageAuthorship(
             accountId = payload.senderAccountId,
             authorDeviceId = payload.authorDeviceId,
             signedBytes = payload.signedBytes(),
@@ -367,16 +369,25 @@ internal class DefaultDagEngine(
             AuthorshipOutcome.INVALID -> VerificationState.REJECTED
             AuthorshipOutcome.UNKNOWN_AUTHOR -> VerificationState.PENDING
         }
+        // The header and signature of an unreadable node are readable: a forgery stays REJECTED and an
+        // unknown author PENDING; only an authentic node waits as UNSUPPORTED.
+        return if (structural == VerificationState.UNSUPPORTED && authorship == VerificationState.VERIFIED) {
+            structural
+        } else {
+            authorship
+        }
     }
 
     /**
-     * Message-local structural rules (§3): only `RoomCreated` may claim genesis
-     * position, its bytes must decode, and its `roomId` must match the
-     * self-certifying derivation. A non-genesis `RoomCreated` fails the
-     * derivation check on its own — no extra rule. Returns the sticky
-     * `REJECTED` verdict, or null when authorship decides.
+     * Message-local structural rules (§3): a node the room fold may read but this version cannot
+     * is `UNSUPPORTED` (docs/spaces/spaces.md §C.10) — before any other rule, since a genesis of a
+     * newer kind cannot be judged either; only `RoomCreated` may claim genesis position, a known
+     * kind's bytes must decode, and its `roomId` must match the self-certifying derivation. A
+     * non-genesis `RoomCreated` fails the derivation check on its own — no extra rule. Returns
+     * `REJECTED` (final), `UNSUPPORTED` (final once authorship holds), or null when authorship decides.
      */
     private suspend fun structuralCheck(payload: DagPayload): VerificationState? {
+        if (payload is DagPayload.Opaque && payload.foldRelevant) return VerificationState.UNSUPPORTED
         if (payload !is DagPayload.RoomEvent) {
             return if (payload.prevIds.isEmpty()) VerificationState.REJECTED else null
         }
@@ -385,6 +396,7 @@ internal class DefaultDagEngine(
         } catch (_: RuntimeException) {
             return VerificationState.REJECTED
         }
+        if (event is RoomEventPayload.Unknown) return VerificationState.UNSUPPORTED
         if (event !is RoomEventPayload.RoomCreated && payload.prevIds.isEmpty()) {
             return VerificationState.REJECTED
         }
@@ -410,6 +422,14 @@ internal class DefaultDagEngine(
         return changes
     }
 
+    override suspend fun reverifyAllUnsupported(): List<VerificationStateChange> {
+        val changes = mutex.withLock {
+            messageRepository.findAllUnsupportedInRooms().mapNotNull { reverify(it) }
+        }
+        emitVerificationChanges(changes)
+        return changes
+    }
+
     /**
      * Re-evaluates a stored [org.yapyap.orchestrator.store.StoredMessage] under current identity
      * state. Returns a [VerificationStateChange] only if its state actually changed, otherwise null
@@ -421,12 +441,16 @@ internal class DefaultDagEngine(
         if (newState == row.verificationState) return null
 
         messageRepository.updateVerificationState(payload.messageId, newState)
-        // Children born incomplete off a PENDING parent may now complete (rooms only).
-        if (row.verificationState == VerificationState.PENDING &&
-            newState == VerificationState.VERIFIED &&
+        // Children born incomplete off a PENDING or UNSUPPORTED parent may now complete (rooms only).
+        if (newState == VerificationState.VERIFIED &&
             payload.roomId != RoomId.GLOBAL
         ) {
-            refreshAncestryDown(payload.messageId, mutableSetOf())
+            val refreshed = mutableSetOf<MessageId>()
+            refreshAncestryDown(payload.messageId, refreshed)
+            // The node's own flag was already set at ingest, so only its children need the cascade.
+            for (child in messageRepository.findChildrenInRoom(payload.messageId, payload.roomId)) {
+                refreshAncestryDown(child.payload.messageId, refreshed)
+            }
         }
         return VerificationStateChange(
             messageId = payload.messageId,

@@ -113,6 +113,13 @@ the information a verdict would.
 | `AddAdmin`     | target account id                                         | Admin-gated (seal-subject)                                                                                                                                                                                                     |
 | `RemoveAdmin`  | target account id                                         | Admin-gated (seal-subject); owner irrevocable                                                                                                                                                                                  |
 
+Every room event body ends in an optional `WireExtensions` block (an empty block is not written; a body ending where
+it would start reads as empty; a present block holds at least one entry). Each kind keeps unknown tags
+(`unknownExtensions`) and re-encodes them. An unknown room type value decodes to the local-only
+`RoomType.UNSUPPORTED`: the room folds normally, the GUI hides it behind an "update to open" entry, and this device
+never builds one. `RoomType.UNKNOWN` (the provisional pre-genesis marker) is local-only too; local-only values are
+never written and never matched on decode.
+
 Codec style mirrors `SystemPayload`/`GlobalEventPayload`: sealed interface, kind byte,
 encode/decode per type, carried inside a new `DagPayload.RoomEvent` variant (`DagPayloadType.ROOM_EVENT(3)`).
 Protocol note: old nodes fail decode on the new payload
@@ -131,14 +138,28 @@ verify against *foreign* state — the GLOBAL projection, already committed, una
 the room's ingest. So the engine is the **sole verdict writer for every room message**
 (`Text` and `RoomEvent` alike), at ingest:
 
-| Crypto + structure (engine, at ingest)                                 | Verdict                               |
-|------------------------------------------------------------------------|---------------------------------------|
-| undecodable `RoomEvent` bytes / wrong payload type                     | `REJECTED` (never flips)              |
-| non-`RoomCreated` with `prevIds == []` (forged genesis structure)      | `REJECTED` (never flips)              |
-| `roomId` derivation mismatch on the `RoomCreated` node                 | `REJECTED` (never flips)              |
-| bad signature / binding mismatch (`classifyMessageAuthorship` INVALID) | `REJECTED` (never flips)              |
-| author device unknown globally (`UNKNOWN_AUTHOR`)                      | `PENDING` (reverify on `DeviceAdded`) |
-| authentic                                                              | `VERIFIED`                            |
+| Crypto + structure (engine, at ingest)                                              | Verdict                                 |
+|-------------------------------------------------------------------------------------|-----------------------------------------|
+| undecodable `RoomEvent` bytes of a known kind and body version / wrong payload type | `REJECTED` (never flips)                |
+| non-`RoomCreated` with `prevIds == []` (forged genesis structure)                   | `REJECTED` (never flips)                |
+| `roomId` derivation mismatch on the `RoomCreated` node                              | `REJECTED` (never flips)                |
+| bad signature / binding mismatch (`classifyMessageAuthorship` INVALID)              | `REJECTED` (never flips)                |
+| author device unknown globally (`UNKNOWN_AUTHOR`)                                   | `PENDING` (reverify on `DeviceAdded`)   |
+| authentic, but an unknown event kind or body version, or unknown node type byte     | `UNSUPPORTED` (re-judged after upgrade) |
+| authentic                                                                           | `VERIFIED`                              |
+
+`UNSUPPORTED` comes from the engine's `structuralCheck` before the genesis rule, but authorship still decides: a node
+this device cannot fully read where the fold might read it (spaces.md §C.10) is judged on its readable header and
+signature, so a forgery is `REJECTED` and an unknown author `PENDING`, and only an authentic node is `UNSUPPORTED`.
+Relevance is per DAG: a room reads only `ROOM_EVENT` nodes, so an unreadable `GLOBAL_EVENT` in a room is judged by
+authorship alone. An `UNSUPPORTED` node is stored, advertised and served, never folded, never chainable and never
+rendered; its descendants are born incomplete like the children of a `PENDING` node, with no gap rows. `REJECTED`
+covers only kinds and body versions this device knows, plus forgeries. A boot sweep
+(`DagEngine.reverifyAllUnsupported()`, run by the room projector's boot before its full re-fold of every room)
+re-classifies every `UNSUPPORTED` row with the current decoders; a row that becomes `VERIFIED` releases its descendants
+through the ancestry cascade and the room projector re-folds on the verdict change. Content the fold never reads
+(`Text`, `Call`) with an unknown body version is
+`UNREADABLE`, `VERIFIED` and chainable (message-storage.md §2).
 
 The `RoomEvent` additions to the engine's existing `Text` classification are all
 message-local: decode the event bytes (the engine already reads the kind byte for the

@@ -20,7 +20,8 @@ import kotlin.uuid.Uuid
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TaskbarBadgeControllerTest {
-    private val room = RoomDetails(RoomId(Uuid.random()), "General", RoomType.TEXT_CHANNEL, emptyList())
+    private val room =
+        RoomDetails(RoomId(Uuid.random()), "General", RoomType.TEXT_CHANNEL, emptyList(), hasNewerContent = false)
     private val someone = AccountId("someone")
 
     private class RecordingTaskbarBadge : TaskbarBadge {

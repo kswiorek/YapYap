@@ -79,4 +79,21 @@ internal object WireExtensions {
             WireExtension(tag, reader.readBytes(length))
         }
     }
+
+    /**
+     * Writes the closing block of a record body, only when [known] and [unknown] hold an entry:
+     * an empty block is not written, so a record without extensions keeps its earlier bytes.
+     */
+    fun writeTrailing(writer: ByteWriter, known: List<WireExtension>, unknown: List<WireExtension>) {
+        if (known.isNotEmpty() || unknown.isNotEmpty()) write(writer, known, unknown)
+    }
+
+    /**
+     * Reads the closing block of a record body. A body that ends here has no block; a present
+     * block holds at least one entry, since an empty one is never written.
+     */
+    fun readTrailing(reader: ByteReader): List<WireExtension> {
+        if (reader.remaining == 0) return emptyList()
+        return read(reader).also { require(it.isNotEmpty()) { "an empty extension block is never written" } }
+    }
 }

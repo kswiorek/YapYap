@@ -42,6 +42,7 @@ import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.orchestrator.store.MessageSearchQuery
 import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.DagPayloadType
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberStatus
@@ -723,11 +724,16 @@ internal class DefaultMessagingService(
             threadName = threadName,
         )
 
-        is DagPayload.Opaque -> MessageDisplayItem.Unreadable(
-            messageId = messageId,
-            accountId = senderAccountId,
-            timestamp = createdAt,
-        )
+            // Only an unreadable TEXT is a placeholder in the transcript; any other opaque node is not content.
+            is DagPayload.Opaque -> if (payloadType == DagPayloadType.TEXT) {
+                MessageDisplayItem.Unreadable(
+                    messageId = messageId,
+                    accountId = senderAccountId,
+                    timestamp = createdAt,
+                )
+            } else {
+                null
+            }
 
             // A call node is not a message: only a main chat shows it, through [toCallItem].
             is DagPayload.Call -> null

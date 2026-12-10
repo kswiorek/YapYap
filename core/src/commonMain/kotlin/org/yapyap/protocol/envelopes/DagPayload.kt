@@ -90,8 +90,8 @@ internal sealed interface DagPayload : MessagePayload {
         const val LAYOUT_OVERHEAD_BYTES: Int = 1 + 1 + 4
 
         /**
-         * A `TEXT` node whose body version is unknown becomes an [Opaque]
-         * node; an unknown body version of an event node fails decode.
+         * A node this device cannot read becomes an [Opaque] node: an unknown body version of any
+         * type, or an unknown type byte ([DagPayloadType.UNSUPPORTED]).
          */
         fun decode(bytes: ByteArray): DagPayload {
             val frame = DagFrame.read(bytes)
@@ -100,6 +100,7 @@ internal sealed interface DagPayload : MessagePayload {
                 DagPayloadType.GLOBAL_EVENT -> GlobalEvent.decode(frame)
                 DagPayloadType.ROOM_EVENT -> RoomEvent.decode(frame)
                 DagPayloadType.CALL -> Call.decode(frame)
+                DagPayloadType.UNSUPPORTED -> Opaque.decode(frame)
             }
         }
     }
@@ -197,9 +198,6 @@ internal sealed interface DagPayload : MessagePayload {
                 return MessageId(Uuid.fromByteArray(value))
             }
 
-            /** Body versions this device reads; a newer one makes the node an [Opaque]. */
-            private fun readsBodyVersion(version: Int): Boolean = version == CURRENT_BODY_VERSION
-
             internal fun decode(frame: DagFrame): DagPayload {
                 if (!readsBodyVersion(frame.bodyVersion)) return Opaque.decode(frame)
                 val body = readBodyV1(frame.body)
@@ -282,9 +280,12 @@ internal sealed interface DagPayload : MessagePayload {
     }
 
     /**
-     * A `TEXT` node whose body version this device does not know (docs/message-storage.md §2). Its
-     * header is readable, so it is stored, verified, placed in the DAG, advertised and served like any
-     * other node; folds ignore it like [Text], and the GUI shows it as a message from a newer version.
+     * A node whose body this device cannot read: an unknown body version of a known type, or an unknown
+     * type ([DagPayloadType.UNSUPPORTED]). Its header is readable, so its content stays `VERIFIED` and
+     * chainable: it is stored, verified, placed in the DAG, advertised and served like any other node.
+     * [foldRelevant] says whether a fold may need the body: such a node gets the `UNSUPPORTED` verdict
+     * from the engine / global fold instead of being ignored. Only a `TEXT` node shows the
+     * "newer version" placeholder in the GUI.
      * It exists only decoded: [encode] and [signedBytes] are the received bytes, and it is never
      * re-signed ([withSignature] throws). Equality is received-bytes equality: unlike the field-equal
      * node types, its fields are only the readable header, so the bytes are the only complete identity it has.
@@ -296,12 +297,24 @@ internal sealed interface DagPayload : MessagePayload {
         override val authorDeviceId: PeerId,
         override val prevIds: List<MessageId>,
         override val createdAt: Instant,
+        override val payloadType: DagPayloadType,
         val bodyVersion: Int,
         override val authorSignature: ByteArray?,
         receivedBytes: ByteArray,
         signedLength: Int,
     ) : DagPayload {
-        override val payloadType: DagPayloadType = DagPayloadType.TEXT
+        /**
+         * Whether the fold of this node's DAG may read the body. `TEXT` and `CALL` content is never read;
+         * an event is read only in its own DAG (`GLOBAL_EVENT` in GLOBAL, `ROOM_EVENT` in a room) — elsewhere
+         * it is judged by its header alone, as when readable; an unknown type may be read anywhere.
+         */
+        val foldRelevant: Boolean
+            get() = when (payloadType) {
+                DagPayloadType.TEXT, DagPayloadType.CALL -> false
+                DagPayloadType.GLOBAL_EVENT -> roomId == RoomId.GLOBAL
+                DagPayloadType.ROOM_EVENT -> roomId != RoomId.GLOBAL
+                DagPayloadType.UNSUPPORTED -> true
+            }
 
         private val received = ReceivedBytes(receivedBytes, signedLength)
 
@@ -326,6 +339,7 @@ internal sealed interface DagPayload : MessagePayload {
                     authorDeviceId = header.authorDeviceId,
                     prevIds = header.prevIds,
                     createdAt = header.createdAt,
+                    payloadType = frame.type,
                     bodyVersion = frame.bodyVersion,
                     authorSignature = tail.signature,
                     receivedBytes = frame.bytes,
@@ -483,7 +497,8 @@ internal sealed interface DagPayload : MessagePayload {
         override fun encodeForAuthorSigning(): ByteArray = encodeNode(eventBodyBytes(eventBytes), withSignature = false)
 
         companion object {
-            internal fun decode(frame: DagFrame): GlobalEvent {
+            internal fun decode(frame: DagFrame): DagPayload {
+                if (!readsBodyVersion(frame.bodyVersion)) return Opaque.decode(frame)
                 val eventBytes = readEventBody(frame)
                 val tail = frame.readTail()
                 val header = frame.header
@@ -617,7 +632,8 @@ internal sealed interface DagPayload : MessagePayload {
                 return writer.toByteArray()
             }
 
-            internal fun decode(frame: DagFrame): RoomEvent {
+            internal fun decode(frame: DagFrame): DagPayload {
+                if (!readsBodyVersion(frame.bodyVersion)) return Opaque.decode(frame)
                 val eventBytes = readEventBody(frame)
                 val tail = frame.readTail()
                 val header = frame.header
@@ -714,10 +730,8 @@ internal sealed interface DagPayload : MessagePayload {
         }
 
         companion object {
-            internal fun decode(frame: DagFrame): Call {
-                require(frame.bodyVersion == DagPayload.CURRENT_BODY_VERSION) {
-                    "Unsupported ${frame.type.name} body version ${frame.bodyVersion}"
-                }
+            internal fun decode(frame: DagFrame): DagPayload {
+                if (!readsBodyVersion(frame.bodyVersion)) return Opaque.decode(frame)
                 val flags = frame.body.readByte().toInt() and 0xFF
                 require((flags and 0xFC) == 0) { "Unsupported CALL body flags $flags" }
                 val change = if ((flags and 0x01) != 0) CallChange.LEFT else CallChange.JOINED
@@ -818,13 +832,11 @@ private fun eventBodyBytes(eventBytes: ByteArray): ByteArray {
     return writer.toByteArray()
 }
 
-/** Reads an event node's body; a body version this device does not know fails decode. */
-private fun readEventBody(frame: DagFrame): ByteArray {
-    require(frame.bodyVersion == DagPayload.CURRENT_BODY_VERSION) {
-        "Unsupported ${frame.type.name} body version ${frame.bodyVersion}"
-    }
-    return frame.body.readByteArray()
-}
+/** Body versions this device reads; any other makes the node an [DagPayload.Opaque]. */
+private fun readsBodyVersion(version: Int): Boolean = version == DagPayload.CURRENT_BODY_VERSION
+
+/** Reads an event node's body (body version 1). */
+private fun readEventBody(frame: DagFrame): ByteArray = frame.body.readByteArray()
 
 /**
  * Writes this node with the current format and body version: everything up to the signature field,

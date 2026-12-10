@@ -11,13 +11,17 @@ import org.yapyap.protocol.envelopes.RoomEventPayload
 import kotlin.uuid.Uuid
 
 /**
- * A stored message's authorship verdict, assigned by the DAG engine from crypto's
- * [org.yapyap.crypto.signature.AuthorshipOutcome]. PENDING (author not known yet) is
- * re-verified when the author's device becomes known.
+ * A stored message's verdict, assigned by the DAG engine (rooms) or the global fold (GLOBAL).
+ * PENDING (author not known yet) is re-verified when the author's device becomes known.
+ * UNSUPPORTED is a node the fold may read but this version cannot (an unknown event kind, an
+ * unknown body version of an event, an unknown node type; docs/spaces/spaces.md §C.10): stored,
+ * advertised and served, never folded and never chainable, and judged again after an upgrade.
+ * REJECTED is sticky: a proven forgery, or malformed bytes of a kind and version this device knows.
  */
 public enum class VerificationState {
     VERIFIED,
     PENDING,
+    UNSUPPORTED,
     REJECTED,
 }
 
@@ -67,6 +71,7 @@ internal data class RoomCreatedDraft(
     init {
         require(roomType != RoomType.GLOBAL_CONTROL) { "chat rooms must not use GLOBAL_CONTROL" }
         require(roomType != RoomType.UNKNOWN) { "room type UNKNOWN is local-only" }
+        require(roomType != RoomType.UNSUPPORTED) { "room type UNSUPPORTED is local-only" }
     }
 }
 

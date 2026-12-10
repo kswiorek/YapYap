@@ -140,6 +140,9 @@ Notes:
 
 - `RoomId.GLOBAL` is the control room (never listed). `RoomType.UNKNOWN` is a
   provisional marker — filter it until genesis folds (see `RoomService.rooms` docs).
+- `RoomType.UNSUPPORTED` is a room type from a newer version: the room folds, but the GUI hides it from lists
+  behind an "update to open" entry. `RoomDetails.hasNewerContent` is true while the room holds an `UNSUPPORTED`
+  node; the GUI shows "This room has content from a newer version — update to see it".
 - Invites travel as opaque bytes (`SetupResult.inviteBytes` → QR →
   `sponsorNewcomer(inviteBytes)`); undecodable bytes are refused as
   `MalformedInvite(MALFORMED_BYTES)`. The GUI never inspects invite contents.

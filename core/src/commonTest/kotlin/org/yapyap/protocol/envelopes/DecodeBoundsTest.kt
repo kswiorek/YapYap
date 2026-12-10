@@ -16,8 +16,8 @@ import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.uuid.Uuid
 import kotlin.time.Instant
+import kotlin.uuid.Uuid
 
 /** Count prefixes from the wire are bounded before anything is allocated: huge, negative and past-the-frame counts are decode errors. */
 class DecodeBoundsTest {
@@ -137,6 +137,22 @@ class DecodeBoundsTest {
                 RoomEventPayload.RoomCreated.decode(bytes.withIntAt(1, bad))
             }
         }
+    }
+
+    @Test
+    fun roomCreatedDecode_trailingBlockCountPastTheRemainingBytes_fails() {
+        val bytes =
+            RoomEventPayload.MemberAdd(AccountId("a")).encode() + byteArrayOf(0xff.toByte(), 0xff.toByte(), 0, 1)
+
+        assertFailsWith<IllegalArgumentException> { RoomEventPayload.MemberAdd.decode(bytes) }
+    }
+
+    @Test
+    fun globalEventDecode_trailingBlockCountPastTheRemainingBytes_fails() {
+        val bytes =
+            GlobalEventPayload.GrantAdmin(AccountId("a")).encode() + byteArrayOf(0xff.toByte(), 0xff.toByte(), 0, 1)
+
+        assertFailsWith<IllegalArgumentException> { GlobalEventPayload.GrantAdmin.decode(bytes) }
     }
 
     @Test

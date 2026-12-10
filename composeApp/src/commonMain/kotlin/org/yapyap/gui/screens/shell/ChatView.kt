@@ -68,6 +68,7 @@ import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.chat_dismiss
 import yapyap.composeapp.generated.resources.chat_empty_body
 import yapyap.composeapp.generated.resources.chat_jump_to_present
+import yapyap.composeapp.generated.resources.chat_newer_content
 import yapyap.composeapp.generated.resources.chat_not_sent
 import yapyap.composeapp.generated.resources.chat_retry
 import yapyap.composeapp.generated.resources.chat_sending
@@ -127,6 +128,8 @@ fun ChatView(
     callLines: Boolean = false,
     /** Whether the room has a call right now: its last logged call is still going. */
     callLive: Boolean = false,
+    /** Whether the room holds content only a newer app version can read. */
+    newerContent: Boolean = false,
 ) {
     val colors = yapColors
     val scope = rememberCoroutineScope()
@@ -259,6 +262,7 @@ fun ChatView(
                         onStartCall = onStartCall,
                     )
                     callStrip?.invoke()
+                    if (newerContent) NewerContentNotice()
                 }
             },
             empty = if (rows.isEmpty() && ui.pending.isEmpty() && ui.sends.isEmpty()) ({ EmptyRoom(title) }) else null,
@@ -408,6 +412,16 @@ private fun TypingIndicator(names: List<String>) {
             )
         }
     }
+}
+
+@Composable
+private fun NewerContentNotice() {
+    BasicText(
+        stringResource(Res.string.chat_newer_content),
+        style = yapType.bodyXs.copy(color = yapColors.warning),
+        modifier = Modifier.fillMaxWidth().background(yapColors.bgSurfaceHigh)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    )
 }
 
 @Composable

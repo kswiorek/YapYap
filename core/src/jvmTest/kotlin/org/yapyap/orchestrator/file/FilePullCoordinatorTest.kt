@@ -900,12 +900,6 @@ class FilePullCoordinatorTest {
         override suspend fun insertParent(messageId: MessageId, parentId: MessageId) = error("not used")
         override suspend fun findChildrenInRoom(parentId: MessageId, roomId: RoomId): List<StoredMessage> =
             error("not used")
-        override suspend fun findMessagesInRoomPageDesc(
-            roomId: RoomId,
-            limit: Int,
-            cursor: MessageCursor?
-        ): List<StoredMessage> = error("not used")
-
         override suspend fun renderableMessagesInRoom(
             roomId: RoomId,
             limit: Int,
@@ -956,6 +950,8 @@ class FilePullCoordinatorTest {
 
         override suspend fun findPendingByAuthor(deviceId: PeerId): List<StoredMessage> = error("not used")
         override suspend fun findAllPending(): List<StoredMessage> = error("not used")
+        override suspend fun findAllUnsupportedInRooms(): List<StoredMessage> = error("not used")
+        override suspend fun hasUnsupported(roomId: RoomId): Boolean = error("not used")
     }
 
     private class FakeRoomRepository(

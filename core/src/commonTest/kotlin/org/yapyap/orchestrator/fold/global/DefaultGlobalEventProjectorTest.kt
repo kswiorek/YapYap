@@ -23,6 +23,7 @@ import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.identity.IdentityReader
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.AccountRole
+import org.yapyap.protocol.ByteWriter
 import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.MessageId
@@ -33,6 +34,7 @@ import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.GlobalEventPayload
 import org.yapyap.protocol.envelopes.Invite
 import org.yapyap.protocol.envelopes.accountSignedDeviceBindingBytes
+import org.yapyap.protocol.envelopes.encodeNode
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
@@ -57,6 +59,7 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -147,6 +150,26 @@ private suspend fun globalNode(
         eventBytes = event.encode(),
     )
     return unsigned.withSignature(crypto.signDetached(SigningPrivateKey(signWith), unsigned.encodeForAuthorSigning()))
+}
+
+/**
+ * A node as a newer writer would send it: body version 2 (unreadable here), [inRoom] as its DAG, signed over the
+ * received bytes; [typeByte] replaces the node type when given.
+ */
+private suspend fun newerNode(
+    crypto: CryptoProvider,
+    author: TestDevice,
+    template: DagPayload,
+    inRoom: RoomId,
+    typeByte: Byte? = null,
+): DagPayload {
+    val unsigned = template.encodeNode(bodyVersion = 2, body = byteArrayOf(9), withSignature = false, inRoom = inRoom)
+    if (typeByte != null) unsigned[2] = typeByte
+    val signature = crypto.signDetached(SigningPrivateKey(author.signingPrivate), unsigned)
+    val out = ByteWriter(unsigned.size + signature.size + 8)
+    out.writeBytes(unsigned)
+    out.writeNullableByteArray(signature)
+    return DagPayload.decode(out.toByteArray())
 }
 
 private fun addAccountEvent(account: TestAccount): GlobalEventPayload.AddAccount =
@@ -1220,6 +1243,82 @@ class DefaultGlobalEventProjectorTest {
         }
         assertEquals(VerificationState.REJECTED, h.verdictOf(badSig.messageId))
         assertNull(h.identityRepo.getDeviceIdentity(pc.deviceId))
+    }
+
+    @Test
+    fun fold_eventOfUnknownKind_isUnsupportedAndNotFolded() = runTest {
+        val h = newHarness()
+        h.startIn(backgroundScope)
+        h.genesis()
+        runCurrent()
+
+        val unknown = globalNode(
+            crypto = h.crypto,
+            author = h.oldPhone,
+            prevIds = h.frontier(),
+            createdAt = epochSeconds(11_000L),
+            event = GlobalEventPayload.Unknown(0x7F, byteArrayOf(0x7F, 1, 2)),
+        )
+        h.store(unknown)
+        runCurrent()
+
+        assertEquals(VerificationState.UNSUPPORTED, h.verdictOf(unknown.messageId))
+    }
+
+    @Test
+    fun fold_globalEventWithUnknownBodyVersion_isUnsupported() = runTest {
+        val h = newHarness()
+        h.startIn(backgroundScope)
+        h.genesis()
+        runCurrent()
+        val template = globalNode(h.crypto, h.oldPhone, h.frontier(), epochSeconds(11_000L), addAccountEvent(h.account))
+
+        val node = newerNode(h.crypto, h.oldPhone, template, inRoom = RoomId.GLOBAL)
+        h.store(node)
+        runCurrent()
+
+        assertIs<DagPayload.Opaque>(node)
+        assertEquals(VerificationState.UNSUPPORTED, h.verdictOf(node.messageId))
+    }
+
+    @Test
+    fun fold_nodeOfUnknownType_isUnsupported() = runTest {
+        val h = newHarness()
+        h.startIn(backgroundScope)
+        h.genesis()
+        runCurrent()
+        val template = globalNode(h.crypto, h.oldPhone, h.frontier(), epochSeconds(11_000L), addAccountEvent(h.account))
+
+        val node = newerNode(h.crypto, h.oldPhone, template, inRoom = RoomId.GLOBAL, typeByte = 0x7F)
+        h.store(node)
+        runCurrent()
+
+        assertIs<DagPayload.Opaque>(node)
+        assertEquals(VerificationState.UNSUPPORTED, h.verdictOf(node.messageId))
+    }
+
+    @Test
+    fun fold_roomEventWithUnknownBodyVersionInGlobal_isRejected() = runTest {
+        val h = newHarness()
+        h.startIn(backgroundScope)
+        h.genesis()
+        runCurrent()
+        val template = DagPayload.RoomEvent(
+            messageId = MessageId(Uuid.random()),
+            roomId = RoomId(Uuid.random()),
+            senderAccountId = h.account.accountId,
+            authorDeviceId = h.oldPhone.deviceId,
+            prevIds = h.frontier(),
+            createdAt = epochSeconds(11_000L),
+            eventBytes = byteArrayOf(1),
+        )
+
+        val node = newerNode(h.crypto, h.oldPhone, template, inRoom = RoomId.GLOBAL)
+        h.store(node)
+        runCurrent()
+
+        assertIs<DagPayload.Opaque>(node)
+        assertEquals(VerificationState.REJECTED, h.verdictOf(node.messageId))
     }
 
     @Test

@@ -112,12 +112,22 @@ public enum class RoomType(public val wireValue: Byte) {
      * genesis has not folded yet. Never on the wire (`RoomCreated` rejects it);
      * the room projector overwrites it on genesis commit; the GUI filters it.
      */
-    UNKNOWN(3);
+    UNKNOWN(-1),
+
+    /**
+     * Local-only: a genesis named a room type this version does not know (docs/spaces/spaces.md §C.10, R19).
+     * The room folds normally; the GUI hides it behind an "update to open" entry and calls are refused there.
+     * Never written: this device builds no room of this type.
+     */
+    UNSUPPORTED(-2);
 
     internal companion object {
+        /**
+         * Decodes a room type; a value this version does not know is [UNSUPPORTED], never a failure. The
+         * local-only values have negative wire values, never written and never matched here.
+         */
         fun fromWireValue(value: Byte): RoomType =
-            entries.firstOrNull { it.wireValue == value }
-                ?: error("Unsupported room type wire value: $value")
+            entries.firstOrNull { it.wireValue >= 0 && it.wireValue == value } ?: UNSUPPORTED
     }
 }
 
@@ -142,12 +152,21 @@ public enum class DagPayloadType(public val wireValue: Byte) {
     TEXT(1),
     GLOBAL_EVENT(2),
     ROOM_EVENT(3),
-    CALL(4);
+    CALL(4),
+
+    /**
+     * Local-only: a type byte this version does not know (docs/spaces/spaces.md §C.10, R16). Such a node decodes to
+     * [org.yapyap.protocol.envelopes.DagPayload.Opaque], whose received bytes keep the real type byte. Never written.
+     */
+    UNSUPPORTED(-1);
 
     internal companion object {
+        /**
+         * Decodes a node's type byte; one this version does not know is [UNSUPPORTED], so the node is still
+         * stored. The local-only value has a negative wire value, never written and never matched here.
+         */
         fun fromWireValue(value: Byte): DagPayloadType =
-            entries.firstOrNull { it.wireValue == value }
-                ?: error("Unsupported DAG payload type wire value: $value")
+            entries.firstOrNull { it.wireValue >= 0 && it.wireValue == value } ?: UNSUPPORTED
     }
 }
 

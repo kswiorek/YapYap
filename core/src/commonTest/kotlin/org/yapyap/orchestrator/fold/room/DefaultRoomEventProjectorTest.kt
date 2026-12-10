@@ -8,10 +8,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import org.yapyap.orchestrator.dag.DagEngine
 import org.yapyap.orchestrator.dag.IngestResult
-import org.yapyap.orchestrator.dag.MessageDraft
-import org.yapyap.orchestrator.dag.RoomCreatedDraft
 import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.dag.VerificationStateChange
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
@@ -39,6 +36,7 @@ import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.SignedPreKey
 import org.yapyap.routing.message.FakeInboundMessagePipeline
 import org.yapyap.routing.router.AccountPushReport
+import org.yapyap.testfixtures.FakeDagEngine
 import org.yapyap.testfixtures.FakeMessageRepository
 import org.yapyap.testfixtures.InMemoryIdentityStore
 import org.yapyap.testfixtures.NoopMessageCarrier
@@ -129,23 +127,6 @@ private class RecordingRoomRepository : RoomRepository {
     override suspend fun removeRoomMembersNotIn(roomId: RoomId, keep: Collection<AccountId>) {
         members.keys.removeAll { (r, a) -> r == roomId && a !in keep }
     }
-}
-
-private class FakeDagEngine : DagEngine {
-    private val _changes = MutableSharedFlow<VerificationStateChange>(extraBufferCapacity = 64)
-    override val verificationStateChanges: Flow<VerificationStateChange> = _changes.asSharedFlow()
-
-    fun emit(change: VerificationStateChange) {
-        _changes.tryEmit(change)
-    }
-
-    override suspend fun append(roomId: RoomId, draft: MessageDraft): DagPayload = error("not used")
-
-    override suspend fun createRoom(draft: RoomCreatedDraft): DagPayload.RoomEvent = error("not used")
-    override suspend fun ingest(payload: DagPayload): IngestResult? = error("not used")
-
-    override suspend fun reverifyPendingFor(deviceId: PeerId): List<VerificationStateChange> = error("not used")
-    override suspend fun reverifyAllPending(): List<VerificationStateChange> = error("not used")
 }
 
 private class FakeGlobalEventProjector : GlobalEventProjector {

@@ -103,6 +103,37 @@ class MessageProjectionTest {
     }
 
     @Test
+    fun of_eventOfUnknownKind_isUnreadable() {
+        val room = DagPayload.RoomEvent(
+            messageId = MessageId(Uuid.random()),
+            roomId = roomId,
+            senderAccountId = AccountId("author-account"),
+            authorDeviceId = PeerId("author-device"),
+            prevIds = emptyList(),
+            createdAt = epochSeconds(1L),
+            eventBytes = byteArrayOf(0x7F, 1),
+            authorSignature = byteArrayOf(1),
+        )
+        val global = DagPayload.GlobalEvent(
+            messageId = MessageId(Uuid.random()),
+            senderAccountId = AccountId("author-account"),
+            authorDeviceId = PeerId("author-device"),
+            prevIds = emptyList(),
+            createdAt = epochSeconds(1L),
+            eventBytes = byteArrayOf(0x7F, 1),
+            authorSignature = byteArrayOf(1),
+        )
+
+        for (node in listOf(room, global)) {
+            assertEquals(
+                MessageProjection(DecodeState.UNREADABLE, null, null, null, null, emptyList()),
+                MessageProjection.of(node),
+                "${node.payloadType}",
+            )
+        }
+    }
+
+    @Test
     fun of_opaqueText_isUnreadableWithNothingProjected() {
         val opaque = DagPayload.decode(text().encodeNode(bodyVersion = 2, body = byteArrayOf(5, 6)))
         assertIs<DagPayload.Opaque>(opaque)

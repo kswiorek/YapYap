@@ -62,6 +62,7 @@ import yapyap.composeapp.generated.resources.roomlist_member_count
 import yapyap.composeapp.generated.resources.roomlist_mention_badge
 import yapyap.composeapp.generated.resources.roomlist_search_hint
 import yapyap.composeapp.generated.resources.roomlist_sent_file
+import yapyap.composeapp.generated.resources.roomlist_unsupported
 
 private const val PREVIEW_MAX_CHARS = 80
 private const val SEARCH_FIELD_BG_ALPHA = 0.4f
@@ -171,7 +172,7 @@ private fun RoomRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(YapRadius.sm))
             .background(bg)
-            .clickable(interactionSource = interaction, indication = null) { onClick() }
+            .clickable(interactionSource = interaction, indication = null, enabled = item.openable) { onClick() }
             .padding(horizontal = 8.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -205,7 +206,9 @@ private fun RoomRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            val previewText = when (val p = item.preview?.item) {
+            val previewText = if (!item.openable) {
+                stringResource(Res.string.roomlist_unsupported)
+            } else when (val p = item.preview?.item) {
                 is MessageDisplayItem.Text -> p.attachments.firstOrNull()
                     ?.takeIf { p.text.isEmpty() }
                     ?.let { stringResource(Res.string.roomlist_sent_file, it.fileName) }

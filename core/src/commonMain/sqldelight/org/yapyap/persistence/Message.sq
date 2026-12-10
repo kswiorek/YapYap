@@ -98,18 +98,6 @@ CREATE INDEX messages_thread_display_order_idx ON messages(
     message_id DESC
 );
 
--- Paginated room view, ordered newest -> oldest by (createdAtEpochSeconds, messageId).
--- Pass null cursor values to read the latest page; pass the oldest row of the previous page to load older.
-selectMessagesInRoomPageDesc :
-SELECT * FROM messages
-WHERE room_id = :roomId
-  AND verification_state != 'REJECTED'
-  AND ((:cursorCreated IS NULL AND :cursorMessageId IS NULL) OR
-       (created_at_epoch_seconds, message_id) <
-       (:cursorCreated, :cursorMessageId))
-ORDER BY created_at_epoch_seconds DESC, message_id DESC
-LIMIT :limit;
-
 -- Renderable room page (docs/room events.md §3): the removal-boundary display
 -- policy, enforced in SQL — hidden rows never leave the DB. ACTIVE authors render;
 -- REMOVED authors render only inside their removal node's ancestor closure (the
@@ -137,7 +125,7 @@ era(account, node) AS (
 SELECT m.* FROM messages m
 WHERE m.room_id = :roomId
   AND m.thread_root IS NULL
-  AND m.verification_state != 'REJECTED'
+  AND m.verification_state NOT IN ('REJECTED', 'UNSUPPORTED')
   AND ((:cursorCreated IS NULL AND :cursorMessageId IS NULL) OR
        (m.created_at_epoch_seconds, m.message_id) <
        (:cursorCreated, :cursorMessageId))
@@ -165,7 +153,7 @@ era(account, node) AS (
 SELECT m.* FROM messages m
 WHERE m.room_id = :roomId
   AND m.thread_root IS NULL
-  AND m.verification_state != 'REJECTED'
+  AND m.verification_state NOT IN ('REJECTED', 'UNSUPPORTED')
   AND (m.created_at_epoch_seconds, m.message_id) > (:cursorCreated, :cursorMessageId)
   AND (m.sender_account_id IN (SELECT account_id FROM room_members
                                WHERE room_id = :roomId AND status = 'ACTIVE')
@@ -191,7 +179,8 @@ era(account, node) AS (
 SELECT m.* FROM messages m
 WHERE m.room_id = :roomId
   AND m.payload_type = 'CALL'
-  AND m.verification_state != 'REJECTED'
+  AND m.decode_state = 'DECODED'
+  AND m.verification_state NOT IN ('REJECTED', 'UNSUPPORTED')
   AND (m.sender_account_id IN (SELECT account_id FROM room_members
                                WHERE room_id = :roomId AND status = 'ACTIVE')
        OR EXISTS (SELECT 1 FROM era
@@ -215,7 +204,7 @@ era(account, node) AS (
 SELECT m.* FROM messages m
 WHERE m.room_id = :roomId
   AND m.thread_root = :threadRoot
-  AND m.verification_state != 'REJECTED'
+  AND m.verification_state NOT IN ('REJECTED', 'UNSUPPORTED')
   AND ((:cursorCreated IS NULL AND :cursorMessageId IS NULL) OR
        (m.created_at_epoch_seconds, m.message_id) <
        (:cursorCreated, :cursorMessageId))
@@ -243,7 +232,7 @@ era(account, node) AS (
 SELECT m.* FROM messages m
 WHERE m.room_id = :roomId
   AND m.thread_root = :threadRoot
-  AND m.verification_state != 'REJECTED'
+  AND m.verification_state NOT IN ('REJECTED', 'UNSUPPORTED')
   AND (m.created_at_epoch_seconds, m.message_id) > (:cursorCreated, :cursorMessageId)
   AND (m.sender_account_id IN (SELECT account_id FROM room_members
                                WHERE room_id = :roomId AND status = 'ACTIVE')
@@ -272,14 +261,14 @@ SELECT m.thread_root AS thread_root,
        MAX(m.created_at_epoch_seconds) AS last_activity,
        (SELECT n.thread_name FROM messages n
         WHERE n.room_id = :roomId AND n.thread_root = m.thread_root AND n.thread_name IS NOT NULL
-          AND n.verification_state != 'REJECTED'
+          AND n.verification_state NOT IN ('REJECTED', 'UNSUPPORTED')
         ORDER BY n.created_at_epoch_seconds, n.message_id
         LIMIT 1) AS thread_name
 FROM messages m
 WHERE m.room_id = :roomId
   AND m.thread_root IS NOT NULL
   AND (:threadRoot IS NULL OR m.thread_root = :threadRoot)
-  AND m.verification_state != 'REJECTED'
+  AND m.verification_state NOT IN ('REJECTED', 'UNSUPPORTED')
   AND (m.sender_account_id IN (SELECT account_id FROM room_members
                                WHERE room_id = :roomId AND status = 'ACTIVE')
        OR EXISTS (SELECT 1 FROM era
@@ -315,8 +304,8 @@ JOIN messages m ON m.message_id = f.message_id
 JOIN rooms r ON r.room_id = m.room_id
 WHERE message_fts MATCH :match
   AND (:roomId IS NULL OR m.room_id = :roomId)
-  AND r.type != 'UNKNOWN'
-  AND m.verification_state != 'REJECTED'
+  AND r.type NOT IN ('UNKNOWN', 'UNSUPPORTED')
+  AND m.verification_state NOT IN ('REJECTED', 'UNSUPPORTED')
   AND ((:cursorCreated IS NULL AND :cursorMessageId IS NULL) OR
        (m.created_at_epoch_seconds, m.message_id) <
        (:cursorCreated, :cursorMessageId))
@@ -347,7 +336,7 @@ SELECT EXISTS(
     SELECT 1 FROM messages m
     WHERE m.room_id = :roomId
       AND m.message_id = :messageId
-      AND m.verification_state != 'REJECTED'
+      AND m.verification_state NOT IN ('REJECTED', 'UNSUPPORTED')
       AND (m.sender_account_id IN (SELECT account_id FROM room_members
                                    WHERE room_id = :roomId AND status = 'ACTIVE')
            OR EXISTS (SELECT 1 FROM era
@@ -390,7 +379,7 @@ LIMIT :limit;
 
 updateProjection:
 UPDATE messages
-SET decode_state = ?, projection_version = ?, body_text = ?, reply_to = ?, thread_root = ?, thread_name = ?
+SET payload_type = ?, decode_state = ?, projection_version = ?, body_text = ?, reply_to = ?, thread_root = ?, thread_name = ?
 WHERE message_id = ?;
 
 -- Chainable frontier (covering antichain): VERIFIED messages that no VERIFIED
@@ -422,6 +411,14 @@ WHERE author_device_id = ? AND verification_state = 'PENDING';
 
 selectAllPending:
 SELECT * FROM messages WHERE verification_state = 'PENDING';
+
+-- The engine's UNSUPPORTED rows (GLOBAL's verdicts belong to the global fold), judged again at boot after an upgrade.
+selectAllUnsupportedInRooms:
+SELECT * FROM messages WHERE verification_state = 'UNSUPPORTED' AND room_id != :globalRoomId;
+
+-- True (1) while the room holds a node this version cannot read (the GUI's "newer content" notice).
+selectHasUnsupportedInRoom:
+SELECT EXISTS(SELECT 1 FROM messages WHERE room_id = ? AND verification_state = 'UNSUPPORTED');
 
 -- True (1) if the room holds any message at all (used for genesis/empty-room checks).
 selectHasMessagesInRoom:

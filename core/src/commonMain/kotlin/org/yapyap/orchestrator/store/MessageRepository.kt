@@ -103,15 +103,9 @@ internal interface MessageRepository {
     /** Stored messages in [roomId] referencing [parentId] (used for the ancestry cascade). */
     suspend fun findChildrenInRoom(parentId: MessageId, roomId: RoomId): List<StoredMessage>
 
-    suspend fun findMessagesInRoomPageDesc(
-        roomId: RoomId,
-        limit: Int,
-        cursor: MessageCursor?
-    ): List<StoredMessage>
-
     /**
      * Renderable room page (docs/room events.md §3): the removal-boundary display
-     * policy, enforced in SQL — `findMessagesInRoomPageDesc` filtered to rows the
+     * policy, enforced in SQL — the room's rows the
      * GUI may show (ACTIVE authors; REMOVED authors only inside their removal
      * node's ancestor closure). Hidden rows never leave the DB, so window pages
      * and previews built on this have no holes and the GUI applies no policy.
@@ -203,6 +197,12 @@ internal interface MessageRepository {
 
     /** All messages in the holding-tank state, useful for a boot-time re-verification sweep. */
     suspend fun findAllPending(): List<StoredMessage>
+
+    /** Every UNSUPPORTED message outside GLOBAL (the engine's verdicts), for the boot sweep after an upgrade. */
+    suspend fun findAllUnsupportedInRooms(): List<StoredMessage>
+
+    /** True while [roomId] holds a node this version cannot read (UNSUPPORTED). */
+    suspend fun hasUnsupported(roomId: RoomId): Boolean
 }
 
 internal class DefaultMessageRepository(
@@ -318,6 +318,7 @@ internal class DefaultMessageRepository(
                 for (payload in payloads) {
                     val projection = MessageProjection.of(payload)
                     queries.updateProjection(
+                        payload_type = payload.payloadType,
                         decode_state = projection.decodeState,
                         projection_version = CURRENT_PROJECTION_VERSION.toLong(),
                         body_text = projection.bodyText,
@@ -420,31 +421,6 @@ internal class DefaultMessageRepository(
     override suspend fun findChildrenInRoom(parentId: MessageId, roomId: RoomId): List<StoredMessage> =
         withContext(dbDispatcher) {
             queries.selectChildrenInRoom(parentId, roomId).executeAsList().map { it.toRow() }
-        }
-
-    override suspend fun findMessagesInRoomPageDesc(
-        roomId: RoomId,
-        limit: Int,
-        cursor: MessageCursor?
-    ): List<StoredMessage> =
-        withContext(dbDispatcher) {
-            val rows = queries.selectMessagesInRoomPageDesc(
-                roomId = roomId,
-                cursorCreated = cursor?.createdAt,
-                cursorMessageId = cursor?.messageId,
-                limit = limit.toLong(),
-            ).executeAsList().map { it.toRow() }
-            AppLog.debug(
-                component = LogComponent.DATABASE,
-                event = LogEvent.MESSAGE_ROOM_QUERIED,
-                message = "Fetched message page from room",
-                fields = mapOf(
-                    "roomId" to roomId,
-                    "limit" to limit,
-                    "resultCount" to rows.size,
-                ),
-            )
-            rows
         }
 
     override suspend fun findAllInRoom(roomId: RoomId): List<StoredMessage> =
@@ -635,6 +611,16 @@ internal class DefaultMessageRepository(
     override suspend fun findAllPending(): List<StoredMessage> =
         withContext(dbDispatcher) {
             queries.selectAllPending().executeAsList().map { it.toRow() }
+        }
+
+    override suspend fun findAllUnsupportedInRooms(): List<StoredMessage> =
+        withContext(dbDispatcher) {
+            queries.selectAllUnsupportedInRooms(RoomId.GLOBAL).executeAsList().map { it.toRow() }
+        }
+
+    override suspend fun hasUnsupported(roomId: RoomId): Boolean =
+        withContext(dbDispatcher) {
+            queries.selectHasUnsupportedInRoom(roomId).executeAsOne()
         }
 
     override suspend fun updateAncestryComplete(messageId: MessageId, complete: Boolean) {

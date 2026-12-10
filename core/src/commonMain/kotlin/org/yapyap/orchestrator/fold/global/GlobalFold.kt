@@ -19,8 +19,12 @@ import org.yapyap.protocol.envelopes.GlobalEventPayload
  */
 
 /**
- * One fold input node. A null [event] is a proven forgery (undecodable bytes or
- * wrong payload type) — REJECTED, poisoning structural descendants.
+ * One fold input node. An [unsupported] node is one this version cannot read (an unknown
+ * event kind, body version or node type): judged on its header and signature like any node, then
+ * UNSUPPORTED instead of folded; its descendants wait PENDING until an upgrade lets the next fold
+ * read it. Otherwise a null [event] is a proven
+ * forgery (undecodable bytes of a known kind, or a wrong payload type) — REJECTED, poisoning
+ * structural descendants.
  */
 internal data class FoldNode(
     val id: MessageId,
@@ -30,6 +34,7 @@ internal data class FoldNode(
     val authorSignature: ByteArray?,
     val signingBytes: ByteArray,
     val event: GlobalEventPayload?,
+    val unsupported: Boolean,
     /** Self-certifying id-derivation assertion, precomputed by the adapter. */
     val derivationOk: Boolean,
 )
@@ -205,7 +210,7 @@ internal suspend fun replayFold(
     for (id in order) {
         val node = nodes.getValue(id)
         val event = node.event
-        if (event == null) {
+        if (event == null && !node.unsupported) {
             // Proven forgery (undecodable bytes / wrong payload type): REJECTED,
             // poisoning structural descendants.
             verdicts[id] = VerificationState.REJECTED
@@ -251,6 +256,13 @@ internal suspend fun replayFold(
         if (node.prevIds.any { it in poisoned }) {
             verdicts[id] = VerificationState.PENDING
             poisoned.add(id)
+            continue
+        }
+        // An unreadable node is judged on its readable header and signature first; an authentic one is
+        // never folded, and its descendants wait PENDING on it (the ancestor gate above). A null event
+        // reaching here is one (forgeries left above).
+        if (event == null || node.unsupported) {
+            verdicts[id] = VerificationState.UNSUPPORTED
             continue
         }
         // Author liveness is decided by the cut gate below; reaching it means live.
@@ -590,6 +602,9 @@ internal suspend fun replayFold(
                 removeAccount(event.targetAccountId)
                 verdicts[id] = VerificationState.VERIFIED
             }
+
+            is GlobalEventPayload.Unknown ->
+                error("fold invariant violated: an unknown event must be marked unsupported by the adapter")
         }
     }
 

@@ -132,8 +132,11 @@ internal class DefaultRoomEventProjector(
     ) {
         this.scope = scope
         if (collectJob?.isActive == true) return
-        // Boot fold: sweep all chat rooms (idempotent full re-fold per room).
+        // Boot fold: sweep all chat rooms (idempotent full re-fold per room). After an upgrade, nodes this
+        // device could not read are judged again first (docs/spaces/spaces.md §C.10), so the re-fold reads
+        // their new verdicts.
         scope.launch {
+            dagEngine.reverifyAllUnsupported()
             val rooms = roomRepository.allChatRoomIds()
             rooms.forEachIndexed { index, roomId ->
                 foldAndCommit(roomId, "boot")

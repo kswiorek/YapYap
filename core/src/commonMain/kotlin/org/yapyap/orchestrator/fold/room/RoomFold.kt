@@ -275,6 +275,9 @@ internal fun replayRoomFold(
                 members[event.targetAccountId] = current.copy(role = RoomMemberRole.MEMBER)
                 mintSeal(event.targetAccountId, id)
             }
+
+            is RoomEventPayload.Unknown ->
+                error("fold invariant violated: an unknown event is UNSUPPORTED, never in the fold set")
         }
     }
 

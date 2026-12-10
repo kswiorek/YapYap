@@ -351,6 +351,13 @@ never a loss.
 - Every envelope is signed by its hop's source. A known source's signature is checked before dedup and
   before any handler; a packet that fails it is dropped unanswered. Only BOOTSTRAP (its content carries its
   own authentication) and the bootstrap dispositions below get through from a source we have no key for.
+- A DAG node's verdict (`VerificationState`) judges the node, not the room's policy: `REJECTED` is proven forgery or
+  malformed bytes of a kind and body version this device knows (sticky); `PENDING` waits for an author or ancestry;
+  `UNSUPPORTED` marks an authentic node this device cannot fully read where the fold might read it (unknown event kind
+  or body version, unknown node type; relevance is per DAG, and a forgery among them is still `REJECTED`). Such a node
+  is stored, advertised and served, never folded, never chainable, and
+  re-judged after an upgrade. Content the fold never reads stays `VERIFIED` and chainable as `UNREADABLE`
+  (`docs/spaces/spaces.md` §C.10).
 - A DAG node's bytes are fixed by its author (see `docs/message-storage.md` §1): a decoded `DagPayload`
   remembers its received bytes, `encode()` returns them verbatim (storage, sync and relaying never re-encode),
   and author signatures are verified over `signedBytes()`, the received bytes before the signature field.

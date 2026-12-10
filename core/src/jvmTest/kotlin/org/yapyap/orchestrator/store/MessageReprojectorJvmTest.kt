@@ -9,6 +9,7 @@ import org.yapyap.persistence.FixtureDevicePeerId
 import org.yapyap.persistence.YapYapDatabase
 import org.yapyap.persistence.openMemoryDatabase
 import org.yapyap.persistence.seedRoom
+import org.yapyap.protocol.DagPayloadType
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
@@ -132,6 +133,24 @@ class MessageReprojectorJvmTest {
         val skipped = db.messageQueries.selectMessageById(broken.messageId).executeAsOne()
         assertEquals(0L, skipped.projection_version)
         assertNull(skipped.body_text)
+    }
+
+    @Test
+    fun run_rowStoredWithUnsupportedType_getsItsRealPayloadType() = runTest {
+        val db = openDb()
+        val node = text("readable now")
+        store(db, node)
+        makeStale(db, node.messageId)
+        connection!!.driver.execute(
+            null,
+            "UPDATE messages SET payload_type = 'UNSUPPORTED' WHERE message_id = '${node.messageId.value.toHexString()}'",
+            0,
+        )
+
+        reprojector(db).run()
+
+        val row = db.messageQueries.selectMessageById(node.messageId).executeAsOne()
+        assertEquals(DagPayloadType.TEXT, row.payload_type)
     }
 
     @Test

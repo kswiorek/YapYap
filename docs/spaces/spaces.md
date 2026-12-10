@@ -660,18 +660,24 @@ parse, there is no node to store, and the packet is refused with `DECODE_FAILED`
    `ROOM_EVENT`) whose kind or body version is unknown, a `Pin` with an unknown body version, and a
    node of an unknown type (the device cannot tell whether the fold reads it) get the new verdict
    `UNSUPPORTED`, with `decode_state = 'UNREADABLE'`:
+    - judged on its readable header and signature first: a forgery stays `REJECTED` and an unknown author
+      `PENDING`, only an authentic node is `UNSUPPORTED`. Fold relevance is per DAG: a `GLOBAL_EVENT` is read
+      only in GLOBAL and a `ROOM_EVENT` only in a room, so an unreadable event in the other DAG is judged like
+      its readable twin;
     - stored, advertised and served like any node (store-don't-drop);
     - never folded and never chainable: the frontier skips it and everything built on it stays
       incomplete on this device, exactly like the children of a `PENDING` node — no gap rows, since
       nothing is missing;
-    - not sticky: when an upgrade adds the decoder, reprojection (message-storage.md §4) judges it
-      again as `VERIFIED` or `REJECTED`, and the existing up-cascade releases what was built on it.
+    - not sticky: when an upgrade adds the decoder, the engine's boot sweep (`reverifyAllUnsupported`, next
+      to the PENDING sweep) judges a room node again as `VERIFIED`, `PENDING` or `REJECTED`, and the existing
+      up-cascade releases what was built on it; GLOBAL's fold re-reads every node anyway.
 
    The cost, accepted: an old device stops seeing what was built on such a node until it upgrades —
    those are consequences of a node it cannot interpret. It can still post: its messages chain on
    what it can judge, and newer devices merge them. The GUI shows "this room has content from a newer
    version" for a room holding `UNSUPPORTED` nodes. A member writing junk under an unknown kind gets
-   a dead branch on every device, like a `REJECTED` one.
+   a dead branch on every device, like a `REJECTED` one (and only when the signature holds: a forgery
+   under an unknown kind is `REJECTED`).
 3. **`REJECTED` stays for proven forgery and for malformed bytes of a kind and version this device
    knows.** It remains sticky.
 
@@ -682,14 +688,16 @@ identity or membership state silently, and it is kept for later instead of lost.
 
 **New fields go in an extension block (R18).** Every event body (global and room) and the space
 offer end in a `WireExtensions` block: tagged fields, kept and ignored when unknown, canonical so
-signatures survive. Existing kinds' bodies gain the block at their end; a body without one reads
-as an empty block, so stored nodes still decode. R2's new fields (`cause`, and `RoomCreated`'s
+signatures survive. An empty block is not written, and a body that ends where the block would start
+reads as empty, so stored nodes and devices one version behind still read every event without tags;
+a present block holds at least one entry (one encoding per value). R2's new fields (`cause`, and `RoomCreated`'s
 owner, settings and bans) are tags. A later field is a new tag, never a new position.
 
 **Unknown values inside known fields (R19).**
 
-- **Room type:** an unknown wire value decodes to a preserved raw value instead of failing. The room
-  folds normally; the GUI hides it with an "update to open" marker; calls are refused there. The
+- **Room type:** an unknown wire value decodes to the local-only `RoomType.UNSUPPORTED` instead of failing (the
+  node keeps its bytes, so nothing is lost; never written). The room folds normally; the GUI hides it with an
+  "update to open" marker; calls are refused there. The
   same for the type in `SpaceRoomLink`.
 - **Settings:** unknown keys are ignored (already). An unknown *value* of a known key takes the
   narrowest meaning: `joinPolicy` → closed; `archived` → archived; an unparseable `defaultBits` → no
@@ -815,13 +823,14 @@ Kept where they still hold; the rest are marked.
   `MAX_ACCESS_BIT_BYTES` accepted, unknown bits decoded and ignored; `defaultBits` as hex.
 - **R16 — the `UNSUPPORTED` verdict:** a node the fold may read but this device cannot (unknown
   event kind or body version, unknown `Pin` body version, unknown node type) is stored, never
-  folded, never chainable, and judged again after an upgrade. Every DAG, GLOBAL included.
+  folded, never chainable, and judged again after an upgrade. Every DAG, GLOBAL included. A forgery
+  among them stays `REJECTED` and an unknown author `PENDING`; relevance is per DAG.
 - **R17 — content bodies never decide a verdict:** `Text`, `Call` and `Reaction` with unknown body
   versions are `Opaque`, `VERIFIED` and chainable; only `Text` renders a placeholder.
 - **R18 — every event body and the space offer end in a `WireExtensions` block;** new fields are
-  tags. Bodies without one read as empty.
-- **R19 — unknown values inside known fields** are preserved (room types) or take the narrowest
-  meaning (setting values).
+  tags. An empty block is not written; bodies without one read as empty.
+- **R19 — unknown values inside known fields** decode to a local-only `UNSUPPORTED` (room types) or take the
+  narrowest meaning (setting values).
 - **R20 — recorded limits:** new bits gate new kinds; changing how a known kind folds needs every
   device upgraded.
 - **R21 — the forward-compatibility rules land first,** before A and B: A adds a global event kind

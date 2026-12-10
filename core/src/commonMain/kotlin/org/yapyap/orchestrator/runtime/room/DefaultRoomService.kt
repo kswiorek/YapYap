@@ -10,13 +10,21 @@ import org.yapyap.crypto.identity.LocalIdentity
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.orchestrator.dag.DagEngine
 import org.yapyap.orchestrator.dag.DagException
 import org.yapyap.orchestrator.dag.RoomCreatedDraft
+import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.fold.room.RoomEventProjector
 import org.yapyap.orchestrator.identity.IdentityReader
+import org.yapyap.orchestrator.pipeline.InboundMessagePipeline
+import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.orchestrator.store.RoomMember
 import org.yapyap.orchestrator.store.RoomRepository
-import org.yapyap.protocol.*
+import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.RoomMemberRole
+import org.yapyap.protocol.RoomMemberStatus
+import org.yapyap.protocol.RoomType
 
 /**
  * GUI-facing room management over the room-event projector's publish path.
@@ -28,6 +36,9 @@ import org.yapyap.protocol.*
 internal class DefaultRoomService(
     private val projector: RoomEventProjector,
     private val roomRepository: RoomRepository,
+    private val messageRepository: MessageRepository,
+    private val pipeline: InboundMessagePipeline,
+    private val dagEngine: DagEngine,
     private val identityReader: IdentityReader,
     private val localIdentity: LocalIdentity,
 ) : RoomService {
@@ -42,6 +53,26 @@ internal class DefaultRoomService(
         collectJob = scope.launch {
             refreshRooms()
             launch { projector.stateChanges.collect { refreshRooms() } }
+            // An UNSUPPORTED node is never folded, so the projector says nothing when one arrives or is
+            // judged again: the newer-content flag follows the verdicts directly.
+            launch {
+                pipeline.ingestResults.collect { result ->
+                    if (result.payload.roomId != RoomId.GLOBAL &&
+                        result.verificationState == VerificationState.UNSUPPORTED
+                    ) {
+                        refreshRooms()
+                    }
+                }
+            }
+            launch {
+                dagEngine.verificationStateChanges.collect { change ->
+                    if (change.roomId != RoomId.GLOBAL &&
+                        (change.fromState == VerificationState.UNSUPPORTED || change.toState == VerificationState.UNSUPPORTED)
+                    ) {
+                        refreshRooms()
+                    }
+                }
+            }
         }
     }
 
@@ -62,7 +93,7 @@ internal class DefaultRoomService(
         val record = roomRepository.roomOf(roomId) ?: return null
         val members = roomRepository.memberStatusesOfRoom(roomId)
             .map { RoomMemberView(it.accountId, it.role, it.status) }
-        return RoomDetails(roomId, record.name, record.type, members)
+        return RoomDetails(roomId, record.name, record.type, members, messageRepository.hasUnsupported(roomId))
     }
 
     override suspend fun createRoom(name: String?, members: Set<AccountId>): CreateRoomResult {
