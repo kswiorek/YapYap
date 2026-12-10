@@ -1,16 +1,18 @@
 # Spaces, account metadata & reactions — implementation plan
 
-Design of record: [`spaces.md`](spaces.md). The decisions it lists as **A1–A7**, **B1–B4**, **S1–S11** and **I1–I30**
-are settled. Do not re-open them while implementing. If the code
+Design of record: [`spaces.md`](spaces.md). The decisions it lists as **A1–A7**, **B1–B4**, **R1–R21**, the S decisions
+not marked
+superseded and the I decisions not marked superseded are settled. Do not re-open them while implementing. If the code
 contradicts one, stop and ask the owner.
 
 The plan has one file per module, landed in this order:
 
-| File                     | Module                                                                                                  | Depends on                                                                                              |
-|--------------------------|---------------------------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------|
-| [`plan-A.md`](plan-A.md) | A: account metadata, profile media, `YYR2`                                                              | none                                                                                                    |
-| [`plan-B.md`](plan-B.md) | B: reactions and pins                                                                                   | none (independent of A)                                                                                 |
-| [`plan-C.md`](plan-C.md) | C1: the substrate, control fold, evaluator, offers and joins. C2: custom roles. C3: the rest of the GUI | A (shared metadata and media vocabulary and tables), B (the `authorization` column, `REACTION` / `PIN`) |
+| File                     | Module                                                                                                | Depends on                                                                                               |
+|--------------------------|-------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------|
+| [`plan-F.md`](plan-F.md) | F: forward compatibility (`UNSUPPORTED` verdict, opaque content, extension blocks)                    | none — lands first (R21)                                                                                 |
+| [`plan-A.md`](plan-A.md) | A: account metadata, profile media, `YYR2`                                                            | F                                                                                                        |
+| [`plan-B.md`](plan-B.md) | B: reactions and pins                                                                                 | F (independent of A)                                                                                     |
+| [`plan-C.md`](plan-C.md) | C1: room-tier extensions, control room, reconciler, offers. C2: custom roles. C3: the rest of the GUI | F, A (shared metadata and media vocabulary and tables), B (`authorization` for pins, `REACTION` / `PIN`) |
 
 Each module splits into **steps**. A step is sized for one implementation worker:
 
@@ -19,7 +21,7 @@ Each module splits into **steps**. A step is sized for one implementation worker
 - its own tests;
 - a green test command at the end.
 
-Steps marked **(lead)** carry subtle reasoning (seal algebra, era closure, ancestry rules). The
+Steps marked **(lead)** carry subtle reasoning (seal algebra, the concurrency rule, closures, convergence). The
 lead engineer writes or closely reviews those. Hand the other steps to workers with the step text
 as the brief.
 
@@ -58,7 +60,7 @@ Read before any step:
     - generated SQLDelight classes never leave their store;
     - every query lives in the owner's `.sq`.
 - Every schema change ships with:
-    - the module's migration (`2.sqm` for A, `3.sqm` for B, `4.sqm` for C1);
+  - the module's migration (`2.sqm` for A, `3.sqm` for B, `4.sqm` for C1, `5.sqm` for C2);
     - the matching `.sq` `CREATE` statements;
     - foreign keys off plus `foreign_key_check`, per backend/persistence.md.
 - Test doubles are hand-written (`Fake*` / `Recording*` / `Noop*`). Test names follow
@@ -85,20 +87,23 @@ Read before any step:
 
 Defined once, in the step that first needs it:
 
-| Type                                                                                                                      | Where                                                     | First step        |
-|---------------------------------------------------------------------------------------------------------------------------|-----------------------------------------------------------|-------------------|
-| `MetadataEntry(key, value: String?)`, `MediaRef(...)`, `MediaEntry(key, ref: MediaRef?)`, `MetadataBounds` constants      | `protocol/envelopes/MetadataEntries.kt`                   | A1                |
-| `MetadataSubject` (`Account` / `Space` / `Room`)                                                                          | `orchestrator/metadata/MetadataTypes.kt`                  | A3                |
-| `metadata_entries`, `media_refs` tables + `MetadataRepository`                                                            | `Metadata.sq`, `orchestrator/store/MetadataRepository.kt` | A3                |
-| `DagPayloadType.REACTION(5)`, `PIN(6)`, `messages.authorization`                                                          | protocol / `Message.sq`                                   | B1, B3            |
-| `SpaceId`, `SpaceClaim`, `RoomType.SPACE_CONTROL`, `DagPayloadType.SPACE_EVENT(7)`, `MessagePayloadFamily.SPACE_OFFER(3)` | protocol                                                  | C1.1, C1.6, C1.14 |
-| `orchestrator/fold/seal/` (driver + kernel), `orchestrator/fold/membership/`                                              | orchestrator                                              | C1.4, C1.5        |
+| Type                                                                                                                 | Where                                                     | First step  |
+|----------------------------------------------------------------------------------------------------------------------|-----------------------------------------------------------|-------------|
+| `MetadataEntry(key, value: String?)`, `MediaRef(...)`, `MediaEntry(key, ref: MediaRef?)`, `MetadataBounds` constants | `protocol/envelopes/MetadataEntries.kt`                   | A1          |
+| `MetadataSubject` (`Account` / `Space` / `Room`)                                                                     | `orchestrator/metadata/MetadataTypes.kt`                  | A3          |
+| `metadata_entries`, `media_refs` tables + `MetadataRepository`                                                       | `Metadata.sq`, `orchestrator/store/MetadataRepository.kt` | A3          |
+| `DagPayloadType.REACTION(5)`, `PIN(6)`, `messages.authorization`                                                     | protocol / `Message.sq`                                   | B1, B3      |
+| `SpaceId`, `AccessBits`, `RoomType.SPACE_CONTROL`, `INVITED` / `BANNED`, the new `RoomEventKind`s                    | protocol                                                  | C1.1        |
+| `MessagePayloadFamily.SPACE_OFFER(3)`                                                                                | protocol                                                  | C1.11       |
+| `SpaceDesiredState`, `SpaceReconciler`                                                                               | `orchestrator/space/`                                     | C1.9, C1.10 |
 
 ## Owner review checkpoints
 
+0. After F: a node of an unknown kind leaves the room usable and becomes `VERIFIED` after a simulated upgrade.
 1. After A: a profile edit round-trips between two desktop nodes and the avatar arrives.
 2. After B: reactions and standalone pins converge under concurrent toggles.
-3. After C1.5: the kernel extraction leaves the room and global fuzzers green and unchanged.
-4. After C1: the two-DAG evaluator fuzzer is green, and a closed space can be created,
-   joined, read and kicked from between three nodes.
+3. After C1.7: the extended room fuzzer and the per-path render tests are green, and standalone rooms behave as
+   before.
+4. After C1: the convergence test is green, and a closed space can be created, joined, read and kicked from between
+   three nodes.
 5. After C2 and C3: GUI walkthrough.

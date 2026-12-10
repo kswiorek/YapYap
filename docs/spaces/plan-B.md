@@ -1,6 +1,9 @@
 # Plan B — reactions and pins
 
-Design: [`spaces.md`](spaces.md) Module B (B1–B4), plus decisions I6, I21, I22 and I29.
+Design: [`spaces.md`](spaces.md) Module B (B1–B4), plus decisions I6, I21, I22, I29, R12 and R17.
+Prerequisite: F (forward compatibility). B1 applies its rule to the new types: an unknown `REACTION` body version is a
+fold-irrelevant `Opaque` (chainable, not rendered), an unknown `PIN` body version is `UNSUPPORTED`; and the `Reaction` /
+`Pin` bodies end in a `WireExtensions` block.
 Conventions: [`plan.md`](plan.md).
 
 **End state:**
@@ -8,8 +11,8 @@ Conventions: [`plan.md`](plan.md).
 - Reactions and pins are DAG nodes in every room.
 - One winner is kept per (author, target, key), and every device converges on the same one.
 - Message windows show reaction chips and a pinned flag, and a pinned list exists.
-- In standalone rooms, a pin counts only when the room fold validates it as an admin act. The validity sits in a new
-  `messages.authorization` column, which C1 reuses for space rooms.
+- A pin counts only when the room fold validates it as an admin act. The validity sits in a new
+  `messages.authorization` column (pins only, R12); C1 changes the check to the `PIN` bit at position.
 
 B is independent of A, and can land before A, after A, or in parallel.
 
@@ -97,7 +100,7 @@ protocol; the storage column reuses it.
     1. insert of a REACTION or PIN row;
     2. `updateAncestryComplete` flipping to true on such a row (the engine's gap closure cascades through it);
     3. `updateVerificationState` on such a row;
-    4. a new `recomputeMarksOf(messageIds)`, called by whoever writes `authorization` (B3 now, the C1 evaluator later).
+  4. a new `recomputeMarksOf(messageIds)`, called by the room fold's commit when it writes `authorization` (B3).
 - **Reprojector:** after reprojecting rows below version 3, rebuild `message_reactions` from scratch. Delete everything,
   then recompute every group, in one transaction. This is the convergence backstop.
 
@@ -126,7 +129,8 @@ protocol; the storage column reuses it.
 ### Schema
 
 - `messages.authorization TEXT AS MessageAuthorization` (nullable), in `Message.sq` and `3.sqm`.
-- `public enum class MessageAuthorization { VALID, INVALID, UNRESOLVED }`, in `orchestrator/dag/DagTypes.kt` next to
+- `public enum class MessageAuthorization { VALID, INVALID }` (R12: no `UNRESOLVED`), in `orchestrator/dag/DagTypes.kt`
+  next to
   `DecodeState`.
 - A NULL value means "not applicable / not judged".
 
@@ -153,8 +157,8 @@ AND m.payload_type NOT IN ('REACTION', 'PIN')
 - `selectRenderableCallNodes` takes only the first line.
 - `selectIsRenderable` decides whether a message is visible for reply / jump-to. A pin or reaction row is never a
   visible message, so it takes both lines.
-- Update the KEEP-IN-SYNC comment block to name the new conditions. C1 extends the predicate with the space-room CASE
-  (I22).
+- Update the KEEP-IN-SYNC comment block to name the new conditions. C1 replaces the membership part with the per-bit
+  closure predicate (R4).
 
 ### Room fold: pin validation
 
@@ -208,8 +212,8 @@ public suspend fun pinned(roomId: RoomId): List<MessageDisplayItem>
 ```
 
 - `public sealed interface MarkResult { data object Done; data class Refused(val refusal: SendRefusal) }`.
-- `SendRefusal` gains `NotPermitted`, which is the honest-client refusal. In standalone rooms that means a non-admin
-  pin; in C1 it extends to the access bits.
+- `SendRefusal` gains `NotPermitted`, which is the honest-client refusal. In B that means a non-admin pin; C1 changes it
+  to the access bits.
 - Other refusals reuse the existing ones: `NotMember`, `HistoryIncomplete`, and `TooLarge` for a key over 64 bytes.
 - The fan-out reuses the existing text-send path (`OutgoingSends` / `DefaultMessagingService` fan-out to ACTIVE
   members), with no new broadcast code. Find the shared piece the Text send uses and call it.
@@ -251,8 +255,8 @@ Add `MarkResult`, `ReactionSummary` and the new `SendRefusal` value to `PublicAp
 Read the GUI docs listed in A8 and `.maister` frontend/state.md.
 
 - **Reaction chips** under a message. Tapping a chip toggles your own reaction. There is an emoji picker for new keys.
-- **Pin and unpin** in the message menu, shown only when allowed. In standalone rooms that means admin; in C1 it extends
-  to the `PIN` bit. A pinned-messages panel per room reads `pinned(roomId)`.
+- **Pin and unpin** in the message menu, shown only when allowed. In B that means admin; C1 changes it to the `PIN`
+  bit. A pinned-messages panel per room reads `pinned(roomId)`.
 - **Debounce (I6, B3).** It lives in the room screen's controller.
     - A pending map per (target, kind, key) is compared against the published state, with a window of about 3 s. Make it
       a controller constant, or a GUI pref if the prefs pattern fits.
@@ -274,6 +278,6 @@ Read the GUI docs listed in A8 and `.maister` frontend/state.md.
     - `authorization`.
 - `docs/room events.md`: pin validation in the room fold, and the `validPins` output.
 - `docs/guide.md` §4: rows for `message_reactions` (writer: the message repository) and `messages.authorization`
-  (writers: the room fold for standalone pins, the space evaluator from C1).
+  (writer: the room fold, pins only).
 - `docs/gui-api.md`.
 - Full suite: `./gradlew :core:jvmTest :composeApp:jvmTest`.

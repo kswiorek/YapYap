@@ -1,6 +1,8 @@
 # Plan A — account metadata on GLOBAL
 
 Design: [`spaces.md`](spaces.md) Module A, plus decisions I1–I5. Conventions: [`plan.md`](plan.md).
+Prerequisite: F (forward compatibility) — `UpdateAccountMetadata` is a new global kind, which devices one version
+behind must hold as `UNSUPPORTED` rather than reject; its body ends in a `WireExtensions` block (R18).
 
 **End state:**
 
@@ -193,7 +195,9 @@ The design is I4. Read `docs/file/` first (the serve gate, auto-download, and th
   - `mediaMaxBytes` is the small-file limit. Take it from the value the wiring already passes to the file layer (`FileLimits` / `router.smallFileMaxBytes`); never a new number.
   - At `start` and on each `mediaChanges` emission, call `pullHotMedia()`: for every hot ref with `totalBytes <= mediaMaxBytes` and `mimeType.startsWith("image/")`, call the existing private `maybePull(fileId)`.
   - No new pull bookkeeping. The existing `Ready` handler drops the pending row (checked).
-  - `NodeGraph` builds `mediaChanges` from `globalEventProjector.stateChanges.filterIsInstance<AccountMetadataChanged>().map {}` (C1 merges the space projector's flow in). That is a flow operator, not a collector in wiring.
+  - `NodeGraph` builds `mediaChanges` from
+    `globalEventProjector.stateChanges.filterIsInstance<AccountMetadataChanged>().map {}` (C1 merges the room
+    projector's control-room metadata changes in). That is a flow operator, not a collector in wiring.
 - **Serve gate, `DefaultFileRequestSource`:**
   - `canServe`: after the message leg, `media.mediaByFile(fileId).any { rooms.memberRowOf(it.scopeRoom, requester)?.status == ACTIVE }`. GLOBAL has `room_members` rows, so verify that GLOBAL membership rows are ACTIVE for members and the `memberRowOf` lookup works for GLOBAL. If it doesn't, use the identity reader's ACTIVE-account check for the GLOBAL scope only, and note it in the step report.
   - `requestCandidates` (I2): for each `mediaByFile` row, the subject account first when the subject is an account, then every ACTIVE member of the scope room (deduped, own last, keeping the existing convention).
@@ -278,6 +282,7 @@ Read `docs/gui/README.md`, `04-screens.md`, `09-component-states.md` and `11-fil
 ## A9 — Docs and close-out
 
 - `docs/global events.md`: the new kind and its fold rule.
-- `docs/guide.md` §4: rows for `metadata_entries` / `media_refs` (writers: the global projector now, the space projector in C1) and the `display_name` source. §8: remove the profile items it lists.
+- `docs/guide.md` §4: rows for `metadata_entries` / `media_refs` (writers: the global projector now, the room projector
+  for control rooms in C1) and the `display_name` source. §8: remove the profile items it lists.
 - `docs/gui-api.md`: `updateProfile`, `profile` and `profileChanges`.
 - Full suite: `./gradlew :core:jvmTest :composeApp:jvmTest`.

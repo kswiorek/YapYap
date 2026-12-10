@@ -1,663 +1,407 @@
 # Plan C — spaces
 
-Design: [`spaces.md`](spaces.md) Module C (S1–S11) and decisions I7–I31. Conventions: [`plan.md`](plan.md).
-Prerequisites: A (metadata entries, `media_refs`, `MediaPush`) and B (`messages.authorization`, `REACTION`/`PIN`,
-`recomputeMarksOf`, `RoomStateChange.AuthorizationChanged`) have landed.
+Design: [`spaces.md`](spaces.md) Module C (R1–R21, the surviving S decisions) and the I decisions not marked superseded
+(I12–I17, I21, I22, I25, I26, I28–I30). Conventions: [`plan.md`](plan.md).
+Prerequisites: F (forward compatibility), A (metadata entries, `media_refs`, `MediaPush`) and B
+(`messages.authorization`, `REACTION`/`PIN`,
+pin validation in the room fold, `recomputeMarksOf`, `RoomStateChange.AuthorizationChanged`) have landed.
 
 C1 lands with **only the default role**. C2 adds custom roles and C3 the rest of the GUI.
 
+Shape of C1: everything that judges anything is the room fold, extended for every room (C1.1–C1.7). The space is a
+control room plus a pure desired-state function (C1.9) and a reconciler that writes room events (C1.10). Nothing
+crosses DAGs at judgment time.
+
 ---
 
-# C1 — substrate, control fold, evaluator, offers and joins
+# C1 — room-tier extensions, control room, reconciler, offers
 
-## C1.1 — Protocol: DAG format v2, space claim, ids (lead review)
+## C1.1 — Protocol: room events, bits, ids
 
-**`protocol/ProtocolTypes.kt`:**
-- `@JvmInline public value class SpaceId(public val value: Uuid)` with `val controlRoomId: RoomId get() = RoomId(value)`
-  (I16).
+**`protocol/ProtocolTypes.kt` / `ChainStateTypes.kt`:**
 - `RoomType.SPACE_CONTROL(4)`. `UNKNOWN` keeps 3; GUI lists filter `SPACE_CONTROL` like `GLOBAL_CONTROL`.
-- `internal data class SpaceClaim(val spaceId: SpaceId, val spacePrevIds: List<MessageId>)`, in
-  `protocol/envelopes/DagPayload.kt` next to `MessagePayloadHeader`.
+- `RoomMemberStatus` gains `INVITED` and `BANNED` (I14). Fix every exhaustive `when`; readers that filter on `ACTIVE`
+  stay as they are, and the `REMOVED` legs take `BANNED` alike (C1.6, C1.7).
+- `@JvmInline public value class SpaceId(public val roomId: RoomId)` (I16).
+- `public class AccessBits` (R15): bit indices `READ = 0`, `WRITE = 1`, `REACT = 2`, `PIN = 3` (masks 1, 2, 4, 8),
+  with `has`, `or`, `minus`, `known` (the known bits as an `Int` mask) and `ALL_KNOWN`.
+    - Wire: a count byte, then that many bytes (bit *i* = bit *i* mod 8 of byte *i* / 8). Decode accepts any count up to
+      `MAX_ACCESS_BIT_BYTES = 32` (a protocol constant next to the other decode bounds) and keeps unknown bits; encode
+      writes the shortest form that holds every set bit. Equality over the normalized bytes.
+    - The fold reads `known` only; unknown bits have no effect.
+- `public enum class JoinPolicy { OPEN, CLOSED }`.
 
-**`DagPayload.kt`:**
-- `FORMAT_VERSION = 2`. Header layout v2: after `createdAt`, a presence byte (0/1). When it is 1, `spaceId` (uuid) and
-  `spacePrevIds` (id list, decode bound `MAX_WIRE_ID_LIST`) follow.
-- `MessagePayloadHeader` gains `spaceClaim: SpaceClaim?`. `DagFrame.read` accepts format 1 (claim = null, the old
-  layout) and format 2, and fails on anything else. `encodeNode` always writes v2.
-- The `DagPayload` interface gains `val spaceClaim: SpaceClaim?`. Every node class takes it as a constructor param
-  (default `null`) and decodes it from the header: `Text`, `Opaque`, `GlobalEvent`, `RoomEvent`, `Call`, `Reaction`,
-  `Pin`.
-  - The event classes carry it so that a claimed event can be stored and REJECTED (I8), never silently dropped.
-  - Keep field equality; include `spaceClaim` in the hand-written `equals`/`hashCode` where those exist.
-- `Text.ENCODED_HEADER_RESERVE_BYTES` grows by the claim's fixed part (1 + 16 + 4). Update its KDoc arithmetic.
-  - Pre-existing and out of scope: the reserve assumes few `prevIds`. Note it in the step report; don't fix it here.
-- **Drop `RoomCreated.spaceId`** from `RoomEventPayload` (codec field), `RoomCreatedDraft.spaceId`,
-  `DefaultRoomEventProjector.commit`'s `spaceId` argument, and the now-unused Room.sq query
-  (`updateRoomSpaceId` / the `spaceId` param of `mergeRoomFromGenesis`). The catalog writes `rooms.space_id` from C1.9.
+**`protocol/envelopes/RoomEventPayload.kt`** — new kinds (wire values fixed now; C2 appends 17–21):
 
-**Tests:**
-- `DagPayloadFormatTest`:
-  - a v1 byte fixture still decodes, with a null claim, and re-encodes to its received bytes (wire truth);
-  - a v2 round trip with and without a claim, for every node type;
-  - format 3 fails.
-- `DecodeBoundsTest`: 257 `spacePrevIds` fails.
-- `DagPayloadReceivedBytesTest` covers claimed nodes.
+| #  | Kind                   | Body                                                      |
+|----|------------------------|-----------------------------------------------------------|
+| 6  | `MemberInvite`         | target, cause?                                            |
+| 7  | `MemberJoin`           | empty                                                     |
+| 8  | `MemberBan`            | target, cause?                                            |
+| 9  | `MemberUnban`          | target, cause?                                            |
+| 10 | `SetAccess`            | target, extraBits, cause?                                 |
+| 11 | `SettingSet`           | key, value?, cause?                                       |
+| 12 | `SpaceMetadataSet`     | metadata entries, media entries (diff)                    |
+| 13 | `SpaceRoomLink`        | roomId, room type (`TEXT_CHANNEL` / `VOICE_CHANNEL` only) |
+| 14 | `SpaceRoomAccessSet`   | roomId, roleId, bits                                      |
+| 15 | `SpaceRoomSettingSet`  | roomId, key, value?                                       |
+| 16 | `SpaceRoomMetadataSet` | roomId, metadata entries, media entries (diff)            |
 
-**Docs:** `docs/message-storage.md` §2 (v2 layout, v1 read kept per I7); `docs/room events.md` (`RoomCreated.spaceId`
-removed).
-
-**Verify:** `./gradlew :core:jvmTest --tests '*DagPayload*' --tests '*DecodeBounds*' --tests '*RoomEvent*' --tests '*CallNode*'`
-
----
-
-## C1.2 — Protocol: space events
-
-New `protocol/envelopes/SpaceEventPayload.kt`, mirroring `RoomEventPayload.kt`'s structure (sealed interface, `kind`,
-`encode`, per-kind `decode`, exhaustive top-level `decode`).
-
-**Vocabulary (same file, or `SpaceTypes.kt` if it grows):**
-- `@JvmInline value class RoleId(val value: Uuid)`.
-  - The default role id is `RoleId(uuidFromHash("YapYapDefaultRoleV1" || spaceId bytes))`, a function next to the
-    space id derivation (I28).
-- `@JvmInline value class AccessBits(val mask: Int)` with `READ = 1`, `WRITE = 2`, `REACT = 4`, `PIN = 8`, `ALL`,
-  `has`, `or`, `minus`.
-  - Wire: one byte.
-  - Unknown high bits are preserved, and the fold ignores them.
-- `data class NamedTips(val roomId: RoomId, val tips: List<MessageId>)`.
-  - Wire: room uuid + id list (decode bound `MAX_WIRE_ID_LIST`); the list of rooms is bounded by `MAX_WIRE_ID_LIST`.
-- `data class RoomAccessEntry(val roleId: RoleId, val bits: AccessBits)`.
-
-**Kinds** (`SpaceEventKind`, wire values fixed now; C2 appends 15–19):
-
-| # | Kind | Body |
-|---|---|---|
-| 1 | `SpaceCreated` | initial invites (account list, bound `MAX_WIRE_ID_LIST`), metadata entries, media entries |
-| 2 | `MemberInvite` | target |
-| 3 | `MemberJoin` | empty |
-| 4 | `MemberRemove` | target, successor?, named tips |
-| 5 | `MemberBan` | target, named tips |
-| 6 | `MemberUnban` | target |
-| 7 | `AddAdmin` | target |
-| 8 | `RemoveAdmin` | target, named tips |
-| 9 | `SpaceConfigSet` | key, value?, named tips |
-| 10 | `SpaceMetadataSet` | metadata entries, media entries (diff) |
-| 11 | `RoomDeclared` | room type (`TEXT_CHANNEL` / `VOICE_CHANNEL` only), access entries, setting entries, metadata entries, media entries |
-| 12 | `RoomAccessSet` | roomId, roleId, bits, named tips |
-| 13 | `RoomSettingSet` | roomId, key, value?, named tips |
-| 14 | `RoomMetadataSet` | roomId, metadata entries, media entries (diff) |
-
-- Registered keys are string constants in the same file.
-  - Space config: `joinPolicy` (`"open"` / `"closed"`, default closed) and `archived` (`"true"` / null).
-  - Room setting: `archived`.
-- Decode enforces framing only. Semantic checks are the fold's, as in A1.
-
-**`DagPayload.SpaceEvent`:**
-- Shaped like `RoomEvent`, with `DagPayloadType.SPACE_EVENT(7)` and the event body v1.
-- Add it to `DagPayload.decode`.
-- **Derivations** in a new `orchestrator/dag/SpaceIds.kt`, mirroring `RoomIds.kt`:
-  - `deriveSpaceId(genesis)` = `uuidFromHash("YapYapSpaceIdV1" || genesisMessageId || author || createdAt || eventBytes)`;
-  - `deriveSpaceRoomId(declaredMessageId, spaceId)` = `uuidFromHash("YapYapSpaceRoomIdV1" || declaredMessageId || spaceId)`;
-  - `createSpaceGenesis(...)`, like `RoomIds.createGenesis`.
+- **Changed kinds** — new fields are tags in the body's `WireExtensions` block (F1, R18), so stored nodes still decode
+  and later fields stay additive:
+    - `MemberAdd`, `MemberRemove`, `AddAdmin`, `RemoveAdmin` gain `cause: MessageId?`.
+    - `RoomCreated` gains `owner: AccountId?` (null = the author), `settings: List<SettingEntry>`,
+      `bans: List<AccountId>` (decode bound `MAX_WIRE_ID_LIST`). `spaceId` stays (typed as `SpaceId?`). `init` requires
+      a
+      non-null owner to be in `initialMemberIds`.
+- `data class SettingEntry(val key: String, val value: String?)`. Registered keys are string constants in the same
+  file: `defaultBits` (the `AccessBits` bytes in lowercase hex), `joinPolicy` (`"open"` / `"closed"`), `archived`
+  (`"true"` / null). The codec
+  carries any key; the fold ignores unregistered ones.
+- `@JvmInline value class RoleId(val value: Uuid)` and, in a new `orchestrator/dag/SpaceIds.kt`,
+  `defaultRoleId(spaceId) = RoleId(uuidFromHash("YapYapDefaultRoleV1" || spaceId bytes))` (I28).
+- Decode enforces framing only; semantic checks are the fold's.
 
 **Tests:**
-- `SpaceEventPayloadCodecTest`: a round trip per kind, canonical bytes.
-- `DecodeBoundsTest`: tip lists and room lists over bound.
-- Derivation tests: the genesis id matches, a tampered genesis derives a different id, and the room id is deterministic.
 
-**Verify:** `./gradlew :core:jvmTest --tests '*SpaceEvent*' --tests '*DecodeBounds*' --tests '*SpaceIds*'`
+- `RoomEventPayloadCodecTest`: a round trip per new kind; canonical bytes; stored-shape fixtures of the old
+  `RoomCreated` / `MemberAdd` / `MemberRemove` / `AddAdmin` / `RemoveAdmin` still decode, with the defaults.
+- `DecodeBoundsTest`: the bans list over bound; an access-bit string over `MAX_ACCESS_BIT_BYTES`.
+- `AccessBitsTest`: a 32-byte bit string with unknown bits decodes, the fold-visible `known` mask is right, and it
+  re-encodes to the same bytes; a short form and a zero-padded long form compare equal.
+- `SpaceIdsTest`: the default role id is deterministic per space.
 
----
-
-## C1.3 — One fixpoint driver (lead; mechanical)
-
-I11. New `orchestrator/fold/seal/FoldFixpoint.kt`:
-
-```kotlin
-internal inline fun <K, R> foldFixpoint(
-    initialKey: K,
-    walk: (carried: K) -> R,
-    keyOf: (R) -> K,
-    rank: Comparator<R>,
-    onOscillation: () -> Unit,
-    onWalk: (walkIndex: Int, result: R) -> Unit,
-): R
-```
-
-- Same algorithm as today: carried key, history map, break on a repeat, pick the maximal by `rank` on oscillation.
-- `inline`, so the global fold's suspend `replayFold` can be called inside `walk`.
-- `roomFoldToFixpoint` and the global `foldToFixpoint` become thin wrappers over it, with signatures unchanged for
-  their callers. The existing `RevocationState` / `RoomRevocationState` stay as the keys.
-- No behaviour change: the global and room fuzzers and fold tests pass **unchanged**. Do not edit the tests.
-
-**Verify:** `./gradlew :core:jvmTest --tests '*Fold*'` (owner checkpoint 3 covers this and C1.4).
+**Verify:** `./gradlew :core:jvmTest --tests '*RoomEvent*' --tests '*DecodeBounds*' --tests '*SpaceIds*'`
 
 ---
 
-## C1.4 — Seal kernel and membership rules (lead; mechanical, then a design change)
+## C1.2 — Schema `4.sqm` and repositories
 
-**Kernel**, `orchestrator/fold/seal/SealKernel.kt`, extracted from `replayRoomFold`'s local functions:
+Mirror every change in the `.sq` files.
 
-```kotlin
-internal data class SealKey<P>(val kind: SealKind, val principal: P)   // SealKind: DEMOTION, BAN, WITHDRAWAL, JOIN_CLOSE
-internal class SealWalk<P>(
-    order: List<MessageId>,
-    ancestors: Map<MessageId, Set<MessageId>>,
-    carried: Map<SealKey<P>, MessageId>,
-    revokes: (sealNode: MessageId, principal: P) -> Boolean,   // "does this node revoke that principal"
-) {
-    val seals: Map<SealKey<P>, MessageId>          // this walk's discoveries
-    fun mint(key: SealKey<P>, node: MessageId)       // first in canonical order defines it
-    fun sealOf(key: SealKey<P>): MessageId?          // walk shadows carried
-    fun mutuallyRevoked(seal: MessageId, id: MessageId, actRevokes: (P) -> Boolean, author: P): Boolean
-    fun sealed(key: SealKey<P>, id: MessageId, actRevokes: (P) -> Boolean, author: P): Boolean   // position gate + ancestry, as today
-    fun withinVouching(seal: MessageId, id: MessageId): Boolean      // id ∈ ancestors(seal) ∪ {seal}
-}
-```
+- **`rooms`:** add `default_bits INTEGER NOT NULL DEFAULT 6` (`WRITE | REACT`), `join_policy TEXT AS JoinPolicy NOT NULL
+  DEFAULT 'CLOSED'`, `archived INTEGER NOT NULL DEFAULT 0`, `settings_cause_node_id TEXT AS MessageId`. Drop the
+  foreign key from `space_id` and the legacy `spaces` table in `Schema.sq` (R14): `space_id` is the genesis claim,
+  checked at read by the link rule. SQLite needs a table rebuild for the FK drop; follow backend/persistence.md.
+- **`room_members`:** add `access_bits INTEGER NOT NULL DEFAULT 0` (effective bits, `READ` included while `ACTIVE`) and
+  `cause_node_id TEXT AS MessageId`.
+- **`room_access_boundaries`** (new): `room_id`, `account_id`, `bit INTEGER` (a bit index: 1 `WRITE`, 2 `REACT`, 3
+  `PIN`; new bits need no schema change),
+  `boundary_node_id TEXT AS MessageId NOT NULL`, PK `(room_id, account_id, bit)`. `READ` boundaries stay in
+  `room_members.removal_node_id`.
+- **`space_rooms`** (new): `space_id`, `room_id`, `room_type`, `archived_intent INTEGER NOT NULL DEFAULT 0`, PK
+  `(space_id, room_id)`.
+- **`space_room_access`** (new): `space_id`, `room_id`, `role_id`, `bits INTEGER NOT NULL`, PK
+  `(space_id, room_id, role_id)`.
+- **`space_offers`** (new, device-local): `space_id`, `inviter_account_id`, `control_parents` (blob of ids),
+  `room_parents` (blob of `(roomId, ids)`), `candidates` (blob), `name_hint`, `received_at`, PK
+  `(space_id, inviter_account_id)`. Use the existing id-list blob codec style; never JSON.
+- Space metadata goes to `metadata_entries` / `media_refs` with subject `SPACE` (add `MetadataSubject.Space` now, per
+  A3's note); room metadata from the catalog with subject `ROOM`; scope = the control room (I2).
+- **Repositories:**
+    - `RoomRepository`: write and read the new `rooms` and `room_members` columns and the boundaries (set-based replace
+      per
+      room inside the commit transaction).
+    - New `SpaceRepository` (`orchestrator/store/`): the catalog tables (replace per space on commit), reads for the
+      desired state, and the offer inbox rows.
 
-`effectiveAdmin` stays in the membership rules because it reads the member map. The room fold's single seal kind
-becomes `SealKey(DEMOTION, account)`.
+**Tests:** migration test (an old DB migrates, `foreign_key_check` clean); repository round trips.
 
-**Membership rules**, `orchestrator/fold/membership/MembershipRules.kt`:
-- The `MemberRemove` (with handover), `AddAdmin`, `RemoveAdmin` and `effectiveAdmin` logic moves into functions over
-  `MutableMap<AccountId, FoldRoomMember>`, the owner slot and a `SealWalk<AccountId>`.
-- `FoldRoomMember` moves to `fold/membership/` as the shared member row, renamed only if the standards demand it.
-- The room fold calls these functions. Its forced `MemberAdd` and the genesis stay in `RoomFold.kt`.
-
-**Order of work:**
-1. Extract with **zero** behaviour change. `RoomFoldTest` and `RoomFoldDynamicsFuzzTest` pass unchanged; run them,
-   commit.
-2. Then the C-specific generalizations (statuses `INVITED`/`BANNED` handled by the rules' `isActive` checks, seal kinds
-   beyond `DEMOTION`) land in C1.8, with their own tests.
-
-**Verify:** `./gradlew :core:jvmTest --tests '*RoomFold*' --tests '*FoldDynamicsFuzz*'`
+**Verify:** `./gradlew :core:jvmTest --tests '*Migration*' --tests '*RoomRepository*' --tests '*SpaceRepository*'`
 
 ---
 
-## C1.5 — Schema `4.sqm` and repositories
+## C1.3 — Room fold: statuses, invites, joins, bans, bits, settings (lead)
 
-**Status enum (I14):** `RoomMemberStatus` gains `INVITED` and `BANNED` (`protocol/ChainStateTypes.kt`). Then:
-- Fix every exhaustive `when` over it in `:core` and `:composeApp` with the intended meaning: only `ACTIVE` grants
-  anything, and `BANNED` is treated like `REMOVED` (boundary = ban node).
-- `DefaultRoomVisibility.scope` maps `BANNED` like `REMOVED`.
+Files: `fold/room/RoomFold.kt` (pure). Spec: spaces.md §C.2.
 
-**`Message.sq`:**
+- `FoldRoomMember` gains `extraBits` and `cause`; statuses `INVITED` / `BANNED`. `RoomFoldOutput` gains
+  `settings: RoomSettings(defaultBits, joinPolicy, archived, cause)` and `boundaries: Map<Pair<AccountId, Int>,
+  MessageId>` (non-`READ` bits).
+- Genesis: owner from the field (default the author); settings and bans seed the state; in a `SPACE_CONTROL` genesis the
+  member list other than the author is ignored.
+- Handlers, all admin-gated by the existing `effectiveAdmin` / `sealed` gate except the joiner's own `MemberJoin`:
+    - `MemberInvite` → `INVITED` (target neither `ACTIVE` nor `BANNED`);
+    - `MemberJoin` (the author's own) → `ACTIVE` `MEMBER` iff the author is `INVITED` at position, or `joinPolicy` is
+      open
+      at position; never while `BANNED`;
+    - `MemberBan` → `BANNED`, boundary = the ban node, role reset, seal minted like `MemberRemove`; owner unbannable;
+    - `MemberUnban` → `REMOVED`, the boundary kept;
+    - `MemberRemove` on an `INVITED` target withdraws the invite: the entry is dropped (no row — the account never held
+      `READ`, so there is no boundary to keep);
+    - `MemberAdd` is ignored in `SPACE_CONTROL` rooms;
+    - `SetAccess` (target `ACTIVE`) sets `extraBits`;
+    - `SettingSet` for the registered keys; in `SPACE_CONTROL` rooms `archived` is owner-only and masks nothing. An
+      unknown value of a registered key takes the narrowest meaning (R19): `joinPolicy` → closed, `archived` → archived,
+      an unparseable `defaultBits` → no bits.
+    - a room whose genesis type is `UNSUPPORTED` (F1) folds normally.
+- **Effective bits and boundaries:** after each applied event, recompute the effective bits of the members it can
+  touch (one member, or everyone for a setting change); a transition from holding a bit to not holding it records the
+  event as that bit's boundary; a transition back clears it. `READ`'s boundary stays `removalNodeId`. Admins and the
+  owner hold `ALL`; `archived` masks `WRITE | REACT | PIN` for everyone in ordinary rooms.
+- **Pins (R12):** B's pin check becomes "the author holds `PIN` at position, not sealed".
 
-```sql
-CREATE TABLE message_space_parents (
-    message_id TEXT AS MessageId NOT NULL,
-    space_parent_id TEXT AS MessageId NOT NULL,
-    PRIMARY KEY (message_id, space_parent_id),
-    FOREIGN KEY (message_id) REFERENCES messages(message_id)
-);
-CREATE INDEX message_space_parents_parent_idx ON message_space_parents(space_parent_id);
-CREATE TABLE message_eras (                     -- reduced era antichain (I18); written once per node
-    message_id TEXT AS MessageId NOT NULL,
-    space_node_id TEXT AS MessageId NOT NULL,
-    PRIMARY KEY (message_id, space_node_id),
-    FOREIGN KEY (message_id) REFERENCES messages(message_id)
-);
-CREATE INDEX messages_room_author_idx ON messages(room_id, sender_account_id);   -- incremental re-judge (I18)
-```
+**Tests (`RoomFoldTest`):** a case per handler and per refusal; boundaries on revoke; a re-grant clearing them; the
+archive as a boundary for everyone; admins unaffected by `defaultBits`; standalone defaults reproducing today's
+behavior.
 
-**`Space.sq`** (new). It replaces the `spaces` placeholder in `Schema.sq`; delete `Schema.sq` if it is left empty.
-
-```sql
-CREATE TABLE spaces (
-    space_id TEXT AS SpaceId NOT NULL PRIMARY KEY,        -- = control room id
-    owner_account_id TEXT AS AccountId NOT NULL,
-    join_policy TEXT AS JoinPolicy NOT NULL,             -- OPEN | CLOSED
-    archived INTEGER AS Boolean NOT NULL,
-    FOREIGN KEY (space_id) REFERENCES rooms(room_id)
-);
-CREATE TABLE space_rooms (                               -- the catalog
-    room_id TEXT AS RoomId NOT NULL PRIMARY KEY,
-    space_id TEXT AS SpaceId NOT NULL,
-    declared_node_id TEXT AS MessageId NOT NULL,
-    archived INTEGER AS Boolean NOT NULL,
-    FOREIGN KEY (room_id) REFERENCES rooms(room_id),
-    FOREIGN KEY (space_id) REFERENCES spaces(space_id)
-);
-CREATE TABLE room_access (
-    room_id TEXT AS RoomId NOT NULL,
-    role_id TEXT AS RoleId NOT NULL,
-    bits INTEGER NOT NULL,
-    PRIMARY KEY (room_id, role_id)
-);
-CREATE TABLE space_offers (                              -- device-local inbox (I12)
-    space_id TEXT AS SpaceId NOT NULL,
-    inviter_account_id TEXT AS AccountId NOT NULL,
-    received_at INTEGER AS Instant NOT NULL,
-    offer_payload BLOB NOT NULL,                         -- the encoded SpaceOffer, decoded by the store
-    PRIMARY KEY (space_id, inviter_account_id)
-);
-```
-
-**`Room.sq`:**
-- `rooms.space_id` FK now points to `spaces(space_id)` typed `SpaceId`.
-- `room_members` gains `access_bits INTEGER` (nullable; non-null on space-room rows only).
-- `selectAllChatRoomIds` excludes `SPACE_CONTROL` and rows with a `space_id` (I24).
-- Add `selectSpaceRoomIds(spaceId)`.
-
-**`4.sqm`:** all of the above, including the table rebuild for `rooms.space_id`'s FK target and for `room_members`'s
-new column. Follow persistence.md: FKs off, rebuild, `foreign_key_check`.
-
-**Repositories:**
-- New `orchestrator/store/SpaceRepository.kt` (interface + `Default*`):
-  - space row upsert/read;
-  - catalog upsert/read;
-  - access rows replace-per-space;
-  - offers insert/list/delete/expire.
-- `MessageRepository` gains:
-  - `insertSpaceParent`;
-  - `findSpaceChildren(controlNodeId)`;
-  - `insertEra(messageId, tips)`;
-  - `eraOf(messageId)`;
-  - `findEralessChainableInRoom(roomId)` (topological, parents first);
-  - `updateAuthorization(ids, value)` (if B named it differently, reuse B's);
-  - `findContentByAuthors(roomId, accounts)`;
-  - `findByAuthorization(roomId, value)`.
-- `RoomRepository.upsertMember` takes `accessBits`; add `upsertSpaceRoom(roomId, spaceId, type)`, which overwrites the
-  provisional UNKNOWN row (I24).
-- Register adapters for `SpaceId`, `RoleId`, `JoinPolicy` and `MessageAuthorization` in `DatabaseFactory`.
-
-**Tests:** jvmTest repository tests per table; the migration applies on a database created at schema 3. Follow how
-`2.sqm`/`3.sqm` were tested in A/B; if they weren't, add one migration smoke test here.
-
-**Verify:** `./gradlew :core:jvmTest --tests '*Repository*' --tests '*Migration*'`
+**Verify:** `./gradlew :core:jvmTest --tests '*RoomFold*'`
 
 ---
 
-## C1.6 — Engine substrate: claims, space parents, holds (lead)
+## C1.4 — Room fold: concurrent narrowing beats widening (lead)
 
-Read `DefaultDagEngine.kt` (`append`, `ingest`, `structuralCheck`, `closeGapsFor` and `refreshAncestryDown`) and
-`docs/room events.md` §3–§6 first.
+Spec: spaces.md §C.2 (R3).
 
-- **`append`:**
-  - When the room's `rooms.space_id` is non-null, set `spaceClaim = SpaceClaim(spaceId, controlFrontier.take(MAX_WIRE_ID_LIST))`
-    (I23).
-  - An empty control frontier → `DagException.FrontierUnavailable(controlRoomId)`.
-  - An empty room is fine: `prevIds = []`, which is a root (S6).
-  - `ancestryComplete` also requires the claimed space parents to be present, VERIFIED and complete.
-  - Insert the `message_space_parents` rows.
-- **`structuralCheck`:**
-  - A claim on `GlobalEvent` / `RoomEvent` / `SpaceEvent` → REJECTED (I8).
-  - Empty `prevIds` is allowed for a claimed content node.
-  - For `SpaceEvent`: only `SpaceCreated` may have empty `prevIds`, and it must pass the derivation check; the
-    `roomId` must equal its own derived space id.
-  - A claimed node whose `roomId` equals the claim's control room id → REJECTED (content never lives in the control
-    room).
-- **`ingest`:**
-  - Compute `missingSpaceParents` = the claim ids not present **in the control room** (presence elsewhere counts as
-    missing, like cross-room prevIds).
-  - Orphaned when either list is non-empty.
-  - Write `causal_hold` rows for both. No new column: the hold's orphan carries the claim, which decides how it
-    closes.
-  - Insert the `message_space_parents` rows.
-  - `ancestry_complete` covers both dimensions.
-- **`closeGapsFor(arrivedId)`:** a hold closes when the arrived node is in the orphan's room (today) **or** the orphan
-  carries a claim whose control room is the arrived node's room and `arrivedId ∈ spacePrevIds` (the scoped flip; no
-  other room sees a difference).
-- **`refreshAncestryDown`:** after flipping a control-room node complete, cascade to `findSpaceChildren(nodeId)` as well
-  as the same-room children.
-- **`IngestResult.BecameOrphan`** gains `missingSpaceParents: List<MessageId>` (I27).
+- Classify each applied event per access key: (target, bit) — `READ` for membership — and each setting key
+  (`defaultBits` per bit, `joinPolicy`, `archived`); in control rooms also each (room, role, bit) of the access map and
+  each room's archive intent (C1.5). Narrowing = removes access on that key relative to the state at its position.
+- A widening is void if an applied narrowing on the same key is concurrent with it. A `MemberJoin` is void if concurrent
+  with an applied removal or ban of the joiner, a withdrawal of the invite it used, or a close of the join policy it
+  relied on.
+- Carry the applied narrowings through `roomFoldToFixpoint` like the seals (extend `RoomRevocationState`), so a
+  narrowing later in canonical order still voids an earlier concurrent widening on the restart. A narrowing that is
+  itself sealed voids nothing.
+- **Fuzzer:** extend `RoomFoldDynamicsFuzzTest`'s generator with every new kind. Oracle additions: a narrowing is never
+  undone by a concurrent widening; a `BANNED` account never ends `ACTIVE` without a later unban it descends from; the
+  owner is never `BANNED`; the output is identical over every insertion order.
 
-**Tests:** `DefaultDagEngineTest`:
-- a claimed root is accepted;
-- a claimed event is rejected;
-- an unclaimed root in a standalone room is still rejected;
-- a missing space parent → orphan + hold;
-- the control node's arrival closes the hold and cascades completeness;
-- cross-room `prevIds` in a space room are still missing;
-- append in a space room writes the claim;
-- append with an empty control frontier is refused.
-
-**Verify:** `./gradlew :core:jvmTest --tests '*DagEngine*'`
+**Verify:** `./gradlew :core:jvmTest --tests '*RoomFold*'`
 
 ---
 
-## C1.7 — Engine: `createSpace`, `appendJoin`
+## C1.5 — Room fold: control-room vocabulary
 
-- `DagEngine.createSpace(draft: SpaceCreatedDraft): DagPayload.SpaceEvent`:
-  - mirrors `createRoom`: it mints the message id and derives the space id;
-  - it ensures the `rooms` row (`SPACE_CONTROL`, name `""`) and stores the node VERIFIED + complete;
-  - `SpaceCreatedDraft(invites, metadata, media)`.
-- `DagEngine.appendJoin(spaceId: SpaceId, parents: List<MessageId>): DagPayload.SpaceEvent`:
-  - appends a `MemberJoin` to the control room with the given parents, which it may not hold;
-  - it ensures the `SPACE_CONTROL` row and stores the node as an orphan with holds for every absent parent;
-  - it returns the node.
-  - The caller mints the sync rows (C1.12/C1.14).
-- `MessageDraft.SpaceEvent(event)` for ordinary control-room appends, rejecting `SpaceCreated` and `MemberJoin`
-  (they have their own paths), like `RoomCreated` today.
+Spec: spaces.md §C.3.
 
-**Tests:** `DefaultDagEngineTest`: the genesis derivation; refusal of a second genesis; a join stored as an orphan
-with holds; the join chaining once the parents arrive.
+- `RoomFoldOutput` gains `space: SpaceState?`, non-null only for `SPACE_CONTROL` rooms: the metadata node pointers (as
+  A's account metadata), `links: Map<RoomId, RoomType>`, `access: Map<Pair<RoomId, RoleId>, AccessBits>`,
+  `roomArchived: Set<RoomId>`.
+- Handlers: admin-gated, per-key last-writer-wins in canonical order, null deletes; `SpaceRoomLink` is permanent (a
+  second link of the same room is a duplicate); only the default role is accepted in C1 (I28). The concurrency rule
+  (C1.4) covers the access map and the archive intent.
+- Space-only kinds in any other room type: stored, ignored.
 
-**Verify:** `./gradlew :core:jvmTest --tests '*DagEngine*'`
+**Tests:** handler cases; the fuzzer generates control-room events too.
+
+**Verify:** `./gradlew :core:jvmTest --tests '*RoomFold*'`
 
 ---
 
-## C1.8 — Control fold (pure; lead)
+## C1.6 — Room projector: commit, publish helpers, change signals
 
-New `orchestrator/fold/space/SpaceFold.kt`. It is pure, like `RoomFold.kt`: kernel + membership rules + space handlers.
+Files: `fold/room/RoomEventProjector.kt`.
 
-**Inputs:**
-- order, nodes (`SpaceFoldNode(id, author, event: SpaceEventPayload?)`), ancestors and genesis;
-- plus `knownRoomTips: (RoomId) -> …` is **not** an input. Named tips are inert for the fold (S1).
+- **Commit** writes, in its existing transaction: `room_members` with `access_bits` / `cause_node_id` and the new
+  statuses; `room_access_boundaries`; the `rooms` settings columns; for `SPACE_CONTROL` rooms the catalog tables and the
+  metadata entries / media refs (then `MediaPush` for changed hot media, as A's global projector does). B's pin
+  `authorization` write stays.
+- `space_id` comes from the genesis as today; `SPACE_CONTROL` is merged like the other types.
+- **Publish helpers** for the new kinds, each `append → foldAndCommit → broadcast`, every admin one taking a `cause`:
+  `publishMemberInvite`, `publishMemberBan` (courtesy push of the node to the target, like `publishMemberRemove`),
+  `publishMemberUnban`, `publishSetAccess`, `publishSetting`, and the control helpers. `publishMemberJoin` is C1.8's.
+- **Signals:** `RoomStateChange` gains `AccessChanged(roomId)` (bits, boundaries or settings changed) and
+  `SpaceChanged(spaceId)` (control-room state changed). Fix every exhaustive `when`, GUI included. `AccessChanged` also
+  drives B's window refresh (I29).
 
-**Split each handler into authorize and apply:**
-- `authorize(state, walk, node) -> Boolean` holds the positional checks and seals.
-- `apply(state, event)` is a pure state transition with no checks.
-- The evaluator re-applies applied events with `apply` alone for state-at-era (§C.4).
-- Both live here; `SpaceState.apply` is internal and shared.
+**Tests:** projector tests for each written column and table, the media push on space metadata, the signals.
 
-**`SpaceState`:**
-- members (`FoldRoomMember` with `INVITED`/`ACTIVE`/`REMOVED`/`BANNED`), owner, join policy, archived;
-- catalog `rooms: Map<RoomId, CatalogRoom(declaredNode, type, access: Map<RoleId, AccessBits>, settings: Map<String, String>)>`.
-
-**Rules** (spaces.md §C.3, §C.4, §C.7, §C.8):
-- `SpaceCreated` (genesis): author OWNER + ACTIVE; invitees INVITED; the default role's access starts empty.
-- `MemberInvite`: structural admin; target neither BANNED nor ACTIVE → INVITED.
-- `MemberJoin`: author INVITED at position, or `joinPolicy` open at position. Not sealed by
-  `SealKey(WITHDRAWAL, author)`, `SealKey(BAN, author)` or `SealKey(JOIN_CLOSE, ·)`; not BANNED → ACTIVE MEMBER.
-- `MemberRemove`:
-  - membership rules (handover; own leave; admin removes others; owner irrevocable);
-  - on an INVITED target it withdraws → status REMOVED, mint `WITHDRAWAL` seal;
-  - on an ACTIVE target it mints `DEMOTION`.
-- `MemberBan`: structural admin; owner unbannable → BANNED, mint `BAN`. A ban voids every event by the target outside
-  its vouching set, admin acts and joins alike.
-- `MemberUnban`: structural admin → REMOVED (may be re-invited), opening a new interval (post-unban events
-  positional).
-- `AddAdmin` / `RemoveAdmin`: membership rules; `RemoveAdmin` mints `DEMOTION`.
-- `SpaceConfigSet`:
-  - `joinPolicy`: structural admin; closing mints `JOIN_CLOSE`.
-  - `archived`: owner only.
-  - Unregistered keys: no effect.
-- `SpaceMetadataSet`, `RoomMetadataSet`: structural admin; fold-opaque (applied or not; the projector merges the
-  applied ones).
-- `RoomDeclared`: structural admin; adds the catalog entry (derived id, type, access, settings).
-- `RoomAccessSet`, `RoomSettingSet`: structural admin; the room must be declared at position.
-
-**Outputs** (`SpaceReplayResult`):
-- final `SpaceState`;
-- `applied: List<MessageId>` (canonical order);
-- seals;
-- **`narrowings: Map<MessageId, Map<RoomId, Map<AccountId, AccessBits>>>`**: per applied event, the bits each
-  account lost per room, computed as `effectiveBits(before) - effectiveBits(after)` for the accounts the event can
-  affect:
-  - the target for member events;
-  - every ACTIVE member for default-role access edits and archives.
-
-**`effectiveBits(state, account, room)`:**
-- 0 unless ACTIVE;
-- `ALL` for OWNER/ADMIN;
-- else the default role's bits (C2: ∪ held roles);
-- 0 without READ;
-- `& READ` when the space or the room is archived.
-
-Put it in `SpaceAccess.kt` beside the fold. The evaluator uses the same function.
-
-**Fixpoint:** `foldFixpoint` (C1.3) keyed by the seal map; rank = most seals, then node order.
-
-**Tests:**
-- `SpaceFoldTest`: one test per rule above, including a racing join vs. a withdrawal, a backdated join after a close,
-  a ban sealing an admin act, an unban reopening, owner-only archive, and narrowings.
-- `SpaceFoldDynamicsFuzzTest`, paired with `RoomFoldDynamicsFuzzTest` (same structure, same permutation oracle).
-
-**Verify:** `./gradlew :core:jvmTest --tests '*SpaceFold*' --tests '*RoomFold*'`
+**Verify:** `./gradlew :core:jvmTest --tests '*RoomEventProjector*'`
 
 ---
 
-## C1.9 — Space projector
+## C1.7 — Render, serve and ping: per-bit predicate (lead review)
 
-New `orchestrator/fold/space/SpaceEventProjector.kt`, following `DefaultRoomEventProjector`'s shape: per-space mutex,
-`start` / `stop`, triggers on ingest / reverify / global commit / boot, publish methods, `broadcast`.
+Spec: spaces.md §C.2 (R4). Files: `Message.sq` and the serve / ping readers.
 
-- **Adapter:** the control room's `findFoldableInRoom` → canonical order, ancestors and nodes → `foldFixpoint`.
-- **Commit:**
-  - `spaces` row;
-  - the control room's `room_members` (status and structural role; `removal_node_id` = defining remove/ban node);
-  - catalog (`upsertSpaceRoom` for each declared room: type + `space_id`, overwriting UNKNOWN; `space_rooms` row);
-  - `room_access`;
-  - metadata: merge the applied `SpaceMetadataSet` / `RoomMetadataSet` diffs in canonical order (per key last wins,
-    null deletes), then `MetadataRepository.replace` for `Space` and each `Room` subject with scope = the control room.
-    Name bounds as in A: an ill-formed diff is not applied.
-  - Deferred account rows as in the room projector.
-- **`SpaceStateChange`** (sealed): `SpaceCommitted`, `MembershipChanged(spaceId, accountId)`,
-  `CatalogChanged(spaceId)`, `MetadataChanged(subject)`, plus the fold result handle the evaluator needs (C1.10). The
-  projector calls the evaluator directly after its commit, inside the same per-space lock. That is ordering, not a
-  collector.
-- **Publish:**
-  - `publishSpaceCreated(draft)` (engine `createSpace`);
-  - `publish(spaceId, event)` for every other kind (engine append).
-  - Narrowing kinds get their named tips from a `NamedTipsWriter` (same package): for each room the event names, the
-    room's frontier newest-first, filled up to the byte budget `MessageLimits` derives for one message, minus the
-    event's other bytes, never refusing (I10).
-  - Broadcast to ACTIVE control-room members; plus, on `MemberRemove` / `MemberBan`, the courtesy push of the node to
-    the target (like the room tier's removal courtesy).
-  - Hot media: `MediaPush.pushHot(controlRoomId, media)` (I4/A5).
-- **Room projector dispatch (I24):** `DefaultRoomEventProjector` skips ingest/reverify triggers for rooms whose row is
-  `SPACE_CONTROL` or has a `space_id`, and for payloads with a `spaceClaim` or of type `SPACE_EVENT`.
-  `allChatRoomIds` already excludes them (C1.5).
+- In all eight `KEEP IN SYNC` queries (listed in plan-B B3) and B's marks reads, replace the membership predicate with:
+    - the required bit per row: `CASE m.payload_type WHEN 'TEXT' THEN 2 WHEN 'CALL' THEN 1 WHEN 'REACTION' THEN 4 END`
+      (pins keep B's `authorization = 'VALID'` rule; `REACTION` / `PIN` rows still never render as messages);
+    - visible iff the author's `ACTIVE` row has that bit in `access_bits`, **or** the row is in the ancestor closure of
+      the author's boundary for that bit — `READ`: `removal_node_id` of a `REMOVED` / `BANNED` row; the others:
+      `room_access_boundaries`;
+    - never held → no boundary → hidden.
 
-**Tests:** `DefaultSpaceEventProjectorTest`: commit tables; the UNKNOWN row is overwritten by the catalog; metadata
-diffs merge; named tips are bounded and never refused; the room projector ignores space rooms.
+  One recursive CTE as today, seeded from both boundary sources keyed by (account, bit). `access_bits` is tested by
+  mask; `room_access_boundaries` is matched by bit index.
+- **Serve gate and ping contradiction:** `BANNED` rows behave like `REMOVED` (bounded by `removal_node_id`); `INVITED`
+  is never-member.
+- **Negative tests, one per path** (governance standard): a never-granted write, a post-revocation write, a backdated
+  write, an archived-room write and a reaction without `REACT` are each hidden from every page, preview, thread, search,
+  call list, `selectIsRenderable` and the notification path — and each is shown again after a re-grant.
 
-**Verify:** `./gradlew :core:jvmTest --tests '*SpaceEventProjector*' --tests '*RoomEventProjector*'`
+**Verify:**
+`./gradlew :core:jvmTest --tests '*Message*Query*' --tests '*RoomFoldQueries*' --tests '*SyncPayloadProvider*' --tests '*Ping*'`
 
 ---
 
-## C1.10 — Eras and the space-room evaluator (lead)
+## C1.8 — Engine: genesis with the new fields, space creation, orphan joins
 
-New `orchestrator/fold/space/SpaceRoomEvaluator.kt` (adapter and commit) and `SpaceJudge.kt` (pure).
+Files: `DefaultDagEngine.kt`, `RoomIds.kt`, the room projector.
 
-- **Era writing:**
-  - For each space room, `findEralessChainableInRoom` in topological order:
-    `era = maximal(claim.spacePrevIds ∪ ⋃ eraOf(parent))` over the control DAG's ancestors.
-  - `insertEra`. Write once; never rewritten (I18).
-- **State at era:**
-  - `closure(era)` = the era tips plus their control-room ancestors (from the fold adapter's ancestor map).
-  - Re-apply `applied ∩ closure` with `SpaceState.apply` in canonical order.
-  - Memoize per era key (the sorted tips) within one evaluation run.
-- **Judge** (pure, spaces.md §C.5): node n by A in R, with required bit b by type: `Text` → WRITE, `Call` → READ
-  (I15), `Reaction` → REACT, `Pin` → PIN.
-  1. Claim consistency (I19):
-     - no claim in a declared space room, a claim to another space, or a room no declaration derives → INVALID;
-     - no era yet → UNRESOLVED.
-  2. `effectiveBits(stateAt(era(n)), A, R).has(b)` else INVALID.
-  3. Seal check:
-     - For every applied revocation r with `narrowings[r][R][A].has(b)`, r ∉ closure(era(n)), and R in r's named
-       tips: if any of R's named tips are absent locally → UNRESOLVED, and request them (I20) via
-       `requestFrontierSync(R, missingTips, candidates = control-room ACTIVE members)`.
-     - Else n ∉ ancestorsOrSelf(named tips) → INVALID.
-     - A revocation that does not name R never seals there.
-     - A ban counts as losing every bit.
-  4. Otherwise VALID.
-- **Access rows:** from the current `SpaceState`.
-  - READ → ACTIVE with `access_bits` and the structural role.
-  - Lost READ → REMOVED with `removal_node_id` = the revocation node that removed it (from `narrowings`; the latest
-    applied one).
-  - Never READ → no row.
-  - Never call `removeRoomMembersNotIn` here; delete only rows the evaluator itself decides are gone (none in C1).
-- **Triggers and scope (I18):**
-  - After each control commit: compute the affected set from the applied-set diff against the last commit (subjects of
-    newly applied or dropped events; for default-role access / archive / room settings, the whole room).
-  - Re-judge `findContentByAuthors(R, affected)` or whole rooms.
-  - On room ingest: write eras for newly chainable nodes, judge them, and re-judge the room's UNRESOLVED rows (named
-    tips may have landed).
-  - On boot: full run.
-- **Write:** `updateAuthorization` for changed rows only; `recomputeMarksOf` for changed REACTION/PIN rows; then emit
-  `RoomStateChange.AuthorizationChanged(R)` (B's signal, I29) and an access change for `refreshCandidatesFor`.
+- `createRoom` takes the new genesis fields (owner, `spaceId`, settings, bans). `createSpace(...)` is `createRoom` with
+  type `SPACE_CONTROL` and the author as the only member, returning a `SpaceId`.
+- **`appendJoin(roomId, parents: List<MessageId>)`:** a dedicated append that accepts parents it does not hold (the
+  joiner holds nothing of the room). It ensures the provisional `rooms` row (`ensureRoomExists`), stores the node as an
+  orphan and returns it. Structural rules are unchanged: the node has non-empty parents.
+- `RoomEventProjector.publishMemberJoin(roomId, parents, candidates)`: `appendJoin`, push the node to every device of
+  the
+  candidates (the joiner has no member list yet), and file the gap rows through `requestFrontierSync` with the
+  candidates (I26).
 
-**Tests:**
-- `SpaceJudgeTest`: every branch above.
-- `SpaceRoomEvaluatorTest`: eras written once and reduced; incremental equals full re-judge.
-- **Two-DAG fuzzer** `SpaceRoomEvaluatorFuzzTest`: random control + room DAGs with claims and named tips, random
-  arrival orders. The oracle checks:
-  - every order converges to the same authorization column;
-  - staleness collateral stays inside the window the design accepts;
-  - the quiet-room sibling forgery is rejected.
+**Tests:** engine tests for the orphan join and its gap rows; `createSpace` derives the id like any room.
 
-**Verify:** `./gradlew :core:jvmTest --tests '*SpaceJudge*' --tests '*SpaceRoomEvaluator*'`
+**Verify:** `./gradlew :core:jvmTest --tests '*DagEngine*' --tests '*RoomEventProjector*'`
 
 ---
 
-## C1.11 — Visibility, serve, render (I22, I25)
+## C1.9 — Desired state and links (pure; lead)
 
-- **Visibility scope:** `VisibilityScope.BeforeRevocation(revocationNode)` for a REMOVED row in a space room. A node
-  is visible iff the revocation is not in `closure(era(node))`. Add a repository query
-  `eraIncludes(messageId, controlNodeId)`: a recursive CTE over the era tips' control ancestry.
-  `DefaultRoomVisibility.scope` picks it when the room has a `space_id`.
-- **Sync serve:** `DefaultSyncPayloadProvider.serveSync` filters the BFS by the new scope (nodes without an era are
-  not served to a REMOVED requester). Control-room scopes are unchanged: `UpTo(removal or ban node)`.
-- **Render:** in the eight KEEP-IN-SYNC queries, replace B's authorization line with:
+New `orchestrator/space/SpaceDesiredState.kt`. Spec: spaces.md §C.1 (the link rule) and §C.4.
 
-  ```sql
-  AND CASE WHEN (SELECT space_id FROM rooms WHERE room_id = m.room_id) IS NOT NULL
-           THEN m.authorization = 'VALID'
-           ELSE (m.authorization IS NULL OR m.authorization = 'VALID') AND <existing membership predicate>
-      END
-  ```
+- `linkedRooms(control, rooms)`: a room is linked iff its genesis `spaceId` is the space, the catalog lists it with the
+  same type, and its owner is the space owner — or the predecessor who handed the space over (pending handover).
+- `desiredRoom(space, roomId)`: per account the status, admin flag and `extraBits` (none in C1), and the room settings
+  (`defaultBits`, `joinPolicy`, `archived`), exactly by the rules of §C.4.
+- `corrections(desired, actual, local: AccountId, localIsRoomAdmin: Boolean)`: the room events to write — narrowings
+  before widenings within a room — filtered by authority: a member gets only its own joins and leaves; an admin gets
+  everything. Each correction carries the `cause` to cite (the control node that last changed the key).
 
-  Restructure each query so the membership predicate sits in the ELSE branch. Update the KEEP-IN-SYNC comment and
-  B's mark reads.
+**Tests:** table-driven cases for every rule; the authority filter; the pending-handover link.
 
-**Tests:**
-- Render queries: space-room content renders VALID only, including after the author leaves.
-- Visibility: before/after a revocation.
-- Serve: a REMOVED reader gets the pre-revocation era only.
-
-**Verify:** `./gradlew :core:jvmTest --tests '*Visibility*' --tests '*SyncPayloadProvider*' --tests '*RoomFoldQueries*'`
+**Verify:** `./gradlew :core:jvmTest --tests '*SpaceDesiredState*'`
 
 ---
 
-## C1.12 — Sync wiring
+## C1.10 — Reconciler (lead)
 
-- **`SyncCoordinator.requestFrontierSync`:** `senderAccount: AccountId?` becomes `candidates: Collection<AccountId>`
-  (I26). Update the ping path to pass `listOfNotNull(sender)`, keeping its unknown-room semantics.
-- **Space-parent orphans:** `processBecameOrphan` mints the `missingSpaceParents` rows in the **control room**, with
-  candidates = control ACTIVE members ∪ the node's author.
-- **Candidate refresh:** `refreshCandidatesFor` also runs on `SpaceStateChange` for the control room and on evaluator
-  access changes for each affected space room (C.9). This is wired in `NodeGraph` as constructor inputs, like
-  `roomChanges` today.
-- **Discovery (I31):**
-  - When the local account's access rows gain a space room it holds no messages of, ask routing to **probe frontiers**:
-    `MessageCarrier.probeFrontiers(target: AccountId)` sends an immediate ping probe to the target's linked devices,
-    reusing `PingProvider.pingPeer`; sends never open connections.
-  - Targets: every account the local evaluator lists ACTIVE in that room — the control-room members holding READ there, derived from the control room, never from GLOBAL (all readers, not only admins), so a single offline admin blocks nothing. Peers not linked now are covered by the ping a link opening already sends.
-  - The probe reply carries the responder's room frontiers, which feed the existing frontier sync.
-  - Routing work: one method on `MessageCarrier`'s implementation, delegating to `PingProvider`.
-- **Joiner parents:** the space offer accept flow (C1.14) calls `requestFrontierSync(controlRoomId, joinParents, offer.candidates)`
-  right after `appendJoin`.
+New `orchestrator/space/SpaceReconciler.kt` (interface + `Default*`). Spec: spaces.md §C.5.
 
-**Tests:** `DefaultSyncCoordinatorTest`: space-parent rows filed under the control room; candidate refresh from space
-changes; the probe is requested once per newly readable, empty room.
+- Runs at boot and on `SpaceChanged` / `AccessChanged` for linked rooms (a constructor-injected flow; no collector in
+  wiring). One pass per space at a time (a per-space actor or a mutex; backend/concurrency.md).
+- For each correction from C1.9:
+    - **Stale-view check:** if the room's latest applied change on that key cites a `cause` the device does not hold,
+      skip
+      it and file a sync row for that control node (`requestFrontierSync`, the room event's author as candidate).
+    - **Grace:** corrections whose triggering control node another account authored wait
+      `OrchestratorConfig.reconcileGrace` (30 s default, a plain local field, not a network setting) and are re-planned
+      after the wait.
+    - **Member joins:** use the parents from `space_offers`; skip a room where one of the local account's `MemberJoin`s
+      newer than its last removal already exists (no retry loop). Delete the offer once every join is written.
+    - **Leaving rooms after leaving the space:** a self-leave per room; as the room's owner, a handover naming the space
+      owner.
+    - Execute through the projector's publish helpers.
+- **Convergence test (lead):** a deterministic simulation over the pure fold and `SpaceDesiredState` — several devices,
+  each with its own copies of the control and room DAGs, random admin and member actions, random delivery orders and
+  crashes between the control write and the room writes. Oracle: after full delivery and quiescence every room matches
+  the desired state of the shared control state; no removed or banned account is `ACTIVE`; the number of writes is
+  bounded (no correction loop).
 
-**Verify:** `./gradlew :core:jvmTest --tests '*SyncCoordinator*'`
+**Verify:** `./gradlew :core:jvmTest --tests '*SpaceReconciler*' --tests '*SpaceConvergence*'`
 
 ---
 
-## C1.13 — Space offers (I12, I13)
+## C1.11 — Space offers (I12, I13, R11)
 
-- **Protocol:**
-  - `MessagePayloadFamily.SPACE_OFFER(3)`, `SpaceOfferPayloadType.OFFER(1)`.
-  - New `protocol/envelopes/SpaceOfferPayload.kt` (`sealed interface SpaceOfferPayload : MessagePayload`), with
-    `Offer(spaceId, joinParents: List<MessageId>, candidates: List<AccountId>, nameHint: String?)`.
-  - Bounds: parents and candidates ≤ `MAX_WIRE_ID_LIST`; the hint follows the name bounds.
-  - `contentId` = a fresh uuid per offer.
-  - Add it to `MessagePayload.decode`.
-- **Routing:**
-  - `MessageInboundHandler.handle` gains `is SpaceOfferPayload -> inbound.onSpaceOffer(content, header.origin)`.
-  - A new `MessageInbound.onSpaceOffer`; the orchestrator side resolves the origin device to its account.
-  - `MessageCarrier.sendSpaceOffer(target: AccountId, offer)` pushes to every device of the target through the same
-    outbox path as `sendMessage` (relay backup included).
-- **Orchestrator:** a new `orchestrator/space/SpaceOfferInbox.kt` stores offers from known, non-banned accounts in
-  `space_offers` (upsert by (space, inviter)), drops them on join or dismissal, expires them after
-  `OrchestratorConfig.spaceOfferLifetime` (default 2 days, a `FieldSource.NETWORK` setting), and exposes `offers: StateFlow<List<…>>`.
+- **Protocol:** `MessagePayloadFamily.SPACE_OFFER(3)`, `SpaceOfferPayloadType.OFFER(1)`; new
+  `protocol/envelopes/SpaceOfferPayload.kt` (`sealed interface SpaceOfferPayload : MessagePayload`) with
+  `Offer(spaceId, controlParents: List<MessageId>, roomParents: List<RoomParents>, candidates: List<AccountId>,
+  nameHint: String?)` and `RoomParents(roomId, parents)`. Bounds: every list ≤ `MAX_WIRE_ID_LIST`; the hint follows the
+  name bounds. The body ends in a `WireExtensions` block (R18). `contentId` = a fresh uuid per offer. Add it to
+  `MessagePayload.decode`; an unknown `SpaceOfferPayloadType` is acknowledged and dropped (R19).
+- **Routing:** `MessageInboundHandler.handle` gains
+  `is SpaceOfferPayload -> inbound.onSpaceOffer(content, header.origin)`;
+  a new `MessageInbound.onSpaceOffer`; the orchestrator side resolves the origin device to its account.
+  `MessageCarrier.sendSpaceOffer(target: AccountId, offer)` pushes to every device of the target through the same
+  outbox path as `sendMessage` (relay backup included).
+- **Orchestrator:** `orchestrator/space/SpaceOfferInbox.kt` stores offers from known, non-banned accounts in
+  `space_offers` (upsert by (space, inviter)), drops them on dismissal, when the reconciler has written every join, or
+  after `OrchestratorConfig.spaceOfferLifetime` (2 days, `FieldSource.NETWORK`), and exposes
+  `offers: StateFlow<List<…>>`.
 
-**Tests:**
-- Codec round trip and bounds.
-- The inbound handler dispatches.
-- The inbox upserts, expires and ignores banned senders.
-- `ArchitectureTest` passes: routing sees only `SpaceOfferPayload`, never orchestrator types.
+**Tests:** codec round trip and bounds; the inbound handler dispatches; the inbox upserts, expires and ignores banned
+senders; `ArchitectureTest` passes (routing sees only `SpaceOfferPayload`).
 
 **Verify:** `./gradlew :core:jvmTest --tests '*SpaceOffer*' --tests '*MessageInbound*' --tests '*ArchitectureTest'`
 
 ---
 
-## C1.14 — `SpaceService` and gating in the existing services
+## C1.12 — `SpaceService` and gating in the existing services
 
-- **`SpaceService`** (new; runtime package `orchestrator/runtime/space/`; public, with the types in
-  `SpaceServiceTypes.kt`). Mutators return `SpaceEventOutcome` with typed refusals (`NotAdmin`, `NotOwner`,
-  `NotMember`, `HistoryIncomplete`, `InvalidName`, …):
-  - `spaces: StateFlow<List<SpaceSummary>>`; `space(spaceId): SpaceDetails?` (members, roles = default only in C1,
-    rooms the local account can READ with their effective bits, metadata, archived, join policy).
-  - `createSpace(name, invites)`, `declareRoom(spaceId, name, type, defaultBits)`, `setRoomAccess(...)`,
-    `setRoomSetting(...)`, `setSpaceConfig(...)`, `setSpaceMetadata(...)`, `setRoomMetadata(...)`.
-  - `invite(spaceId, target)`: publishes `MemberInvite`, then sends the offer. Parents = the control frontier including
-    the invite node; candidates = the inviter plus ACTIVE admins; hint = the space name. For an open space it sends
-    the offer alone.
-  - `offers: StateFlow<List<SpaceOffer>>`; `acceptOffer(spaceId, inviter)` (`appendJoin` + push the join to the
-    candidates via `sendMessage` + `requestFrontierSync`); `dismissOffer`.
-  - `leave`, `kick`, `ban`, `unban`, `grantAdmin`, `revokeAdmin`, `archiveSpace` / `unarchiveSpace`.
-  - Revocation methods carry
-    `// TODO: [Finishing touches] warn about recent open sync rows in the named rooms (I9) — recent only; permanently missing messages leave rows forever.`
-- **`RoomService.rooms`** keeps standalone rooms only (filter on `space_id IS NULL` and type). `RoomDetails` gains
-  `accessBits: AccessBits?` (public wrapper or a set of a public `RoomAccess` enum, whichever the GUI boundary standard
-  prefers; record the choice in the step report).
-- **`MessagingService`:**
-  - Send, react and pin in a space room refuse with `NotPermitted` without the bit (from `access_bits`).
-  - `setTyping` is a no-op without WRITE.
-  - Typing received from accounts without WRITE in a space room is dropped (I15).
-- **`DefaultCallService`:**
-  - Space `TEXT_CHANNEL` rooms refuse call initiation.
-  - Voice rooms allow joining with READ.
-  - Without WRITE (SPEAK) the local client stays muted.
-  - `CallMediaRouter` drops incoming audio tracks from accounts without WRITE in that room (I15).
+- **`SpaceService`** (runtime package `orchestrator/runtime/space/`; public, types in `SpaceServiceTypes.kt`). Mutators
+  return `SpaceEventOutcome` with typed refusals (`NotAdmin`, `NotOwner`, `NotMember`, `HistoryIncomplete`,
+  `InvalidName`, …). Every action writes the control room first, then the rooms (R5), citing the control node as
+  `cause`; the reconciler finishes anything a crash leaves.
+    - `spaces: StateFlow<List<SpaceSummary>>`; `space(spaceId): SpaceDetails?` (members, the default role, the linked
+      rooms the local account is `ACTIVE` in with their effective bits, metadata, archived, join policy).
+    - `createSpace(name, invites)`; `createRoom(spaceId, name, type, defaultBits)` (the room genesis with members,
+      owner,
+      settings and the space ban list → `SpaceRoomLink` → `AddAdmin`s → invites for the `INVITED`);
+      `setRoomAccess(...)`, `setRoomArchived(...)`, `setJoinPolicy(...)`, `setSpaceMetadata(...)`,
+      `setRoomMetadata(...)`, `archiveSpace` / `unarchiveSpace` (owner).
+    - `invite(spaceId, target)`: the control `MemberInvite`, the room invites, then the offer (control parents including
+      the invite, each room's parents including its room invite, candidates = the inviter plus `ACTIVE` admins, hint =
+      the space name). For an open space, `shareOffer(spaceId, target)` sends an offer with the current frontiers.
+    - `offers`; `acceptOffer(spaceId, inviter)` (the control join via `publishMemberJoin`; the room joins are the
+      reconciler's); `dismissOffer`.
+    - `leave` (control first; the owner must name a successor), `kick`, `ban`, `unban`, `withdrawInvite`, `grantAdmin`,
+      `revokeAdmin`.
+- **`RoomService.rooms`** keeps standalone rooms only (`space_id IS NULL` and not `SPACE_CONTROL`). `RoomDetails` gains
+  the effective bits (a public wrapper or a set of a public `RoomAccess` enum, whichever the GUI boundary standard
+  prefers; record the choice). `RoomService.leave` refuses for a linked room (R9).
+- **`MessagingService`:** send, react and pin refuse with `NotPermitted` without the bit (from `access_bits`), in every
+  room; `setTyping` is a no-op without `WRITE`; typing from accounts without `WRITE` is dropped (I15).
+- **`DefaultCallService`:** space `TEXT_CHANNEL` rooms refuse call initiation; voice rooms allow joining with `READ`;
+  without `WRITE` (SPEAK) the local client stays muted; `CallMediaRouter` drops incoming audio tracks from accounts
+  without `WRITE` in that room (I15).
 - `PublicApiSurfaceTest` / `GuiApiBoundaryTest` updated.
 
-**Tests:** service tests per refusal; the offer accept flow with fakes; the call refusals; typing drop.
+**Tests:** service tests per refusal and per action order (the control event is written before any room event); the
+offer accept flow with fakes; the call refusals; the typing drop.
 
-**Verify:** `./gradlew :core:jvmTest --tests '*SpaceService*' --tests '*MessagingService*' --tests '*CallService*' --tests '*PublicApiSurfaceTest'`
+**Verify:**
+`./gradlew :core:jvmTest --tests '*SpaceService*' --tests '*RoomService*' --tests '*MessagingService*' --tests '*CallService*' --tests '*PublicApiSurfaceTest'`
 
 ---
 
-## C1.15 — Wiring
+## C1.13 — Wiring
 
-- **`NodeGraph`:** construct the space projector, the evaluator, `NamedTipsWriter`, `SpaceOfferInbox` and
-  `SpaceService`, and pass flows as constructor inputs (no launch/collect in wiring):
-  - `mediaChanges` = the merge of the global and space metadata changes;
-  - the sync coordinator's space change inputs.
+- **`NodeGraph`:** construct `SpaceRepository`, `SpaceOfferInbox`, `SpaceReconciler` and `SpaceService`, and pass flows
+  as constructor inputs (no launch/collect in wiring): the reconciler's triggers come from the room projector's
+  `stateChanges`; `mediaChanges` gains the control rooms' metadata changes.
 - **`OrchestratorRuntime`** gains `spaces: SpaceService`.
-- **Boot order:** the global projector, then the space projectors, then the evaluator, then the room projector sweeps.
-  Report boot progress like the room sweep.
+- **Boot order:** the global projector, then the room projector sweeps (control rooms first), then the reconciler's boot
+  pass.
 
-**Verify:** `./gradlew :core:jvmTest` (full core suite) and `./gradlew :core:jvmTest -PintegrationTests=true --tests '*Integration*'`
-if a space integration test is added (optional; WebRTC natives may be flaky).
+**Verify:** `./gradlew :core:jvmTest`, and `./gradlew :core:jvmTest -PintegrationTests=true --tests '*Integration*'` if
+a
+space integration test is added (optional; WebRTC natives may be flaky).
 
 ---
 
-## C1.16 — GUI (C1 scope)
+## C1.14 — GUI (C1 scope)
 
 GUI docs as in A8, plus `docs/gui/04-screens.md`.
 
-- A space list in the sidebar, with its rooms (READ only) grouped under it; voice rooms show the call affordance and
-  text rooms don't.
+- A space list in the sidebar, with the linked rooms the user is in grouped under it; voice rooms show the call
+  affordance and text rooms don't. Broken links are not shown.
 - Pending offers with accept/dismiss (the TTL is enforced by core).
-- The composer, reaction and pin affordances follow the effective bits; an archived room/space shows read-only.
-- Create a space; declare a room (name, type, default access).
+- The composer, reaction and pin affordances follow the effective bits; an archived room or space shows read-only.
+- Space rooms offer mute and hide, never leave (R9).
+- Create a space; create a room (name, type, default access).
 
 **Verify:** `./gradlew :composeApp:jvmTest`, then owner checkpoint 4 with three nodes.
 
 ---
 
-## C1.17 — Docs
+## C1.15 — Docs
 
-- `docs/guide.md` §4: rows for `spaces`, `space_rooms`, `room_access`, `space_offers`, `message_space_parents`,
-  `message_eras`, `room_members.access_bits` (writer: the evaluator for space rooms, the space projector for the
-  control room), `messages.authorization` (adds the evaluator) and `metadata_entries`/`media_refs` (adds the space
-  projector). §8: the not-done list.
-- `docs/room events.md`: the kernel/membership extraction note and the dispatch away from space rooms.
-- `docs/message-storage.md`: claims, eras, space parents.
+- `docs/room events.md`: the room-tier extensions (statuses, bits, settings, the new kinds, the concurrency rule, the
+  per-bit render predicate, room bans) and the control vocabulary; §10's `spaceId` reservation is now in use.
+- `docs/guide.md` §4: rows for `room_access_boundaries`, the new `rooms` / `room_members` columns, `space_rooms`,
+  `space_room_access`, `space_offers`; `metadata_entries` / `media_refs` gain the room projector as a writer. §8: the
+  not-done list.
+- `docs/message-storage.md`: the render predicate.
 - `docs/gui-api.md`: `SpaceService` and the room/messaging changes.
 - `docs/file/`: the media scope rule for the control room.
 
@@ -667,31 +411,30 @@ GUI docs as in A8, plus `docs/gui/04-screens.md`.
 
 ## C2.1 — Protocol and schema
 
-- `SpaceEventKind` 15–19:
+- `RoomEventKind` 17–21 (control rooms only):
   - `RoleCreated(roleId, metadata entries)`;
   - `RoleMetadataSet(roleId, entries)`;
   - `RoleAssign(account, roleId)`;
-  - `RoleUnassign(account, roleId, named tips)`;
-  - `RoleDeleted(roleId, named tips)`.
+  - `RoleUnassign(account, roleId)`;
+  - `RoleDeleted(roleId)`.
 - `roleId` is random (`Uuid.random()` by the author), never reused.
-- `5.sqm` + `Space.sq`: `space_roles(space_id, role_id, deleted)` and `role_assignments(space_id, role_id, account_id)`.
-  Role metadata goes to `metadata_entries` with a new subject kind `ROLE`.
+- `5.sqm`: `space_roles(space_id, role_id, deleted)` and `role_assignments(space_id, role_id, account_id)`. Role
+  metadata goes to `metadata_entries` with a new subject kind `ROLE`.
 - Codec tests.
 
-## C2.2 — Fold and evaluator (lead)
+## C2.2 — Fold and desired state (lead)
 
-- `SpaceState` gains roles and assignments.
-- Handlers follow spaces.md §C.6: structural admin; assign only to an ACTIVE account with an existing role;
-  `MemberRemove`/`MemberBan` clear assignments; a deleted role is final.
-- `effectiveBits` = default ∪ held roles.
-- Narrowings for unassign and delete (holders that actually lost bits).
-- Affected-set rule for role events: the holders (I18).
-- Extend `SpaceFoldTest`, the paired fuzzer and the two-DAG fuzzer generators with roles.
+- `SpaceState` gains roles and assignments. Handlers follow spaces.md §C.7: structural admin; assign only to an `ACTIVE`
+  account with an existing role; `MemberRemove` / `MemberBan` clear assignments; a deleted role is final.
+- Each (account, role) is an access key under the concurrency rule (an unassign concurrent with an assign wins).
+- `SpaceDesiredState`: `extraBits` = the union of the assigned roles' bits on the room; `READ` through a role makes the
+  account a member.
+- Extend `RoomFoldTest`, the fuzzer and the convergence test with roles.
 
 ## C2.3 — Service and GUI
 
-- `SpaceService`: `createRole`, `setRoleMetadata`, `assignRole`, `unassignRole`, `deleteRole`; `SpaceDetails` lists
-  roles and assignments.
+- `SpaceService`: `createRole`, `setRoleMetadata`, `assignRole`, `unassignRole`, `deleteRole` (control first, then the
+  room `SetAccess` / adds / removes); `SpaceDetails` lists roles and assignments.
 - GUI: the role editor (name, colour, per-room bits matrix), assignment in member management.
 
 **Verify:** `./gradlew :core:jvmTest :composeApp:jvmTest`
@@ -700,9 +443,9 @@ GUI docs as in A8, plus `docs/gui/04-screens.md`.
 
 # C3 — the rest of the GUI
 
-- Member management: kick, ban/unban, admin grant/revoke, invite with offer status.
+- Member management: kick, ban/unban, admin grant/revoke, invite with offer status, withdraw.
 - Join policy toggle; room and space archive/unarchive (owner-only for the space); the archived tab.
 - The room tree from metadata (category, ordering keys); space and room avatars and backgrounds (hot media, I4).
-- Hidden-roles list honoured in member display (a GUI politeness, §C.6).
+- Hidden-roles list honoured in member display (a GUI politeness, §C.7).
 
 **Verify:** `./gradlew :composeApp:jvmTest`, then owner checkpoint 5.

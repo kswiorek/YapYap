@@ -1,13 +1,12 @@
 # Spaces, account metadata & reactions — backend design sketch
 
-Status: **design converged through four review rounds** (December 2026). Modules A and B
-are settled end-to-end; Module C was reworked in the third round onto a one-way correlated
-substrate, a shared seal kernel and genesis-less space rooms, and the fourth round settled
-the space lifecycle and voluntary joins. Each module's decision record is in-section, and the
-shapes the rounds superseded are recorded at the end of Module C so they are not re-derived.
-The implementation round (December 2026) settled the remaining code-level choices; they are
-corrected in place below and listed in **Decisions (I)** at the end. The implementation plan is
-[`plan.md`](plan.md) with one file per module ([`plan-A.md`](plan-A.md),
+Status: **design converged** (December 2026). Modules A and B are settled end-to-end. Module C
+was redesigned after the first implementation round: the space is policy and its rooms are
+ordinary rooms holding the authority, so every judgment stays inside one DAG (decisions R1–R21).
+The shapes earlier rounds superseded are recorded at the end of Module C so they are not
+re-derived. The implementation round settled the code-level choices, listed in **Decisions (I)**
+(those the redesign superseded are marked). The implementation plan is
+[`plan.md`](plan.md) with one file per module ([`plan-F.md`](plan-F.md), [`plan-A.md`](plan-A.md),
 [`plan-B.md`](plan-B.md), [`plan-C.md`](plan-C.md)); landed behaviour moves into
 `../guide.md` / the layer docs per the same-change rule.
 
@@ -25,18 +24,17 @@ The change set splits into three modules that can be designed and implemented se
   projection + render reads) and, for standalone-room pins, the room fold. No dependency on A;
   the space-room half of its gates lands with C.
 - **Module C — spaces & roles.** The large one. Internally split:
-    - **C1** — the substrate (DAG header format v2, the v1 decoder kept, space claims and
-      judged eras, named room tips on narrowing revocations, genesis-less space rooms, the
-      orphan/hold/sync delta), the seal-kernel extraction, the control-room fold, the
-      space-room evaluator (access rows, per-message authorization), invites and joins.
-    - **C2** — custom roles on top (the role lifecycle events and the editor); the mechanism
-      exists from C1, since judging eras at all requires resolving roles.
+    - **C1** — the room-tier extensions every room gets (invites and joins, bans, access bits
+      and settings, the concurrency rule, the per-bit render predicate), the control room's
+      vocabulary and catalog, the space offer, the reconciler, and the services.
+    - **C2** — custom roles on top (the role lifecycle events and the editor); the default
+      role exists from C1.
     - **C3** — GUI (space list, room tree, role editor, member management, join policy UI,
       archived tab).
 
-Suggested landing order: **A → B → C1 → C2 → C3.** A and B are small and independent; C1
-carries the substrate — the only change to load-bearing sync machinery — and should land
-with only the default role so the correlated evaluation is provable on its own.
+Suggested landing order: **F → A → B → C1 → C2 → C3.** F is the forward-compatibility groundwork (§C.10) and lands
+first; A and B are small and independent; C1
+extends the room fold, which every room runs, and should land with only the default role.
 
 ---
 
@@ -241,8 +239,10 @@ Pin(targetMessageId, op: ADD | REMOVE)                      DagPayloadType.PIN(6
   a fold validates them (§ Authorization), and a reserved reaction key could not be told apart
   from an ordinary reaction by anything but convention.
 
-Pre-fleet compat note, same as `ROOM_EVENT`: an old node fails decode on the type byte and
-NACKs `DECODE_FAILED` without storing. Fine; document it.
+Older devices follow §C.10: they hold a node of a type they do not know as `UNSUPPORTED` (stored,
+not chainable, judged again after an upgrade). Once B is known, an unknown `Reaction` body version is
+opaque content (chainable, not rendered) and an unknown `Pin` body version is `UNSUPPORTED`, since the
+room fold reads pins.
 
 ### Reuse for free
 
@@ -255,12 +255,12 @@ hidden authors hide with their other content), and per-account delivery tracking
 Decoded payload fields are not queryable in SQL, so the engine (at ingest) and the reprojector
 gain a `message_reactions` projection table: one row per (room, target, key, author) with the
 winning op and node id; pins project into the same table under a reserved internal key. The
-winner per (author, target, key) is computed incrementally: a new node replaces the current
-winner iff it descends from it, or is concurrent with it and wins the node-id tie-break — so
-add/remove/add races converge identically everywhere and a late-synced older node never
-overrides a newer one. Aggregation read: for a page of messages, group by (target, key) →
+winner per (author, target, key) is recomputed over the whole group — the maximal nodes by
+ancestry, node id breaking ties — so add/remove/add races converge identically everywhere and a
+late-synced older node never overrides a newer one (I21). Aggregation read: for a page of messages, group by (target,
+key) →
 authors-with-ADD, **over renderable rows only** — the same render policy as the page read,
-including `messages.authorization` (§C.5). The GUI renders chips and the pinned list from it.
+including `messages.authorization` for pins (R12). The GUI renders chips and the pinned list from it.
 
 ### Authorization
 
@@ -271,15 +271,16 @@ including `messages.authorization` (§C.5). The GUI renders chips and the pinned
   `messages.authorization` for `Pin` nodes. A hacked client's pin is stored, synced and never
   counted. The honest client refuses non-admin pins first, in the `MessagingService`
   refusal taxonomy.
-- **Space rooms (C).** Reactions and pins gate on the `REACT` and `PIN` access bits, judged by
-  the node's era like `WRITE` (§C.5); the honest client refuses with `NOT_PERMITTED`. A
-  read-only member *sees* reactions and pins (READ grants the whole DAG) but cannot mint
-  valid ones (B1).
+- **With C1 (every room).** Reactions gate on the `REACT` bit through the per-bit render
+  predicate (§C.2); pins on the `PIN` bit, checked by the room fold at position — admins hold
+  every bit, and standalone rooms' `defaultBits` leave `PIN` out, so standalone pins stay
+  admin-only. The honest client refuses with `NOT_PERMITTED`. A read-only member *sees*
+  reactions and pins (READ grants the whole DAG) but cannot mint valid ones (B1).
 
 ### Decisions (B)
 
 - **B1 — view-without-send:** READ grants whole-DAG access; minting nodes needs the matching
-  bit. Forged sends are handled by per-message authorization (§C.5).
+  bit. Forged sends are hidden by the render predicate (§C.2) and, for pins, by the fold.
 - **B2 — explicit REMOVE:** state is derivable without counting duplicates.
 - **B3 — no wire-level cap; a send debounce instead:** the send path holds a reaction or pin
   for a few seconds (a local config value) before appending, coalescing to the **net state
@@ -287,504 +288,544 @@ including `messages.authorization` (§C.5). The GUI renders chips and the pinned
   nothing. The window flushes on navigation/exit. It lives in the GUI controller (I6); the core stays
   append-on-call.
 - **B4 — pins are a validated node kind:** `Pin` is its own payload type, validated by the
-  room fold in standalone rooms (admin at position, demotion-seal subject) and by the `PIN`
-  bit at its era in space rooms; reactions gate on `REACT` in space rooms.
+  room fold (admin at position, demotion-seal subject; from C1 the `PIN` bit at position);
+  reactions gate on `REACT` from C1.
 
 ---
 
 ## Module C — spaces
 
-### C.1 Core model — a space is a hidden control room; its rooms are defined from outside
+Redesigned in December 2026 (decisions **R1–R21**). The earlier design made the space the
+authority over its rooms' content and needed a correlated substrate for it (space claims in a
+DAG format v2, judged eras, named room tips, cross-DAG holds, genesis-less rooms, a separate
+evaluator, a frontier probe). It is recorded under "Superseded shapes" so it is not re-derived.
 
-- **A space is one more room-shaped DAG, the space control room**: never listed in the GUI,
-  the sole source of everything structural — its members, owner slot and admins, its room
-  catalog, its roles and their assignments, each room's access map and settings, and the
-  space's and rooms' display metadata. The vocabulary leans into it: spaces contain rooms;
-  "server" and "channel" are Discord's words, kept only for comparisons.
-- **The space id is self-certifying.** The control room's `roomId` is derived from its
-  `SpaceCreated` genesis exactly like a standalone room's
-  (`uuidFromHash("YapYapSpaceIdV1" || genesisMessageId || author || createdAt || eventBytes)`,
-  mirroring `RoomEvent.derivationBytes`). The random genesis message id is the nonce (the id is
-  unguessable even with full knowledge of members, name, creator and time), and the content
-  coverage is anti-id-reuse — a forged genesis claiming the same message id derives a
-  different id, a ghost, never a fork.
-- **Space rooms have no genesis of their own (S6).** A room is *declared* in the control room
-  by `RoomDeclared`, and its `roomId` is derived from that node
-  (`uuidFromHash("YapYapSpaceRoomIdV1" || declaredMessageId || spaceId)`). Name, type and
-  every other attribute live in the catalog; the room DAG carries content only. A space room
-  may have **several roots** — the first message on each device that starts the room is a node
-  with empty `prevIds`; the next append merges them like any concurrent tips (§C.2 checks this
-  against the machinery). There is nothing to compete over: the room's identity is the
-  declaration, not a root. `RoomCreated.spaceId` (reserved in room events.md §10) is dropped
-  from the codec in C1 — pre-fleet, no live nodes carry it — and `rooms.space_id` is filled
-  from the catalog.
-- **One correlated edge, one way.** Space-room nodes *claim* the space frontier they were
-  written against (§C.2); the space DAG never holds or chains on room content. The one place
-  the space side points back into rooms is the **named room tips** on narrowing revocations —
-  data in the event body, inert for the control fold, read only by the named room's
-  evaluator (§C.2). **GLOBAL and standalone rooms stay uncorrelated and untouched** — no node
-  anywhere references GLOBAL; a global revoker holds no room DAGs, and referencing them on a
-  broadcast removal would leak which rooms (or spaces) a member occupied. Room-tier
-  sovereignty stands.
-- **Space rooms are otherwise ordinary rooms**: own DAG, own frontier/sync/render machinery.
-  `RoomType.TEXT_CHANNEL` vs `VOICE_CHANNEL` (declared in the catalog, immutable) gate
-  ringing (`DefaultCallService.roomTypes`): space text rooms refuse call initiation, voice
-  rooms allow it, standalone rooms keep today's behavior. `RoomType` gains a `SPACE_CONTROL`
-  wire value for the control room's `rooms` row, filtered from every GUI list like GLOBAL.
-- **No cross- *tier* validation:** the space fold never checks global bans; account targets it
-  doesn't know are deferred at projection, like room member lists today. A globally banned
-  space admin keeps their space authority — exile is the firewall plus the space's own
-  members acting (a space ban, §C.4), mirroring "a banned room owner's room keeps
-  functioning."
+### C.1 Core model — the space is policy, rooms are the authority
 
-### C.2 The correlated substrate
+- **A space is an ordinary room** of type `SPACE_CONTROL`: the **control room**. It is never
+  listed as a room in the GUI. The space id is the control room's id, derived from its
+  `RoomCreated` genesis like every room's (self-certifying, room events.md §2). It runs the room
+  fold with the room-tier extensions of §C.2 and the control vocabulary of §C.3: members (owner,
+  admins, `INVITED`, `BANNED`), the join policy, the space archive, and admin-gated keyed state
+  — the room catalog, the access map, per-room archive intent, metadata and (C2) roles.
+- **Space rooms are ordinary rooms.** Each has its own `RoomCreated` genesis whose `spaceId`
+  names the space (the field reserved in room events.md §10), its own fold, `room_members`,
+  sync, render and serve. Nothing in a room's DAG references the control DAG for validity: the
+  room fold judges every room event from the room's own DAG alone.
+- **The link is two-sided.** A room belongs to space S iff its genesis names S, S's catalog
+  lists it (`SpaceRoomLink`), the catalog's type matches the genesis type, and its owner is S's
+  owner (§C.6). Anything else is a broken link: not shown under S, not joined by reconcilers.
+  This is client policy over two current fold states, never a verdict.
+- **Policy is compiled into room events.** The control state says who should be in which room
+  with which bits; room events make it so. The acting admin's device writes them in the same
+  action (§C.4); the **reconciler** on every device is the crash and concurrency backstop (§C.5). Users write their own
+  joins and leaves, pre-authorized by room state an admin wrote
+  earlier.
+- **GLOBAL is untouched** and nothing references it. No cross-tier validation: the control and
+  room folds ignore global bans (room sovereignty, room events.md §10).
+- **Room types** come from the genesis and are immutable: `TEXT_CHANNEL` rooms of a space refuse
+  call initiation, `VOICE_CHANNEL` rooms allow it (`DefaultCallService.roomTypes`); standalone
+  rooms keep today's behavior.
 
-**Wire shape — DAG format version 2, v1 decoder kept.** The frozen header (message-storage.md
-§2) gains one optional field, the **space claim** `(spaceId, spacePrevIds)`: null everywhere
-except space-room nodes, where `spacePrevIds` is the control room's frontier the author had
-folded at composition. **Every new node is written as v2** (the claim is a presence byte in
-the common header, absent on every non-space node) (I7). The v1 read branch stays — stored
-nodes are signed bytes and cannot be re-encoded — and the compat case is total: every v1 node
-lives in GLOBAL or a standalone room, where the claim is null by construction. A future
-network reset may delete the v1 branch; nothing depends on that reset happening. A claim on
-an event node kind (global, room or space event) is structurally `REJECTED` (I8). Carrying `spaceId` in
-the header (not only the parent ids) lets the engine key holds and route evaluation without a
-lookup, before any space parent has arrived. Space parents are stored in their own edge table (`message_space_parents`),
-never in `message_parents`, so the room's own ancestry, frontier,
-render and serve walks stay exactly as they are.
+### C.2 Room-tier extensions (every room)
 
-**The judged era.** A space-room node's era is the closure of everything its room ancestry
-claims: `era(n) = closure(spacePrevIds(n) ∪ era(parents(n)))` over the control DAG —
-incrementally computable, and well-defined even when ancestors claim incomparable space
-tips. Honest authors' claims are true by construction; a forger cannot claim an era older
-than what its own ancestry already reveals. "What could this account do in this room at this
-message" is then a pure function of the stored sets (§C.5).
+These land in the room fold for every room. Standalone rooms get them too, with defaults that
+keep today's behavior.
 
-**Named room tips — the seal, one level up, one way (S1).** A revocation in the control room
-that *narrows* someone's room access carries, in its event body, the room tips its author had
-folded, for the rooms it narrows:
+**Statuses:** `ACTIVE`, `REMOVED`, `INVITED`, `BANNED`. Every access reader keeps filtering on
+`ACTIVE`; the `REMOVED` legs (bounded serve, render closure, ping contradiction) treat
+`BANNED` alike, with the ban node as the boundary. `INVITED` and no row are never-member.
 
-- member-level revocations (`MemberRemove`, `MemberBan`, `RemoveAdmin`, `RoleUnassign`,
-  `RoleDeleted`) name every room the revoker holds — admins hold all of them;
-- room-level revocations (`RoomAccessSet` dropping bits, `RoomSettingSet` archiving or
-  disabling a registered setting) name that one room.
+**Access bits:** `READ = 1` (membership itself — an `ACTIVE` row), `WRITE = 2`, `REACT = 4`,
+`PIN = 8`. An `ACTIVE` member's effective bits are `READ ∪ defaultBits ∪ extraBits`; admins
+and the owner hold all bits; the room's `archived` setting masks `WRITE`/`REACT`/`PIN` for
+everyone, admins and owner included. Voice rooms read `LISTEN ≡ READ`, `SPEAK ≡ WRITE` (I15).
+Standalone defaults: `defaultBits = WRITE | REACT` (pins stay admin-only, Module B), join
+policy closed, not archived.
 
-The control fold never reads them: they are not parents, they do not gate chainability, they
-create no holds in the control room. Only the named room's evaluator reads them, to decide
-which content the revocation vouches for (§C.4). Why they are necessary: backward claims can
-prove "the author knew *at least* this much", never "*at most*" — a write-revoked member can
-write a message onto room tips and a space claim from before the revocation, and that message
-is indistinguishable from a genuine one that arrived late. Something written at revocation
-time must pin down what counts as "before"; the revoker naming its room tips is that
-something, and it is atomic with the revocation. (Letting the first honest post-revocation
-room messages vouch instead fails: a forged tip reaching a member who has not synced the
-revocation is merged by them and then vouched through them — superseded shapes.) Accepted
-collateral: genuine content the revoker had not synced dies with the seal (the room tier's
-concurrent-window class, widened by revoker staleness). **No pre-sync before a revocation**
-(I9): the revocation names what the revoker holds at that moment — any "wait until synced"
-rule would let a member who publishes orphans stall revocations. Accepted metadata exposure:
-members without READ on a room see its tip ids in the control DAG — the catalog is space-wide
-already. **Size (I10):** each named room's tip list is bounded on decode by
-`MAX_WIRE_ID_LIST`, like `prevIds`; the writer fills the event newest-first (local arrival)
-up to a byte budget derived from the message frame limit and never refuses — a tip-flooded
-room can never make a revocation unpublishable. Tips left out only widen the accepted
-collateral (genuine content reachable only through them is sealed).
+**Bits are extensible (R15).** On the wire a bit set is a length-prefixed byte string (bit *i*
+is bit *i* mod 8 of byte *i* / 8), bounded only by a protocol constant on its length (`MAX_ACCESS_BIT_BYTES`, 32 bytes —
+shape, not an amount). A decoder accepts any length up to
+the bound and never fails on a bit it does not know; the fold gives unknown bits no effect, and
+signed nodes are stored as received. The `defaultBits` setting value is the same bytes in
+lowercase hex. A new bit is added by assigning the next index and the node kinds it gates;
+an older client still decodes everything and simply does not enforce the new bit until it
+upgrades (receivers that know it hide what it gates; others show what they can render).
+Storage keeps the known bits as an integer mask and the boundaries per bit index, so a new bit
+needs no schema change beyond its reprojection.
 
-**Read cuts need no named tips.** Losing READ is about what may leak, not about forgery, so
-the bounded serve for a member who lost READ on a room is era-based: serve the room's nodes
-whose era does not include the revocation (§C.5). Same accepted concurrent window as the
-room tier.
+**New and changed kinds** (`RoomEventPayload`; every admin-gated one is "effective admin at
+position, not sealed", the existing gate):
 
-**Several roots per room — checked against the machinery.** The local append already writes
-empty `prevIds` into an empty room (`DefaultDagEngine.append`); a root can never be an orphan
-and its ancestry is trivially complete; the sync serve walks down from the requested tips and
-stops at the requester's known ids, so an unmerged root is itself a tip, advertised in pings
-and merged by the next append; render, search and threads page by keyset and never look for
-"the" root. Forged backdated roots are ordinary forgeries — judged by era and killed by seals
-like any node. Two changes: the engine's structural rule ("only a genesis may have empty
-`prevIds`") gains the exception "or the node carries a space claim"; and the genesis-keyed
-paths (room projector, provisional `UNKNOWN` rows, `RoomService`) dispatch space rooms away
-from the room fold — their `rooms` row comes from the catalog, never `UNKNOWN`. The append
-refusal "room holds messages but nothing is chainable" stays: in a space room it fires only
-while nodes wait for their space parents, and waiting is correct.
+| Kind                     | Carries                    | Fold effect                                                                                                                                                                                             |
+|--------------------------|----------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `RoomCreated` (changed)  | + owner?, settings, bans   | New fields as extension tags (§C.10); stored genesis bytes still decode. The owner (default: the author) must be in the member list. In a control room the list holds the author only (others ignored). |
+| `MemberAdd` (changed)    | + cause?                   | As today. Ignored in control rooms — joining a space is voluntary.                                                                                                                                      |
+| `MemberRemove` (changed) | + cause?                   | As today; on an `INVITED` target it withdraws the invite.                                                                                                                                               |
+| `AddAdmin`/`RemoveAdmin` | + cause?                   | As today.                                                                                                                                                                                               |
+| `MemberInvite` (new)     | target, cause?             | Admin; target neither `ACTIVE` nor `BANNED` → `INVITED`.                                                                                                                                                |
+| `MemberJoin` (new)       | nothing — the author joins | Author `INVITED` at position, or join policy open at position; author not `BANNED` → `ACTIVE` `MEMBER`.                                                                                                 |
+| `MemberBan` (new)        | target, cause?             | Admin; the owner is unbannable → `BANNED` (removes too; boundary = the ban node).                                                                                                                       |
+| `MemberUnban` (new)      | target, cause?             | Admin; `BANNED` → `REMOVED`, the boundary kept.                                                                                                                                                         |
+| `SetAccess` (new)        | target, extraBits, cause?  | Admin; target `ACTIVE`; sets the member's `extraBits` (absolute).                                                                                                                                       |
+| `SettingSet` (new)       | key, value?, cause?        | Admin; registered keys `defaultBits`, `joinPolicy` (open / closed), `archived`. In a control room `archived` is owner-only and masks nothing (the space archive, §C.6).                                 |
 
-**The orphan/hold/sync delta — scoped to the correlated edge.**
+`cause` is the control-room node an admin's room event executes. The room fold never reads it;
+reconcilers do (§C.5).
 
-- `ancestry_complete` gains the space-parent dimension: a space-room node is chainable iff its
-  room parents *and* its space parents are present and `VERIFIED`. Verdicts are untouched —
-  an orphaned node is `VERIFIED` and parked, exactly what orphaning means today.
-- A space-parent hold keys the control room from the header's `spaceId`, and gap rows mint **for the control room** —
-  candidates: space members ∪ the node's author (they appended off
-  that frontier, so they hold it) ∪ ping senders, per the universal accumulation rule.
-- Named room tips a device does not hold yet create a hold **in the named room** when the
-  evaluator needs them; until they land, the content they decide is `UNRESOLVED` (§C.5).
-- **The one deliberate rule flip:** "holds close same-room only; cross-room prevIds are
-  malformed" stays in force for every room without a space claim, and becomes "a space-parent
-  hold closes when the id arrives in the control room" for space rooms — keyed on the header's
-  space claim, so nothing existing observes a difference.
-- The chase composes: the claimed space tips land first, then their own missing ancestry is
-  fetched by ordinary same-room orphaning inside the control DAG. No new transitive machinery;
-  the serve gate is unchanged (the control room is a real room with real membership rows);
-  store-don't-drop holds, and every parent is stored in its own room on arrival.
+**Concurrent narrowing beats widening (R3).** An *access key* is (target, bit) for members —
+`READ` being membership — and each room setting (`defaultBits` per bit, `joinPolicy`,
+`archived`). A change is *narrowing* on a key if it removes access there relative to the state
+at its position, *widening* otherwise. A widening is void if an applied narrowing on the same
+key is concurrent with it (neither is an ancestor of the other). A join also depends on what
+authorized it: it is void if concurrent with an applied removal or ban of the joiner, a
+withdrawal of the invite it used, or a close of the join policy it relied on. Sequential
+changes apply in canonical order as today. Narrowings are carried through the existing
+restart-to-fixpoint loop like seals; a narrowing voided by a demotion seal voids nothing. This
+one rule replaces the earlier join-close, invite-withdrawal and ban seals, and it makes a
+stale admin's re-widening lose against a revocation it had not seen — standalone rooms gain
+it too (a stale re-add racing a removal). The demotion seal is unchanged.
 
-### C.3 Event vocabulary — the control room carries everything structural
+**Render predicate — per bit, by closure (R4).** Each node kind requires a bit: `Text` →
+`WRITE`, `Call` → `READ` (I15), `Reaction` → `REACT`; a `Pin` is judged positionally by the fold (Module B, R12). A node
+m by author a renders iff
 
-`SpaceEventPayload`, a new `DagPayloadType.SPACE_EVENT(7)`; codec mirrors
-`RoomEventPayload`; engine classification identical to `RoomEvent` (decode, structural
-genesis rule — only `SpaceCreated` may have `prevIds == []` in the control room —
-id-derivation check on the genesis, `classifyMessageAuthorship`). The membership kinds share
-their fold rules with the room tier (§C.4) but are their own wire kinds, because space
-revocations carry named room tips.
+- a holds the bit now (an `ACTIVE` row whose effective bits include it), or
+- a has a boundary for that bit and m is in the boundary's ancestor closure.
 
-Configuration is **per-key diffs, never whole-state replacement (S7)**: concurrent edits to
-different keys both survive; on the same key the last in canonical order wins; a null value
-deletes the key. Fold-touching configuration and fold-opaque metadata are **separate events**
-— only the former can narrow access, so only the former can seal.
+The boundary for (a, bit) is the node at which a last went from holding the bit to not holding
+it, in canonical order: the removal or ban node for `READ` (today's `removal_node_id`); the
+`SetAccess`, `defaultBits`, `archived` or removal node for the others. A re-grant clears the
+boundary, so everything renders again — accepted, like a re-add. Never held → no boundary →
+hidden. What a revocation means: the author's messages it had seen stay; later, backdated and
+concurrent-unseen ones hide. It is the existing removal rule, one bit at a time: one recursive
+CTE over `message_parents`, the `READ` boundaries from `room_members` unioned with the bit
+boundaries, the required bit picked by a `CASE` on the payload type. The serve gate is
+unchanged: `ACTIVE` full, `REMOVED` / `BANNED` bounded by the boundary, `INVITED` or no row
+never-member.
 
-| Event                      | Carries                                                              | Authorization (fold, at position)                                                                                                                                                                                              | Narrowing → seals, names tips                                                          |
-|----------------------------|----------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------|
-| `SpaceCreated`             | initial invite list, initial metadata entries                        | Genesis; any account may create a space (no status gate, like `RoomCreated`); author = owner; listed accounts become `INVITED`; creates the default role (§C.6); targets deferred at projection                                | —                                                                                      |
-| `MemberInvite`             | target                                                               | Structural admin; target not banned, not ACTIVE                                                                                                                                                                                | no                                                                                     |
-| `MemberJoin`               | nothing — the author is the joiner                                   | Author `INVITED` at position, or `joinPolicy` open at position; not sealed by a withdrawal, a ban or a join-close; author not banned (§C.7)                                                                                    | no                                                                                     |
-| `MemberRemove`             | target, optional successor, named tips                               | Admin for others (owner irrevocable); own leave always; owner's leave = handover (room tier's shape: successor ACTIVE, not the leaver, first handover in canonical order wins); on an `INVITED` target it withdraws the invite | yes, on an ACTIVE target (all rooms the revoker holds)                                 |
-| `MemberBan`                | target, named tips                                                   | Structural admin; owner unbannable                                                                                                                                                                                             | yes — ban seal (§C.4)                                                                  |
-| `MemberUnban`              | target                                                               | Structural admin                                                                                                                                                                                                               | no                                                                                     |
-| `AddAdmin` / `RemoveAdmin` | target (+ named tips on remove)                                      | Structural admin; owner irrevocable                                                                                                                                                                                            | `RemoveAdmin`: yes                                                                     |
-| `SpaceConfigSet`           | key, value                                                           | Registered keys only: `joinPolicy` (structural admin), `archived` (owner only, §C.8)                                                                                                                                           | closing joins mints the join-close seal; archiving narrows every room (names all tips) |
-| `SpaceMetadataSet`         | text entries and media entries (diff)                                | Structural admin; fold-opaque                                                                                                                                                                                                  | no                                                                                     |
-| `RoomDeclared`             | type, initial access map, initial settings, initial metadata entries | Structural admin — the catalog entry; the room's id derives from this node                                                                                                                                                     | —                                                                                      |
-| `RoomAccessSet`            | roomId, roleId, bits (+ named tips when narrowing)                   | Structural admin                                                                                                                                                                                                               | when bits drop                                                                         |
-| `RoomSettingSet`           | roomId, key, value (+ named tips when narrowing)                     | Structural admin; registered keys (`archived`, later content toggles)                                                                                                                                                          | when archiving / disabling                                                             |
-| `RoomMetadataSet`          | roomId, text entries and media entries (diff)                        | Structural admin; fold-opaque (name, category, ordering, tags, hidden-roles list…)                                                                                                                                             | no                                                                                     |
-| Role lifecycle             | §C.6                                                                 | Structural admin                                                                                                                                                                                                               | `RoleUnassign`, `RoleDeleted`                                                          |
+### C.3 Control-room vocabulary
 
-**Space-room DAGs carry content only** — `Text`, `Call`, `Reaction`, `Pin`. A room's display
-name is a well-known metadata key (hard-bounded like the account name); categories,
-ordering and tags are metadata keys the GUI reads, not event kinds. Narrowing is decided by
-the fold's *effect* — whether some member actually lost a bit — not by the event's kind; an
-event whose effect narrows a room it did not name mints no seal in that room (fail open to
-era-only judgment there, never to killing genuine content).
+Space-only kinds, ignored (stored, no effect) outside control rooms. All are admin-gated and
+per-key last-writer-wins in canonical order (S7); a null value deletes the key. The concurrency
+rule of §C.2 applies to the access-shaped ones: each (room, role, bit) of the access map and
+each room's archive intent — so a stale admin cannot re-widen policy either.
 
-The catalog must live in the control room because discovery needs it — local `rooms` rows
-are projections of DAGs already held and cannot say what to sync. Content claiming a room id
-that no declaration derives is a ghost: no access rows → no serve, no fan-out, no render.
+| Kind                   | Carries                                    | Fold effect                                                                 |
+|------------------------|--------------------------------------------|-----------------------------------------------------------------------------|
+| `SpaceMetadataSet`     | text entries, media entries (diff)         | fold-opaque (name, avatar, …)                                               |
+| `SpaceRoomLink`        | roomId, room type                          | catalog entry; a link is permanent (archive is the strongest act on a room) |
+| `SpaceRoomAccessSet`   | roomId, roleId, bits                       | one access-map key; in C1 only the default role exists                      |
+| `SpaceRoomSettingSet`  | roomId, key (`archived`), value?           | the room's archive intent                                                   |
+| `SpaceRoomMetadataSet` | roomId, text entries, media entries (diff) | fold-opaque (name, category, ordering, tags, hidden-roles list, …)          |
+| role kinds (C2)        | §C.7                                       |                                                                             |
 
-### C.4 The seal kernel and the control fold — reuse, generalized
+The space's own settings are the control room's `SettingSet` keys: `joinPolicy` (open / closed,
+closed by default) and `archived` (owner-only). The **default role**'s id is derived,
+`uuidFromHash("YapYapDefaultRoleV1" || spaceId)` (I28); every `ACTIVE` member holds it
+implicitly. The control room carries no content; the GUI never lists it.
 
-Three seal-bearing tiers now exist, so the room tier's rule of three (room events.md §4)
-fires: the seal algebra is extracted instead of written a third time.
+The catalog lives in the control room because discovery needs it: a device must learn which
+rooms exist before it holds any of them.
 
-- **Seal kernel (extracted from `RoomFold.kt`):** a seal is `(kind, principal, node,
-  scope)`; the kernel owns minting (first in canonical order defines it), `sealed`,
-  `mutuallyRevoked`, `effectiveAdmin`, the restart-to-fixpoint driver and the oscillation
-  ranking. The global fold keeps its own walk (devices, bans with cascade sources); today the
-  global and room tiers each carry a copy of the restart driver, and the extraction makes one
-  generic `inline` driver that both use (inline so the global tier's suspend walk runs inside
-  it) (I11). The room fold and the control fold run on the kernel.
-- **Membership rules (extracted):** the `MemberRemove` (with the owner handover) /
-  `AddAdmin` / `RemoveAdmin` handlers move into functions both the room fold and the control
-  fold call. The room fold keeps its forced `MemberAdd`; the control fold replaces it with
-  the voluntary `MemberInvite` / `MemberJoin` pair (§C.7) and adds the `INVITED` status. The
-  room fold becomes kernel + membership rules (+ `Pin` validation, Module B); the control
-  fold becomes kernel + membership rules + the space handlers.
-- **Seal kinds in the control tier:**
-    - **demotion** (room tier's, interval-scoped): voids admin-gated acts outside the
-      demotion's ancestry; minted by `MemberRemove` / `RemoveAdmin`;
-    - **ban** (global-style scope, but reversible): voids *every* event by the target outside
-      the ban's vouching set — admin acts, `MemberJoin`s, and room content (through the named
-      tips); `MemberUnban` opens a new interval like a re-grant, so the target's events after
-      the unban count again; while banned, `MemberInvite` and `MemberJoin` of the target are
-      ignored;
-    - **invite withdrawal** (target-scoped): `MemberRemove` on an `INVITED` account voids that
-      account's `MemberJoin`s outside its ancestry — a join racing the withdrawal dies unless
-      the withdrawer had already seen it;
-    - **join-close** (event-kind-scoped): a `joinPolicy` close voids `MemberJoin`s outside its
-      ancestry — genuine pre-close joins are ancestors of the close and survive, backdated ones
-      die;
-    - **access narrowing** (cross-DAG): voids room content whose required bit the revocation
-      removed, per the rule in §C.5.
-- **Mutual destruction** stays confined to structural admins: below that level there is no
-  authority to undermine, so roles mint no duels. Owner irrevocable, first handover wins.
-- **The fold records what it applied.** Besides the final shadow state, the replay outputs
-  the set of events it applied. The state at an era is those applied effects ∩
-  `closure(era)` re-applied in canonical order without authorization checks — never a fresh
-  fold over the closure alone (positional validity depends on concurrent earlier nodes, and
-  later seals void backdated grants inside the closure). Memoized per era.
-- **Fuzzers:** the room and control folds run paired dynamics fuzzers on the shared kernel (any kernel fix re-runs both,
-  plus the global fuzzer for the shared driver); the space-room
-  evaluator gets a **two-DAG** fuzzer (room nodes + space nodes + claims + named tips; oracle
-  over eras, seal discrimination, the staleness-collateral windows, and the quiet-room sibling
-  forgery).
+### C.4 Compiling policy into rooms
 
-### C.5 The space-room evaluator — access rows and per-message authorization
+**Desired state** — a pure function of the control fold state. For each linked room R and
+account a:
 
-Space rooms run no fold of their own: no room event exists in them to fold. The evaluator
-derives two outputs from the control fold, on every control-room commit (and on room ingest
-for the affected nodes):
+- a `BANNED` in the space → `BANNED` in R;
+- a an `ACTIVE` admin or the owner → `ACTIVE` room admin (the owner slot comes from the
+  genesis, §C.6);
+- a `ACTIVE` with `READ` on R through the default role or an assigned role → `ACTIVE`, with
+  `extraBits` = the union of a's assigned roles' bits on R (C2; none in C1);
+- a `INVITED` and the default role has `READ` on R → `INVITED` in R;
+- otherwise not a member.
 
-**Current access — `room_members`.** From the control state as it is now:
+R's settings: `defaultBits` = the default role's bits on R (without `READ`); `joinPolicy` open
+iff the space is open and the default role has `READ` on R; `archived` = R's archive intent
+or the space archive.
 
-- READ → `ACTIVE` row (structural admins always), with an **effective-bits column**
-  (`WRITE` / `REACT` / `PIN`) — read by the honest-client refusals and the GUI (composer,
-  reaction and pin actions);
-- READ lost → `REMOVED` row, boundary column = the revocation node that removed it; the
-  bounded serve gives the room's nodes whose era does not include that node;
-- never READ → no row → generic NACK, never-member semantics.
+**Admin actions write the control room first, then the rooms (R5)** — widening and narrowing
+alike: invite (then the space offer), withdraw, kick, ban and unban, grant and revoke admin,
+access-map changes, role assignments (C2), join policy, archives. Each room event carries the
+control node as its `cause`. A crash in between leaves rooms behind the control state, and the
+reconciler finishes the action — it never rolls back. Other admins online finish it too, so
+they never fight the acting admin. The window in which a narrowed account keeps access is the
+gap between the two writes.
 
-Every existing access reader (serve trichotomy, `DefaultMessagingService` fan-out, ping
-frontier filter, candidate resolution, call presence) enforces space access unchanged. The
-commit skips the defensive `deleteRoomMembersNotIn` sweep for space rooms (implementation
-trap: it would delete the evaluator's rows). Rows land from the catalog alone — a newly joined
-member's rows exist before any content arrives.
+**Creating a room** is the one inverse order, because the id comes from the genesis: the room's
+`RoomCreated` (members = the desired members, the rest by `MemberAdd` past
+`MAX_ROOM_CREATED_MEMBERS`; owner = the space owner; `spaceId`; the settings; **bans = the
+space's current ban list**, R8), then `SpaceRoomLink` in the control room, then `AddAdmin` for
+the space admins and invites for the `INVITED`. A room not yet linked is invisible.
 
-**Historical validity — `messages.authorization`.** A nullable column, one value per message:
-`NULL` (not applicable — standalone-room text), `VALID`, `INVALID`, `UNRESOLVED` (the era's
-space parents or a deciding seal's named tips are not here yet; hidden until judged). For a
-space-room node n by account A in room R, requiring bit b (`WRITE` for text and calls, `REACT`
-for reactions, `PIN` for pins):
+**User actions, pre-authorized by room state:**
 
-1. A holds b in R at `era(n)` (state at era, §C.4) — where effective bits are the union over
-   A's roles and the default role, `WRITE`/`REACT`/`PIN` require `READ`, admins hold
-   everything, and the room's or the space's `archived` flag ANDs out `WRITE`/`REACT`/`PIN`
-   for everyone, admins and owner included; and
-2. no seal kills it: n is void iff some revocation r removed b from A in R (by the fold's
-   effect), r ∉ `closure(era(n))`, R is named by r, and n is not in r's vouching set for R (the named tips and their
-   ancestors). A ban counts as removing every bit.
+- **Accepting an invite** (closed space): `MemberJoin` in the control room, chained on the
+  control invite, then `MemberJoin` in every room holding a room invite for the user, each
+  chained on its invite.
+- **Joining an open space:** `MemberJoin` in the control room, then in every open room, chained
+  on the offer's tips.
+- **Leaving:** `MemberRemove(self)` in the control room (the owner's is the handover), then a
+  self-leave in every space room.
+- **No single-room leave (R9).** Membership follows the space's rules, as in Discord; the GUI
+  offers mute and hide.
 
-Validity depends on the node, its ancestry and later seals — all stored data, so every device
-computes the same answer, and a later control commit can flip it (the seal doctrine). The
-column exists so SQL render pages can filter: standalone rooms get by with status rows and the
-removal closure because membership is their only right; space rooms have independently
-revocable bits that a status row cannot express. In space rooms visibility reads the column
-alone — an author who left after valid writes still renders. Writers: the space evaluator for
-space rooms, the room fold for `Pin` nodes in standalone rooms (Module B); a set-based update
-per commit. The reprojector never touches it.
+The control-room write comes first in every case, so after a crash the reconciler knows from
+the directory what is left to do.
 
-Honest-client refusals (`NOT_PERMITTED` on text, call, reaction and pin sends without the bit)
-remain the first line; the column is what makes forged sends a derivable fact instead of a
-judgment call.
+**Discovery follows the existing room rules (R10).** An admin's `MemberAdd` already pushes the
+add node and the genesis head start to the target (`publishMemberAdd`), whose orphan gap rows
+name the author as candidate. A joiner's own `MemberJoin` is an orphan whose gap rows take the
+offer's candidates. Once members have folded the add or join, their pings carry the room's
+frontier (the frontier filter reads `room_members`). No probe and no new sync verb.
 
-### C.6 Roles — structural authority, access-only roles
+### C.5 The reconciler
 
-**Level 1 — structural (fixed vocabulary): OWNER / ADMIN / MEMBER.** Admins manage members,
-bans, roles, the catalog, access maps, settings and metadata; they read and write everything.
-This is the only level where authority exists, so it is the only place demotion seals and
-duels run.
+One per device (`SpaceReconciler`). It runs at boot and on every control-room or space-room
+commit, compares the desired state with the room folds, and writes only what its own account
+may author:
 
-**Level 2 — roles (arbitrary, access only).** A role is an id with display metadata and
-nothing else; per room it grants a set of bits on the room's access map. Bits today: `READ`,
-`WRITE`, `REACT`, `PIN` (voice rooms: `LISTEN ≡ READ`, `SPEAK ≡ WRITE`). Effective bits are
-the union over held roles plus the default role — no deny, no ordering. A role holder can
-never undermine anyone's authority: they never author an authority event.
+- **as a member:** joins where it should be a member (or holds a room invite) and is not, using
+  the parents from the stored offer — at most one outstanding `MemberJoin` per room (none while
+  one of its joins newer than its last removal exists), so a refused join is never retried in a
+  loop; leaves every space room once it is no longer `ACTIVE` in the space (as a room owner,
+  the leave is a handover naming the space owner, §C.6). Anything else waits for an admin.
+- **as an admin:** every correction — adds, removes, invites, withdrawals, bans, unbans,
+  `SetAccess`, settings, `AddAdmin` / `RemoveAdmin` — in the rooms where it is a room admin.
 
-**The default role.** Created by `SpaceCreated`, its `roleId` derived from the space id; every
-ACTIVE member holds it implicitly — never stored as an assignment, never assigned, unassigned
-or deleted; kicks and bans remove it with the membership. Its name and metadata are editable,
-and its access is edited like any role's with `RoomAccessSet(room, defaultRoleId, bits)` —
-adding bits is a plain change, removing them is narrowing (seals, names the room's tips).
-New rooms set its initial entries through `RoomDeclared`'s initial access map. There is no
-"switch the default role" event: editing its bits does everything a switch would, without a
-revocation path of its own.
+**Stale views.** Before correcting a key in a room, the reconciler checks the `cause` of the
+room's latest applied change on that key. If the device does not hold that control node, its
+control view is behind: it waits, and files a sync row for the node in the control room (the
+room event's author as candidate). A cause can only delay a correction, never authorize one.
 
-**Role lifecycle:**
+**Duplicates.** The device that authored the control node corrects at once; other admins wait
+`reconcileGrace` (a local mechanic, `OrchestratorConfig`, 30 s default) before correcting
+someone else's action. Duplicates are harmless anyway: a duplicate add is ignored and
+concurrent changes in the same direction agree.
 
-| Event                                 | Fold effect                                                            | Narrowing                          |
-|---------------------------------------|------------------------------------------------------------------------|------------------------------------|
-| `RoleCreated(roleId, metadata)`       | role exists; `roleId` random, never reused                             | no                                 |
-| `RoleMetadataSet(roleId, entries)`    | none — fold-opaque (name, colour, order, hoist)                        | no                                 |
-| `RoleAssign(account, roleId)`         | assigned, iff the account is ACTIVE and the role exists at position    | no                                 |
-| `RoleUnassign(account, roleId)`       | removed                                                                | yes, where bits were actually lost |
-| `RoomAccessSet(roomId, roleId, bits)` | one access-map key                                                     | yes, for that room, when bits drop |
-| `RoleDeleted(roleId)`                 | final: drops its assignments and map entries; later references ignored | yes, where holders lost bits       |
+**Convergence.** Honest devices holding the same control state compute the same desired state;
+the concurrency rule makes narrowings stick against stale widenings; so once everyone has
+synced, every room matches the control state. A rogue admin can make room state flap — that is
+legitimate authority used badly, and the remedy is the usual one: demote or ban them, and the
+reconcilers strip their room admin rights.
 
-`MemberRemove` / `MemberBan` clear assignments; a re-joined member starts with the default
-role only (mirrors "re-add starts as MEMBER"). Concurrent assign/unassign of the same pair:
-last in canonical order wins, and an unassign that actually narrows seals.
+### C.6 Ownership, archive and lifecycle
 
-**Visibility is not a wire bit.** A hidden-roles list lives in the room's fold-opaque
-metadata because it never touches the DAG; the catalog syncs wholesale to every space member,
-so hiding is GUI-level politeness and `READ` (no rows → no serve, no render) is the real
-confidentiality boundary. Future per-role content gates land as new bits on the access map,
-judged by era like the existing ones.
+- **Ownership.** The space owner is the control room's owner slot. Every space room is created
+  with the space owner as its owner (R7), so every room keeps an irrevocable repair path after
+  mutual destruction between admins.
+- **Handover.** The owner's `MemberRemove(self, successor)` in the control room comes first (the room tier's shape:
+  successor `ACTIVE`, first in canonical order wins). The old owner is
+  then no longer in the space, so its reconciler leaves every room it owns, naming the new space
+  owner as successor — the handover finishes without any extra mechanism. Until then, a room
+  whose owner is the predecessor who handed the space over still counts as linked (pending
+  handover).
+- **Space archive — owner only, reversible.** The control room's `archived` setting. The
+  reconcilers set `archived` on every room; unarchiving restores each room's own intent.
+  Structural management stays live (the control room's archive masks nothing): admins can still
+  invite readers, kick, ban and edit, the owner can still hand over, and members can always
+  leave.
+- **Room archive** — admin, through the room's archive intent in the catalog.
+- **Creation:** any account creates a space and owns it; no account-status gate (a genuine
+  pre-ban creation synced late must verify), so ghost spaces are the same bounded residual as
+  ghost rooms. Even the first members join voluntarily.
+- **Lost owner, accepted.** An owner who loses every device without a recovery code leaves a
+  space that can never be archived or unarchived again (and, mid-handover, rooms still owned by
+  them); admins keep running everything else.
+- **No deletion.** Every member holds the bytes, so archive is the strongest act. A local
+  "forget this space" is a later GUI item.
 
-### C.7 Invites & joins
+### C.7 Roles (C2)
 
-**Joining is always voluntary (S4).** Nobody is put into a space: an account becomes a member
-only by authoring its own `MemberJoin`. What differs between closed and open spaces is which
-joins the fold accepts.
+**Level 1 — structural (fixed vocabulary): OWNER / ADMIN / MEMBER**, in the control room's
+fold. Admins manage members, bans, roles, the catalog, access maps, settings and metadata; they
+are room admins everywhere and read and write everything. This is the only level where
+authority exists, so it is the only place demotion seals and duels run.
 
-- **Closed (private) spaces** (`joinPolicy` closed, the default): an admin publishes
-  `MemberInvite(target)`, and the fold gives the target the **`INVITED`** status — no access
-  rows, not counted as a member, nothing granted. The invite fans out to the members like any
-  event; the target learns of it through a **space offer** (I12) — a point-to-point message
-  payload carrying the join's parents and the candidate accounts, never the DAG node itself. The target accepts by
-  authoring a `MemberJoin`
-  whose `prevIds` include the invite node; the fold moves them `INVITED` → `ACTIVE`. Only
-  admin invites work, because only an admin can author a valid `MemberInvite`.
-- **Open (public) spaces:** a `MemberJoin` is valid without an invite. Any member's invite
-  works, and in practice it is only a template — the space id, a control-room frontier and the
-  candidate accounts, delivered as the same space offer; the joiner fills in their own
-  identity, signs, and sends the node to the candidates.
-- **No invite key.** The invite names its target account, so nobody else can use it — there
-  is no secret to keep. Single use follows from the binding: the first valid join makes the
-  account `ACTIVE`, later joins by it are duplicates, and re-joining a closed space after a
-  leave needs a new invite. (The earlier rejection of invite keys was about a key checked *outside* the DAG, where a
-  stale key plus a backdated join looks exactly like a genuine
-  pre-close join; here the invite is a DAG node, judged by position and sealed like every
-  other admin act.)
-- **Withdrawing and expiring.** `MemberRemove` on an `INVITED` account withdraws the invite (the withdrawal seal, §C.4);
-  a ban or a demotion of the inviting admin act through the
-  existing seals. An invite never accepted simply stays `INVITED`; a client-side TTL hides
-  stale invites in the GUI, and admins can withdraw them.
-- **Old templates are handled by the seals:** if an open space closed after the template's
-  frontier, the join predates the close and the join-close seal kills it — also when it was
-  reopened later (the joiner needs a fresh template); an ancient template to a space that
-  never closed adds one old tip, merged by the next append — harmless. A client-side TTL on
-  templates is UX, not security.
-- **Mechanics:** the joiner's engine gets a dedicated append (like `createRoom`) that accepts
-  parents it does not hold — the node is stored as an orphan with gap rows whose candidates are
-  the invite's accounts. The candidates hold every parent, so the join chains and folds at
-  once; once the joiner is `ACTIVE`, the ordinary serve gate serves them the control room and
-  every room they can read — no serve-gate exception exists. Declining is simply not joining (a local dismiss in the
-  GUI). "Public" means public within the network: an outsider cannot
-  inject without a mesh member relaying.
-- **Standalone rooms keep their forced `MemberAdd`.** The same invite/join pair could replace
-  it later; that is a room-tier change, deliberately outside this module.
+**Level 2 — roles (arbitrary, access only).** A role is an id with display metadata; per room
+it grants bits on the access map. Effective bits are the union over held roles plus the default
+role — no deny, no ordering. A role holder never authors an authority event. Roles reach the
+rooms only through the desired state: a room's `defaultBits` (the default role) and members'
+`extraBits` (assigned roles).
 
-### C.8 Space lifecycle
+**The default role** is created implicitly with the space (derived id), held by every `ACTIVE`
+member, never assigned, unassigned or deleted. Its name and metadata are editable, and its bits
+are edited like any role's with `SpaceRoomAccessSet(room, defaultRoleId, bits)`. There is no
+"switch the default role" event.
 
-- **Creation:** any account creates a space; its author is the owner, like a room's creator.
-  `SpaceCreated` has no account-status gate (a genuine pre-ban creation synced late must
-  verify), so ghost spaces from a globally banned account are the same bounded residual as
-  ghost rooms. The initial list is a list of invites — even the first members join
-  voluntarily.
-- **Running it:** admins invite, ban, manage roles, the catalog and metadata; the owner slot
-  passes on only by the handover, as everywhere else.
-- **Archive — owner only, reversible.** `SpaceConfigSet(archived)` may be set and cleared only
-  by the owner. While archived, every room is read-only for everyone, admins and owner
-  included (`WRITE`/`REACT`/`PIN` ANDed out, §C.5). The access maps and each room's own
-  archived flag are untouched, so unarchiving restores exactly what was there. Archiving
-  removes bits from everyone in every room, so it is a narrowing revocation: it names every
-  room's tips, and content outside its vouching set is sealed like after any revocation.
-  Structural management stays live in an archived space — admins can still invite readers,
-  kick, ban, edit metadata and roles, the owner can still hand over, and members can always
-  leave: a read-only archive is still useful when access can be adjusted.
-- **Lost owner, accepted.** The owner slot is irrevocable (the room tier's repair guarantee),
-  so an owner who loses every device without a recovery code leaves a space that can never be
-  archived or unarchived again; admins keep running everything else. An owner who expects to
-  leave hands ownership over first; recovery codes cover device loss. Harmless residual.
-- **No deletion.** Every member holds the bytes, so archive is the strongest act a space has,
-  exactly as for rooms. What a member may want after leaving is a **local "forget this
-  space"** that drops the data from their own devices — a device-local cleanup, never an
-  event, so store-don't-drop on the DAG is untouched. It belongs to the GUI and is a later
-  item, not part of this design.
+| Event                              | Fold effect                                                            |
+|------------------------------------|------------------------------------------------------------------------|
+| `RoleCreated(roleId, metadata)`    | the role exists; `roleId` random, never reused                         |
+| `RoleMetadataSet(roleId, entries)` | none — fold-opaque (name, colour, order, hoist)                        |
+| `RoleAssign(account, roleId)`      | assigned, iff the account is `ACTIVE` and the role exists at position  |
+| `RoleUnassign(account, roleId)`    | removed                                                                |
+| `RoleDeleted(roleId)`              | final: drops its assignments and map entries; later references ignored |
 
-### C.9 Discovery & sync
+Each (account, role) assignment is an access key under the concurrency rule: an unassign
+concurrent with an assign wins. `MemberRemove` / `MemberBan` clear assignments; a re-joined
+member starts with the default role only.
 
-The control room is a real room: FK, gap machinery, ping threading and universal candidate
-accumulation all apply. A dedicated engine genesis method for `SpaceCreated` (mirroring
-`DagEngine.createRoom` — the caller never supplies a roomId) mints the id, ensures the
-`rooms` row (`RoomType.SPACE_CONTROL`) and stores the genesis `VERIFIED`; `RoomDeclared`
-appends through the ordinary control-room publish path and creates the declared room's
-`rooms` row on commit. A new member's control-room sync brings the catalog, the evaluator
-writes their access rows, and for every room they can read but hold nothing of, the device **probes the room's readers
-for frontiers** (I31) — an immediate ping probe whose reply
-carries the responder's room frontiers, which feed the ordinary frontier sync — no waiting for
-a ping interval per room. The cross-room gap chase of §C.2 covers space
-prefixes that arrive out of order. One wiring addition: `SyncCoordinator.refreshCandidatesFor`
-listens to the space side's `stateChanges` for every affected room (the room projector's flow
-cannot see those membership changes).
+**Visibility is not a wire bit.** A hidden-roles list lives in the room's fold-opaque metadata;
+the catalog syncs to every space member, so hiding is GUI politeness and `READ` is the real
+confidentiality boundary.
+
+### C.8 Invites, offers and joins
+
+- **Joining is always voluntary (S4).** An account becomes a member only by authoring its own
+  `MemberJoin`.
+- **Closed spaces** (the default): an admin publishes `MemberInvite(target)` in the control room,
+  then a room `MemberInvite` in every room the default role can read, then sends the target a **space offer** (I12)
+  carrying the control join's parents (the invite included), each room's
+  join parents (its room invite included), the candidates (the inviter and the `ACTIVE` admins)
+  and the space name as an unverified hint.
+- **Open spaces:** any member sends the offer — the control frontier and the frontiers of the
+  rooms the default role can read (every member reads all of them), plus candidates.
+- **Accepting** is §C.4's user action. The joins are orphans whose gap rows take the offer's
+  candidates, and the join nodes are pushed to them. The offer stays in `space_offers` until
+  every join is written or it expires.
+- **No invite key.** The invite names its target, so nobody else can use it; single use follows
+  from the binding.
+- **Withdrawing:** the control `MemberRemove` on the `INVITED` account, then the room ones. A
+  join racing a withdrawal it had not seen is void (§C.2).
+- **Old templates:** a join chained on tips from before a close is concurrent with the close
+  and void, also after a re-open — the joiner needs a fresh offer. An ancient template to a
+  space that never closed adds one old tip, merged by the next append.
+- Standalone rooms keep their forced `MemberAdd`; the fold supports invites there, the GUI does
+  not use them yet.
+
+### C.9 Threat pass — a hacked client
+
+The attacker signs anything with their own keys, picks any parents (backdating), withholds
+anything and colludes with other compromised accounts. DoS is out of scope. The two goals
+checked: **writing without access** with the result visible, and **reading without access**.
+
+**What holds:**
+
+- **Writing without the bit is hidden at render** (§C.2): never held → hidden; written after
+  the revocation, backdated or concurrent-unseen → outside the boundary's closure → hidden.
+  The node is stored and verified like any other; every render path (the eight render queries,
+  previews, notifications) uses the same predicate, each with its own negative test.
+- **Self-granting is impossible:** every membership, access, invite and setting change is
+  admin-gated at position; a self-join gets `defaultBits` only, and only through a room invite
+  addressed to the joiner or an open join policy. A demoted admin's backdated acts die by the
+  demotion seal.
+- **Reading needs an honest server:** only an honest member's device serves a room, and only to
+  accounts its own fold lists as members. Fan-out, pings and relays carry ciphertext to the
+  member list only.
+
+**Closed by the design** (each found in the pass, each now a rule above):
+
+1. A stale admin re-adding a removed member → concurrent narrowing beats widening (§C.2).
+2. A crash mid-action → control first, the reconciler finishes; the `cause` check stops stale
+   reconcilers from fighting (§C.4, §C.5).
+3. A banned account joining a room created after the ban → room bans, carried in the genesis (§C.4).
+4. Backdated writes in an archived room → the archive node is a boundary (§C.2).
+5. A rogue admin owning a room forever → a room counts as linked only while the space owner
+   owns it (§C.1).
+6. A render path showing never-granted writes → "no boundary → hidden", stated and tested.
+
+**Accepted residuals:**
+
+- A re-grant reveals what the author wrote while revoked (also after several revoke/re-grant
+  rounds).
+- The concurrent window: genuine messages the revoker had not seen hide until a re-grant.
+- An `INVITED` account can read the rooms it was invited to before joining the space (a
+  modified client skips the control join); an admin invited them, and the admin reconciler
+  removes them later.
+- A kicked member of an open space can rejoin; only a ban makes removal stick.
+- Metadata: room tips travel in invites and offers; the catalog and the default role's rooms
+  are visible to invitees.
+- A rogue admin acting while still an admin is legitimate authority; once demoted, the seals
+  apply.
+
+### C.10 Forward compatibility — what a later version may add
+
+Rules that keep an older device working when a newer one writes something it cannot read, and
+keep it from building on anything a newer device would reject (R16–R20). They apply to every
+DAG — GLOBAL, standalone rooms, control rooms and space rooms alike.
+
+**Three outcomes for a node an older device cannot fully read.** The frame, header and signature
+are fixed by the layout and always readable; only the body can be new. If even the frame does not
+parse, there is no node to store, and the packet is refused with `DECODE_FAILED` as today.
+
+1. **Content the fold never reads stays chainable (R17).** `Text`, `Call` and `Reaction` nodes
+   with a body version this device does not know are stored as `Opaque`
+   (`decode_state = 'UNREADABLE'`), `VERIFIED` on the frame and signature, and chainable — as
+   `Text` already is. The rule that makes this safe: **a content node's body never decides its
+   verdict.** A device that cannot parse a content body stores it `UNREADABLE`, never `REJECTED`,
+   so an old device chaining on it can never chain on something a newer device rejects. `Text`
+   shows as a message from a newer version; `Call` and `Reaction` do not render until readable.
+2. **Anything the fold may read is `UNSUPPORTED` (R16).** An event node (`GLOBAL_EVENT`,
+   `ROOM_EVENT`) whose kind or body version is unknown, a `Pin` with an unknown body version, and a
+   node of an unknown type (the device cannot tell whether the fold reads it) get the new verdict
+   `UNSUPPORTED`, with `decode_state = 'UNREADABLE'`:
+    - stored, advertised and served like any node (store-don't-drop);
+    - never folded and never chainable: the frontier skips it and everything built on it stays
+      incomplete on this device, exactly like the children of a `PENDING` node — no gap rows, since
+      nothing is missing;
+    - not sticky: when an upgrade adds the decoder, reprojection (message-storage.md §4) judges it
+      again as `VERIFIED` or `REJECTED`, and the existing up-cascade releases what was built on it.
+
+   The cost, accepted: an old device stops seeing what was built on such a node until it upgrades —
+   those are consequences of a node it cannot interpret. It can still post: its messages chain on
+   what it can judge, and newer devices merge them. The GUI shows "this room has content from a newer
+   version" for a room holding `UNSUPPORTED` nodes. A member writing junk under an unknown kind gets
+   a dead branch on every device, like a `REJECTED` one.
+3. **`REJECTED` stays for proven forgery and for malformed bytes of a kind and version this device
+   knows.** It remains sticky.
+
+This supersedes message-storage.md §2's rule that unreadable event bodies and unknown `CALL` body
+versions are refused with `DECODE_FAILED`, and the global and room engines' `REJECTED` for
+undecodable events: an event the device cannot interpret is never folded, so it cannot change
+identity or membership state silently, and it is kept for later instead of lost.
+
+**New fields go in an extension block (R18).** Every event body (global and room) and the space
+offer end in a `WireExtensions` block: tagged fields, kept and ignored when unknown, canonical so
+signatures survive. Existing kinds' bodies gain the block at their end; a body without one reads
+as an empty block, so stored nodes still decode. R2's new fields (`cause`, and `RoomCreated`'s
+owner, settings and bans) are tags. A later field is a new tag, never a new position.
+
+**Unknown values inside known fields (R19).**
+
+- **Room type:** an unknown wire value decodes to a preserved raw value instead of failing. The room
+  folds normally; the GUI hides it with an "update to open" marker; calls are refused there. The
+  same for the type in `SpaceRoomLink`.
+- **Settings:** unknown keys are ignored (already). An unknown *value* of a known key takes the
+  narrowest meaning: `joinPolicy` → closed; `archived` → archived; an unparseable `defaultBits` → no
+  bits. An old device never grants more than a newer one intends.
+- **Access bits:** R15.
+- **Metadata:** keys are free-form and `MediaRef` keeps `unknownExtensions`, so new metadata needs
+  neither a new kind nor a new body version.
+- **Space offer:** an unknown offer type is ignored; offers are push-only, so dropping one costs
+  nothing.
+
+**Limits decoding cannot solve (R20), recorded:**
+
+- A new bit should gate a new node kind or feature, which old devices cannot render anyway. A bit
+  that restricts an existing kind (say, no links in `Text`) is not enforced by old devices until
+  they upgrade.
+- Changing how a *known* kind folds makes devices on different versions compute different state.
+  Such a change needs every device upgraded — later, a "minimum protocol" network setting; nothing
+  is built for it now.
 
 ### Superseded shapes (recorded so they are not re-derived)
 
-- **Uncorrelated two-level design** — room-local `AccessGrant`/`AccessRevoke` events, a
-  commit join against the control-room projection, the kick's per-room courtesy fan-out,
-  room-local boundary nodes. Superseded: the fan-out is crash-fragile (partial kicks), write
-  authorization against space state is unverifiable without correlation, and a boundary node
-  in another room's DAG is unwalkable by the per-room closure machinery.
-- **Mesh-wide correlation** — rooms and spaces claiming GLOBAL. Superseded: a global revoker
-  cannot vouch rooms they do not hold, and naming them on a broadcast removal would leak
-  which rooms (or spaces) a member occupied. Claims without a tier-legitimate revoker are
-  decorative.
+- **The correlated design** (the third and fourth review rounds and the first implementation
+  round, December 2026): space-room nodes claimed a control-room frontier in a DAG format v2
+  header; content was judged by its era against the control fold; narrowing revocations named
+  room tips; space rooms were genesis-less and declared from the control room; a separate
+  evaluator wrote access rows and per-message authorization; discovery pinged a room's readers
+  for frontiers. Superseded because every piece was an exception to existing machinery: a
+  second ordering across DAGs, holds that crossed rooms, a structural-rule exception for
+  rootless rooms, a fold that was not the room fold, and a probe because access derived from the
+  catalog sent no node to the new reader. Making rooms the authority puts every judgment back
+  inside one DAG.
+- **Treating GLOBAL as the control room** — global admins hold no rooms, cannot relate rooms to
+  the global tier, and a broadcast removal would leak which rooms and spaces a member occupied.
+- **The uncorrelated two-level design** (room-local grants with a courtesy fan-out of kicks) was
+  once rejected for three reasons; the current design answers each: reconciliation compares
+  states instead of replaying fire-and-forget messages, so a crash cannot leave a partial kick;
+  write authorization is judged against room state only; and boundaries are the room's own
+  events.
+- **Waiting for an admin for every room change** — self-joins pre-authorized by room invites and
+  open join policies remove the wait; only cleanup after cheating waits for an admin.
+- **Narrowing rooms first, control last** (so rooms are never wider than the control state) —
+  other admins' reconcilers would see the narrowed room before the control event and widen it
+  back. Control first with the `cause` check has no such race.
+- **One DAG per space, channels as tags** — trivial positional judgment, but every member would
+  hold every channel's nodes; confidentiality would need redactable signed nodes and would
+  still leak metadata.
 - **The Discord permission lattice** — `ServerPermission` enum, roles as permission bundles,
-  ALLOW/DENY triples with a resolution order, permission-scoped seals. Superseded by the
-  two-level split: below the structural level there is no authority, so there is nothing to
-  duel over; access is bits on the access map, judged by era.
-- **Down-merged room tips as control-DAG parents** (the second round). Superseded: a member
-  without READ on a room can never fetch its tips, so every revocation — and every control
-  event after it — would stay unchainable on their devices, freezing their view of the space.
-  Named tips are inert for the control fold (§C.2).
-- **No write seals, era-only judgment.** Rejected: a write-revoked hacked client could
-  backdate writes forever, and the ban could not void content outside its seal.
-- **Room-side vouching by the first post-revocation messages.** Rejected: a forged tip merged
-  by a member who has not synced the revocation gets vouched through them — laundering via an
-  innocent stale device.
-- **Space rooms with their own genesis** (`RoomCreated` naming a `spaceId`, or a dedicated
-  `SpaceRoomCreated`). Superseded: the genesis-vs-declaration ordering is circular unless the
-  derivation excludes the space claim, and a separate genesis kind reintroduces competing
-  geneses for one declaration. The declaration *is* the room's identity.
-- **Whole-state `RoomUpdated` / `SpaceUpdated`.** Superseded by per-key diffs with
-  fold-touching configuration and fold-opaque metadata in separate events: concurrent admin
-  edits no longer silently drop each other, and narrowing is a property of one key.
-- **The space id as the invite** (with an open-space serve exception and a joiner who must
-  find someone to ask). Superseded by the template `MemberJoin` for open spaces and the
-  `MemberInvite` / `MemberJoin` pair for closed ones.
-- **Invite keys** — an out-of-band key checked at join time, or an `InviteCreated` event
-  carrying a key's hash. The first is rejected: a stale key plus a backdated join is
-  indistinguishable from a genuine pre-close join. The second works but adds a secret to
-  handle and protect where the invitee's account already does the job — superseded by
-  `MemberInvite(target)`.
-- **Forced `MemberAdd` in spaces.** Superseded: joining is voluntary; an admin invites, the
-  target joins. (Standalone rooms keep `MemberAdd` for now.)
-- **A permanent, non-reversible archive ("freeze")** — a seal over every later event, so even
-  the unfreeze is ignored. Enforceable, but it guarantees almost nothing (every member holds
-  the bytes, and a regretful owner can start a new space); left out, additive later since the
-  seal kind exists.
-- **Admins archiving the space** (to avoid a lost-owner single point of failure). Rejected: an
-  admin could freeze a space the owner cannot reach to undo; owner-only with the lost-owner
-  residual accepted.
-- **A switchable default-role pointer** in the space configuration. Superseded by the fixed
-  default role created at genesis: a switch would need its own seal and a rule against
-  deleting the current default, and editing the default role's bits does everything a switch
-  would.
-- **Kicks without bans in open spaces.** Superseded: a kicked member re-joins at once with
-  `MemberJoin`; the ban is what makes removal stick.
+  ALLOW/DENY triples. Superseded by the two-level split: below the structural level there is no
+  authority to duel over.
+- **Whole-state `RoomUpdated` / `SpaceUpdated`** — superseded by per-key diffs: concurrent admin
+  edits no longer drop each other.
+- **The space id as the invite** and **invite keys** — superseded by `MemberInvite(target)` and
+  the offer; a key checked outside the DAG cannot tell a stale key plus a backdated join from a
+  genuine pre-close join.
+- **Forced `MemberAdd` into a space** — joining is voluntary.
+- **A permanent, non-reversible archive ("freeze")** — guarantees almost nothing (every member
+  holds the bytes); left out.
+- **Admins archiving the space** — an admin could freeze a space the owner cannot reach to undo;
+  owner-only with the lost-owner residual accepted.
+- **A switchable default-role pointer** — editing the default role's bits does everything a
+  switch would.
+- **Kicks without bans in open spaces** — a kicked member re-joins at once; the ban makes
+  removal stick.
+- **Leaving a single space room** — the reconciler would rejoin it; mute and hide instead.
 
-### Decisions (S) — third and fourth review rounds
+### Decisions (S) — review rounds before the redesign
 
-- **S1 — one-way correlation with named tips:** space-room nodes claim the space frontier;
-  narrowing revocations name the room tips of the rooms they narrow; the control fold never
-  reads them. Read cuts are era-based and need none.
-- **S2 — reuse the fold:** the seal algebra and the membership rules are extracted from the
-  room fold (rule of three); the control fold is kernel + membership rules + space handlers;
-  the space-room side is an evaluator, not a fold.
-- **S3 — bans:** `MemberBan` seals every event by the target outside its vouching set (admin
-  acts, joins, room content); `MemberUnban` reopens like a re-grant.
-- **S4 — joining is voluntary:** closed spaces: admin `MemberInvite(target)` → `INVITED`,
-  the target's own `MemberJoin` → `ACTIVE`; open spaces: any member's template `MemberJoin`.
-  No invite keys; withdrawal by `MemberRemove` on the invitee; old templates die by the
-  join-close seal; client-side TTLs are UX.
+Kept where they still hold; the rest are marked.
+
+- **S1, S2, S3, S6, S8** — the correlated substrate, the seal-kernel extraction, the
+  cross-DAG ban seal, genesis-less rooms and space-evaluator authorization: *superseded by
+  R1–R4, R12–R13.*
+- **S4 — joining is voluntary:** closed spaces by `MemberInvite` → `INVITED` → the target's own
+  `MemberJoin`; open spaces by any member's offer. No invite keys; client-side TTLs are UX.
 - **S5 — vocabulary:** spaces and rooms everywhere; Discord is only a comparison.
-- **S6 — space rooms are declared, not created:** no room genesis; the id derives from
-  `RoomDeclared`; several roots per room are fine.
-- **S7 — configuration as per-key diffs:** fold-touching configuration and fold-opaque
-  metadata are separate events; narrowing is decided by the fold's effect.
-- **S8 — authorization lives on the message:** `messages.authorization` holds per-message
-  validity (space evaluator; room fold for standalone pins); current access lives on
-  `room_members` (status + effective bits).
-- **S9 — roles:** access-only, union of bits, a fixed default role created at genesis and
-  edited like any role, the lifecycle of §C.6.
-- **S10 — archive, not deletion:** `archived` is a registered room setting that ANDs out
-  `WRITE`/`REACT`/`PIN`; reversible; every member holds the bytes, so no stronger deletion
-  exists.
-- **S11 — space lifecycle:** anyone creates a space and owns it; ownership passes only by
-  the handover; the space archive is an owner-only, reversible `SpaceConfigSet(archived)`
-  that makes every room read-only for everyone while structural management stays live; no
-  permanent freeze; the lost-owner residual is accepted; no deletion — a local "forget this
-  space" is a later GUI item.
+- **S7 — configuration as per-key diffs;** fold-touching settings and fold-opaque metadata are
+  separate events.
+- **S9 — roles:** access-only, union of bits, a fixed default role edited like any role.
+- **S10 — archive, not deletion:** `archived` masks `WRITE`/`REACT`/`PIN`; reversible.
+- **S11 — space lifecycle:** anyone creates a space and owns it; ownership passes only by the
+  handover; the space archive is owner-only and reversible with structural management live; no
+  permanent freeze; the lost-owner residual is accepted; no deletion.
 
-Open: none in the design. Later, outside this module: voluntary joins for standalone rooms,
-and the device-local "forget this space".
+### Decisions (R) — redesign round (December 2026)
+
+- **R1 — the space is policy, rooms are the authority:** the control room and space rooms are
+  ordinary rooms running the room fold; a room belongs to a space by a two-sided link (genesis
+  `spaceId` + catalog `SpaceRoomLink`, matching type, owner = space owner).
+- **R2 — room-tier extensions for every room:** statuses `INVITED` / `BANNED`; access bits with
+  `defaultBits` / `extraBits` / `archived`; the kinds `MemberInvite`, `MemberJoin`,
+  `MemberBan`, `MemberUnban`, `SetAccess`, `SettingSet`; `RoomCreated` gains owner, settings and
+  bans, and the admin kinds an optional `cause`, all as extension tags (R18).
+- **R3 — concurrent narrowing beats widening,** per access key, joins included through what
+  authorized them; carried through the fixpoint loop.
+- **R4 — the render predicate is per bit, by closure:** hold the bit now, or be inside the
+  boundary's ancestor closure; never held → hidden; the archive node is a boundary; a re-grant
+  reveals.
+- **R5 — action order:** control first, then rooms (a room's creation: its genesis, then the
+  link); room events carry the control node as `cause`.
+- **R6 — a reconciler on every device,** scoped by authority (members: own joins and leaves;
+  admins: everything); the `cause` check holds back stale views; non-authors wait
+  `reconcileGrace`.
+- **R7 — the space owner owns every space room;** the handover finishes through the old owner's
+  reconciler; a pending handover keeps the link.
+- **R8 — new rooms inherit the space ban list** in their genesis.
+- **R9 — no single-room leave.**
+- **R10 — discovery by the existing room rules;** no probe.
+- **R11 — the space offer carries per-room join parents** (room invites included for closed
+  spaces) as well as the control join's.
+- **R12 — pins stay fold-judged:** the room fold checks the `PIN` bit at position;
+  `messages.authorization` holds pin validity only, `VALID` / `INVALID` (no `UNRESOLVED` — an
+  unjudged pin is `NULL` and does not count).
+- **R13 — one room-shaped fold:** the control room's keyed state is part of the room fold's
+  output for `SPACE_CONTROL` rooms; the room projector handles every room, control rooms
+  included. The global fold stays its own; no seal-kernel extraction is needed.
+- **R14 — schema:** `room_members.access_bits` (effective bits) and `cause_node_id`;
+  `room_access_boundaries(room, account, bit, node)` for the non-`READ` bits; `rooms` gains
+  `default_bits`, `join_policy`, `archived`, `settings_cause_node_id`; the catalog projection
+  `space_rooms` and `space_room_access`; `space_offers`. The legacy `spaces` placeholder table
+  and the `rooms.space_id` foreign key to it are dropped — `space_id` is the genesis claim,
+  checked at read by the link rule.
+- **R15 — extensible access bits:** a length-prefixed bit string on the wire, any length up to
+  `MAX_ACCESS_BIT_BYTES` accepted, unknown bits decoded and ignored; `defaultBits` as hex.
+- **R16 — the `UNSUPPORTED` verdict:** a node the fold may read but this device cannot (unknown
+  event kind or body version, unknown `Pin` body version, unknown node type) is stored, never
+  folded, never chainable, and judged again after an upgrade. Every DAG, GLOBAL included.
+- **R17 — content bodies never decide a verdict:** `Text`, `Call` and `Reaction` with unknown body
+  versions are `Opaque`, `VERIFIED` and chainable; only `Text` renders a placeholder.
+- **R18 — every event body and the space offer end in a `WireExtensions` block;** new fields are
+  tags. Bodies without one read as empty.
+- **R19 — unknown values inside known fields** are preserved (room types) or take the narrowest
+  meaning (setting values).
+- **R20 — recorded limits:** new bits gate new kinds; changing how a known kind folds needs every
+  device upgraded.
+- **R21 — the forward-compatibility rules land first,** before A and B: A adds a global event kind
+  and B adds node types, and both would otherwise freeze rooms on devices one version behind.
 
 ### Decisions (I) — implementation round (December 2026)
 
@@ -811,59 +852,46 @@ Settled while mapping the design onto the code. The plan files reference these b
 - **I4 — media transfers reuse the file coordinator:** the pull leg is a new input of
   `DefaultFilePullCoordinator` (a `media_refs` change flow plus its boot sweep, calling the
   existing automatic-pull path after the size/MIME check); the push leg is one shared helper
-  the global and the space projectors call after their publish commit.
+  the global and the room projectors call after their publish commit (the room projector for
+  control rooms).
 - **I5 — `YYR2` placeholder name:** the short form of the account id until the first GLOBAL
   fold commit.
 - **I6 — the reaction/pin debounce lives in the GUI controller** (composeApp); core
   `react` / `pin` append on every call.
-- **I7 — DAG format v2 for every node:** the space claim is a presence byte in the common
-  header. The v1 read branch stays for stored and old-peer nodes; a future network reset may
-  delete it, but nothing assumes the reset.
-- **I8 — a claim on an event kind** (global, room, space event) is structurally `REJECTED`.
-- **I9 — no pre-sync before a revocation, no GUI warning now.** A `[Finishing touches]` TODO
-  records a possible warning about *recent* open sync rows in the rooms a revocation names —
-  recent only, because a permanently missing message leaves a sync row forever.
-- **I10 — named tips:** each room's list is bounded by `MAX_WIRE_ID_LIST` on decode; the writer
-  fills newest-first (local arrival) up to a byte budget derived from the message frame limit
-  and never refuses.
-- **I11 — one generic fixpoint driver:** an `inline` restart-to-fixpoint function in
-  `orchestrator/fold/seal/` replaces the global and room copies; the global walk stays
-  suspend inside it.
+- **I7 — DAG format v2:** *Superseded by the redesign (R1–R15).* No header change; the format stays v1.
+- **I8 — claims on event kinds:** *Superseded by the redesign (R1–R15).*
+- **I9 — no pre-sync before a revocation:** *Superseded by the redesign (R1–R15).* Revocations are ordinary room events;
+  no
+  revoker names anything it has not synced.
+- **I10 — named tips:** *Superseded by the redesign (R1–R15).*
+- **I11 — one generic fixpoint driver:** *Superseded by the redesign (R1–R15).* One room-shaped fold remains (R13); the
+  global and room drivers stay as they are.
 - **I12 — invites travel as a space offer:** a third message payload family,
   `MessagePayloadFamily.SPACE_OFFER(3)` (a sibling of `DAG` and `SYNC`; the name avoids the
-  bootstrap `INVITE` kind), with its own type byte. It carries the space id, the join's
-  parents (for a closed space including the `MemberInvite` node), the candidate accounts and
-  a display hint. Push-only and point-to-point, relayed like any message; a lost offer is
-  re-sent by the inviter. The receiver keeps it in a device-local `space_offers` inbox keyed
-  by (space, inviter), which backs the pending-invite list and its TTL — a network setting (`spaceOfferLifetime`, 2 days
-  default), so every member expires offers alike. The `MemberInvite`
-  node itself is never pushed to the invitee.
+  bootstrap `INVITE` kind), with its own type byte. It carries the space id, the control join's
+  parents (for a closed space including the control `MemberInvite` node), each room's join
+  parents (R11; room invites included for a closed space), the candidate accounts and a display
+  hint. Push-only and point-to-point, relayed like any message; a lost offer is re-sent by the
+  inviter. The receiver keeps it in a device-local `space_offers` inbox keyed by (space,
+  inviter), which backs the pending-invite list, the reconciler's join parents (§C.5) and its
+  TTL — a network setting (`spaceOfferLifetime`, 2 days default), so every member expires
+  offers alike. Invite nodes themselves are never pushed to the invitee.
 - **I13 — the offer's display hint is unverified** until the join lands: the space name only (media cannot be fetched
   before the invitee is ACTIVE in the control room).
-- **I14 — `RoomMemberStatus` gains `INVITED` and `BANNED`** (control-room rows only). Every
-  access reader filters on `ACTIVE`; the `REMOVED` legs treat `BANNED` alike, with the ban node
-  as the boundary.
+- **I14 — `RoomMemberStatus` gains `INVITED` and `BANNED`** in every room (R2). Every access
+  reader filters on `ACTIVE`; the `REMOVED` legs treat `BANNED` alike, with the ban node as the
+  boundary.
 - **I15 — voice rooms:** `Call` nodes require `READ` (listening means writing a `Call`
   JOINED node); `SPEAK` gates sending audio — the honest client stays muted and receivers'
   `CallMediaRouter` drops tracks from non-speakers. Typing indicators require `WRITE`,
   checked by receivers.
-- **I16 — `SpaceId` value class** over the same uuid as the control room's `RoomId`.
+- **I16 — `SpaceId` value class** over the control room's `RoomId`.
 - **I17 — GUI API:** a new `SpaceService` in `OrchestratorRuntime` (spaces, room tree,
   members, roles, offers, mutators); `RoomService.rooms` keeps standalone rooms only; a space
-  room is listed only where the member has `READ`; room details carry the effective bits.
-- **I18 — persisted eras and incremental judging:** `message_eras(message_id, space_node_id)`
-  holds each space-room node's reduced era antichain, written once when the node becomes
-  chainable (it depends only on signed, immutable data). A control commit re-judges only the
-  content of affected accounts — the subjects of every event the control fold newly applied
-  or stopped applying, plus the holders of any role such an event touched; space-wide changes (default-role access, the
-  space archive, room settings) re-judge the affected rooms whole. A
-  room ingest judges the new node from its parents' stored eras. The control fold itself stays
-  a full replay to the fixpoint, like the global and room folds (a late concurrent event can
-  sort earlier and seals flip earlier verdicts, so no prefix can be cached).
-- **I19 — claim consistency, each `INVALID`:** content in a declared space room without a
-  claim; content claiming another space; content in a room no declaration derives (ghost).
-- **I20 — missing named tips:** the evaluator mints plain sync rows in the named room (no hold
-  row — no orphan exists there); the content they decide stays `UNRESOLVED` until they land.
+  room is listed only where the member is `ACTIVE` in it; room details carry the effective bits.
+- **I18 — persisted eras and incremental judging:** *Superseded by the redesign (R1–R15).*
+- **I19 — claim consistency, each `INVALID`:** *Superseded by the redesign (R1–R15).*
+- **I20 — missing named tips:** *Superseded by the redesign (R1–R15).*
 - **I21 — reactions and pins converge by group recompute:** the winner per (author, target,
   key) is recomputed over the whole group — the maximal nodes by ancestry, node id breaking
   ties — on insert and whenever a group node's ancestry completes; the reprojector rebuilds
@@ -871,78 +899,61 @@ Settled while mapping the design onto the code. The plan files reference these b
   Pins share `message_reactions` with a `kind` column instead of a reserved key; the target and
   key are mirrored as projected `messages` columns (`mark_target`, `mark_key`, like `reply_to`)
   so the group is plain SQL.
-- **I22 — render predicate:** space rooms render `authorization = 'VALID'` only (so `NULL` —
-  not judged yet — hides); standalone rooms keep the membership predicate and additionally
-  require `authorization IS NULL OR 'VALID'`. `REACTION` and `PIN` rows never render as
-  messages.
-- **I23 — space-claim tips:** the append writes the control-room frontier, bounded by
-  `MAX_WIRE_ID_LIST` exactly like `prevIds`.
-- **I24 — space-room `rooms` rows:** the engine keeps writing the provisional `UNKNOWN` row (the
-  messages FK needs it); the space projector's catalog commit sets the declared type and
-  `space_id`. The room projector skips `SPACE_CONTROL` rooms, rooms with a `space_id`, and
-  ingests of claimed or `SPACE_EVENT` nodes.
-- **I25 — membership rows:** the space projector writes the control room's `room_members`
-  (statuses incl. `INVITED` / `BANNED`); the evaluator writes the space rooms' rows with a new
-  nullable `access_bits` column. A space room's `REMOVED` boundary is the revocation node in
-  the control room, and its visibility scope is a new `VisibilityScope.BeforeRevocation`.
+- **I22 — render predicate:** `authorization` concerns `PIN` rows only (R12); `REACTION` and
+  `PIN` rows never render as messages. Module B keeps today's membership predicate; C1
+  replaces it in every room with the per-bit closure predicate (R4).
+- **I23 — space-claim tips:** *Superseded by the redesign (R1–R15).*
+- **I24 — space-room `rooms` rows:** *Superseded by the redesign (R1–R15).*
+- **I25 — membership rows:** the room projector writes every room's `room_members`, the
+  control room's included, with the new `access_bits` and `cause_node_id` columns, and the
+  `room_access_boundaries` rows (R14).
 - **I26 — one sync entry point for targeted rows:** `SyncCoordinator.requestFrontierSync`
-  takes a candidate set; named tips, the joiner's parents and the ping path all use it.
-- **I27 — space-parent orphans:** `IngestResult.BecameOrphan` carries the missing space
-  parents separately; the sync coordinator files them under the control room.
+  takes a candidate set; the joiner's gap rows (the offer's candidates) and the reconciler's
+  `cause` fetch (§C.5) use it.
+- **I27 — space-parent orphans:** *Superseded by the redesign (R1–R15).*
 - **I28 — role lifecycle kinds arrive in C2** (no wire stubs in C1); C1 derives the default
   role id (`uuidFromHash("YapYapDefaultRoleV1" || spaceId)`) and supports only it.
-- **I29 — authorization changes reach open windows:** the evaluator (and the room fold for
-  standalone pins) publishes the room ids whose `authorization` values changed; open message
-  windows re-read the affected items in `displayItems`.
+- **I29 — authorization changes reach open windows:** the room fold's commit publishes the
+  room ids whose pin `authorization` values or access boundaries changed; open message windows
+  re-read the affected items in `displayItems`.
 - **I30 — one migration per module** (`2.sqm` A, `3.sqm` B, `4.sqm` C1, `5.sqm` C2 if C2 needs
   schema), each with the `CREATE TABLE` changes mirrored in the `.sq` files.
-- **I31 — discovery by frontier probe, not catalog-minted sync rows:** a sync row needs a
-  target message id, and a device that holds nothing of a room knows none. When the local
-  account's access rows gain a room it holds no messages of, it asks routing for an immediate
-  ping probe to the linked devices of every account its own evaluator lists ACTIVE in that
-  room — the control-room members holding READ there (only they can serve it; a member without
-  READ would answer with nothing), all of them rather than only admins, so one offline admin
-  blocks nothing (`MessageCarrier.probeFrontiers`, reusing `PingProvider.pingPeer`); the reply's room
-  frontiers drive the existing frontier sync. Peers not linked at that moment are covered by
-  the ping a link opening already sends. No new sync verb.
+- **I31 — discovery by frontier probe, not catalog-minted sync rows:** *Superseded by the redesign (R1–R15).*
 
 ---
 
 ## Build order & sequencing
 
+0. **F** — forward compatibility (§C.10): the `UNSUPPORTED` verdict in the engine and the global
+   fold, opaque content for every content type, unknown kinds and types decoding instead of
+   failing, extension blocks on every event body, re-judging after an upgrade. First, because A
+   adds a global kind and B adds node types (R21).
 1. **A** — `UpdateAccountMetadata` codec (text entries + resource manifest) + fold rule + the
    receive-side projection policy + `metadata_entries` / `media_refs` commit + the
    latest-only transfer surface (push leg via `FileCarrier.pushFile` per GLOBAL member;
    fold-commit pull trigger with the consumer-side size/MIME check; the serve gate's
    owner-scoped leg; small-file-capped hot-key import) + AccountService write + `YYR2` export
    with `YYR1` kept decodable.
-2. **B** — `REACTION` and `PIN` payloads + classification + `message_reactions` projection (incremental winner rule) +
-   aggregation reads + the `messages.authorization` column with
-   the room fold validating standalone-room pins + the send debounce.
-3. **C1** — the substrate: header format v2 for every node with the v1 decoder kept (space claim),
-   `message_space_parents`, the hold/sync rule with its scoped flip, the structural-rule
-   exception for space-room roots, the genesis-path dispatch; the seal-kernel and
-   membership-rule extraction (each its own mechanical commit, proven by the existing room and
-   global fuzzers run unchanged); `SPACE_EVENT` codec + classification + the control fold (membership with `INVITED`,
-   invites and joins, bans, withdrawal and join-close seals,
-   config/metadata diffs, the owner-only space archive, catalog, the default role); the
-   space-room evaluator (access rows with effective bits, `authorization`, era-based bounded
-   serve); the joiner's dedicated append; `spaces` table + discovery/sync wiring; the fuzzers (paired folds, two-DAG
-   evaluator). GUI: space list, joinable rooms, calls on voice rooms
-   only.
-4. **C2** — custom-role events (§C.6 lifecycle, purely additive on the C1 mechanism) + the
+2. **B** — `REACTION` and `PIN` payloads + classification + `message_reactions` projection (group recompute, I21) +
+   aggregation reads + the `messages.authorization` column with the
+   room fold validating pins + the send debounce.
+3. **C1** — the room-tier extensions (statuses, access bits and settings, the new kinds, the
+   concurrency rule, the per-bit render predicate, room bans), proven by the extended room
+   fuzzer; the control vocabulary and the catalog projection; space creation, room creation and
+   linking; the space offer; the reconciler with its convergence test; `SpaceService` and the
+   gating in the existing services. Default role only. GUI: space list, joinable rooms, calls
+   on voice rooms only.
+4. **C2** — custom-role events (§C.7) feeding the desired state's `extraBits` + the
    send/react/pin refusals on the role bits. GUI: role editor.
 5. **C3** — remaining GUI (member management and bans, join policy, sending and accepting
    invites with the pending-invite list, room and space archive, the archived tab).
 
-Guide.md updates that land with the same changes: §4 ownership rows (`spaces`; `room_members`
-gaining the space evaluator as a writer and the effective-bits column; `messages.authorization`
-with its writers; `message_space_parents`; `message_eras`; `message_reactions`;
-`metadata_entries` / `media_refs` with the global fold and the space projector as writers;
-`space_offers`), the file doc's serve-gate section (the owner-scoped media leg) and config note (the network-uniform
-metadata bound), §8 not-done list. Schema changes ship with `.sqm`
-migrations (FKs off + `foreign_key_check`); the DAG header change ships as format version 2
-with the v1 decoder kept (written for every node), updating message-storage.md §2 in the same
-change. room events.md
-gets the `RoomCreated.spaceId` removal and the seal-kernel extraction note; the recovery-code
-doc and codec comments get the `YYR2`/`YYR1` framing.
+Guide.md updates that land with the same changes: §4 ownership rows (`room_members` gaining
+`access_bits` / `cause_node_id`; `room_access_boundaries`; the new `rooms` columns;
+`space_rooms` / `space_room_access`; `messages.authorization`; `message_reactions`;
+`metadata_entries` / `media_refs` with the global fold and the room projector as writers;
+`space_offers`), the file doc's serve-gate section (the owner-scoped media leg and the
+control-room scope) and config note (the network-uniform metadata bound), §8 not-done list.
+Schema changes ship with `.sqm` migrations (FKs off + `foreign_key_check`). room events.md gets
+the room-tier extensions (§C.2) and the control vocabulary; the recovery-code doc and codec
+comments get the `YYR2`/`YYR1` framing.
