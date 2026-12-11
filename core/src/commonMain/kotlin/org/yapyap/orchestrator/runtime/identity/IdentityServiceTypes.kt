@@ -1,8 +1,10 @@
 package org.yapyap.orchestrator.runtime.identity
 
+import org.yapyap.orchestrator.runtime.message.MediaSize
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.AccountRole
 import org.yapyap.protocol.DeviceType
+import org.yapyap.protocol.FileId
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
@@ -48,3 +50,23 @@ public enum class AvailabilityLabel {
     OFFLINE,
     UNKNOWN,
 }
+
+/**
+ * An account's committed profile: the display name from the account row, the free-text [fields]
+ * (every committed entry but `name`) and the two images. A missing image is null.
+ */
+public data class AccountProfile(
+    val accountId: AccountId,
+    val displayName: String,
+    val fields: Map<String, String>,
+    val avatar: ProfileImage?,
+    val background: ProfileImage?,
+)
+
+/** A profile image: the file to read through the file service, with its byte size and the size to lay it out before it arrives. */
+public data class ProfileImage(
+    val fileId: FileId,
+    val mimeType: String,
+    val totalBytes: Long,
+    val pixelSize: MediaSize?,
+)

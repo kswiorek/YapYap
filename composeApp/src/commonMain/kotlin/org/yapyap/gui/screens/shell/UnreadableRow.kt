@@ -12,7 +12,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
-import org.yapyap.gui.components.Avatar
+import org.yapyap.gui.components.YapAvatar
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.room_unknown_user
@@ -28,7 +28,7 @@ internal fun UnreadableRow(
     val name = context.names[item.accountId] ?: stringResource(Res.string.room_unknown_user)
     Row(Modifier.fillMaxWidth().padding(top = if (showHeader) 2.dp else 1.dp, bottom = 1.dp)) {
         Box(Modifier.width(56.dp), contentAlignment = Alignment.TopCenter) {
-            DisableSelection { if (showHeader) Avatar(item.accountId, name, size = 40.dp) }
+            DisableSelection { if (showHeader) YapAvatar(item.accountId, name, size = 40.dp) }
         }
         Column(Modifier.weight(1f)) {
             if (showHeader) {

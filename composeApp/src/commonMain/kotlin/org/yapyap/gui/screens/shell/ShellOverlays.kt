@@ -37,6 +37,7 @@ sealed interface ShellDialog {
     data object QuickSwitcher : ShellDialog
     data object Sponsor : ShellDialog
     data object EditProfile : ShellDialog
+    data class UserProfile(val accountId: AccountId) : ShellDialog
     data object ConfirmCancelOnboarding : ShellDialog
     data class AddMembers(val roomId: RoomId) : ShellDialog
     data class ManageMember(val roomId: RoomId, val accountId: AccountId) : ShellDialog
@@ -102,7 +103,21 @@ fun ShellOverlays(
         ShellDialog.EditProfile -> if (local == null) {
             LaunchedEffect(dialog) { close() }
         } else {
-            ProfileEditorModal(local, onDismiss = close)
+            ProfileEditorModal(session, runtime, local, onDismiss = close)
+        }
+
+        is ShellDialog.UserProfile -> {
+            val account = accounts.firstOrNull { it.accountId == dialog.accountId }
+            if (account == null) {
+                LaunchedEffect(dialog) { close() }
+            } else {
+                UserProfileModal(
+                    account = account,
+                    isLocal = account.accountId == local?.accountId,
+                    onEdit = { onDialog(ShellDialog.EditProfile) },
+                    onDismiss = close,
+                )
+            }
         }
 
         ShellDialog.Sponsor -> SponsorDialog(runtime = runtime, session = session, onDismiss = close)

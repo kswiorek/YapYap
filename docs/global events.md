@@ -36,15 +36,16 @@ Related: [`guide.md`](guide.md), [`e2ee.md`](e2ee.md), [`ban diagram.mmd`](ban d
 
 ### Event types (typed `GlobalEventPayload` codec, replacing the raw `eventBytes` TODO in `MessageEnvelope.kt`)
 
-| Event           | Carries (non-derivable only)                                                                                                                                                                                                       | Notes                                                                      |
-|-----------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------|
-| `AddAccount`    | account_id (pub key), account signing pub key, display name                                                                                                                                                                        | Genesis variant: `prevId == null`                                          |
-| `AddDevice`     | device_id, signing + encryption pub keys, onion address, device_type, account_id, `key_signature` (account signs device keys), optional SPK trio (id + pub key + device-key signature, for E2EE initiation straight from the fold) | Sponsor-appended; QR payload embedded in a signed message                  |
-| `GrantAdmin`    | target account_id                                                                                                                                                                                                                  |                                                                            |
-| `RemoveAdmin`   | target account_id                                                                                                                                                                                                                  | Owner irrevocable (§3)                                                     |
-| `RemoveAccount` | target account_id, optional successor (owner handover)                                                                                                                                                                             | Removes all its devices; owner's own leave requires a valid successor (§3) |
-| `RemoveDevice`  | target device_id                                                                                                                                                                                                                   | Owner's devices unbannable by admins (§3)                                  |
-| `SetSignedPreKey`| signed prekey pub key + device-key signature over it (the author device is the subject; SPK id derives from the key)                                                                                                               | Device-authored SPK rotation (docs/e2ee.md "SPK rotation")                 |
+| Event                   | Carries (non-derivable only)                                                                                                                                                                                                       | Notes                                                                            |
+|-------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------|
+| `AddAccount`            | account_id (pub key), account signing pub key, display name                                                                                                                                                                        | Genesis variant: `prevId == null`                                                |
+| `AddDevice`             | device_id, signing + encryption pub keys, onion address, device_type, account_id, `key_signature` (account signs device keys), optional SPK trio (id + pub key + device-key signature, for E2EE initiation straight from the fold) | Sponsor-appended; QR payload embedded in a signed message                        |
+| `GrantAdmin`            | target account_id                                                                                                                                                                                                                  |                                                                                  |
+| `RemoveAdmin`           | target account_id                                                                                                                                                                                                                  | Owner irrevocable (§3)                                                           |
+| `RemoveAccount`         | target account_id, optional successor (owner handover)                                                                                                                                                                             | Removes all its devices; owner's own leave requires a valid successor (§3)       |
+| `RemoveDevice`          | target device_id                                                                                                                                                                                                                   | Owner's devices unbannable by admins (§3)                                        |
+| `SetSignedPreKey`       | signed prekey pub key + device-key signature over it (the author device is the subject; SPK id derives from the key)                                                                                                               | Device-authored SPK rotation (docs/e2ee.md "SPK rotation")                       |
+| `UpdateAccountMetadata` | text entries `(key, value)` plus typed media refs `(key, fileId, mimeType, totalBytes, pixelSize)`; the author's account is the subject                                                                                            | Whole replace of the account's metadata (§3 "Account metadata follows the fold") |
 
 Codec style mirrors `SystemPayload` (sealed interface, kind byte, encode/decode per type). Every event body ends in an
 optional `WireExtensions` block (an empty block is not written; a body ending where it would start reads as empty; a
@@ -478,6 +479,24 @@ RbacProjector(
   and not cut off by a ban seal at that position and the signature verifies; the last valid one in
   canonical order (else the defining `AddDevice`'s SPK trio) is the device's current SPK, which the
   commit writes through `IdentityWriter.setDeviceSignedPreKey` ([`e2ee.md`](e2ee.md#spk-rotation)).
+- **Account metadata follows the fold.** `UpdateAccountMetadata` has no target and no seals: its subject is the
+  header's `senderAccountId`, so it can only ever change the author's own profile. It is valid iff its author device
+  is ACTIVE and belongs to that account, the account is ACTIVE, and no ban seal voids it at that position. Shape rules
+  are judged by the fold (`MetadataBounds`), not the decoder: keys match `[a-z0-9._-]{1,64}` and are unique within the
+  event; text values and media refs are non-null (a whole replace has no removals); `"name"` is non-blank and within
+  64 characters / 256 bytes. An ill-formed event is stored VERIFIED with no effect. The last valid one in canonical
+  order wins and replaces the whole state (text entries and media together); dropping a key is the removal path, so
+  there is no clear event. Media keys other than the hot set (`avatar`, `bg`) are committed as references the transfer
+  path never fetches automatically.
+    - **Commit:** `accounts.display_name` is the `"name"` entry, else the `AddAccount` name. The other text entries pass
+      through `admitWithinBudget` to the `metadataBudgetBytes` network setting (2 KiB default, `FieldSource.NETWORK`),
+      dropping whole keys past it and never truncating a value. This is receive-side and local (A2): the stored node
+      keeps
+      every entry, so trimming is a view, and a raised budget re-admits trimmed keys on the next re-fold. Entries go to
+      `metadata_entries`, refs to `media_refs`, and the commit emits `AccountMetadataChanged(accountId)`.
+    - **Hot media:** after the commit the publisher pushes the `avatar` and `bg` refs to the other ACTIVE GLOBAL member
+      accounts; receivers pull them on `AccountMetadataChanged` (and at boot), only when the declared size is within the
+      small-file cap and the MIME type is an image. Mechanics: [`spaces/spaces.md`](spaces/spaces.md) Module A.
 - **Commit is a merge, never a blind swap.** Preserve local-only fields:
   `is_local_account` / `is_local_device`, `reliability_score`, `last_seen_timestamp`, `push_token`,
   and the `signed_prekeys` table. Chain-derived fields: account pub key,

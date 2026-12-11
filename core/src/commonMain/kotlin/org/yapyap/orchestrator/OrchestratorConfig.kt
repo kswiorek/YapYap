@@ -75,6 +75,11 @@ internal data class OrchestratorConfig(
      * its account joins it later. On by default, since two devices in one physical room feed back.
      */
     val singleDevicePerCall: Boolean = true,
+    /**
+     * Text budget of one account metadata node (decision A2/I3): the UTF-8 bytes of keys and values the
+     * projector commits for the free-text fields; the display name never counts. Network-uniform, so every device trims the same entries.
+     */
+    val metadataBudgetBytes: Int = 2048,
 ) {
     init {
         require(maintenanceInterval > Duration.ZERO) { "maintenanceIntervalSeconds must be > 0" }
@@ -96,5 +101,6 @@ internal data class OrchestratorConfig(
         require(onboardingSessionLifetime > Duration.ZERO) { "onboardingSessionLifetime must be > 0" }
         require(callPresenceInterval > Duration.ZERO) { "callPresenceInterval must be > 0" }
         require(callRingWindow > Duration.ZERO) { "callRingWindow must be > 0" }
+        require(metadataBudgetBytes > 0) { "metadataBudgetBytes must be > 0" }
     }
 }

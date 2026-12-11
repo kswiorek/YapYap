@@ -1,5 +1,6 @@
 package org.yapyap.orchestrator.runtime.identity
 
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.protocol.AccountId
 
@@ -18,4 +19,13 @@ public interface IdentityService {
 
     /** Lookup for message rendering — GUI shows "unknown author" when null. */
     public suspend fun account(accountId: AccountId): AccountView?
+
+    /**
+     * The committed profile of [accountId], or null when the account is unknown. Images are
+     * [ProfileImage] references: read their bytes through the file service by `fileId`.
+     */
+    public suspend fun profile(accountId: AccountId): AccountProfile?
+
+    /** The account whose profile just changed, per committed fold; re-read it with [profile]. */
+    public val profileChanges: Flow<AccountId>
 }

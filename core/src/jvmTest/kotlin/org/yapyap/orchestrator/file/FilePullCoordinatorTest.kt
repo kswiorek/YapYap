@@ -6,6 +6,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -15,19 +16,13 @@ import kotlinx.io.files.SystemTemporaryDirectory
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.IngestResult
-import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.file.io.JvmFileAccess
 import org.yapyap.orchestrator.file.receive.ReceiveEngine
 import org.yapyap.orchestrator.file.receive.ReceivePaths
+import org.yapyap.orchestrator.metadata.MetadataSubject
+import org.yapyap.orchestrator.metadata.StoredMediaRef
 import org.yapyap.orchestrator.pipeline.InboundMessagePipeline
-import org.yapyap.orchestrator.runtime.message.ThreadSummary
-import org.yapyap.orchestrator.store.AttachmentOrigin
-import org.yapyap.orchestrator.store.MessageCursor
-import org.yapyap.orchestrator.store.MessageRepository
-import org.yapyap.orchestrator.store.Room
-import org.yapyap.orchestrator.store.RoomMember
-import org.yapyap.orchestrator.store.RoomRepository
-import org.yapyap.orchestrator.store.StoredMessage
+import org.yapyap.orchestrator.store.MetadataReader
 import org.yapyap.orchestrator.sync.DefaultRoomVisibility
 import org.yapyap.persistence.openMemoryDatabase
 import org.yapyap.protocol.AccountId
@@ -36,19 +31,18 @@ import org.yapyap.protocol.LargeFileAbortReason
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
-import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
-import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.MediaRef
 import org.yapyap.routing.file.port.FileCarrier
 import org.yapyap.routing.file.port.FileEvent
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeLocalIdentity
+import org.yapyap.testfixtures.FakeMetadataRepository
 import org.yapyap.testfixtures.NoopFileCarrier
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -91,6 +85,9 @@ class FilePullCoordinatorTest {
         timeSource: TestTimeSource = TestTimeSource(),
         memberships: Map<Pair<RoomId, AccountId>, FakeRoomRepository.Member> = emptyMap(),
         orchestratorConfig: OrchestratorConfig = OrchestratorConfig(),
+        media: MetadataReader = FakeMetadataRepository(),
+        mediaChanges: Flow<Unit> = emptyFlow(),
+        mediaMaxBytes: Long = Long.MAX_VALUE,
     ): Harness {
         val db = openMemoryDatabase().database
         val clock = FakeClock(now)
@@ -128,6 +125,8 @@ class FilePullCoordinatorTest {
             descriptors = descriptors,
             localIdentity = FakeLocalIdentity(ownAccount),
             coverage = engine,
+            media = media,
+            rooms = rooms,
         )
         val receiveEvents = MutableSharedFlow<FileReceiveEvent>(extraBufferCapacity = 16)
         // timeSource passed in
@@ -141,6 +140,9 @@ class FilePullCoordinatorTest {
             pipeline = pipeline,
             receiveEvents = receiveEvents,
             config = config,
+            media = media,
+            mediaChanges = mediaChanges,
+            mediaMaxBytes = MutableStateFlow(mediaMaxBytes),
             clock = clock,
             timeSource = timeSource,
         )
@@ -278,45 +280,6 @@ class FilePullCoordinatorTest {
         assertTrue(h.router.startedFiles.isEmpty())
         assertNull(h.receives.find(fileId), "no row is written before an OFFER or a click")
         h.coordinator.stop()
-    }
-
-    @Test
-    fun requestTotalBytes_prefersAttachmentFallsBackToRow() = runTest {
-        val h = harness()
-        assertNull(h.source.requestTotalBytes(fileId))
-        val mid = MessageId(Uuid.random())
-        val big = DagPayload.Attachment(fileId, "big.bin", null, 100L * 1024 * 1024)
-        val payload = textMessage(mid, senderAccount).copy(attachments = listOf(big))
-        h.messages.seed(payload)
-        h.messages.attachments[fileId] = listOf(mid)
-        assertEquals(100L * 1024 * 1024, h.source.requestTotalBytes(fileId))
-
-        // The attachment's mirrored row wins over any receive row for the same file.
-        h.receives.upsert(
-            FileReceiveRow(
-                fileId = fileId, status = FileReceiveStatus.IN_FLIGHT, totalBytes = 7L,
-                contiguousBytes = 0L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
-                fileName = "img.jpg", mimeType = null, hashMismatches = 0,
-                createdAt = now, updatedAt = now,
-            )
-        )
-        assertEquals(100L * 1024 * 1024, h.source.requestTotalBytes(fileId))
-
-        // No message references the second file: the receive row is the only source.
-        val receiveOnly = FileId("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
-        h.receives.upsert(
-            FileReceiveRow(
-                fileId = receiveOnly, status = FileReceiveStatus.IN_FLIGHT, totalBytes = 42L,
-                contiguousBytes = 0L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
-                fileName = "only.bin", mimeType = null, hashMismatches = 0,
-                createdAt = now, updatedAt = now,
-            )
-        )
-        assertEquals(42L, h.source.requestTotalBytes(receiveOnly))
-        assertNull(
-            h.source.requestTotalBytes(FileId("cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc")),
-            "neither an attachment nor a receive row: unknown size",
-        )
     }
 
     @Test
@@ -644,137 +607,89 @@ class FilePullCoordinatorTest {
         h.coordinator.stop()
     }
 
-    @Test
-    fun serveGate_allowsActiveRefusesStranger() = runTest {
-        val h = harness()
-        upsertHeld(h, totalBytes = 1_000L)
-        val mid = MessageId(Uuid.random())
-        h.messages.seed(textMessage(mid, senderAccount))
-        h.messages.attachments[fileId] = listOf(mid)
-        h.rooms.members[roomId to senderAccount] = FakeRoomRepository.Member(RoomMemberStatus.ACTIVE, null)
-
-        assertTrue(h.source.canServe(fileId, senderAccount))
-        assertFalse(h.source.canServe(fileId, strangerAccount), "never-member is refused")
-    }
-
-    @Test
-    fun serveGate_removedMemberSeesOnlyEra() = runTest {
-        val h = harness()
-        upsertHeld(h, totalBytes = 1_000L)
-        val removal = MessageId(Uuid.random())
-        val eraMessage = MessageId(Uuid.random())
-        val afterMessage = MessageId(Uuid.random())
-        h.messages.seed(textMessage(eraMessage, senderAccount))
-        h.messages.seed(textMessage(afterMessage, senderAccount))
-        h.messages.attachments[fileId] = listOf(eraMessage, afterMessage)
-        h.messages.parents[removal] = listOf(eraMessage)
-        h.rooms.members[roomId to senderAccount] =
-            FakeRoomRepository.Member(RoomMemberStatus.REMOVED, removal)
-
-        // Era file (ancestor of the removal node): visible.
-        h.messages.attachments[fileId] = listOf(eraMessage)
-        assertTrue(h.source.canServe(fileId, senderAccount))
-        // Post-removal file: not visible.
-        h.messages.attachments[fileId] = listOf(afterMessage)
-        assertFalse(h.source.canServe(fileId, senderAccount))
-        // The removal node itself names a message: visible.
-        h.messages.seed(textMessage(removal, senderAccount))
-        h.messages.attachments[fileId] = listOf(removal)
-        assertTrue(h.source.canServe(fileId, senderAccount))
-    }
-
-    @Test
-    fun serveGate_allowsLargeFetch_refusesMissing() = runTest {
-        val h = harness()
-        upsertHeld(h, totalBytes = 100L * 1024 * 1024)
-        val mid = MessageId(Uuid.random())
-        h.messages.seed(textMessage(mid, senderAccount))
-        h.messages.attachments[fileId] = listOf(mid)
-        h.rooms.members[roomId to senderAccount] = FakeRoomRepository.Member(RoomMemberStatus.ACTIVE, null)
-        // Fetch serves any size through the same per-account gate.
-        assertTrue(h.source.canServe(fileId, senderAccount))
-
-        assertFalse(
-            h.source.canServe(
-                FileId("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
-                senderAccount
-            )
-        )
-    }
-
-    @Test
-    fun requestCandidates_sendersFirstOwnLast() = runTest {
-        val h = harness()
-        val other = AccountId("coordinator-other")
-        val ownFirst = MessageId(Uuid.random())
-        val m1 = MessageId(Uuid.random())
-        val m2 = MessageId(Uuid.random())
-        // A second message from m1's sender must not yield a second candidate row.
-        val m1Again = MessageId(Uuid.random())
-        h.messages.seed(textMessage(ownFirst, ownAccount, createdAt = epochSeconds(8_999L)))
-        h.messages.seed(textMessage(m1, senderAccount, createdAt = epochSeconds(9_000L)))
-        h.messages.seed(textMessage(m2, other, createdAt = epochSeconds(9_001L)))
-        h.messages.seed(textMessage(m1Again, senderAccount, createdAt = epochSeconds(9_002L)))
-        // Deliberately not in chronological order: candidate order must follow the earliest message.
-        h.messages.attachments[fileId] = listOf(m1Again, m2, ownFirst, m1)
-        assertEquals(
-            listOf(senderAccount, other, ownAccount),
-            h.source.requestCandidates(fileId),
-            "senders ordered by their earliest message, deduped, own account last",
-        )
-    }
-
-    @Test
-    fun requestCandidates_withoutPayloads_stillAnswersFromColumns() = runTest {
-        val h = harness()
-        val other = AccountId("coordinator-other")
-        val m1 = MessageId(Uuid.random())
-        val m2 = MessageId(Uuid.random())
-        h.messages.seed(textMessage(m1, senderAccount, createdAt = epochSeconds(9_000L)))
-        h.messages.seed(textMessage(m2, other, createdAt = epochSeconds(9_001L)))
-        h.messages.attachments[fileId] = listOf(m1, m2)
-        // Point 12: the seeker needs senders and size, never the message payload.
-        h.messages.payloadReadable = false
-
-        assertEquals(listOf(senderAccount, other, ownAccount), h.source.requestCandidates(fileId))
-        assertEquals(1_000L, h.source.requestTotalBytes(fileId))
-    }
-
-    @Test
-    fun heldCoverage_reportsContiguousAndMissing() = runTest {
-        val h = harness()
-        h.receives.upsert(
-            FileReceiveRow(
-                fileId = fileId, status = FileReceiveStatus.IN_FLIGHT, totalBytes = 1_000L,
-                contiguousBytes = 100L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
-                fileName = "img.jpg", mimeType = null, hashMismatches = 0,
-                createdAt = now, updatedAt = now,
-            )
-        )
-        h.receives.stageChunks(
-            fileId,
-            listOf(StagedRange(100L, 50L, ByteArray(50)), StagedRange(200L, 50L, ByteArray(50))),
-            FileReceiveStatus.IN_FLIGHT,
-            now,
-        )
-        val coverage = assertNotNull(h.source.heldCoverage(fileId))
-        assertEquals(100L, coverage.contiguousBytes)
-        assertEquals(1, coverage.missingRanges.size)
-        assertEquals(150L, coverage.missingRanges.single().startBytes)
-        assertEquals(50L, coverage.missingRanges.single().lengthBytes)
-    }
-
     // -- Helpers ---------------------------------------------------------------
 
-    private suspend fun upsertHeld(h: Harness, totalBytes: Long) {
-        h.descriptors.upsert(
-            FileDescriptor(
-                fileId = fileId, fileName = "img.jpg", mimeType = "image/jpeg",
-                totalBytes = totalBytes, blockSize = 1024 * 1024, blockHashes = emptyList(),
-                storage = FileStorage.COPY, source = FileSource.LocalPath(Path("/tmp/img.jpg")),
-                status = FileDescriptorStatus.HELD, createdAt = now,
-            )
+    private val mediaOwner = AccountId("media-owner")
+
+    private fun hotMedia(
+        fileId: FileId,
+        mimeType: String = "image/png",
+        totalBytes: Long = 100L,
+        key: String = "avatar",
+        scope: RoomId = RoomId.GLOBAL,
+    ) = StoredMediaRef(
+        subject = MetadataSubject.Account(mediaOwner),
+        scopeRoom = scope,
+        key = key,
+        ref = MediaRef(fileId, mimeType, totalBytes, null),
+    )
+
+    /** Returns [rows] verbatim from [hotMedia], so the coordinator's own filters are what the tests exercise. */
+    private class FixedHotMedia(private val rows: List<StoredMediaRef>) : MetadataReader {
+        override suspend fun entriesOf(subject: MetadataSubject) =
+            emptyList<org.yapyap.protocol.envelopes.MetadataEntry>()
+
+        override suspend fun mediaOf(subject: MetadataSubject) = rows.filter { it.subject == subject }
+        override suspend fun mediaByFile(fileId: FileId) = rows.filter { it.ref.fileId == fileId }
+        override suspend fun hotMedia() = rows
+    }
+
+    private val smallImage = FileId("1".repeat(64))
+    private val hugeImage = FileId("2".repeat(64))
+    private val textFile = FileId("3".repeat(64))
+    private val svgImage = FileId("4".repeat(64))
+
+    @Test
+    fun start_hotImageWithinLimit_pullsIt() = runTest {
+        val h = harness(media = FixedHotMedia(listOf(hotMedia(smallImage))), mediaMaxBytes = 1_000L)
+
+        h.coordinator.start(this)
+        runCurrent()
+
+        assertEquals(
+            setOf(smallImage to false),
+            h.router.startedFiles.toSet(),
+            "the start sweep may re-arm the same row"
         )
+        h.coordinator.stop()
+    }
+
+    @Test
+    fun start_oversizeOrNonRasterHotRef_isNotPulled() = runTest {
+        val rows = listOf(
+            hotMedia(hugeImage, totalBytes = 5_000L),
+            hotMedia(textFile, mimeType = "text/plain"),
+            hotMedia(svgImage, mimeType = "image/svg+xml"),
+        )
+        val h = harness(media = FixedHotMedia(rows), mediaMaxBytes = 1_000L)
+
+        h.coordinator.start(this)
+        runCurrent()
+
+        assertTrue(h.router.startedFiles.isEmpty())
+        h.coordinator.stop()
+    }
+
+    @Test
+    fun mediaChanges_emission_pullsNewHotMedia() = runTest {
+        val media = FakeMetadataRepository()
+        val changes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        val h = harness(media = media, mediaChanges = changes, mediaMaxBytes = 1_000L)
+        h.coordinator.start(this)
+        runCurrent()
+        assertTrue(h.router.startedFiles.isEmpty())
+
+        val subject = MetadataSubject.Account(mediaOwner)
+        media.replace(subject, RoomId.GLOBAL, emptyList(), listOf(hotMedia(smallImage)))
+        changes.emit(Unit)
+        runCurrent()
+
+        assertEquals(
+            setOf(smallImage to false),
+            h.router.startedFiles.toSet(),
+            "the start sweep may re-arm the same row"
+        )
+        h.coordinator.stop()
     }
 
     private class RecordingFileRouter(
@@ -807,184 +722,4 @@ class FilePullCoordinatorTest {
         override fun start(scope: CoroutineScope) = Unit
     }
 
-    /**
-     * In-memory message store: [rows] holds message rows, [attachments] the `message_attachments`
-     * pairs, and [seed] writes the columns the DAG insert mirrors from the payload. The
-     * request-side lookups read those columns only — the payload is never decoded
-     * ([payloadReadable] pins that).
-     */
-    private class FakeMessageRepository : MessageRepository {
-        val rows = mutableMapOf<MessageId, StoredMessage>()
-        val attachments = mutableMapOf<FileId, List<MessageId>>()
-        val parents = mutableMapOf<MessageId, List<MessageId>>()
-
-        /** `messages` columns the candidate/bytes path reads (no payload decode). */
-        private val senders = mutableMapOf<MessageId, AccountId>()
-        private val createdAt = mutableMapOf<MessageId, Instant>()
-
-        /** `message_attachments` metadata columns (file_name/mime_type/total_bytes). */
-        private val attachmentRows = mutableMapOf<Pair<MessageId, FileId>, DagPayload.Attachment>()
-
-        /** False makes [findById] fail: the request path must not need the payload. */
-        var payloadReadable = true
-
-        /** Seeds a message row the way the DAG insert writes it (columns + attachment mirror rows). */
-        fun seed(payload: DagPayload, isOrphaned: Boolean = false) {
-            rows[payload.messageId] = StoredMessage(payload, isOrphaned = isOrphaned)
-            senders[payload.messageId] = payload.senderAccountId
-            createdAt[payload.messageId] = payload.createdAt
-            (payload as? DagPayload.Text)?.attachments?.forEach { attachment ->
-                attachmentRows[payload.messageId to attachment.fileId] = attachment
-            }
-        }
-
-        override suspend fun insert(
-            payload: DagPayload,
-            isOrphaned: Boolean,
-            ancestryComplete: Boolean,
-            verificationState: VerificationState
-        ): Boolean = error("not used")
-        override suspend fun findMessageIdsByFileId(fileId: FileId): List<MessageId> = attachments[fileId].orEmpty()
-
-        /** Mirrors `selectFileSenders`: one row per sender, ordered by that sender's earliest message. */
-        override suspend fun findFileSenders(fileId: FileId): List<AccountId> =
-            referencingMessages(fileId)
-                .groupBy { senders.getValue(it) }
-                .entries
-                // `GROUP BY sender_account_id ORDER BY MIN(created_at), MIN(id)`: each column is its
-                // own MIN over the sender's messages, so same-second ties fall back to the smallest id.
-                .sortedWith(
-                    compareBy(
-                        { entry -> entry.value.minOf { id -> createdAt[id] ?: Instant.DISTANT_PAST } },
-                        { entry -> entry.value.minOf { id -> id } },
-                    )
-                )
-                .map { it.key }
-
-        /** Mirrors `selectFileAttachment`: the earliest message's metadata columns. */
-        override suspend fun findFileAttachment(fileId: FileId): DagPayload.Attachment? =
-            referencingMessages(fileId).firstNotNullOfOrNull { attachmentRows[it to fileId] }
-
-        override suspend fun findFileOrigins(): List<AttachmentOrigin> = error("not used")
-
-        /** Messages referencing [fileId] in the SQL order: `(created_at, message_id)` ascending. */
-        private fun referencingMessages(fileId: FileId): List<MessageId> =
-            attachments[fileId].orEmpty().sortedWith(
-                compareBy({ createdAt[it] ?: Instant.DISTANT_PAST }, { it })
-            )
-
-        override suspend fun findById(messageId: MessageId): StoredMessage? {
-            check(payloadReadable) { "findById decodes the payload; the request path must not call it" }
-            return rows[messageId]
-        }
-        override suspend fun findRoomFrontier(roomId: RoomId): List<StoredMessage> = error("not used")
-        override suspend fun findParents(messageId: MessageId): List<MessageId> = parents[messageId].orEmpty()
-        override suspend fun isAncestorOrSelf(messageId: MessageId, of: MessageId): Boolean {
-            if (messageId == of) return true
-            val visited = HashSet<MessageId>()
-            val queue = ArrayDeque<MessageId>()
-            visited.add(of)
-            queue.add(of)
-            while (queue.isNotEmpty()) {
-                val id = queue.removeFirst()
-                val storedParents = parents[id].orEmpty()
-                val payloadParents = rows[id]?.payload?.prevIds.orEmpty()
-                for (parent in (storedParents + payloadParents).toSet()) {
-                    if (parent == messageId) return true
-                    if (visited.add(parent)) queue.add(parent)
-                }
-            }
-            return false
-        }
-
-        override suspend fun insertParent(messageId: MessageId, parentId: MessageId) = error("not used")
-        override suspend fun findChildrenInRoom(parentId: MessageId, roomId: RoomId): List<StoredMessage> =
-            error("not used")
-        override suspend fun renderableMessagesInRoom(
-            roomId: RoomId,
-            limit: Int,
-            cursor: MessageCursor?
-        ): List<StoredMessage> = error("not used")
-
-        override suspend fun renderableThreadMessages(
-            roomId: RoomId,
-            threadRoot: MessageId,
-            limit: Int,
-            cursor: MessageCursor?,
-        ): List<StoredMessage> = error("not used")
-
-        override suspend fun renderableMessagesInRoomAfter(
-            roomId: RoomId,
-            limit: Int,
-            cursor: MessageCursor,
-        ): List<StoredMessage> = error("not used")
-
-        override suspend fun renderableCallNodes(roomId: RoomId): List<DagPayload.Call> = error("not used")
-
-        override suspend fun renderableThreadMessagesAfter(
-            roomId: RoomId,
-            threadRoot: MessageId,
-            limit: Int,
-            cursor: MessageCursor,
-        ): List<StoredMessage> = error("not used")
-
-        override suspend fun threadSummaries(roomId: RoomId, threadRoot: MessageId?): List<ThreadSummary> =
-            error("not used")
-
-        override suspend fun searchRenderable(
-            query: String,
-            roomId: RoomId?,
-            cursor: MessageCursor?,
-            limit: Int,
-        ): List<StoredMessage> = error("not used")
-        override suspend fun isRenderable(roomId: RoomId, messageId: MessageId): Boolean = error("not used")
-        override suspend fun findAllInRoom(roomId: RoomId): List<StoredMessage> = error("not used")
-        override suspend fun findFoldableInRoom(roomId: RoomId): List<StoredMessage> = error("not used")
-        override suspend fun hasMessages(roomId: RoomId): Boolean = error("not used")
-        override suspend fun updateOrphanedFlag(messageId: MessageId, isOrphaned: Boolean) = error("not used")
-        override suspend fun updateAncestryComplete(messageId: MessageId, complete: Boolean) = error("not used")
-        override suspend fun updateVerificationState(
-            messageId: MessageId,
-            state: VerificationState
-        ) = error("not used")
-
-        override suspend fun findPendingByAuthor(deviceId: PeerId): List<StoredMessage> = error("not used")
-        override suspend fun findAllPending(): List<StoredMessage> = error("not used")
-        override suspend fun findAllUnsupportedInRooms(): List<StoredMessage> = error("not used")
-        override suspend fun hasUnsupported(roomId: RoomId): Boolean = error("not used")
-    }
-
-    private class FakeRoomRepository(
-        memberships: Map<Pair<RoomId, AccountId>, Member> = emptyMap(),
-    ) : RoomRepository {
-        val members: MutableMap<Pair<RoomId, AccountId>, Member> = memberships.toMutableMap()
-
-        data class Member(val status: RoomMemberStatus, val removalNodeId: MessageId?)
-
-        override suspend fun membersOfRoom(roomId: RoomId): List<AccountId> = error("not used")
-        override suspend fun memberStatusesOfRoom(roomId: RoomId): List<RoomMember> = error("not used")
-        override suspend fun memberRowOf(roomId: RoomId, accountId: AccountId): RoomMember? =
-            members[roomId to accountId]?.let {
-                RoomMember(accountId, RoomMemberRole.MEMBER, it.status, it.removalNodeId)
-            }
-
-        override suspend fun roomsOfPeer(peerId: PeerId): List<RoomId> = error("not used")
-        override suspend fun roomsOfAccount(accountId: AccountId): List<RoomId> = error("not used")
-        override suspend fun ensureRoomExists(roomId: RoomId, type: RoomType, name: String) = error("not used")
-        override suspend fun upsertMember(
-            roomId: RoomId,
-            accountId: AccountId,
-            role: RoomMemberRole,
-            status: RoomMemberStatus,
-            removalNodeId: MessageId?
-        ) = error("not used")
-
-        override suspend fun removeMember(roomId: RoomId, accountId: AccountId) = error("not used")
-        override suspend fun allChatRoomIds(): List<RoomId> = error("not used")
-        override suspend fun roomOf(roomId: RoomId): Room? = error("not used")
-        override suspend fun mergeRoomFromGenesis(roomId: RoomId, name: String, type: RoomType, spaceId: String?) =
-            error("not used")
-
-        override suspend fun removeRoomMembersNotIn(roomId: RoomId, keep: Collection<AccountId>) = error("not used")
-    }
 }

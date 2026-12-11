@@ -1,0 +1,61 @@
+import org.yapyap.orchestrator.metadata.MetadataSubjectKind;
+import org.yapyap.protocol.FileId;
+import org.yapyap.protocol.RoomId;
+
+-- Account and space metadata (docs/spaces/spaces.md module A): free-text entries and the media
+-- they point at, owned by the orchestrator. Rows are written as a whole replace per subject.
+-- Entry rows never store a null value: the caller merges diffs and drops removals first.
+CREATE TABLE metadata_entries (
+    subject_kind TEXT AS MetadataSubjectKind NOT NULL,
+    subject_id TEXT NOT NULL,
+    scope_room_id TEXT AS RoomId NOT NULL,
+    entry_key TEXT NOT NULL,
+    entry_value TEXT NOT NULL,
+    PRIMARY KEY (subject_kind, subject_id, entry_key)
+);
+
+CREATE TABLE media_refs (
+    subject_kind TEXT AS MetadataSubjectKind NOT NULL,
+    subject_id TEXT NOT NULL,
+    scope_room_id TEXT AS RoomId NOT NULL,
+    media_key TEXT NOT NULL,
+    file_id TEXT AS FileId NOT NULL,
+    mime_type TEXT NOT NULL,
+    total_bytes INTEGER NOT NULL,
+    pixel_width INTEGER,
+    pixel_height INTEGER,
+    PRIMARY KEY (subject_kind, subject_id, media_key)
+);
+
+CREATE INDEX media_refs_file_idx ON media_refs(file_id);
+
+deleteEntriesOf:
+DELETE FROM metadata_entries WHERE subject_kind = ? AND subject_id = ?;
+
+insertEntry:
+INSERT INTO metadata_entries (subject_kind, subject_id, scope_room_id, entry_key, entry_value)
+VALUES (?, ?, ?, ?, ?);
+
+selectEntriesOf:
+SELECT entry_key, entry_value FROM metadata_entries
+WHERE subject_kind = ? AND subject_id = ?
+ORDER BY entry_key;
+
+deleteMediaOf:
+DELETE FROM media_refs WHERE subject_kind = ? AND subject_id = ?;
+
+insertMedia:
+INSERT INTO media_refs (
+    subject_kind, subject_id, scope_room_id, media_key, file_id, mime_type, total_bytes, pixel_width, pixel_height
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+selectMediaOf:
+SELECT * FROM media_refs WHERE subject_kind = ? AND subject_id = ? ORDER BY media_key;
+
+-- Every subject (and its scope room) that names the file.
+selectMediaByFile:
+SELECT * FROM media_refs WHERE file_id = ?;
+
+-- The media every device pushes eagerly (the hot keys), across all subjects.
+selectHotMedia:
+SELECT * FROM media_refs WHERE media_key IN ?;

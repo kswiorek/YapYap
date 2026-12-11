@@ -1,8 +1,6 @@
 package org.yapyap.gui.composer
 
-import org.yapyap.gui.components.FloatingSurface
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -29,7 +27,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
@@ -49,7 +46,8 @@ import compose.icons.fontawesomeicons.solid.Hashtag
 import compose.icons.fontawesomeicons.solid.Users
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
-import org.yapyap.gui.components.Avatar
+import org.yapyap.gui.components.FloatingSurface
+import org.yapyap.gui.components.YapAvatar
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -155,7 +153,7 @@ private fun SuggestionRow(suggestion: ComposerSuggestion, selected: Boolean, onH
     ) {
         when (suggestion) {
             is ComposerSuggestion.Member -> {
-                Avatar(suggestion.candidate.accountId, suggestion.candidate.name, size = 24.dp)
+                YapAvatar(suggestion.candidate.accountId, suggestion.candidate.name, size = 24.dp)
                 RowLabel(suggestion.candidate.name, secondary = null)
             }
 

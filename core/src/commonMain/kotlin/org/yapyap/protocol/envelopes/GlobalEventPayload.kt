@@ -460,6 +460,45 @@ internal sealed interface GlobalEventPayload {
     }
 
     /**
+     * Replaces the whole account metadata of the author: display name and free-text fields
+     * ([entries]) and media references ([media]). The subject is always the node's `senderAccountId`
+     * (no target field), so an account can only edit itself. The last applied event in canonical order
+     * wins; a null value or ref is ill-formed here (it only removes a key in a diff). Fold rules:
+     * docs/spaces/spaces.md Module A.
+     */
+    data class UpdateAccountMetadata(
+        val entries: List<MetadataEntry>,
+        val media: List<MediaEntry>,
+        /** Fields from a newer writer that this version does not know, kept so the event encodes back unchanged. */
+        val unknownExtensions: List<WireExtension> = emptyList(),
+    ) : GlobalEventPayload {
+        val kind: GlobalEventKind = GlobalEventKind.UPDATE_ACCOUNT_METADATA
+
+        override fun encode(): ByteArray {
+            val writer = ByteWriter(64)
+            writer.writeByte(kind.wireValue)
+            writeEntries(writer, entries)
+            writeMedia(writer, media)
+            WireExtensions.writeTrailing(writer, emptyList(), unknownExtensions)
+            return writer.toByteArray()
+        }
+
+        companion object {
+            fun decode(bytes: ByteArray): UpdateAccountMetadata {
+                val reader = ByteReader(bytes)
+                require(reader.readByte() == GlobalEventKind.UPDATE_ACCOUNT_METADATA.wireValue) {
+                    "Expected UPDATE_ACCOUNT_METADATA event kind"
+                }
+                val entries = readEntries(reader)
+                val media = readMedia(reader)
+                val unknownExtensions = WireExtensions.readTrailing(reader)
+                reader.requireFullyRead()
+                return UpdateAccountMetadata(entries, media, unknownExtensions)
+            }
+        }
+    }
+
+    /**
      * An event of a kind this version does not know, produced only by [decode]; this device never
      * builds one. Its node is never folded: it gets the `UNSUPPORTED` verdict, and is judged again
      * after an upgrade. The bytes are kept so the event encodes back unchanged.
@@ -489,6 +528,7 @@ internal sealed interface GlobalEventPayload {
                 GlobalEventKind.REMOVE_ACCOUNT -> RemoveAccount.decode(bytes)
                 GlobalEventKind.REMOVE_DEVICE -> RemoveDevice.decode(bytes)
                 GlobalEventKind.SET_SIGNED_PRE_KEY -> SetSignedPreKey.decode(bytes)
+                GlobalEventKind.UPDATE_ACCOUNT_METADATA -> UpdateAccountMetadata.decode(bytes)
             }
         }
     }
@@ -501,7 +541,8 @@ internal enum class GlobalEventKind(val wireValue: Byte) {
     REMOVE_ADMIN(4),
     REMOVE_ACCOUNT(5),
     REMOVE_DEVICE(6),
-    SET_SIGNED_PRE_KEY(7);
+    SET_SIGNED_PRE_KEY(7),
+    UPDATE_ACCOUNT_METADATA(8);
 
     companion object {
         /** The kind written as [value], or null for a kind this version does not know. */

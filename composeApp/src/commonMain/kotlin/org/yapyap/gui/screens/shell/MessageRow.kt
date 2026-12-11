@@ -56,11 +56,11 @@ import compose.icons.fontawesomeicons.solid.Reply
 import compose.icons.fontawesomeicons.solid.Thumbtack
 import compose.icons.fontawesomeicons.solid.Trash
 import org.jetbrains.compose.resources.stringResource
-import org.yapyap.gui.components.Avatar
 import org.yapyap.gui.components.ContextMenuItem
 import org.yapyap.gui.components.FloatingSurface
 import org.yapyap.gui.components.SoonChip
 import org.yapyap.gui.components.StatusDot
+import org.yapyap.gui.components.YapAvatar
 import org.yapyap.gui.components.YapContextMenu
 import org.yapyap.gui.components.YapTooltip
 import org.yapyap.gui.mentions.LocalReferenceNames
@@ -175,7 +175,7 @@ internal fun MessageRow(
                         if (showHeader) {
                             val online = context.availability[item.accountId]?.let { it == AvailabilityLabel.ONLINE }
                             Box {
-                                Avatar(item.accountId, name, size = 40.dp)
+                                YapAvatar(item.accountId, name, size = 40.dp)
                                 StatusDot(online, Modifier.align(Alignment.BottomEnd).size(12.dp))
                             }
                         } else if (active) {

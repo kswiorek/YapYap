@@ -23,11 +23,13 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.Invite
+import org.yapyap.protocol.envelopes.MediaEntry
+import org.yapyap.protocol.envelopes.MetadataEntry
 import org.yapyap.protocol.envelopes.RecoveryRequest
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
-import org.yapyap.protocol.identity.SignedPreKey
 import org.yapyap.protocol.identity.EncryptionPublicKey
+import org.yapyap.protocol.identity.SignedPreKey
 import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.testfixtures.FakeIdentityResolver
 import org.yapyap.testfixtures.InMemoryIdentityStore
@@ -72,6 +74,7 @@ private class RecordingProjector : GlobalEventProjector {
         removedAccounts += targetAccountId
     }
 
+    override suspend fun publishUpdateAccountMetadata(entries: List<MetadataEntry>, media: List<MediaEntry>) = Unit
     override suspend fun publishSetSignedPreKey(spk: SignedPreKey) = Unit
     override suspend fun publishRemoveDevice(targetDeviceId: PeerId) {
         if (frontierUnavailable) throw DagException.FrontierUnavailable(RoomId.GLOBAL)

@@ -23,7 +23,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
-import org.yapyap.gui.components.Avatar
+import org.yapyap.gui.components.YapAvatar
 import org.yapyap.gui.mentions.LocalReferenceNames
 import org.yapyap.gui.state.QuoteCache
 import org.yapyap.gui.theme.yapColors
@@ -120,7 +120,7 @@ internal fun ReplyPreview(
                     Modifier.weight(1f).clickable(enabled = onJump != null) { onJump?.invoke(quote.item) },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Avatar(quote.item.accountId, author, size = 16.dp)
+                    YapAvatar(quote.item.accountId, author, size = 16.dp)
                     Spacer(Modifier.width(6.dp))
                     BasicText(
                         author,

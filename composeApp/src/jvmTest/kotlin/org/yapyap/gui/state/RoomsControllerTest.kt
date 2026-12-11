@@ -1,7 +1,9 @@
 package org.yapyap.gui.state
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -16,6 +18,7 @@ import org.yapyap.orchestrator.runtime.call.CallService
 import org.yapyap.orchestrator.runtime.config.ConfigService
 import org.yapyap.orchestrator.runtime.file.FileTransferService
 import org.yapyap.orchestrator.runtime.identity.AccountAvailability
+import org.yapyap.orchestrator.runtime.identity.AccountProfile
 import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.orchestrator.runtime.identity.IdentityService
@@ -78,6 +81,8 @@ class RoomsControllerTest {
         override val accounts = MutableStateFlow(listOf(account(me, "Me", true), account(alice, "Alice", false)))
         override val localAccount = MutableStateFlow<AccountView?>(account(me, "Me", true))
         override suspend fun account(accountId: AccountId): AccountView? = null
+        override suspend fun profile(accountId: AccountId): AccountProfile? = null
+        override val profileChanges: Flow<AccountId> = emptyFlow()
     }
 
     private class FixedRooms(rooms: List<RoomDetails>) : RoomService {

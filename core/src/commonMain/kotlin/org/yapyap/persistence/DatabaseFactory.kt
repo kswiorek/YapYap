@@ -253,6 +253,15 @@ internal class DatabaseFactory(
                     transfer_idAdapter = TransferIdAdapter(),
                     stored_atAdapter = InstantEpochSecondsAdapter,
                 ),
+                metadata_entriesAdapter = Metadata_entries.Adapter(
+                    subject_kindAdapter = EnumColumnAdapter(),
+                    scope_room_idAdapter = RoomIdAdapter(),
+                ),
+                media_refsAdapter = Media_refs.Adapter(
+                    subject_kindAdapter = EnumColumnAdapter(),
+                    scope_room_idAdapter = RoomIdAdapter(),
+                    file_idAdapter = FileIdAdapter(),
+                ),
             ),
             driver = driver,
             created = created,

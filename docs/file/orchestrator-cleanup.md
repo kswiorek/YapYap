@@ -157,13 +157,16 @@ retention is the send side, 2.1.5, and the delete, 2.1.6).
 **2.1.5 The send side: kept while referenced or being prepared.** The rule: *a file is kept while a message
 references it or a send is preparing it.*
 
-- A failed or cancelled send releases its attachments: each is unpinned, and on the last unpin, if no
-  message references it, `FileStore.delete(fileId)` (Point 7) removes it. Who created the descriptor no
+- A failed or cancelled send releases its attachments: each is unpinned, and on the last unpin, if nothing
+  references it (`FileDescriptorReader.isReferenced`: a `message_attachments` row or a `media_refs` row),
+  `FileStore.delete(fileId)` (Point 7) removes it. Who created the descriptor no
   longer matters, so the `releasable` map and `ImportResult.created` are deleted.
 - `FilePins` stays as the guard against concurrent sends of the same file, **private to
   `OutgoingAttachments`** (Point 2) — no longer shared through wiring, no default instance.
-- One startup pass, owned by `OutgoingAttachments`: the store's tmp files (`cleanTmp`) and descriptors no
-  message references (a crash between import and append), read in one statement. It runs before any send
+- One startup pass, owned by `OutgoingAttachments`: the store's tmp files (`cleanTmp`) and descriptors nothing
+  references (a crash between import and append, and superseded profile media), read in one statement.
+  `media_refs` joins the reference rule, so a profile picture is never dropped while its metadata names it. It runs
+  before any send
   is accepted: `prepare` waits on the pass internally, so `DefaultMessagingService` loses its `tmpCleanup`
   job and knows nothing about tmp files.
 

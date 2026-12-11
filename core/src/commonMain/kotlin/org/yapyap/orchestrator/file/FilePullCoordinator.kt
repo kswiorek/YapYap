@@ -13,7 +13,9 @@ import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.logging.guarded
 import org.yapyap.orchestrator.OrchestratorConfig
+import org.yapyap.orchestrator.metadata.PROFILE_IMAGE_MIME_TYPES
 import org.yapyap.orchestrator.pipeline.InboundMessagePipeline
+import org.yapyap.orchestrator.store.MetadataReader
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.LargeFileAbortReason
 import org.yapyap.protocol.envelopes.DagPayload
@@ -35,6 +37,10 @@ import kotlin.time.TimeSource
  * The gap trigger counts time while this device runs (design §8): it tracks the last P advance
  * per file in memory on a monotonic clock started at [start], not against `updatedAt`. A long
  * sleep never fires the trigger at once.
+ *
+ * The media leg pulls the hot profile images ([MetadataReader.hotMedia]) once at [start] and after every
+ * [mediaChanges] emission. It checks size against [mediaMaxBytes] and the raster image MIME type ([PROFILE_IMAGE_MIME_TYPES]) itself:
+ * validation lives with the consumer (decision A6), not in the fold.
  */
 internal class DefaultFilePullCoordinator(
     private val pending: PendingFilePullStore,
@@ -46,6 +52,9 @@ internal class DefaultFilePullCoordinator(
     private val pipeline: InboundMessagePipeline,
     private val receiveEvents: Flow<FileReceiveEvent>,
     private val config: StateFlow<OrchestratorConfig>,
+    private val media: MetadataReader,
+    private val mediaChanges: Flow<Unit>,
+    private val mediaMaxBytes: StateFlow<Long>,
     private val clock: Clock = Clock.System,
     private val timeSource: TimeSource = TimeSource.Monotonic,
 ) : FileUserControl {
@@ -125,6 +134,16 @@ internal class DefaultFilePullCoordinator(
             }
         }
         jobs += scope.launch {
+            guarded(LogComponent.FILE, LogEvent.FILE_TASK_FAILED, "Pulling hot media at start failed") {
+                pullHotMedia()
+            }
+            mediaChanges.collect {
+                guarded(LogComponent.FILE, LogEvent.FILE_TASK_FAILED, "Pulling hot media failed") {
+                    pullHotMedia()
+                }
+            }
+        }
+        jobs += scope.launch {
             // Every active receive gets a fresh mark at start, so a long sleep never
             // fires the gap trigger at once.
             guarded(LogComponent.FILE, LogEvent.FILE_TASK_FAILED, "Seeding gap-trigger marks failed") {
@@ -161,6 +180,13 @@ internal class DefaultFilePullCoordinator(
         for (attachment in text.attachments) {
             // Above the limit nothing is stored and no pull row exists: the GUI offers a download click.
             if (attachment.totalBytes <= config.value.autoDownloadMaxBytes) maybePull(attachment.fileId)
+        }
+    }
+
+    private suspend fun pullHotMedia() {
+        for (stored in media.hotMedia()) {
+            val ref = stored.ref
+            if (ref.totalBytes <= mediaMaxBytes.value && ref.mimeType in PROFILE_IMAGE_MIME_TYPES) maybePull(ref.fileId)
         }
     }
 

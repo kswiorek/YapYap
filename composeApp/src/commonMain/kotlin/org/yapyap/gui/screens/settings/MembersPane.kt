@@ -24,9 +24,9 @@ import compose.icons.fontawesomeicons.solid.UserMinus
 import compose.icons.fontawesomeicons.solid.UserShield
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
-import org.yapyap.gui.components.Avatar
 import org.yapyap.gui.components.ConfirmDialog
 import org.yapyap.gui.components.PaneTitle
+import org.yapyap.gui.components.YapAvatar
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapIconButton
@@ -108,7 +108,7 @@ private fun MemberRow(account: AccountView, isAdmin: Boolean, expanded: Boolean,
     val colors = yapColors
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Avatar(account.accountId, account.displayName, size = 32.dp)
+            YapAvatar(account.accountId, account.displayName, size = 32.dp)
             Column(Modifier.weight(1f).padding(start = 8.dp)) {
                 BasicText(account.displayName, style = yapType.bodySmMedium.copy(color = colors.textDefault))
                 BasicText(

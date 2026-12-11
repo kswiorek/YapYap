@@ -7,6 +7,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -16,15 +17,21 @@ import org.yapyap.crypto.primitives.CryptoProvider
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.DagEngine
 import org.yapyap.orchestrator.dag.MessageDraft
+import org.yapyap.orchestrator.file.MediaPush
 import org.yapyap.orchestrator.fold.graph.ancestorClosures
 import org.yapyap.orchestrator.fold.graph.canonicalOrder
 import org.yapyap.orchestrator.fold.graph.childAdjacency
 import org.yapyap.orchestrator.identity.IdentityReader
 import org.yapyap.orchestrator.identity.IdentityWriter
+import org.yapyap.orchestrator.metadata.MetadataSubject
+import org.yapyap.orchestrator.metadata.StoredMediaRef
+import org.yapyap.orchestrator.metadata.admitWithinBudget
 import org.yapyap.orchestrator.pipeline.InboundMessagePipeline
 import org.yapyap.orchestrator.store.MessageRepository
+import org.yapyap.orchestrator.store.MetadataRepository
 import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.orchestrator.store.StoredMessage
 import org.yapyap.protocol.AccountId
@@ -38,6 +45,9 @@ import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.GlobalEventPayload
 import org.yapyap.protocol.envelopes.Invite
+import org.yapyap.protocol.envelopes.MediaEntry
+import org.yapyap.protocol.envelopes.MetadataBounds
+import org.yapyap.protocol.envelopes.MetadataEntry
 import org.yapyap.protocol.envelopes.RecoveryRequest
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
@@ -61,6 +71,9 @@ internal sealed interface IdentityStateChange {
     data class OwnerTransferred(val from: AccountId, val to: AccountId) : IdentityStateChange
     data class DeviceAdded(val accountId: AccountId, val deviceId: PeerId) : IdentityStateChange
     data class DeviceRemoved(val deviceId: PeerId) : IdentityStateChange
+
+    /** The account's committed metadata node changed (its profile text or media may differ now). */
+    data class AccountMetadataChanged(val accountId: AccountId) : IdentityStateChange
 }
 
 /**
@@ -135,6 +148,13 @@ internal interface GlobalEventProjector {
     suspend fun publishSetSignedPreKey(spk: SignedPreKey)
 
     /**
+     * Whole-replaces the local account's metadata: appends `UpdateAccountMetadata` carrying [entries]
+     * and [media] (null refs are ill-formed here), folds and commits, then pushes the hot media to the
+     * other active global members. The pull leg covers a push that fails.
+     */
+    suspend fun publishUpdateAccountMetadata(entries: List<MetadataEntry>, media: List<MediaEntry>)
+
+    /**
      * Provisional GLOBAL membership for an account the chain has not committed yet: the
      * local account right after setup, or the sponsor named in an intro. Insert-or-update,
      * and overwritten by the next fold that knows the account; nothing else outside the
@@ -161,6 +181,9 @@ internal class DefaultGlobalEventProjector(
     private val roomRepository: RoomRepository,
     private val messageCarrier: MessageCarrier,
     private val cryptoProvider: CryptoProvider,
+    private val metadata: MetadataRepository,
+    private val config: StateFlow<OrchestratorConfig>,
+    private val mediaPush: MediaPush,
 ) : GlobalEventProjector {
 
     private val _stateChanges = MutableSharedFlow<IdentityStateChange>(extraBufferCapacity = 64)
@@ -171,6 +194,12 @@ internal class DefaultGlobalEventProjector(
 
     /** Last committed projection (null until the first fold — the first fold sets the baseline silently). */
     private var lastCommit: FoldOutput? = null
+
+    /**
+     * The metadata budget of the last commit (null until the first one). The budget decides which entries are
+     * committed, so a change rewrites every account's metadata rows and refreshes its subscribers.
+     */
+    private var lastCommitBudget: Int? = null
 
     /** Devices of the last committed fold, backing [activeDevicesAddedBy]. */
     private var lastFoldDevices: Map<PeerId, FoldDevice> = emptyMap()
@@ -357,6 +386,11 @@ internal class DefaultGlobalEventProjector(
         publish(listOf(GlobalEventPayload.SetSignedPreKey(spk.publicKey.bytes, spk.signature)))
     }
 
+    override suspend fun publishUpdateAccountMetadata(entries: List<MetadataEntry>, media: List<MediaEntry>) {
+        publish(listOf(GlobalEventPayload.UpdateAccountMetadata(entries, media)))
+        mediaPush.pushHot(RoomId.GLOBAL, media)
+    }
+
     override suspend fun activeDevicesAddedBy(authorDeviceId: PeerId): List<PeerId> =
         lastFoldDevices.values
             .filter { it.branch1 && it.addedBy == authorDeviceId && it.status == IdentityStatus.ACTIVE }
@@ -487,6 +521,7 @@ internal class DefaultGlobalEventProjector(
             is GlobalEventPayload.RemoveAccount,
             is GlobalEventPayload.RemoveDevice,
             is GlobalEventPayload.SetSignedPreKey,
+            is GlobalEventPayload.UpdateAccountMetadata,
             is GlobalEventPayload.Unknown,
             null -> true
         }
@@ -610,6 +645,39 @@ internal class DefaultGlobalEventProjector(
         }
     }
 
+    /** What one account commits from its defining and metadata nodes. */
+    private class AccountMaterial(
+        val displayName: String,
+        val entries: List<MetadataEntry>,
+        val media: List<MediaEntry>,
+    )
+
+    /**
+     * The account's committed profile: from the node [FoldAccount.metadataNodeId] names, the name is that
+     * node's "name" entry when present (else [add]'s), the other entries are trimmed to the network text
+     * budget, and the media are every entry that carries a ref. Without a metadata node the profile is
+     * empty and the name is [add]'s.
+     */
+    private fun accountMetadataOf(
+        acc: FoldAccount,
+        add: GlobalEventPayload.AddAccount,
+        nodes: Map<MessageId, FoldNode>,
+        budgetBytes: Int,
+    ): AccountMaterial {
+        val nodeId = acc.metadataNodeId ?: return AccountMaterial(add.displayName, emptyList(), emptyList())
+        val update = nodes[nodeId]?.event as? GlobalEventPayload.UpdateAccountMetadata
+            ?: error("fold invariant violated: account ${acc.accountId} metadata node is not an UpdateAccountMetadata")
+        val name = update.entries.firstOrNull { it.key == MetadataBounds.NAME_KEY }?.value
+        return AccountMaterial(
+            displayName = name ?: add.displayName,
+            entries = admitWithinBudget(
+                update.entries.filter { it.key != MetadataBounds.NAME_KEY },
+                budgetBytes,
+            ),
+            media = update.media.filter { it.ref != null },
+        )
+    }
+
     /**
      * Commit as a merge: chain-derived fields from the fold output, tombstones for the
      * invalidated set, local-only columns preserved. Absent-but-untombstoned rows are
@@ -621,19 +689,34 @@ internal class DefaultGlobalEventProjector(
         trigger: String,
     ) {
         val output = result.output
+        val budget = config.value.metadataBudgetBytes
+        val previousBudget = lastCommitBudget
+        val budgetChanged = previousBudget != null && previousBudget != budget
+        val rewriteAllMetadata = previousBudget == null || budgetChanged
         for ((_, acc) in output.accounts) {
             // Commit material is resolved from the defining node: the core outputs
             // decisions (ids + admin/status), never display data.
             val add = nodes[acc.nodeId]?.event as? GlobalEventPayload.AddAccount
                 ?: error("fold invariant violated: account ${acc.accountId} without a defining AddAccount")
+            val material = accountMetadataOf(acc, add, nodes, budget)
             identityWriter.upsertChainAccount(
                 accountId = acc.accountId,
                 accountSigningPublicKey = SigningPublicKey(acc.accountSigningPublicKey),
                 role = acc.role,
                 status = IdentityStatus.ACTIVE,
-                displayName = add.displayName,
+                displayName = material.displayName,
             )
+            if (rewriteAllMetadata || acc.metadataNodeId != lastCommit?.accounts?.get(acc.accountId)?.metadataNodeId) {
+                val subject = MetadataSubject.Account(acc.accountId)
+                metadata.replace(
+                    subject,
+                    RoomId.GLOBAL,
+                    material.entries,
+                    material.media.map { StoredMediaRef(subject, RoomId.GLOBAL, it.key, requireNotNull(it.ref)) },
+                )
+            }
         }
+        lastCommitBudget = budget
         for ((_, dev) in output.devices) {
             val add = nodes[dev.nodeId]?.event as? GlobalEventPayload.AddDevice
                 ?: error("fold invariant violated: device ${dev.deviceId} without a defining AddDevice")
@@ -685,6 +768,9 @@ internal class DefaultGlobalEventProjector(
                 changes.add(IdentityStateChange.AdminGranted(accountId))
             } else if (before.role.isAdmin && !acc.role.isAdmin) {
                 changes.add(IdentityStateChange.AdminRevoked(accountId))
+            }
+            if (acc.metadataNodeId != before?.metadataNodeId || (budgetChanged && acc.metadataNodeId != null)) {
+                changes.add(IdentityStateChange.AccountMetadataChanged(accountId))
             }
         }
         // Owner handover: the slot moved from one live account to another (the genesis

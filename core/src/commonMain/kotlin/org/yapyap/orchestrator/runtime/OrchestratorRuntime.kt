@@ -45,6 +45,7 @@ import org.yapyap.orchestrator.runtime.room.RoomService
 import org.yapyap.orchestrator.store.CausalHoldRepository
 import org.yapyap.orchestrator.store.MessageDeliveryRepository
 import org.yapyap.orchestrator.store.MessageRepository
+import org.yapyap.orchestrator.store.MetadataReader
 import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.protocol.DeviceType
 import org.yapyap.routing.router.BootstrapCarrier
@@ -117,6 +118,8 @@ internal class DefaultOrchestratorRuntime(
     fileChanges: List<FileChanges>,
     fileControl: FileUserControl,
     fileAccess: FileAccess,
+    metadata: MetadataReader,
+    smallFileMaxBytes: StateFlow<Long>,
 ) : OrchestratorRuntime {
 
     private val callLog = CallLogWriter(dagEngine, roomRepository, messageCarrier)
@@ -190,6 +193,11 @@ internal class DefaultOrchestratorRuntime(
         identityReader = identityReader,
         identityProvisioning = identityProvisioning,
         onboardingState = onboardingProvider.state,
+        metadata = metadata,
+        attachments = outgoingAttachments,
+        fileAccess = fileAccess,
+        smallFileMaxBytes = smallFileMaxBytes,
+        orchestratorConfig = orchestratorConfig,
     )
 
     // Stateful in one field (the live localIsAdmin flag off the projector's
@@ -207,6 +215,7 @@ internal class DefaultOrchestratorRuntime(
         presence = presence,
         projector = globalEventProjector,
         orchestratorConfig = orchestratorConfig,
+        metadata = metadata,
     )
 
     fun start(scope: CoroutineScope) {

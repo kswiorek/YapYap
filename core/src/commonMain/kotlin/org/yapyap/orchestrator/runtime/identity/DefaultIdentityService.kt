@@ -3,16 +3,25 @@ package org.yapyap.orchestrator.runtime.identity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
+import org.yapyap.orchestrator.fold.global.IdentityStateChange
 import org.yapyap.orchestrator.identity.Account
 import org.yapyap.orchestrator.identity.IdentityReader
+import org.yapyap.orchestrator.metadata.MetadataSubject
+import org.yapyap.orchestrator.metadata.StoredMediaRef
+import org.yapyap.orchestrator.runtime.message.MediaSize
+import org.yapyap.orchestrator.store.MetadataReader
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.IdentityStatus
+import org.yapyap.protocol.envelopes.MetadataBounds
 import org.yapyap.routing.router.AccountReach
 import org.yapyap.routing.router.Presence
 
@@ -33,6 +42,7 @@ internal class DefaultIdentityService(
     private val presence: Presence,
     private val projector: GlobalEventProjector,
     private val orchestratorConfig: StateFlow<OrchestratorConfig>,
+    private val metadata: MetadataReader,
 ) : IdentityService {
 
     private val _accounts = MutableStateFlow<List<AccountView>>(emptyList())
@@ -78,6 +88,30 @@ internal class DefaultIdentityService(
         val reach = presence.accountReach(listOf(accountId))[accountId]
         return viewOf(row, _onlineAccounts.value, reach)
     }
+
+    override val profileChanges: Flow<AccountId> = projector.stateChanges
+        .filterIsInstance<IdentityStateChange.AccountMetadataChanged>()
+        .map { it.accountId }
+
+    override suspend fun profile(accountId: AccountId): AccountProfile? {
+        val identity = identityReader.getAccountIdentity(accountId) ?: return null
+        val subject = MetadataSubject.Account(accountId)
+        val media = metadata.mediaOf(subject).associateBy { it.key }
+        return AccountProfile(
+            accountId = accountId,
+            displayName = identity.displayName,
+            fields = metadata.entriesOf(subject).associate { it.key to checkNotNull(it.value) },
+            avatar = media[MetadataBounds.AVATAR_KEY]?.toProfileImage(),
+            background = media[MetadataBounds.BACKGROUND_KEY]?.toProfileImage(),
+        )
+    }
+
+    private fun StoredMediaRef.toProfileImage() = ProfileImage(
+        fileId = ref.fileId,
+        mimeType = ref.mimeType,
+        totalBytes = ref.totalBytes,
+        pixelSize = ref.pixelSize?.let { MediaSize(it.width, it.height) },
+    )
 
     private suspend fun refresh() {
         val online = _onlineAccounts.value

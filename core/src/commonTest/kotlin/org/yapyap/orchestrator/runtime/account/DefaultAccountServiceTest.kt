@@ -6,15 +6,24 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.files.Path
 import org.yapyap.crypto.identity.IdentityProvisioning
 import org.yapyap.crypto.identity.LocalSignedPreKey
 import org.yapyap.orchestrator.OnboardingState
+import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.DagException
+import org.yapyap.orchestrator.file.FileSource
+import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.fold.global.IdentityStateChange
 import org.yapyap.orchestrator.identity.IdentityReader
+import org.yapyap.orchestrator.metadata.MetadataSubject
+import org.yapyap.orchestrator.metadata.StoredMediaRef
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventOutcome
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
+import org.yapyap.orchestrator.runtime.message.MediaSize
+import org.yapyap.orchestrator.runtime.message.PickedFile
+import org.yapyap.orchestrator.runtime.message.SendRefusal
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.AccountRole
 import org.yapyap.protocol.DeviceType
@@ -22,15 +31,23 @@ import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.TorEndpoint
+import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.Invite
+import org.yapyap.protocol.envelopes.MediaEntry
+import org.yapyap.protocol.envelopes.MediaRef
+import org.yapyap.protocol.envelopes.MetadataEntry
 import org.yapyap.protocol.envelopes.RecoveryRequest
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
-import org.yapyap.protocol.identity.SignedPreKey
 import org.yapyap.protocol.identity.EncryptionPublicKey
+import org.yapyap.protocol.identity.SignedPreKey
 import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.testfixtures.FakeIdentityResolver
+import org.yapyap.testfixtures.FakeMetadataRepository
 import org.yapyap.testfixtures.InMemoryIdentityStore
+import org.yapyap.testfixtures.RecordingOutgoingAttachments
+import org.yapyap.testfixtures.fileIdOfName
+import org.yapyap.testfixtures.testFileAccess
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -64,6 +81,12 @@ private class RecordingProjector : GlobalEventProjector {
         removedSuccessors += successorAccountId
     }
 
+    val published = mutableListOf<Pair<List<MetadataEntry>, List<MediaEntry>>>()
+
+    override suspend fun publishUpdateAccountMetadata(entries: List<MetadataEntry>, media: List<MediaEntry>) {
+        if (frontierUnavailable) throw DagException.FrontierUnavailable(RoomId.GLOBAL)
+        published += entries to media
+    }
     override suspend fun publishSetSignedPreKey(spk: SignedPreKey) = Unit
     override suspend fun publishRemoveDevice(targetDeviceId: PeerId) {
         if (frontierUnavailable) throw DagException.FrontierUnavailable(RoomId.GLOBAL)
@@ -92,6 +115,7 @@ private class FakeProvisioning : IdentityProvisioning {
 
     override suspend fun provisionPendingSignedPreKey(): LocalSignedPreKey = error("not used")
 }
+
 
 class DefaultAccountServiceTest {
 
@@ -127,7 +151,43 @@ class DefaultAccountServiceTest {
 
             override suspend fun isLocalAccountOwner(): Boolean = resolver.isLocalAccountOwner()
         }
-        val service = DefaultAccountService(projector, resolver, reader, provisioning, onboardingState)
+        val metadata = FakeMetadataRepository()
+        val attachments = RecordingOutgoingAttachments()
+        val smallFileMaxBytes = MutableStateFlow(1000L)
+        val orchestratorConfig = MutableStateFlow(OrchestratorConfig())
+
+        /** Sizes of the pickable sources; a path absent here is unreadable. */
+        val sourceSizes = mutableMapOf<String, Long>()
+        private val fileAccess = object : FileAccess by testFileAccess() {
+            override suspend fun size(source: FileSource): Long? =
+                sourceSizes[(source as FileSource.LocalPath).path.name]
+        }
+        val service = DefaultAccountService(
+            projector, resolver, reader, provisioning, onboardingState,
+            metadata, attachments, fileAccess, smallFileMaxBytes, orchestratorConfig,
+        )
+
+        fun image(name: String, mimeType: String? = "image/png", size: Long? = 10L): ProfileImageChange.Replace {
+            if (size != null) sourceSizes[name] = size
+            return ProfileImageChange.Replace(
+                PickedFile(
+                    name,
+                    mimeType,
+                    FileSource.LocalPath(Path("/pics/$name")),
+                    keepCopy = true,
+                    mediaSize = MediaSize(8, 6)
+                ),
+            )
+        }
+
+        suspend fun seedCommittedMedia(vararg entries: Pair<String, MediaRef>) {
+            val subject = MetadataSubject.Account(localAccount)
+            metadata.replace(
+                subject,
+                RoomId.GLOBAL,
+                emptyList(),
+                entries.map { (key, ref) -> StoredMediaRef(subject, RoomId.GLOBAL, key, ref) })
+        }
 
         suspend fun seedLocal(provisional: Boolean) {
             repo.insertLocalDevice(localAccount, dummyDevice(localDevice), provisional)
@@ -453,5 +513,216 @@ class DefaultAccountServiceTest {
         fixture.projector.survivors = listOf(siblingDevice)
 
         assertEquals(listOf(siblingDevice), fixture.service.devicesAddedBy(localDevice))
+    }
+
+    private fun update(
+        displayName: String = "Zoe",
+        fields: Map<String, String> = emptyMap(),
+        avatar: ProfileImageChange = ProfileImageChange.Keep,
+        background: ProfileImageChange = ProfileImageChange.Keep,
+    ) = ProfileUpdate(displayName, fields, avatar, background)
+
+    private fun refusedWith(reason: ProfileUpdateRefusal) = ProfileUpdateResult.Refused(reason)
+
+    private val oldAvatar = MediaRef(fileIdOfName("old-avatar"), "image/png", 5L, null)
+    private val oldBackground = MediaRef(fileIdOfName("old-bg"), "image/jpeg", 6L, null)
+    private val coldRef = MediaRef(fileIdOfName("cold"), "image/png", 7L, null)
+
+    @Test
+    fun updateProfile_duringOnboarding_refusesNotReady() = runTest {
+        val fixture = Fixture()
+        fixture.onboardingState.value = OnboardingState.AWAITING_INTRO
+
+        assertEquals(refusedWith(ProfileUpdateRefusal.NotReady), fixture.service.updateProfile(update()))
+        assertTrue(fixture.projector.published.isEmpty())
+    }
+
+    @Test
+    fun updateProfile_blankName_refusesInvalidName() = runTest {
+        val fixture = Fixture()
+
+        assertEquals(
+            refusedWith(ProfileUpdateRefusal.InvalidName),
+            fixture.service.updateProfile(update(displayName = " "))
+        )
+        assertTrue(fixture.projector.published.isEmpty())
+    }
+
+    @Test
+    fun updateProfile_overlongName_refusesInvalidName() = runTest {
+        val fixture = Fixture()
+
+        val result = fixture.service.updateProfile(update(displayName = "x".repeat(65)))
+
+        assertEquals(refusedWith(ProfileUpdateRefusal.InvalidName), result)
+    }
+
+    @Test
+    fun updateProfile_badFieldKey_refusesInvalidFieldKey() = runTest {
+        val fixture = Fixture()
+
+        val result = fixture.service.updateProfile(update(fields = mapOf("Bad Key" to "v")))
+
+        assertEquals(refusedWith(ProfileUpdateRefusal.InvalidFieldKey), result)
+    }
+
+    @Test
+    fun updateProfile_fieldKeyName_refusesInvalidFieldKey() = runTest {
+        val fixture = Fixture()
+
+        val result = fixture.service.updateProfile(update(fields = mapOf("name" to "Other")))
+
+        assertEquals(refusedWith(ProfileUpdateRefusal.InvalidFieldKey), result)
+    }
+
+    @Test
+    fun updateProfile_fieldsOverBudget_refusesFieldsOverBudget() = runTest {
+        val fixture = Fixture()
+        fixture.orchestratorConfig.value = OrchestratorConfig(metadataBudgetBytes = 20)
+
+        val result = fixture.service.updateProfile(update(fields = mapOf("bio" to "x".repeat(40))))
+
+        assertEquals(refusedWith(ProfileUpdateRefusal.FieldsOverBudget), result)
+        assertTrue(fixture.projector.published.isEmpty())
+    }
+
+    @Test
+    fun updateProfile_fieldsExactlyAtBudgetWithLongName_publishes() = runTest {
+        val fixture = Fixture()
+        fixture.orchestratorConfig.value = OrchestratorConfig(metadataBudgetBytes = 20)
+
+        val result =
+            fixture.service.updateProfile(update(displayName = "é".repeat(64), fields = mapOf("bio" to "x".repeat(17))))
+
+        assertEquals(ProfileUpdateResult.Published, result)
+    }
+
+    @Test
+    fun updateProfile_svgMime_refusesImageUnreadable() = runTest {
+        val fixture = Fixture()
+
+        val result = fixture.service.updateProfile(update(avatar = fixture.image("a.svg", mimeType = "image/svg+xml")))
+
+        assertEquals(refusedWith(ProfileUpdateRefusal.ImageUnreadable), result)
+        assertTrue(fixture.attachments.prepareCalls.isEmpty())
+    }
+
+    @Test
+    fun updateProfile_nonImageMime_refusesImageUnreadable() = runTest {
+        val fixture = Fixture()
+
+        val result =
+            fixture.service.updateProfile(update(avatar = fixture.image("a.pdf", mimeType = "application/pdf")))
+
+        assertEquals(refusedWith(ProfileUpdateRefusal.ImageUnreadable), result)
+        assertTrue(fixture.attachments.prepareCalls.isEmpty())
+    }
+
+    @Test
+    fun updateProfile_unreadableSource_refusesImageUnreadable() = runTest {
+        val fixture = Fixture()
+
+        val result = fixture.service.updateProfile(update(avatar = fixture.image("gone.png", size = null)))
+
+        assertEquals(refusedWith(ProfileUpdateRefusal.ImageUnreadable), result)
+    }
+
+    @Test
+    fun updateProfile_imageOverSmallFileLimit_refusesImageTooLarge() = runTest {
+        val fixture = Fixture()
+
+        val result = fixture.service.updateProfile(update(avatar = fixture.image("big.png", size = 1001L)))
+
+        assertEquals(refusedWith(ProfileUpdateRefusal.ImageTooLarge), result)
+        assertTrue(fixture.attachments.prepareCalls.isEmpty())
+    }
+
+    @Test
+    fun updateProfile_importRefusals_mapToProfileRefusals() = runTest {
+        val fixture = Fixture()
+        val avatar = fixture.image("a.png")
+
+        fixture.attachments.refusal = SendRefusal.NoSpace
+        assertEquals(refusedWith(ProfileUpdateRefusal.NoSpace), fixture.service.updateProfile(update(avatar = avatar)))
+        fixture.attachments.refusal = SendRefusal.FileUnreadable
+        assertEquals(
+            refusedWith(ProfileUpdateRefusal.ImageUnreadable),
+            fixture.service.updateProfile(update(avatar = avatar))
+        )
+        fixture.attachments.refusal = SendRefusal.SendFailed
+        assertEquals(
+            refusedWith(ProfileUpdateRefusal.ImageUnreadable),
+            fixture.service.updateProfile(update(avatar = avatar))
+        )
+        assertTrue(fixture.projector.published.isEmpty())
+    }
+
+    @Test
+    fun updateProfile_keep_keepsCommittedMediaAndPublishesNameFirst() = runTest {
+        val fixture = Fixture()
+        fixture.seedCommittedMedia("avatar" to oldAvatar, "bg" to oldBackground, "banner" to coldRef)
+
+        val result = fixture.service.updateProfile(update(fields = mapOf("bio" to "hi")))
+
+        assertEquals(ProfileUpdateResult.Published, result)
+        val (entries, media) = fixture.projector.published.single()
+        assertEquals(listOf(MetadataEntry("name", "Zoe"), MetadataEntry("bio", "hi")), entries)
+        assertEquals(
+            setOf(MediaEntry("avatar", oldAvatar), MediaEntry("bg", oldBackground), MediaEntry("banner", coldRef)),
+            media.toSet(),
+        )
+        assertTrue(fixture.attachments.prepareCalls.isEmpty())
+    }
+
+    @Test
+    fun updateProfile_remove_dropsOnlyThatImage() = runTest {
+        val fixture = Fixture()
+        fixture.seedCommittedMedia("avatar" to oldAvatar, "bg" to oldBackground, "banner" to coldRef)
+
+        fixture.service.updateProfile(update(avatar = ProfileImageChange.Remove))
+
+        val media = fixture.projector.published.single().second
+        assertEquals(setOf(MediaEntry("bg", oldBackground), MediaEntry("banner", coldRef)), media.toSet())
+    }
+
+    @Test
+    fun updateProfile_replace_publishesPreparedRefAndConfirms() = runTest {
+        val fixture = Fixture()
+        fixture.seedCommittedMedia("avatar" to oldAvatar, "bg" to oldBackground)
+
+        val result = fixture.service.updateProfile(update(avatar = fixture.image("new.png")))
+
+        assertEquals(ProfileUpdateResult.Published, result)
+        val media = fixture.projector.published.single().second
+        assertEquals(
+            setOf(
+                MediaEntry("avatar", MediaRef(fileIdOfName("new.png"), "image/png", 100L, DagPayload.PixelSize(8, 6))),
+                MediaEntry("bg", oldBackground),
+            ),
+            media.toSet(),
+        )
+        assertEquals(listOf(fileIdOfName("new.png")), fixture.attachments.confirmed.map { it.fileId })
+        assertTrue(fixture.attachments.released.isEmpty())
+    }
+
+    @Test
+    fun updateProfile_frontierUnavailable_releasesAndRefusesNotReady() = runTest {
+        val fixture = Fixture()
+        fixture.projector.frontierUnavailable = true
+
+        val result = fixture.service.updateProfile(update(avatar = fixture.image("new.png")))
+
+        assertEquals(refusedWith(ProfileUpdateRefusal.NotReady), result)
+        assertEquals(listOf(fileIdOfName("new.png")), fixture.attachments.released.map { it.fileId })
+        assertTrue(fixture.attachments.confirmed.isEmpty())
+    }
+
+    @Test
+    fun updateProfile_noImagesAndNothingCommitted_publishesEmptyMedia() = runTest {
+        val fixture = Fixture()
+
+        fixture.service.updateProfile(update())
+
+        assertEquals(emptyList(), fixture.projector.published.single().second)
     }
 }

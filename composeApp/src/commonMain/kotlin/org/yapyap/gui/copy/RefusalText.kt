@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.orchestrator.runtime.account.ProfileUpdateRefusal
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
 import org.yapyap.orchestrator.runtime.message.SendRefusal
 import org.yapyap.orchestrator.runtime.onboarding.SponsorRefusal
@@ -22,6 +23,12 @@ import yapyap.composeapp.generated.resources.refusal_invalid_successor
 import yapyap.composeapp.generated.resources.refusal_not_admin
 import yapyap.composeapp.generated.resources.refusal_not_ready
 import yapyap.composeapp.generated.resources.refusal_owner_irrevocable
+import yapyap.composeapp.generated.resources.refusal_profile_fields_over_budget
+import yapyap.composeapp.generated.resources.refusal_profile_image_too_large
+import yapyap.composeapp.generated.resources.refusal_profile_image_unreadable
+import yapyap.composeapp.generated.resources.refusal_profile_invalid_field_key
+import yapyap.composeapp.generated.resources.refusal_profile_invalid_name
+import yapyap.composeapp.generated.resources.refusal_profile_no_space
 import yapyap.composeapp.generated.resources.refusal_room_not_found
 import yapyap.composeapp.generated.resources.refusal_room_not_member
 import yapyap.composeapp.generated.resources.refusal_send_failed
@@ -79,6 +86,8 @@ object RefusalText {
         },
     )
 
+    suspend fun profile(r: ProfileUpdateRefusal): String = getString(profileResource(r))
+
     suspend fun sponsor(r: SponsorRefusal): String = getString(
         when (r) {
             SponsorRefusal.SponsorNotAdmin -> Res.string.refusal_sponsor_not_admin
@@ -86,6 +95,16 @@ object RefusalText {
             is SponsorRefusal.MalformedInvite -> Res.string.refusal_sponsor_malformed_invite
         },
     )
+
+    private fun profileResource(r: ProfileUpdateRefusal): StringResource = when (r) {
+        ProfileUpdateRefusal.InvalidName -> Res.string.refusal_profile_invalid_name
+        ProfileUpdateRefusal.InvalidFieldKey -> Res.string.refusal_profile_invalid_field_key
+        ProfileUpdateRefusal.FieldsOverBudget -> Res.string.refusal_profile_fields_over_budget
+        ProfileUpdateRefusal.ImageTooLarge -> Res.string.refusal_profile_image_too_large
+        ProfileUpdateRefusal.ImageUnreadable -> Res.string.refusal_profile_image_unreadable
+        ProfileUpdateRefusal.NoSpace -> Res.string.refusal_profile_no_space
+        ProfileUpdateRefusal.NotReady -> Res.string.refusal_not_ready
+    }
 
     private fun sendResource(r: SendRefusal): StringResource = when (r) {
         SendRefusal.NotMember -> Res.string.refusal_send_not_member

@@ -66,7 +66,9 @@ import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.gui.state.CallController
 import org.yapyap.gui.state.CallVideoKey
+import org.yapyap.gui.state.LocalProfileImages
 import org.yapyap.gui.state.MessageNotifier
+import org.yapyap.gui.state.ProfileCache
 import org.yapyap.gui.state.QuoteCache
 import org.yapyap.gui.state.ReadStateStore
 import org.yapyap.gui.state.RoomListItem
@@ -136,6 +138,8 @@ fun MainShell(
         yapImageLoader(context, http, Path(session.dataDirectory, "gui-cache", "images"), cacheMaxBytes)
     }
     DisposableEffect(imageLoader) { onDispose { imageLoader.shutdown() } }
+    val profileImages = remember(runtime) { ProfileCache(scope, runtime.identity, runtime.files) }
+    LaunchedEffect(profileImages) { profileImages.start() }
     val embedPreviews = remember(http) { EmbedPreviews(http, Path(session.dataDirectory, "gui-cache")) }
     LaunchedEffect(embedPreviews) {
         val retention = session.prefsController.prefs.value.embeds.cacheRetentionDays.days
@@ -148,6 +152,7 @@ fun MainShell(
     CompositionLocalProvider(
         LocalFilesController provides filesController,
         LocalYapImageLoader provides imageLoader,
+        LocalProfileImages provides profileImages,
         LocalEmbedPreviews provides embedPreviews,
         LocalUiPreferences provides session.prefsController,
         LocalOpenLightbox provides openLightbox,
@@ -284,8 +289,6 @@ private fun ShellContent(
     // Member panel visibility: a manual toggle wins, but it resets whenever the window crosses
     // the wide/narrow breakpoint (shrinking hides the panel, growing shows it).
     var rightOverride by remember { mutableStateOf<Boolean?>(null) }
-    // A username click in chat opens that account's profile in the panel.
-    var profileId by remember(selected) { mutableStateOf<AccountId?>(null) }
     var panel by remember(selected) { mutableStateOf(SidePanelKind.Members) }
     var jump by remember(selected) { mutableStateOf<MessageJump?>(null) }
     // A message to show waits here until its room is the selected one, then opens in its chat or thread.
@@ -299,13 +302,11 @@ private fun ShellContent(
             // The panel resets with the room; the panel the message was opened from stays in view next to it.
             open.panel?.let {
                 panel = it
-                profileId = null
                 rightOverride = true
             }
         } else {
             threadsController.openThread(root, null, anchor = open.item.messageId)
             panel = SidePanelKind.Threads
-            profileId = null
             rightOverride = true
         }
         pendingOpen = null
@@ -402,18 +403,17 @@ private fun ShellContent(
             val wide = maxWidth >= WIDE_BREAKPOINT
             LaunchedEffect(wide) { rightOverride = null }
             val showRight = rightOverride ?: wide
-            val closePanel = { rightOverride = false; profileId = null }
+            val closePanel = { rightOverride = false }
             val sidePanelWidth = prefs.appearance.sidePanelWidth.dp
             val dockedPanelMax = maxWidth - RAIL_WIDTH - ROOM_PANE_WIDTH - CHAT_MIN_WIDTH
             val overlaidPanelMax = maxWidth - RAIL_WIDTH
 
             // A header button opens its panel, or closes it when it is already the one showing.
             fun togglePanel(kind: SidePanelKind) {
-                if (showRight && panel == kind && (kind != SidePanelKind.Members || profileId == null)) {
+                if (showRight && panel == kind) {
                     closePanel()
                 } else {
                     panel = kind
-                    profileId = null
                     rightOverride = true
                 }
             }
@@ -425,7 +425,6 @@ private fun ShellContent(
                         accounts = accountMap,
                         localId = localId,
                         onClose = closePanel,
-                        focusAccountId = profileId,
                         onAddMembers = { dialog = ShellDialog.AddMembers(details.roomId) },
                         onManageMember = { dialog = ShellDialog.ManageMember(details.roomId, it) },
                         onCopyRoomId = {
@@ -462,9 +461,7 @@ private fun ShellContent(
                             maxNameChars = runtime.messaging.maxThreadNameChars,
                             mentionMembers = mentionMembers,
                             roomRefs = roomRefs,
-                            onAuthorClick = { account ->
-                                panel = SidePanelKind.Members; profileId = account; rightOverride = true
-                            },
+                            onAuthorClick = { account -> dialog = ShellDialog.UserProfile(account) },
                             onRoomRef = { room -> selectedId = room },
                             onError = { message -> session.showToast(message, ToastKind.Error) },
                             onNotice = { message -> session.showToast(message, ToastKind.Info) },
@@ -552,7 +549,6 @@ private fun ShellContent(
                                         onOpenThread = { root, name, anchor ->
                                             threadsController?.openThread(root, name, anchor)
                                             panel = SidePanelKind.Threads
-                                            profileId = null
                                             rightOverride = true
                                         },
                                         onOpenPinned = { togglePanel(SidePanelKind.Pinned) },
@@ -560,9 +556,7 @@ private fun ShellContent(
                                         onOpenSearch = { togglePanel(SidePanelKind.Search) },
                                         onLeave = { dialog = ShellDialog.LeaveRoom(roomId) },
                                         onCloseView = { selectedId = null },
-                                        onAuthorClick = {
-                                            panel = SidePanelKind.Members; profileId = it; rightOverride = true
-                                        },
+                                        onAuthorClick = { dialog = ShellDialog.UserProfile(it) },
                                         jumpTo = jump,
                                         chatPrefs = prefs.chat,
                                         mentionMembers = mentionMembers,

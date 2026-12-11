@@ -5,6 +5,7 @@ import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.ByteWriter
 import org.yapyap.protocol.DeviceType
+import org.yapyap.protocol.FileId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.identity.SigningPublicKey
 import kotlin.test.Test
@@ -205,6 +206,7 @@ class GlobalEventPayloadCodecTest {
             GlobalEventPayload.RemoveAccount(AccountId("acc"), AccountId("next")),
             GlobalEventPayload.RemoveDevice(device.deviceId),
             GlobalEventPayload.SetSignedPreKey(key, key),
+            GlobalEventPayload.UpdateAccountMetadata(listOf(MetadataEntry("name", "Ada")), emptyList()),
         )
     }
 
@@ -216,6 +218,7 @@ class GlobalEventPayloadCodecTest {
         is GlobalEventPayload.RemoveAccount -> unknownExtensions
         is GlobalEventPayload.RemoveDevice -> unknownExtensions
         is GlobalEventPayload.SetSignedPreKey -> unknownExtensions
+        is GlobalEventPayload.UpdateAccountMetadata -> unknownExtensions
         is GlobalEventPayload.Unknown -> error("not a known kind")
     }
 
@@ -260,5 +263,56 @@ class GlobalEventPayloadCodecTest {
                 GlobalEventPayload.decode(event.encode() + byteArrayOf(0, 0))
             }
         }
+    }
+
+    private val fileA = FileId("a".repeat(64))
+    private val fileB = FileId("b".repeat(64))
+
+    @Test
+    fun updateAccountMetadata_nameFieldsAndBothHotMedia_roundTrip() {
+        val original = GlobalEventPayload.UpdateAccountMetadata(
+            entries = listOf(
+                MetadataEntry("name", "Ada Lovelace"),
+                MetadataEntry("bio", "Analyst"),
+                MetadataEntry("site", "example.org"),
+            ),
+            media = listOf(
+                MediaEntry("avatar", MediaRef(fileA, "image/png", 2048L, DagPayload.PixelSize(64, 64))),
+                MediaEntry("bg", MediaRef(fileB, "image/jpeg", 4096L, null)),
+            ),
+        )
+
+        val decoded = GlobalEventPayload.UpdateAccountMetadata.decode(original.encode())
+
+        assertEquals(original, decoded)
+        assertContentEquals(original.encode(), decoded.encode())
+    }
+
+    @Test
+    fun updateAccountMetadata_unknownMediaKeyWithUnknownExtensions_reencodesByteIdentical() {
+        val unknownRefExtension = WireExtension(0x4001, byteArrayOf(3, 1, 4))
+        val original = GlobalEventPayload.UpdateAccountMetadata(
+            entries = emptyList(),
+            media = listOf(
+                MediaEntry(
+                    "poster",
+                    MediaRef(
+                        fileId = fileA,
+                        mimeType = "image/webp",
+                        totalBytes = 10L,
+                        pixelSize = DagPayload.PixelSize(8, 9),
+                        unknownExtensions = listOf(unknownRefExtension),
+                    ),
+                ),
+            ),
+        )
+        val bytes = original.encode()
+
+        val decoded = GlobalEventPayload.decode(bytes)
+
+        assertIs<GlobalEventPayload.UpdateAccountMetadata>(decoded)
+        assertEquals(original, decoded)
+        assertContentEquals(bytes, decoded.encode())
+        assertEquals(listOf(unknownRefExtension), decoded.media.single().ref?.unknownExtensions)
     }
 }

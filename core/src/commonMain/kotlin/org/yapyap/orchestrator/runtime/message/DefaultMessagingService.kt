@@ -548,7 +548,7 @@ internal class DefaultMessagingService(
         )
 
         // The text is on its way first; per-device sealing must not delay it.
-        outgoingAttachments.startPushes(wireAttachments, members)
+        outgoingAttachments.startPushes(wireAttachments.map { it.fileId }, members)
 
         return TextSend.Sent(
             payload.messageId,

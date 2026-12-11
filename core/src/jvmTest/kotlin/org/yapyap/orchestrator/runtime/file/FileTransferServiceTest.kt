@@ -47,6 +47,7 @@ import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.routing.file.port.FileCarrier
 import org.yapyap.testfixtures.FakeClock
+import org.yapyap.testfixtures.FakeMetadataRepository
 import org.yapyap.testfixtures.NoopFileCarrier
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.Test
@@ -127,6 +128,9 @@ class FileTransferServiceTest {
             pipeline = NoIngest,
             receiveEvents = emptyFlow(),
             config = config,
+            media = FakeMetadataRepository(),
+            mediaChanges = emptyFlow(),
+            mediaMaxBytes = MutableStateFlow(Long.MAX_VALUE),
             clock = clock,
         )
         // As the node's start does: recovery runs before anything is served.

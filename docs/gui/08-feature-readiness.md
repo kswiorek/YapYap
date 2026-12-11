@@ -41,8 +41,6 @@ data class Capabilities(
     val threads: Boolean = true,
     val search: Boolean = true,
     // STUB today
-    val realAvatars: Boolean = false,
-    val avatarsUpload: Boolean = false,
     val reactions: Boolean = false,
     val gifs: Boolean = false,
     val stickers: Boolean = false,
@@ -58,7 +56,6 @@ data class Capabilities(
     val screenShare: Boolean = false,
     val richPresence: Boolean = false,
     val statusMessage: Boolean = false,
-    val profileEditing: Boolean = false,
     val multipleAccounts: Boolean = false,
     val lightTheme: Boolean = false,
     val customKeybinds: Boolean = false,

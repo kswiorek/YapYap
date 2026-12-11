@@ -40,8 +40,8 @@ import compose.icons.fontawesomeicons.solid.Times
 import kotlinx.coroutines.flow.collectLatest
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
-import org.yapyap.gui.components.Avatar
 import org.yapyap.gui.components.EmptyState
+import org.yapyap.gui.components.YapAvatar
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.components.YapTextField
 import org.yapyap.gui.composer.MentionCandidate
@@ -153,7 +153,7 @@ private fun ThreadRow(entry: ThreadListEntry, names: Map<AccountId, String>, use
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (root != null) {
-            Avatar(root.accountId, names[root.accountId] ?: unknown, size = 36.dp)
+            YapAvatar(root.accountId, names[root.accountId] ?: unknown, size = 36.dp)
         } else {
             Box(
                 Modifier.size(36.dp).clip(CircleShape).background(colors.bgSurface),

@@ -17,6 +17,8 @@ import org.jetbrains.compose.resources.getString
 import org.yapyap.orchestrator.file.FileSource
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.file_dialog_attach_files
+import yapyap.composeapp.generated.resources.file_dialog_choose_image
+import yapyap.composeapp.generated.resources.file_dialog_images_filter
 import yapyap.composeapp.generated.resources.file_dialog_save_copy
 import java.awt.Desktop
 import java.awt.FileDialog
@@ -66,6 +68,27 @@ actual suspend fun pickFiles(): List<LocalFile> {
         }
     }
     return withContext(Dispatchers.IO) { picked.map { it.toLocalFile() } }
+}
+
+actual suspend fun pickImage(): LocalFile? {
+    val title = getString(Res.string.file_dialog_choose_image)
+    val portal = PortalFileDialogs.available
+    val picked = if (portal != null) {
+        val globs = PICKABLE_IMAGE_EXTENSIONS.flatMap { listOf("*.$it", "*.${it.uppercase()}") }
+        portal.openOne(title, PortalFileFilter(getString(Res.string.file_dialog_images_filter), globs))
+    } else {
+        withContext(Dispatchers.Main) {
+            val dialog = FileDialog(null as Frame?, title, FileDialog.LOAD)
+            // The name filter is honoured on Linux and macOS, the wildcard file name on Windows.
+            dialog.setFilenameFilter { _, name ->
+                name.substringAfterLast('.', "").lowercase() in PICKABLE_IMAGE_EXTENSIONS
+            }
+            dialog.file = PICKABLE_IMAGE_EXTENSIONS.joinToString(";") { "*.$it" }
+            dialog.isVisible = true
+            dialog.files.firstOrNull()
+        }
+    } ?: return null
+    return withContext(Dispatchers.IO) { picked.toLocalFile() }
 }
 
 /**

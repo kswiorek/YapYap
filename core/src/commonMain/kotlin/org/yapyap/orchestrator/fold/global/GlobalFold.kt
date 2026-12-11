@@ -7,6 +7,8 @@ import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.GlobalEventPayload
+import org.yapyap.protocol.envelopes.hasEntryShapeProblems
+import org.yapyap.protocol.envelopes.hasMediaShapeProblems
 
 /**
  * Pure fold core of the global control room (§2–§3, see docs/fold diagram.mmd).
@@ -53,6 +55,11 @@ internal data class FoldAccount(
     val status: IdentityStatus,
     /** Defining `AddAccount` node — the material source for the projector's commit. */
     val nodeId: MessageId,
+    /**
+     * The last applied `UpdateAccountMetadata` in canonical order — the source of the account's
+     * name, fields and media at commit — or null when none applied (the `AddAccount` name stands).
+     */
+    val metadataNodeId: MessageId? = null,
 )
 
 /** Chain-derived device projection (tombstones tracked separately). */
@@ -488,6 +495,26 @@ internal suspend fun replayFold(
                     continue
                 }
                 devices[authorId] = shadowAuthor.copy(signedPreKeyNodeId = id)
+                verdicts[id] = VerificationState.VERIFIED
+            }
+
+            is GlobalEventPayload.UpdateAccountMetadata -> {
+                // The subject is the author's own account, named by the node header: no target to
+                // smuggle, no seals. A ban seal already voided it above; here the author device and
+                // its account must be live and the header must name that account. Ill-formed content
+                // stays VERIFIED with no effect (authenticity-only doctrine).
+                val subject = node.senderAccountId
+                val subjectAcc = accounts[subject]
+                if (shadowAuthor == null || shadowAuthor.status != IdentityStatus.ACTIVE ||
+                    shadowAuthor.accountId != subject ||
+                    subjectAcc == null || subjectAcc.status != IdentityStatus.ACTIVE ||
+                    event.entries.hasEntryShapeProblems(allowNullValues = false) ||
+                    event.media.hasMediaShapeProblems(allowNullRefs = false)
+                ) {
+                    verdicts[id] = VerificationState.VERIFIED
+                    continue
+                }
+                accounts[subject] = subjectAcc.copy(metadataNodeId = id)
                 verdicts[id] = VerificationState.VERIFIED
             }
 

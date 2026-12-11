@@ -23,6 +23,13 @@ import kotlin.uuid.Uuid
 class DecodeBoundsTest {
     private fun id() = MessageId(Uuid.random())
 
+    private fun ByteArray.withShortAt(offset: Int, value: Int): ByteArray {
+        val out = copyOf()
+        out[offset] = (value ushr 8).toByte()
+        out[offset + 1] = value.toByte()
+        return out
+    }
+
     private fun ByteArray.withIntAt(offset: Int, value: Int): ByteArray {
         val out = copyOf()
         for (i in 0 until 4) out[offset + i] = (value ushr (24 - 8 * i)).toByte()
@@ -153,6 +160,40 @@ class DecodeBoundsTest {
             GlobalEventPayload.GrantAdmin(AccountId("a")).encode() + byteArrayOf(0xff.toByte(), 0xff.toByte(), 0, 1)
 
         assertFailsWith<IllegalArgumentException> { GlobalEventPayload.GrantAdmin.decode(bytes) }
+    }
+
+    @Test
+    fun updateAccountMetadataDecode_entryCountPastTheRemainingBytes_fails() {
+        val bytes = GlobalEventPayload.UpdateAccountMetadata(listOf(MetadataEntry("name", "Ada")), emptyList()).encode()
+        val countOffset = 1
+
+        for (bad in listOf(0xffff, 4)) {
+            assertFailsWith<IllegalArgumentException>("entries $bad") {
+                GlobalEventPayload.UpdateAccountMetadata.decode(bytes.withShortAt(countOffset, bad))
+            }
+        }
+    }
+
+    @Test
+    fun updateAccountMetadataDecode_mediaCountPastTheRemainingBytes_fails() {
+        val bytes = GlobalEventPayload.UpdateAccountMetadata(emptyList(), listOf(MediaEntry("avatar", null))).encode()
+        val countOffset = 1 + 2
+
+        for (bad in listOf(0xffff, 4)) {
+            assertFailsWith<IllegalArgumentException>("media $bad") {
+                GlobalEventPayload.UpdateAccountMetadata.decode(bytes.withShortAt(countOffset, bad))
+            }
+        }
+    }
+
+    @Test
+    fun updateAccountMetadataDecode_sixtyFiveByteKey_fails() {
+        val bytes = GlobalEventPayload.UpdateAccountMetadata(
+            listOf(MetadataEntry("k".repeat(MetadataBounds.MAX_KEY_BYTES + 1), "v")),
+            emptyList(),
+        ).encode()
+
+        assertFailsWith<IllegalArgumentException> { GlobalEventPayload.UpdateAccountMetadata.decode(bytes) }
     }
 
     @Test

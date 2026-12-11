@@ -34,8 +34,8 @@ import compose.icons.fontawesomeicons.solid.Plus
 import compose.icons.fontawesomeicons.solid.VolumeUp
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
-import org.yapyap.gui.components.Avatar
 import org.yapyap.gui.components.StatusDot
+import org.yapyap.gui.components.YapAvatar
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapIconButton
@@ -187,7 +187,7 @@ private fun RoomRow(
             GroupAvatar(item.title)
         } else {
             Box {
-                Avatar(otherId, item.title, size = 32.dp)
+                YapAvatar(otherId, item.title, size = 32.dp)
                 val online = availability[otherId]?.let { it == AvailabilityLabel.ONLINE }
                 StatusDot(online, Modifier.align(Alignment.BottomEnd).size(12.dp))
             }

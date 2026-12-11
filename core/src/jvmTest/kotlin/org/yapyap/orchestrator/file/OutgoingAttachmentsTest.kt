@@ -83,6 +83,8 @@ private class RecordingDescriptorStore(
         return delegate.unreferenced()
     }
 
+    override suspend fun isReferenced(fileId: FileId): Boolean = delegate.isReferenced(fileId)
+
     override suspend fun upsert(descriptor: FileDescriptor) {
         imported += descriptor.fileId
         delegate.upsert(descriptor)
@@ -188,7 +190,6 @@ class OutgoingAttachmentsTest {
             reader,
             access,
             carrier,
-            messages,
             MutableStateFlow(config),
         )
         return Rig(db, storeDir, work, store, descriptors, messages, DefaultRoomRepository(db), svc)
@@ -347,6 +348,7 @@ class OutgoingAttachmentsTest {
             override suspend fun findById(fileId: FileId): FileDescriptor? = null
             override suspend fun deleted(): List<FileDescriptor> = emptyList()
             override suspend fun unreferenced(): List<FileDescriptor> = emptyList()
+            override suspend fun isReferenced(fileId: FileId): Boolean = false
             override suspend fun stored(): List<FileDescriptor> = emptyList()
         }
         val svc = DefaultOutgoingAttachments(
@@ -354,7 +356,6 @@ class OutgoingAttachmentsTest {
             vanished,
             files,
             NoopCarrier(),
-            DefaultMessageRepository(db),
             MutableStateFlow(OrchestratorConfig()),
         )
 
@@ -491,7 +492,6 @@ class OutgoingAttachmentsTest {
             r.descriptors,
             files,
             NoopCarrier(),
-            r.messages,
             MutableStateFlow(OrchestratorConfig()),
         )
         val after = writeSource(r.work, "after.bin", 300_000)
@@ -590,6 +590,7 @@ class OutgoingAttachmentsTest {
             override suspend fun findById(fileId: FileId): FileDescriptor? = if (++finds > 1) descriptor else null
             override suspend fun deleted(): List<FileDescriptor> = emptyList()
             override suspend fun unreferenced(): List<FileDescriptor> = emptyList()
+            override suspend fun isReferenced(fileId: FileId): Boolean = false
             override suspend fun stored(): List<FileDescriptor> = emptyList()
         }
         val svc = DefaultOutgoingAttachments(
@@ -597,7 +598,6 @@ class OutgoingAttachmentsTest {
             raced,
             files,
             NoopCarrier(),
-            DefaultMessageRepository(db),
             MutableStateFlow(OrchestratorConfig()),
         )
         val progress = mutableListOf<Triple<Int, Long, Long>>()
@@ -916,7 +916,7 @@ class OutgoingAttachmentsTest {
         val members = listOf(AccountId("member-1"), AccountId("member-2"), AccountId("member-3"))
         val expected = ready.flatMap { attachment -> members.map { attachment.fileId to it } }
 
-        val job = launch { r.svc.startPushes(ready, members) }
+        val job = launch { r.svc.startPushes(ready.map { it.fileId }, members) }
         advanceUntilIdle()
 
         // A serial loop would have only the first pair waiting on the gate here.
@@ -948,7 +948,7 @@ class OutgoingAttachmentsTest {
         val expected = ready.flatMap { attachment -> members.map { attachment.fileId to it } }
 
         // A push that cannot start is logged; the text is already on its way and the send goes on.
-        r.svc.startPushes(ready, members)
+        r.svc.startPushes(ready.map { it.fileId }, members)
 
         assertEquals(expected.toSet(), carrier.attempted.toSet(), "a failed pair does not skip the others")
         assertEquals(expected.size, carrier.attempted.size, "each pair is attempted exactly once")

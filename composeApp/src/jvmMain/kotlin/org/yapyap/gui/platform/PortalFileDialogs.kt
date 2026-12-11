@@ -1,10 +1,13 @@
 package org.yapyap.gui.platform
 
 import org.freedesktop.dbus.DBusPath
+import org.freedesktop.dbus.Struct
 import org.freedesktop.dbus.annotations.DBusInterfaceName
 import org.freedesktop.dbus.annotations.DBusMemberName
+import org.freedesktop.dbus.annotations.Position
 import org.freedesktop.dbus.connections.impl.DBusConnection
 import org.freedesktop.dbus.interfaces.DBusInterface
+import org.freedesktop.dbus.types.UInt32
 import org.freedesktop.dbus.types.Variant
 import java.io.File
 import java.net.URI
@@ -30,6 +33,11 @@ class PortalFileDialogs private constructor(private val bus: DBusConnection) {
     /** The files the user picked; empty when cancelled. */
     suspend fun open(title: String): List<File> =
         request(mapOf("multiple" to Variant(true))) { chooser.openFile("", title, it) }
+
+    /** One file the user picked, offered only the files matching [filter]; null when cancelled. */
+    suspend fun openOne(title: String, filter: PortalFileFilter): File? =
+        request(mapOf("filters" to Variant(listOf(filter), FILTERS_SIGNATURE))) { chooser.openFile("", title, it) }
+            .firstOrNull()
 
     /** Where the user chose to save [suggestedName]; null when cancelled. */
     suspend fun save(title: String, suggestedName: String): File? =
@@ -59,3 +67,20 @@ class PortalFileDialogs private constructor(private val bus: DBusConnection) {
         }
     }
 }
+
+/** A named file filter of the portal's `filters` option: one `(sa(us))` entry, its glob patterns tagged 0. */
+class PortalFileFilter(
+    @field:Position(0) @JvmField val name: String,
+    @field:Position(1) @JvmField val patterns: List<PortalFilePattern>,
+) : Struct() {
+    constructor(name: String, globs: Collection<String>) : this(name, globs.map { PortalFilePattern(GLOB_PATTERN, it) })
+}
+
+/** One `(us)` pattern of a [PortalFileFilter]: kind 0 is a glob, 1 a MIME type. */
+class PortalFilePattern(
+    @field:Position(0) @JvmField val kind: UInt32,
+    @field:Position(1) @JvmField val pattern: String,
+) : Struct()
+
+private val GLOB_PATTERN = UInt32(0)
+private const val FILTERS_SIGNATURE = "a(sa(us))"

@@ -75,4 +75,16 @@ internal val FIELDS: List<Field> = listOf(
         readValue = { it.orchestrator.autoDownloadMaxBytes },
         writeValue = { cfg, v -> cfg.copy(orchestrator = cfg.orchestrator.copy(autoDownloadMaxBytes = v)) },
     ),
+    NumberField(
+        id = "metadataBudgetBytes",
+        title = "Profile text budget",
+        description = "Text a profile may carry beyond its name; entries that do not fit are left out. Controlled by the network.",
+        group = "Sync",
+        source = FieldSource.NETWORK,
+        unit = "bytes",
+        min = 256L,
+        max = Int.MAX_VALUE.toLong(),
+        readValue = { it.orchestrator.metadataBudgetBytes.toLong() },
+        writeValue = { cfg, v -> cfg.copy(orchestrator = cfg.orchestrator.copy(metadataBudgetBytes = v.toInt())) },
+    ),
 )

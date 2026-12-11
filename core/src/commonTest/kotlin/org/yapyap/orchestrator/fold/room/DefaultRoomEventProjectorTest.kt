@@ -29,6 +29,8 @@ import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.Invite
+import org.yapyap.protocol.envelopes.MediaEntry
+import org.yapyap.protocol.envelopes.MetadataEntry
 import org.yapyap.protocol.envelopes.RecoveryRequest
 import org.yapyap.protocol.envelopes.RoomEventPayload
 import org.yapyap.protocol.identity.AccountIdentity
@@ -153,6 +155,9 @@ private class FakeGlobalEventProjector : GlobalEventProjector {
     override suspend fun publishGrantAdmin(targetAccountId: AccountId) = error("not used")
     override suspend fun publishRemoveAdmin(targetAccountId: AccountId) = error("not used")
     override suspend fun publishRemoveAccount(targetAccountId: AccountId, successorAccountId: AccountId?) =
+        error("not used")
+
+    override suspend fun publishUpdateAccountMetadata(entries: List<MetadataEntry>, media: List<MediaEntry>) =
         error("not used")
     override suspend fun publishSetSignedPreKey(spk: SignedPreKey) = error("not used")
     override suspend fun publishRemoveDevice(targetDeviceId: PeerId) = error("not used")

@@ -22,8 +22,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
@@ -33,10 +31,9 @@ import compose.icons.fontawesomeicons.solid.Plus
 import compose.icons.fontawesomeicons.solid.Times
 import compose.icons.fontawesomeicons.solid.UserCog
 import org.jetbrains.compose.resources.StringResource
-import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
-import org.yapyap.gui.components.Avatar
 import org.yapyap.gui.components.StatusDot
+import org.yapyap.gui.components.YapAvatar
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapIconButton
@@ -53,7 +50,6 @@ import org.yapyap.protocol.RoomMemberStatus
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.desc_close_panel
 import yapyap.composeapp.generated.resources.desc_copy_room
-import yapyap.composeapp.generated.resources.member_device_count
 import yapyap.composeapp.generated.resources.member_role_admin
 import yapyap.composeapp.generated.resources.member_role_owner
 import yapyap.composeapp.generated.resources.member_you_suffix
@@ -79,8 +75,6 @@ fun RightPanel(
     onManageMember: (AccountId) -> Unit,
     modifier: Modifier = Modifier,
     onCopyRoomId: () -> Unit = {},
-    /** When set (username click in chat), shows this account's profile. */
-    focusAccountId: AccountId? = null,
 ) {
     val colors = yapColors
     val isGroup = details.isGroup()
@@ -101,14 +95,9 @@ fun RightPanel(
     Column(
         modifier.background(colors.bgApp).fillMaxHeight().width(264.dp).padding(12.dp),
     ) {
-        val focusView = focusAccountId?.let { accounts[it] }
-        val focusRole = focusAccountId?.let { id ->
-            details.members.firstOrNull { it.accountId == id }?.role
-        }
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
             BasicText(
-                if (focusView != null) focusView.displayName
-                else if (isGroup) stringResource(
+                if (isGroup) stringResource(
                     Res.string.room_members_title,
                     activeMembers.size
                 ) else stringResource(Res.string.room_profile_title),
@@ -145,16 +134,7 @@ fun RightPanel(
         }
         Spacer(Modifier.height(8.dp))
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (focusAccountId != null && focusView != null) {
-                ProfileBody(
-                    view = focusView,
-                    roomRole = focusRole,
-                    onManage = if (canManage && focusAccountId != localId) {
-                        { onManageMember(focusAccountId) }
-                    } else null,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else if (isGroup) {
+            if (isGroup) {
                 MemberList(
                     details = details,
                     accounts = accounts,
@@ -263,7 +243,7 @@ private fun MemberRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box {
-            Avatar(id, name, size = 32.dp)
+            YapAvatar(id, name, size = 32.dp)
             StatusDot(
                 view?.availability?.label?.let { it == AvailabilityLabel.ONLINE },
                 Modifier.align(Alignment.BottomEnd).size(10.dp),
@@ -309,46 +289,11 @@ fun ProfileBody(
     modifier: Modifier = Modifier,
     onManage: (() -> Unit)? = null,
 ) {
-    val colors = yapColors
     LazyColumn(modifier.fillMaxSize()) {
         item {
-            // Banner 105 dp deterministic gradient
-            Box(
-                Modifier.fillMaxWidth().height(105.dp)
-                    .clip(RoundedCornerShape(YapRadius.sm))
-                    .background(brushFor(view.accountId.id)),
-            )
-            Box(Modifier.fillMaxWidth().padding(start = 12.dp)) {
-                Box(Modifier.padding(top = 61.dp)) {
-                    Avatar(view.accountId, view.displayName, size = 80.dp)
-                }
-            }
-            Row(
-                Modifier.fillMaxWidth().padding(start = 12.dp, top = 8.dp, end = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                BasicText(
-                    view.displayName,
-                    style = yapType.headingLg.copy(color = colors.textStrong),
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                // Room membership only — the global network role is not shown here.
-                if (roomRole != null) RoleChip(roomRole)
-            }
-            BasicText(
-                availabilityText(view.availability.label),
-                style = yapType.bodySm.copy(color = colors.textDefault),
-                modifier = Modifier.padding(start = 12.dp, top = 2.dp),
-            )
-            // Device inventory lives in Settings → Devices; here just the count,
-            // like the members page ("N devices").
-            BasicText(
-                pluralStringResource(Res.plurals.member_device_count, view.devices.size, view.devices.size),
-                style = yapType.bodySm.copy(color = colors.textMuted),
-                modifier = Modifier.padding(start = 12.dp, top = 2.dp),
-            )
+            ProfileHeader(view, ringColor = yapColors.bgApp)
+            // Room membership only — the global network role is not shown here.
+            ProfileDetails(view, Modifier.padding(top = 8.dp)) { if (roomRole != null) RoleChip(roomRole) }
             // Admins manage a DM peer from the profile — the list view (with the
             // same sheet) only exists for groups.
             if (onManage != null) {
@@ -362,11 +307,4 @@ fun ProfileBody(
             }
         }
     }
-}
-
-private fun brushFor(seed: String): Brush {
-    val h = (seed.fold(0) { acc, c -> acc * 31 + c.code } and 0x7FFFFFFF) % 360
-    return Brush.linearGradient(
-        listOf(Color.hsv(h.toFloat(), 0.45f, 0.45f), Color.hsv(((h + 60) % 360).toFloat(), 0.5f, 0.3f)),
-    )
 }

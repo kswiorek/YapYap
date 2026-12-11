@@ -82,6 +82,7 @@ class ArchitectureTest {
         "roomQueries" to "orchestrator",
         "messageQueries" to "orchestrator.store",
         "messageDeliveryQueries" to "orchestrator.store",
+        "metadataQueries" to "orchestrator.store",
         "syncQueries" to "orchestrator.store",
         "cryptoQueries" to "crypto.store",
         "outboxQueries" to "routing.store",

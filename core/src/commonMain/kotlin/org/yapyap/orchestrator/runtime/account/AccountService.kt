@@ -50,4 +50,14 @@ public interface AccountService {
      * survivor. Read-only: no onboarding guard.
      */
     public suspend fun devicesAddedBy(deviceId: PeerId): List<PeerId>
+
+    /**
+     * Replace the local account's profile as a whole: the display name, the free-text fields and the
+     * avatar and background images, built from the committed profile plus [update]'s changes (an image
+     * kept stays, other committed media keys stay). A `Replace` image is imported like a message
+     * attachment. Invalid input, an image over the small-file limit and a profile that would not fit the
+     * network's text budget are refused before anything is written ([ProfileUpdateRefusal]); read the
+     * result back through `IdentityService.profile`.
+     */
+    public suspend fun updateProfile(update: ProfileUpdate): ProfileUpdateResult
 }

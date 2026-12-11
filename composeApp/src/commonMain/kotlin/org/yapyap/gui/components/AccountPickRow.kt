@@ -56,7 +56,7 @@ fun AccountPickRow(
             .padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Avatar(account.accountId, account.displayName, size = 32.dp)
+        YapAvatar(account.accountId, account.displayName, size = 32.dp)
         Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) {
             BasicText(

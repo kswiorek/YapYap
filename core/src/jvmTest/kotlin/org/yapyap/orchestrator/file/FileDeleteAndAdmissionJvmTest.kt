@@ -5,6 +5,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -20,6 +21,8 @@ import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.orchestrator.file.io.JvmFileAccess
 import org.yapyap.orchestrator.file.receive.ReceiveEngine
 import org.yapyap.orchestrator.file.receive.ReceivePaths
+import org.yapyap.orchestrator.metadata.MetadataSubject
+import org.yapyap.orchestrator.metadata.StoredMediaRef
 import org.yapyap.orchestrator.pipeline.InboundMessagePipeline
 import org.yapyap.persistence.YapYapDatabase
 import org.yapyap.persistence.openMemoryDatabase
@@ -32,6 +35,7 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.blockSizeFor
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.FileCancelReason
+import org.yapyap.protocol.envelopes.MediaRef
 import org.yapyap.routing.file.port.FileAppendResult
 import org.yapyap.routing.file.port.FileEvent
 import org.yapyap.routing.file.port.FileManifest
@@ -39,6 +43,7 @@ import org.yapyap.routing.file.port.FileOfferVerdict
 import org.yapyap.routing.file.port.FileReceiveEnd
 import org.yapyap.routing.file.port.FileRefusalReason
 import org.yapyap.testfixtures.FakeClock
+import org.yapyap.testfixtures.FakeMetadataRepository
 import org.yapyap.testfixtures.NoopFileCarrier
 import org.yapyap.testfixtures.TestFileIds
 import org.yapyap.testfixtures.epochSeconds
@@ -98,6 +103,7 @@ class FileDeleteAndAdmissionJvmTest {
         backend: Backend? = null,
         config: OrchestratorConfig = OrchestratorConfig(),
         access: FileAccess = files,
+        media: FakeMetadataRepository = FakeMetadataRepository(),
     ): Harness {
         val b = backend ?: newBackend()
         val clock = FakeClock(epochSeconds(10_000L))
@@ -131,6 +137,9 @@ class FileDeleteAndAdmissionJvmTest {
             pipeline = pipeline,
             receiveEvents = engine.receiveEvents,
             config = configFlow,
+            media = media,
+            mediaChanges = emptyFlow(),
+            mediaMaxBytes = MutableStateFlow(Long.MAX_VALUE),
             clock = clock,
             timeSource = TestTimeSource(),
         )
@@ -165,6 +174,34 @@ class FileDeleteAndAdmissionJvmTest {
         assertEquals(listOf(manifest.fileId to false), h.carrier.started, "the automatic pull waits the push window")
         assertIs<FileOfferVerdict.Accept>(h.engine.checkOffer(manifest))
         assertEquals(FileReceiveStatus.IN_FLIGHT, h.receives.find(manifest.fileId)?.status)
+        h.coordinator.stop()
+    }
+
+    @Test
+    fun offerForHotMedia_isRefusedUntilTheMediaPullOpensItsRow() = runTest {
+        val media = FakeMetadataRepository()
+        val h = harness(media = media)
+        val manifest = manifestFor(bytesFor(4096))
+        val owner = AccountId("media-owner")
+        val subject = MetadataSubject.Account(owner)
+        media.replace(
+            subject, RoomId.GLOBAL, emptyList(),
+            listOf(
+                StoredMediaRef(
+                    subject, RoomId.GLOBAL, "avatar",
+                    MediaRef(manifest.fileId, "image/png", manifest.totalBytes, null),
+                ),
+            ),
+        )
+
+        assertIs<FileOfferVerdict.Refuse>(h.engine.checkOffer(manifest), "a pushed OFFER with no pull row is unwanted")
+
+        h.coordinator.start(this)
+        runCurrent()
+
+        assertEquals(PendingFilePullStatus.PENDING, h.pulls.find(manifest.fileId)?.status)
+        assertEquals(setOf(manifest.fileId to false), h.carrier.started.toSet())
+        assertIs<FileOfferVerdict.Accept>(h.engine.checkOffer(manifest))
         h.coordinator.stop()
     }
 

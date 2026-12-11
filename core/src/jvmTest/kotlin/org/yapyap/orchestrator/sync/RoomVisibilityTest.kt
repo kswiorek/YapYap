@@ -29,6 +29,7 @@ import org.yapyap.routing.message.FakePendingSyncRepository
 import org.yapyap.testfixtures.FakeCoverage
 import org.yapyap.testfixtures.FakeDescriptors
 import org.yapyap.testfixtures.FakeLocalIdentity
+import org.yapyap.testfixtures.FakeMetadataRepository
 import org.yapyap.testfixtures.FakeReceives
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.AfterTest
@@ -226,6 +227,8 @@ class RoomVisibilityTest {
             descriptors = descriptors,
             localIdentity = FakeLocalIdentity(active),
             coverage = FakeCoverage(),
+            media = FakeMetadataRepository(),
+            rooms = rooms,
         )
 
         fun syncReq(missing: List<MessageId>): SyncPayload.Request = SyncPayload.Request(

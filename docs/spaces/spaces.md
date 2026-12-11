@@ -148,9 +148,11 @@ does the work — "treat them like normal attachments, but on the global room":
       GUI's image decoding bounds pixel dimensions itself (`pixelSize` is a layout hint, not a
       promise). The import-side cap stays as the honest client's behaviour.
     - Push is legal because hot keys are **hard-capped at the small-file limit at import**
-      (larger files are refused; the GUI resizes/crops client-side) and small files auto-accept
-      on receive — the receive engine's auto-download bypass admits a pushed OFFER for an
-      unknown small file with no pending pull. The pushed OFFER and the fold-commit pull row
+      (larger files are refused; the GUI resizes/crops client-side). There is no auto-download
+      bypass: a pushed OFFER is admitted only when the receiver already holds a pull row for that
+      file, and the fold commit of the metadata event creates that row. An OFFER with no pull row is
+      refused (`FILE_OFFER_UNWANTED`, not retryable) and the pull leg fetches the file from the author
+      or any GLOBAL member, exactly as for message attachments. The pushed OFFER and the fold-commit pull row
       race benignly — the bytes dedup by file id; completion clears the pull row through the
       coordinator's existing `FileReceiveEvent.Ready` cleanup (checked in the implementation
       round). A
@@ -165,6 +167,9 @@ does the work — "treat them like normal attachments, but on the global room":
   one: serve a resource file iff the file is in the *committed* `media_refs` with scope room
   R and the requester is an ACTIVE member of R — hot or cold key alike (I2).
   Superseded file ids sit in nobody's committed state, so nothing can chase them.
+  Accepted residual: a member may name any file id as its media, including an image attachment of a private
+  room it can read. File ids are content hashes, so this equals re-uploading those bytes as its avatar, which no
+  provenance rule can prevent; it is the same residual as re-posting the file.
 - **Persistence & recovery:** the bytes live in the file store like any attachment; a fresh
   device (including a recovered one) pulls its own avatar from own-account siblings or any
   holder. Residual, accepted: if nobody ever fetched it and no sibling device exists, the

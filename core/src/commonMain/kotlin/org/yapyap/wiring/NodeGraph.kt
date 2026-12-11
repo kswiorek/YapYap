@@ -3,6 +3,8 @@ package org.yapyap.wiring
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.filterIsInstance
+import kotlinx.coroutines.flow.map
 import kotlinx.io.files.Path
 import org.yapyap.crypto.e2ee.CryptoPeerLocks
 import org.yapyap.crypto.e2ee.maintenance.CryptoMaintenance
@@ -38,9 +40,11 @@ import org.yapyap.orchestrator.file.DefaultFileRequestSource
 import org.yapyap.orchestrator.file.DefaultFileStore
 import org.yapyap.orchestrator.file.DefaultOutgoingAttachments
 import org.yapyap.orchestrator.file.DefaultPendingFilePullStore
+import org.yapyap.orchestrator.file.MediaPush
 import org.yapyap.orchestrator.file.receive.ReceiveEngine
 import org.yapyap.orchestrator.file.receive.ReceivePaths
 import org.yapyap.orchestrator.fold.global.DefaultGlobalEventProjector
+import org.yapyap.orchestrator.fold.global.IdentityStateChange
 import org.yapyap.orchestrator.fold.room.DefaultRoomEventProjector
 import org.yapyap.orchestrator.maintenance.MaintenanceScheduler
 import org.yapyap.orchestrator.onboarding.DefaultOnboardingProvider
@@ -53,6 +57,7 @@ import org.yapyap.orchestrator.runtime.identity.SignedPreKeyPublisher
 import org.yapyap.orchestrator.store.DefaultCausalHoldRepository
 import org.yapyap.orchestrator.store.DefaultMessageDeliveryRepository
 import org.yapyap.orchestrator.store.DefaultMessageRepository
+import org.yapyap.orchestrator.store.DefaultMetadataRepository
 import org.yapyap.orchestrator.store.DefaultPendingSyncRepository
 import org.yapyap.orchestrator.store.DefaultRoomRepository
 import org.yapyap.orchestrator.store.MessageReprojector
@@ -161,6 +166,7 @@ internal class NodeGraph(
     private val filePullAttemptStore = DefaultFilePullAttemptStore(database)
     private val fileDescriptorStore = DefaultFileDescriptorStore(database)
     private val fileReceiveStore = DefaultFileReceiveStore(database)
+    private val metadataRepository = DefaultMetadataRepository(database)
     private val fileAccess = platform.fileAccess()
     private val fileStore = DefaultFileStore(
         descriptors = fileDescriptorStore,
@@ -196,6 +202,8 @@ internal class NodeGraph(
         descriptors = fileDescriptorStore,
         localIdentity = localIdentity,
         coverage = fileReceiveEngine,
+        media = metadataRepository,
+        rooms = roomRepository,
     )
 
     // Crypto and envelope protection
@@ -287,6 +295,16 @@ internal class NodeGraph(
     // Global control plane: sole writer of chain-derived identity columns. Owns the GLOBAL
     // room fold (boot + every ingest trigger) and the publish path used by the sponsor
     // service, the recovery responder, and setup.
+    // Outgoing attachments: import + classification + pushes (message attachments and profile media), owned by the file service.
+    private val outgoingAttachments = DefaultOutgoingAttachments(
+        fileStore = fileStore,
+        descriptors = fileDescriptorStore,
+        access = fileAccess,
+        fileCarrier = router.files,
+        config = config.orchestratorConfig,
+    )
+
+    private val mediaPush = MediaPush(outgoingAttachments, roomRepository, localIdentity)
     private val globalEventProjector = DefaultGlobalEventProjector(
         dagEngine = dagEngine,
         pipeline = pipeline,
@@ -297,6 +315,9 @@ internal class NodeGraph(
         roomRepository = roomRepository,
         messageCarrier = router.messages,
         cryptoProvider = crypto,
+        metadata = metadataRepository,
+        config = config.orchestratorConfig,
+        mediaPush = mediaPush,
     )
 
     // Maintenance (after the projector: signed-prekey rotation publishes through it)
@@ -356,6 +377,11 @@ internal class NodeGraph(
         pipeline = pipeline,
         receiveEvents = fileReceiveEngine.receiveEvents,
         config = config.orchestratorConfig,
+        media = metadataRepository,
+        mediaChanges = globalEventProjector.stateChanges
+            .filterIsInstance<IdentityStateChange.AccountMetadataChanged>()
+            .map { },
+        mediaMaxBytes = config.smallFileMaxBytes,
         clock = clock,
     )
 
@@ -400,16 +426,6 @@ internal class NodeGraph(
         localDeviceType = bootConfig.localDeviceType,
     )
 
-    // Outgoing attachments: import + classification + pushes, owned by the file service.
-    private val outgoingAttachments = DefaultOutgoingAttachments(
-        fileStore = fileStore,
-        descriptors = fileDescriptorStore,
-        access = fileAccess,
-        fileCarrier = router.files,
-        messages = messageRepository,
-        config = config.orchestratorConfig,
-    )
-
     override val runtime: DefaultOrchestratorRuntime? =
         if (bootConfig.mode != NodeMode.FULL_CLIENT) null else DefaultOrchestratorRuntime(
             dagEngine = dagEngine,
@@ -445,6 +461,8 @@ internal class NodeGraph(
             fileChanges = listOf(fileDescriptorStore, fileReceiveStore, pendingFilePullStore),
             fileControl = filePullCoordinator,
             fileAccess = fileAccess,
+            metadata = metadataRepository,
+            smallFileMaxBytes = config.smallFileMaxBytes,
         )
 
     override val onboardingState: StateFlow<OnboardingState> get() = onboardingProvider.state

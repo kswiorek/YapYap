@@ -2,6 +2,7 @@ package org.yapyap.orchestrator.fold.global
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -17,14 +18,19 @@ import org.yapyap.crypto.keys.SigningPrivateKey
 import org.yapyap.crypto.primitives.CryptoProvider
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.crypto.signature.SignatureProvider
+import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.DefaultDagEngine
 import org.yapyap.orchestrator.dag.IngestResult
 import org.yapyap.orchestrator.dag.VerificationState
+import org.yapyap.orchestrator.file.MediaPush
 import org.yapyap.orchestrator.identity.IdentityReader
+import org.yapyap.orchestrator.metadata.MetadataSubject
+import org.yapyap.orchestrator.metadata.StoredMediaRef
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.AccountRole
 import org.yapyap.protocol.ByteWriter
 import org.yapyap.protocol.DeviceType
+import org.yapyap.protocol.FileId
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
@@ -33,6 +39,9 @@ import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.GlobalEventPayload
 import org.yapyap.protocol.envelopes.Invite
+import org.yapyap.protocol.envelopes.MediaEntry
+import org.yapyap.protocol.envelopes.MediaRef
+import org.yapyap.protocol.envelopes.MetadataEntry
 import org.yapyap.protocol.envelopes.accountSignedDeviceBindingBytes
 import org.yapyap.protocol.envelopes.encodeNode
 import org.yapyap.protocol.identity.AccountIdentity
@@ -48,10 +57,12 @@ import org.yapyap.routing.router.DeviceRouteStore
 import org.yapyap.testfixtures.FakeCausalHoldRepository
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeMessageRepository
+import org.yapyap.testfixtures.FakeMetadataRepository
 import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.InMemoryIdentityStore
 import org.yapyap.testfixtures.InMemoryKeyStore
 import org.yapyap.testfixtures.NoopMessageCarrier
+import org.yapyap.testfixtures.RecordingOutgoingAttachments
 import org.yapyap.testfixtures.TestIdentityStack
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.random.Random
@@ -291,6 +302,9 @@ private class Harness(
     val router = RecordingProjectorRouter()
     val clock = FakeClock(epochSeconds(9_000L))
     val seen = mutableListOf<IdentityStateChange>()
+    val metadata = FakeMetadataRepository()
+    val attachments = RecordingOutgoingAttachments()
+    val config = MutableStateFlow(OrchestratorConfig())
 
     val identities = TestIdentities()
     private val signer = KeyedSignatureProvider(crypto)
@@ -316,6 +330,9 @@ private class Harness(
         roomRepository = roomRepo,
         messageCarrier = router,
         cryptoProvider = crypto,
+        metadata = metadata,
+        config = config,
+        mediaPush = MediaPush(attachments, roomRepo, identities),
     )
 
     init {
@@ -2681,5 +2698,202 @@ class DefaultGlobalEventProjectorTest {
         assertEquals(SignedPreKeyStatus.RETIRED, byId.getValue(initial.id).status)
         assertEquals(SignedPreKeyStatus.ACTIVE, byId.getValue(rotated.id).status)
         assertEquals(rotated.id, h.identityRepo.getActiveSignedPreKeyForDevice(h.oldPhone.deviceId)?.id)
+    }
+
+    private fun avatarRef(): MediaRef = MediaRef(FileId("c".repeat(64)), "image/png", 100L, null)
+
+    private suspend fun Harness.publishMetadata(
+        entries: List<MetadataEntry>,
+        media: List<MediaEntry> = emptyList(),
+        at: Long = 11_000L,
+    ) {
+        become(oldPhone, admin = false)
+        tickTo(at)
+        projector.publishUpdateAccountMetadata(entries, media)
+    }
+
+    @Test
+    fun commit_metadataNode_writesNameEntriesAndMedia() = runTest {
+        val h = newHarness()
+        h.startIn(backgroundScope)
+        h.genesis()
+        runCurrent()
+
+        h.publishMetadata(
+            entries = listOf(MetadataEntry("name", "Ada L."), MetadataEntry("bio", "hello")),
+            media = listOf(MediaEntry("avatar", avatarRef())),
+        )
+        runCurrent()
+
+        val subject = MetadataSubject.Account(h.account.accountId)
+        assertEquals("Ada L.", h.identityRepo.getAccountIdentity(h.account.accountId)?.displayName)
+        assertEquals(listOf(MetadataEntry("bio", "hello")), h.metadata.entriesOf(subject))
+        assertEquals(
+            listOf(StoredMediaRef(subject, RoomId.GLOBAL, "avatar", avatarRef())),
+            h.metadata.mediaOf(subject),
+        )
+    }
+
+    @Test
+    fun commit_metadataOverBudget_dropsWholeEntries() = runTest {
+        val h = newHarness()
+        h.config.value = OrchestratorConfig(metadataBudgetBytes = 16)
+        h.startIn(backgroundScope)
+        h.genesis()
+        runCurrent()
+
+        h.publishMetadata(
+            listOf(
+                MetadataEntry("name", "Ada"),
+                MetadataEntry("a", "x".repeat(40)),
+                MetadataEntry("b", "short"),
+            ),
+        )
+        runCurrent()
+
+        assertEquals(
+            listOf(MetadataEntry("b", "short")),
+            h.metadata.entriesOf(MetadataSubject.Account(h.account.accountId)),
+        )
+    }
+
+    @Test
+    fun commit_noMetadataNode_keepsAddAccountNameAndNoRows() = runTest {
+        val h = newHarness()
+        h.startIn(backgroundScope)
+        h.genesis()
+        runCurrent()
+
+        val subject = MetadataSubject.Account(h.account.accountId)
+        assertEquals(h.account.displayName, h.identityRepo.getAccountIdentity(h.account.accountId)?.displayName)
+        assertTrue(h.metadata.entriesOf(subject).isEmpty())
+        assertTrue(h.metadata.mediaOf(subject).isEmpty())
+        assertTrue(h.seen.none { it is IdentityStateChange.AccountMetadataChanged })
+    }
+
+    @Test
+    fun commit_metadataNodeChange_emitsAccountMetadataChangedOncePerChange() = runTest {
+        val h = newHarness()
+        h.startIn(backgroundScope)
+        h.genesis()
+        runCurrent()
+
+        h.publishMetadata(listOf(MetadataEntry("name", "One")))
+        runCurrent()
+        h.publishMetadata(listOf(MetadataEntry("name", "Two")), at = 12_000L)
+        runCurrent()
+
+        assertEquals(
+            listOf(
+                IdentityStateChange.AccountMetadataChanged(h.account.accountId),
+                IdentityStateChange.AccountMetadataChanged(h.account.accountId),
+            ),
+            h.seen.filterIsInstance<IdentityStateChange.AccountMetadataChanged>(),
+        )
+    }
+
+    @Test
+    fun commit_nothingMetadataRelatedChanged_doesNotReplaceRows() = runTest {
+        val h = newHarness()
+        val initial = spkFor(h.crypto, h.oldPhone)
+        h.identityRepo.insertLocalAccount(toAccountRecord(h.account), AccountRole.OWNER, provisional = false)
+        h.identityRepo.insertLocalDevice(
+            h.account.accountId,
+            toDeviceRecord(h.oldPhone).copy(signedPreKey = initial),
+            provisional = false,
+        )
+        h.startIn(backgroundScope)
+        h.genesis()
+        runCurrent()
+        h.publishMetadata(listOf(MetadataEntry("name", "One")))
+        runCurrent()
+        val replacesBefore = h.metadata.replaceCount
+
+        val rotated = rotatedSpkFor(h.crypto, h.oldPhone)
+        h.identityRepo.insertPendingSignedPreKey(rotated, epochSeconds(11_500L))
+        h.tickTo(12_000L)
+        h.projector.publishSetSignedPreKey(rotated)
+        runCurrent()
+
+        assertEquals(replacesBefore, h.metadata.replaceCount)
+    }
+
+    @Test
+    fun commit_budgetChange_rewritesRowsAndEmitsMetadataChanged() = runTest {
+        val h = newHarness()
+        val initial = spkFor(h.crypto, h.oldPhone)
+        h.identityRepo.insertLocalAccount(toAccountRecord(h.account), AccountRole.OWNER, provisional = false)
+        h.identityRepo.insertLocalDevice(
+            h.account.accountId,
+            toDeviceRecord(h.oldPhone).copy(signedPreKey = initial),
+            provisional = false,
+        )
+        h.config.value = OrchestratorConfig(metadataBudgetBytes = 16)
+        h.startIn(backgroundScope)
+        h.genesis()
+        runCurrent()
+        h.publishMetadata(listOf(MetadataEntry("name", "Ada"), MetadataEntry("a", "x".repeat(40))))
+        runCurrent()
+        val subject = MetadataSubject.Account(h.account.accountId)
+        assertTrue(h.metadata.entriesOf(subject).isEmpty())
+        h.seen.clear()
+
+        h.config.value = OrchestratorConfig(metadataBudgetBytes = 100)
+        val rotated = rotatedSpkFor(h.crypto, h.oldPhone)
+        h.identityRepo.insertPendingSignedPreKey(rotated, epochSeconds(11_500L))
+        h.tickTo(12_000L)
+        h.projector.publishSetSignedPreKey(rotated)
+        runCurrent()
+
+        assertEquals(listOf(MetadataEntry("a", "x".repeat(40))), h.metadata.entriesOf(subject))
+        assertEquals(
+            listOf(IdentityStateChange.AccountMetadataChanged(h.account.accountId)),
+            h.seen.filterIsInstance<IdentityStateChange.AccountMetadataChanged>(),
+        )
+    }
+
+    @Test
+    fun commit_bootBaseline_staysSilentOnStoredMetadata() = runTest {
+        val h = newHarness()
+        h.startIn(backgroundScope)
+        h.genesis()
+        runCurrent()
+        h.publishMetadata(listOf(MetadataEntry("name", "One")))
+        runCurrent()
+
+        val rebooted = Harness(h.crypto, h.account, h.oldPhone)
+        for (row in h.messageRepo.findAllInRoom(RoomId.GLOBAL)) {
+            rebooted.messageRepo.insert(row.payload, row.isOrphaned, row.ancestryComplete, VerificationState.PENDING)
+            for (parent in row.payload.prevIds) rebooted.messageRepo.insertParent(row.payload.messageId, parent)
+        }
+        rebooted.startIn(backgroundScope)
+        runCurrent()
+
+        assertEquals("One", rebooted.identityRepo.getAccountIdentity(h.account.accountId)?.displayName)
+        assertTrue(rebooted.seen.none { it is IdentityStateChange.AccountMetadataChanged })
+    }
+
+    @Test
+    fun publishUpdateAccountMetadata_pushesHotMediaToOtherActiveMembers() = runTest {
+        val h = newHarness()
+        h.startIn(backgroundScope)
+        h.genesis()
+        runCurrent()
+        val other = AccountId("other-member")
+        h.roomRepo.upsertMember(RoomId.GLOBAL, other, org.yapyap.protocol.RoomMemberRole.MEMBER)
+
+        h.publishMetadata(
+            entries = listOf(MetadataEntry("name", "Ada")),
+            media = listOf(MediaEntry("avatar", avatarRef())),
+        )
+        runCurrent()
+
+        assertEquals(listOf(avatarRef().fileId to other), h.attachments.pushes)
+        assertEquals(
+            1,
+            h.messageRepo.findAllInRoom(RoomId.GLOBAL).count {
+                (it.payload as? DagPayload.GlobalEvent)?.decodeEvent() is GlobalEventPayload.UpdateAccountMetadata
+            },
+        )
     }
 }

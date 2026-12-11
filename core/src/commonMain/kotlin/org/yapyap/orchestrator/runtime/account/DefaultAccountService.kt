@@ -1,18 +1,36 @@
 package org.yapyap.orchestrator.runtime.account
 
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
 import org.yapyap.crypto.identity.IdentityProvisioning
 import org.yapyap.crypto.identity.LocalIdentity
 import org.yapyap.orchestrator.OnboardingState
+import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.DagException
+import org.yapyap.orchestrator.file.OutgoingAttachments
+import org.yapyap.orchestrator.file.PrepareResult
+import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.identity.IdentityReader
+import org.yapyap.orchestrator.metadata.MetadataSubject
+import org.yapyap.orchestrator.metadata.PROFILE_IMAGE_MIME_TYPES
+import org.yapyap.orchestrator.metadata.admitWithinBudget
 import org.yapyap.orchestrator.onboarding.isWaitingOnboarding
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventOutcome
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
+import org.yapyap.orchestrator.runtime.message.PickedFile
+import org.yapyap.orchestrator.runtime.message.SendRefusal
+import org.yapyap.orchestrator.store.MetadataReader
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.MediaEntry
+import org.yapyap.protocol.envelopes.MediaRef
+import org.yapyap.protocol.envelopes.MetadataBounds
+import org.yapyap.protocol.envelopes.MetadataEntry
+import org.yapyap.protocol.envelopes.hasEntryShapeProblems
 
 /**
  * Self-service control plane (GUI-facing remove-own-device / remove-this-device /
@@ -32,6 +50,11 @@ internal class DefaultAccountService(
     private val identityReader: IdentityReader,
     private val identityProvisioning: IdentityProvisioning,
     private val onboardingState: StateFlow<OnboardingState>,
+    private val metadata: MetadataReader,
+    private val attachments: OutgoingAttachments,
+    private val fileAccess: FileAccess,
+    private val smallFileMaxBytes: StateFlow<Long>,
+    private val orchestratorConfig: StateFlow<OrchestratorConfig>,
 ) : AccountService {
 
     override suspend fun removeOwnDevice(deviceId: PeerId, recoveryKey: String?): GlobalEventOutcome {
@@ -120,6 +143,98 @@ internal class DefaultAccountService(
 
     override suspend fun devicesAddedBy(deviceId: PeerId): List<PeerId> =
         projector.activeDevicesAddedBy(deviceId)
+
+    override suspend fun updateProfile(update: ProfileUpdate): ProfileUpdateResult {
+        if (isOnboardingActive()) return refused(ProfileUpdateRefusal.NotReady)
+        val entries = listOf(MetadataEntry(MetadataBounds.NAME_KEY, update.displayName)) +
+                update.fields.map { (key, value) -> MetadataEntry(key, value) }
+        validateText(entries)?.let { return refused(it) }
+
+        val changes =
+            mapOf(MetadataBounds.AVATAR_KEY to update.avatar, MetadataBounds.BACKGROUND_KEY to update.background)
+        val replacements =
+            changes.mapNotNull { (key, change) -> (change as? ProfileImageChange.Replace)?.let { key to it.file } }
+        replacements.forEach { (_, file) -> imageRefusal(file)?.let { return refused(it) } }
+
+        val imported = importImages(replacements)
+        val prepared = imported.prepared
+        if (imported is ImageImport.Failed) {
+            releasePrepared(prepared)
+            return refused(imported.refusal)
+        }
+        val kept = metadata.mediaOf(MetadataSubject.Account(localIdentity.getLocalAccountId()))
+            .filter { changes[it.key] == null || changes[it.key] == ProfileImageChange.Keep }
+            .map { MediaEntry(it.key, it.ref) }
+        val media = kept + (imported as ImageImport.Done).entries
+
+        try {
+            projector.publishUpdateAccountMetadata(entries, media)
+        } catch (_: DagException.FrontierUnavailable) {
+            releasePrepared(prepared)
+            return refused(ProfileUpdateRefusal.NotReady)
+        } catch (e: Exception) {
+            releasePrepared(prepared)
+            throw e
+        }
+        withContext(NonCancellable) { attachments.confirm(prepared) }
+        return ProfileUpdateResult.Published
+    }
+
+    private fun refused(reason: ProfileUpdateRefusal) = ProfileUpdateResult.Refused(reason)
+
+    /**
+     * The honest-client text checks, mirroring what the fold would otherwise drop silently. The name never
+     * counts against the budget; the fields are refused when the commit would drop any of them.
+     */
+    private fun validateText(entries: List<MetadataEntry>): ProfileUpdateRefusal? {
+        if (entries.take(1).hasEntryShapeProblems(allowNullValues = false)) return ProfileUpdateRefusal.InvalidName
+        val fields = entries.drop(1)
+        if (fields.any { it.key == MetadataBounds.NAME_KEY } || fields.hasEntryShapeProblems(allowNullValues = false)) {
+            return ProfileUpdateRefusal.InvalidFieldKey
+        }
+        val admitted = admitWithinBudget(fields, orchestratorConfig.value.metadataBudgetBytes)
+        return ProfileUpdateRefusal.FieldsOverBudget.takeIf { admitted.size < fields.size }
+    }
+
+    private suspend fun imageRefusal(file: PickedFile): ProfileUpdateRefusal? {
+        if (file.mimeType !in PROFILE_IMAGE_MIME_TYPES) return ProfileUpdateRefusal.ImageUnreadable
+        val size = fileAccess.size(file.source) ?: return ProfileUpdateRefusal.ImageUnreadable
+        return ProfileUpdateRefusal.ImageTooLarge.takeIf { size > smallFileMaxBytes.value }
+    }
+
+    /** Imports [replacements] through the attachment path; whatever it pinned is in the result either way. */
+    private suspend fun importImages(replacements: List<Pair<String, PickedFile>>): ImageImport {
+        if (replacements.isEmpty()) return ImageImport.Done(emptyList(), emptyList())
+        val results = attachments.prepare(replacements.map { it.second }) { _, _, _ -> }
+        val prepared = results.filterIsInstance<PrepareResult.Prepared>().map { it.attachment }
+        results.filterIsInstance<PrepareResult.Refused>().firstOrNull()?.let { failure ->
+            val refusal = when (failure.refusal) {
+                SendRefusal.NoSpace -> ProfileUpdateRefusal.NoSpace
+                SendRefusal.FileUnreadable, SendRefusal.SendFailed, SendRefusal.NotMember,
+                SendRefusal.TooLarge, SendRefusal.HistoryIncomplete -> ProfileUpdateRefusal.ImageUnreadable
+            }
+            return ImageImport.Failed(prepared, refusal)
+        }
+        val entries = replacements.zip(prepared) { (key, _), attachment ->
+            val mimeType =
+                attachment.mimeType ?: return ImageImport.Failed(prepared, ProfileUpdateRefusal.ImageUnreadable)
+            MediaEntry(key, MediaRef(attachment.fileId, mimeType, attachment.totalBytes, attachment.pixelSize))
+        }
+        return ImageImport.Done(prepared, entries)
+    }
+
+    /** The outcome of importing the replaced images; [prepared] holds every file pinned, to be confirmed or released. */
+    private sealed interface ImageImport {
+        val prepared: List<DagPayload.Attachment>
+
+        class Done(override val prepared: List<DagPayload.Attachment>, val entries: List<MediaEntry>) : ImageImport
+
+        class Failed(override val prepared: List<DagPayload.Attachment>, val refusal: ProfileUpdateRefusal) :
+            ImageImport
+    }
+
+    private suspend fun releasePrepared(prepared: List<DagPayload.Attachment>) =
+        withContext(NonCancellable) { attachments.release(prepared) }
 
     /**
      * The last-device recovery-key gate: null when the target is not the account's last

@@ -190,4 +190,9 @@ public data class AccountId(
     init {
         require(id.isNotBlank()) { "AccountId cannot be blank" }
     }
+
+    /**
+     * Placeholder display name until the first GLOBAL fold commit overwrites it (recovery from a `YYR2` code).
+     */
+    internal fun shortForm(): String = id.take(8)
 }

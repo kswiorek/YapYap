@@ -2727,15 +2727,12 @@ private class FakeOutgoingAttachments(
         released += attachments
     }
 
-    override suspend fun startPushes(
-        attachments: List<DagPayload.Attachment>,
-        members: Collection<AccountId>,
-    ) {
+    override suspend fun startPushes(fileIds: Collection<FileId>, members: Collection<AccountId>) {
         calls += "startPushes"
         onStartPushes?.invoke()
         // Like the real service, hand every attachment to the carrier; the router no-ops a
         // large file's push (pull-only) above the network's small-file limit.
-        for ((fileId, _, _, _) in attachments) {
+        for (fileId in fileIds) {
             for (m in members) pushed += fileId to m
         }
     }
