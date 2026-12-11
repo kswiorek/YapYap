@@ -12,7 +12,7 @@ import org.yapyap.protocol.envelopes.RoomEventPayload
  * every row projected below it (docs/message-storage.md §4). The reprojection also rewrites `payload_type`, so a
  * node stored with the local-only UNSUPPORTED type gets its real type once this version can read it.
  */
-internal const val CURRENT_PROJECTION_VERSION: Int = 2
+internal const val CURRENT_PROJECTION_VERSION: Int = 3
 
 /**
  * The text of one `message_fts` row (docs/message-storage.md §5), already [MessageSearchQuery.fold]ed;
@@ -37,6 +37,10 @@ internal data class MessageProjection(
     val threadRoot: MessageId?,
     val threadName: String?,
     val attachments: List<DagPayload.Attachment>,
+    /** A reaction's or pin's target, mirrored for the marks projection; null for every other node. */
+    val markTarget: MessageId?,
+    /** A reaction's key, mirrored for the marks projection; `""` for a pin; null for every other node. */
+    val markKey: String?,
 ) {
     /** The message's search row; null for nodes that are not searchable text (events, unreadable nodes). */
     val searchDocument: SearchDocument? =
@@ -57,6 +61,8 @@ internal data class MessageProjection(
                 threadRoot = payload.threadRoot,
                 threadName = payload.threadName,
                 attachments = payload.attachments,
+                markTarget = null,
+                markKey = null,
             )
 
             is DagPayload.Opaque -> withoutBody(DecodeState.UNREADABLE)
@@ -79,6 +85,13 @@ internal data class MessageProjection(
             )
 
             is DagPayload.Call -> withoutBody(DecodeState.DECODED)
+
+            is DagPayload.Reaction -> withoutBody(DecodeState.DECODED).copy(
+                markTarget = payload.target,
+                markKey = payload.key
+            )
+
+            is DagPayload.Pin -> withoutBody(DecodeState.DECODED).copy(markTarget = payload.target, markKey = "")
         }
 
         private fun withoutBody(decodeState: DecodeState) = MessageProjection(
@@ -88,6 +101,8 @@ internal data class MessageProjection(
             threadRoot = null,
             threadName = null,
             attachments = emptyList(),
+            markTarget = null,
+            markKey = null,
         )
     }
 }

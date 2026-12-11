@@ -223,4 +223,81 @@ class DecodeBoundsTest {
 
         assertEveryBadCountFails(node.encode(), countOffset) { DagPayload.decode(it) }
     }
+
+    @Test
+    fun reactionDecode_sixtyFiveByteKey_fails() {
+        val header = DagPayload.Reaction(
+            messageId = id(),
+            roomId = RoomId(Uuid.random()),
+            senderAccountId = AccountId("author-account"),
+            authorDeviceId = PeerId("author-device"),
+            prevIds = listOf(id()),
+            createdAt = epochSeconds(1_700_000_042L),
+            target = id(),
+            key = "k",
+            op = MarkOp.ADD,
+            authorSignature = byteArrayOf(1, 2, 3),
+        )
+        val body = ByteWriter(128).apply {
+            writeMessageId(id())
+            writeString("k".repeat(MAX_REACTION_KEY_BYTES + 1))
+            writeByte(MarkOp.ADD.wireValue)
+            writeShort(0)
+        }.toByteArray()
+
+        assertFailsWith<IllegalArgumentException> {
+            DagPayload.decode(
+                header.encodeNode(
+                    DagPayload.CURRENT_BODY_VERSION,
+                    body
+                )
+            )
+        }
+    }
+
+    @Test
+    fun markDecode_unknownOp_fails() {
+        val reaction = DagPayload.Reaction(
+            messageId = id(),
+            roomId = RoomId(Uuid.random()),
+            senderAccountId = AccountId("author-account"),
+            authorDeviceId = PeerId("author-device"),
+            prevIds = listOf(id()),
+            createdAt = epochSeconds(1_700_000_042L),
+            target = id(),
+            key = "k",
+            op = MarkOp.ADD,
+            authorSignature = byteArrayOf(1, 2, 3),
+        )
+        val pin = DagPayload.Pin(
+            messageId = id(),
+            roomId = RoomId(Uuid.random()),
+            senderAccountId = AccountId("author-account"),
+            authorDeviceId = PeerId("author-device"),
+            prevIds = listOf(id()),
+            createdAt = epochSeconds(1_700_000_042L),
+            target = id(),
+            op = MarkOp.ADD,
+            authorSignature = byteArrayOf(1, 2, 3),
+        )
+        val unknownOp = 3.toByte()
+        val reactionBody = ByteWriter(64).apply {
+            writeMessageId(id())
+            writeString("k")
+            writeByte(unknownOp)
+            writeShort(0)
+        }.toByteArray()
+        val pinBody = ByteWriter(32).apply {
+            writeMessageId(id())
+            writeByte(unknownOp)
+            writeShort(0)
+        }.toByteArray()
+
+        assertFailsWith<IllegalArgumentException> {
+            DagPayload.decode(reaction.encodeNode(DagPayload.CURRENT_BODY_VERSION, reactionBody))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            DagPayload.decode(pin.encodeNode(DagPayload.CURRENT_BODY_VERSION, pinBody))
+        }
+    }
 }

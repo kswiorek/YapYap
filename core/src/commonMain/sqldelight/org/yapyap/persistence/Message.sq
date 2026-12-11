@@ -6,6 +6,8 @@ import org.yapyap.protocol.RoomId;
 import org.yapyap.protocol.DagPayloadType;
 import org.yapyap.orchestrator.dag.VerificationState;
 import org.yapyap.orchestrator.dag.DecodeState;
+import org.yapyap.orchestrator.dag.MessageAuthorization;
+import org.yapyap.protocol.envelopes.MarkOp;
 import org.yapyap.protocol.PeerId;
 import org.yapyap.protocol.FileId;
 import org.yapyap.protocol.MessageId;
@@ -48,8 +50,30 @@ CREATE TABLE messages (
     -- current version are rewritten by MessageReprojector. body_text is a TEXT node's text, null otherwise.
     projection_version INTEGER NOT NULL DEFAULT 0,
     body_text TEXT,
+    -- Reaction / pin fields mirrored from the payload (MessageProjection): the node a REACTION or PIN marks and
+    -- the reaction key ('' for a pin); null for every other node.
+    mark_target TEXT AS MessageId,
+    mark_key TEXT,
+    -- Validity of a PIN node judged by the room fold; null = not applicable / not judged yet.
+    authorization TEXT AS MessageAuthorization,
     FOREIGN KEY (room_id) REFERENCES rooms(room_id)
 );
+
+-- One winner per (room, target, key, author) among the REACTION nodes and per (room, target) among the PIN nodes
+-- (docs/spaces/spaces.md I21): the maximal node by ancestry, highest message id breaking ties. A pin row's author
+-- is the winning node's. Rebuildable from `messages`.
+CREATE TABLE message_reactions (
+    room_id TEXT AS RoomId NOT NULL,
+    target_id TEXT AS MessageId NOT NULL,
+    payload_type TEXT AS DagPayloadType NOT NULL,   -- REACTION | PIN
+    mark_key TEXT NOT NULL,                         -- the reaction key; '' for a pin
+    author_account_id TEXT AS AccountId NOT NULL,
+    winner_node_id TEXT AS MessageId NOT NULL,
+    op TEXT AS MarkOp NOT NULL,                     -- the winner's op
+    PRIMARY KEY (room_id, target_id, payload_type, mark_key, author_account_id)
+);
+
+CREATE INDEX message_reactions_room_idx ON message_reactions(room_id, payload_type);
 
 -- Full-text index over the searchable text of readable TEXT nodes (docs/message-storage.md §5): the
 -- projection's own copy (MessageProjection), written with the row's other projected columns and rebuildable
@@ -90,6 +114,7 @@ CREATE INDEX messages_room_payload_order_idx ON messages(
     created_at_epoch_seconds,
     message_id
 );
+CREATE INDEX messages_room_mark_idx ON messages(room_id, mark_target);
 CREATE INDEX causal_hold_orphan_idx ON causal_hold(orphaned_message_id);
 CREATE INDEX messages_thread_display_order_idx ON messages(
     room_id,
@@ -107,9 +132,11 @@ CREATE INDEX messages_thread_display_order_idx ON messages(
 -- reachable from it. Orphans from ACTIVE authors still render (sprint-2 gap UX).
 -- The cursor always sits on a returned (renderable) row, so pagination is hole-free.
 -- The room's main chat only: messages inside a thread are read by selectRenderableThreadPageDesc.
--- KEEP IN SYNC with selectRenderablePageAsc, selectRenderableThreadPageDesc, selectRenderableThreadPageAsc,
--- selectIsRenderable, selectThreadSummaries and searchRenderable
--- (same CTE + visibility predicate; SQLDelight has no query fragments).
+-- Marks are never transcript rows (payload_type NOT IN ('REACTION', 'PIN')) and a node the room fold judged
+-- INVALID never renders (authorization IS NULL OR 'VALID').
+-- KEEP IN SYNC with selectRenderablePageAsc, selectRenderableCallNodes, selectRenderableThreadPageDesc,
+-- selectRenderableThreadPageAsc, selectIsRenderable, selectThreadSummaries, searchRenderable, selectMarksForTargets
+-- and selectPinned (same CTE + visibility predicate; SQLDelight has no query fragments).
 selectRenderablePageDesc:
 WITH RECURSIVE
 removed(account, node) AS (
@@ -126,6 +153,8 @@ SELECT m.* FROM messages m
 WHERE m.room_id = :roomId
   AND m.thread_root IS NULL
   AND m.verification_state NOT IN ('REJECTED', 'UNSUPPORTED')
+  AND (m.authorization IS NULL OR m.authorization = 'VALID')
+  AND m.payload_type NOT IN ('REACTION', 'PIN')
   AND ((:cursorCreated IS NULL AND :cursorMessageId IS NULL) OR
        (m.created_at_epoch_seconds, m.message_id) <
        (:cursorCreated, :cursorMessageId))
@@ -154,6 +183,8 @@ SELECT m.* FROM messages m
 WHERE m.room_id = :roomId
   AND m.thread_root IS NULL
   AND m.verification_state NOT IN ('REJECTED', 'UNSUPPORTED')
+  AND (m.authorization IS NULL OR m.authorization = 'VALID')
+  AND m.payload_type NOT IN ('REACTION', 'PIN')
   AND (m.created_at_epoch_seconds, m.message_id) > (:cursorCreated, :cursorMessageId)
   AND (m.sender_account_id IN (SELECT account_id FROM room_members
                                WHERE room_id = :roomId AND status = 'ACTIVE')
@@ -181,6 +212,7 @@ WHERE m.room_id = :roomId
   AND m.payload_type = 'CALL'
   AND m.decode_state = 'DECODED'
   AND m.verification_state NOT IN ('REJECTED', 'UNSUPPORTED')
+  AND (m.authorization IS NULL OR m.authorization = 'VALID')
   AND (m.sender_account_id IN (SELECT account_id FROM room_members
                                WHERE room_id = :roomId AND status = 'ACTIVE')
        OR EXISTS (SELECT 1 FROM era
@@ -205,6 +237,8 @@ SELECT m.* FROM messages m
 WHERE m.room_id = :roomId
   AND m.thread_root = :threadRoot
   AND m.verification_state NOT IN ('REJECTED', 'UNSUPPORTED')
+  AND (m.authorization IS NULL OR m.authorization = 'VALID')
+  AND m.payload_type NOT IN ('REACTION', 'PIN')
   AND ((:cursorCreated IS NULL AND :cursorMessageId IS NULL) OR
        (m.created_at_epoch_seconds, m.message_id) <
        (:cursorCreated, :cursorMessageId))
@@ -233,6 +267,8 @@ SELECT m.* FROM messages m
 WHERE m.room_id = :roomId
   AND m.thread_root = :threadRoot
   AND m.verification_state NOT IN ('REJECTED', 'UNSUPPORTED')
+  AND (m.authorization IS NULL OR m.authorization = 'VALID')
+  AND m.payload_type NOT IN ('REACTION', 'PIN')
   AND (m.created_at_epoch_seconds, m.message_id) > (:cursorCreated, :cursorMessageId)
   AND (m.sender_account_id IN (SELECT account_id FROM room_members
                                WHERE room_id = :roomId AND status = 'ACTIVE')
@@ -269,6 +305,8 @@ WHERE m.room_id = :roomId
   AND m.thread_root IS NOT NULL
   AND (:threadRoot IS NULL OR m.thread_root = :threadRoot)
   AND m.verification_state NOT IN ('REJECTED', 'UNSUPPORTED')
+  AND (m.authorization IS NULL OR m.authorization = 'VALID')
+  AND m.payload_type NOT IN ('REACTION', 'PIN')
   AND (m.sender_account_id IN (SELECT account_id FROM room_members
                                WHERE room_id = :roomId AND status = 'ACTIVE')
        OR EXISTS (SELECT 1 FROM era
@@ -306,6 +344,8 @@ WHERE message_fts MATCH :match
   AND (:roomId IS NULL OR m.room_id = :roomId)
   AND r.type NOT IN ('UNKNOWN', 'UNSUPPORTED')
   AND m.verification_state NOT IN ('REJECTED', 'UNSUPPORTED')
+  AND (m.authorization IS NULL OR m.authorization = 'VALID')
+  AND m.payload_type NOT IN ('REACTION', 'PIN')
   AND ((:cursorCreated IS NULL AND :cursorMessageId IS NULL) OR
        (m.created_at_epoch_seconds, m.message_id) <
        (:cursorCreated, :cursorMessageId))
@@ -337,6 +377,8 @@ SELECT EXISTS(
     WHERE m.room_id = :roomId
       AND m.message_id = :messageId
       AND m.verification_state NOT IN ('REJECTED', 'UNSUPPORTED')
+      AND (m.authorization IS NULL OR m.authorization = 'VALID')
+      AND m.payload_type NOT IN ('REACTION', 'PIN')
       AND (m.sender_account_id IN (SELECT account_id FROM room_members
                                    WHERE room_id = :roomId AND status = 'ACTIVE')
            OR EXISTS (SELECT 1 FROM era
@@ -362,8 +404,10 @@ INSERT OR IGNORE INTO messages (
     thread_name,
     decode_state,
     projection_version,
-    body_text
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+    body_text,
+    mark_target,
+    mark_key
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 selectMessageById:
 SELECT * FROM messages WHERE message_id = ?;
@@ -379,7 +423,8 @@ LIMIT :limit;
 
 updateProjection:
 UPDATE messages
-SET payload_type = ?, decode_state = ?, projection_version = ?, body_text = ?, reply_to = ?, thread_root = ?, thread_name = ?
+SET payload_type = ?, decode_state = ?, projection_version = ?, body_text = ?, reply_to = ?, thread_root = ?, thread_name = ?,
+    mark_target = ?, mark_key = ?
 WHERE message_id = ?;
 
 -- Chainable frontier (covering antichain): VERIFIED messages that no VERIFIED
@@ -444,6 +489,9 @@ UPDATE messages SET is_orphaned = ? WHERE message_id = ?;
 
 updateMessageAncestryComplete:
 UPDATE messages SET ancestry_complete = ? WHERE message_id = ?;
+
+updateMessageAuthorization:
+UPDATE messages SET authorization = :authorization WHERE message_id IN :messageIds;
 
 -- ---- message_parents CRUD ----
 
@@ -538,6 +586,134 @@ WHERE messages.message_id = (
     ORDER BY m.created_at_epoch_seconds, m.message_id
     LIMIT 1
 );
+
+-- ---- reactions and pins (message_reactions) ----
+
+-- The renderable winning ADDs of the given targets' reactions and pins (docs/spaces/spaces.md I21): the
+-- winner node gets the render predicate of selectRenderablePageDesc — KEEP IN SYNC — and a PIN winner also needs
+-- authorization VALID. Ordered by the winner's time, so a chip appears where its first reaction came.
+selectMarksForTargets:
+WITH RECURSIVE
+removed(account, node) AS (
+    SELECT account_id, removal_node_id FROM room_members
+    WHERE room_id = :roomId AND status = 'REMOVED' AND removal_node_id IS NOT NULL
+),
+era(account, node) AS (
+    SELECT account, node FROM removed
+    UNION
+    SELECT era.account, mp.parent_id
+    FROM message_parents mp JOIN era ON mp.message_id = era.node
+)
+SELECT mr.target_id, mr.payload_type, mr.mark_key, mr.author_account_id
+FROM message_reactions mr
+JOIN messages m ON m.message_id = mr.winner_node_id
+WHERE mr.room_id = :roomId
+  AND mr.target_id IN :targetIds
+  AND mr.op = 'ADD'
+  AND (mr.payload_type != 'PIN' OR m.authorization = 'VALID')
+  AND m.room_id = :roomId
+  AND m.verification_state NOT IN ('REJECTED', 'UNSUPPORTED')
+  AND (m.authorization IS NULL OR m.authorization = 'VALID')
+  AND (m.sender_account_id IN (SELECT account_id FROM room_members
+                               WHERE room_id = :roomId AND status = 'ACTIVE')
+       OR EXISTS (SELECT 1 FROM era
+                  WHERE era.account = m.sender_account_id AND era.node = m.message_id))
+ORDER BY m.created_at_epoch_seconds, m.message_id;
+
+-- The renderable messages the room's renderable winning pin ADDs point at, oldest pin first: the pin winner and
+-- the target both get the render predicate of selectRenderablePageDesc — KEEP IN SYNC. A PIN group spans every
+-- author, so each target has at most one row.
+selectPinned:
+WITH RECURSIVE
+removed(account, node) AS (
+    SELECT account_id, removal_node_id FROM room_members
+    WHERE room_id = :roomId AND status = 'REMOVED' AND removal_node_id IS NOT NULL
+),
+era(account, node) AS (
+    SELECT account, node FROM removed
+    UNION
+    SELECT era.account, mp.parent_id
+    FROM message_parents mp JOIN era ON mp.message_id = era.node
+)
+SELECT t.*
+FROM message_reactions mr
+JOIN messages m ON m.message_id = mr.winner_node_id
+JOIN messages t ON t.message_id = mr.target_id
+WHERE mr.room_id = :roomId
+  AND mr.payload_type = 'PIN'
+  AND mr.op = 'ADD'
+  AND m.authorization = 'VALID'
+  AND m.room_id = :roomId
+  AND m.verification_state NOT IN ('REJECTED', 'UNSUPPORTED')
+  AND (m.sender_account_id IN (SELECT account_id FROM room_members
+                               WHERE room_id = :roomId AND status = 'ACTIVE')
+       OR EXISTS (SELECT 1 FROM era
+                  WHERE era.account = m.sender_account_id AND era.node = m.message_id))
+  AND t.room_id = :roomId
+  AND t.verification_state NOT IN ('REJECTED', 'UNSUPPORTED')
+  AND (t.authorization IS NULL OR t.authorization = 'VALID')
+  AND t.payload_type NOT IN ('REACTION', 'PIN')
+  AND (t.sender_account_id IN (SELECT account_id FROM room_members
+                               WHERE room_id = :roomId AND status = 'ACTIVE')
+       OR EXISTS (SELECT 1 FROM era
+                  WHERE era.account = t.sender_account_id AND era.node = t.message_id))
+ORDER BY m.created_at_epoch_seconds, m.message_id;
+
+-- A group's winner (docs/spaces/spaces.md I21): among its nodes that still count, those no other member descends
+-- from, the highest id. A REACTION group is one author's (:senderAccountId); a PIN group spans every author (NULL).
+selectMarkGroupWinner:
+WITH RECURSIVE
+grp(id) AS (
+    SELECT message_id FROM messages
+    WHERE room_id = :roomId
+      AND (:senderAccountId IS NULL OR sender_account_id = :senderAccountId)
+      AND payload_type = :payloadType
+      AND mark_target = :markTarget
+      AND mark_key = :markKey
+      AND verification_state NOT IN ('REJECTED', 'UNSUPPORTED')
+      AND (authorization IS NULL OR authorization != 'INVALID')
+),
+below(id) AS (
+    SELECT mp.parent_id FROM message_parents mp JOIN grp ON mp.message_id = grp.id
+    UNION
+    SELECT mp.parent_id FROM message_parents mp JOIN below ON mp.message_id = below.id
+)
+SELECT message_id, sender_account_id, message_payload FROM messages
+WHERE message_id IN (SELECT id FROM grp)
+  AND message_id NOT IN (SELECT id FROM below)
+ORDER BY message_id DESC
+LIMIT 1;
+
+-- The group a REACTION / PIN row belongs to; no row for any other node or a mark without a target.
+selectMarkGroupKey:
+SELECT room_id, sender_account_id, payload_type, mark_target, mark_key FROM messages
+WHERE message_id = ?
+  AND payload_type IN ('REACTION', 'PIN')
+  AND mark_target IS NOT NULL
+  AND mark_key IS NOT NULL;
+
+selectAllMarkGroupKeys:
+SELECT DISTINCT room_id, sender_account_id, payload_type, mark_target, mark_key FROM messages
+WHERE payload_type IN ('REACTION', 'PIN')
+  AND mark_target IS NOT NULL
+  AND mark_key IS NOT NULL;
+
+upsertMessageReaction:
+INSERT OR REPLACE INTO message_reactions (
+    room_id, target_id, payload_type, mark_key, author_account_id, winner_node_id, op
+) VALUES (?, ?, ?, ?, ?, ?, ?);
+
+-- Clears a group's row: one author's for a REACTION group, every author's for a PIN group (NULL).
+deleteMessageReaction:
+DELETE FROM message_reactions
+WHERE room_id = :roomId
+  AND target_id = :targetId
+  AND payload_type = :payloadType
+  AND mark_key = :markKey
+  AND (:authorAccountId IS NULL OR author_account_id = :authorAccountId);
+
+deleteAllMessageReactions:
+DELETE FROM message_reactions;
 
 -- Visibility closure (orchestrator/sync RoomVisibility): true when :messageId is
 -- :removalNode or one of its ancestors over message_parents edges.

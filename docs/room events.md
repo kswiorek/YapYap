@@ -158,8 +158,9 @@ covers only kinds and body versions this device knows, plus forgeries. A boot sw
 (`DagEngine.reverifyAllUnsupported()`, run by the room projector's boot before its full re-fold of every room)
 re-classifies every `UNSUPPORTED` row with the current decoders; a row that becomes `VERIFIED` releases its descendants
 through the ancestry cascade and the room projector re-folds on the verdict change. Content the fold never reads
-(`Text`, `Call`) with an unknown body version is
-`UNREADABLE`, `VERIFIED` and chainable (message-storage.md §2).
+(`Text`, `Call`, `Reaction`) with an unknown body version is
+`UNREADABLE`, `VERIFIED` and chainable (message-storage.md §2). A `Pin` with an unknown body version is `UNSUPPORTED`
+like any node the fold reads: the fold judges pins (§4).
 
 The `RoomEvent` additions to the engine's existing `Text` classification are all
 message-local: decode the event bytes (the engine already reads the kind byte for the
@@ -275,6 +276,30 @@ backdating demoted admin — the add is sealed out, the account was never validl
 so it never gets a `room_members` row and its messages render "from non-member" (hidden by
 default, §3). Same accepted collateral as the global
 tier's "concurrent-but-unsynced admin events die — rare, re-doable by a surviving admin."
+
+### Pins are judged at their position (validPins)
+
+A `Pin` node (reactions and pins, [`spaces/spaces.md`](spaces/spaces.md) Module B) is walked in canonical order like an
+`AddAdmin`, and is valid iff its author is an effective admin at that position and no demotion seal reaches it. Pins are
+never mutually revoked, and a valid pin changes nothing else in the fold; `Text` and `Reaction` nodes ride the walk as
+no-ops. The walk's output `validPins` holds the pins valid at their position; the committed set is the fixpoint's.
+A pin outside the fold set (unknown author, incomplete ancestry, poisoned) is not judged at all.
+
+The room fold's commit writes `messages.authorization` on pin rows only, and only where the verdict differs from the
+stored one: `VALID` for a pin in `validPins`, `INVALID` otherwise, through `MessageRepository.updateAuthorization`,
+which
+also recomputes the affected mark groups in the same transaction. When any row changed, the commit emits
+`RoomStateChange.AuthorizationChanged(roomId)`; the messaging service re-reads the marks of the open windows of that
+room, so chips and the pinned list follow the verdict (spaces.md I29). Verdicts stay the engine's; the fold never
+changes
+a pin's `verification_state`.
+
+`RoomEventProjector.publishPin` (the local admin's act, behind `MessagingService.pin`) appends the `Pin` node through
+the
+DAG engine, runs the same fold-and-commit path, and then broadcasts the node to every ACTIVE member. The pin is
+therefore
+judged in the local fold before it leaves the device; the honest client's `NotPermitted` pre-check is in the messaging
+service, and the fold judges regardless.
 
 ### Sibling folds, not a shared kernel (decided)
 

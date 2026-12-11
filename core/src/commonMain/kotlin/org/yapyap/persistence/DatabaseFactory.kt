@@ -125,6 +125,16 @@ internal class DatabaseFactory(
                     sender_account_idAdapter = AccountIdAdapter(),
                     reply_toAdapter = MessageIdAdapter,
                     thread_rootAdapter = MessageIdAdapter,
+                    mark_targetAdapter = MessageIdAdapter,
+                    authorizationAdapter = EnumColumnAdapter(),
+                ),
+                message_reactionsAdapter = Message_reactions.Adapter(
+                    room_idAdapter = RoomIdAdapter(),
+                    target_idAdapter = MessageIdAdapter,
+                    payload_typeAdapter = EnumColumnAdapter(),
+                    author_account_idAdapter = AccountIdAdapter(),
+                    winner_node_idAdapter = MessageIdAdapter,
+                    opAdapter = EnumColumnAdapter(),
                 ),
                 message_attachmentsAdapter = Message_attachments.Adapter(
                     message_idAdapter = MessageIdAdapter,

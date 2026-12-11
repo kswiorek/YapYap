@@ -67,7 +67,9 @@ import org.yapyap.gui.session.runGuarded
 import org.yapyap.gui.state.CallController
 import org.yapyap.gui.state.CallVideoKey
 import org.yapyap.gui.state.LocalProfileImages
+import org.yapyap.gui.state.MarkController
 import org.yapyap.gui.state.MessageNotifier
+import org.yapyap.gui.state.PinnedController
 import org.yapyap.gui.state.ProfileCache
 import org.yapyap.gui.state.QuoteCache
 import org.yapyap.gui.state.ReadStateStore
@@ -90,6 +92,7 @@ import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.orchestrator.runtime.room.RoomDetails
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import yapyap.composeapp.generated.resources.Res
@@ -256,6 +259,12 @@ private fun ShellContent(
     val selectedItem =
         remember(items, selectedId) { items.firstOrNull { it.openable && it.details.roomId == selectedId } }
     val selected = selectedItem?.details?.roomId
+    val canPin = remember(selectedItem, localId) {
+        selectedItem?.details?.members.orEmpty().any {
+            it.accountId == localId && it.status == RoomMemberStatus.ACTIVE &&
+                    (it.role == RoomMemberRole.OWNER || it.role == RoomMemberRole.ADMIN)
+        }
+    }
     val mentionMembers = remember(selectedItem, names, unknownUser) {
         selectedItem?.details?.members.orEmpty().filter { it.status == RoomMemberStatus.ACTIVE }
             .map { MentionCandidate(it.accountId, names[it.accountId] ?: unknownUser) }
@@ -278,6 +287,27 @@ private fun ShellContent(
     DisposableEffect(threadsController) {
         threadsController?.start()
         onDispose { threadsController?.dispose() }
+    }
+    val marks = remember(selected) {
+        selected?.let { room ->
+            MarkController(session.scope, runtime.messaging, room) { session.showToast(it, ToastKind.Error) }
+        }
+    }
+    DisposableEffect(marks) {
+        val unregister = marks?.let { session.onBeforeStop(it::flushAll) }
+        onDispose {
+            unregister?.invoke()
+            marks?.dispose()
+        }
+    }
+    val pinnedController = remember(selected) {
+        selected?.let { room ->
+            PinnedController(scope, runtime.messaging, room) { session.showToast(it, ToastKind.Error) }
+        }
+    }
+    DisposableEffect(pinnedController) {
+        pinnedController?.start()
+        onDispose { pinnedController?.dispose() }
     }
     val quotes = remember(runtime) { QuoteCache(scope, runtime.messaging) }
     val searchController = remember(runtime) {
@@ -447,10 +477,27 @@ private fun ShellContent(
                         onClose = closePanel,
                     )
 
-                    SidePanelKind.Pinned -> PinnedPanel(onClose = closePanel)
-                    SidePanelKind.Threads -> threadsController?.let {
-                        ThreadsPanel(
+                    SidePanelKind.Pinned -> pinnedController?.let {
+                        PinnedPanel(
                             controller = it,
+                            names = names,
+                            use24h = prefs.chat.timestamps24h,
+                            onOpen = { item ->
+                                val root = item.threadRoot
+                                if (root == null) {
+                                    jump = MessageJump(item.messageId)
+                                } else {
+                                    threadsController?.openThread(root, null, item.messageId)
+                                    panel = SidePanelKind.Threads
+                                }
+                            },
+                            onClose = closePanel,
+                        )
+                    }
+
+                    SidePanelKind.Threads -> if (threadsController != null && marks != null) {
+                        ThreadsPanel(
+                            controller = threadsController,
                             quotes = quotes,
                             names = names,
                             availability = availability,
@@ -459,6 +506,8 @@ private fun ShellContent(
                             chatPrefs = prefs.chat,
                             maxBytes = runtime.messaging.maxTextMessageBytes,
                             maxNameChars = runtime.messaging.maxThreadNameChars,
+                            marks = marks,
+                            canPin = canPin,
                             mentionMembers = mentionMembers,
                             roomRefs = roomRefs,
                             onAuthorClick = { account -> dialog = ShellDialog.UserProfile(account) },
@@ -524,7 +573,7 @@ private fun ShellContent(
                                 },
                             )
                             Box(Modifier.weight(1f).fillMaxHeight()) {
-                                if (selectedItem == null) {
+                                if (selectedItem == null || marks == null) {
                                     NoRoomSelected(items.take(RECENT_ROOMS_SHOWN).map { it.title })
                                 } else {
                                     val roomId = selectedItem.details.roomId
@@ -579,6 +628,8 @@ private fun ShellContent(
                                                 ) { rightPanel(selectedItem.details) }
                                             }
                                         },
+                                        marks = marks,
+                                        canPin = canPin,
                                         onMarkRead = {
                                             store.markRead(
                                                 roomId,

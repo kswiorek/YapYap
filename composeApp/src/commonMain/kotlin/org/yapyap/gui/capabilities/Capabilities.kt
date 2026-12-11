@@ -21,14 +21,14 @@ data class Capabilities(
     val threads: Boolean = true,
     /** Full-history search, one room or all of them, in pages. */
     val search: Boolean = true,
+    val reactions: Boolean = true,
+    val pins: Boolean = true,
     // STUB today
-    val reactions: Boolean = false,
     val gifs: Boolean = false,
     val stickers: Boolean = false,
     val customEmoji: Boolean = false,
     val messageEditing: Boolean = false,
     val messageDeletion: Boolean = false,
-    val pins: Boolean = false,
     val friends: Boolean = false,
     val guilds: Boolean = false,
     val categories: Boolean = false,

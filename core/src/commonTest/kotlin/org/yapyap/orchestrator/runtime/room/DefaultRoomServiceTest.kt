@@ -19,6 +19,7 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.MarkOp
 import org.yapyap.routing.message.FakeInboundMessagePipeline
 import org.yapyap.testfixtures.FakeDagEngine
 import org.yapyap.testfixtures.FakeIdentityResolver
@@ -181,5 +182,6 @@ class DefaultRoomServiceTest {
 
         override suspend fun publishAddAdmin(roomId: RoomId, targetAccountId: AccountId) = error("not used")
         override suspend fun publishRemoveAdmin(roomId: RoomId, targetAccountId: AccountId) = error("not used")
+        override suspend fun publishPin(roomId: RoomId, target: MessageId, op: MarkOp) = error("not used")
     }
 }

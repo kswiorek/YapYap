@@ -16,6 +16,7 @@ import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.orchestrator.dag.DagEngine
+import org.yapyap.orchestrator.dag.MessageAuthorization
 import org.yapyap.orchestrator.dag.MessageDraft
 import org.yapyap.orchestrator.dag.RoomCreatedDraft
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
@@ -34,6 +35,7 @@ import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.MarkOp
 import org.yapyap.protocol.envelopes.RoomEventPayload
 import org.yapyap.routing.router.MessageCarrier
 
@@ -60,6 +62,9 @@ internal sealed interface RoomStateChange {
         val accountId: AccountId,
         val role: RoomMemberRole,
     ) : RoomStateChange
+
+    /** The room fold changed the validity of one or more pins: their marks must be read again. */
+    data class AuthorizationChanged(override val roomId: RoomId) : RoomStateChange
 }
 
 /**
@@ -101,6 +106,12 @@ internal interface RoomEventProjector {
 
     suspend fun publishAddAdmin(roomId: RoomId, targetAccountId: AccountId)
     suspend fun publishRemoveAdmin(roomId: RoomId, targetAccountId: AccountId)
+
+    /**
+     * Pins or unpins [target]: the pin is an admin-gated room act, so it takes the same path as the admin
+     * events — append, fold (which judges it and writes its `authorization`), broadcast.
+     */
+    suspend fun publishPin(roomId: RoomId, target: MessageId, op: MarkOp)
 }
 
 internal class DefaultRoomEventProjector(
@@ -251,6 +262,18 @@ internal class DefaultRoomEventProjector(
         )
     }
 
+    override suspend fun publishPin(roomId: RoomId, target: MessageId, op: MarkOp) {
+        val node = dagEngine.append(roomId, MessageDraft.Pin(target, op))
+        foldAndCommit(roomId, "publish")
+        broadcast(roomId, listOf(node))
+        AppLog.info(
+            component = LogComponent.ORCHESTRATOR,
+            event = LogEvent.MESSAGE_APPENDED,
+            message = "Room Pin published",
+            fields = mapOf("roomId" to roomId, "target" to target, "op" to op),
+        )
+    }
+
     /**
      * Common fan-out: [nodes] to every ACTIVE member (the just-committed fold
      * output — a newly added member is already in it), plus one targeted
@@ -325,7 +348,7 @@ internal class DefaultRoomEventProjector(
                     )
                 },
             )
-            commit(roomId, current, nodes, genesis, trigger)
+            commit(roomId, current, byId, nodes, genesis, trigger)
         }
     }
 
@@ -344,6 +367,7 @@ internal class DefaultRoomEventProjector(
             // Trusted via §2: the engine binding-checks device↔account before VERIFIED.
             authorAccountId = payload.senderAccountId,
             event = event,
+            pin = payload is DagPayload.Pin,
         )
     }
 
@@ -367,6 +391,23 @@ internal class DefaultRoomEventProjector(
     }
 
     /**
+     * Writes the fold's verdict on every pin in the fold set (`VALID` iff in [validPins]), touching only the rows
+     * whose value changed; true when any did. Pins outside the fold set stay unjudged (null) and do not count.
+     */
+    private suspend fun commitPinVerdicts(rows: Map<MessageId, StoredMessage>, validPins: Set<MessageId>): Boolean {
+        val changed = rows.values
+            .filter { it.payload is DagPayload.Pin }
+            .mapNotNull { row ->
+                val id = row.payload.messageId
+                val verdict = if (id in validPins) MessageAuthorization.VALID else MessageAuthorization.INVALID
+                (id to verdict).takeIf { row.authorization != verdict }
+            }
+        changed.groupBy({ it.second }, { it.first })
+            .forEach { (verdict, ids) -> messageRepository.updateAuthorization(ids, verdict) }
+        return changed.isNotEmpty()
+    }
+
+    /**
      * Commit as a merge for the `rooms` row and a recompute for `room_members`.
      * Commit material (name/type/space) is resolved from the defining genesis node:
      * the core outputs decisions (ids + roles/status), never display data.
@@ -374,6 +415,7 @@ internal class DefaultRoomEventProjector(
     private suspend fun commit(
         roomId: RoomId,
         result: RoomReplayResult,
+        rows: Map<MessageId, StoredMessage>,
         nodes: Map<MessageId, RoomFoldNode>,
         genesis: RoomGenesisInfo,
         trigger: String,
@@ -446,6 +488,7 @@ internal class DefaultRoomEventProjector(
                 }
             }
         }
+        if (commitPinVerdicts(rows, result.validPins)) changes.add(RoomStateChange.AuthorizationChanged(roomId))
         mapMutex.withLock { lastCommits[roomId] = output.copy(members = committed) }
         for (change in changes) _stateChanges.emit(change)
         AppLog.info(

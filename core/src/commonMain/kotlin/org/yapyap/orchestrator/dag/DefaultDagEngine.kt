@@ -127,6 +127,29 @@ internal class DefaultDagEngine(
                 boundary = draft.boundary,
             )
 
+            is MessageDraft.Reaction -> DagPayload.Reaction(
+                messageId = messageId,
+                roomId = roomId,
+                senderAccountId = senderAccountId,
+                authorDeviceId = authorDeviceId,
+                prevIds = prevIds,
+                createdAt = createdAt,
+                target = draft.target,
+                key = draft.key,
+                op = draft.op,
+            )
+
+            is MessageDraft.Pin -> DagPayload.Pin(
+                messageId = messageId,
+                roomId = roomId,
+                senderAccountId = senderAccountId,
+                authorDeviceId = authorDeviceId,
+                prevIds = prevIds,
+                createdAt = createdAt,
+                target = draft.target,
+                op = draft.op,
+            )
+
             is MessageDraft.GlobalEvent -> DagPayload.GlobalEvent(
                 messageId = messageId,
                 senderAccountId = senderAccountId,
@@ -161,9 +184,6 @@ internal class DefaultDagEngine(
 
         val inserted =
             messageRepository.insert(payload, isOrphaned = false, ancestryComplete, VerificationState.VERIFIED)
-        for (parentId in prevIds) {
-            messageRepository.insertParent(payload.messageId, parentId)
-        }
         if (!inserted) {
             AppLog.warn(
                 component = LogComponent.DAG,
@@ -292,9 +312,6 @@ internal class DefaultDagEngine(
                     fields = mapOf("messageId" to payload.messageId, "roomId" to payload.roomId),
                 )
                 return@withLock null
-            }
-            for (parentId in payload.prevIds) {
-                messageRepository.insertParent(payload.messageId, parentId)
             }
 
             // Gap closure: check if any existing orphans were waiting for THIS message as a parent.

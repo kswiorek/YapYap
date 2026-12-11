@@ -150,6 +150,7 @@ internal class DefaultOrchestratorRuntime(
         orchestratorConfig = orchestratorConfig,
         outgoingAttachments = outgoingAttachments,
         localCallNodes = callLog.appended,
+        roomEvents = roomEventProjector,
     )
 
     override val files = DefaultFileTransferService(

@@ -14,11 +14,13 @@ import org.yapyap.protocol.envelopes.RoomEventPayload
 
 /** One fold input node. Null [event] rows (content messages) ride the order as no-ops:
  * they are needed for ancestry closures and canonical positions but never exercise
- * authority. */
+ * authority, except pins, which are judged but change nothing. */
 internal data class RoomFoldNode(
     val id: MessageId,
     val authorAccountId: AccountId,
     val event: RoomEventPayload?,
+    /** The node is a `Pin`; the fold judges its validity like an admin act. Such nodes carry a null [event]. */
+    val pin: Boolean,
 )
 
 /**
@@ -58,6 +60,8 @@ internal data class RoomReplayResult(
     val output: RoomFoldOutput,
     /** First-in-canonical-order defining seal node per sealed account. */
     val seals: Map<AccountId, MessageId>,
+    /** The pin nodes valid at their position in this walk; the fixpoint's are the committed ones. */
+    val validPins: Set<MessageId>,
 )
 
 /**
@@ -135,6 +139,7 @@ internal fun replayRoomFold(
     val members = LinkedHashMap<AccountId, FoldRoomMember>()
     var owner: AccountId? = null
     val walkSeals = LinkedHashMap<AccountId, MessageId>()
+    val validPins = LinkedHashSet<MessageId>()
     // Canonical positions, for the seal order gate below.
     val positionOf = HashMap<MessageId, Int>(order.size)
     for ((index, id) in order.withIndex()) positionOf[id] = index
@@ -149,13 +154,14 @@ internal fun replayRoomFold(
     // Plain target match (accounts-only — no device-cascade disjunction). A self-leave
     // revokes its author, so it seals the leaver's backdated admin-gated acts like any
     // `MemberRemove`.
-    fun revokesPrincipal(ev: RoomEventPayload, target: AccountId): Boolean = when (ev) {
+    fun revokesPrincipal(ev: RoomEventPayload?, target: AccountId): Boolean = when (ev) {
+        null -> false
         is RoomEventPayload.MemberRemove -> ev.targetAccountId == target
         is RoomEventPayload.RemoveAdmin -> ev.targetAccountId == target
         else -> false
     }
 
-    fun mutuallyRevoked(seal: MessageId, id: MessageId, event: RoomEventPayload, author: AccountId): Boolean {
+    fun mutuallyRevoked(seal: MessageId, id: MessageId, event: RoomEventPayload?, author: AccountId): Boolean {
         if (id in ancestors.getValue(seal) || seal in ancestors.getValue(id)) return false
         val sealNode = nodes[seal] ?: return false
         val sealEvent = sealNode.event ?: return false
@@ -163,7 +169,7 @@ internal fun replayRoomFold(
                 revokesPrincipal(sealEvent, author)
     }
 
-    fun effectiveAdmin(account: AccountId, id: MessageId, event: RoomEventPayload): Boolean {
+    fun effectiveAdmin(account: AccountId, id: MessageId, event: RoomEventPayload?): Boolean {
         val member = members[account] ?: return false
         if (member.status != RoomMemberStatus.ACTIVE) return false
         if (member.role == RoomMemberRole.ADMIN || member.role == RoomMemberRole.OWNER) return true
@@ -177,7 +183,7 @@ internal fun replayRoomFold(
 
     // Seal: voids admin-gated events at-or-before the seal that sit outside its ancestry.
     // Post-seal events are positional (re-grants reopen).
-    fun sealed(account: AccountId, id: MessageId, event: RoomEventPayload): Boolean {
+    fun sealed(account: AccountId, id: MessageId, event: RoomEventPayload?): Boolean {
         val seal = sealOf(account) ?: return false
         if (seal == id) return false
         if (mutuallyRevoked(seal, id, event, account)) return false
@@ -192,8 +198,12 @@ internal fun replayRoomFold(
 
     for (id in order) {
         val node = nodes.getValue(id)
-        val event = node.event ?: continue
         val author = node.authorAccountId
+        if (node.pin) {
+            if (effectiveAdmin(author, id, null) && !sealed(author, id, null)) validPins += id
+            continue
+        }
+        val event = node.event ?: continue
         when (event) {
             is RoomEventPayload.RoomCreated -> {
                 if (id != genesis?.nodeId) continue
@@ -284,5 +294,6 @@ internal fun replayRoomFold(
     return RoomReplayResult(
         output = RoomFoldOutput(members = members, ownerAccountId = owner),
         seals = walkSeals,
+        validPins = validPins,
     )
 }

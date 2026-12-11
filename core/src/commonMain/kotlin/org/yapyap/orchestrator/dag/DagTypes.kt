@@ -7,6 +7,7 @@ import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.envelopes.CallChange
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.GlobalEventPayload
+import org.yapyap.protocol.envelopes.MarkOp
 import org.yapyap.protocol.envelopes.RoomEventPayload
 import kotlin.uuid.Uuid
 
@@ -35,6 +36,16 @@ public enum class DecodeState {
     UNREADABLE,
 }
 
+/**
+ * The room fold's verdict on a PIN node (docs/spaces/spaces.md R12): whether its author was allowed to pin.
+ * Pins only; an unjudged node has no value (`null`) and a pin without a verdict does not count, so there is no
+ * UNRESOLVED. An INVALID node never renders and never takes part in a reaction/pin group.
+ */
+public enum class MessageAuthorization {
+    VALID,
+    INVALID,
+}
+
 internal sealed interface MessageDraft {
     data class Text(
         val text: String,
@@ -55,6 +66,12 @@ internal sealed interface MessageDraft {
 
     /** This device's own join to or leave from the room's call (docs/av/design.md §6.1). */
     data class Call(val change: CallChange, val boundary: Boolean) : MessageDraft
+
+    /** This account's reaction [key] added to or removed from [target]. */
+    data class Reaction(val target: MessageId, val key: String, val op: MarkOp) : MessageDraft
+
+    /** An admin's pin or unpin of [target]. */
+    data class Pin(val target: MessageId, val op: MarkOp) : MessageDraft
 }
 
 /**

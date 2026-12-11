@@ -6,6 +6,7 @@
     <string name="refusal_send_file_unreadable">That file can\'t be read anymore.</string>
     <string name="refusal_send_no_space">Not enough free space to keep a copy of that file.</string>
     <string name="refusal_send_failed">Couldn\'t send that file. Try again.</string>
+    <string name="refusal_send_not_permitted">You don\'t have permission to do that.</string>
 
     <string name="refusal_create_room_empty_members">Pick at least one person.</string>
     <string name="refusal_create_room_unknown_member">One of those accounts isn\'t synced yet.</string>

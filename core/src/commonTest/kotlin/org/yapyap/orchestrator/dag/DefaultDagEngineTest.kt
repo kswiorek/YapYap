@@ -658,7 +658,6 @@ class DefaultDagEngineTest {
             ancestryComplete = true,
             verificationState = VerificationState.UNSUPPORTED,
         )
-        payload.prevIds.forEach { messageRepo.insertParent(payload.messageId, it) }
     }
 
     @Test
@@ -837,7 +836,6 @@ class DefaultDagEngineTest {
             ancestryComplete = true,
             verificationState = VerificationState.PENDING,
         )
-        messageRepo.insertParent(parent.messageId, first.messageId)
         val child = remoteText(listOf(parent.messageId))
         dagEngine.ingest(child)
         assertFalse(messageRepo.findById(child.messageId)!!.ancestryComplete)

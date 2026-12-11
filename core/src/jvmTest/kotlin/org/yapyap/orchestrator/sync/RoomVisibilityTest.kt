@@ -68,7 +68,6 @@ class RoomVisibilityTest {
 
     private suspend fun DefaultMessageRepository.seedLinked(msg: DagPayload.Text) {
         insert(msg, isOrphaned = false, ancestryComplete = true, verificationState = VerificationState.VERIFIED)
-        for (parent in msg.prevIds) insertParent(msg.messageId, parent)
     }
 
     private suspend fun ensureAccount(account: AccountId) {

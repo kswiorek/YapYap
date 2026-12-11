@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -129,52 +130,56 @@ internal fun EmojiPickerPopup(onPick: (Emoji) -> Unit, onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         properties = PopupProperties(focusable = true),
     ) {
-        FloatingSurface(Modifier.width(PickerWidth).height(PickerHeight)) {
-            Column(Modifier.fillMaxSize()) {
-                SearchField(query, { query = it }, Modifier.padding(12.dp).focusRequester(focus))
-                if (query.isBlank()) {
-                    CategoryTabs { category ->
-                        val index = entries.indexOf(GridEntry.Header(category))
-                        if (index >= 0) scope.launch { gridState.scrollToItem(index) }
+        // A popup is its own layout hierarchy but inherits the selection registrar of a SelectionContainer
+        // around its caller (a message group): its text must not join that selection (see YapContextMenu).
+        DisableSelection {
+            FloatingSurface(Modifier.width(PickerWidth).height(PickerHeight)) {
+                Column(Modifier.fillMaxSize()) {
+                    SearchField(query, { query = it }, Modifier.padding(12.dp).focusRequester(focus))
+                    if (query.isBlank()) {
+                        CategoryTabs { category ->
+                            val index = entries.indexOf(GridEntry.Header(category))
+                            if (index >= 0) scope.launch { gridState.scrollToItem(index) }
+                        }
                     }
-                }
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    if (entries.isEmpty()) {
-                        BasicText(
-                            stringResource(Res.string.emoji_empty),
-                            style = yapType.bodySm.copy(color = colors.textMuted),
-                            modifier = Modifier.align(Alignment.Center),
-                        )
-                    } else {
-                        LazyVerticalGrid(
-                            columns = GridCells.Fixed(COLUMNS),
-                            state = gridState,
-                            modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp),
-                        ) {
-                            entries.forEach { entry ->
-                                when (entry) {
-                                    is GridEntry.Header -> item(
-                                        key = "h:${entry.category}",
-                                        span = { GridItemSpan(COLUMNS) }) {
-                                        BasicText(
-                                            stringResource(entry.category.title()).uppercase(),
-                                            style = yapType.bodyXsMedium.copy(color = colors.textMuted),
-                                            modifier = Modifier.padding(start = 6.dp, top = 8.dp, bottom = 4.dp),
-                                        )
-                                    }
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        if (entries.isEmpty()) {
+                            BasicText(
+                                stringResource(Res.string.emoji_empty),
+                                style = yapType.bodySm.copy(color = colors.textMuted),
+                                modifier = Modifier.align(Alignment.Center),
+                            )
+                        } else {
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(COLUMNS),
+                                state = gridState,
+                                modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp),
+                            ) {
+                                entries.forEach { entry ->
+                                    when (entry) {
+                                        is GridEntry.Header -> item(
+                                            key = "h:${entry.category}",
+                                            span = { GridItemSpan(COLUMNS) }) {
+                                            BasicText(
+                                                stringResource(entry.category.title()).uppercase(),
+                                                style = yapType.bodyXsMedium.copy(color = colors.textMuted),
+                                                modifier = Modifier.padding(start = 6.dp, top = 8.dp, bottom = 4.dp),
+                                            )
+                                        }
 
-                                    is GridEntry.Cell -> item(key = "e:${entry.emoji.shortcode}") {
-                                        EmojiCell(
-                                            entry.emoji,
-                                            onHover = { hovered = entry.emoji },
-                                            onClick = { onPick(entry.emoji) })
+                                        is GridEntry.Cell -> item(key = "e:${entry.emoji.shortcode}") {
+                                            EmojiCell(
+                                                entry.emoji,
+                                                onHover = { hovered = entry.emoji },
+                                                onClick = { onPick(entry.emoji) })
+                                        }
                                     }
                                 }
                             }
                         }
                     }
+                    Footer(hovered)
                 }
-                Footer(hovered)
             }
         }
     }

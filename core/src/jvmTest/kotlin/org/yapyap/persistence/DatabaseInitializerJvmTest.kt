@@ -30,6 +30,7 @@ class DatabaseInitializerJvmTest {
     @Test
     fun initialize_storeBeforeMetadataTables_migratesThemIn() {
         initializer.initialize(driver)
+        dropMarkSchema()
         exec("DROP TABLE media_refs")
         exec("DROP TABLE metadata_entries")
         exec("PRAGMA user_version = 2")
@@ -43,10 +44,34 @@ class DatabaseInitializerJvmTest {
     }
 
     @Test
+    fun initialize_storeBeforeMarks_migratesColumnsAndTableIn() {
+        initializer.initialize(driver)
+        dropMarkSchema()
+        exec("PRAGMA user_version = 3")
+
+        assertFalse(initializer.initialize(driver))
+
+        assertEquals(YapYapDatabase.Schema.version, longPragma("user_version"))
+        assertTrue(tableExists("message_reactions"))
+        for (column in listOf("mark_target", "mark_key", "authorization")) {
+            assertTrue(columnExists("messages", column), column)
+        }
+        assertEquals(1L, longPragma("foreign_keys"))
+    }
+
+    @Test
     fun initialize_currentStore_leavesItAsIs() {
         initializer.initialize(driver)
         assertFalse(initializer.initialize(driver))
         assertEquals(YapYapDatabase.Schema.version, longPragma("user_version"))
+    }
+
+    private fun dropMarkSchema() {
+        exec("DROP TABLE message_reactions")
+        exec("DROP INDEX messages_room_mark_idx")
+        for (column in listOf("mark_target", "mark_key", "authorization")) {
+            exec("ALTER TABLE messages DROP COLUMN $column")
+        }
     }
 
     private fun exec(sql: String) {
@@ -64,6 +89,14 @@ class DatabaseInitializerJvmTest {
     private fun tableExists(name: String): Boolean = driver.executeQuery(
         identifier = null,
         sql = "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = '$name'",
+        mapper = { cursor -> QueryResult.Value(cursor.next().value && (cursor.getLong(0) ?: 0L) > 0L) },
+        parameters = 0,
+        binders = null,
+    ).value
+
+    private fun columnExists(table: String, column: String): Boolean = driver.executeQuery(
+        identifier = null,
+        sql = "SELECT count(*) FROM pragma_table_info('$table') WHERE name = '$column'",
         mapper = { cursor -> QueryResult.Value(cursor.next().value && (cursor.getLong(0) ?: 0L) > 0L) },
         parameters = 0,
         binders = null,

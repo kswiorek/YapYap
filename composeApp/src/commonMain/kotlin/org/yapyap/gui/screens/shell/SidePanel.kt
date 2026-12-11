@@ -1,6 +1,8 @@
 package org.yapyap.gui.screens.shell
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -12,14 +14,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -28,20 +36,24 @@ import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.Thumbtack
 import compose.icons.fontawesomeicons.solid.Times
 import org.jetbrains.compose.resources.stringResource
-import org.yapyap.gui.capabilities.LocalCapabilities
 import org.yapyap.gui.components.EmptyState
 import org.yapyap.gui.components.PanelResizeHandle
 import org.yapyap.gui.components.SoonChip
-import org.yapyap.gui.components.StubField
+import org.yapyap.gui.components.YapAvatar
 import org.yapyap.gui.components.YapIconButton
+import org.yapyap.gui.mentions.LocalReferenceNames
+import org.yapyap.gui.state.PinnedController
+import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
+import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
+import org.yapyap.protocol.AccountId
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.desc_close_panel
 import yapyap.composeapp.generated.resources.pinned_empty_body
 import yapyap.composeapp.generated.resources.pinned_empty_headline
 import yapyap.composeapp.generated.resources.pinned_panel_title
-import yapyap.composeapp.generated.resources.pinned_search_placeholder
+import yapyap.composeapp.generated.resources.room_unknown_user
 
 /** What the chat's right-hand panel shows; the header buttons open one and the active one is highlighted. */
 enum class SidePanelKind { Members, Search, Pinned, Threads }
@@ -85,24 +97,77 @@ fun SidePanelFrame(
     }
 }
 
-/** W26: the pinned-messages panel; real chrome with an empty list until pinning exists. */
+/** W26: the room's pinned messages, oldest pin first as the core lists them; a click shows the message in its place. */
 @Composable
-fun PinnedPanel(onClose: () -> Unit, modifier: Modifier = Modifier) {
-    SidePanelFrame(
-        stringResource(Res.string.pinned_panel_title),
-        onClose,
-        modifier,
-        soon = !LocalCapabilities.current.pins,
+fun PinnedPanel(
+    controller: PinnedController,
+    names: Map<AccountId, String>,
+    use24h: Boolean,
+    onOpen: (MessageDisplayItem.Text) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LaunchedEffect(controller) { controller.refresh() }
+    val items by controller.items.collectAsState()
+    val pinned = remember(items) { items.filterIsInstance<MessageDisplayItem.Text>() }
+    SidePanelFrame(stringResource(Res.string.pinned_panel_title), onClose, modifier) {
+        if (pinned.isEmpty()) {
+            EmptyState(
+                FontAwesomeIcons.Solid.Thumbtack,
+                stringResource(Res.string.pinned_empty_headline),
+                stringResource(Res.string.pinned_empty_body),
+            )
+        } else {
+            LazyColumn(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                items(pinned, key = { it.messageId.value.toString() }) { item ->
+                    PinnedRow(item, names, use24h, onClick = { onOpen(item) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PinnedRow(
+    item: MessageDisplayItem.Text,
+    names: Map<AccountId, String>,
+    use24h: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = yapColors
+    val name = names[item.accountId] ?: stringResource(Res.string.room_unknown_user)
+    val references = LocalReferenceNames.current
+    val excerpt = remember(item.text, references) { quoteExcerpt(item.text, references) }
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(YapRadius.sm)).clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 10.dp),
     ) {
-        StubField(
-            stringResource(Res.string.pinned_search_placeholder),
-            Modifier.padding(12.dp),
-        )
-        EmptyState(
-            FontAwesomeIcons.Solid.Thumbtack,
-            stringResource(Res.string.pinned_empty_headline),
-            stringResource(Res.string.pinned_empty_body),
-        )
+        YapAvatar(item.accountId, name, size = 36.dp)
+        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                BasicText(
+                    name,
+                    style = yapType.bodyMdMedium.copy(color = colors.textStrong),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                BasicText(
+                    "  " + groupStampText(item.timestamp, use24h),
+                    style = yapType.bodyXs.copy(color = colors.textMuted),
+                    maxLines = 1,
+                )
+            }
+            if (excerpt.isNotEmpty()) {
+                BasicText(
+                    excerpt,
+                    style = yapType.bodySm.copy(color = colors.textSubtle),
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+        }
     }
 }
 

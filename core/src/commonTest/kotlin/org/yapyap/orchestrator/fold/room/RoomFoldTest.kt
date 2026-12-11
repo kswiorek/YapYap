@@ -39,10 +39,11 @@ private class WorldBuilder {
         author: AccountId,
         event: RoomEventPayload?,
         prevIds: List<MessageId> = order.toList(),
+        pin: Boolean = false,
     ): MessageId {
         val id = MessageId(Uuid.random())
         order.add(id)
-        nodes[id] = RoomFoldNode(id = id, authorAccountId = author, event = event)
+        nodes[id] = RoomFoldNode(id = id, authorAccountId = author, event = event, pin = pin)
         prev[id] = prevIds
         return id
     }
@@ -429,6 +430,104 @@ class RoomFoldTest {
             FoldRoomMember(TMember, RoomMemberRole.ADMIN, RoomMemberStatus.ACTIVE),
             memberOf(grantWins, TMember),
         )
+    }
+
+    @Test
+    fun replay_pinByAdmin_isValid() {
+        val w = WorldBuilder()
+        val g = w.genesis(members = listOf(TAdmin))
+        val ownerPin = w.emit(TOwner, null, pin = true)
+        w.emit(TOwner, RoomEventPayload.AddAdmin(TAdmin))
+        val adminPin = w.emit(TAdmin, null, pin = true)
+        val result = w.fold(g)
+
+        assertEquals(setOf(ownerPin, adminPin), result.validPins)
+    }
+
+    @Test
+    fun replay_pinByMember_isInvalid() {
+        val w = WorldBuilder()
+        val g = w.genesis(members = listOf(TMember))
+        w.emit(TMember, null, pin = true)
+        w.emit(TOutsider, null, pin = true)
+        val result = w.fold(g)
+
+        assertEquals(emptySet(), result.validPins)
+    }
+
+    @Test
+    fun replay_pinByRemovedMember_isInvalid() {
+        val w = WorldBuilder()
+        val g = w.genesis(members = listOf(TAdmin))
+        w.emit(TOwner, RoomEventPayload.AddAdmin(TAdmin))
+        w.emit(TOwner, RoomEventPayload.MemberRemove(TAdmin, null))
+        w.emit(TAdmin, null, pin = true)
+        val result = w.fold(g)
+
+        assertEquals(emptySet(), result.validPins)
+    }
+
+    @Test
+    fun replay_pinByConcurrentlyDemotedAdmin_isInvalidOutsideDemotionAncestry() {
+        val w = WorldBuilder()
+        val g = w.genesis(members = listOf(TAdmin))
+        val grant = w.emit(TOwner, RoomEventPayload.AddAdmin(TAdmin))
+        w.emit(TOwner, RoomEventPayload.RemoveAdmin(TAdmin), prevIds = listOf(g.nodeId, grant))
+        w.emit(TAdmin, null, prevIds = listOf(g.nodeId, grant), pin = true)
+        val result = w.fold(g)
+
+        assertEquals(emptySet(), result.validPins)
+    }
+
+    @Test
+    fun replay_pinInsideDemotionAncestry_isValid() {
+        val w = WorldBuilder()
+        val g = w.genesis(members = listOf(TAdmin))
+        val grant = w.emit(TOwner, RoomEventPayload.AddAdmin(TAdmin))
+        val pin = w.emit(TAdmin, null, prevIds = listOf(g.nodeId, grant), pin = true)
+        w.emit(TOwner, RoomEventPayload.RemoveAdmin(TAdmin), prevIds = listOf(g.nodeId, grant, pin))
+        val result = w.fold(g)
+
+        assertEquals(setOf(pin), result.validPins)
+    }
+
+    @Test
+    fun replay_pinAfterRegrant_isValid() {
+        val w = WorldBuilder()
+        val g = w.genesis(members = listOf(TAdmin))
+        w.emit(TOwner, RoomEventPayload.AddAdmin(TAdmin))
+        w.emit(TOwner, RoomEventPayload.RemoveAdmin(TAdmin))
+        val regrant = w.emit(TOwner, RoomEventPayload.AddAdmin(TAdmin))
+        val pin = w.emit(TAdmin, null, prevIds = listOf(regrant), pin = true)
+        val result = w.fold(g)
+
+        assertEquals(setOf(pin), result.validPins)
+    }
+
+    @Test
+    fun replay_pins_neverChangeMembersOwnerOrSeals() {
+        val w = WorldBuilder()
+        val g = w.genesis(members = listOf(TAdmin, TMember))
+        w.emit(TOwner, RoomEventPayload.AddAdmin(TAdmin))
+        w.emit(TOwner, null, pin = true)
+        w.emit(TMember, null, pin = true)
+        w.emit(TAdmin, RoomEventPayload.MemberRemove(TMember, null))
+        w.emit(TAdmin, null, pin = true)
+        w.emit(TMember, null, pin = true)
+        val withPins = w.fold(g)
+
+        val v = WorldBuilder()
+        val g2 = v.genesis(members = listOf(TAdmin, TMember))
+        v.emit(TOwner, RoomEventPayload.AddAdmin(TAdmin))
+        v.emit(TAdmin, RoomEventPayload.MemberRemove(TMember, null))
+        val withoutPins = v.fold(g2)
+
+        // removalNodeId differs by construction (random ids in two worlds), so compare without it.
+        fun RoomReplayResult.shape() = output.members.mapValues { (_, m) -> m.copy(removalNodeId = null) }
+        assertEquals(withoutPins.shape(), withPins.shape())
+        assertEquals(withoutPins.output.ownerAccountId, withPins.output.ownerAccountId)
+        assertEquals(withoutPins.seals.keys, withPins.seals.keys)
+        assertEquals(2, withPins.validPins.size)
     }
 
     @Test

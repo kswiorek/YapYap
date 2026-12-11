@@ -211,7 +211,8 @@ internal class DefaultAccountService(
             val refusal = when (failure.refusal) {
                 SendRefusal.NoSpace -> ProfileUpdateRefusal.NoSpace
                 SendRefusal.FileUnreadable, SendRefusal.SendFailed, SendRefusal.NotMember,
-                SendRefusal.TooLarge, SendRefusal.HistoryIncomplete -> ProfileUpdateRefusal.ImageUnreadable
+                SendRefusal.TooLarge, SendRefusal.HistoryIncomplete, SendRefusal.NotPermitted ->
+                    ProfileUpdateRefusal.ImageUnreadable
             }
             return ImageImport.Failed(prepared, refusal)
         }

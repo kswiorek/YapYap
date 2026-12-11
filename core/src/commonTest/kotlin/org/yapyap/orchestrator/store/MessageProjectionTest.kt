@@ -7,6 +7,7 @@ import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.MarkOp
 import org.yapyap.protocol.envelopes.decodeNode
 import org.yapyap.protocol.envelopes.encodeNode
 import org.yapyap.testfixtures.epochSeconds
@@ -56,7 +57,7 @@ class MessageProjectionTest {
         val projection = MessageProjection.of(decodeNode<DagPayload.Text>(node.encode()))
 
         assertEquals(
-            MessageProjection(DecodeState.DECODED, "zażółć", reply, root, "plans", listOf(attachment)),
+            MessageProjection(DecodeState.DECODED, "zażółć", reply, root, "plans", listOf(attachment), null, null),
             projection,
         )
     }
@@ -126,7 +127,7 @@ class MessageProjectionTest {
 
         for (node in listOf(room, global)) {
             assertEquals(
-                MessageProjection(DecodeState.UNREADABLE, null, null, null, null, emptyList()),
+                MessageProjection(DecodeState.UNREADABLE, null, null, null, null, emptyList(), null, null),
                 MessageProjection.of(node),
                 "${node.payloadType}",
             )
@@ -139,9 +140,60 @@ class MessageProjectionTest {
         assertIs<DagPayload.Opaque>(opaque)
 
         assertEquals(
-            MessageProjection(DecodeState.UNREADABLE, null, null, null, null, emptyList()),
+            MessageProjection(DecodeState.UNREADABLE, null, null, null, null, emptyList(), null, null),
             MessageProjection.of(opaque),
         )
+    }
+
+    @Test
+    fun of_reaction_projectsTargetAndKeyWithoutBody() {
+        val target = MessageId(Uuid.random())
+        val reaction = DagPayload.Reaction(
+            messageId = MessageId(Uuid.random()),
+            roomId = roomId,
+            senderAccountId = AccountId("author-account"),
+            authorDeviceId = PeerId("author-device"),
+            prevIds = listOf(MessageId(Uuid.random())),
+            createdAt = epochSeconds(1_700_000_042L),
+            target = target,
+            key = "👍",
+            op = MarkOp.ADD,
+            authorSignature = byteArrayOf(1, 2, 3),
+        )
+
+        assertEquals(
+            MessageProjection(DecodeState.DECODED, null, null, null, null, emptyList(), target, "👍"),
+            MessageProjection.of(decodeNode<DagPayload.Reaction>(reaction.encode())),
+        )
+    }
+
+    @Test
+    fun of_pin_projectsTargetWithEmptyKeyAndWithoutBody() {
+        val target = MessageId(Uuid.random())
+        val pin = DagPayload.Pin(
+            messageId = MessageId(Uuid.random()),
+            roomId = roomId,
+            senderAccountId = AccountId("author-account"),
+            authorDeviceId = PeerId("author-device"),
+            prevIds = listOf(MessageId(Uuid.random())),
+            createdAt = epochSeconds(1_700_000_042L),
+            target = target,
+            op = MarkOp.REMOVE,
+            authorSignature = byteArrayOf(1, 2, 3),
+        )
+
+        assertEquals(
+            MessageProjection(DecodeState.DECODED, null, null, null, null, emptyList(), target, ""),
+            MessageProjection.of(decodeNode<DagPayload.Pin>(pin.encode())),
+        )
+    }
+
+    @Test
+    fun of_textNode_hasNoMarkTargetOrKey() {
+        val projection = MessageProjection.of(text("hi"))
+
+        assertNull(projection.markTarget)
+        assertNull(projection.markKey)
     }
 
     @Test

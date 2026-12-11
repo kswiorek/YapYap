@@ -50,6 +50,7 @@ import org.yapyap.gui.markdown.DiscordMarkdownTransformer
 import org.yapyap.gui.mentions.LocalReferenceNames
 import org.yapyap.gui.prefs.ChatPrefs
 import org.yapyap.gui.session.runGuarded
+import org.yapyap.gui.state.MarkController
 import org.yapyap.gui.state.OpenThreadState
 import org.yapyap.gui.state.QuoteCache
 import org.yapyap.gui.state.ThreadListEntry
@@ -94,6 +95,8 @@ fun ThreadsPanel(
     chatPrefs: ChatPrefs,
     maxBytes: Int,
     maxNameChars: Int,
+    marks: MarkController,
+    canPin: Boolean,
     mentionMembers: List<MentionCandidate>,
     roomRefs: List<RoomCandidate>,
     onAuthorClick: (AccountId) -> Unit,
@@ -115,7 +118,17 @@ fun ThreadsPanel(
     } else {
         ThreadView(
             open, controller, quotes, names, availability, localId, roomNames, chatPrefs, maxBytes, maxNameChars,
-            mentionMembers, roomRefs, onAuthorClick, onRoomRef, onError, onNotice, onOpenInChat, onClose, modifier,
+            marks,
+            canPin,
+            mentionMembers,
+            roomRefs,
+            onAuthorClick,
+            onRoomRef,
+            onError,
+            onNotice,
+            onOpenInChat,
+            onClose,
+            modifier,
         )
     }
 }
@@ -215,6 +228,8 @@ private fun ThreadView(
     chatPrefs: ChatPrefs,
     maxBytes: Int,
     maxNameChars: Int,
+    marks: MarkController,
+    canPin: Boolean,
     mentionMembers: List<MentionCandidate>,
     roomRefs: List<RoomCandidate>,
     onAuthorClick: (AccountId) -> Unit,
@@ -235,7 +250,8 @@ private fun ThreadView(
     val rootGroup = remember(open.root) { open.root?.let { ChatGroup(it.accountId, listOf(it)) } }
     val rowHeights = remember(open.rootId) { RowHeights() }
 
-    LaunchedEffect(open.rootId, open.items.size, atPresent) {
+    // Keyed on the end of the list: a page of older replies prepended by loadOlder must not pull the view down.
+    LaunchedEffect(open.rootId, open.items.lastOrNull()?.messageId, atPresent) {
         // New replies keep the view at the newest one, unless a jump is under way or the newest are not loaded.
         if (atPresent && open.scrollTarget == null) {
             runGuarded { listState.scrollToItem(maxOf(0, listState.layoutInfo.totalItemsCount - 1)) }
@@ -269,10 +285,12 @@ private fun ThreadView(
     }
 
     val quoteOf = rememberQuoteOf(quotes, listOfNotNull(open.root) + open.items)
-    val context = remember(names, availability, localId, roomNames, chatPrefs.timestamps24h, quoteOf, open.highlighted) {
+    val context = remember(
+        names, availability, localId, roomNames, chatPrefs.timestamps24h, quoteOf, open.highlighted, marks, canPin,
+    ) {
         MessageContext(
             names, availability, localId, roomNames, chatPrefs.timestamps24h, quoteOf,
-            surface = MessageSurface.Thread, flashed = open.highlighted,
+            surface = MessageSurface.Thread, flashed = open.highlighted, marks = marks, canPin = canPin,
         )
     }
     val callbacks = remember(open.rootId, controller, onAuthorClick, onRoomRef, onError, onNotice, onOpenInChat) {

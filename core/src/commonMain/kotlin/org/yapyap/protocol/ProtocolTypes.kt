@@ -154,6 +154,12 @@ public enum class DagPayloadType(public val wireValue: Byte) {
     ROOM_EVENT(3),
     CALL(4),
 
+    /** One account's reaction (a key such as an emoji) added to or removed from a message. */
+    REACTION(5),
+
+    /** An admin's pin or unpin of a message in its room. */
+    PIN(6),
+
     /**
      * Local-only: a type byte this version does not know (docs/spaces/spaces.md §C.10, R16). Such a node decodes to
      * [org.yapyap.protocol.envelopes.DagPayload.Opaque], whose received bytes keep the real type byte. Never written.

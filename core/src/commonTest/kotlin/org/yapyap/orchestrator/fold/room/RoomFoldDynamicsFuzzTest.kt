@@ -25,8 +25,8 @@ import kotlin.uuid.Uuid
  *
  * Worlds are ancestor-closed by construction (every emitted ancestry ⊆ order), so
  * `order` doubles as the fold set per the core contract — there is no separate set.
- * Content rows interleave the order and the scrubbed-equivalence assertion pins their
- * no-op property on every seed.
+ * Content and pin rows interleave the order and the scrubbed-equivalence assertion pins
+ * their no-op property on every seed; the valid pin set is asserted against the plan.
  */
 private fun roomFuzzAccount(i: Int) = AccountId("room-fuzz-acct-$i")
 
@@ -46,6 +46,10 @@ private data class RoomFuzzWorld(
     val ghost: AccountId,
     /** Content rows (null events) interleaved in [order]: no-ops by construction. */
     val textIds: Set<MessageId>,
+    /** Every pin row in [order], valid or not: no-ops for membership by construction. */
+    val pinIds: Set<MessageId>,
+    /** Pins authored by a then-current owner or admin with full ancestry: must be judged valid. */
+    val expectedValidPins: Set<MessageId>,
 )
 
 private fun genRoomWorld(seed: Int): RoomFuzzWorld {
@@ -56,10 +60,10 @@ private fun genRoomWorld(seed: Int): RoomFuzzWorld {
     val order = ArrayList<MessageId>()
     val nodes = HashMap<MessageId, RoomFoldNode>()
     val ancestors = HashMap<MessageId, Set<MessageId>>()
-    fun emit(author: AccountId, event: RoomEventPayload?, anc: Set<MessageId>): MessageId {
+    fun emit(author: AccountId, event: RoomEventPayload?, anc: Set<MessageId>, pin: Boolean = false): MessageId {
         val id = MessageId(Uuid.random())
         order.add(id)
-        nodes[id] = RoomFoldNode(id = id, authorAccountId = author, event = event)
+        nodes[id] = RoomFoldNode(id = id, authorAccountId = author, event = event, pin = pin)
         ancestors[id] = anc
         return id
     }
@@ -110,6 +114,15 @@ private fun genRoomWorld(seed: Int): RoomFuzzWorld {
     // Honest removal of the attacker with full ancestry.
     emit(currentAdmin, RoomEventPayload.MemberRemove(attacker, null), frontier())
     expectedRemoved.add(attacker)
+
+    // Honest pins: the current owner and the granted admin pin with full ancestry.
+    val pinIds = HashSet<MessageId>()
+    val expectedValidPins = HashSet<MessageId>()
+    for (pinner in setOf(currentAdmin, admin)) {
+        val id = emit(pinner, null, frontier(), pin = true)
+        pinIds.add(id)
+        expectedValidPins.add(id)
+    }
 
     // Never-member content author: proves stranger content is inert (its author is
     // never read — content rows skip before the author is consulted).
@@ -177,6 +190,19 @@ private fun genRoomWorld(seed: Int): RoomFuzzWorld {
         }
     }
 
+    // Invalid pins at stale ancestry: the removed attacker (never an admin, so no ancestry
+    // can make its pin valid), the never-member ghost, a plain member, and a handed-over
+    // old owner pinning after its own removal.
+    val plainMembers = (0 until nAccounts).map { roomFuzzAccount(it) }
+        .filter { it != owner0 && it != admin && it != attacker && it != expectedOwner }
+    val invalidPinners = listOf(attacker, attacker, ghost) + plainMembers +
+            (if (expectedOwner != owner0) listOf(owner0) else emptyList())
+    repeat(1 + r.nextInt(4)) {
+        val pool = order.toList()
+        val anc = if (r.nextBoolean()) frontier() else pool.shuffled(r).take(r.nextInt(pool.size + 1)).toSet()
+        pinIds.add(emit(invalidPinners.random(r), null, anc, pin = true))
+    }
+
     // Planted third-party grant: the removed attacker adds the never-member ghost.
     // In-order (a VERIFIED ∧ complete row in production terms), but sealed or ignored
     // at position — the ghost must never gain a row. Exclusion now lives in the fold
@@ -198,6 +224,8 @@ private fun genRoomWorld(seed: Int): RoomFuzzWorld {
         expectedRemoved = expectedRemoved,
         ghost = ghost,
         textIds = textIds,
+        pinIds = pinIds,
+        expectedValidPins = expectedValidPins,
     )
 }
 
@@ -224,15 +252,18 @@ class RoomFoldDynamicsFuzzTest {
             // Content-row invariance: the same world with the no-op rows scrubbed
             // (from the order, the nodes, and every reference set) must fold
             // identically — content perturbs neither shadow state nor seals.
+            val noOps = world.textIds + world.pinIds
             val scrubbed = roomFoldToFixpoint(
-                order = world.order.filter { it !in world.textIds },
-                nodes = world.nodes.filterKeys { it !in world.textIds },
+                order = world.order.filter { it !in noOps },
+                nodes = world.nodes.filterKeys { it !in noOps },
                 ancestors = world.ancestors
-                    .filterKeys { it !in world.textIds }
-                    .mapValues { (_, anc) -> anc - world.textIds },
+                    .filterKeys { it !in noOps }
+                    .mapValues { (_, anc) -> anc - noOps },
                 genesis = world.genesis,
             )
-            assertEquals(result, scrubbed, "seed $seed: content rows perturbed the fold")
+            assertEquals(scrubbed.output, result.output, "seed $seed: content or pin rows perturbed the members")
+            assertEquals(scrubbed.seals, result.seals, "seed $seed: content or pin rows perturbed the seals")
+            assertEquals(world.expectedValidPins, result.validPins, "seed $seed: wrong valid pin set")
             val members = result.output.members
             val active = members.filterValues { it.status == RoomMemberStatus.ACTIVE }
             if (world.attacker in active) {

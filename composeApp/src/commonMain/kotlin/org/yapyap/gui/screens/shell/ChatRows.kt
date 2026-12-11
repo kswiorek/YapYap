@@ -21,15 +21,16 @@ data class ChatGroup(
     /**
      * LazyColumn keys must be unique. A gap shares its orphan message's id (it stands for that
      * message's missing predecessor), and a call line shares its id with nothing but itself, so
-     * gap and call rows need prefixes of their own.
+     * gap and call rows need prefixes of their own. A message group is keyed by its newest message: a page of
+     * older messages merges in at a group's start, and a key that changed there would lose the list's scroll
+     * anchor.
      */
     val key: String
         get() {
-            val first = items.first()
-            return when (first) {
+            return when (val first = items.first()) {
                 is MessageDisplayItem.Gap -> "gap:${first.messageId}"
                 is MessageDisplayItem.Call -> "call:${first.messageId}"
-                else -> "grp:${first.messageId}"
+                else -> "grp:${items.last().messageId}"
             }
         }
 }

@@ -21,7 +21,14 @@ actual fun AnimatedImage(
         contentDescription = contentDescription,
         imageLoader = LocalYapImageLoader.current,
         contentScale = contentScale,
-        onState = { if (it is AsyncImagePainter.State.Error) onError() },
+        onState = { state ->
+            when (state) {
+                is AsyncImagePainter.State.Error -> onError()
+                is AsyncImagePainter.State.Success -> keepDecodedImageSize(source, state.painter.intrinsicSize)
+                is AsyncImagePainter.State.Empty,
+                is AsyncImagePainter.State.Loading -> Unit
+            }
+        },
         modifier = modifier,
     )
 }

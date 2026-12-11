@@ -35,6 +35,7 @@ import yapyap.composeapp.generated.resources.refusal_send_failed
 import yapyap.composeapp.generated.resources.refusal_send_file_unreadable
 import yapyap.composeapp.generated.resources.refusal_send_history_incomplete
 import yapyap.composeapp.generated.resources.refusal_send_no_space
+import yapyap.composeapp.generated.resources.refusal_send_not_permitted
 import yapyap.composeapp.generated.resources.refusal_send_not_member
 import yapyap.composeapp.generated.resources.refusal_send_too_large
 import yapyap.composeapp.generated.resources.refusal_sponsor_malformed_invite
@@ -113,5 +114,6 @@ object RefusalText {
         SendRefusal.FileUnreadable -> Res.string.refusal_send_file_unreadable
         SendRefusal.NoSpace -> Res.string.refusal_send_no_space
         SendRefusal.SendFailed -> Res.string.refusal_send_failed
+        SendRefusal.NotPermitted -> Res.string.refusal_send_not_permitted
     }
 }

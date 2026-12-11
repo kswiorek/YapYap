@@ -17,7 +17,8 @@ class MessageActionsTest {
 
     @Test
     fun menuActions_ofAnotherAuthor_offerNoEditOrDelete() {
-        val actions = messageMenuActions(MessageSurface.Chat, own = false, hasText = true)
+        val actions =
+            messageMenuActions(MessageSurface.Chat, own = false, hasText = true, canPin = true, pinned = false)
 
         assertFalse(MessageAction.Edit in actions)
         assertFalse(MessageAction.Delete in actions)
@@ -25,8 +26,8 @@ class MessageActionsTest {
     }
 
     @Test
-    fun menuActions_ofTheOwnMessage_endWithEditPinDelete() {
-        val actions = messageMenuActions(MessageSurface.Chat, own = true, hasText = true)
+    fun menuActions_ofTheOwnMessage_endWithReactEditPinDelete() {
+        val actions = messageMenuActions(MessageSurface.Chat, own = true, hasText = true, canPin = true, pinned = false)
 
         assertEquals(
             listOf(MessageAction.AddReaction, MessageAction.Edit, MessageAction.Pin, MessageAction.Delete),
@@ -36,13 +37,33 @@ class MessageActionsTest {
     }
 
     @Test
+    fun menuActions_withoutPinRights_haveNoPinEntry() {
+        val actions = messageMenuActions(MessageSurface.Chat, own = true, hasText = true, canPin = false, pinned = true)
+
+        assertFalse(MessageAction.Pin in actions)
+        assertFalse(MessageAction.Unpin in actions)
+    }
+
+    @Test
+    fun menuActions_ofAPinnedMessage_offerUnpinInsteadOfPin() {
+        val actions = messageMenuActions(MessageSurface.Chat, own = false, hasText = true, canPin = true, pinned = true)
+
+        assertTrue(MessageAction.Unpin in actions)
+        assertFalse(MessageAction.Pin in actions)
+    }
+
+    @Test
     fun menuActions_ofAFileOnlyMessage_haveNoCopyText() {
-        assertFalse(MessageAction.CopyText in messageMenuActions(MessageSurface.Chat, own = false, hasText = false))
+        val actions =
+            messageMenuActions(MessageSurface.Chat, own = false, hasText = false, canPin = true, pinned = false)
+
+        assertFalse(MessageAction.CopyText in actions)
     }
 
     @Test
     fun menuActions_inAThread_offerNoCreateThread() {
-        val actions = messageMenuActions(MessageSurface.Thread, own = false, hasText = true)
+        val actions =
+            messageMenuActions(MessageSurface.Thread, own = false, hasText = true, canPin = true, pinned = false)
 
         assertFalse(MessageAction.CreateThread in actions)
         assertTrue(MessageAction.Reply in actions)
@@ -52,17 +73,18 @@ class MessageActionsTest {
     fun menuActions_ofASearchResult_areJumpAndCopyOnly() {
         assertEquals(
             listOf(MessageAction.Jump, null, MessageAction.CopyText, MessageAction.CopyId),
-            messageMenuActions(MessageSurface.Search, own = true, hasText = true),
+            messageMenuActions(MessageSurface.Search, own = true, hasText = true, canPin = true, pinned = false),
         )
     }
 
     @Test
     fun deleteIsDangerousAndEveryUnbuiltActionIsSoon() {
         assertTrue(MessageAction.Delete.danger)
-        listOf(MessageAction.AddReaction, MessageAction.Edit, MessageAction.Pin, MessageAction.Delete)
-            .forEach { assertTrue(it.soon) }
-        listOf(MessageAction.Reply, MessageAction.CreateThread, MessageAction.CopyText, MessageAction.CopyId)
-            .forEach { assertFalse(it.soon) }
+        listOf(MessageAction.Edit, MessageAction.Delete).forEach { assertTrue(it.soon) }
+        listOf(
+            MessageAction.AddReaction, MessageAction.Pin, MessageAction.Unpin, MessageAction.Reply,
+            MessageAction.CreateThread, MessageAction.CopyText, MessageAction.CopyId,
+        ).forEach { assertFalse(it.soon) }
     }
 
     @Test

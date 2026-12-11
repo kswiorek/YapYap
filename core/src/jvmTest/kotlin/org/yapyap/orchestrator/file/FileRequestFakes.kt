@@ -1,9 +1,11 @@
 package org.yapyap.orchestrator.file
 
+import org.yapyap.orchestrator.dag.MessageAuthorization
 import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.runtime.message.ThreadSummary
 import org.yapyap.orchestrator.store.AttachmentOrigin
 import org.yapyap.orchestrator.store.MessageCursor
+import org.yapyap.orchestrator.store.MessageMark
 import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.orchestrator.store.Room
 import org.yapyap.orchestrator.store.RoomMember
@@ -112,7 +114,13 @@ internal class FakeMessageRepository : MessageRepository {
         return false
     }
 
-    override suspend fun insertParent(messageId: MessageId, parentId: MessageId) = error("not used")
+    override suspend fun updateAuthorization(messageIds: Collection<MessageId>, value: MessageAuthorization) =
+        error("not used")
+
+    override suspend fun marksOf(roomId: RoomId, targets: Collection<MessageId>): List<MessageMark> =
+        error("not used")
+
+    override suspend fun pinnedMessages(roomId: RoomId): List<StoredMessage> = error("not used")
     override suspend fun findChildrenInRoom(parentId: MessageId, roomId: RoomId): List<StoredMessage> =
         error("not used")
 

@@ -59,7 +59,7 @@ private val AccentBarWidth = 4.dp
 @Composable
 fun EmbedCard(url: String, gifPagesAsGifs: Boolean, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
     val previews = LocalEmbedPreviews.current
-    val preview by produceState<EmbedPreview?>(null, url) { value = previews.preview(url) }
+    val preview by produceState(previews.cached(url), url) { value = previews.preview(url) }
     when (val loaded = preview) {
         null -> Skeleton(modifier)
         EmbedPreview.None -> Unit

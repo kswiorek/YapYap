@@ -142,9 +142,6 @@ class SyncIntegrationTest {
             ancestryComplete = ancestryComplete,
             verificationState = VerificationState.VERIFIED,
         )
-        for (parentId in msg.prevIds) {
-            repo.insertParent(msg.messageId, parentId)
-        }
     }
 
     private suspend fun awaitPendingSyncCount(count: Int) {

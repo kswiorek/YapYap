@@ -25,7 +25,10 @@ public sealed interface MessageDisplayItem {
      * [replyTo] is the message this one quotes; read it with [MessagingService.getMessage], which
      * returns null when it is unknown here or not visible. [threadRoot] is set on a message inside
      * a thread, and [threadName] on the one that started it. [thread] is set on a room window's
-     * message that has a thread: its reply count and latest activity.
+     * message that has a thread: its reply count and latest activity. [reactions] are the message's reaction
+     * keys in the order they first appeared, and [pinned] is whether an admin's pin currently holds on it; both
+     * are filled in room and thread windows, [MessagingService.getMessage] and [MessagingService.pinned], and
+     * left empty on search hits and previews.
      */
     public data class Text(
         override val messageId: MessageId,
@@ -37,6 +40,8 @@ public sealed interface MessageDisplayItem {
         val threadRoot: MessageId? = null,
         val threadName: String? = null,
         val thread: ThreadSummary? = null,
+        val reactions: List<ReactionSummary> = emptyList(),
+        val pinned: Boolean = false,
     ) : MessageDisplayItem
 
     /**
@@ -73,6 +78,16 @@ public sealed interface MessageDisplayItem {
         val boundary: Boolean,
     ) : MessageDisplayItem
 }
+
+/**
+ * One reaction key on a message: who reacted with it, in the order they did, and whether the local account
+ * is among them.
+ */
+public data class ReactionSummary(
+    val key: String,
+    val accounts: List<AccountId>,
+    val includesMe: Boolean,
+)
 
 /**
  * One result of [MessagingService.search]: the matching message, shown in [roomId]. Open the message in
@@ -298,6 +313,18 @@ public sealed interface SendMessageResult {
     public data class Refused(val reason: SendRefusal) : SendMessageResult
 }
 
+/**
+ * Outcome of a reaction or pin. Domain refusals are values; infrastructure failures (transport, storage)
+ * still throw.
+ */
+public sealed interface MarkResult {
+    /** Appended to the room DAG and sent to its members. */
+    public data object Done : MarkResult
+
+    /** Refused before any write — nothing appended, nothing sent. */
+    public data class Refused(val refusal: SendRefusal) : MarkResult
+}
+
 public sealed interface SendRefusal {
     /** Local account holds a committed REMOVED row for the room. */
     public data object NotMember : SendRefusal
@@ -307,6 +334,12 @@ public sealed interface SendRefusal {
      * attachments exceed the message frame budget.
      */
     public data object TooLarge : SendRefusal
+
+    /**
+     * The local account lacks the right for this act: in this version a pin by a non-admin; with spaces it
+     * becomes the room's access bits.
+     */
+    public data object NotPermitted : SendRefusal
 
     /** Room frontier unchainable — still syncing. */
     public data object HistoryIncomplete : SendRefusal

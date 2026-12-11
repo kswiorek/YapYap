@@ -55,6 +55,7 @@ import org.yapyap.gui.platform.fileDropTarget
 import org.yapyap.gui.prefs.ChatPrefs
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.gui.state.ChatController
+import org.yapyap.gui.state.MarkController
 import org.yapyap.gui.state.PendingState
 import org.yapyap.gui.state.QuoteCache
 import org.yapyap.gui.theme.yapColors
@@ -101,6 +102,10 @@ fun ChatView(
     onLeave: () -> Unit,
     onCloseView: () -> Unit,
     onMarkRead: () -> Unit,
+    /** Publishes the room's reactions and pins. */
+    marks: MarkController,
+    /** Whether the local account may pin here. */
+    canPin: Boolean,
     persistDraft: (String) -> Unit,
     initialDraft: String,
     modifier: Modifier = Modifier,
@@ -162,7 +167,8 @@ fun ChatView(
         runGuarded { listState.scrollToItem(maxOf(0, listState.layoutInfo.totalItemsCount - 1)) }
     }
 
-    LaunchedEffect(ui.items.size, ui.pending.size, ui.sends.size, atPresent) {
+    // Keyed on the end of the list: a page of older messages prepended by loadOlder must not pull the view down.
+    LaunchedEffect(ui.items.lastOrNull()?.messageId, ui.pending.size, ui.sends.size, atPresent) {
         val anything = ui.items.isNotEmpty() || ui.pending.isNotEmpty() || ui.sends.isNotEmpty()
         if (pinnedToBottom && atPresent && ui.scrollTarget == null && anything) scrollToEnd()
         onMarkRead()
@@ -207,14 +213,17 @@ fun ChatView(
 
     var replyTarget by remember(roomId) { mutableStateOf<ReplyTarget?>(null) }
     val quoteOf = rememberQuoteOf(quotes, ui.items)
-    val messageContext =
-        remember(names, availability, localId, roomNames, chatPrefs.timestamps24h, quoteOf, ui.highlighted, calls) {
-            MessageContext(
-                names, availability, localId, roomNames, chatPrefs.timestamps24h, quoteOf,
-                flashed = ui.highlighted,
-                calls = calls,
-            )
-        }
+    val messageContext = remember(
+        names, availability, localId, roomNames, chatPrefs.timestamps24h, quoteOf, ui.highlighted, calls, marks, canPin,
+    ) {
+        MessageContext(
+            names, availability, localId, roomNames, chatPrefs.timestamps24h, quoteOf,
+            flashed = ui.highlighted,
+            calls = calls,
+            marks = marks,
+            canPin = canPin,
+        )
+    }
     val messageCallbacks = remember(onAuthorClick, onRoomRef, onError, onNotice, onOpenThread, controller) {
         MessageCallbacks(
             onAuthorClick = onAuthorClick,

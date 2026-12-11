@@ -386,7 +386,6 @@ private class Harness(
             ancestryComplete = !orphaned,
             verificationState = VerificationState.PENDING,
         )
-        for (parent in node.prevIds) messageRepo.insertParent(node.messageId, parent)
         pipeline.emit(IngestResult.Inserted(node))
     }
 
@@ -2864,7 +2863,6 @@ class DefaultGlobalEventProjectorTest {
         val rebooted = Harness(h.crypto, h.account, h.oldPhone)
         for (row in h.messageRepo.findAllInRoom(RoomId.GLOBAL)) {
             rebooted.messageRepo.insert(row.payload, row.isOrphaned, row.ancestryComplete, VerificationState.PENDING)
-            for (parent in row.payload.prevIds) rebooted.messageRepo.insertParent(row.payload.messageId, parent)
         }
         rebooted.startIn(backgroundScope)
         runCurrent()

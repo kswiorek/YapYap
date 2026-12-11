@@ -26,9 +26,7 @@ sealed interface MessageAction {
     /** Red entry in the menu. */
     val danger: Boolean get() = false
 
-    data object AddReaction : MessageAction {
-        override val soon = true
-    }
+    data object AddReaction : MessageAction
 
     data object Reply : MessageAction
     data object CreateThread : MessageAction
@@ -45,9 +43,9 @@ sealed interface MessageAction {
         override val soon = true
     }
 
-    data object Pin : MessageAction {
-        override val soon = true
-    }
+    data object Pin : MessageAction
+
+    data object Unpin : MessageAction
 
     data object Delete : MessageAction {
         override val soon = true
@@ -68,8 +66,15 @@ fun messageToolbarActions(surface: MessageSurface): List<MessageAction> = when (
 /**
  * The entries of a message's right-click menu on [surface]; null is a divider. Editing and deleting are
  * the author's alone ([own]); a message without text ([hasText] false, files only) has nothing to copy.
+ * Pinning is offered only to who [canPin], and reads as unpinning while the message is [pinned].
  */
-fun messageMenuActions(surface: MessageSurface, own: Boolean, hasText: Boolean): List<MessageAction?> = buildList {
+fun messageMenuActions(
+    surface: MessageSurface,
+    own: Boolean,
+    hasText: Boolean,
+    canPin: Boolean,
+    pinned: Boolean,
+): List<MessageAction?> = buildList {
     if (surface == MessageSurface.Search) {
         add(MessageAction.Jump)
         add(null)
@@ -84,7 +89,7 @@ fun messageMenuActions(surface: MessageSurface, own: Boolean, hasText: Boolean):
     add(null)
     add(MessageAction.AddReaction)
     if (own) add(MessageAction.Edit)
-    add(MessageAction.Pin)
+    if (canPin) add(if (pinned) MessageAction.Unpin else MessageAction.Pin)
     if (own) add(MessageAction.Delete)
 }
 

@@ -9,6 +9,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.orchestrator.dag.IngestResult
+import org.yapyap.orchestrator.dag.MessageAuthorization
 import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.dag.VerificationStateChange
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
@@ -28,6 +29,7 @@ import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.MarkOp
 import org.yapyap.protocol.envelopes.Invite
 import org.yapyap.protocol.envelopes.MediaEntry
 import org.yapyap.protocol.envelopes.MetadataEntry
@@ -217,6 +219,19 @@ private class Harness {
         authorSignature = byteArrayOf(0x01),
     )
 
+    fun pin(roomId: RoomId, author: AccountId, prevIds: List<MessageId>, target: MessageId): DagPayload.Pin =
+        DagPayload.Pin(
+            messageId = MessageId(Uuid.random()),
+            roomId = roomId,
+            senderAccountId = author,
+            authorDeviceId = RDevice,
+            prevIds = prevIds,
+            createdAt = epochSeconds(tick++),
+            target = target,
+            op = MarkOp.ADD,
+            authorSignature = byteArrayOf(0x01),
+        )
+
     fun text(roomId: RoomId, author: AccountId, prevIds: List<MessageId>): DagPayload.Text =
         DagPayload.Text(
             messageId = MessageId(Uuid.random()),
@@ -236,7 +251,6 @@ private class Harness {
         orphaned: Boolean = false,
     ) {
         messageRepo.insert(payload, orphaned, complete, state)
-        for (parent in payload.prevIds) messageRepo.insertParent(payload.messageId, parent)
     }
 
     /** Simulates a GLOBAL commit landing identity (the deferral counterpart). */
@@ -351,6 +365,38 @@ class DefaultRoomEventProjectorTest {
         // Only the engine's own promotion changed; the projector wrote nothing.
         val after = h.flagSnapshot()
         assertEquals(before + (add.messageId to (VerificationState.VERIFIED to true)), after)
+    }
+
+    @Test
+    fun pinVerdicts_adminAndMemberPins_writeAuthorizationAndEmitOnce() = runTest {
+        val h = Harness()
+        val room = RoomId(Uuid.random())
+        h.roomRepo.ensureRoomExists(room, RoomType.UNKNOWN, "")
+        h.known(ROwner, RMember)
+        val g = h.roomEvent(room, ROwner, emptyList(), roomCreated(members = listOf(RMember)))
+        h.store(g)
+        val target = h.text(room, RMember, listOf(g.messageId))
+        h.store(target)
+        h.startIn(backgroundScope)
+        runCurrent()
+        h.seen.clear()
+
+        val ownerPin = h.pin(room, ROwner, listOf(target.messageId), target.messageId)
+        val memberPin = h.pin(room, RMember, listOf(target.messageId), target.messageId)
+        h.store(ownerPin)
+        h.store(memberPin)
+        h.triggerIngest(memberPin)
+        runCurrent()
+
+        assertEquals(MessageAuthorization.VALID, h.messageRepo.byId[ownerPin.messageId]?.authorization)
+        assertEquals(MessageAuthorization.INVALID, h.messageRepo.byId[memberPin.messageId]?.authorization)
+        assertEquals(listOf<RoomStateChange>(RoomStateChange.AuthorizationChanged(room)), h.seen)
+
+        // A re-fold with unchanged verdicts writes nothing and stays silent.
+        h.seen.clear()
+        h.triggerIngest(memberPin)
+        runCurrent()
+        assertEquals(emptyList(), h.seen)
     }
 
     @Test

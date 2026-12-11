@@ -406,10 +406,10 @@
     <string name="threads_no_replies">No replies yet. Send the first message.</string>
     <string name="threads_load_failed">Couldn\'t load the threads.</string>
     <string name="threads_open_failed">Couldn\'t open the thread.</string>
+    <string name="pinned_load_failed">Couldn\'t load the pinned messages.</string>
     <string name="pinned_panel_title">Pinned messages</string>
-    <string name="pinned_search_placeholder">Search pins</string>
     <string name="pinned_empty_headline">No pinned messages yet</string>
-    <string name="pinned_empty_body">Pinned messages will show up here once pinning arrives.</string>
+    <string name="pinned_empty_body">Admins can pin a message from its menu.</string>
     <string name="inbox_title">Inbox</string>
     <string name="inbox_tab_unread">Unread</string>
     <string name="inbox_tab_mentions">Mentions</string>
@@ -459,6 +459,8 @@
     <string name="msg_action_jump">Jump to message</string>
     <string name="msg_action_edit">Edit message</string>
     <string name="msg_action_pin">Pin message</string>
+    <string name="msg_action_unpin">Unpin message</string>
+    <string name="marks_publish_failed">Couldn\'t save that change. Try again.</string>
     <string name="msg_action_delete">Delete message</string>
     <string name="msg_action_soon">Coming in a later build</string>
     <string name="reply_replying_to">Replying to %1$s</string>

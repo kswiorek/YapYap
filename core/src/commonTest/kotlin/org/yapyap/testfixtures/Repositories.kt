@@ -9,6 +9,7 @@ import org.yapyap.crypto.keys.EncryptionPrivateKey
 import org.yapyap.crypto.keys.SigningPrivateKey
 import org.yapyap.crypto.signature.AuthorshipOutcome
 import org.yapyap.crypto.signature.SignatureProvider
+import org.yapyap.orchestrator.dag.MessageAuthorization
 import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.runtime.message.ThreadSummary
 import org.yapyap.orchestrator.store.AttachmentOrigin
@@ -16,6 +17,7 @@ import org.yapyap.orchestrator.store.CausalHoldRepository
 import org.yapyap.orchestrator.store.Gap
 import org.yapyap.orchestrator.store.MessageCursor
 import org.yapyap.orchestrator.store.MessageDeliveryRepository
+import org.yapyap.orchestrator.store.MessageMark
 import org.yapyap.orchestrator.store.MessageProjection
 import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.orchestrator.store.MessageSearchQuery
@@ -24,6 +26,7 @@ import org.yapyap.orchestrator.store.RoomMember
 import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.orchestrator.store.StoredMessage
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.DagPayloadType
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.MessageId
@@ -34,6 +37,7 @@ import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.MarkOp
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.SignedPreKeyId
@@ -48,6 +52,8 @@ import kotlin.uuid.Uuid
  * Extracted from [org.yapyap.orchestrator.dag.DefaultDagEngineTest] so the sync,
  * messaging and dag tests can reuse them instead of duplicating private copies.
  */
+
+private fun DagPayload.isMark(): Boolean = this is DagPayload.Reaction || this is DagPayload.Pin
 
 /** Mirrors the render predicate `verification_state NOT IN ('REJECTED', 'UNSUPPORTED')`. */
 private fun VerificationState.isHidden(): Boolean =
@@ -74,6 +80,8 @@ internal class FakeMessageRepository : MessageRepository {
             return true
         }
         byId[payload.messageId] = StoredMessage(payload, isOrphaned, verificationState, ancestryComplete)
+        val parents = parentIds.getOrPut(payload.messageId) { mutableListOf() }
+        payload.prevIds.filter { it !in parents }.forEach { parents += it }
         (payload as? DagPayload.Text)?.attachments?.forEach {
             val rows = attachments.getOrPut(payload.messageId) { mutableListOf() }
             if (rows.none { row -> row.fileId == it.fileId }) rows += it
@@ -161,10 +169,6 @@ internal class FakeMessageRepository : MessageRepository {
             }
         }
         return false
-    }
-
-    override suspend fun insertParent(messageId: MessageId, parentId: MessageId) {
-        parentIds.getOrPut(messageId) { mutableListOf() }.add(parentId)
     }
 
     override suspend fun findChildrenInRoom(parentId: MessageId, roomId: RoomId): List<StoredMessage> =
@@ -268,18 +272,22 @@ internal class FakeMessageRepository : MessageRepository {
             .take(limit)
 
     private suspend fun renderableRows(roomId: RoomId): List<StoredMessage> =
-        byId.values.filter { row ->
-            row.payload.roomId == roomId &&
-                    !row.verificationState.isHidden() &&
-                    isVisible(roomId, row.payload.senderAccountId, row.payload.messageId)
-        }
+        byId.values.filter { row -> row.payload.roomId == roomId && isRenderableRow(row) }
 
     override suspend fun isRenderable(roomId: RoomId, messageId: MessageId): Boolean {
         val row = byId[messageId] ?: return false
-        if (row.payload.roomId != roomId) return false
-        if (row.verificationState.isHidden()) return false
-        return isVisible(roomId, row.payload.senderAccountId, messageId)
+        return row.payload.roomId == roomId && isRenderableRow(row)
     }
+
+    /** Mirrors the SQL render predicate: not hidden, not INVALID, not a mark, and visible by membership. */
+    private suspend fun isRenderableRow(row: StoredMessage): Boolean =
+        !row.payload.isMark() && isVisibleRow(row)
+
+    /** [isRenderableRow] without the mark exclusion: a mark counts only while its own row is visible. */
+    private suspend fun isVisibleRow(row: StoredMessage): Boolean =
+        !row.verificationState.isHidden() &&
+                row.authorization != MessageAuthorization.INVALID &&
+                isVisible(row.payload.roomId, row.payload.senderAccountId, row.payload.messageId)
 
     private suspend fun isVisible(roomId: RoomId, sender: AccountId, messageId: MessageId): Boolean {
         // Mirror the SQL visibility predicate: an ACTIVE row renders; a REMOVED
@@ -317,8 +325,7 @@ internal class FakeMessageRepository : MessageRepository {
         for (row in byId.values) {
             val document = MessageProjection.of(row.payload).searchDocument ?: continue
             if (roomId != null && row.payload.roomId != roomId) continue
-            if (row.verificationState.isHidden()) continue
-            if (!isVisible(row.payload.roomId, row.payload.senderAccountId, row.payload.messageId)) continue
+            if (!isRenderableRow(row)) continue
             val words = MessageSearchQuery.terms("${document.body} ${document.threadName.orEmpty()} ${document.fileNames}")
                 
             if (terms.all { term -> words.any { it.startsWith(term) } }) hits += row
@@ -356,6 +363,77 @@ internal class FakeMessageRepository : MessageRepository {
     override suspend fun updateVerificationState(messageId: MessageId, state: VerificationState) {
         val row = byId[messageId] ?: return
         byId[messageId] = row.copy(verificationState = state)
+    }
+
+    override suspend fun updateAuthorization(messageIds: Collection<MessageId>, value: MessageAuthorization) {
+        for (id in messageIds) {
+            val row = byId[id] ?: continue
+            byId[id] = row.copy(authorization = value)
+        }
+    }
+
+    /** Mirrors `message_reactions` + `selectMarksForTargets`: the group winners, derived on read. */
+    override suspend fun marksOf(roomId: RoomId, targets: Collection<MessageId>): List<MessageMark> =
+        markWinners(roomId)
+            .filter { (mark, winner) -> mark.target in targets && winner.isRenderableWinningAdd() }
+            .map { it.first }
+
+    override suspend fun pinnedMessages(roomId: RoomId): List<StoredMessage> =
+        markWinners(roomId)
+            .filter { (mark, winner) -> mark.type == DagPayloadType.PIN && winner.isRenderableWinningAdd() }
+            .mapNotNull { (mark, _) -> byId[mark.target]?.takeIf { it.payload.roomId == roomId && isRenderableRow(it) } }
+
+    private suspend fun StoredMessage.isRenderableWinningAdd(): Boolean =
+        markOp() == MarkOp.ADD &&
+                (payload.payloadType != DagPayloadType.PIN || authorization == MessageAuthorization.VALID) &&
+                isVisibleRow(this)
+
+    private fun StoredMessage.markOp(): MarkOp? =
+        (payload as? DagPayload.Reaction)?.op ?: (payload as? DagPayload.Pin)?.op
+
+    /**
+     * Per (target, key, author) REACTION group and per target PIN group of [roomId]: the maximal node by ancestry
+     * with the highest id, the mark named for the winner's author.
+     */
+    private suspend fun markWinners(roomId: RoomId): List<Pair<MessageMark, StoredMessage>> {
+        val members = byId.values.filter {
+            it.payload.roomId == roomId && it.payload.isMark() && !it.verificationState.isHidden() &&
+                    it.authorization != MessageAuthorization.INVALID
+        }
+        val winners = members.groupBy { it.groupKey() }.values.map { group ->
+            val maximal = group.filter { node ->
+                group.none { other ->
+                    other.payload.messageId != node.payload.messageId &&
+                            isAncestorOrSelf(node.payload.messageId, other.payload.messageId)
+                }
+            }
+            maximal.maxBy { it.payload.messageId }
+        }
+        return winners
+            .map { winner ->
+                val group = winner.groupKey()
+                MessageMark(group.target, group.type, group.key, winner.payload.senderAccountId) to winner
+            }
+            .sortedWith(compareBy({ it.second.payload.createdAt }, { it.second.payload.messageId }))
+    }
+
+    /** A null [author] is a PIN group, which spans every author. */
+    private data class MarkGroupKey(
+        val author: AccountId?,
+        val type: DagPayloadType,
+        val target: MessageId,
+        val key: String
+    )
+
+    private fun StoredMessage.groupKey(): MarkGroupKey {
+        val reaction = payload as? DagPayload.Reaction
+        val pin = payload as? DagPayload.Pin
+        return MarkGroupKey(
+            payload.senderAccountId.takeIf { pin == null },
+            payload.payloadType,
+            checkNotNull(reaction?.target ?: pin?.target),
+            reaction?.key ?: "",
+        )
     }
 
     override suspend fun findPendingByAuthor(deviceId: PeerId): List<StoredMessage> =

@@ -259,8 +259,9 @@ hidden authors hide with their other content), and per-account delivery tracking
 
 Decoded payload fields are not queryable in SQL, so the engine (at ingest) and the reprojector
 gain a `message_reactions` projection table: one row per (room, target, key, author) with the
-winning op and node id; pins project into the same table under a reserved internal key. The
-winner per (author, target, key) is recomputed over the whole group — the maximal nodes by
+winning op and node id; pins project into the same table under a reserved internal key, one row per (room, target)
+across authors. The winner per (author, target, key) — per target for pins — is recomputed over the whole group — the
+maximal nodes by
 ancestry, node id breaking ties — so add/remove/add races converge identically everywhere and a
 late-synced older node never overrides a newer one (I21). Aggregation read: for a page of messages, group by (target,
 key) →
@@ -907,7 +908,9 @@ Settled while mapping the design onto the code. The plan files reference these b
 - **I19 — claim consistency, each `INVALID`:** *Superseded by the redesign (R1–R15).*
 - **I20 — missing named tips:** *Superseded by the redesign (R1–R15).*
 - **I21 — reactions and pins converge by group recompute:** the winner per (author, target,
-  key) is recomputed over the whole group — the maximal nodes by ancestry, node id breaking
+  key) for reactions, and per target across every author for pins (so any admin can unpin any pin, a demoted
+  admin's included; owner decision, Dec 11), is recomputed over the whole group — the maximal nodes by ancestry, node id
+  breaking
   ties — on insert and whenever a group node's ancestry completes; the reprojector rebuilds
   every group. (A purely incremental compare at insert can misjudge an orphan as concurrent.)
   Pins share `message_reactions` with a `kind` column instead of a reserved key; the target and

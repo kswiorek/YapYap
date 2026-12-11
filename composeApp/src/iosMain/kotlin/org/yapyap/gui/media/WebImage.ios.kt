@@ -20,7 +20,14 @@ actual fun WebImage(
         contentDescription = contentDescription,
         imageLoader = LocalYapImageLoader.current,
         contentScale = contentScale,
-        onState = { if (it is AsyncImagePainter.State.Error) onError() },
-        modifier = modifier,
+        onState = { state ->
+            when (state) {
+                is AsyncImagePainter.State.Error -> onError()
+                is AsyncImagePainter.State.Success -> keepDecodedImageSize(url, state.painter.intrinsicSize)
+                is AsyncImagePainter.State.Empty,
+                is AsyncImagePainter.State.Loading -> Unit
+            }
+        },
+        modifier = modifier.reserveImageBox(decodedImageSize(url)),
     )
 }

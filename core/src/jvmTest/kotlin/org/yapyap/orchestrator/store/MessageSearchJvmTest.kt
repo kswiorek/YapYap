@@ -100,7 +100,6 @@ class MessageSearchJvmTest {
         verdict: VerificationState = VerificationState.VERIFIED,
     ): DagPayload {
         messages.insert(node, isOrphaned = false, ancestryComplete = true, verificationState = verdict)
-        for (parent in node.prevIds) messages.insertParent(node.messageId, parent)
         return node
     }
 

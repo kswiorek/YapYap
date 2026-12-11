@@ -26,6 +26,16 @@ class ChatRowsTest {
      * author). Gap and message share a message id; their row keys must still differ.
      */
     @Test
+    fun key_olderMessageMergedIntoGroup_staysTheSame() {
+        val newer = text(alice, secondsAgo = 30)
+        val before = groupItems(listOf(newer)).single().key
+
+        val after = groupItems(listOf(text(alice, secondsAgo = 60), newer)).single().key
+
+        assertEquals(before, after)
+    }
+
+    @Test
     fun orphanStartingANewGroup_hasUniqueRowKeys() {
         val orphanId = MessageId(Uuid.random())
         val orphan = text(bob, secondsAgo = 10, id = orphanId)

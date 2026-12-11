@@ -14,6 +14,7 @@ import org.yapyap.protocol.FileId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.MarkOp
 import org.yapyap.protocol.envelopes.encodeNode
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.AfterTest
@@ -211,4 +212,41 @@ class MessageReprojectorJvmTest {
 
         assertEquals("later", db.messageQueries.selectMessageById(node.messageId).executeAsOne().body_text)
     }
+
+    @Test
+    fun run_rewrittenRows_rebuildTheMarksTable() = runTest {
+        val db = openDb()
+        val target = text("target")
+        val reaction = DagPayload.Reaction(
+            messageId = MessageId(Uuid.random()),
+            roomId = roomId,
+            senderAccountId = FixtureAccountId,
+            authorDeviceId = FixtureDevicePeerId,
+            prevIds = listOf(target.messageId),
+            createdAt = epochSeconds(2L),
+            target = target.messageId,
+            key = "up",
+            op = MarkOp.ADD,
+        )
+        store(db, target)
+        store(db, reaction)
+        connection!!.driver.execute(null, "DELETE FROM message_reactions", 0)
+        makeStale(db, reaction.messageId)
+        connection!!.driver.execute(null, "UPDATE messages SET mark_target = NULL, mark_key = NULL", 0)
+
+        reprojector(db).run()
+
+        assertEquals(1L, countMarkRows())
+    }
+
+    private fun countMarkRows(): Long = connection!!.driver.executeQuery(
+        null,
+        "SELECT count(*) FROM message_reactions",
+        { cursor ->
+            app.cash.sqldelight.db.QueryResult.Value(
+                if (cursor.next().value) cursor.getLong(0) ?: 0L else 0L
+            )
+        },
+        0,
+    ).value
 }

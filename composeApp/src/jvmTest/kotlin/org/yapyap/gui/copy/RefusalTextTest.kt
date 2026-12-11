@@ -21,6 +21,7 @@ class RefusalTextTest {
             SendRefusal.FileUnreadable,
             SendRefusal.NoSpace,
             SendRefusal.SendFailed,
+            SendRefusal.NotPermitted,
         ).forEach { assertTrue(RefusalText.send(it).isNotBlank(), "$it") }
     }
 

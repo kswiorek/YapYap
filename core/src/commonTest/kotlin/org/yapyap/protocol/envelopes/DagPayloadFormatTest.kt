@@ -238,7 +238,7 @@ class DagPayloadFormatTest {
 
     @Test
     fun decode_unknownTypeByte_becomesFoldRelevantOpaqueWithVerbatimBytes() {
-        for (value in listOf(0, 5, 0x10, 0x7F)) {
+        for (value in listOf(0, 7, 0x10, 0x7F)) {
             val bytes = text().encode().also { it[2] = value.toByte() }
 
             val decoded = decodeNode<DagPayload.Opaque>(bytes)

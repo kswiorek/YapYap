@@ -1,6 +1,7 @@
 package org.yapyap.persistence
 
 import kotlinx.coroutines.test.runTest
+import org.yapyap.orchestrator.dag.MessageAuthorization
 import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.identity.DefaultIdentityStore
 import org.yapyap.orchestrator.store.DefaultMessageRepository
@@ -17,6 +18,7 @@ import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.envelopes.CallChange
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.MarkOp
 import org.yapyap.protocol.envelopes.encodeNode
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.AfterTest
@@ -68,7 +70,6 @@ class RenderableQueriesJvmTest {
             ancestryComplete = true,
             verificationState = VerificationState.VERIFIED,
         )
-        for (parent in msg.prevIds) insertParent(msg.messageId, parent)
     }
 
     /** Room with an ACTIVE fixture member and a REMOVED member; returns the removal node id. */
@@ -369,5 +370,87 @@ class RenderableQueriesJvmTest {
         )
 
         assertEquals(listOf(readable.messageId), messages.renderableCallNodes(room).map { it.messageId })
+    }
+
+    @Test
+    fun renderable_invalidAuthorization_isHiddenFromEveryRenderableRead() = runTest {
+        val (messages, room, threadRootId) = seedActiveRoom()
+        val kept = textIn(room, FixtureAccountId, 2L)
+        val keptInThread = textIn(room, FixtureAccountId, 3L).copy(threadRoot = threadRootId)
+        val invalid = textIn(room, FixtureAccountId, 4L)
+        val invalidInThread = textIn(room, FixtureAccountId, 5L).copy(threadRoot = threadRootId)
+        listOf(kept, keptInThread, invalid, invalidInThread).forEach { messages.seedLinked(it) }
+        messages.updateAuthorization(listOf(invalid.messageId, invalidInThread.messageId), MessageAuthorization.INVALID)
+        messages.updateAuthorization(listOf(kept.messageId), MessageAuthorization.VALID)
+
+        assertEquals(
+            listOf(kept.messageId, threadRootId),
+            messages.renderableMessagesInRoom(room, 10).map { it.payload.messageId },
+        )
+        assertEquals(
+            listOf(kept.messageId),
+            messages.renderableMessagesInRoomAfter(room, 10, MessageCursor(epochSeconds(1L), threadRootId))
+                .map { it.payload.messageId },
+        )
+        assertEquals(
+            listOf(keptInThread.messageId),
+            messages.renderableThreadMessages(room, threadRootId, 10).map { it.payload.messageId },
+        )
+        assertEquals(
+            listOf(keptInThread.messageId),
+            messages.renderableThreadMessagesAfter(
+                room, threadRootId, 10, MessageCursor(epochSeconds(1L), threadRootId),
+            ).map { it.payload.messageId },
+        )
+        assertEquals(1, messages.threadSummaries(room).single().replyCount)
+        assertEquals(
+            setOf(threadRootId, kept.messageId, keptInThread.messageId),
+            messages.searchRenderable("hi", room, null, 10).map { it.payload.messageId }.toSet(),
+        )
+        assertFalse(messages.isRenderable(room, invalid.messageId))
+        assertTrue(messages.isRenderable(room, kept.messageId))
+    }
+
+    @Test
+    fun renderable_reactionAndPinRows_neverAppear() = runTest {
+        val (messages, room, rootId) = seedActiveRoom()
+        val text = textIn(room, FixtureAccountId, 1L)
+        messages.seedLinked(text)
+        val reaction = DagPayload.Reaction(
+            messageId = MessageId(Uuid.random()),
+            roomId = room,
+            senderAccountId = FixtureAccountId,
+            authorDeviceId = FixtureDevicePeerId,
+            prevIds = listOf(text.messageId),
+            createdAt = epochSeconds(2L),
+            target = text.messageId,
+            key = "hi",
+            op = MarkOp.ADD,
+        )
+        val pin = DagPayload.Pin(
+            messageId = MessageId(Uuid.random()),
+            roomId = room,
+            senderAccountId = FixtureAccountId,
+            authorDeviceId = FixtureDevicePeerId,
+            prevIds = listOf(reaction.messageId),
+            createdAt = epochSeconds(3L),
+            target = text.messageId,
+            op = MarkOp.ADD,
+        )
+        listOf(reaction, pin).forEach {
+            messages.insert(
+                it,
+                isOrphaned = false,
+                ancestryComplete = true,
+                verificationState = VerificationState.VERIFIED
+            )
+        }
+
+        val texts = setOf(rootId, text.messageId)
+        assertEquals(texts, messages.renderableMessagesInRoom(room, 10).map { it.payload.messageId }.toSet())
+        assertEquals(texts, messages.searchRenderable("hi", room, null, 10).map { it.payload.messageId }.toSet())
+        assertEquals(2, messages.renderableMessagesInRoom(room, 10).size)
+        assertFalse(messages.isRenderable(room, reaction.messageId))
+        assertFalse(messages.isRenderable(room, pin.messageId))
     }
 }
