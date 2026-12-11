@@ -44,6 +44,18 @@ internal sealed interface DagPayload : MessagePayload {
     val senderAccountId: AccountId
     val authorDeviceId: PeerId
 
+    /** The message a reaction or pin node marks; null for every other payload. */
+    val markTarget: MessageId?
+        get() = when (this) {
+            is Reaction -> target
+            is Pin -> target
+            is Text,
+            is Opaque,
+            is Call,
+            is GlobalEvent,
+            is RoomEvent -> null
+        }
+
     /**
      * Causal parents of this message. Empty for the DAG root (genesis) only; every other
      * message references the room's chainable frontier at append time.
@@ -1091,15 +1103,3 @@ private fun requireValidThreadName(name: String?) {
     require(name.length <= MAX_THREAD_NAME_CHARS) { "threadName exceeds $MAX_THREAD_NAME_CHARS chars" }
     require(name.encodeToByteArray().size <= MAX_THREAD_NAME_BYTES) { "threadName exceeds $MAX_THREAD_NAME_BYTES bytes" }
 }
-
-/** The message a reaction or pin node marks; null for every other payload. */
-internal val DagPayload.markTarget: MessageId?
-    get() = when (this) {
-        is DagPayload.Reaction -> target
-        is DagPayload.Pin -> target
-        is DagPayload.Text,
-        is DagPayload.Opaque,
-        is DagPayload.Call,
-        is DagPayload.GlobalEvent,
-        is DagPayload.RoomEvent -> null
-    }

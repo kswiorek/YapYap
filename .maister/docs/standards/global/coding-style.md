@@ -53,6 +53,30 @@ import yapyap.composeapp.generated.resources.Res.string.app_title  // explicit p
 // never: import yapyap.composeapp.generated.resources.Res.*
 ```
 
+### No extension functions on types we control
+
+Do not write extension functions or extension properties whose receiver is a type defined in this project (`DagPayload`,
+`MessageDisplayItem`, `MediaSize`, a store row, …). Put the behaviour on the type as a member when
+it belongs to the type, or make it a plain (usually private) function taking the value as a parameter when it
+belongs to the caller. An extension on our own type scatters the type's behaviour across files and hides
+where it lives. Extensions stay fine on types we do not control: the Kotlin stdlib, Compose `Modifier`,
+third-party library types.
+
+Sources: owner decision, 2026-12-11; docs/guide.md §9 step 7 (spaces Module B: `MessageMarks.kt` held extensions on
+`DagPayload` and
+`MessageDisplayItem.Text`).
+
+```kotlin
+// no:  internal val DagPayload.markTarget: MessageId? get() = …        (in another file)
+// yes: a member of DagPayload
+internal sealed interface DagPayload {
+    val markTarget: MessageId? get() = when (this) { … }
+}
+// no:  private fun MessageDisplayItem.Text.withMarks(marks: List<MessageMark>): MessageDisplayItem.Text
+// yes: private fun markedText(text: MessageDisplayItem.Text, marks: List<MessageMark>): MessageDisplayItem.Text
+// fine: fun Modifier.reserveImageBox(size: MediaSize?): Modifier         (Modifier is Compose's)
+```
+
 ### Stores are named for their type, live components for their concern
 
 A field holding a store is named for its type (`sealStore`, `transferStore`, `incomingStore`, `pullAttempts`); a live

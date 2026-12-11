@@ -459,5 +459,8 @@ Not done yet:
    version with its decoder kept (`docs/message-storage.md` §2).
 6. **Respect the delivery contract** (§6): never ACK before handling, never NACK a `DEFER`, never delete on an
    unknown reason.
-7. **Keep the docs honest.** A change that moves a rule in this guide updates the guide in the same change;
+7. **No extensions on our own types.** Behaviour of a type defined here is a member of that type, or a plain
+   function taking it as a parameter; extension functions and properties are for types we do not control (stdlib,
+   Compose, libraries).
+8. **Keep the docs honest.** A change that moves a rule in this guide updates the guide in the same change;
    mechanism details go in the layer's own doc.

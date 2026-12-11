@@ -55,7 +55,6 @@ import org.yapyap.protocol.envelopes.MAX_REACTION_KEY_BYTES
 import org.yapyap.protocol.envelopes.MAX_THREAD_NAME_BYTES
 import org.yapyap.protocol.envelopes.MAX_THREAD_NAME_CHARS
 import org.yapyap.protocol.envelopes.MarkOp
-import org.yapyap.protocol.envelopes.markTarget
 import org.yapyap.routing.router.AccountPushReport
 import org.yapyap.routing.router.MessageCarrier
 import org.yapyap.routing.router.TypingIndicatorEvent
@@ -660,9 +659,7 @@ internal class DefaultMessagingService(
     }
 
     override suspend fun pinned(roomId: RoomId): List<MessageDisplayItem> =
-        messageRepository.pinnedMessages(roomId)
-            .mapNotNull { it.payload.toDisplayItem() }
-            .withMarksOf(roomId)
+        markedItems(messageRepository.pinnedMessages(roomId).mapNotNull { it.payload.toDisplayItem() }, roomId)
 
     /** [messageId]'s payload unless it is unknown here or hidden by the room's render policy. */
     private suspend fun visiblePayload(messageId: MessageId): DagPayload? {
@@ -670,22 +667,24 @@ internal class DefaultMessagingService(
         return payload.takeIf { messageRepository.isRenderable(it.roomId, messageId) }
     }
 
-    /** These items with their marks, read with one query for the whole list. */
-    private suspend fun List<MessageDisplayItem>.withMarksOf(roomId: RoomId): List<MessageDisplayItem> {
-        val texts = filterIsInstance<MessageDisplayItem.Text>().map { it.messageId }
-        if (texts.isEmpty()) return this
+    /** [items] with their marks, read with one query for the whole list. */
+    private suspend fun markedItems(items: List<MessageDisplayItem>, roomId: RoomId): List<MessageDisplayItem> {
+        val texts = items.filterIsInstance<MessageDisplayItem.Text>().map { it.messageId }
+        if (texts.isEmpty()) return items
         val marksByTarget = messageRepository.marksOf(roomId, texts).groupBy { it.target }
         val localAccountId = localIdentity.getLocalAccountId()
-        return map { item ->
-            if (item is MessageDisplayItem.Text) item.withMarks(
-                marksByTarget[item.messageId].orEmpty(),
-                localAccountId
-            ) else item
+        return items.map { item ->
+            if (item is MessageDisplayItem.Text) {
+                markedText(item, marksByTarget[item.messageId].orEmpty(), localAccountId)
+            } else {
+                item
+            }
         }
     }
 
-    /** This message with the reactions and pin among [marksOnThis] (the marks on this message only, in `marksOf` order). */
-    private fun MessageDisplayItem.Text.withMarks(
+    /** [text] with the reactions and pin among [marksOnThis] (the marks on this message only, in `marksOf` order). */
+    private fun markedText(
+        text: MessageDisplayItem.Text,
         marksOnThis: List<MessageMark>,
         localAccountId: AccountId,
     ): MessageDisplayItem.Text {
@@ -696,7 +695,7 @@ internal class DefaultMessagingService(
                 val accounts = group.map { it.author }
                 ReactionSummary(key, accounts, includesMe = localAccountId in accounts)
             }
-        return copy(reactions = reactions, pinned = marksOnThis.any { it.type == DagPayloadType.PIN })
+        return text.copy(reactions = reactions, pinned = marksOnThis.any { it.type == DagPayloadType.PIN })
     }
 
     /** Re-reads the marks on [targets] (every loaded message when null) in each open window of [roomId]. */
@@ -717,7 +716,7 @@ internal class DefaultMessagingService(
         // Replies and thread roots point at any id, so the render policy applies here too.
         val payload = visiblePayload(messageId) ?: return null
         val item = payload.toDisplayItem() ?: return null
-        return listOf(item).withMarksOf(payload.roomId).single()
+        return markedItems(listOf(item), payload.roomId).single()
     }
 
     override suspend fun search(
@@ -789,7 +788,7 @@ internal class DefaultMessagingService(
             )
         }
         // A reaction may have arrived before its target.
-        val marked = listOf(item).withMarksOf(payload.roomId).single()
+        val marked = markedItems(listOf(item), payload.roomId).single()
         window.onNewItem(marked, result.closedGapMissingPrevIds, orphanGap)
     }
 
@@ -1101,7 +1100,7 @@ internal class DefaultMessagingService(
             if (payloads.isEmpty()) return emptyList()
             val gapsByOrphanId = causalHoldRepository.findByRoom(roomId)
                 .groupBy(keySelector = { it.orphanedMessageId }, valueTransform = { it.missingPrevId })
-            return buildDisplayList(payloads, gapsByOrphanId, threadSummaries()).withMarksOf(roomId)
+            return markedItems(buildDisplayList(payloads, gapsByOrphanId, threadSummaries()), roomId)
         }
 
         /**
@@ -1155,7 +1154,7 @@ internal class DefaultMessagingService(
                 liveChanges++
                 _displayItems.value = _displayItems.value.map { item ->
                     if (item is MessageDisplayItem.Text && item.messageId in ids) {
-                        item.withMarks(marksByTarget[item.messageId].orEmpty(), localAccountId)
+                        markedText(item, marksByTarget[item.messageId].orEmpty(), localAccountId)
                     } else {
                         item
                     }

@@ -22,7 +22,7 @@ A change that moves a rule in guide.md updates the guide in the same change; mec
 Sources: docs (guide.md §9) · confidence 92.
 Evidence:
 
-- guide.md §9 step 7: "**Keep the docs honest.** A change that moves a rule in this guide updates the guide in the same
+- guide.md §9 step 8: "**Keep the docs honest.** A change that moves a rule in this guide updates the guide in the same
   change; mechanism details go in the layer's own doc."
 
 ### envelope-redesign.md is the design of record for envelope + file topics
