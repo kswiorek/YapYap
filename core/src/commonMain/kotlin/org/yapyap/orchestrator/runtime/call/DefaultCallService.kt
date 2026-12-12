@@ -26,7 +26,10 @@ import org.yapyap.media.MediaDeviceId
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.fold.room.RoomStateChange
+import org.yapyap.orchestrator.space.SpaceViewReader
+import org.yapyap.orchestrator.store.Room
 import org.yapyap.orchestrator.store.RoomRepository
+import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
@@ -73,7 +76,8 @@ import kotlin.time.Instant
  * when speech is heard, so the microphone sends only then. A device with no microphone joins listen-only. A published camera or screen goes
  * only to the devices whose presence watches it from our account, and the call closes it on unpublish or leave.
  * Received audio plays only from devices in our call, never while deafened, and not from accounts or devices the
- * user muted here; a received camera or screen shows only while we watch it. Each stream is switched as it
+ * user muted here, nor from accounts without WRITE (SPEAK) in the room, and our own microphone stays muted
+ * without it (I15); a received camera or screen shows only while we watch it. Each stream is switched as it
  * arrives ([CallCarrier.inboundStreams]) and whenever the state changes.
  */
 internal class DefaultCallService(
@@ -86,6 +90,7 @@ internal class DefaultCallService(
     private val localIdentity: LocalIdentity,
     private val config: StateFlow<OrchestratorConfig>,
     private val clock: Clock,
+    private val spaceViews: SpaceViewReader,
 ) : CallService {
 
     /** One device of another account in a room's call, or one of our own account's other devices. */
@@ -134,6 +139,11 @@ internal class DefaultCallService(
 
     // The volume each received audio stream was last set to, so only changes reach [media].
     private val streamVolumes = mutableMapOf<RemoteStreamId, Double>()
+
+    // Voice rooms read SPEAK as WRITE (I15). [silenced] are the accounts of the call's room without it: their audio
+    // is never played here, and without it ourselves ([canSpeak]) the microphone stays muted. Guarded by [mutex].
+    private var silenced = emptySet<AccountId>()
+    private var canSpeak = true
 
     // The microphone's processing for the next join, and when it sends besides mute; guarded by [ownMutex].
     private var inputOptions = AudioOptions()
@@ -265,6 +275,8 @@ internal class DefaultCallService(
         mutex.withLock {
             remotes.clear()
             roomTypes.clear()
+            silenced = emptySet()
+            canSpeak = true
             declined.clear()
             lastSentAt.clear()
             streamsEnabled.clear()
@@ -278,16 +290,16 @@ internal class DefaultCallService(
 
     override suspend fun join(roomId: RoomId): JoinResult {
         val room = roomRepository.roomOf(roomId)
-        if (room == null || room.type !in CALL_ROOM_TYPES) return JoinResult.Refused(JoinRefusal.ROOM_GONE)
+        if (room == null || !holdsCalls(room)) return JoinResult.Refused(JoinRefusal.ROOM_GONE)
         val local = localIdentity.getLocalAccountId()
-        if (roomRepository.memberRowOf(roomId, local)?.status != RoomMemberStatus.ACTIVE) {
-            return JoinResult.Refused(JoinRefusal.NOT_MEMBER)
-        }
+        val row = roomRepository.memberRowOf(roomId, local)
+        if (row?.status != RoomMemberStatus.ACTIVE) return JoinResult.Refused(JoinRefusal.NOT_MEMBER)
         ownMutex.withLock {
             val existing = localCallState.own.value
             if (existing?.roomId == roomId) return JoinResult.Joined
             if (existing != null) leaveLocked()
 
+            refreshSpeakers(roomId)
             val (own, first) = mutex.withLock {
                 roomTypes[roomId] = room.type
                 OwnCall(roomId = roomId, joinedAt = clock.now(), flags = selfFlagsLocked(), watching = emptyList()) to
@@ -514,7 +526,7 @@ internal class DefaultCallService(
     }
 
     private fun selfFlagsLocked(): CallFlags = CallFlags(
-        muted = selfMuted || selfDeafened,
+        muted = selfMuted || selfDeafened || !canSpeak,
         deafened = selfDeafened,
         camera = SourceKind.CAMERA in published,
         streaming = SourceKind.SCREEN in published,
@@ -574,7 +586,7 @@ internal class DefaultCallService(
         // Authorization is ours (§4.3): only an active member of a room that holds calls is in its call.
         val room = roomRepository.roomOf(roomId)
         val member = roomRepository.memberRowOf(roomId, event.account)?.status == RoomMemberStatus.ACTIVE
-        if (room == null || room.type !in CALL_ROOM_TYPES || !member) {
+        if (room == null || !holdsCalls(room) || !member) {
             AppLog.debug(
                 LogComponent.CALLS,
                 LogEvent.CALL_PRESENCE_DROPPED,
@@ -613,7 +625,39 @@ internal class DefaultCallService(
     }
 
     private suspend fun onRoomChange(change: RoomStateChange) {
-        if (change !is RoomStateChange.MemberRemoved) return
+        when (change) {
+            is RoomStateChange.MemberRemoved -> onMemberRemoved(change)
+            is RoomStateChange.AccessChanged,
+            is RoomStateChange.MemberAdded -> onSpeakersChanged(change.roomId)
+
+            is RoomStateChange.RoomCommitted,
+            is RoomStateChange.MemberRoleChanged,
+            is RoomStateChange.AuthorizationChanged,
+            is RoomStateChange.SpaceChanged -> Unit
+        }
+    }
+
+    /** Who may speak in the room of our call changed: our own muting and whom we hear follow. */
+    private suspend fun onSpeakersChanged(roomId: RoomId) {
+        if (localCallState.own.value?.roomId != roomId) return
+        refreshSpeakers(roomId)
+        updateOwnFlags()
+    }
+
+    /** Reads who in [roomId] lacks `WRITE` (SPEAK). */
+    private suspend fun refreshSpeakers(roomId: RoomId) {
+        val local = localIdentity.getLocalAccountId()
+        val voiceless = roomRepository.memberStatusesOfRoom(roomId)
+            .filter { it.status == RoomMemberStatus.ACTIVE && AccessBit.WRITE !in it.accessBits }
+            .map { it.accountId }
+            .toSet()
+        mutex.withLock {
+            silenced = voiceless
+            canSpeak = local !in voiceless
+        }
+    }
+
+    private suspend fun onMemberRemoved(change: RoomStateChange.MemberRemoved) {
         mutex.withLock {
             remotes[change.roomId]?.entries?.removeAll { it.value.account == change.accountId }
         }
@@ -722,11 +766,11 @@ internal class DefaultCallService(
             val remote = inCall[handle]
             streams.map { (stream, role) ->
                 stream to (own != null && remote != null && when (role) {
-                    MediaRole.MIC -> !own.flags.deafened && !userMutedLocked(remote)
+                    MediaRole.MIC -> !own.flags.deafened && !userMutedLocked(remote) && remote.account !in silenced
                     MediaRole.CAMERA -> own.watches(remote.account, WatchedSource.CAMERA)
                     MediaRole.SCREEN -> own.watches(remote.account, WatchedSource.SCREEN)
                     MediaRole.SCREEN_AUDIO -> !own.flags.deafened && !userMutedLocked(remote) &&
-                            own.watches(remote.account, WatchedSource.SCREEN)
+                            remote.account !in silenced && own.watches(remote.account, WatchedSource.SCREEN)
                 })
             }
         }.toMap()
@@ -791,6 +835,13 @@ internal class DefaultCallService(
         val watching: List<CallWatch>
     )
 
+    /**
+     * A linked space's text channels hold no calls; its voice channels do, and so do standalone rooms of either
+     * type (a room that only claims a space without the link is standalone).
+     */
+    private suspend fun holdsCalls(room: Room): Boolean =
+        room.type in CALL_ROOM_TYPES && !(room.type == RoomType.TEXT_CHANNEL && spaceViews.isLinked(room))
+
     private fun watchersOf(account: AccountId, devices: List<Device>): Map<SourceKind, Set<AccountId>> =
         WatchedSource.entries.associate { source ->
             source.kind to devices.filter { device ->
@@ -801,6 +852,7 @@ internal class DefaultCallService(
     private companion object {
         const val EXPIRY_FACTOR = 2.5
         val CALL_ROOM_TYPES = setOf(RoomType.TEXT_CHANNEL, RoomType.VOICE_CHANNEL)
+
         fun CallConnection.toPublic(): PeerConnectionState = when (this) {
             CallConnection.CONNECTING -> PeerConnectionState.CONNECTING
             CallConnection.CONNECTED -> PeerConnectionState.CONNECTED

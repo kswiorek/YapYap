@@ -24,7 +24,9 @@ import org.yapyap.orchestrator.store.MessageSearchQuery
 import org.yapyap.orchestrator.store.Room
 import org.yapyap.orchestrator.store.RoomMember
 import org.yapyap.orchestrator.store.RoomRepository
+import org.yapyap.orchestrator.store.RoomSettings
 import org.yapyap.orchestrator.store.StoredMessage
+import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.DagPayloadType
 import org.yapyap.protocol.FileId
@@ -35,6 +37,7 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.SpaceId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MarkOp
@@ -174,6 +177,12 @@ internal class FakeMessageRepository : MessageRepository {
     override suspend fun findChildrenInRoom(parentId: MessageId, roomId: RoomId): List<StoredMessage> =
         byId.values.filter { row ->
             row.payload.roomId == roomId && parentId in parentIds[row.payload.messageId].orEmpty()
+        }
+
+    override suspend fun findRoomEventsBySender(roomId: RoomId, sender: AccountId): List<StoredMessage> =
+        byId.values.filter {
+            val payload = it.payload
+            payload is DagPayload.RoomEvent && payload.roomId == roomId && payload.senderAccountId == sender
         }
 
     override suspend fun findAllInRoom(roomId: RoomId): List<StoredMessage> =
@@ -365,7 +374,7 @@ internal class FakeMessageRepository : MessageRepository {
         byId[messageId] = row.copy(verificationState = state)
     }
 
-    override suspend fun updateAuthorization(messageIds: Collection<MessageId>, value: MessageAuthorization) {
+    fun updateAuthorization(messageIds: Collection<MessageId>, value: MessageAuthorization) {
         for (id in messageIds) {
             val row = byId[id] ?: continue
             byId[id] = row.copy(authorization = value)
@@ -462,31 +471,34 @@ internal class FakeMessageRepository : MessageRepository {
 internal class FakeRoomRepository(
     private val members: Map<RoomId, List<AccountId>> = emptyMap(),
     private val devicesByAccount: Map<AccountId, List<PeerId>> = emptyMap(),
-) : RoomRepository {
-    private data class Cell(
-        var role: RoomMemberRole,
-        var status: RoomMemberStatus,
-        var removalNodeId: MessageId? = null,
-    )
-
-    private val cells: MutableMap<Pair<RoomId, AccountId>, Cell> =
+) : RoomRepository, RoomFoldRowsSink {
+    private val cells: MutableMap<Pair<RoomId, AccountId>, RoomMember> =
         members.flatMap { (room, accounts) ->
-            accounts.map { (room to it) to Cell(RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE) }
+            accounts.map {
+                (room to it) to RoomMember(
+                    it,
+                    RoomMemberRole.MEMBER,
+                    RoomMemberStatus.ACTIVE,
+                    accessBits = effectiveBits(RoomMemberRole.MEMBER),
+                )
+            }
         }.toMap().toMutableMap()
     private val roomsFound = mutableSetOf<RoomId>()
     private val roomCells = mutableMapOf<RoomId, Room>()
+    private val boundaryCells = mutableMapOf<RoomId, Map<Pair<AccountId, AccessBit>, MessageId>>()
+
+    /** What the fold commits for an `ACTIVE` row of a standalone room: members hold the default bits, admins all. */
+    private fun effectiveBits(role: RoomMemberRole): Set<AccessBit> =
+        if (role == RoomMemberRole.MEMBER) RoomSettings.STANDALONE.defaultBits + AccessBit.READ else AccessBit.entries.toSet()
 
     override suspend fun membersOfRoom(roomId: RoomId): List<AccountId> =
         cells.filter { (key, cell) -> key.first == roomId && cell.status == RoomMemberStatus.ACTIVE }
             .map { it.key.second }
 
     override suspend fun memberStatusesOfRoom(roomId: RoomId): List<RoomMember> =
-        cells.filter { (key, _) -> key.first == roomId }
-            .map { (key, cell) -> RoomMember(key.second, cell.role, cell.status, cell.removalNodeId) }
+        cells.filter { (key, _) -> key.first == roomId }.values.toList()
 
-    override suspend fun memberRowOf(roomId: RoomId, accountId: AccountId): RoomMember? =
-        cells[roomId to accountId]
-            ?.let { RoomMember(accountId, it.role, it.status, it.removalNodeId) }
+    override suspend fun memberRowOf(roomId: RoomId, accountId: AccountId): RoomMember? = cells[roomId to accountId]
 
     override suspend fun roomsOfPeer(peerId: PeerId): List<RoomId> {
         // Mirror selectRoomsOfPeer: REMOVED rows never grant sync access.
@@ -510,7 +522,7 @@ internal class FakeRoomRepository(
 
     override suspend fun ensureRoomExists(roomId: RoomId, type: RoomType, name: String) {
         roomsFound.add(roomId)
-        roomCells.getOrPut(roomId) { Room(roomId, null, type, name) }
+        roomCells.getOrPut(roomId) { Room(roomId, null, type, name, RoomSettings.STANDALONE) }
     }
 
     override suspend fun upsertMember(
@@ -521,12 +533,15 @@ internal class FakeRoomRepository(
         removalNodeId: MessageId?,
     ) {
         // Mirror INSERT OR REPLACE (upsert, no duplicates).
-        cells[roomId to accountId] = Cell(role, status, removalNodeId)
+        cells[roomId to accountId] = RoomMember(
+            accountId, role, status, removalNodeId,
+            accessBits = if (status == RoomMemberStatus.ACTIVE) effectiveBits(role) else emptySet(),
+        )
     }
 
     override suspend fun removeMember(roomId: RoomId, accountId: AccountId) {
         // Mirror the SQL UPDATE: flip to REMOVED, retain the row (removal-boundary source).
-        cells[roomId to accountId]?.status = RoomMemberStatus.REMOVED
+        cells[roomId to accountId]?.let { cells[roomId to accountId] = it.copy(status = RoomMemberStatus.REMOVED) }
     }
 
     override suspend fun allChatRoomIds(): List<RoomId> =
@@ -534,14 +549,30 @@ internal class FakeRoomRepository(
 
     override suspend fun roomOf(roomId: RoomId): Room? = roomCells[roomId]
 
-    override suspend fun mergeRoomFromGenesis(roomId: RoomId, name: String, type: RoomType, spaceId: String?) {
+    override suspend fun commitFold(
+        roomId: RoomId,
+        name: String,
+        type: RoomType,
+        spaceId: SpaceId?,
+        settings: RoomSettings,
+        members: Collection<RoomMember>,
+        boundaries: Map<Pair<AccountId, AccessBit>, MessageId>,
+    ) {
         roomsFound.add(roomId)
-        roomCells[roomId] = Room(roomId, spaceId, type, name)
+        roomCells[roomId] = Room(roomId, spaceId, type, name, settings)
+        cells.keys.removeAll { (room, _) -> room == roomId }
+        for (member in members) cells[roomId to member.accountId] = member
+        boundaryCells[roomId] = boundaries
     }
 
-    override suspend fun removeRoomMembersNotIn(roomId: RoomId, keep: Collection<AccountId>) {
-        cells.keys.removeAll { (r, a) -> r == roomId && a !in keep }
-    }
+    override suspend fun boundariesOf(roomId: RoomId): Map<Pair<AccountId, AccessBit>, MessageId> =
+        boundaryCells[roomId].orEmpty()
+
+    override suspend fun roomsOfSpace(spaceId: SpaceId): List<Room> =
+        roomCells.values.filter { it.spaceId == spaceId }
+
+    override suspend fun controlRoomIds(): List<RoomId> =
+        roomCells.values.filter { it.type == RoomType.SPACE_CONTROL }.map { it.roomId }
 }
 
 internal class FakeCausalHoldRepository(

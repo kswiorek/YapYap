@@ -91,6 +91,8 @@ internal fun ReactionChips(
     names: Map<AccountId, String>,
     onToggle: (key: String, add: Boolean) -> Unit,
     onAdd: () -> Unit,
+    /** False where the room withholds `REACT`: the chips only show, and nothing adds one. */
+    canReact: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val unknown = stringResource(Res.string.room_unknown_user)
@@ -101,26 +103,28 @@ internal fun ReactionChips(
     ) {
         reactions.forEach { summary ->
             YapTooltip(summary.accounts.joinToString(", ") { names[it] ?: unknown }) {
-                ReactionChip(summary, onClick = { onToggle(summary.key, !summary.includesMe) })
+                ReactionChip(summary, enabled = canReact, onClick = { onToggle(summary.key, !summary.includesMe) })
             }
         }
-        YapTooltip(stringResource(Res.string.msg_action_add_reaction)) {
-            ChipFrame(selected = false, onClick = onAdd) {
-                Icon(
-                    FontAwesomeIcons.Regular.Smile,
-                    stringResource(Res.string.msg_action_add_reaction),
-                    Modifier.size(14.dp),
-                    yapColors.iconDefault,
-                )
+        if (canReact) {
+            YapTooltip(stringResource(Res.string.msg_action_add_reaction)) {
+                ChipFrame(selected = false, enabled = true, onClick = onAdd) {
+                    Icon(
+                        FontAwesomeIcons.Regular.Smile,
+                        stringResource(Res.string.msg_action_add_reaction),
+                        Modifier.size(14.dp),
+                        yapColors.iconDefault,
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun ReactionChip(summary: ReactionSummary, onClick: () -> Unit) {
+private fun ReactionChip(summary: ReactionSummary, enabled: Boolean, onClick: () -> Unit) {
     val colors = yapColors
-    ChipFrame(summary.includesMe, onClick) {
+    ChipFrame(summary.includesMe, enabled, onClick) {
         BasicText(summary.key, style = yapType.bodyMd, maxLines = 1)
         Spacer(Modifier.width(6.dp))
         BasicText(
@@ -132,7 +136,7 @@ private fun ReactionChip(summary: ReactionSummary, onClick: () -> Unit) {
 }
 
 @Composable
-private fun ChipFrame(selected: Boolean, onClick: () -> Unit, content: @Composable () -> Unit) {
+private fun ChipFrame(selected: Boolean, enabled: Boolean, onClick: () -> Unit, content: @Composable () -> Unit) {
     val colors = yapColors
     val shape = RoundedCornerShape(YapRadius.sm)
     val hover = remember { MutableInteractionSource() }
@@ -143,13 +147,19 @@ private fun ChipFrame(selected: Boolean, onClick: () -> Unit, content: @Composab
             .background(
                 when {
                     selected -> colors.mentionBg
-                    hovered -> colors.bgSurfaceHigh
+                    hovered && enabled -> colors.bgSurfaceHigh
                     else -> colors.bgSurface
                 },
             )
             .border(1.dp, if (selected) colors.brand else colors.borderNormal, shape)
             .hoverable(hover)
-            .clickable(interactionSource = hover, indication = null, role = Role.Button, onClick = onClick)
+            .clickable(
+                interactionSource = hover,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick
+            )
             .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

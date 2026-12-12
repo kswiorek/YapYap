@@ -1,0 +1,79 @@
+-- Spaces (docs/spaces/plan-C.md C1.2). The migration runs with foreign keys off inside one transaction,
+-- followed by foreign_key_check (DatabaseInitializer).
+
+-- rooms: rebuilt to drop the foreign key from space_id to the legacy spaces table (space_id is now the
+-- genesis claim) and to add the settings columns.
+CREATE TABLE rooms_new (
+    room_id TEXT NOT NULL PRIMARY KEY,
+    space_id TEXT,
+    type TEXT NOT NULL,
+    name TEXT NOT NULL,
+    default_bits INTEGER NOT NULL DEFAULT 6,
+    join_policy TEXT NOT NULL DEFAULT 'CLOSED',
+    archived INTEGER NOT NULL DEFAULT 0,
+    settings_cause_node_id TEXT
+);
+
+INSERT INTO rooms_new (room_id, space_id, type, name)
+SELECT room_id, NULL, type, name FROM rooms;
+
+DROP TABLE rooms;
+ALTER TABLE rooms_new RENAME TO rooms;
+
+CREATE INDEX rooms_space_idx ON rooms(space_id);
+
+DROP TABLE spaces;
+
+ALTER TABLE room_members ADD COLUMN access_bits INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE room_members ADD COLUMN extra_bits INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE room_members ADD COLUMN cause_node_id TEXT;
+
+-- The next fold commit rewrites every row; until then ACTIVE members read and write, admins also pin.
+-- The backfill also touches GLOBAL rows (access_bits is unused there). Until the boot sweep runs,
+-- room_access_boundaries is empty, so removed authors' text (which needs a WRITE boundary) is briefly hidden;
+-- the first fold commit heals it.
+UPDATE room_members SET access_bits = 7 WHERE status = 'ACTIVE';
+UPDATE room_members SET access_bits = 15 WHERE status = 'ACTIVE' AND role IN ('OWNER', 'ADMIN');
+
+CREATE TABLE room_access_boundaries (
+    room_id TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    bit INTEGER NOT NULL,
+    boundary_node_id TEXT NOT NULL,
+    PRIMARY KEY (room_id, account_id, bit)
+);
+
+CREATE TABLE space_rooms (
+    space_id TEXT NOT NULL,
+    room_id TEXT NOT NULL,
+    room_type TEXT NOT NULL,
+    archived_intent INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (space_id, room_id)
+);
+
+CREATE INDEX space_rooms_room_idx ON space_rooms(room_id);
+
+CREATE TABLE space_room_access (
+    space_id TEXT NOT NULL,
+    room_id TEXT NOT NULL,
+    role_id TEXT NOT NULL,
+    bits INTEGER NOT NULL,
+    PRIMARY KEY (space_id, room_id, role_id)
+);
+
+CREATE TABLE space_former_owners (
+    space_id TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    PRIMARY KEY (space_id, account_id)
+);
+
+CREATE TABLE space_offers (
+    space_id TEXT NOT NULL,
+    inviter_account_id TEXT NOT NULL,
+    control_parents BLOB NOT NULL,
+    room_parents BLOB NOT NULL,
+    candidates BLOB NOT NULL,
+    name_hint TEXT,
+    received_at INTEGER NOT NULL,
+    PRIMARY KEY (space_id, inviter_account_id)
+);

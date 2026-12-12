@@ -278,6 +278,9 @@ internal class ByteWriter(initialCapacity: Int) {
 /** Decode bound for any frontier, parent or sync id list on the wire (tips, `prevIds`, known/missing ids). */
 internal const val MAX_WIRE_ID_LIST: Int = 256
 
+/** Decode bound for the byte count of one access bit string (`AccessBits`): 256 bits, of which few are known. */
+internal const val MAX_ACCESS_BIT_BYTES: Int = 32
+
 /** Decode bound for the per-room frontier entries of one PING. */
 internal const val MAX_PING_ROOMS: Int = 1024
 

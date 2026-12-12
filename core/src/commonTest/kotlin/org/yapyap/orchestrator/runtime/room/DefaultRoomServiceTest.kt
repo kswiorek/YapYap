@@ -1,36 +1,42 @@
 package org.yapyap.orchestrator.runtime.room
 
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.orchestrator.dag.IngestResult
-import org.yapyap.orchestrator.dag.RoomCreatedDraft
 import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.dag.VerificationStateChange
-import org.yapyap.orchestrator.fold.room.RoomEventProjector
-import org.yapyap.orchestrator.fold.room.RoomStateChange
+import org.yapyap.orchestrator.space.SpaceViewReader
+import org.yapyap.orchestrator.store.RoomMember
+import org.yapyap.orchestrator.store.RoomSettings
+import org.yapyap.orchestrator.store.SpaceCatalog
+import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.RoomMemberRole
+import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.SpaceId
 import org.yapyap.protocol.envelopes.DagPayload
-import org.yapyap.protocol.envelopes.MarkOp
 import org.yapyap.routing.message.FakeInboundMessagePipeline
 import org.yapyap.testfixtures.FakeDagEngine
 import org.yapyap.testfixtures.FakeIdentityResolver
 import org.yapyap.testfixtures.FakeMessageRepository
 import org.yapyap.testfixtures.FakeRoomRepository
+import org.yapyap.testfixtures.FakeSpaceRepository
 import org.yapyap.testfixtures.InMemoryIdentityStore
+import org.yapyap.testfixtures.NoopRoomEventProjector
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.uuid.Uuid
 
@@ -44,8 +50,10 @@ class DefaultRoomServiceTest {
     private val resolver = FakeIdentityResolver(localAccountId = localAccount, localDeviceId = PeerId("local-device"))
     private val pipeline = FakeInboundMessagePipeline()
     private val dagEngine = FakeDagEngine()
+    private val spaceRepository = FakeSpaceRepository()
     private val service = DefaultRoomService(
-        NoopRoomEventProjector, rooms, messages, pipeline, dagEngine, InMemoryIdentityStore(), resolver,
+        NoopRoomEventProjector(), rooms, messages, pipeline, dagEngine, InMemoryIdentityStore(), resolver,
+        SpaceViewReader(rooms, spaceRepository, DefaultCryptoProvider()),
     )
 
     private suspend fun seed(state: VerificationState): DagPayload {
@@ -168,20 +176,136 @@ class DefaultRoomServiceTest {
         assertFalse(newerContent())
     }
 
-    private object NoopRoomEventProjector : RoomEventProjector {
-        override val stateChanges: Flow<RoomStateChange> = emptyFlow()
-        override fun start(scope: CoroutineScope, onBootProgress: (done: Int, total: Int) -> Unit) = Unit
-        override suspend fun stop() = Unit
-        override suspend fun publishRoomCreated(draft: RoomCreatedDraft): RoomId = error("not used")
-        override suspend fun publishMemberAdd(roomId: RoomId, targetAccountId: AccountId) = error("not used")
-        override suspend fun publishMemberRemove(
-            roomId: RoomId,
-            targetAccountId: AccountId,
-            successorAccountId: AccountId?,
-        ) = error("not used")
+    private val spaceId = SpaceId(RoomId(Uuid.random()))
 
-        override suspend fun publishAddAdmin(roomId: RoomId, targetAccountId: AccountId) = error("not used")
-        override suspend fun publishRemoveAdmin(roomId: RoomId, targetAccountId: AccountId) = error("not used")
-        override suspend fun publishPin(roomId: RoomId, target: MessageId, op: MarkOp) = error("not used")
+    private suspend fun commit(room: RoomId, type: RoomType, space: SpaceId?, memberBits: Set<AccessBit> = emptySet()) =
+        rooms.commitFold(
+            roomId = room,
+            name = "committed",
+            type = type,
+            spaceId = space,
+            settings = RoomSettings.STANDALONE,
+            members = listOf(
+                RoomMember(
+                    localAccount,
+                    RoomMemberRole.MEMBER,
+                    RoomMemberStatus.ACTIVE,
+                    accessBits = memberBits
+                )
+            ),
+            boundaries = emptyMap(),
+        )
+
+    private val spaceOwner = AccountId("space-owner")
+
+    /** A room that belongs to [spaceId] by the link rule: committed control room, catalog entry, owner of the space. */
+    private suspend fun commitLinked(room: RoomId, type: RoomType) {
+        rooms.commitFold(
+            roomId = spaceId.roomId,
+            name = "space",
+            type = RoomType.SPACE_CONTROL,
+            spaceId = null,
+            settings = RoomSettings.STANDALONE,
+            members = listOf(RoomMember(spaceOwner, RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE)),
+            boundaries = emptyMap(),
+        )
+        spaceRepository.catalogs[spaceId] = SpaceCatalog(
+            links = mapOf(room to type),
+            access = emptyMap(),
+            archivedRooms = emptySet(),
+            formerOwners = emptySet(),
+        )
+        rooms.commitFold(
+            roomId = room,
+            name = "linked",
+            type = type,
+            spaceId = spaceId,
+            settings = RoomSettings.STANDALONE,
+            members = listOf(
+                RoomMember(spaceOwner, RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE),
+                RoomMember(
+                    localAccount,
+                    RoomMemberRole.MEMBER,
+                    RoomMemberStatus.ACTIVE,
+                    accessBits = setOf(AccessBit.READ)
+                ),
+            ),
+            boundaries = emptyMap(),
+        )
+    }
+
+    @Test
+    fun start_linkedSpaceRoomAndControlRoom_areNotListed() = runTest {
+        val standalone = RoomId(Uuid.random())
+        val linked = RoomId(Uuid.random())
+        commit(standalone, RoomType.TEXT_CHANNEL, null)
+        commitLinked(linked, RoomType.TEXT_CHANNEL)
+
+        startService()
+
+        assertEquals(listOf(standalone), service.rooms.value.map { it.roomId })
+    }
+
+    @Test
+    fun start_roomClaimingAKnownSpaceWithoutTheLink_isListedAsStandalone() = runTest {
+        val linked = RoomId(Uuid.random())
+        val claiming = RoomId(Uuid.random())
+        commitLinked(linked, RoomType.TEXT_CHANNEL)
+        commit(claiming, RoomType.TEXT_CHANNEL, spaceId)
+
+        startService()
+
+        assertEquals(listOf(claiming), service.rooms.value.map { it.roomId })
+    }
+
+    @Test
+    fun start_roomOfASpaceWhoseControlIsNotHeld_isNotListed() = runTest {
+        commit(RoomId(Uuid.random()), RoomType.TEXT_CHANNEL, spaceId)
+
+        startService()
+
+        assertTrue(service.rooms.value.isEmpty())
+    }
+
+    @Test
+    fun room_spaceRoom_isStillReturnedWithTheLocalEffectiveBits() = runTest {
+        val spaceRoom = RoomId(Uuid.random())
+        val bits = setOf(AccessBit.READ, AccessBit.WRITE)
+        commit(spaceRoom, RoomType.VOICE_CHANNEL, spaceId, bits)
+
+        assertEquals(bits, assertNotNull(service.room(spaceRoom)).accessBits)
+    }
+
+    @Test
+    fun room_controlRoom_isNull() = runTest {
+        commit(spaceId.roomId, RoomType.SPACE_CONTROL, null)
+
+        assertNull(service.room(spaceId.roomId))
+    }
+
+    @Test
+    fun room_notAMember_hasNoBits() = runTest {
+        rooms.ensureRoomExists(roomId, RoomType.TEXT_CHANNEL, "general")
+
+        assertEquals(emptySet(), assertNotNull(service.room(roomId)).accessBits)
+    }
+
+    @Test
+    fun leaveRoom_linkedSpaceRoom_isRefusedSpaceRoom() = runTest {
+        val spaceRoom = RoomId(Uuid.random())
+        commitLinked(spaceRoom, RoomType.TEXT_CHANNEL)
+
+        val outcome = service.leaveRoom(spaceRoom)
+
+        assertEquals(RoomEventOutcome.Refused(RoomEventRefusal.SpaceRoom), outcome)
+    }
+
+    @Test
+    fun leaveRoom_roomClaimingASpaceWithoutTheLink_reachesThePublish() = runTest {
+        val claiming = RoomId(Uuid.random())
+        commit(claiming, RoomType.TEXT_CHANNEL, spaceId, setOf(AccessBit.READ))
+
+        // The projector double refuses every publish: reaching it means the link rule let the leave through.
+        assertFailsWith<IllegalStateException> { service.leaveRoom(claiming) }
     }
 }

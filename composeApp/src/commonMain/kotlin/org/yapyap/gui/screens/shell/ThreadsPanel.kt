@@ -53,6 +53,7 @@ import org.yapyap.gui.session.runGuarded
 import org.yapyap.gui.state.MarkController
 import org.yapyap.gui.state.OpenThreadState
 import org.yapyap.gui.state.QuoteCache
+import org.yapyap.gui.state.RoomAccess
 import org.yapyap.gui.state.ThreadListEntry
 import org.yapyap.gui.state.ThreadsController
 import org.yapyap.gui.theme.YapRadius
@@ -96,7 +97,7 @@ fun ThreadsPanel(
     maxBytes: Int,
     maxNameChars: Int,
     marks: MarkController,
-    canPin: Boolean,
+    access: RoomAccess,
     mentionMembers: List<MentionCandidate>,
     roomRefs: List<RoomCandidate>,
     onAuthorClick: (AccountId) -> Unit,
@@ -119,7 +120,7 @@ fun ThreadsPanel(
         ThreadView(
             open, controller, quotes, names, availability, localId, roomNames, chatPrefs, maxBytes, maxNameChars,
             marks,
-            canPin,
+            access,
             mentionMembers,
             roomRefs,
             onAuthorClick,
@@ -229,7 +230,7 @@ private fun ThreadView(
     maxBytes: Int,
     maxNameChars: Int,
     marks: MarkController,
-    canPin: Boolean,
+    access: RoomAccess,
     mentionMembers: List<MentionCandidate>,
     roomRefs: List<RoomCandidate>,
     onAuthorClick: (AccountId) -> Unit,
@@ -286,11 +287,11 @@ private fun ThreadView(
 
     val quoteOf = rememberQuoteOf(quotes, listOfNotNull(open.root) + open.items)
     val context = remember(
-        names, availability, localId, roomNames, chatPrefs.timestamps24h, quoteOf, open.highlighted, marks, canPin,
+        names, availability, localId, roomNames, chatPrefs.timestamps24h, quoteOf, open.highlighted, marks, access,
     ) {
         MessageContext(
             names, availability, localId, roomNames, chatPrefs.timestamps24h, quoteOf,
-            surface = MessageSurface.Thread, flashed = open.highlighted, marks = marks, canPin = canPin,
+            surface = MessageSurface.Thread, flashed = open.highlighted, marks = marks, access = access,
         )
     }
     val callbacks = remember(open.rootId, controller, onAuthorClick, onRoomRef, onError, onNotice, onOpenInChat) {
@@ -363,7 +364,7 @@ private fun ThreadView(
             }
         },
         bottom = {
-            if (open.naming) {
+            if (open.naming && access.canWrite) {
                 YapTextField(
                     value = open.name.orEmpty(),
                     onValueChange = { controller.setName(it.take(maxNameChars)) },
@@ -371,27 +372,34 @@ private fun ThreadView(
                     placeholder = stringResource(Res.string.threads_name_placeholder),
                 )
             }
-            ChatComposer(
-                value = composer,
-                onValueChange = { composer = it },
-                title = stringResource(Res.string.threads_composer_title),
-                maxBytes = maxBytes,
-                showCharCount = chatPrefs.showCharCount,
-                sendWithEnter = chatPrefs.sendWithEnter,
-                onSend = {
-                    val sent = composer
-                    controller.send(sent, maxBytes, replyTarget?.messageId) {
-                        if (composer == sent) composer = ""
-                        replyTarget = null
-                    }
-                },
-                reply = replyTarget,
-                onCancelReply = { replyTarget = null },
-                onAttach = {},
-                members = mentionMembers,
-                rooms = roomRefs,
-                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp, top = 8.dp),
-            )
+            if (access.canWrite) {
+                ChatComposer(
+                    value = composer,
+                    onValueChange = { composer = it },
+                    title = stringResource(Res.string.threads_composer_title),
+                    maxBytes = maxBytes,
+                    showCharCount = chatPrefs.showCharCount,
+                    sendWithEnter = chatPrefs.sendWithEnter,
+                    onSend = {
+                        val sent = composer
+                        controller.send(sent, maxBytes, replyTarget?.messageId) {
+                            if (composer == sent) composer = ""
+                            replyTarget = null
+                        }
+                    },
+                    reply = replyTarget,
+                    onCancelReply = { replyTarget = null },
+                    onAttach = {},
+                    members = mentionMembers,
+                    rooms = roomRefs,
+                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp, top = 8.dp),
+                )
+            } else {
+                ReadOnlyNotice(
+                    archived = access.archived,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp, top = 8.dp),
+                )
+            }
         },
         modifier = modifier.fillMaxSize(),
     )

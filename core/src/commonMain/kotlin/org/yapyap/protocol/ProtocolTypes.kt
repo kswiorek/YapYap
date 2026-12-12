@@ -33,6 +33,39 @@ public value class RoomId(public val value: Uuid) {
     }
 }
 
+/** A space is identified by its control room: the space's id is that room's [roomId]. */
+@JvmInline
+public value class SpaceId(public val roomId: RoomId)
+
+/** A role inside a space; the default role's id is derived from the space (see `SpaceIds`). */
+@JvmInline
+public value class RoleId(public val value: Uuid)
+
+/** Whether an account can join a space without an invitation. */
+public enum class JoinPolicy {
+    OPEN,
+    CLOSED,
+}
+
+/**
+ * One access right of a room, by its bit index in the wire bit string. [READ] is membership itself; in
+ * voice rooms LISTEN is [READ] and SPEAK is [WRITE]. Storage columns hold the [mask].
+ */
+public enum class AccessBit(public val index: Int) {
+    READ(0),
+    WRITE(1),
+    REACT(2),
+    PIN(3);
+
+    internal val mask: Int get() = 1 shl index
+
+    internal companion object {
+        fun maskOf(bits: Set<AccessBit>): Int = bits.fold(0) { acc, bit -> acc or bit.mask }
+
+        fun setOf(mask: Int): Set<AccessBit> = entries.filterTo(LinkedHashSet()) { mask and it.mask != 0 }
+    }
+}
+
 /** A DAG message, content-addressed by its author at creation and the same on every device. */
 @JvmInline
 public value class MessageId(public val value: Uuid) : Comparable<MessageId> {
@@ -107,6 +140,9 @@ public enum class RoomType(public val wireValue: Byte) {
     VOICE_CHANNEL(1),
     GLOBAL_CONTROL(2),
 
+    /** The control room of a space: its membership, roles and room links; never listed as a chat. */
+    SPACE_CONTROL(4),
+
     /**
      * Local-only provisional marker for rooms we hold messages for but whose
      * genesis has not folded yet. Never on the wire (`RoomCreated` rejects it);
@@ -138,7 +174,10 @@ public enum class RoomType(public val wireValue: Byte) {
  */
 public enum class MessagePayloadFamily(public val wireValue: Byte) {
     DAG(1),
-    SYNC(2);
+    SYNC(2),
+
+    /** A space offer: a hint to a prospective member where a space's history can be fetched. */
+    SPACE_OFFER(3);
 
     internal companion object {
         fun fromWireValue(value: Byte): MessagePayloadFamily =
@@ -187,6 +226,17 @@ public enum class SyncPayloadType(public val wireValue: Byte) {
         fun fromWireValue(value: Byte): SyncPayloadType =
             entries.firstOrNull { it.wireValue == value }
                 ?: error("Unsupported sync payload type wire value: $value")
+    }
+}
+
+/** The space-offer types — the second byte of a [MessagePayloadFamily.SPACE_OFFER] payload. */
+internal enum class SpaceOfferPayloadType(val wireValue: Byte) {
+    OFFER(1);
+
+    companion object {
+        /** The type for [value], or null for one this version does not know (acknowledged and dropped, R19). */
+        fun fromWireValue(value: Byte): SpaceOfferPayloadType? =
+            entries.firstOrNull { it.wireValue == value }
     }
 }
 

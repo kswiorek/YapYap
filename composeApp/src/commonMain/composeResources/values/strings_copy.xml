@@ -17,6 +17,16 @@
     <string name="refusal_unknown_member">That account isn\'t synced yet.</string>
     <string name="refusal_invalid_successor">Pick an active member as the new owner.</string>
     <string name="refusal_owner_irrevocable">The owner can\'t be removed or demoted.</string>
+    <string name="refusal_space_room">A room of a space is left by leaving the space.</string>
+    <string name="refusal_space_not_found">That space doesn\'t exist here anymore.</string>
+    <string name="refusal_space_not_member">You\'re not an active member of this space.</string>
+    <string name="refusal_space_banned">You\'re banned from this space.</string>
+    <string name="refusal_space_not_owner">Only the owner can do that.</string>
+    <string name="refusal_space_invalid_name">That name isn\'t valid. Try another.</string>
+    <string name="refusal_space_invalid_metadata">Those details don\'t fit.</string>
+    <string name="refusal_space_invalid_room_type">A space holds text and voice rooms only.</string>
+    <string name="refusal_space_closed">This space is closed to shared invitations.</string>
+    <string name="refusal_space_offer_not_found">That invitation is no longer available.</string>
     <string name="refusal_not_ready">Still syncing. Try again shortly.</string>
 
     <string name="refusal_global_target_not_found">That account or device wasn\'t found.</string>
@@ -46,5 +56,6 @@
     <string name="room_empty_title">Empty room</string>
 
     <string name="notify_title">%1$s in %2$s</string>
+    <string name="notify_space_room">%1$s / %2$s</string>
     <string name="notify_sent_file">sent a file</string>
 </resources>

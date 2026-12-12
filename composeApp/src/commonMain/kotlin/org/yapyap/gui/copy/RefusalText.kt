@@ -10,6 +10,7 @@ import org.yapyap.orchestrator.runtime.message.SendRefusal
 import org.yapyap.orchestrator.runtime.onboarding.SponsorRefusal
 import org.yapyap.orchestrator.runtime.room.CreateRoomRefusal
 import org.yapyap.orchestrator.runtime.room.RoomEventRefusal
+import org.yapyap.orchestrator.runtime.space.SpaceEventRefusal
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.refusal_create_room_empty_members
 import yapyap.composeapp.generated.resources.refusal_create_room_unknown_member
@@ -35,9 +36,19 @@ import yapyap.composeapp.generated.resources.refusal_send_failed
 import yapyap.composeapp.generated.resources.refusal_send_file_unreadable
 import yapyap.composeapp.generated.resources.refusal_send_history_incomplete
 import yapyap.composeapp.generated.resources.refusal_send_no_space
-import yapyap.composeapp.generated.resources.refusal_send_not_permitted
 import yapyap.composeapp.generated.resources.refusal_send_not_member
+import yapyap.composeapp.generated.resources.refusal_send_not_permitted
 import yapyap.composeapp.generated.resources.refusal_send_too_large
+import yapyap.composeapp.generated.resources.refusal_space_banned
+import yapyap.composeapp.generated.resources.refusal_space_closed
+import yapyap.composeapp.generated.resources.refusal_space_invalid_metadata
+import yapyap.composeapp.generated.resources.refusal_space_invalid_name
+import yapyap.composeapp.generated.resources.refusal_space_invalid_room_type
+import yapyap.composeapp.generated.resources.refusal_space_not_found
+import yapyap.composeapp.generated.resources.refusal_space_not_member
+import yapyap.composeapp.generated.resources.refusal_space_not_owner
+import yapyap.composeapp.generated.resources.refusal_space_offer_not_found
+import yapyap.composeapp.generated.resources.refusal_space_room
 import yapyap.composeapp.generated.resources.refusal_sponsor_malformed_invite
 import yapyap.composeapp.generated.resources.refusal_sponsor_not_admin
 import yapyap.composeapp.generated.resources.refusal_unknown_member
@@ -68,7 +79,29 @@ object RefusalText {
             RoomEventRefusal.UnknownMember -> Res.string.refusal_unknown_member
             RoomEventRefusal.InvalidSuccessor -> Res.string.refusal_invalid_successor
             RoomEventRefusal.OwnerIrrevocable -> Res.string.refusal_owner_irrevocable
+            RoomEventRefusal.SpaceRoom -> Res.string.refusal_space_room
             RoomEventRefusal.NotReady -> Res.string.refusal_not_ready
+        },
+    )
+
+    suspend fun space(r: SpaceEventRefusal): String = getString(
+        when (r) {
+            SpaceEventRefusal.SpaceNotFound -> Res.string.refusal_space_not_found
+            SpaceEventRefusal.RoomNotFound -> Res.string.refusal_room_not_found
+            SpaceEventRefusal.NotMember -> Res.string.refusal_space_not_member
+            SpaceEventRefusal.Banned -> Res.string.refusal_space_banned
+            SpaceEventRefusal.NotAdmin -> Res.string.refusal_not_admin
+            SpaceEventRefusal.NotOwner -> Res.string.refusal_space_not_owner
+            SpaceEventRefusal.UnknownAccount -> Res.string.refusal_unknown_member
+            SpaceEventRefusal.TargetNotEligible -> Res.string.refusal_global_target_not_eligible
+            SpaceEventRefusal.OwnerIrrevocable -> Res.string.refusal_owner_irrevocable
+            SpaceEventRefusal.InvalidSuccessor -> Res.string.refusal_invalid_successor
+            SpaceEventRefusal.InvalidName -> Res.string.refusal_space_invalid_name
+            SpaceEventRefusal.InvalidMetadata -> Res.string.refusal_space_invalid_metadata
+            SpaceEventRefusal.InvalidRoomType -> Res.string.refusal_space_invalid_room_type
+            SpaceEventRefusal.SpaceClosed -> Res.string.refusal_space_closed
+            SpaceEventRefusal.OfferNotFound -> Res.string.refusal_space_offer_not_found
+            SpaceEventRefusal.HistoryIncomplete -> Res.string.refusal_not_ready
         },
     )
 

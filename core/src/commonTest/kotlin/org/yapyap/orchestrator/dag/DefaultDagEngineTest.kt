@@ -12,9 +12,12 @@ import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.SpaceId
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.GlobalEventPayload
 import org.yapyap.protocol.envelopes.RoomEventPayload
+import org.yapyap.protocol.envelopes.SettingEntry
+import org.yapyap.protocol.envelopes.SettingKeys
 import org.yapyap.protocol.envelopes.encodeNode
 import org.yapyap.testfixtures.FakeCausalHoldRepository
 import org.yapyap.testfixtures.FakeClock
@@ -1059,6 +1062,75 @@ class DefaultDagEngineTest {
 
         assertTrue(RoomId.GLOBAL !in roomRepo.roomsOfPeer(testDeviceId))
     }
+
+    @Test
+    fun appendJoin_unheldParents_storesOrphanWithHoldsAndProvisionalRoom() = runTest {
+        val parents = listOf(MessageId(Uuid.random()), MessageId(Uuid.random()))
+
+        val join = dagEngine.appendJoin(roomId, parents)
+
+        assertEquals(parents, join.prevIds)
+        assertEquals(testAccount, join.senderAccountId)
+        assertIs<RoomEventPayload.MemberJoin>(join.decodeEvent())
+        val stored = messageRepo.findById(join.messageId)!!
+        assertTrue(stored.isOrphaned)
+        assertFalse(stored.ancestryComplete)
+        assertEquals(VerificationState.VERIFIED, stored.verificationState)
+        assertEquals(RoomType.UNKNOWN, roomRepo.roomOf(roomId)?.type)
+        assertEquals(
+            parents.toSet(),
+            causalHoldRepo.findAll().filter { it.orphanedMessageId == join.messageId }.map { it.missingPrevId }.toSet(),
+        )
+    }
+
+    @Test
+    fun appendJoin_heldParents_isAnOrdinaryChainedNode() = runTest {
+        val first = dagEngine.append(roomId, MessageDraft.Text("first"))
+
+        val join = dagEngine.appendJoin(roomId, listOf(first.messageId))
+
+        val stored = messageRepo.findById(join.messageId)!!
+        assertFalse(stored.isOrphaned)
+        assertTrue(stored.ancestryComplete)
+        assertTrue(causalHoldRepo.findAll().isEmpty())
+    }
+
+    @Test
+    fun appendJoin_noParents_isRefused() = runTest {
+        assertFailsWith<IllegalArgumentException> { dagEngine.appendJoin(roomId, emptyList()) }
+        assertTrue(messageRepo.byId.isEmpty())
+    }
+
+    @Test
+    fun createRoom_writesOwnerSettingsAndBansIntoTheGenesis() = runTest {
+        val settings = listOf(SettingEntry(SettingKeys.JOIN_POLICY, SettingKeys.JOIN_POLICY_OPEN))
+        val genesis = dagEngine.createRoom(
+            RoomCreatedDraft(
+                memberAccountIds = setOf(testAccount, remoteAccount),
+                roomName = "r",
+                roomType = RoomType.TEXT_CHANNEL,
+                spaceId = SpaceId(RoomId(Uuid.random())),
+                owner = remoteAccount,
+                settings = settings,
+                bans = listOf(AccountId("banned")),
+            ),
+        )
+
+        val event = genesis.decodeEvent() as RoomEventPayload.RoomCreated
+        assertEquals(remoteAccount, event.owner)
+        assertEquals(settings, event.settings)
+        assertEquals(listOf(AccountId("banned")), event.bans)
+    }
+
+    @Test
+    fun createRoom_spaceControl_derivesTheIdLikeAnyRoom() = runTest {
+        val genesis = dagEngine.createRoom(RoomCreatedDraft(setOf(testAccount), "space", RoomType.SPACE_CONTROL))
+
+        assertEquals(RoomIds.derive(DefaultCryptoProvider(), genesis), genesis.roomId)
+        assertEquals(RoomType.SPACE_CONTROL, (genesis.decodeEvent() as RoomEventPayload.RoomCreated).roomType)
+        assertEquals(RoomType.SPACE_CONTROL, roomRepo.roomOf(genesis.roomId)?.type)
+    }
+
 }
 
 /** Accepts every signature and records the bytes each verification was asked to check. */

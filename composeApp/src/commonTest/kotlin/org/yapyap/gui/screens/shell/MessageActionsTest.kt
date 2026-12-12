@@ -1,6 +1,7 @@
 package org.yapyap.gui.screens.shell
 
 import org.yapyap.gui.mentions.ReferenceNames
+import org.yapyap.gui.state.RoomAccess
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
@@ -12,13 +13,15 @@ import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
 class MessageActionsTest {
+    private val fullAccess = RoomAccess(canWrite = true, canReact = true, canPin = true, archived = false)
+
     private fun text(id: MessageId = MessageId(Uuid.random()), body: String = "hi") =
         MessageDisplayItem.Text(id, AccountId("a"), Instant.fromEpochMilliseconds(0), body, emptyList())
 
     @Test
     fun menuActions_ofAnotherAuthor_offerNoEditOrDelete() {
         val actions =
-            messageMenuActions(MessageSurface.Chat, own = false, hasText = true, canPin = true, pinned = false)
+            messageMenuActions(MessageSurface.Chat, own = false, hasText = true, access = fullAccess, pinned = false)
 
         assertFalse(MessageAction.Edit in actions)
         assertFalse(MessageAction.Delete in actions)
@@ -27,7 +30,8 @@ class MessageActionsTest {
 
     @Test
     fun menuActions_ofTheOwnMessage_endWithReactEditPinDelete() {
-        val actions = messageMenuActions(MessageSurface.Chat, own = true, hasText = true, canPin = true, pinned = false)
+        val actions =
+            messageMenuActions(MessageSurface.Chat, own = true, hasText = true, access = fullAccess, pinned = false)
 
         assertEquals(
             listOf(MessageAction.AddReaction, MessageAction.Edit, MessageAction.Pin, MessageAction.Delete),
@@ -38,7 +42,13 @@ class MessageActionsTest {
 
     @Test
     fun menuActions_withoutPinRights_haveNoPinEntry() {
-        val actions = messageMenuActions(MessageSurface.Chat, own = true, hasText = true, canPin = false, pinned = true)
+        val actions = messageMenuActions(
+            MessageSurface.Chat,
+            own = true,
+            hasText = true,
+            access = fullAccess.copy(canPin = false),
+            pinned = true
+        )
 
         assertFalse(MessageAction.Pin in actions)
         assertFalse(MessageAction.Unpin in actions)
@@ -46,7 +56,8 @@ class MessageActionsTest {
 
     @Test
     fun menuActions_ofAPinnedMessage_offerUnpinInsteadOfPin() {
-        val actions = messageMenuActions(MessageSurface.Chat, own = false, hasText = true, canPin = true, pinned = true)
+        val actions =
+            messageMenuActions(MessageSurface.Chat, own = false, hasText = true, access = fullAccess, pinned = true)
 
         assertTrue(MessageAction.Unpin in actions)
         assertFalse(MessageAction.Pin in actions)
@@ -55,7 +66,7 @@ class MessageActionsTest {
     @Test
     fun menuActions_ofAFileOnlyMessage_haveNoCopyText() {
         val actions =
-            messageMenuActions(MessageSurface.Chat, own = false, hasText = false, canPin = true, pinned = false)
+            messageMenuActions(MessageSurface.Chat, own = false, hasText = false, access = fullAccess, pinned = false)
 
         assertFalse(MessageAction.CopyText in actions)
     }
@@ -63,7 +74,7 @@ class MessageActionsTest {
     @Test
     fun menuActions_inAThread_offerNoCreateThread() {
         val actions =
-            messageMenuActions(MessageSurface.Thread, own = false, hasText = true, canPin = true, pinned = false)
+            messageMenuActions(MessageSurface.Thread, own = false, hasText = true, access = fullAccess, pinned = false)
 
         assertFalse(MessageAction.CreateThread in actions)
         assertTrue(MessageAction.Reply in actions)
@@ -73,7 +84,7 @@ class MessageActionsTest {
     fun menuActions_ofASearchResult_areJumpAndCopyOnly() {
         assertEquals(
             listOf(MessageAction.Jump, null, MessageAction.CopyText, MessageAction.CopyId),
-            messageMenuActions(MessageSurface.Search, own = true, hasText = true, canPin = true, pinned = false),
+            messageMenuActions(MessageSurface.Search, own = true, hasText = true, access = fullAccess, pinned = false),
         )
     }
 
@@ -91,7 +102,7 @@ class MessageActionsTest {
     fun toolbarActions_inTheChat_areReactReplyThreadMore() {
         assertEquals(
             listOf(MessageAction.AddReaction, MessageAction.Reply, MessageAction.CreateThread, MessageAction.More),
-            messageToolbarActions(MessageSurface.Chat),
+            messageToolbarActions(MessageSurface.Chat, fullAccess),
         )
     }
 
@@ -99,13 +110,43 @@ class MessageActionsTest {
     fun toolbarActions_inAThread_haveNoCreateThread() {
         assertEquals(
             listOf(MessageAction.AddReaction, MessageAction.Reply, MessageAction.More),
-            messageToolbarActions(MessageSurface.Thread),
+            messageToolbarActions(MessageSurface.Thread, fullAccess),
         )
     }
 
     @Test
     fun toolbarActions_ofASearchResult_areNone() {
-        assertTrue(messageToolbarActions(MessageSurface.Search).isEmpty())
+        assertTrue(messageToolbarActions(MessageSurface.Search, fullAccess).isEmpty())
+    }
+
+    @Test
+    fun menuActions_withoutWriteAndReact_offerOnlyCopyAndPin() {
+        val actions = messageMenuActions(
+            MessageSurface.Chat, own = true, hasText = true,
+            access = RoomAccess(canWrite = false, canReact = false, canPin = true, archived = false), pinned = false,
+        )
+
+        assertEquals(listOf(MessageAction.CopyText, MessageAction.CopyId, null, MessageAction.Pin), actions)
+    }
+
+    @Test
+    fun toolbarActions_withoutWriteAndReact_areMoreOnly() {
+        assertEquals(
+            listOf(MessageAction.More),
+            messageToolbarActions(MessageSurface.Chat, RoomAccess.READ_ONLY),
+        )
+        assertEquals(
+            listOf(MessageAction.More),
+            messageToolbarActions(MessageSurface.Thread, RoomAccess.READ_ONLY),
+        )
+    }
+
+    @Test
+    fun toolbarActions_withReactOnly_haveNoReplyOrThread() {
+        assertEquals(
+            listOf(MessageAction.AddReaction, MessageAction.More),
+            messageToolbarActions(MessageSurface.Chat, RoomAccess.READ_ONLY.copy(canReact = true)),
+        )
     }
 
     @Test

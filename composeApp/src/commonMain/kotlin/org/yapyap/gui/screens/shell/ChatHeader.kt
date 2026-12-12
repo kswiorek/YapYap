@@ -58,7 +58,8 @@ fun ChatHeader(
     onOpenPinned: () -> Unit,
     onOpenMembers: () -> Unit,
     onOpenSearch: () -> Unit,
-    onLeave: () -> Unit,
+    /** Leaves the room; null hides the button (a room of a space is left by leaving the space). */
+    onLeave: (() -> Unit)?,
     onCloseView: () -> Unit,
     modifier: Modifier = Modifier,
     /** Starts or joins the room's call; null hides the button (no calls here, or already in this one). */
@@ -106,13 +107,15 @@ fun ChatHeader(
         Spacer(Modifier.width(8.dp))
         Box(Modifier.width(1.dp).height(20.dp).background(colors.borderNormal))
         Spacer(Modifier.width(8.dp))
-        YapIconButton(
-            FontAwesomeIcons.Solid.SignOutAlt,
-            stringResource(Res.string.desc_leave_room),
-            onLeave,
-            size = HEADER_ICON_SIZE,
-            tint = colors.danger,
-        )
+        onLeave?.let {
+            YapIconButton(
+                FontAwesomeIcons.Solid.SignOutAlt,
+                stringResource(Res.string.desc_leave_room),
+                it,
+                size = HEADER_ICON_SIZE,
+                tint = colors.danger,
+            )
+        }
         YapIconButton(
             FontAwesomeIcons.Solid.Times,
             stringResource(Res.string.desc_close_view),

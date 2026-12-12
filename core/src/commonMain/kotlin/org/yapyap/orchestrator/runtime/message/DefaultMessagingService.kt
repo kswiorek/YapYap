@@ -44,12 +44,13 @@ import org.yapyap.orchestrator.store.MessageMark
 import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.orchestrator.store.MessageSearchQuery
 import org.yapyap.orchestrator.store.RoomRepository
+import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.DagPayloadType
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
-import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
+import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MAX_REACTION_KEY_BYTES
 import org.yapyap.protocol.envelopes.MAX_THREAD_NAME_BYTES
@@ -175,7 +176,10 @@ internal class DefaultMessagingService(
         roomStateJob = scope.launch {
             roomEvents.stateChanges.collect { change ->
                 when (change) {
-                    is RoomStateChange.AuthorizationChanged -> {
+                    // A pin verdict or an access change (bits, boundaries, settings) moves what the open windows
+                    // may show: their marks are read again.
+                    is RoomStateChange.AuthorizationChanged,
+                    is RoomStateChange.AccessChanged -> {
                         refreshMarks(change.roomId, targets = null)
                         pinsChangedFlow.emit(change.roomId)
                     }
@@ -183,7 +187,8 @@ internal class DefaultMessagingService(
                     is RoomStateChange.RoomCommitted,
                     is RoomStateChange.MemberAdded,
                     is RoomStateChange.MemberRemoved,
-                    is RoomStateChange.MemberRoleChanged -> Unit
+                    is RoomStateChange.MemberRoleChanged,
+                    is RoomStateChange.SpaceChanged -> Unit
                 }
             }
         }
@@ -238,6 +243,8 @@ internal class DefaultMessagingService(
     }
 
     override suspend fun setTyping(roomId: RoomId, isTyping: Boolean) {
+        // Without WRITE the account has nothing to announce: its indicators would be dropped on arrival.
+        if (isTyping && !canWrite(roomId)) return
         typingSendMutex.withLock {
             val existing = typingSendJobs[roomId]
             if (isTyping) {
@@ -250,6 +257,15 @@ internal class DefaultMessagingService(
             }
         }
     }
+
+    private suspend fun canWrite(roomId: RoomId): Boolean {
+        val own = roomRepository.memberRowOf(roomId, localIdentity.getLocalAccountId())
+        return own?.status == RoomMemberStatus.ACTIVE && AccessBit.WRITE in own.accessBits
+    }
+
+    /** A space's control room carries no content (docs/spaces/spaces.md §C.3): nothing is sent, marked or pinned there. */
+    private suspend fun isControlRoom(roomId: RoomId): Boolean =
+        roomRepository.roomOf(roomId)?.type == RoomType.SPACE_CONTROL
 
     /**
      * Announces typing to the room's current members immediately, then re-announces every
@@ -283,11 +299,11 @@ internal class DefaultMessagingService(
         val scope = serviceScope ?: return
         val localAccountId = localIdentity.getLocalAccountId()
         if (event.senderAccountId == localAccountId) return
-        // Typing from anyone without an ACTIVE row (removed, never-member,
-        // pre-fold) is ignored — the same boundary as the render policy, for an
-        // ephemeral signal. Outbound needs no check: announceTyping fans out via
-        // membersOfRoom, which is ACTIVE-only.
-        if (roomRepository.memberRowOf(event.roomId, event.senderAccountId)?.status != RoomMemberStatus.ACTIVE) return
+        // Typing from anyone without an ACTIVE row (removed, never-member, pre-fold) or without WRITE is
+        // ignored — the same boundary as the render policy, for an ephemeral signal (I15). Outbound needs no
+        // check on membership: announceTyping fans out via membersOfRoom, which is ACTIVE-only.
+        val sender = roomRepository.memberRowOf(event.roomId, event.senderAccountId)
+        if (sender?.status != RoomMemberStatus.ACTIVE || AccessBit.WRITE !in sender.accessBits) return
 
         val key = TypingKey(event.roomId, event.senderAccountId)
         // Idle-timeout at ~2x the announced cadence (tolerates one lost indicator).
@@ -328,14 +344,33 @@ internal class DefaultMessagingService(
     ): SendMessageResult {
         val scope = serviceScope ?: error("MessagingService not started")
         val localAccountId = localIdentity.getLocalAccountId()
-        if (roomRepository.memberRowOf(roomId, localAccountId)?.status == RoomMemberStatus.REMOVED) {
+        val own = roomRepository.memberRowOf(roomId, localAccountId)
+        if (own?.status != RoomMemberStatus.ACTIVE) {
             AppLog.warn(
                 component = LogComponent.MESSAGING,
                 event = LogEvent.APPEND_REFUSED,
-                message = "Text message not sent — local account removed from room",
+                message = "Text message not sent — local account is not an active member of the room",
                 fields = mapOf("roomId" to roomId),
             )
             return SendMessageResult.Refused(SendRefusal.NotMember)
+        }
+        if (AccessBit.WRITE !in own.accessBits) {
+            AppLog.warn(
+                component = LogComponent.MESSAGING,
+                event = LogEvent.APPEND_REFUSED,
+                message = "Text message not sent — local account lacks WRITE in the room",
+                fields = mapOf("roomId" to roomId),
+            )
+            return SendMessageResult.Refused(SendRefusal.NotPermitted)
+        }
+        if (isControlRoom(roomId)) {
+            AppLog.warn(
+                component = LogComponent.MESSAGING,
+                event = LogEvent.APPEND_REFUSED,
+                message = "Text message not sent — a space's control room carries no content",
+                fields = mapOf("roomId" to roomId),
+            )
+            return SendMessageResult.Refused(SendRefusal.NotPermitted)
         }
 
         val threadName = message.threadName?.trim()?.takeIf { it.isNotEmpty() }
@@ -600,7 +635,7 @@ internal class DefaultMessagingService(
 
     override suspend fun react(roomId: RoomId, target: MessageId, key: String, add: Boolean): MarkResult {
         require(key.isNotBlank()) { "reaction key must not be blank" }
-        markRefusal(roomId, needsAdmin = false)?.let { return MarkResult.Refused(it) }
+        markRefusal(roomId, AccessBit.REACT)?.let { return MarkResult.Refused(it) }
         if (key.encodeToByteArray().size > MAX_REACTION_KEY_BYTES) {
             return MarkResult.Refused(SendRefusal.TooLarge)
         }
@@ -615,7 +650,7 @@ internal class DefaultMessagingService(
     }
 
     override suspend fun pin(roomId: RoomId, target: MessageId, add: Boolean): MarkResult {
-        markRefusal(roomId, needsAdmin = true)?.let { return MarkResult.Refused(it) }
+        markRefusal(roomId, AccessBit.PIN)?.let { return MarkResult.Refused(it) }
         try {
             roomEvents.publishPin(roomId, target, markOp(add))
         } catch (_: DagException.FrontierUnavailable) {
@@ -627,15 +662,14 @@ internal class DefaultMessagingService(
     private fun markOp(add: Boolean): MarkOp = if (add) MarkOp.ADD else MarkOp.REMOVE
 
     /**
-     * Why the local account may not mark in [roomId], or null when it may: only an ACTIVE member can, and a pin
-     * also needs an admin (the honest client's pre-check; the fold judges regardless).
+     * Why the local account may not mark in [roomId], or null when it may: only an ACTIVE member holding [bit]
+     * can (the honest client's pre-check; the fold judges regardless).
      */
-    private suspend fun markRefusal(roomId: RoomId, needsAdmin: Boolean): SendRefusal? {
+    private suspend fun markRefusal(roomId: RoomId, bit: AccessBit): SendRefusal? {
         val row = roomRepository.memberRowOf(roomId, localIdentity.getLocalAccountId())
         val refusal = when {
             row == null || row.status != RoomMemberStatus.ACTIVE -> SendRefusal.NotMember
-            needsAdmin && row.role != RoomMemberRole.ADMIN && row.role != RoomMemberRole.OWNER ->
-                SendRefusal.NotPermitted
+            bit !in row.accessBits || isControlRoom(roomId) -> SendRefusal.NotPermitted
 
             else -> return null
         }

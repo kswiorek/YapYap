@@ -1,17 +1,26 @@
 import kotlin.time.Instant;
+import kotlin.Boolean;
 import org.yapyap.protocol.AccountId;
+import org.yapyap.protocol.JoinPolicy;
+import org.yapyap.protocol.SpaceId;
 import org.yapyap.protocol.RoomId;
 import org.yapyap.protocol.RoomMemberRole;
 import org.yapyap.protocol.RoomMemberStatus;
 import org.yapyap.protocol.RoomType;
 import org.yapyap.protocol.MessageId;
 
+-- space_id is the genesis claim (docs/spaces/spaces.md R14), checked at read by the link rule: no FK.
+-- default_bits / join_policy / archived / settings_cause_node_id are the fold-committed settings
+-- (default_bits is an AccessBit mask, 6 = WRITE | REACT).
 CREATE TABLE rooms (
     room_id TEXT AS RoomId NOT NULL PRIMARY KEY,
-    space_id TEXT,
+    space_id TEXT AS SpaceId,
     type TEXT AS RoomType NOT NULL,
     name TEXT NOT NULL,
-    FOREIGN KEY (space_id) REFERENCES spaces(space_id)
+    default_bits INTEGER NOT NULL DEFAULT 6,
+    join_policy TEXT AS JoinPolicy NOT NULL DEFAULT 'CLOSED',
+    archived INTEGER AS Boolean NOT NULL DEFAULT 0,
+    settings_cause_node_id TEXT AS MessageId
 );
 
 CREATE TABLE room_members (
@@ -19,15 +28,32 @@ CREATE TABLE room_members (
     account_id TEXT AS AccountId NOT NULL,
     role TEXT AS RoomMemberRole NOT NULL,
     status TEXT AS RoomMemberStatus NOT NULL,
-    -- Defining MemberRemove node when status is REMOVED (the removal boundary:
-    -- bounded sync serve + ping-contradiction re-push + the removal-boundary
-    -- display policy, docs/room events.md §3/§6);
-    -- null on ACTIVE rows and on GLOBAL rows (no room-DAG removal exists there).
+    -- The READ boundary: the node that ended the account's read access (bounded sync serve +
+    -- ping-contradiction re-push + the removal-boundary display policy, docs/room events.md §3/§6).
+    -- Always set on REMOVED, optional on BANNED/INVITED, null on ACTIVE rows and on GLOBAL rows
+    -- (no room-DAG removal exists there).
     removal_node_id TEXT AS MessageId,
     joined_timestamp INTEGER AS Instant NOT NULL,
+    -- Effective AccessBit mask, READ included while ACTIVE (0 otherwise).
+    access_bits INTEGER NOT NULL DEFAULT 0,
+    -- The member's SetAccess extra bits (AccessBit mask), part of access_bits while ACTIVE.
+    extra_bits INTEGER NOT NULL DEFAULT 0,
+    -- The control-room node the row's last access-relevant change cited (null when none did).
+    cause_node_id TEXT AS MessageId,
     PRIMARY KEY (room_id, account_id),
     FOREIGN KEY (room_id) REFERENCES rooms(room_id),
     FOREIGN KEY (account_id) REFERENCES accounts(account_id)
+);
+
+-- Non-READ boundaries (bit = AccessBit index: 1 WRITE, 2 REACT, 3 PIN): the node that revoked the bit
+-- from the account. Replaced set-based per room in the fold commit. READ boundaries stay in
+-- room_members.removal_node_id.
+CREATE TABLE room_access_boundaries (
+    room_id TEXT AS RoomId NOT NULL,
+    account_id TEXT AS AccountId NOT NULL,
+    bit INTEGER NOT NULL,
+    boundary_node_id TEXT AS MessageId NOT NULL,
+    PRIMARY KEY (room_id, account_id, bit)
 );
 
 -- The GLOBAL control room (RoomId.GLOBAL = nil UUID) exists from the start: messages,
@@ -46,12 +72,12 @@ SELECT account_id, role FROM room_members WHERE room_id = ? AND status = 'ACTIVE
 -- row means never-a-member (hidden by default); deferred rows are simply absent
 -- until the account's identity lands and the re-fold commits them.
 selectMemberStatusesForRoom:
-SELECT account_id, role, status, removal_node_id FROM room_members WHERE room_id = ?;
+SELECT account_id, role, status, removal_node_id, access_bits, cause_node_id, extra_bits FROM room_members WHERE room_id = ?;
 
 -- The fold-committed row for one account: the REMOVED leg of the sync-gate
 -- trichotomy and the ping-contradiction re-push read this (never-member reads null).
 selectMemberRow:
-SELECT account_id, role, status, removal_node_id FROM room_members WHERE room_id = ? AND account_id = ?;
+SELECT account_id, role, status, removal_node_id, access_bits, cause_node_id, extra_bits FROM room_members WHERE room_id = ? AND account_id = ?;
 
 selectRoomById:
 SELECT * FROM rooms WHERE room_id = ?;
@@ -91,27 +117,64 @@ WHERE rm.account_id = :accountId AND rm.status = 'ACTIVE';
 selectAllChatRoomIds:
 SELECT room_id FROM rooms WHERE room_id != :globalRoomId;
 
--- Genesis merge: targeted update, never INSERT OR REPLACE (preserves local-only
--- columns); provisional UNKNOWN rows are overwritten here. space_id rides
--- separately (see updateRoomSpaceId): a non-null space writes only once its row
--- exists, deferred otherwise (FK to spaces).
-updateRoomFromGenesis:
-UPDATE rooms SET name = :name, type = :type WHERE room_id = :roomId;
+-- The fold commit's room row: the genesis fields plus the settings columns, a targeted update (never
+-- INSERT OR REPLACE, which would drop local-only columns); provisional UNKNOWN rows are overwritten here.
+-- space_id is the genesis claim (docs/spaces/spaces.md R14).
+updateRoomFromFold:
+UPDATE rooms
+SET name = :name,
+    type = :type,
+    space_id = :spaceId,
+    default_bits = :defaultBits,
+    join_policy = :joinPolicy,
+    archived = :archived,
+    settings_cause_node_id = :causeNodeId
+WHERE room_id = :roomId;
 
-updateRoomSpaceId:
-UPDATE rooms SET space_id = :spaceId WHERE room_id = :roomId;
+-- Fold-commit member upsert, as insert-if-absent plus update: an existing row keeps its joined_timestamp.
+insertFoldMemberIfAbsent:
+INSERT OR IGNORE INTO room_members (room_id, account_id, role, status, joined_timestamp)
+VALUES (:roomId, :accountId, :role, :status, :joinedTimestamp);
 
--- Defensive convergence: rows outside the fold output shouldn't exist
--- (members.keys retains REMOVED); the delete keeps the projection exactly equal
--- to the fold output.
+updateFoldMember:
+UPDATE room_members
+SET role = :role,
+    status = :status,
+    removal_node_id = :removalNodeId,
+    access_bits = :accessBits,
+    extra_bits = :extraBits,
+    cause_node_id = :causeNodeId
+WHERE room_id = :roomId AND account_id = :accountId;
+
+deleteBoundariesOfRoom:
+DELETE FROM room_access_boundaries WHERE room_id = :roomId;
+
+insertBoundary:
+INSERT INTO room_access_boundaries (room_id, account_id, bit, boundary_node_id)
+VALUES (:roomId, :accountId, :bit, :boundaryNodeId);
+
+selectBoundariesOfRoom:
+SELECT account_id, bit, boundary_node_id FROM room_access_boundaries WHERE room_id = :roomId;
+
+-- Rooms whose genesis names the space (the claim; the link rule is checked by the reader).
+selectRoomsOfSpace:
+SELECT * FROM rooms WHERE space_id = :spaceId;
+
+selectRoomIdsOfType:
+SELECT room_id FROM rooms WHERE type = :type;
+
+-- Defensive convergence of the fold commit: rows outside the fold output shouldn't exist
+-- (the output retains REMOVED and BANNED rows); the delete keeps the projection exactly equal to it.
 deleteRoomMembersNotIn:
 DELETE FROM room_members WHERE room_id = :roomId AND account_id NOT IN :keep;
 
 -- Local-account rebind: carries one account's memberships over to another (rows the target
 -- already has win), then the source's rows go.
 copyRoomMembersToAccount:
-INSERT OR IGNORE INTO room_members (room_id, account_id, role, status, removal_node_id, joined_timestamp)
-SELECT room_id, :toAccountId, role, status, removal_node_id, joined_timestamp
+INSERT OR IGNORE INTO room_members (
+    room_id, account_id, role, status, removal_node_id, joined_timestamp, access_bits, cause_node_id, extra_bits
+)
+SELECT room_id, :toAccountId, role, status, removal_node_id, joined_timestamp, access_bits, cause_node_id, extra_bits
 FROM room_members WHERE account_id = :fromAccountId;
 
 deleteRoomMembersOfAccount:

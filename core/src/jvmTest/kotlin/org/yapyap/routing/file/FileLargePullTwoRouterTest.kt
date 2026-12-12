@@ -274,6 +274,7 @@ class FileLargePullTwoRouterTest {
             syncAttemptStore = InMemorySyncAttemptStore(),
             syncPayloadProvider = FakeSyncPayloadProvider(),
             frontierSnapshotProvider = FakeFrontierSnapshotProvider(),
+            spaceOffers = null,
             callPresenceSnapshotProvider = NoopCallPresence(),
             fileIngest = engine,
             fileRequests = requestSource,

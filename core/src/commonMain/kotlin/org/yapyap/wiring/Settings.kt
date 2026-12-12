@@ -87,4 +87,13 @@ internal val FIELDS: List<Field> = listOf(
         readValue = { it.orchestrator.metadataBudgetBytes.toLong() },
         writeValue = { cfg, v -> cfg.copy(orchestrator = cfg.orchestrator.copy(metadataBudgetBytes = v.toInt())) },
     ),
+    PeriodField(
+        id = "spaceOfferLifetime",
+        title = "Space offer lifetime",
+        description = "How long a received space invitation stays in the inbox. Controlled by the network.",
+        group = "Sync",
+        source = FieldSource.NETWORK,
+        readValue = { it.orchestrator.spaceOfferLifetime },
+        writeValue = { cfg, v -> cfg.copy(orchestrator = cfg.orchestrator.copy(spaceOfferLifetime = v)) },
+    ),
 )

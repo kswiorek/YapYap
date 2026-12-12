@@ -191,6 +191,9 @@ internal interface MessageRepository {
 
     suspend fun findAllInRoom(roomId: RoomId): List<StoredMessage>
 
+    /** The room events [sender] authored in [roomId], in no particular order. */
+    suspend fun findRoomEventsBySender(roomId: RoomId, sender: AccountId): List<StoredMessage>
+
     /**
      * Fold input rows (docs/room events.md §4): `VERIFIED` ∧ `ancestry_complete`,
      * all payload types. Ancestor-closed, so the room fold builds order/closures
@@ -211,12 +214,6 @@ internal interface MessageRepository {
      * group is recomputed.
      */
     suspend fun updateVerificationState(messageId: MessageId, state: VerificationState)
-
-    /**
-     * The room fold's pin verdicts: sets [value] on exactly the given rows, then recomputes their reaction/pin
-     * groups. Callers pass only the rows whose value changed.
-     */
-    suspend fun updateAuthorization(messageIds: Collection<MessageId>, value: MessageAuthorization)
 
     /**
      * The winning, renderable ADDs of reactions and pins on [targets] in [roomId], in the order their winning
@@ -458,6 +455,11 @@ internal class DefaultMessageRepository(
             queries.selectChildrenInRoom(parentId, roomId).executeAsList().map { it.toRow() }
         }
 
+    override suspend fun findRoomEventsBySender(roomId: RoomId, sender: AccountId): List<StoredMessage> =
+        withContext(dbDispatcher) {
+            queries.selectRoomEventsBySender(roomId, sender).executeAsList().map { it.toRow() }
+        }
+
     override suspend fun findAllInRoom(roomId: RoomId): List<StoredMessage> =
         withContext(dbDispatcher) {
             val rows = queries.selectAllMessagesInRoom(roomId).executeAsList().map { it.toRow() }
@@ -679,13 +681,16 @@ internal class DefaultMessageRepository(
         }
     }
 
-    override suspend fun updateAuthorization(messageIds: Collection<MessageId>, value: MessageAuthorization) {
+    /**
+     * The room fold's pin verdicts: sets [value] on exactly the given rows, then recomputes their reaction/pin
+     * groups. Callers pass only the rows whose value changed. Runs on the calling database thread, joining the
+     * caller's transaction.
+     */
+    fun updateAuthorizationNow(messageIds: Collection<MessageId>, value: MessageAuthorization) {
         if (messageIds.isEmpty()) return
-        withContext(dbDispatcher) {
-            queries.transaction {
-                queries.updateMessageAuthorization(value, messageIds)
-                messageIds.forEach { recomputeMarkGroupOf(it) }
-            }
+        queries.transaction {
+            queries.updateMessageAuthorization(value, messageIds)
+            messageIds.forEach { recomputeMarkGroupOf(it) }
         }
     }
 

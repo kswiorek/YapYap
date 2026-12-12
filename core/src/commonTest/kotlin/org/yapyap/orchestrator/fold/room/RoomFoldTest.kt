@@ -1,14 +1,29 @@
 package org.yapyap.orchestrator.fold.room
 
+import org.yapyap.orchestrator.store.RoomSettings
+import org.yapyap.protocol.AccessBit
+import org.yapyap.protocol.AccessBits
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.FileId
+import org.yapyap.protocol.JoinPolicy
 import org.yapyap.protocol.MessageId
+import org.yapyap.protocol.RoleId
+import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.SpaceId
+import org.yapyap.protocol.envelopes.MediaEntry
+import org.yapyap.protocol.envelopes.MediaRef
+import org.yapyap.protocol.envelopes.MetadataEntry
 import org.yapyap.protocol.envelopes.RoomEventPayload
+import org.yapyap.protocol.envelopes.SettingEntry
+import org.yapyap.protocol.envelopes.SettingKeys
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.uuid.Uuid
 
 /**
@@ -17,10 +32,32 @@ import kotlin.uuid.Uuid
  * sealed-add collateral, mutual destruction, re-add, and positional reopening.
  */
 private val TOwner = AccountId("t-owner")
+private val TSpace = SpaceId(RoomId(Uuid.parse("00000000-0000-4000-8000-0000000000aa")))
 private val TAdmin = AccountId("t-admin")
 private val TAdminB = AccountId("t-admin-b")
 private val TMember = AccountId("t-member")
 private val TOutsider = AccountId("t-outsider")
+
+private val ALL_BITS = setOf(AccessBit.READ, AccessBit.WRITE, AccessBit.REACT, AccessBit.PIN)
+private val MEMBER_BITS = setOf(AccessBit.READ, AccessBit.WRITE, AccessBit.REACT)
+
+/** A fold row with the effective bits a standalone, unarchived room gives that role and status. */
+private fun row(
+    account: AccountId,
+    role: RoomMemberRole,
+    status: RoomMemberStatus,
+    removalNodeId: MessageId? = null,
+    extraBits: Set<AccessBit> = emptySet(),
+    accessBits: Set<AccessBit>? = null,
+    cause: MessageId? = null,
+): FoldRoomMember {
+    val bits = accessBits ?: when {
+        status != RoomMemberStatus.ACTIVE -> emptySet()
+        role == RoomMemberRole.MEMBER -> MEMBER_BITS + extraBits
+        else -> ALL_BITS
+    }
+    return FoldRoomMember(account, role, status, removalNodeId, extraBits, bits, cause)
+}
 
 private fun created(members: List<AccountId> = emptyList()) = RoomEventPayload.RoomCreated(
     initialMemberIds = members,
@@ -67,17 +104,43 @@ private class WorldBuilder {
 
     fun fold(
         genesis: RoomGenesisInfo,
+        defaultRoleId: RoleId? = null,
         onWalk: (walkIndex: Int, result: RoomReplayResult) -> Unit = { _, _ -> },
-    ): RoomReplayResult = roomFoldToFixpoint(order, nodes, closures(), genesis, {}, onWalk)
+    ): RoomReplayResult = roomFoldToFixpoint(
+        order = order,
+        nodes = nodes,
+        ancestors = closures(),
+        genesis = genesis,
+        defaultRoleId = defaultRoleId,
+        onWalk = onWalk,
+    )
+
+    fun genesis(
+        author: AccountId = TOwner,
+        members: List<AccountId> = emptyList(),
+        owner: AccountId? = null,
+        roomType: RoomType = RoomType.TEXT_CHANNEL,
+        settings: List<SettingEntry> = emptyList(),
+        bans: List<AccountId> = emptyList(),
+        spaceId: SpaceId? = null,
+    ): RoomGenesisInfo {
+        val payload = RoomEventPayload.RoomCreated(
+            initialMemberIds = members,
+            roomName = "t-room",
+            roomType = roomType,
+            spaceId = spaceId,
+            owner = owner,
+            settings = settings,
+            bans = bans,
+        )
+        return RoomGenesisInfo(emit(author, payload, emptyList()))
+    }
+
+    fun last(): MessageId = order.last()
 }
 
-private fun WorldBuilder.genesis(
-    author: AccountId = TOwner,
-    members: List<AccountId> = emptyList(),
-): RoomGenesisInfo {
-    val id = emit(author, created(members), emptyList())
-    return RoomGenesisInfo(id, author)
-}
+private fun shapeOf(result: RoomReplayResult): Map<AccountId, FoldRoomMember> =
+    result.output.members.mapValues { (_, m) -> m.copy(removalNodeId = null) }
 
 private fun memberOf(result: RoomReplayResult, account: AccountId): FoldRoomMember? =
     result.output.members[account]
@@ -91,11 +154,11 @@ class RoomFoldTest {
         val result = w.fold(genesis)
 
         assertEquals(
-            FoldRoomMember(TOwner, RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE),
+            row(TOwner, RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE),
             memberOf(result, TOwner),
         )
         assertEquals(
-            FoldRoomMember(TAdmin, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),
+            row(TAdmin, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),
             memberOf(result, TAdmin),
         )
         assertEquals(TOwner, result.output.ownerAccountId)
@@ -132,7 +195,7 @@ class RoomFoldTest {
         val result = w.fold(genesis)
 
         assertEquals(
-            FoldRoomMember(TOutsider, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),
+            row(TOutsider, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),
             memberOf(result, TOutsider),
         )
     }
@@ -155,7 +218,7 @@ class RoomFoldTest {
 
         assertNull(memberOf(result, TOutsider), "sealed add must grant no membership")
         assertEquals(
-            FoldRoomMember(TAdmin, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, removal),
+            row(TAdmin, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, removal),
             memberOf(result, TAdmin),
         )
     }
@@ -175,11 +238,11 @@ class RoomFoldTest {
 
         val vouched = w.fold(g)
         assertEquals(
-            FoldRoomMember(TOutsider, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),
+            row(TOutsider, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),
             memberOf(vouched, TOutsider),
         )
         assertEquals(
-            FoldRoomMember(TAdmin, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, removal),
+            row(TAdmin, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, removal),
             memberOf(vouched, TAdmin),
         )
         // The removal affects only its target: every other row is identical.
@@ -206,17 +269,17 @@ class RoomFoldTest {
         val result = w.fold(g, onWalk = { _, _ -> walks++ })
 
         assertEquals(
-            FoldRoomMember(TMember, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, removal),
+            row(TMember, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, removal),
             memberOf(result, TMember),
             "forger stays removed",
         )
         assertEquals(
-            FoldRoomMember(TAdmin, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),
+            row(TAdmin, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),
             memberOf(result, TAdmin),
             "honest admin loses admin too (repairable via the owner)",
         )
         assertEquals(
-            FoldRoomMember(TOwner, RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE),
+            row(TOwner, RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE),
             memberOf(result, TOwner),
         )
         assertEquals(3, walks, "backdated seal caught on the restart loop")
@@ -240,16 +303,16 @@ class RoomFoldTest {
         val result = w.fold(g)
 
         assertEquals(
-            FoldRoomMember(TOwner, RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE),
+            row(TOwner, RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE),
             memberOf(result, TOwner),
         )
         assertEquals(
-            FoldRoomMember(TAdmin, RoomMemberRole.ADMIN, RoomMemberStatus.ACTIVE),
+            row(TAdmin, RoomMemberRole.ADMIN, RoomMemberStatus.ACTIVE),
             memberOf(result, TAdmin),
             "owner-targeted forgery causes no collateral",
         )
         assertEquals(
-            FoldRoomMember(TMember, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, removal),
+            row(TMember, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, removal),
             memberOf(result, TMember),
         )
     }
@@ -263,11 +326,11 @@ class RoomFoldTest {
 
         assertEquals(TAdmin, result.output.ownerAccountId)
         assertEquals(
-            FoldRoomMember(TAdmin, RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE),
+            row(TAdmin, RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE),
             memberOf(result, TAdmin),
         )
         assertEquals(
-            FoldRoomMember(TOwner, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, handover),
+            row(TOwner, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, handover),
             memberOf(result, TOwner),
             "leaver removed; never OWNER on a removed row",
         )
@@ -283,7 +346,7 @@ class RoomFoldTest {
         val result = w.fold(g)
 
         assertEquals(
-            FoldRoomMember(TMember, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),
+            row(TMember, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),
             memberOf(result, TMember),
             "backdated grant sealed by the handover self-leave",
         )
@@ -298,7 +361,7 @@ class RoomFoldTest {
         val result = w.fold(g)
 
         assertEquals(
-            FoldRoomMember(TOwner, RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE),
+            row(TOwner, RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE),
             memberOf(result, TOwner),
             "owner stays without a valid successor",
         )
@@ -311,7 +374,7 @@ class RoomFoldTest {
         w.emit(TOwner, RoomEventPayload.MemberRemove(TOwner, TOutsider))
         val noMember = w.fold(g)
         assertEquals(
-            FoldRoomMember(TOwner, RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE),
+            row(TOwner, RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE),
             memberOf(noMember, TOwner),
         )
 
@@ -320,7 +383,7 @@ class RoomFoldTest {
         w2.emit(TOwner, RoomEventPayload.MemberRemove(TOwner, TOwner))
         val selfSucc = w2.fold(g2)
         assertEquals(
-            FoldRoomMember(TOwner, RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE),
+            row(TOwner, RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE),
             memberOf(selfSucc, TOwner),
         )
     }
@@ -336,7 +399,7 @@ class RoomFoldTest {
         val result = w.fold(g)
 
         assertEquals(
-            FoldRoomMember(TMember, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),
+            row(TMember, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),
             memberOf(result, TMember),
         )
 
@@ -345,7 +408,7 @@ class RoomFoldTest {
         w2.emit(TMember, RoomEventPayload.MemberRemove(TMember, TOutsider))
         val selfLeave = w2.fold(g2)
         assertEquals(
-            FoldRoomMember(TMember, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),
+            row(TMember, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),
             memberOf(selfLeave, TMember),
             "non-owner self-leave carrying a successor is ignored whole",
         )
@@ -362,11 +425,11 @@ class RoomFoldTest {
 
         assertEquals(TAdmin, result.output.ownerAccountId)
         assertEquals(
-            FoldRoomMember(TAdmin, RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE),
+            row(TAdmin, RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE),
             memberOf(result, TAdmin),
         )
         assertEquals(
-            FoldRoomMember(TMember, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),
+            row(TMember, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),
             memberOf(result, TMember),
         )
     }
@@ -382,7 +445,7 @@ class RoomFoldTest {
         val result = w.fold(g)
 
         assertEquals(
-            FoldRoomMember(TMember, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),
+            row(TMember, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),
             memberOf(result, TMember),
             "admin never resurrects on MemberAdd",
         )
@@ -399,11 +462,11 @@ class RoomFoldTest {
         val result = w.fold(g)
 
         assertEquals(
-            FoldRoomMember(TAdmin, RoomMemberRole.ADMIN, RoomMemberStatus.ACTIVE),
+            row(TAdmin, RoomMemberRole.ADMIN, RoomMemberStatus.ACTIVE),
             memberOf(result, TAdmin),
         )
         assertEquals(
-            FoldRoomMember(TOutsider, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),
+            row(TOutsider, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),
             memberOf(result, TOutsider),
         )
     }
@@ -417,7 +480,7 @@ class RoomFoldTest {
         w.emit(TOwner, RoomEventPayload.RemoveAdmin(TMember), prevIds = listOf(g.nodeId))
         val revokeWins = w.fold(g)
         assertEquals(
-            FoldRoomMember(TMember, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),
+            row(TMember, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),
             memberOf(revokeWins, TMember),
         )
 
@@ -427,7 +490,7 @@ class RoomFoldTest {
         w2.emit(TOwner, RoomEventPayload.AddAdmin(TMember), prevIds = listOf(g2.nodeId))
         val grantWins = w2.fold(g2)
         assertEquals(
-            FoldRoomMember(TMember, RoomMemberRole.ADMIN, RoomMemberStatus.ACTIVE),
+            row(TMember, RoomMemberRole.ADMIN, RoomMemberStatus.ACTIVE),
             memberOf(grantWins, TMember),
         )
     }
@@ -523,8 +586,7 @@ class RoomFoldTest {
         val withoutPins = v.fold(g2)
 
         // removalNodeId differs by construction (random ids in two worlds), so compare without it.
-        fun RoomReplayResult.shape() = output.members.mapValues { (_, m) -> m.copy(removalNodeId = null) }
-        assertEquals(withoutPins.shape(), withPins.shape())
+        assertEquals(shapeOf(withoutPins), shapeOf(withPins))
         assertEquals(withoutPins.output.ownerAccountId, withPins.output.ownerAccountId)
         assertEquals(withoutPins.seals.keys, withPins.seals.keys)
         assertEquals(2, withPins.validPins.size)
@@ -552,8 +614,1242 @@ class RoomFoldTest {
         assertEquals(withoutText.output, withText.output)
         assertEquals(withoutText.seals.keys, withText.seals.keys)
         assertEquals(
-            FoldRoomMember(TOutsider, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),
+            row(TOutsider, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),
             memberOf(withText, TOutsider),
         )
     }
+
+    // ------------------------------------------------------------------
+    // Genesis
+    // ------------------------------------------------------------------
+
+    @Test
+    fun genesis_authorDiffersFromOwner_authorIsActiveAdmin() {
+        val w = WorldBuilder()
+        val g = w.genesis(author = TAdmin, members = listOf(TOwner, TMember), owner = TOwner, spaceId = TSpace)
+        val result = w.fold(g)
+
+        assertEquals(TOwner, result.output.ownerAccountId)
+        assertEquals(row(TOwner, RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE), memberOf(result, TOwner))
+        assertEquals(row(TAdmin, RoomMemberRole.ADMIN, RoomMemberStatus.ACTIVE), memberOf(result, TAdmin))
+        assertEquals(row(TMember, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE), memberOf(result, TMember))
+    }
+
+    @Test
+    fun genesis_standaloneForeignOwner_authorOwns() {
+        val w = WorldBuilder()
+        val g = w.genesis(author = TAdmin, members = listOf(TOwner, TMember), owner = TOwner)
+        val result = w.fold(g)
+
+        assertEquals(TAdmin, result.output.ownerAccountId)
+        assertEquals(row(TOwner, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE), memberOf(result, TOwner))
+    }
+
+    @Test
+    fun genesis_ownerOutsideInitialMembers_authorOwns() {
+        val w = WorldBuilder()
+        val g = w.genesis(author = TAdmin, members = listOf(TMember), owner = TOwner, spaceId = TSpace)
+        val result = w.fold(g)
+
+        assertEquals(TAdmin, result.output.ownerAccountId)
+        assertEquals(null, memberOf(result, TOwner))
+    }
+
+    @Test
+    fun genesis_spaceControl_onlyAuthorIsMemberAndOwner() {
+        val w = WorldBuilder()
+        val g = w.genesis(
+            author = TAdmin,
+            members = listOf(TOwner, TMember),
+            owner = TOwner,
+            roomType = RoomType.SPACE_CONTROL,
+        )
+        val result = w.fold(g)
+
+        assertEquals(setOf(TAdmin), result.output.members.keys)
+        assertEquals(TAdmin, result.output.ownerAccountId)
+        assertEquals(RoomType.SPACE_CONTROL, result.output.roomType)
+        assertEquals(row(TAdmin, RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE), memberOf(result, TAdmin))
+    }
+
+    @Test
+    fun genesis_bans_giveBannedRowsWithoutBoundaryAndNeverBanOwner() {
+        val w = WorldBuilder()
+        val g = w.genesis(members = listOf(TMember), bans = listOf(TOutsider, TOwner))
+        val result = w.fold(g)
+
+        assertEquals(row(TOutsider, RoomMemberRole.MEMBER, RoomMemberStatus.BANNED), memberOf(result, TOutsider))
+        assertEquals(row(TOwner, RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE), memberOf(result, TOwner))
+    }
+
+    @Test
+    fun genesis_settings_seedDefaultBitsJoinPolicyAndArchived() {
+        val w = WorldBuilder()
+        val g = w.genesis(
+            members = listOf(TMember),
+            settings = listOf(
+                defaultBitsSetting(AccessBit.WRITE, AccessBit.PIN),
+                SettingEntry(SettingKeys.JOIN_POLICY, SettingKeys.JOIN_POLICY_OPEN),
+                SettingEntry(SettingKeys.ARCHIVED, SettingKeys.ARCHIVED_TRUE),
+            ),
+        )
+        val result = w.fold(g)
+
+        assertEquals(
+            RoomSettings(setOf(AccessBit.WRITE, AccessBit.PIN), JoinPolicy.OPEN, true, null),
+            result.output.settings,
+        )
+        assertEquals(setOf(AccessBit.READ), memberOf(result, TMember)?.accessBits)
+        assertEquals(setOf(AccessBit.READ), memberOf(result, TOwner)?.accessBits)
+    }
+
+    @Test
+    fun genesis_noSettings_standaloneDefaults() {
+        val w = WorldBuilder()
+        val g = w.genesis(members = listOf(TMember))
+        val result = w.fold(g)
+
+        assertEquals(RoomSettings.STANDALONE, result.output.settings)
+        assertEquals(RoomType.TEXT_CHANNEL, result.output.roomType)
+        assertNull(result.output.space)
+        assertEquals(emptyMap(), result.output.boundaries)
+    }
+
+    // ------------------------------------------------------------------
+    // Invite, join, ban, unban, withdrawal, add
+    // ------------------------------------------------------------------
+
+    @Test
+    fun memberInvite_byAdmin_targetBecomesInvited() {
+        val f = adminFixture()
+        f.w.emit(TAdmin, RoomEventPayload.MemberInvite(TOutsider))
+        val result = f.w.fold(f.g)
+
+        assertEquals(row(TOutsider, RoomMemberRole.MEMBER, RoomMemberStatus.INVITED), memberOf(result, TOutsider))
+    }
+
+    @Test
+    fun memberInvite_byNonAdmin_isIgnored() {
+        val f = adminFixture()
+        f.w.emit(TMember, RoomEventPayload.MemberInvite(TOutsider))
+
+        assertNull(memberOf(f.w.fold(f.g), TOutsider))
+    }
+
+    @Test
+    fun memberInvite_ofFormerMember_keepsRemovalNode() {
+        val f = adminFixture()
+        val removal = f.w.emit(TAdmin, RoomEventPayload.MemberRemove(TMember, null))
+        f.w.emit(TAdmin, RoomEventPayload.MemberInvite(TMember))
+
+        assertEquals(
+            row(TMember, RoomMemberRole.MEMBER, RoomMemberStatus.INVITED, removal),
+            memberOf(f.w.fold(f.g), TMember),
+        )
+    }
+
+    @Test
+    fun memberInvite_ofActiveOrBannedAccount_isIgnored() {
+        val f = adminFixture(bans = listOf(TOutsider))
+        f.w.emit(TAdmin, RoomEventPayload.MemberInvite(TMember))
+        f.w.emit(TAdmin, RoomEventPayload.MemberInvite(TOutsider))
+        val result = f.w.fold(f.g)
+
+        assertEquals(RoomMemberStatus.ACTIVE, memberOf(result, TMember)?.status)
+        assertEquals(RoomMemberStatus.BANNED, memberOf(result, TOutsider)?.status)
+    }
+
+    @Test
+    fun memberJoin_invited_becomesActive() {
+        val f = adminFixture()
+        f.w.emit(TAdmin, RoomEventPayload.MemberInvite(TOutsider))
+        f.w.emit(TOutsider, RoomEventPayload.MemberJoin())
+
+        assertEquals(
+            row(TOutsider, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),
+            memberOf(f.w.fold(f.g), TOutsider),
+        )
+    }
+
+    @Test
+    fun memberJoin_openPolicyUninvited_becomesActive() {
+        val f = adminFixture(settings = listOf(SettingEntry(SettingKeys.JOIN_POLICY, SettingKeys.JOIN_POLICY_OPEN)))
+        f.w.emit(TOutsider, RoomEventPayload.MemberJoin())
+
+        assertEquals(
+            row(TOutsider, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),
+            memberOf(f.w.fold(f.g), TOutsider),
+        )
+    }
+
+    @Test
+    fun memberJoin_closedAndUninvited_isIgnored() {
+        val f = adminFixture()
+        f.w.emit(TOutsider, RoomEventPayload.MemberJoin())
+
+        assertNull(memberOf(f.w.fold(f.g), TOutsider))
+    }
+
+    @Test
+    fun memberJoin_banned_isIgnoredEvenWhenOpen() {
+        val f = adminFixture(
+            settings = listOf(SettingEntry(SettingKeys.JOIN_POLICY, SettingKeys.JOIN_POLICY_OPEN)),
+            bans = listOf(TOutsider),
+        )
+        f.w.emit(TOutsider, RoomEventPayload.MemberJoin())
+
+        assertEquals(RoomMemberStatus.BANNED, memberOf(f.w.fold(f.g), TOutsider)?.status)
+    }
+
+    @Test
+    fun memberBan_activeAdmin_becomesBannedWithBoundaryRoleResetAndSeal() {
+        val f = adminFixture()
+        val ban = f.w.emit(TOwner, RoomEventPayload.MemberBan(TAdmin))
+        val result = f.w.fold(f.g)
+
+        assertEquals(row(TAdmin, RoomMemberRole.MEMBER, RoomMemberStatus.BANNED, ban), memberOf(result, TAdmin))
+        assertEquals(ban, result.seals[TAdmin])
+    }
+
+    @Test
+    fun memberBan_bannedAdminBackdatedActSortedBeforeBan_isVoid() {
+        val f = adminFixture()
+        f.w.emit(TAdmin, RoomEventPayload.MemberAdd(TOutsider), listOf(f.base))
+        f.w.emit(TOwner, RoomEventPayload.MemberBan(TAdmin), listOf(f.base))
+        val result = f.w.fold(f.g)
+
+        assertNull(memberOf(result, TOutsider))
+    }
+
+    @Test
+    fun memberBan_bannedAdminConcurrentActSortedAfterBan_isVoid() {
+        val f = adminFixture()
+        f.w.emit(TOwner, RoomEventPayload.MemberBan(TAdmin), listOf(f.base))
+        f.w.emit(TAdmin, RoomEventPayload.MemberAdd(TOutsider), listOf(f.base))
+
+        assertNull(memberOf(f.w.fold(f.g), TOutsider))
+    }
+
+    @Test
+    fun memberBan_owner_isIgnored() {
+        val f = adminFixture()
+        f.w.emit(TAdmin, RoomEventPayload.MemberBan(TOwner))
+
+        assertEquals(
+            row(TOwner, RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE),
+            memberOf(f.w.fold(f.g), TOwner),
+        )
+    }
+
+    @Test
+    fun memberBan_byNonAdmin_isIgnored() {
+        val f = adminFixture()
+        f.w.emit(TMember, RoomEventPayload.MemberBan(TAdminB))
+
+        assertEquals(RoomMemberStatus.ACTIVE, memberOf(f.w.fold(f.g), TAdminB)?.status)
+    }
+
+    @Test
+    fun memberBan_removedAccount_keepsOldRemovalNodeId() {
+        val f = adminFixture()
+        val removal = f.w.emit(TAdmin, RoomEventPayload.MemberRemove(TMember, null))
+        f.w.emit(TAdmin, RoomEventPayload.MemberBan(TMember))
+
+        assertEquals(
+            row(TMember, RoomMemberRole.MEMBER, RoomMemberStatus.BANNED, removal),
+            memberOf(f.w.fold(f.g), TMember),
+        )
+    }
+
+    @Test
+    fun memberBan_neverMember_isBannedWithNullRemovalNode() {
+        val f = adminFixture()
+        f.w.emit(TAdmin, RoomEventPayload.MemberBan(TOutsider))
+
+        assertEquals(
+            row(TOutsider, RoomMemberRole.MEMBER, RoomMemberStatus.BANNED),
+            memberOf(f.w.fold(f.g), TOutsider),
+        )
+    }
+
+    @Test
+    fun memberUnban_bannedWithBoundary_becomesRemovedKeepingBoundary() {
+        val f = adminFixture()
+        val ban = f.w.emit(TAdmin, RoomEventPayload.MemberBan(TMember))
+        f.w.emit(TAdminB, RoomEventPayload.MemberUnban(TMember))
+
+        assertEquals(
+            row(TMember, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, ban),
+            memberOf(f.w.fold(f.g), TMember),
+        )
+    }
+
+    @Test
+    fun memberUnban_bannedWithoutBoundary_dropsRow() {
+        val f = adminFixture(bans = listOf(TOutsider))
+        f.w.emit(TAdmin, RoomEventPayload.MemberUnban(TOutsider))
+
+        assertNull(memberOf(f.w.fold(f.g), TOutsider))
+    }
+
+    @Test
+    fun memberUnban_notBannedOrByNonAdmin_isIgnored() {
+        val f = adminFixture(bans = listOf(TOutsider))
+        f.w.emit(TAdmin, RoomEventPayload.MemberUnban(TMember))
+        f.w.emit(TMember, RoomEventPayload.MemberUnban(TOutsider))
+        val result = f.w.fold(f.g)
+
+        assertEquals(RoomMemberStatus.ACTIVE, memberOf(result, TMember)?.status)
+        assertEquals(RoomMemberStatus.BANNED, memberOf(result, TOutsider)?.status)
+    }
+
+    @Test
+    fun memberAdd_afterUnban_reactivates() {
+        val f = adminFixture()
+        f.w.emit(TAdmin, RoomEventPayload.MemberBan(TMember))
+        f.w.emit(TAdmin, RoomEventPayload.MemberUnban(TMember))
+        f.w.emit(TAdmin, RoomEventPayload.MemberAdd(TMember))
+
+        assertEquals(
+            row(TMember, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),
+            memberOf(f.w.fold(f.g), TMember),
+        )
+    }
+
+    @Test
+    fun memberRemove_invitedByAdminWithoutBoundary_dropsRow() {
+        val f = adminFixture()
+        f.w.emit(TAdmin, RoomEventPayload.MemberInvite(TOutsider))
+        f.w.emit(TAdmin, RoomEventPayload.MemberRemove(TOutsider, null))
+
+        assertNull(memberOf(f.w.fold(f.g), TOutsider))
+    }
+
+    @Test
+    fun memberRemove_invitedByInviteeItself_dropsRow() {
+        val f = adminFixture()
+        f.w.emit(TAdmin, RoomEventPayload.MemberInvite(TOutsider))
+        f.w.emit(TOutsider, RoomEventPayload.MemberRemove(TOutsider, null))
+
+        assertNull(memberOf(f.w.fold(f.g), TOutsider))
+    }
+
+    @Test
+    fun memberRemove_invitedFormerMember_restoresRemovedWithPriorBoundary() {
+        val f = adminFixture()
+        val removal = f.w.emit(TAdmin, RoomEventPayload.MemberRemove(TMember, null))
+        f.w.emit(TAdmin, RoomEventPayload.MemberInvite(TMember))
+        f.w.emit(TAdmin, RoomEventPayload.MemberRemove(TMember, null))
+
+        assertEquals(
+            row(TMember, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, removal),
+            memberOf(f.w.fold(f.g), TMember),
+        )
+    }
+
+    @Test
+    fun memberAdd_inSpaceControlRoom_isIgnored() {
+        val c = controlFixture()
+        c.w.emit(TOwner, RoomEventPayload.MemberAdd(TOutsider))
+
+        assertNull(memberOf(c.fold(), TOutsider))
+    }
+
+    @Test
+    fun memberAdd_bannedAccount_isIgnored() {
+        val f = adminFixture(bans = listOf(TOutsider))
+        f.w.emit(TAdmin, RoomEventPayload.MemberAdd(TOutsider))
+
+        assertEquals(RoomMemberStatus.BANNED, memberOf(f.w.fold(f.g), TOutsider)?.status)
+    }
+
+    @Test
+    fun memberAdd_invitedAccount_becomesActive() {
+        val f = adminFixture()
+        f.w.emit(TAdmin, RoomEventPayload.MemberInvite(TOutsider))
+        f.w.emit(TAdmin, RoomEventPayload.MemberAdd(TOutsider))
+
+        assertEquals(
+            row(TOutsider, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),
+            memberOf(f.w.fold(f.g), TOutsider),
+        )
+    }
+
+    // ------------------------------------------------------------------
+    // Access bits and settings
+    // ------------------------------------------------------------------
+
+    @Test
+    fun setAccess_adminOnActiveMember_setsExtraBitsAndEffectiveBits() {
+        val f = adminFixture()
+        f.w.emit(TAdmin, RoomEventPayload.SetAccess(TMember, bitsOf(AccessBit.PIN)))
+
+        assertEquals(
+            row(TMember, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE, extraBits = setOf(AccessBit.PIN)),
+            memberOf(f.w.fold(f.g), TMember),
+        )
+    }
+
+    @Test
+    fun setAccess_byNonAdmin_isIgnored() {
+        val f = adminFixture()
+        f.w.emit(TMember, RoomEventPayload.SetAccess(TMember, bitsOf(AccessBit.PIN)))
+
+        assertEquals(emptySet(), memberOf(f.w.fold(f.g), TMember)?.extraBits)
+    }
+
+    @Test
+    fun setAccess_targetNotActive_isIgnored() {
+        val f = adminFixture()
+        f.w.emit(TAdmin, RoomEventPayload.MemberInvite(TOutsider))
+        f.w.emit(TAdmin, RoomEventPayload.SetAccess(TOutsider, bitsOf(AccessBit.PIN)))
+        f.w.emit(TAdmin, RoomEventPayload.SetAccess(TMember, bitsOf(AccessBit.PIN)))
+        f.w.emit(TAdmin, RoomEventPayload.MemberRemove(TMember, null))
+        f.w.emit(TAdmin, RoomEventPayload.SetAccess(TMember, bitsOf(AccessBit.PIN)))
+        val result = f.w.fold(f.g)
+
+        assertEquals(emptySet(), memberOf(result, TOutsider)?.extraBits)
+        assertEquals(emptySet(), memberOf(result, TMember)?.extraBits)
+    }
+
+    @Test
+    fun setAccess_memberBitsAreReadUnionDefaultUnionExtra() {
+        val f = adminFixture(settings = listOf(defaultBitsSetting(AccessBit.PIN)))
+        f.w.emit(TAdmin, RoomEventPayload.SetAccess(TMember, bitsOf(AccessBit.WRITE)))
+        val member = memberOf(f.w.fold(f.g), TMember)
+
+        assertEquals(setOf(AccessBit.READ, AccessBit.PIN, AccessBit.WRITE), member?.accessBits)
+        assertEquals(setOf(AccessBit.WRITE), member?.extraBits)
+    }
+
+    @Test
+    fun setAccess_adminsAndOwnerHoldAllGrantableBitsRegardlessOfDefaultBits() {
+        val f = adminFixture(settings = listOf(defaultBitsSetting()))
+        val result = f.w.fold(f.g)
+
+        assertEquals(ALL_BITS, memberOf(result, TOwner)?.accessBits)
+        assertEquals(ALL_BITS, memberOf(result, TAdmin)?.accessBits)
+        assertEquals(setOf(AccessBit.READ), memberOf(result, TMember)?.accessBits)
+    }
+
+    @Test
+    fun setAccess_removingExtraBit_clearsItAndRecordsBoundary() {
+        val f = adminFixture()
+        f.w.emit(TAdmin, RoomEventPayload.SetAccess(TMember, bitsOf(AccessBit.PIN)))
+        val revoke = f.w.emit(TAdmin, RoomEventPayload.SetAccess(TMember, bitsOf()))
+        val result = f.w.fold(f.g)
+
+        assertEquals(row(TMember, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE), memberOf(result, TMember))
+        assertEquals(mapOf((TMember to AccessBit.PIN) to revoke), result.output.boundaries)
+    }
+
+    @Test
+    fun settingSet_defaultBits_appliesHexOfAccessBits() {
+        val f = adminFixture()
+        f.w.emit(TAdmin, setDefaultBits(AccessBit.WRITE, AccessBit.REACT, AccessBit.PIN))
+        val result = f.w.fold(f.g)
+
+        assertEquals(
+            RoomSettings(setOf(AccessBit.WRITE, AccessBit.REACT, AccessBit.PIN), JoinPolicy.CLOSED, false, null),
+            result.output.settings,
+        )
+        assertEquals(ALL_BITS, memberOf(result, TMember)?.accessBits)
+    }
+
+    @Test
+    fun settingSet_defaultBitsWithReadBit_readIsNeverADefaultBit() {
+        val f = adminFixture()
+        f.w.emit(TAdmin, setDefaultBits(AccessBit.READ, AccessBit.WRITE))
+
+        assertEquals(setOf(AccessBit.WRITE), f.w.fold(f.g).output.settings.defaultBits)
+    }
+
+    @Test
+    fun settingSet_unparseableDefaultBits_grantsNoDefaultBits() {
+        for (junk in listOf("zz", "abc", null)) {
+            val f = adminFixture()
+            f.w.emit(TAdmin, RoomEventPayload.SettingSet(SettingKeys.DEFAULT_BITS, junk))
+            val result = f.w.fold(f.g)
+
+            assertEquals(emptySet(), result.output.settings.defaultBits, "value $junk")
+            assertEquals(setOf(AccessBit.READ), memberOf(result, TMember)?.accessBits, "value $junk")
+        }
+    }
+
+    @Test
+    fun settingSet_joinPolicy_openOpensAnythingElseCloses() {
+        val f = adminFixture()
+        f.w.emit(TAdmin, RoomEventPayload.SettingSet(SettingKeys.JOIN_POLICY, SettingKeys.JOIN_POLICY_OPEN))
+        assertEquals(JoinPolicy.OPEN, f.w.fold(f.g).output.settings.joinPolicy)
+
+        f.w.emit(TAdmin, RoomEventPayload.SettingSet(SettingKeys.JOIN_POLICY, "nonsense"))
+        assertEquals(JoinPolicy.CLOSED, f.w.fold(f.g).output.settings.joinPolicy)
+    }
+
+    @Test
+    fun settingSet_archived_nullIsNotArchivedAnyValueArchives() {
+        val f = adminFixture()
+        f.w.emit(TAdmin, RoomEventPayload.SettingSet(SettingKeys.ARCHIVED, "whatever"))
+        assertTrue(f.w.fold(f.g).output.settings.archived)
+
+        f.w.emit(TAdmin, RoomEventPayload.SettingSet(SettingKeys.ARCHIVED, null))
+        assertEquals(false, f.w.fold(f.g).output.settings.archived)
+    }
+
+    @Test
+    fun settingSet_unknownKey_hasNoEffect() {
+        val f = adminFixture()
+        f.w.emit(TAdmin, RoomEventPayload.SettingSet("color", "red", cause = newMessageId()))
+        val result = f.w.fold(f.g)
+
+        assertEquals(RoomSettings.STANDALONE, result.output.settings)
+    }
+
+    @Test
+    fun settingSet_byNonAdmin_isIgnored() {
+        val f = adminFixture()
+        f.w.emit(TMember, setDefaultBits())
+        f.w.emit(TMember, RoomEventPayload.SettingSet(SettingKeys.ARCHIVED, "true"))
+
+        assertEquals(RoomSettings.STANDALONE, f.w.fold(f.g).output.settings)
+    }
+
+    @Test
+    fun settingSet_archiveInOrdinaryRoom_removesGrantableBitsFromEveryoneAndRecordsBoundaries() {
+        val f = adminFixture()
+        val archive = f.w.emit(TAdmin, RoomEventPayload.SettingSet(SettingKeys.ARCHIVED, "true"))
+        val result = f.w.fold(f.g)
+
+        for (account in listOf(TOwner, TAdmin, TAdminB, TMember)) {
+            assertEquals(setOf(AccessBit.READ), memberOf(result, account)?.accessBits, "$account")
+        }
+        assertEquals(archive, result.output.boundaries[TOwner to AccessBit.PIN])
+        assertEquals(archive, result.output.boundaries[TAdmin to AccessBit.REACT])
+        assertEquals(archive, result.output.boundaries[TMember to AccessBit.WRITE])
+        assertNull(result.output.boundaries[TMember to AccessBit.READ])
+    }
+
+    @Test
+    fun settingSet_unarchive_restoresBitsAndClearsBoundaries() {
+        val f = adminFixture()
+        f.w.emit(TAdmin, RoomEventPayload.SettingSet(SettingKeys.ARCHIVED, "true"))
+        f.w.emit(TAdmin, RoomEventPayload.SettingSet(SettingKeys.ARCHIVED, null))
+        val result = f.w.fold(f.g)
+
+        assertEquals(ALL_BITS, memberOf(result, TOwner)?.accessBits)
+        assertEquals(MEMBER_BITS, memberOf(result, TMember)?.accessBits)
+        assertEquals(emptyMap(), result.output.boundaries)
+    }
+
+    @Test
+    fun settingSet_archiveInSpaceControlRoom_isOwnerOnlyAndMasksNothing() {
+        val c = controlFixture()
+        c.w.emit(TAdmin, RoomEventPayload.SettingSet(SettingKeys.ARCHIVED, "true"))
+        assertEquals(false, c.fold().output.settings.archived)
+
+        c.w.emit(TOwner, RoomEventPayload.SettingSet(SettingKeys.ARCHIVED, "true"))
+        val result = c.fold()
+        assertTrue(result.output.settings.archived)
+        assertEquals(ALL_BITS, memberOf(result, TOwner)?.accessBits)
+        assertEquals(ALL_BITS, memberOf(result, TAdmin)?.accessBits)
+        assertEquals(MEMBER_BITS, memberOf(result, TMember)?.accessBits)
+        assertEquals(emptyMap(), result.output.boundaries)
+    }
+
+    // ------------------------------------------------------------------
+    // Boundaries
+    // ------------------------------------------------------------------
+
+    @Test
+    fun boundaries_defaultBitsNarrowing_recordsNodeForPlainMembersOnly() {
+        val f = adminFixture()
+        val narrow = f.w.emit(TAdmin, setDefaultBits(AccessBit.WRITE))
+        val result = f.w.fold(f.g)
+
+        assertEquals(mapOf((TMember to AccessBit.REACT) to narrow), result.output.boundaries)
+    }
+
+    @Test
+    fun boundaries_regrant_clearsTheBoundary() {
+        val f = adminFixture()
+        f.w.emit(TAdmin, setDefaultBits(AccessBit.WRITE))
+        f.w.emit(TAdmin, setDefaultBits(AccessBit.WRITE, AccessBit.REACT))
+
+        assertEquals(emptyMap(), f.w.fold(f.g).output.boundaries)
+    }
+
+    @Test
+    fun boundaries_removalAndBan_recordNodeForNonReadBitsOnly() {
+        val f = adminFixture()
+        val removal = f.w.emit(TAdmin, RoomEventPayload.MemberRemove(TMember, null))
+        val ban = f.w.emit(TAdmin, RoomEventPayload.MemberBan(TAdminB))
+        val result = f.w.fold(f.g)
+
+        assertEquals(removal, result.output.boundaries[TMember to AccessBit.WRITE])
+        assertEquals(removal, result.output.boundaries[TMember to AccessBit.REACT])
+        assertEquals(ban, result.output.boundaries[TAdminB to AccessBit.PIN])
+        assertTrue(result.output.boundaries.keys.none { it.second == AccessBit.READ })
+    }
+
+    @Test
+    fun boundaries_reAddAfterRemoval_clearsBoundaries() {
+        val f = adminFixture()
+        f.w.emit(TAdmin, RoomEventPayload.MemberRemove(TMember, null))
+        f.w.emit(TAdmin, RoomEventPayload.MemberAdd(TMember))
+
+        assertEquals(emptyMap(), f.w.fold(f.g).output.boundaries)
+    }
+
+    // ------------------------------------------------------------------
+    // Pins
+    // ------------------------------------------------------------------
+
+    @Test
+    fun pin_memberWithPinViaSetAccess_isValid() {
+        val f = adminFixture()
+        f.w.emit(TAdmin, RoomEventPayload.SetAccess(TMember, bitsOf(AccessBit.PIN)))
+        val pin = f.w.emit(TMember, null, pin = true)
+
+        assertEquals(setOf(pin), f.w.fold(f.g).validPins)
+    }
+
+    @Test
+    fun pin_memberWithPinViaDefaultBits_isValid() {
+        val f = adminFixture(settings = listOf(defaultBitsSetting(AccessBit.WRITE, AccessBit.PIN)))
+        val pin = f.w.emit(TMember, null, pin = true)
+
+        assertEquals(setOf(pin), f.w.fold(f.g).validPins)
+    }
+
+    @Test
+    fun pin_afterPinBitRevoked_isInvalid() {
+        val f = adminFixture()
+        f.w.emit(TAdmin, RoomEventPayload.SetAccess(TMember, bitsOf(AccessBit.PIN)))
+        f.w.emit(TAdmin, RoomEventPayload.SetAccess(TMember, bitsOf()))
+        f.w.emit(TMember, null, pin = true)
+
+        assertEquals(emptySet(), f.w.fold(f.g).validPins)
+    }
+
+    @Test
+    fun pin_adminInArchivedRoom_isInvalidButEarlierPinStands() {
+        val f = adminFixture()
+        val before = f.w.emit(TAdmin, null, pin = true)
+        f.w.emit(TAdmin, RoomEventPayload.SettingSet(SettingKeys.ARCHIVED, "true"))
+        f.w.emit(TAdmin, null, pin = true)
+        f.w.emit(TOwner, null, pin = true)
+
+        assertEquals(setOf(before), f.w.fold(f.g).validPins)
+    }
+
+    // ------------------------------------------------------------------
+    // Causes
+    // ------------------------------------------------------------------
+
+    @Test
+    fun cause_memberEventsAndSettingSet_carryTheEventsCause() {
+        val f = adminFixture()
+        val inviteCause = newMessageId()
+        val accessCause = newMessageId()
+        val settingCause = newMessageId()
+        f.w.emit(TAdmin, RoomEventPayload.MemberInvite(TOutsider, cause = inviteCause))
+        f.w.emit(TAdmin, RoomEventPayload.SetAccess(TMember, bitsOf(AccessBit.PIN), cause = accessCause))
+        f.w.emit(TAdmin, setDefaultBits(AccessBit.WRITE, cause = settingCause))
+        val result = f.w.fold(f.g)
+
+        assertEquals(inviteCause, memberOf(result, TOutsider)?.cause)
+        assertEquals(accessCause, memberOf(result, TMember)?.cause)
+        assertEquals(settingCause, result.output.settings.cause)
+    }
+
+    @Test
+    fun cause_settingSetThatChangesNothing_keepsEarlierCause() {
+        val f = adminFixture()
+        val first = newMessageId()
+        f.w.emit(TAdmin, setDefaultBits(AccessBit.WRITE, cause = first))
+        f.w.emit(TAdmin, setDefaultBits(AccessBit.WRITE, cause = newMessageId()))
+
+        assertEquals(first, f.w.fold(f.g).output.settings.cause)
+    }
+
+    // ------------------------------------------------------------------
+    // Concurrency rule: narrowing beats widening
+    // ------------------------------------------------------------------
+
+    @Test
+    fun concurrency_removalVersusReAdd_targetStaysRemovedInEveryOrder() {
+        for (alreadyRemoved in listOf(false, true)) {
+            for (removalFirst in listOf(true, false)) {
+                val member = removalVsReAdd(removalFirst, alreadyRemoved)
+                assertEquals(
+                    RoomMemberStatus.REMOVED,
+                    member?.status,
+                    "alreadyRemoved=$alreadyRemoved removalFirst=$removalFirst",
+                )
+            }
+        }
+    }
+
+    @Test
+    fun concurrency_banVersusInvite_targetIsNotInvited() {
+        for (banFirst in listOf(true, false)) {
+            val f = adminFixture()
+            val ban = { f.w.emit(TAdmin, RoomEventPayload.MemberBan(TOutsider), listOf(f.base)) }
+            val invite = { f.w.emit(TAdminB, RoomEventPayload.MemberInvite(TOutsider), listOf(f.base)) }
+            if (banFirst) {
+                ban(); invite()
+            } else {
+                invite(); ban()
+            }
+
+            assertEquals(RoomMemberStatus.BANNED, memberOf(f.w.fold(f.g), TOutsider)?.status, "banFirst=$banFirst")
+        }
+    }
+
+    @Test
+    fun concurrency_banVersusUnban_staysBanned() {
+        for (unbanFirst in listOf(true, false)) {
+            val f = adminFixture()
+            f.w.emit(TOwner, RoomEventPayload.MemberBan(TMember))
+            val base = f.w.last()
+            val ban = { f.w.emit(TAdmin, RoomEventPayload.MemberBan(TMember), listOf(base)) }
+            val unban = { f.w.emit(TAdminB, RoomEventPayload.MemberUnban(TMember), listOf(base)) }
+            if (unbanFirst) {
+                unban(); ban()
+            } else {
+                ban(); unban()
+            }
+
+            assertEquals(RoomMemberStatus.BANNED, memberOf(f.w.fold(f.g), TMember)?.status, "unbanFirst=$unbanFirst")
+        }
+    }
+
+    @Test
+    fun concurrency_joinVersusWithdrawalOfItsInvite_joinIsVoid() {
+        for (joinFirst in listOf(true, false)) {
+            val f = adminFixture()
+            f.w.emit(TAdmin, RoomEventPayload.MemberInvite(TOutsider))
+            val base = f.w.last()
+            val join = { f.w.emit(TOutsider, RoomEventPayload.MemberJoin(), listOf(base)) }
+            val withdraw = { f.w.emit(TAdmin, RoomEventPayload.MemberRemove(TOutsider, null), listOf(base)) }
+            if (joinFirst) {
+                join(); withdraw()
+            } else {
+                withdraw(); join()
+            }
+
+            assertNull(memberOf(f.w.fold(f.g), TOutsider), "joinFirst=$joinFirst")
+        }
+    }
+
+    @Test
+    fun concurrency_openPolicyJoinVersusClose_joinIsVoid() {
+        for (joinFirst in listOf(true, false)) {
+            val f = adminFixture(settings = listOf(SettingEntry(SettingKeys.JOIN_POLICY, SettingKeys.JOIN_POLICY_OPEN)))
+            val join = { f.w.emit(TOutsider, RoomEventPayload.MemberJoin(), listOf(f.base)) }
+            val close = {
+                f.w.emit(
+                    TAdmin,
+                    RoomEventPayload.SettingSet(SettingKeys.JOIN_POLICY, SettingKeys.JOIN_POLICY_CLOSED),
+                    listOf(f.base)
+                )
+            }
+            if (joinFirst) {
+                join(); close()
+            } else {
+                close(); join()
+            }
+            val result = f.w.fold(f.g)
+
+            assertNull(memberOf(result, TOutsider), "joinFirst=$joinFirst")
+            assertEquals(JoinPolicy.CLOSED, result.output.settings.joinPolicy)
+        }
+    }
+
+    @Test
+    fun concurrency_inviteBackedJoinVersusPolicyClose_joinStands() {
+        for (joinFirst in listOf(true, false)) {
+            val f = adminFixture(settings = listOf(SettingEntry(SettingKeys.JOIN_POLICY, SettingKeys.JOIN_POLICY_OPEN)))
+            f.w.emit(TAdmin, RoomEventPayload.MemberInvite(TOutsider))
+            val base = f.w.last()
+            val join = { f.w.emit(TOutsider, RoomEventPayload.MemberJoin(), listOf(base)) }
+            val close = {
+                f.w.emit(
+                    TAdmin,
+                    RoomEventPayload.SettingSet(SettingKeys.JOIN_POLICY, SettingKeys.JOIN_POLICY_CLOSED),
+                    listOf(base)
+                )
+            }
+            if (joinFirst) {
+                join(); close()
+            } else {
+                close(); join()
+            }
+
+            assertEquals(
+                RoomMemberStatus.ACTIVE,
+                memberOf(f.w.fold(f.g), TOutsider)?.status,
+                "joinFirst=$joinFirst",
+            )
+        }
+    }
+
+    @Test
+    fun concurrency_defaultBitsDiffs_eachAdminOnlyTouchesItsOwnBit() {
+        for (widenFirst in listOf(true, false)) {
+            val f = adminFixture()
+            val widen =
+                { f.w.emit(TAdmin, setDefaultBits(AccessBit.WRITE, AccessBit.REACT, AccessBit.PIN), listOf(f.base)) }
+            val narrow = { f.w.emit(TAdminB, setDefaultBits(AccessBit.WRITE), listOf(f.base)) }
+            if (widenFirst) {
+                widen(); narrow()
+            } else {
+                narrow(); widen()
+            }
+
+            assertEquals(
+                setOf(AccessBit.WRITE, AccessBit.PIN),
+                f.w.fold(f.g).output.settings.defaultBits,
+                "widenFirst=$widenFirst",
+            )
+        }
+    }
+
+    @Test
+    fun concurrency_extraBitDiffs_eachAdminOnlyTouchesItsOwnBit() {
+        for (widenFirst in listOf(true, false)) {
+            val f = adminFixture()
+            f.w.emit(TAdmin, RoomEventPayload.SetAccess(TMember, bitsOf(AccessBit.WRITE, AccessBit.REACT)))
+            val base = f.w.last()
+            val widen = {
+                f.w.emit(
+                    TAdmin,
+                    RoomEventPayload.SetAccess(TMember, bitsOf(AccessBit.WRITE, AccessBit.REACT, AccessBit.PIN)),
+                    listOf(base)
+                )
+            }
+            val narrow =
+                { f.w.emit(TAdminB, RoomEventPayload.SetAccess(TMember, bitsOf(AccessBit.WRITE)), listOf(base)) }
+            if (widenFirst) {
+                widen(); narrow()
+            } else {
+                narrow(); widen()
+            }
+            val member = memberOf(f.w.fold(f.g), TMember)
+
+            assertEquals(setOf(AccessBit.WRITE, AccessBit.PIN), member?.extraBits, "widenFirst=$widenFirst")
+            assertEquals(ALL_BITS, member?.accessBits, "widenFirst=$widenFirst")
+        }
+    }
+
+    @Test
+    fun concurrency_defaultBitWideningVersusNarrowing_narrowingWinsInEveryOrder() {
+        for (widenFirst in listOf(true, false)) {
+            val f = adminFixture()
+            val narrowed = f.w.emit(TAdmin, setDefaultBits(AccessBit.WRITE))
+            val widen = { f.w.emit(TAdmin, setDefaultBits(AccessBit.WRITE, AccessBit.REACT), listOf(narrowed)) }
+            val narrow = { f.w.emit(TAdminB, setDefaultBits(AccessBit.WRITE), listOf(f.base)) }
+            if (widenFirst) {
+                widen(); narrow()
+            } else {
+                narrow(); widen()
+            }
+
+            assertEquals(
+                setOf(AccessBit.WRITE),
+                f.w.fold(f.g).output.settings.defaultBits,
+                "widenFirst=$widenFirst",
+            )
+        }
+    }
+
+    @Test
+    fun concurrency_staleAdminRestatingOldValue_doesNotUndoNewerChange() {
+        for (staleFirst in listOf(true, false)) {
+            val f = adminFixture()
+            val change = { f.w.emit(TAdmin, setDefaultBits(AccessBit.WRITE), listOf(f.base)) }
+            val stale = { f.w.emit(TAdminB, setDefaultBits(AccessBit.WRITE, AccessBit.REACT), listOf(f.base)) }
+            if (staleFirst) {
+                stale(); change()
+            } else {
+                change(); stale()
+            }
+
+            assertEquals(
+                setOf(AccessBit.WRITE),
+                f.w.fold(f.g).output.settings.defaultBits,
+                "staleFirst=$staleFirst",
+            )
+        }
+    }
+
+    @Test
+    fun concurrency_narrowingBySealedAuthor_voidsNothing() {
+        // TAdmin's concurrent removal of TMember is sorted before the demotion that seals TAdmin; once the
+        // seal is carried the removal is void, so TAdminB's concurrent re-add must stand.
+        val f = adminFixture()
+        f.w.emit(TOwner, RoomEventPayload.MemberRemove(TMember, null))
+        val base = f.w.last()
+        f.w.emit(TAdmin, RoomEventPayload.MemberRemove(TMember, null), listOf(base))
+        f.w.emit(TOwner, RoomEventPayload.RemoveAdmin(TAdmin), listOf(base))
+        f.w.emit(TAdminB, RoomEventPayload.MemberAdd(TMember), listOf(base))
+
+        assertEquals(
+            row(TMember, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),
+            memberOf(f.w.fold(f.g), TMember),
+        )
+    }
+
+    // ------------------------------------------------------------------
+    // Control vocabulary (SPACE_CONTROL rooms)
+    // ------------------------------------------------------------------
+
+    @Test
+    fun space_isNullForOrdinaryRoomsAndEmptyForControlRooms() {
+        assertNull(adminFixture().let { it.w.fold(it.g) }.output.space)
+
+        val space = controlFixture().fold().output.space
+        assertNotNull(space)
+        assertEquals(emptyMap(), space.metadata)
+        assertEquals(emptyMap(), space.links)
+        assertEquals(emptyMap(), space.access)
+        assertEquals(emptySet(), space.roomArchived)
+        assertEquals(emptySet(), space.formerOwners)
+    }
+
+    @Test
+    fun spaceMetadataSet_perKeyLastWriterWins() {
+        val c = controlFixture()
+        c.w.emit(
+            TAdmin,
+            RoomEventPayload.SpaceMetadataSet(listOf(meta("name", "One"), meta("topic", "t")), emptyList())
+        )
+        c.w.emit(TOwner, RoomEventPayload.SpaceMetadataSet(listOf(meta("name", "Two")), emptyList()))
+
+        assertEquals(mapOf("name" to "Two", "topic" to "t"), c.fold().output.space?.metadata)
+    }
+
+    @Test
+    fun spaceMetadataSet_nullValue_deletesKey() {
+        val c = controlFixture()
+        c.w.emit(
+            TAdmin,
+            RoomEventPayload.SpaceMetadataSet(listOf(meta("name", "One"), meta("topic", "t")), emptyList())
+        )
+        c.w.emit(TAdmin, RoomEventPayload.SpaceMetadataSet(listOf(meta("topic", null)), emptyList()))
+
+        assertEquals(mapOf("name" to "One"), c.fold().output.space?.metadata)
+    }
+
+    @Test
+    fun spaceMetadataSet_shapeInvalid_isIgnoredWhole() {
+        val c = controlFixture()
+        c.w.emit(TAdmin, RoomEventPayload.SpaceMetadataSet(listOf(meta("name", "One")), emptyList()))
+        c.w.emit(
+            TAdmin,
+            RoomEventPayload.SpaceMetadataSet(
+                listOf(meta("name", "Two"), meta("topic", "a"), meta("topic", "b")),
+                emptyList()
+            )
+        )
+        c.w.emit(
+            TAdmin,
+            RoomEventPayload.SpaceMetadataSet(listOf(meta("name", "Three"), meta("Bad Key", "x")), emptyList())
+        )
+
+        assertEquals(mapOf("name" to "One"), c.fold().output.space?.metadata)
+    }
+
+    @Test
+    fun spaceMetadataSet_media_setsAndNullRemoves() {
+        val c = controlFixture()
+        c.w.emit(TAdmin, RoomEventPayload.SpaceMetadataSet(emptyList(), listOf(MediaEntry("avatar", mediaRef()))))
+        assertEquals(mapOf("avatar" to mediaRef()), c.fold().output.space?.media)
+
+        c.w.emit(TAdmin, RoomEventPayload.SpaceMetadataSet(emptyList(), listOf(MediaEntry("avatar", null))))
+        assertEquals(emptyMap(), c.fold().output.space?.media)
+    }
+
+    @Test
+    fun spaceMetadataSet_byNonAdmin_isIgnored() {
+        val c = controlFixture()
+        c.w.emit(TMember, RoomEventPayload.SpaceMetadataSet(listOf(meta("name", "Mine")), emptyList()))
+
+        assertEquals(emptyMap(), c.fold().output.space?.metadata)
+    }
+
+    @Test
+    fun spaceRoomMetadataSet_perKeyLastWriterWinsAndEmptyRoomDisappears() {
+        val c = controlFixture()
+        val room = RoomId(Uuid.random())
+        c.w.emit(
+            TAdmin,
+            RoomEventPayload.SpaceRoomMetadataSet(room, listOf(meta("name", "One"), meta("topic", "t")), emptyList())
+        )
+        c.w.emit(TAdmin, RoomEventPayload.SpaceRoomMetadataSet(room, listOf(meta("name", "Two")), emptyList()))
+        assertEquals(mapOf(room to mapOf("name" to "Two", "topic" to "t")), c.fold().output.space?.roomMetadata)
+
+        c.w.emit(
+            TAdmin,
+            RoomEventPayload.SpaceRoomMetadataSet(room, listOf(meta("name", null), meta("topic", null)), emptyList())
+        )
+        assertEquals(emptyMap(), c.fold().output.space?.roomMetadata)
+    }
+
+    @Test
+    fun spaceRoomMetadataSet_duplicateKeysOrNonAdmin_isIgnored() {
+        val c = controlFixture()
+        val room = RoomId(Uuid.random())
+        c.w.emit(
+            TAdmin,
+            RoomEventPayload.SpaceRoomMetadataSet(room, listOf(meta("name", "a"), meta("name", "b")), emptyList())
+        )
+        c.w.emit(TMember, RoomEventPayload.SpaceRoomMetadataSet(room, listOf(meta("name", "c")), emptyList()))
+
+        assertEquals(emptyMap(), c.fold().output.space?.roomMetadata)
+    }
+
+    @Test
+    fun spaceRoomLink_isPermanentAndRejectsControlTypes() {
+        val c = controlFixture()
+        val room = RoomId(Uuid.random())
+        val global = RoomId(Uuid.random())
+        val control = RoomId(Uuid.random())
+        c.w.emit(TAdmin, RoomEventPayload.SpaceRoomLink(room, RoomType.TEXT_CHANNEL))
+        c.w.emit(TAdmin, RoomEventPayload.SpaceRoomLink(room, RoomType.VOICE_CHANNEL))
+        c.w.emit(TAdmin, RoomEventPayload.SpaceRoomLink(global, RoomType.GLOBAL_CONTROL))
+        c.w.emit(TAdmin, RoomEventPayload.SpaceRoomLink(control, RoomType.SPACE_CONTROL))
+
+        assertEquals(mapOf(room to RoomType.TEXT_CHANNEL), c.fold().output.space?.links)
+    }
+
+    @Test
+    fun spaceRoomLink_byNonAdmin_isIgnored() {
+        val c = controlFixture()
+        c.w.emit(TMember, RoomEventPayload.SpaceRoomLink(RoomId(Uuid.random()), RoomType.TEXT_CHANNEL))
+
+        assertEquals(emptyMap(), c.fold().output.space?.links)
+    }
+
+    @Test
+    fun spaceRoomAccessSet_defaultRole_setsAndEmptyRemovesEntry() {
+        val c = controlFixture()
+        val room = RoomId(Uuid.random())
+        c.w.emit(TAdmin, RoomEventPayload.SpaceRoomAccessSet(room, c.role, bitsOf(AccessBit.READ, AccessBit.WRITE)))
+        assertEquals(
+            mapOf((room to c.role) to setOf(AccessBit.READ, AccessBit.WRITE)),
+            c.fold().output.space?.access,
+        )
+
+        c.w.emit(TAdmin, RoomEventPayload.SpaceRoomAccessSet(room, c.role, bitsOf()))
+        assertEquals(emptyMap(), c.fold().output.space?.access)
+    }
+
+    @Test
+    fun spaceRoomAccessSet_otherRoleNonAdminOrNoDefaultRole_isIgnored() {
+        val c = controlFixture()
+        val room = RoomId(Uuid.random())
+        c.w.emit(TAdmin, RoomEventPayload.SpaceRoomAccessSet(room, RoleId(Uuid.random()), bitsOf(AccessBit.READ)))
+        c.w.emit(TMember, RoomEventPayload.SpaceRoomAccessSet(room, c.role, bitsOf(AccessBit.READ)))
+        assertEquals(emptyMap(), c.fold().output.space?.access)
+
+        c.w.emit(TAdmin, RoomEventPayload.SpaceRoomAccessSet(room, c.role, bitsOf(AccessBit.READ)))
+        assertEquals(emptyMap(), c.w.fold(c.g, null).output.space?.access)
+    }
+
+    @Test
+    fun spaceRoomAccessSet_concurrentDiffsOnDifferentBits_mergePerBit() {
+        for (widenFirst in listOf(true, false)) {
+            val c = controlFixture()
+            val room = RoomId(Uuid.random())
+            c.w.emit(TAdmin, RoomEventPayload.SpaceRoomAccessSet(room, c.role, bitsOf(AccessBit.READ, AccessBit.WRITE)))
+            val base = c.w.last()
+            val widen = {
+                c.w.emit(
+                    TAdmin,
+                    RoomEventPayload.SpaceRoomAccessSet(
+                        room,
+                        c.role,
+                        bitsOf(AccessBit.READ, AccessBit.WRITE, AccessBit.REACT)
+                    ),
+                    listOf(base)
+                )
+            }
+            val narrow = {
+                c.w.emit(
+                    TOwner,
+                    RoomEventPayload.SpaceRoomAccessSet(room, c.role, bitsOf(AccessBit.READ)),
+                    listOf(base)
+                )
+            }
+            if (widenFirst) {
+                widen(); narrow()
+            } else {
+                narrow(); widen()
+            }
+
+            assertEquals(
+                mapOf((room to c.role) to setOf(AccessBit.READ, AccessBit.REACT)),
+                c.fold().output.space?.access,
+                "widenFirst=$widenFirst",
+            )
+        }
+    }
+
+    @Test
+    fun spaceRoomAccessSet_concurrentWideningOfNarrowedBit_narrowingWins() {
+        for (widenFirst in listOf(true, false)) {
+            val c = controlFixture()
+            val room = RoomId(Uuid.random())
+            val initial = c.w.emit(
+                TAdmin,
+                RoomEventPayload.SpaceRoomAccessSet(room, c.role, bitsOf(AccessBit.READ, AccessBit.WRITE))
+            )
+            val narrowed = c.w.emit(TAdmin, RoomEventPayload.SpaceRoomAccessSet(room, c.role, bitsOf(AccessBit.READ)))
+            val widen = {
+                c.w.emit(
+                    TAdmin,
+                    RoomEventPayload.SpaceRoomAccessSet(room, c.role, bitsOf(AccessBit.READ, AccessBit.WRITE)),
+                    listOf(narrowed)
+                )
+            }
+            val narrow = {
+                c.w.emit(
+                    TOwner,
+                    RoomEventPayload.SpaceRoomAccessSet(room, c.role, bitsOf(AccessBit.READ)),
+                    listOf(initial)
+                )
+            }
+            if (widenFirst) {
+                widen(); narrow()
+            } else {
+                narrow(); widen()
+            }
+
+            assertEquals(
+                mapOf((room to c.role) to setOf(AccessBit.READ)),
+                c.fold().output.space?.access,
+                "widenFirst=$widenFirst",
+            )
+        }
+    }
+
+    @Test
+    fun spaceRoomSettingSet_archived_setsAndClearsRoomArchived() {
+        val c = controlFixture()
+        val room = RoomId(Uuid.random())
+        c.w.emit(TAdmin, RoomEventPayload.SpaceRoomSettingSet(room, SettingKeys.ARCHIVED, "true"))
+        assertEquals(setOf(room), c.fold().output.space?.roomArchived)
+
+        c.w.emit(TAdmin, RoomEventPayload.SpaceRoomSettingSet(room, SettingKeys.ARCHIVED, null))
+        assertEquals(emptySet(), c.fold().output.space?.roomArchived)
+    }
+
+    @Test
+    fun spaceRoomSettingSet_otherKeyOrNonAdmin_isIgnored() {
+        val c = controlFixture()
+        val room = RoomId(Uuid.random())
+        c.w.emit(TAdmin, RoomEventPayload.SpaceRoomSettingSet(room, SettingKeys.JOIN_POLICY, "open"))
+        c.w.emit(TMember, RoomEventPayload.SpaceRoomSettingSet(room, SettingKeys.ARCHIVED, "true"))
+
+        assertEquals(emptySet(), c.fold().output.space?.roomArchived)
+    }
+
+    @Test
+    fun controlVocabulary_inTextChannelRoom_hasNoEffect() {
+        val f = adminFixture()
+        val room = RoomId(Uuid.random())
+        f.w.emit(TAdmin, RoomEventPayload.SpaceMetadataSet(listOf(meta("name", "x")), emptyList()))
+        f.w.emit(TAdmin, RoomEventPayload.SpaceRoomLink(room, RoomType.TEXT_CHANNEL))
+        f.w.emit(TAdmin, RoomEventPayload.SpaceRoomAccessSet(room, RoleId(Uuid.random()), bitsOf(AccessBit.READ)))
+        f.w.emit(TAdmin, RoomEventPayload.SpaceRoomSettingSet(room, SettingKeys.ARCHIVED, "true"))
+        f.w.emit(TAdmin, RoomEventPayload.SpaceRoomMetadataSet(room, listOf(meta("name", "x")), emptyList()))
+        val withEvents = f.w.fold(f.g, RoleId(Uuid.random()))
+
+        assertNull(withEvents.output.space)
+        assertEquals(adminFixture().let { it.w.fold(it.g) }.output.members.keys, withEvents.output.members.keys)
+    }
+
+    @Test
+    fun space_ownerHandover_recordsFormerOwner() {
+        val c = controlFixture()
+        c.w.emit(TOwner, RoomEventPayload.MemberRemove(TOwner, TAdmin))
+        val result = c.fold()
+
+        assertEquals(TAdmin, result.output.ownerAccountId)
+        assertEquals(setOf(TOwner), result.output.space?.formerOwners)
+    }
+
+    @Test
+    fun space_invalidHandover_recordsNoFormerOwner() {
+        val c = controlFixture()
+        c.w.emit(TOwner, RoomEventPayload.MemberRemove(TOwner, TOutsider))
+        c.w.emit(TOwner, RoomEventPayload.MemberRemove(TOwner, null))
+        val result = c.fold()
+
+        assertEquals(TOwner, result.output.ownerAccountId)
+        assertEquals(emptySet(), result.output.space?.formerOwners)
+    }
 }
+
+// ----------------------------------------------------------------------
+// Fixtures and helpers
+// ----------------------------------------------------------------------
+
+/** A text-channel room whose owner granted admin to [TAdmin] and [TAdminB]; [TMember] is a plain member. */
+private class Fixture(val w: WorldBuilder, val g: RoomGenesisInfo, val base: MessageId)
+
+private fun adminFixture(
+    settings: List<SettingEntry> = emptyList(),
+    bans: List<AccountId> = emptyList(),
+): Fixture {
+    val w = WorldBuilder()
+    val g = w.genesis(members = listOf(TAdmin, TAdminB, TMember), settings = settings, bans = bans)
+    w.emit(TOwner, RoomEventPayload.AddAdmin(TAdmin))
+    w.emit(TOwner, RoomEventPayload.AddAdmin(TAdminB))
+    return Fixture(w, g, w.last())
+}
+
+/** A control room owned by [TOwner] where [TAdmin] is an admin and [TMember] a plain member, both joined by invitation. */
+private class ControlFixture(val w: WorldBuilder, val g: RoomGenesisInfo, val role: RoleId) {
+    fun fold(): RoomReplayResult = w.fold(g, role)
+}
+
+private fun controlFixture(): ControlFixture {
+    val w = WorldBuilder()
+    val g = w.genesis(members = listOf(TOwner), roomType = RoomType.SPACE_CONTROL)
+    w.emit(TOwner, RoomEventPayload.MemberInvite(TAdmin))
+    w.emit(TAdmin, RoomEventPayload.MemberJoin())
+    w.emit(TOwner, RoomEventPayload.AddAdmin(TAdmin))
+    w.emit(TOwner, RoomEventPayload.MemberInvite(TMember))
+    w.emit(TMember, RoomEventPayload.MemberJoin())
+    return ControlFixture(w, g, RoleId(Uuid.random()))
+}
+
+private fun removalVsReAdd(removalFirst: Boolean, alreadyRemoved: Boolean): FoldRoomMember? {
+    val f = adminFixture()
+    if (alreadyRemoved) f.w.emit(TOwner, RoomEventPayload.MemberRemove(TMember, null))
+    val base = f.w.last()
+    val removal = { f.w.emit(TAdmin, RoomEventPayload.MemberRemove(TMember, null), listOf(base)) }
+    val reAdd = { f.w.emit(TAdminB, RoomEventPayload.MemberAdd(TMember), listOf(base)) }
+    if (removalFirst) {
+        removal(); reAdd()
+    } else {
+        reAdd(); removal()
+    }
+    return memberOf(f.w.fold(f.g), TMember)
+}
+
+private fun newMessageId(): MessageId = MessageId(Uuid.random())
+
+private fun bitsOf(vararg bits: AccessBit): AccessBits = AccessBits.of(bits.toSet())
+
+private fun defaultBitsSetting(vararg bits: AccessBit): SettingEntry =
+    SettingEntry(SettingKeys.DEFAULT_BITS, bitsOf(*bits).toHex())
+
+private fun setDefaultBits(vararg bits: AccessBit, cause: MessageId? = null): RoomEventPayload.SettingSet =
+    RoomEventPayload.SettingSet(SettingKeys.DEFAULT_BITS, bitsOf(*bits).toHex(), cause = cause)
+
+private fun meta(key: String, value: String?): MetadataEntry = MetadataEntry(key, value)
+
+private fun mediaRef(): MediaRef = MediaRef(FileId("a".repeat(64)), "image/png", 10L, null)

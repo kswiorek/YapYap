@@ -20,6 +20,7 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.state.MarkController
+import org.yapyap.gui.state.RoomAccess
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
@@ -56,8 +57,8 @@ internal class MessageContext(
     val calls: Map<MessageId, CallLogSummary> = emptyMap(),
     /** Publishes the user's reactions and pins; null where a surface offers neither. */
     val marks: MarkController? = null,
-    /** Whether the local account may pin and unpin in this room. */
-    val canPin: Boolean = false,
+    /** What the local account may do in this room; the actions a surface offers follow it. */
+    val access: RoomAccess = RoomAccess.READ_ONLY,
 )
 
 /** What a message can ask of the view around it; the callbacks a surface does not offer an action for keep their no-op defaults. */

@@ -123,31 +123,39 @@ CREATE INDEX messages_thread_display_order_idx ON messages(
     message_id DESC
 );
 
--- Renderable room page (docs/room events.md §3): the removal-boundary display
--- policy, enforced in SQL — hidden rows never leave the DB. ACTIVE authors render;
--- REMOVED authors render only inside their removal node's ancestor closure (the
--- member era — the same boundary as the bounded sync serve); never-members (no
--- row) never render. Orphans from removed authors never render either: the closure
--- is rooted at a chainable removal node, so only ancestry-complete history is
--- reachable from it. Orphans from ACTIVE authors still render (sprint-2 gap UX).
+-- Renderable room page (docs/room events.md §3, docs/spaces/spaces.md §C.2): the per-bit render predicate,
+-- enforced in SQL — hidden rows never leave the DB. Each row requires one AccessBit by payload type
+-- (TEXT -> WRITE 1, CALL -> READ 0, REACTION -> REACT 2; a PIN is judged by the fold's authorization and needs
+-- its author's READ 0). A row of author a with required bit b renders iff a's ACTIVE room_members row holds b in
+-- access_bits, OR the row is in the ancestor closure of a's boundary for b: READ boundaries are the
+-- removal_node_id of every non-ACTIVE row (REMOVED, BANNED, a former member INVITED again), the other bits are
+-- room_access_boundaries rows. Never held -> no boundary -> hidden. The bounds/anc CTE walks message_parents once per
+-- distinct boundary node (roots -> anc(root, node)), seeded from the room's rows only, and the per-(account, bit) match
+-- joins bounds with anc. The CASE maps a payload type to its access bit; ELSE NULL keeps every other type hidden.
+-- Orphans from authors who lost the bit never render either: the ancestor set is rooted at a chainable boundary node, so only ancestry-complete
+-- history is reachable from it. Orphans from authors who hold the bit still render (sprint-2 gap UX).
 -- The cursor always sits on a returned (renderable) row, so pagination is hole-free.
 -- The room's main chat only: messages inside a thread are read by selectRenderableThreadPageDesc.
 -- Marks are never transcript rows (payload_type NOT IN ('REACTION', 'PIN')) and a node the room fold judged
 -- INVALID never renders (authorization IS NULL OR 'VALID').
 -- KEEP IN SYNC with selectRenderablePageAsc, selectRenderableCallNodes, selectRenderableThreadPageDesc,
 -- selectRenderableThreadPageAsc, selectIsRenderable, selectThreadSummaries, searchRenderable, selectMarksForTargets
--- and selectPinned (same CTE + visibility predicate; SQLDelight has no query fragments).
+-- and selectPinned (same bounds/anc CTE + per-bit visibility predicate; SQLDelight has no query fragments).
 selectRenderablePageDesc:
 WITH RECURSIVE
-removed(account, node) AS (
-    SELECT account_id, removal_node_id FROM room_members
-    WHERE room_id = :roomId AND status = 'REMOVED' AND removal_node_id IS NOT NULL
-),
-era(account, node) AS (
-    SELECT account, node FROM removed
+bounds(account, bit, node) AS (
+    SELECT account_id, 0, removal_node_id FROM room_members
+    WHERE room_id = :roomId AND status != 'ACTIVE' AND removal_node_id IS NOT NULL
     UNION
-    SELECT era.account, mp.parent_id
-    FROM message_parents mp JOIN era ON mp.message_id = era.node
+    SELECT account_id, bit, boundary_node_id FROM room_access_boundaries
+    WHERE room_id = :roomId
+),
+roots(node) AS (SELECT DISTINCT node FROM bounds),
+anc(root, node) AS (
+    SELECT node, node FROM roots
+    UNION
+    SELECT anc.root, mp.parent_id
+    FROM message_parents mp JOIN anc ON mp.message_id = anc.node
 )
 SELECT m.* FROM messages m
 WHERE m.room_id = :roomId
@@ -158,10 +166,12 @@ WHERE m.room_id = :roomId
   AND ((:cursorCreated IS NULL AND :cursorMessageId IS NULL) OR
        (m.created_at_epoch_seconds, m.message_id) <
        (:cursorCreated, :cursorMessageId))
-  AND (m.sender_account_id IN (SELECT account_id FROM room_members
-                               WHERE room_id = :roomId AND status = 'ACTIVE')
-       OR EXISTS (SELECT 1 FROM era
-                  WHERE era.account = m.sender_account_id AND era.node = m.message_id))
+  AND (EXISTS (SELECT 1 FROM room_members rm
+           WHERE rm.room_id = :roomId AND rm.account_id = m.sender_account_id AND rm.status = 'ACTIVE'
+             AND (rm.access_bits & (1 << CASE m.payload_type WHEN 'TEXT' THEN 1 WHEN 'CALL' THEN 0 WHEN 'REACTION' THEN 2 WHEN 'PIN' THEN 0 ELSE NULL END)) != 0)
+       OR EXISTS (SELECT 1 FROM bounds b JOIN anc ON anc.root = b.node
+                  WHERE b.account = m.sender_account_id AND anc.node = m.message_id
+                    AND b.bit = CASE m.payload_type WHEN 'TEXT' THEN 1 WHEN 'CALL' THEN 0 WHEN 'REACTION' THEN 2 WHEN 'PIN' THEN 0 ELSE NULL END))
 ORDER BY m.created_at_epoch_seconds DESC, m.message_id DESC
 LIMIT :limit;
 
@@ -169,15 +179,19 @@ LIMIT :limit;
 -- oldest first — KEEP IN SYNC.
 selectRenderablePageAsc:
 WITH RECURSIVE
-removed(account, node) AS (
-    SELECT account_id, removal_node_id FROM room_members
-    WHERE room_id = :roomId AND status = 'REMOVED' AND removal_node_id IS NOT NULL
-),
-era(account, node) AS (
-    SELECT account, node FROM removed
+bounds(account, bit, node) AS (
+    SELECT account_id, 0, removal_node_id FROM room_members
+    WHERE room_id = :roomId AND status != 'ACTIVE' AND removal_node_id IS NOT NULL
     UNION
-    SELECT era.account, mp.parent_id
-    FROM message_parents mp JOIN era ON mp.message_id = era.node
+    SELECT account_id, bit, boundary_node_id FROM room_access_boundaries
+    WHERE room_id = :roomId
+),
+roots(node) AS (SELECT DISTINCT node FROM bounds),
+anc(root, node) AS (
+    SELECT node, node FROM roots
+    UNION
+    SELECT anc.root, mp.parent_id
+    FROM message_parents mp JOIN anc ON mp.message_id = anc.node
 )
 SELECT m.* FROM messages m
 WHERE m.room_id = :roomId
@@ -186,10 +200,12 @@ WHERE m.room_id = :roomId
   AND (m.authorization IS NULL OR m.authorization = 'VALID')
   AND m.payload_type NOT IN ('REACTION', 'PIN')
   AND (m.created_at_epoch_seconds, m.message_id) > (:cursorCreated, :cursorMessageId)
-  AND (m.sender_account_id IN (SELECT account_id FROM room_members
-                               WHERE room_id = :roomId AND status = 'ACTIVE')
-       OR EXISTS (SELECT 1 FROM era
-                  WHERE era.account = m.sender_account_id AND era.node = m.message_id))
+  AND (EXISTS (SELECT 1 FROM room_members rm
+           WHERE rm.room_id = :roomId AND rm.account_id = m.sender_account_id AND rm.status = 'ACTIVE'
+             AND (rm.access_bits & (1 << CASE m.payload_type WHEN 'TEXT' THEN 1 WHEN 'CALL' THEN 0 WHEN 'REACTION' THEN 2 WHEN 'PIN' THEN 0 ELSE NULL END)) != 0)
+       OR EXISTS (SELECT 1 FROM bounds b JOIN anc ON anc.root = b.node
+                  WHERE b.account = m.sender_account_id AND anc.node = m.message_id
+                    AND b.bit = CASE m.payload_type WHEN 'TEXT' THEN 1 WHEN 'CALL' THEN 0 WHEN 'REACTION' THEN 2 WHEN 'PIN' THEN 0 ELSE NULL END))
 ORDER BY m.created_at_epoch_seconds ASC, m.message_id ASC
 LIMIT :limit;
 
@@ -197,15 +213,19 @@ LIMIT :limit;
 -- selectRenderablePageDesc — KEEP IN SYNC.
 selectRenderableCallNodes:
 WITH RECURSIVE
-removed(account, node) AS (
-    SELECT account_id, removal_node_id FROM room_members
-    WHERE room_id = :roomId AND status = 'REMOVED' AND removal_node_id IS NOT NULL
-),
-era(account, node) AS (
-    SELECT account, node FROM removed
+bounds(account, bit, node) AS (
+    SELECT account_id, 0, removal_node_id FROM room_members
+    WHERE room_id = :roomId AND status != 'ACTIVE' AND removal_node_id IS NOT NULL
     UNION
-    SELECT era.account, mp.parent_id
-    FROM message_parents mp JOIN era ON mp.message_id = era.node
+    SELECT account_id, bit, boundary_node_id FROM room_access_boundaries
+    WHERE room_id = :roomId
+),
+roots(node) AS (SELECT DISTINCT node FROM bounds),
+anc(root, node) AS (
+    SELECT node, node FROM roots
+    UNION
+    SELECT anc.root, mp.parent_id
+    FROM message_parents mp JOIN anc ON mp.message_id = anc.node
 )
 SELECT m.* FROM messages m
 WHERE m.room_id = :roomId
@@ -213,25 +233,31 @@ WHERE m.room_id = :roomId
   AND m.decode_state = 'DECODED'
   AND m.verification_state NOT IN ('REJECTED', 'UNSUPPORTED')
   AND (m.authorization IS NULL OR m.authorization = 'VALID')
-  AND (m.sender_account_id IN (SELECT account_id FROM room_members
-                               WHERE room_id = :roomId AND status = 'ACTIVE')
-       OR EXISTS (SELECT 1 FROM era
-                  WHERE era.account = m.sender_account_id AND era.node = m.message_id))
+  AND (EXISTS (SELECT 1 FROM room_members rm
+           WHERE rm.room_id = :roomId AND rm.account_id = m.sender_account_id AND rm.status = 'ACTIVE'
+             AND (rm.access_bits & (1 << CASE m.payload_type WHEN 'TEXT' THEN 1 WHEN 'CALL' THEN 0 WHEN 'REACTION' THEN 2 WHEN 'PIN' THEN 0 ELSE NULL END)) != 0)
+       OR EXISTS (SELECT 1 FROM bounds b JOIN anc ON anc.root = b.node
+                  WHERE b.account = m.sender_account_id AND anc.node = m.message_id
+                    AND b.bit = CASE m.payload_type WHEN 'TEXT' THEN 1 WHEN 'CALL' THEN 0 WHEN 'REACTION' THEN 2 WHEN 'PIN' THEN 0 ELSE NULL END))
 ORDER BY m.created_at_epoch_seconds ASC, m.message_id ASC;
 
 -- One thread's renderable page: the messages posted in the thread started from :threadRoot,
 -- same order, cursor and visibility as selectRenderablePageDesc (and selectRenderableThreadPageAsc after it) — KEEP IN SYNC.
 selectRenderableThreadPageDesc:
 WITH RECURSIVE
-removed(account, node) AS (
-    SELECT account_id, removal_node_id FROM room_members
-    WHERE room_id = :roomId AND status = 'REMOVED' AND removal_node_id IS NOT NULL
-),
-era(account, node) AS (
-    SELECT account, node FROM removed
+bounds(account, bit, node) AS (
+    SELECT account_id, 0, removal_node_id FROM room_members
+    WHERE room_id = :roomId AND status != 'ACTIVE' AND removal_node_id IS NOT NULL
     UNION
-    SELECT era.account, mp.parent_id
-    FROM message_parents mp JOIN era ON mp.message_id = era.node
+    SELECT account_id, bit, boundary_node_id FROM room_access_boundaries
+    WHERE room_id = :roomId
+),
+roots(node) AS (SELECT DISTINCT node FROM bounds),
+anc(root, node) AS (
+    SELECT node, node FROM roots
+    UNION
+    SELECT anc.root, mp.parent_id
+    FROM message_parents mp JOIN anc ON mp.message_id = anc.node
 )
 SELECT m.* FROM messages m
 WHERE m.room_id = :roomId
@@ -242,10 +268,12 @@ WHERE m.room_id = :roomId
   AND ((:cursorCreated IS NULL AND :cursorMessageId IS NULL) OR
        (m.created_at_epoch_seconds, m.message_id) <
        (:cursorCreated, :cursorMessageId))
-  AND (m.sender_account_id IN (SELECT account_id FROM room_members
-                               WHERE room_id = :roomId AND status = 'ACTIVE')
-       OR EXISTS (SELECT 1 FROM era
-                  WHERE era.account = m.sender_account_id AND era.node = m.message_id))
+  AND (EXISTS (SELECT 1 FROM room_members rm
+           WHERE rm.room_id = :roomId AND rm.account_id = m.sender_account_id AND rm.status = 'ACTIVE'
+             AND (rm.access_bits & (1 << CASE m.payload_type WHEN 'TEXT' THEN 1 WHEN 'CALL' THEN 0 WHEN 'REACTION' THEN 2 WHEN 'PIN' THEN 0 ELSE NULL END)) != 0)
+       OR EXISTS (SELECT 1 FROM bounds b JOIN anc ON anc.root = b.node
+                  WHERE b.account = m.sender_account_id AND anc.node = m.message_id
+                    AND b.bit = CASE m.payload_type WHEN 'TEXT' THEN 1 WHEN 'CALL' THEN 0 WHEN 'REACTION' THEN 2 WHEN 'PIN' THEN 0 ELSE NULL END))
 ORDER BY m.created_at_epoch_seconds DESC, m.message_id DESC
 LIMIT :limit;
 
@@ -253,15 +281,19 @@ LIMIT :limit;
 -- (required), oldest first — KEEP IN SYNC.
 selectRenderableThreadPageAsc:
 WITH RECURSIVE
-removed(account, node) AS (
-    SELECT account_id, removal_node_id FROM room_members
-    WHERE room_id = :roomId AND status = 'REMOVED' AND removal_node_id IS NOT NULL
-),
-era(account, node) AS (
-    SELECT account, node FROM removed
+bounds(account, bit, node) AS (
+    SELECT account_id, 0, removal_node_id FROM room_members
+    WHERE room_id = :roomId AND status != 'ACTIVE' AND removal_node_id IS NOT NULL
     UNION
-    SELECT era.account, mp.parent_id
-    FROM message_parents mp JOIN era ON mp.message_id = era.node
+    SELECT account_id, bit, boundary_node_id FROM room_access_boundaries
+    WHERE room_id = :roomId
+),
+roots(node) AS (SELECT DISTINCT node FROM bounds),
+anc(root, node) AS (
+    SELECT node, node FROM roots
+    UNION
+    SELECT anc.root, mp.parent_id
+    FROM message_parents mp JOIN anc ON mp.message_id = anc.node
 )
 SELECT m.* FROM messages m
 WHERE m.room_id = :roomId
@@ -270,10 +302,12 @@ WHERE m.room_id = :roomId
   AND (m.authorization IS NULL OR m.authorization = 'VALID')
   AND m.payload_type NOT IN ('REACTION', 'PIN')
   AND (m.created_at_epoch_seconds, m.message_id) > (:cursorCreated, :cursorMessageId)
-  AND (m.sender_account_id IN (SELECT account_id FROM room_members
-                               WHERE room_id = :roomId AND status = 'ACTIVE')
-       OR EXISTS (SELECT 1 FROM era
-                  WHERE era.account = m.sender_account_id AND era.node = m.message_id))
+  AND (EXISTS (SELECT 1 FROM room_members rm
+           WHERE rm.room_id = :roomId AND rm.account_id = m.sender_account_id AND rm.status = 'ACTIVE'
+             AND (rm.access_bits & (1 << CASE m.payload_type WHEN 'TEXT' THEN 1 WHEN 'CALL' THEN 0 WHEN 'REACTION' THEN 2 WHEN 'PIN' THEN 0 ELSE NULL END)) != 0)
+       OR EXISTS (SELECT 1 FROM bounds b JOIN anc ON anc.root = b.node
+                  WHERE b.account = m.sender_account_id AND anc.node = m.message_id
+                    AND b.bit = CASE m.payload_type WHEN 'TEXT' THEN 1 WHEN 'CALL' THEN 0 WHEN 'REACTION' THEN 2 WHEN 'PIN' THEN 0 ELSE NULL END))
 ORDER BY m.created_at_epoch_seconds ASC, m.message_id ASC
 LIMIT :limit;
 
@@ -282,15 +316,19 @@ LIMIT :limit;
 -- KEEP IN SYNC. :threadRoot narrows it to one thread; null lists them all.
 selectThreadSummaries:
 WITH RECURSIVE
-removed(account, node) AS (
-    SELECT account_id, removal_node_id FROM room_members
-    WHERE room_id = :roomId AND status = 'REMOVED' AND removal_node_id IS NOT NULL
-),
-era(account, node) AS (
-    SELECT account, node FROM removed
+bounds(account, bit, node) AS (
+    SELECT account_id, 0, removal_node_id FROM room_members
+    WHERE room_id = :roomId AND status != 'ACTIVE' AND removal_node_id IS NOT NULL
     UNION
-    SELECT era.account, mp.parent_id
-    FROM message_parents mp JOIN era ON mp.message_id = era.node
+    SELECT account_id, bit, boundary_node_id FROM room_access_boundaries
+    WHERE room_id = :roomId
+),
+roots(node) AS (SELECT DISTINCT node FROM bounds),
+anc(root, node) AS (
+    SELECT node, node FROM roots
+    UNION
+    SELECT anc.root, mp.parent_id
+    FROM message_parents mp JOIN anc ON mp.message_id = anc.node
 )
 SELECT m.thread_root AS thread_root,
        COUNT(*) AS reply_count,
@@ -307,35 +345,43 @@ WHERE m.room_id = :roomId
   AND m.verification_state NOT IN ('REJECTED', 'UNSUPPORTED')
   AND (m.authorization IS NULL OR m.authorization = 'VALID')
   AND m.payload_type NOT IN ('REACTION', 'PIN')
-  AND (m.sender_account_id IN (SELECT account_id FROM room_members
-                               WHERE room_id = :roomId AND status = 'ACTIVE')
-       OR EXISTS (SELECT 1 FROM era
-                  WHERE era.account = m.sender_account_id AND era.node = m.message_id))
+  AND (EXISTS (SELECT 1 FROM room_members rm
+           WHERE rm.room_id = :roomId AND rm.account_id = m.sender_account_id AND rm.status = 'ACTIVE'
+             AND (rm.access_bits & (1 << CASE m.payload_type WHEN 'TEXT' THEN 1 WHEN 'CALL' THEN 0 WHEN 'REACTION' THEN 2 WHEN 'PIN' THEN 0 ELSE NULL END)) != 0)
+       OR EXISTS (SELECT 1 FROM bounds b JOIN anc ON anc.root = b.node
+                  WHERE b.account = m.sender_account_id AND anc.node = m.message_id
+                    AND b.bit = CASE m.payload_type WHEN 'TEXT' THEN 1 WHEN 'CALL' THEN 0 WHEN 'REACTION' THEN 2 WHEN 'PIN' THEN 0 ELSE NULL END))
 GROUP BY m.thread_root
 ORDER BY last_activity DESC;
 
 -- Full-text search over the renderable messages of all chat rooms, or of one room when :roomId is set
 -- (docs/message-storage.md §5). :match is an FTS5 query built by MessageSearchQuery, never raw user input.
--- Same visibility as selectRenderablePageDesc — KEEP IN SYNC — with the removed/era CTE keyed per room so one
--- statement serves every room: ACTIVE authors render; REMOVED authors only inside their removal node's ancestor
--- closure; never-members never; REJECTED never. Rooms whose genesis has not folded (UNKNOWN) are left out, as
+-- Same visibility as selectRenderablePageDesc — KEEP IN SYNC — with the bounds/anc CTE keyed per room so one
+-- statement serves every room: authors holding the row's bit render; others only inside their boundary's ancestor
+-- closure for that bit; never-held never; REJECTED never. Rooms whose genesis has not folded (UNKNOWN) are left out, as
 -- the room list does. Newest first, keyset-paged like the room pages: a non-null cursor continues strictly
 -- below that row.
--- Cost: the era walk covers only REMOVED members of rooms that hold a match (the first removed.room_id subquery),
--- not every removed member of every room; visibility is unchanged because a hit's room is always in that set.
+-- Cost: the ancestor walk covers only the boundaries of rooms that hold a match (the hit.room_id subqueries),
+-- not every boundary of every room; visibility is unchanged because a hit's room is always in that set.
 searchRenderable:
 WITH RECURSIVE
-removed(room, account, node) AS (
-    SELECT room_id, account_id, removal_node_id FROM room_members
-    WHERE (:roomId IS NULL OR room_id = :roomId) AND status = 'REMOVED' AND removal_node_id IS NOT NULL
+bounds(room, account, bit, node) AS (
+    SELECT room_id, account_id, 0, removal_node_id FROM room_members
+    WHERE (:roomId IS NULL OR room_id = :roomId) AND status != 'ACTIVE' AND removal_node_id IS NOT NULL
+      AND room_id IN (SELECT hit.room_id FROM message_fts JOIN messages hit ON hit.message_id = message_fts.message_id
+                      WHERE message_fts MATCH :match)
+    UNION
+    SELECT room_id, account_id, bit, boundary_node_id FROM room_access_boundaries
+    WHERE (:roomId IS NULL OR room_id = :roomId)
       AND room_id IN (SELECT hit.room_id FROM message_fts JOIN messages hit ON hit.message_id = message_fts.message_id
                       WHERE message_fts MATCH :match)
 ),
-era(room, account, node) AS (
-    SELECT room, account, node FROM removed
+roots(node) AS (SELECT DISTINCT node FROM bounds),
+anc(root, node) AS (
+    SELECT node, node FROM roots
     UNION
-    SELECT era.room, era.account, mp.parent_id
-    FROM message_parents mp JOIN era ON mp.message_id = era.node
+    SELECT anc.root, mp.parent_id
+    FROM message_parents mp JOIN anc ON mp.message_id = anc.node
 )
 SELECT m.* FROM message_fts f
 JOIN messages m ON m.message_id = f.message_id
@@ -350,9 +396,11 @@ WHERE message_fts MATCH :match
        (m.created_at_epoch_seconds, m.message_id) <
        (:cursorCreated, :cursorMessageId))
   AND (EXISTS (SELECT 1 FROM room_members rm
-               WHERE rm.room_id = m.room_id AND rm.account_id = m.sender_account_id AND rm.status = 'ACTIVE')
-       OR EXISTS (SELECT 1 FROM era
-                  WHERE era.room = m.room_id AND era.account = m.sender_account_id AND era.node = m.message_id))
+           WHERE rm.room_id = m.room_id AND rm.account_id = m.sender_account_id AND rm.status = 'ACTIVE'
+             AND (rm.access_bits & (1 << CASE m.payload_type WHEN 'TEXT' THEN 1 WHEN 'CALL' THEN 0 WHEN 'REACTION' THEN 2 WHEN 'PIN' THEN 0 ELSE NULL END)) != 0)
+       OR EXISTS (SELECT 1 FROM bounds b JOIN anc ON anc.root = b.node
+                  WHERE b.room = m.room_id AND b.account = m.sender_account_id AND anc.node = m.message_id
+                    AND b.bit = CASE m.payload_type WHEN 'TEXT' THEN 1 WHEN 'CALL' THEN 0 WHEN 'REACTION' THEN 2 WHEN 'PIN' THEN 0 ELSE NULL END))
 ORDER BY m.created_at_epoch_seconds DESC, m.message_id DESC
 LIMIT :limit;
 
@@ -362,15 +410,19 @@ LIMIT :limit;
 -- A missing row (unknown id, wrong room) reads as not renderable (fail closed).
 selectIsRenderable:
 WITH RECURSIVE
-removed(account, node) AS (
-    SELECT account_id, removal_node_id FROM room_members
-    WHERE room_id = :roomId AND status = 'REMOVED' AND removal_node_id IS NOT NULL
-),
-era(account, node) AS (
-    SELECT account, node FROM removed
+bounds(account, bit, node) AS (
+    SELECT account_id, 0, removal_node_id FROM room_members
+    WHERE room_id = :roomId AND status != 'ACTIVE' AND removal_node_id IS NOT NULL
     UNION
-    SELECT era.account, mp.parent_id
-    FROM message_parents mp JOIN era ON mp.message_id = era.node
+    SELECT account_id, bit, boundary_node_id FROM room_access_boundaries
+    WHERE room_id = :roomId
+),
+roots(node) AS (SELECT DISTINCT node FROM bounds),
+anc(root, node) AS (
+    SELECT node, node FROM roots
+    UNION
+    SELECT anc.root, mp.parent_id
+    FROM message_parents mp JOIN anc ON mp.message_id = anc.node
 )
 SELECT EXISTS(
     SELECT 1 FROM messages m
@@ -379,10 +431,12 @@ SELECT EXISTS(
       AND m.verification_state NOT IN ('REJECTED', 'UNSUPPORTED')
       AND (m.authorization IS NULL OR m.authorization = 'VALID')
       AND m.payload_type NOT IN ('REACTION', 'PIN')
-      AND (m.sender_account_id IN (SELECT account_id FROM room_members
-                                   WHERE room_id = :roomId AND status = 'ACTIVE')
-           OR EXISTS (SELECT 1 FROM era
-                      WHERE era.account = m.sender_account_id AND era.node = m.message_id))
+      AND (EXISTS (SELECT 1 FROM room_members rm
+               WHERE rm.room_id = :roomId AND rm.account_id = m.sender_account_id AND rm.status = 'ACTIVE'
+                 AND (rm.access_bits & (1 << CASE m.payload_type WHEN 'TEXT' THEN 1 WHEN 'CALL' THEN 0 WHEN 'REACTION' THEN 2 WHEN 'PIN' THEN 0 ELSE NULL END)) != 0)
+           OR EXISTS (SELECT 1 FROM bounds b JOIN anc ON anc.root = b.node
+                      WHERE b.account = m.sender_account_id AND anc.node = m.message_id
+                        AND b.bit = CASE m.payload_type WHEN 'TEXT' THEN 1 WHEN 'CALL' THEN 0 WHEN 'REACTION' THEN 2 WHEN 'PIN' THEN 0 ELSE NULL END))
 );
 
 -- ---- message CRUD ----
@@ -594,15 +648,19 @@ WHERE messages.message_id = (
 -- authorization VALID. Ordered by the winner's time, so a chip appears where its first reaction came.
 selectMarksForTargets:
 WITH RECURSIVE
-removed(account, node) AS (
-    SELECT account_id, removal_node_id FROM room_members
-    WHERE room_id = :roomId AND status = 'REMOVED' AND removal_node_id IS NOT NULL
-),
-era(account, node) AS (
-    SELECT account, node FROM removed
+bounds(account, bit, node) AS (
+    SELECT account_id, 0, removal_node_id FROM room_members
+    WHERE room_id = :roomId AND status != 'ACTIVE' AND removal_node_id IS NOT NULL
     UNION
-    SELECT era.account, mp.parent_id
-    FROM message_parents mp JOIN era ON mp.message_id = era.node
+    SELECT account_id, bit, boundary_node_id FROM room_access_boundaries
+    WHERE room_id = :roomId
+),
+roots(node) AS (SELECT DISTINCT node FROM bounds),
+anc(root, node) AS (
+    SELECT node, node FROM roots
+    UNION
+    SELECT anc.root, mp.parent_id
+    FROM message_parents mp JOIN anc ON mp.message_id = anc.node
 )
 SELECT mr.target_id, mr.payload_type, mr.mark_key, mr.author_account_id
 FROM message_reactions mr
@@ -614,10 +672,12 @@ WHERE mr.room_id = :roomId
   AND m.room_id = :roomId
   AND m.verification_state NOT IN ('REJECTED', 'UNSUPPORTED')
   AND (m.authorization IS NULL OR m.authorization = 'VALID')
-  AND (m.sender_account_id IN (SELECT account_id FROM room_members
-                               WHERE room_id = :roomId AND status = 'ACTIVE')
-       OR EXISTS (SELECT 1 FROM era
-                  WHERE era.account = m.sender_account_id AND era.node = m.message_id))
+  AND (EXISTS (SELECT 1 FROM room_members rm
+           WHERE rm.room_id = :roomId AND rm.account_id = m.sender_account_id AND rm.status = 'ACTIVE'
+             AND (rm.access_bits & (1 << CASE m.payload_type WHEN 'TEXT' THEN 1 WHEN 'CALL' THEN 0 WHEN 'REACTION' THEN 2 WHEN 'PIN' THEN 0 ELSE NULL END)) != 0)
+       OR EXISTS (SELECT 1 FROM bounds b JOIN anc ON anc.root = b.node
+                  WHERE b.account = m.sender_account_id AND anc.node = m.message_id
+                    AND b.bit = CASE m.payload_type WHEN 'TEXT' THEN 1 WHEN 'CALL' THEN 0 WHEN 'REACTION' THEN 2 WHEN 'PIN' THEN 0 ELSE NULL END))
 ORDER BY m.created_at_epoch_seconds, m.message_id;
 
 -- The renderable messages the room's renderable winning pin ADDs point at, oldest pin first: the pin winner and
@@ -625,15 +685,19 @@ ORDER BY m.created_at_epoch_seconds, m.message_id;
 -- author, so each target has at most one row.
 selectPinned:
 WITH RECURSIVE
-removed(account, node) AS (
-    SELECT account_id, removal_node_id FROM room_members
-    WHERE room_id = :roomId AND status = 'REMOVED' AND removal_node_id IS NOT NULL
-),
-era(account, node) AS (
-    SELECT account, node FROM removed
+bounds(account, bit, node) AS (
+    SELECT account_id, 0, removal_node_id FROM room_members
+    WHERE room_id = :roomId AND status != 'ACTIVE' AND removal_node_id IS NOT NULL
     UNION
-    SELECT era.account, mp.parent_id
-    FROM message_parents mp JOIN era ON mp.message_id = era.node
+    SELECT account_id, bit, boundary_node_id FROM room_access_boundaries
+    WHERE room_id = :roomId
+),
+roots(node) AS (SELECT DISTINCT node FROM bounds),
+anc(root, node) AS (
+    SELECT node, node FROM roots
+    UNION
+    SELECT anc.root, mp.parent_id
+    FROM message_parents mp JOIN anc ON mp.message_id = anc.node
 )
 SELECT t.*
 FROM message_reactions mr
@@ -645,18 +709,22 @@ WHERE mr.room_id = :roomId
   AND m.authorization = 'VALID'
   AND m.room_id = :roomId
   AND m.verification_state NOT IN ('REJECTED', 'UNSUPPORTED')
-  AND (m.sender_account_id IN (SELECT account_id FROM room_members
-                               WHERE room_id = :roomId AND status = 'ACTIVE')
-       OR EXISTS (SELECT 1 FROM era
-                  WHERE era.account = m.sender_account_id AND era.node = m.message_id))
+  AND (EXISTS (SELECT 1 FROM room_members rm
+           WHERE rm.room_id = :roomId AND rm.account_id = m.sender_account_id AND rm.status = 'ACTIVE'
+             AND (rm.access_bits & (1 << CASE m.payload_type WHEN 'TEXT' THEN 1 WHEN 'CALL' THEN 0 WHEN 'REACTION' THEN 2 WHEN 'PIN' THEN 0 ELSE NULL END)) != 0)
+       OR EXISTS (SELECT 1 FROM bounds b JOIN anc ON anc.root = b.node
+                  WHERE b.account = m.sender_account_id AND anc.node = m.message_id
+                    AND b.bit = CASE m.payload_type WHEN 'TEXT' THEN 1 WHEN 'CALL' THEN 0 WHEN 'REACTION' THEN 2 WHEN 'PIN' THEN 0 ELSE NULL END))
   AND t.room_id = :roomId
   AND t.verification_state NOT IN ('REJECTED', 'UNSUPPORTED')
   AND (t.authorization IS NULL OR t.authorization = 'VALID')
   AND t.payload_type NOT IN ('REACTION', 'PIN')
-  AND (t.sender_account_id IN (SELECT account_id FROM room_members
-                               WHERE room_id = :roomId AND status = 'ACTIVE')
-       OR EXISTS (SELECT 1 FROM era
-                  WHERE era.account = t.sender_account_id AND era.node = t.message_id))
+  AND (EXISTS (SELECT 1 FROM room_members rm
+           WHERE rm.room_id = :roomId AND rm.account_id = t.sender_account_id AND rm.status = 'ACTIVE'
+             AND (rm.access_bits & (1 << CASE t.payload_type WHEN 'TEXT' THEN 1 WHEN 'CALL' THEN 0 WHEN 'REACTION' THEN 2 WHEN 'PIN' THEN 0 ELSE NULL END)) != 0)
+       OR EXISTS (SELECT 1 FROM bounds b JOIN anc ON anc.root = b.node
+                  WHERE b.account = t.sender_account_id AND anc.node = t.message_id
+                    AND b.bit = CASE t.payload_type WHEN 'TEXT' THEN 1 WHEN 'CALL' THEN 0 WHEN 'REACTION' THEN 2 WHEN 'PIN' THEN 0 ELSE NULL END))
 ORDER BY m.created_at_epoch_seconds, m.message_id;
 
 -- A group's winner (docs/spaces/spaces.md I21): among its nodes that still count, those no other member descends
@@ -724,3 +792,10 @@ WITH RECURSIVE ancestors(id) AS (
     SELECT parent_id FROM message_parents JOIN ancestors ON message_parents.message_id = ancestors.id
 )
 SELECT EXISTS (SELECT 1 FROM ancestors WHERE id = :messageId);
+
+-- One account's room events in one room (the reconciler's outstanding-join check); order is irrelevant to it.
+selectRoomEventsBySender:
+SELECT * FROM messages
+WHERE room_id = :roomId
+  AND payload_type = 'ROOM_EVENT'
+  AND sender_account_id = :senderAccountId;

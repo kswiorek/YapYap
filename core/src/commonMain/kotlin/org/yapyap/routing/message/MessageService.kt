@@ -13,8 +13,11 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.SyncId
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.PacketNackReason
+import org.yapyap.protocol.envelopes.SpaceOfferPayload
 import org.yapyap.protocol.envelopes.SyncPayload
 import org.yapyap.routing.link.LinkKeeper
+import org.yapyap.routing.message.port.SpaceOfferIntake
+import org.yapyap.routing.message.port.SpaceOfferVerdict
 import org.yapyap.routing.message.port.SyncPayloadProvider
 import org.yapyap.routing.outbound.OutboxProcessor
 import org.yapyap.routing.outbound.SystemSender
@@ -51,6 +54,8 @@ internal class MessageService(
     systemSender: SystemSender,
     syncAttemptStore: SyncAttemptStore,
     private val syncProvider: SyncPayloadProvider,
+    /** Null on a node that takes no offers (no runtime): its offers are declined. */
+    private val spaceOffers: SpaceOfferIntake?,
     private val peerPolicy: SyncPeerPolicy,
     private val maxIdlePoll: StateFlow<Duration>,
     torLinkKeeper: LinkKeeper,
@@ -90,6 +95,11 @@ internal class MessageService(
         return outboundMessenger.sendMessage(target, payload)
     }
 
+    override suspend fun sendSpaceOffer(target: AccountId, offer: SpaceOfferPayload.Offer): AccountPushReport {
+        lifecycle.requireStarted("sending space offers")
+        return outboundMessenger.sendSpaceOffer(target, offer)
+    }
+
     override suspend fun sendTypingIndicator(
         targets: Collection<AccountId>,
         roomId: RoomId,
@@ -121,6 +131,16 @@ internal class MessageService(
                 receivedAt = ctx.clock.now(),
             ),
         )
+    }
+
+    override suspend fun onSpaceOffer(offer: SpaceOfferPayload.Offer, sourceDevice: PeerId): InboundHandleResult {
+        // A device we can't place in an account is nobody's invitation: processed by dropping it.
+        val sender = ctx.devices.getAccountIdForDevice(sourceDevice) ?: return InboundHandleResult.Success()
+        val intake = spaceOffers ?: return InboundHandleResult.Rejected(PacketNackReason.DECLINED)
+        return when (intake.receive(offer, sender)) {
+            SpaceOfferVerdict.Processed -> InboundHandleResult.Success()
+            SpaceOfferVerdict.NotReady -> InboundHandleResult.Deferred()
+        }
     }
 
     override suspend fun onSyncRequested(

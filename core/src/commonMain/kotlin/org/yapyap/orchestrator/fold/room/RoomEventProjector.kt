@@ -8,40 +8,67 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.yapyap.crypto.identity.LocalIdentity
+import org.yapyap.crypto.primitives.CryptoProvider
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.DagEngine
 import org.yapyap.orchestrator.dag.MessageAuthorization
 import org.yapyap.orchestrator.dag.MessageDraft
 import org.yapyap.orchestrator.dag.RoomCreatedDraft
+import org.yapyap.orchestrator.dag.SpaceIds
+import org.yapyap.orchestrator.file.MediaPush
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.fold.graph.ancestorClosures
 import org.yapyap.orchestrator.fold.graph.canonicalOrder
 import org.yapyap.orchestrator.fold.graph.childAdjacency
 import org.yapyap.orchestrator.identity.IdentityReader
+import org.yapyap.orchestrator.metadata.MetadataSubject
+import org.yapyap.orchestrator.metadata.StoredMediaRef
+import org.yapyap.orchestrator.metadata.admitWithinBudget
 import org.yapyap.orchestrator.pipeline.InboundMessagePipeline
+import org.yapyap.orchestrator.space.RoomSettingEntries
 import org.yapyap.orchestrator.store.MessageRepository
+import org.yapyap.orchestrator.store.MetadataReplacement
+import org.yapyap.orchestrator.store.RoomFoldCommit
+import org.yapyap.orchestrator.store.RoomFoldStore
+import org.yapyap.orchestrator.store.RoomMember
 import org.yapyap.orchestrator.store.RoomRepository
+import org.yapyap.orchestrator.store.SpaceCatalog
+import org.yapyap.orchestrator.store.SpaceCommit
 import org.yapyap.orchestrator.store.StoredMessage
+import org.yapyap.orchestrator.sync.SyncCoordinator
+import org.yapyap.protocol.AccessBit
+import org.yapyap.protocol.AccessBits
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
+import org.yapyap.protocol.RoleId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.SpaceId
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MarkOp
+import org.yapyap.protocol.envelopes.MediaEntry
+import org.yapyap.protocol.envelopes.MediaRef
+import org.yapyap.protocol.envelopes.MetadataBounds
+import org.yapyap.protocol.envelopes.MetadataEntry
 import org.yapyap.protocol.envelopes.RoomEventPayload
+import org.yapyap.protocol.envelopes.SettingEntry
 import org.yapyap.routing.router.MessageCarrier
 
 /**
  * Committed fold diff of one chat room. Consumers: the GUI (member list + the §3
- * removal banner, which re-query the projection on these changes), future fan-out.
+ * removal banner, which re-query the projection on these changes), the space reconciler,
+ * the message windows, future fan-out.
  */
 internal sealed interface RoomStateChange {
     val roomId: RoomId
@@ -53,7 +80,10 @@ internal sealed interface RoomStateChange {
         val roomType: RoomType,
     ) : RoomStateChange
 
+    /** An account entered `ACTIVE`. */
     data class MemberAdded(override val roomId: RoomId, val accountId: AccountId) : RoomStateChange
+
+    /** An account left `ACTIVE`: removed, banned, returned to invited, or its row is gone. */
     data class MemberRemoved(override val roomId: RoomId, val accountId: AccountId) : RoomStateChange
 
     /** Role transitions, including handover (successor → OWNER) — never on removed rows. */
@@ -65,12 +95,28 @@ internal sealed interface RoomStateChange {
 
     /** The room fold changed the validity of one or more pins: their marks must be read again. */
     data class AuthorizationChanged(override val roomId: RoomId) : RoomStateChange
+
+    /**
+     * Any member's access bits, extra bits or `READ` boundary, any non-`READ` boundary, or the room's settings
+     * changed against the last commit: what a node renders, or who may act, may differ now. A room's first commit
+     * after boot announces itself this way when it claims a space.
+     */
+    data class AccessChanged(override val roomId: RoomId) : RoomStateChange
+
+    /**
+     * A control room's catalog, metadata, settings or membership changed, or the control room committed for the
+     * first time after boot. [roomId] is the control room.
+     */
+    data class SpaceChanged(val spaceId: SpaceId) : RoomStateChange {
+        override val roomId: RoomId get() = spaceId.roomId
+    }
 }
 
 /**
- * Sole writer of chain-derived chat-room membership (`rooms` merge + `room_members`
- * recompute). Folds each room over the engine-filtered order (`VERIFIED` ∧ stored
- * flag — docs/room events.md §4) on ingest, reverify, GLOBAL-commit and boot triggers.
+ * Sole writer of chain-derived room state: the `rooms` row and its settings, `room_members` with their access
+ * bits, the access boundaries, and for control rooms the space catalog and the space and room metadata. Folds each
+ * room over the engine-filtered order (`VERIFIED` ∧ stored flag — docs/room events.md §4) on ingest, reverify,
+ * GLOBAL-commit and boot triggers.
  *
  * Writes zero verdicts and zero flags: the engine owns both columns in rooms (single
  * writer — a fold-written flag would ping-pong against the reverify hooks, §3).
@@ -93,25 +139,80 @@ internal interface RoomEventProjector {
     /**
      * Local publish path (mirrors `DefaultGlobalEventProjector.publish`): engine
      * append → synchronous fold + commit → broadcast to the folded ACTIVE
-     * members. Authorization is never checked here — `RoomService` owns the
-     * refusals; the fold ignores invalid events regardless.
+     * members. Authorization is never checked here — the services own the
+     * refusals; the fold ignores invalid events regardless. Every publish returns the appended
+     * node's id, which a caller may cite as the `cause` of a later event.
+     *
+     * The admin events take an optional [cause]: the control-room node they execute (the reconciler's
+     * stale-view check reads it).
      */
     suspend fun publishRoomCreated(draft: RoomCreatedDraft): RoomId
-    suspend fun publishMemberAdd(roomId: RoomId, targetAccountId: AccountId)
+
+    /** Creates a space: a `SPACE_CONTROL` room whose only member is the author, through the engine's genesis path. */
+    suspend fun publishSpaceCreated(name: String): SpaceId
+    suspend fun publishMemberAdd(roomId: RoomId, targetAccountId: AccountId, cause: MessageId? = null): MessageId
     suspend fun publishMemberRemove(
         roomId: RoomId,
         targetAccountId: AccountId,
         successorAccountId: AccountId? = null,
-    )
+        cause: MessageId? = null,
+    ): MessageId
 
-    suspend fun publishAddAdmin(roomId: RoomId, targetAccountId: AccountId)
-    suspend fun publishRemoveAdmin(roomId: RoomId, targetAccountId: AccountId)
+    suspend fun publishAddAdmin(roomId: RoomId, targetAccountId: AccountId, cause: MessageId? = null): MessageId
+    suspend fun publishRemoveAdmin(roomId: RoomId, targetAccountId: AccountId, cause: MessageId? = null): MessageId
+
+    /** Invites [targetAccountId]; the node is never pushed to the invitee (an invitation travels as a space offer). */
+    suspend fun publishMemberInvite(roomId: RoomId, targetAccountId: AccountId, cause: MessageId? = null): MessageId
+
+    /** Bans [targetAccountId] and pushes the node to them too, so their client learns of it. */
+    suspend fun publishMemberBan(roomId: RoomId, targetAccountId: AccountId, cause: MessageId? = null): MessageId
+    suspend fun publishMemberUnban(roomId: RoomId, targetAccountId: AccountId, cause: MessageId? = null): MessageId
+    suspend fun publishSetAccess(
+        roomId: RoomId,
+        targetAccountId: AccountId,
+        extraBits: Set<AccessBit>,
+        cause: MessageId? = null,
+    ): MessageId
+
+    suspend fun publishSetting(roomId: RoomId, setting: SettingEntry, cause: MessageId? = null): MessageId
+
+    /**
+     * The local account joins the space room [roomId] having seen [parents], which this device need not hold. The
+     * node is pushed to every device of each of [candidates] (the joiner has no member list yet) as well as the folded
+     * members. Nobody pushes a room's history to its joiner, so the missing parents are asked of [candidates] at once.
+     */
+    suspend fun publishMemberJoin(roomId: RoomId, parents: List<MessageId>, candidates: Set<AccountId>): MessageId
+
+    /**
+     * The local account joins [spaceId]'s control room on an offer's [parents], pushed like [publishMemberJoin]. The
+     * inviter's device pushes the control history back when the join reaches it (docs/spaces/spaces.md §C.8), so the
+     * missing parents' sync rows are the backup and wait the usual grace.
+     */
+    suspend fun publishControlJoin(spaceId: SpaceId, parents: List<MessageId>, candidates: Set<AccountId>): MessageId
+
+    /** The control-room events of a space. The metadata ones push changed hot media to the control room's members. */
+    suspend fun publishSpaceMetadata(spaceId: SpaceId, entries: List<MetadataEntry>, media: List<MediaEntry>): MessageId
+    suspend fun publishSpaceRoomLink(spaceId: SpaceId, roomId: RoomId, roomType: RoomType): MessageId
+    suspend fun publishSpaceRoomAccess(
+        spaceId: SpaceId,
+        roomId: RoomId,
+        roleId: RoleId,
+        bits: Set<AccessBit>,
+    ): MessageId
+
+    suspend fun publishSpaceRoomSetting(spaceId: SpaceId, roomId: RoomId, setting: SettingEntry): MessageId
+    suspend fun publishSpaceRoomMetadata(
+        spaceId: SpaceId,
+        roomId: RoomId,
+        entries: List<MetadataEntry>,
+        media: List<MediaEntry>,
+    ): MessageId
 
     /**
      * Pins or unpins [target]: the pin is an admin-gated room act, so it takes the same path as the admin
      * events — append, fold (which judges it and writes its `authorization`), broadcast.
      */
-    suspend fun publishPin(roomId: RoomId, target: MessageId, op: MarkOp)
+    suspend fun publishPin(roomId: RoomId, target: MessageId, op: MarkOp): MessageId
 }
 
 internal class DefaultRoomEventProjector(
@@ -120,12 +221,22 @@ internal class DefaultRoomEventProjector(
     private val globalEventProjector: GlobalEventProjector,
     private val messageRepository: MessageRepository,
     private val roomRepository: RoomRepository,
+    private val foldStore: RoomFoldStore,
     private val identityReader: IdentityReader,
+    private val localIdentity: LocalIdentity,
+    private val cryptoProvider: CryptoProvider,
     private val messageCarrier: MessageCarrier,
+    private val syncCoordinator: SyncCoordinator,
+    private val mediaPush: MediaPush,
+    private val config: StateFlow<OrchestratorConfig>,
+    /**
+     * The stream behind [stateChanges]. The caller may own it so a consumer this projector itself depends on
+     * (the sync coordinator) can be built before it.
+     */
+    private val changeStream: MutableSharedFlow<RoomStateChange> = MutableSharedFlow(extraBufferCapacity = 64),
 ) : RoomEventProjector {
 
-    private val _stateChanges = MutableSharedFlow<RoomStateChange>(extraBufferCapacity = 64)
-    override val stateChanges: Flow<RoomStateChange> = _stateChanges.asSharedFlow()
+    override val stateChanges: Flow<RoomStateChange> = changeStream.asSharedFlow()
 
     /** Per-room fold serialization (§5): one room's fold never blocks another's. */
     private val mapMutex = Mutex()
@@ -143,14 +254,14 @@ internal class DefaultRoomEventProjector(
     ) {
         this.scope = scope
         if (collectJob?.isActive == true) return
-        // Boot fold: sweep all chat rooms (idempotent full re-fold per room). After an upgrade, nodes this
-        // device could not read are judged again first (docs/spaces/spaces.md §C.10), so the re-fold reads
-        // their new verdicts.
+        // Boot fold: sweep all chat rooms (idempotent full re-fold per room), control rooms first so a catalog
+        // exists before the rooms it links commit. After an upgrade, nodes this device could not read are
+        // judged again first (docs/spaces/spaces.md §C.10), so the re-fold reads their new verdicts.
         scope.launch {
             dagEngine.reverifyAllUnsupported()
-            val rooms = roomRepository.allChatRoomIds()
+            val rooms = chatRoomsControlFirst()
             rooms.forEachIndexed { index, roomId ->
-                foldAndCommit(roomId, "boot")
+                foldAndCommit(roomId, BOOT_TRIGGER)
                 onBootProgress(index + 1, rooms.size)
             }
         }
@@ -174,10 +285,17 @@ internal class DefaultRoomEventProjector(
             launch {
                 // GLOBAL commits land deferred member rows: sweep every chat room.
                 globalEventProjector.stateChanges.collect {
-                    for (roomId in roomRepository.allChatRoomIds()) foldAndCommit(roomId, "global-commit")
+                    for (roomId in chatRoomsControlFirst()) foldAndCommit(roomId, "global-commit")
                 }
             }
         }
+    }
+
+    /** Every chat room, control rooms first, so a space's catalog is committed before the rooms it links. */
+    private suspend fun chatRoomsControlFirst(): List<RoomId> {
+        val (control, other) = roomRepository.allChatRoomIds()
+            .partition { roomRepository.roomOf(it)?.type == RoomType.SPACE_CONTROL }
+        return control + other
     }
 
     override suspend fun stop() {
@@ -201,100 +319,218 @@ internal class DefaultRoomEventProjector(
         return node.roomId
     }
 
-    override suspend fun publishMemberAdd(roomId: RoomId, targetAccountId: AccountId) {
-        val node = dagEngine.append(roomId, MessageDraft.RoomEvent(RoomEventPayload.MemberAdd(targetAccountId)))
-        foldAndCommit(roomId, "publish")
-        // The target was never in the genesis list and holds nothing of the room:
-        // push the stored genesis head-start alongside the broadcast (dedup-safe
-        // for re-adds), then normal frontier sync takes over the middle history.
-        broadcast(roomId, listOf(node), courtesy = genesisPayloadOf(roomId)?.let { targetAccountId to it })
-        AppLog.info(
-            component = LogComponent.ORCHESTRATOR,
-            event = LogEvent.MESSAGE_APPENDED,
-            message = "Room MemberAdd published",
-            fields = mapOf("roomId" to roomId, "target" to targetAccountId),
+    override suspend fun publishSpaceCreated(name: String): SpaceId {
+        val author = localIdentity.getLocalAccountId()
+        // A control room carries no content: its members only read, so no bit beyond READ is a default.
+        val noContent = listOf(RoomSettingEntries.defaultBits(emptySet()))
+        return SpaceId(
+            publishRoomCreated(RoomCreatedDraft(setOf(author), name, RoomType.SPACE_CONTROL, settings = noContent)),
         )
     }
+
+    override suspend fun publishMemberAdd(roomId: RoomId, targetAccountId: AccountId, cause: MessageId?): MessageId =
+    // The target was never in the genesis list and holds nothing of the room: push the stored genesis
+    // head-start alongside the broadcast (dedup-safe for re-adds), then normal frontier sync takes over
+        // the middle history.
+        publishEvent(roomId, RoomEventPayload.MemberAdd(targetAccountId, cause), mapOf("target" to targetAccountId)) {
+            genesisPayloadOf(roomId)?.let { targetAccountId to it }
+        }
 
     override suspend fun publishMemberRemove(
         roomId: RoomId,
         targetAccountId: AccountId,
         successorAccountId: AccountId?,
-    ) {
-        val node = dagEngine.append(
+        cause: MessageId?,
+    ): MessageId =
+    // The fold just excluded the target from the ACTIVE fan-out — push the removal node to them directly
+        // so their client can flip its own row instead of going silently stale (docs/room events.md §6).
+        publishEvent(
             roomId,
-            MessageDraft.RoomEvent(RoomEventPayload.MemberRemove(targetAccountId, successorAccountId)),
+            RoomEventPayload.MemberRemove(targetAccountId, successorAccountId, cause),
+            mapOf("target" to targetAccountId),
+        ) { node -> targetAccountId to node }
+
+    override suspend fun publishAddAdmin(roomId: RoomId, targetAccountId: AccountId, cause: MessageId?): MessageId =
+        publishEvent(roomId, RoomEventPayload.AddAdmin(targetAccountId, cause), mapOf("target" to targetAccountId))
+
+    override suspend fun publishRemoveAdmin(roomId: RoomId, targetAccountId: AccountId, cause: MessageId?): MessageId =
+        publishEvent(roomId, RoomEventPayload.RemoveAdmin(targetAccountId, cause), mapOf("target" to targetAccountId))
+
+    override suspend fun publishMemberInvite(roomId: RoomId, targetAccountId: AccountId, cause: MessageId?): MessageId =
+        publishEvent(roomId, RoomEventPayload.MemberInvite(targetAccountId, cause), mapOf("target" to targetAccountId))
+
+    override suspend fun publishMemberBan(roomId: RoomId, targetAccountId: AccountId, cause: MessageId?): MessageId =
+        // Like a removal, the ban excludes the target from the fan-out the fold just computed.
+        publishEvent(
+            roomId,
+            RoomEventPayload.MemberBan(targetAccountId, cause),
+            mapOf("target" to targetAccountId),
+        ) { node -> targetAccountId to node }
+
+    override suspend fun publishMemberUnban(roomId: RoomId, targetAccountId: AccountId, cause: MessageId?): MessageId =
+        publishEvent(roomId, RoomEventPayload.MemberUnban(targetAccountId, cause), mapOf("target" to targetAccountId))
+
+    override suspend fun publishSetAccess(
+        roomId: RoomId,
+        targetAccountId: AccountId,
+        extraBits: Set<AccessBit>,
+        cause: MessageId?,
+    ): MessageId = publishEvent(
+        roomId,
+        RoomEventPayload.SetAccess(targetAccountId, AccessBits.of(extraBits), cause),
+        mapOf("target" to targetAccountId),
+    )
+
+    override suspend fun publishSetting(roomId: RoomId, setting: SettingEntry, cause: MessageId?): MessageId =
+        publishEvent(
+            roomId,
+            RoomEventPayload.SettingSet(setting.key, setting.value, cause),
+            mapOf("key" to setting.key),
         )
+
+    override suspend fun publishMemberJoin(
+        roomId: RoomId,
+        parents: List<MessageId>,
+        candidates: Set<AccountId>,
+    ): MessageId {
+        val node = appendJoin(roomId, parents, candidates)
+        // The node is stored as an orphan without passing the ingest pipeline, so its gaps get their rows here.
+        syncCoordinator.requestJoinSync(roomId, parents, candidates)
+        logJoin(roomId, parents, candidates)
+        return node.messageId
+    }
+
+    override suspend fun publishControlJoin(
+        spaceId: SpaceId,
+        parents: List<MessageId>,
+        candidates: Set<AccountId>,
+    ): MessageId {
+        val roomId = spaceId.roomId
+        val node = appendJoin(roomId, parents, candidates)
+        syncCoordinator.requestFrontierSync(roomId, parents, candidates = candidates)
+        logJoin(roomId, parents, candidates)
+        return node.messageId
+    }
+
+    private suspend fun appendJoin(roomId: RoomId, parents: List<MessageId>, candidates: Set<AccountId>): DagPayload {
+        val node = dagEngine.appendJoin(roomId, parents)
+        // An orphan joiner has no genesis to fold yet: the commit is a no-op until the history arrives.
         foldAndCommit(roomId, "publish")
-        // The fold just excluded the target from the ACTIVE fan-out — push the
-        // removal node to them directly so their client can flip its own row
-        // instead of going silently stale (docs/room events.md §6).
-        broadcast(roomId, listOf(node), courtesy = targetAccountId to node)
+        broadcast(roomId, listOf(node), courtesies = candidates.map { it to node })
+        return node
+    }
+
+    private fun logJoin(roomId: RoomId, parents: List<MessageId>, candidates: Set<AccountId>) {
         AppLog.info(
             component = LogComponent.ORCHESTRATOR,
             event = LogEvent.MESSAGE_APPENDED,
-            message = "Room MemberRemove published",
-            fields = mapOf("roomId" to roomId, "target" to targetAccountId),
+            message = "Room MemberJoin published",
+            fields = mapOf("roomId" to roomId, "candidates" to candidates.size, "parents" to parents.size),
         )
     }
 
-    override suspend fun publishAddAdmin(roomId: RoomId, targetAccountId: AccountId) {
-        val node = dagEngine.append(roomId, MessageDraft.RoomEvent(RoomEventPayload.AddAdmin(targetAccountId)))
-        foldAndCommit(roomId, "publish")
-        broadcast(roomId, listOf(node))
-        AppLog.info(
-            component = LogComponent.ORCHESTRATOR,
-            event = LogEvent.MESSAGE_APPENDED,
-            message = "Room AddAdmin published",
-            fields = mapOf("roomId" to roomId, "target" to targetAccountId),
-        )
+    override suspend fun publishSpaceMetadata(
+        spaceId: SpaceId,
+        entries: List<MetadataEntry>,
+        media: List<MediaEntry>,
+    ): MessageId {
+        val id = publishEvent(spaceId.roomId, RoomEventPayload.SpaceMetadataSet(entries, media))
+        mediaPush.pushHot(spaceId.roomId, media)
+        return id
     }
 
-    override suspend fun publishRemoveAdmin(roomId: RoomId, targetAccountId: AccountId) {
-        val node = dagEngine.append(roomId, MessageDraft.RoomEvent(RoomEventPayload.RemoveAdmin(targetAccountId)))
-        foldAndCommit(roomId, "publish")
-        broadcast(roomId, listOf(node))
-        AppLog.info(
-            component = LogComponent.ORCHESTRATOR,
-            event = LogEvent.MESSAGE_APPENDED,
-            message = "Room RemoveAdmin published",
-            fields = mapOf("roomId" to roomId, "target" to targetAccountId),
+    override suspend fun publishSpaceRoomLink(spaceId: SpaceId, roomId: RoomId, roomType: RoomType): MessageId =
+        publishEvent(spaceId.roomId, RoomEventPayload.SpaceRoomLink(roomId, roomType), mapOf("linked" to roomId))
+
+    override suspend fun publishSpaceRoomAccess(
+        spaceId: SpaceId,
+        roomId: RoomId,
+        roleId: RoleId,
+        bits: Set<AccessBit>,
+    ): MessageId = publishEvent(
+        spaceId.roomId,
+        RoomEventPayload.SpaceRoomAccessSet(roomId, roleId, AccessBits.of(bits)),
+        mapOf("linked" to roomId),
+    )
+
+    override suspend fun publishSpaceRoomSetting(spaceId: SpaceId, roomId: RoomId, setting: SettingEntry): MessageId =
+        publishEvent(
+            spaceId.roomId,
+            RoomEventPayload.SpaceRoomSettingSet(roomId, setting.key, setting.value),
+            mapOf("linked" to roomId, "key" to setting.key),
         )
+
+    override suspend fun publishSpaceRoomMetadata(
+        spaceId: SpaceId,
+        roomId: RoomId,
+        entries: List<MetadataEntry>,
+        media: List<MediaEntry>,
+    ): MessageId {
+        val id = publishEvent(
+            spaceId.roomId,
+            RoomEventPayload.SpaceRoomMetadataSet(roomId, entries, media),
+            mapOf("linked" to roomId),
+        )
+        mediaPush.pushHot(spaceId.roomId, media)
+        return id
     }
 
-    override suspend fun publishPin(roomId: RoomId, target: MessageId, op: MarkOp) {
-        val node = dagEngine.append(roomId, MessageDraft.Pin(target, op))
+    override suspend fun publishPin(roomId: RoomId, target: MessageId, op: MarkOp): MessageId =
+        publishNode(roomId, MessageDraft.Pin(target, op), "Pin", mapOf("target" to target, "op" to op))
+
+    private suspend fun publishEvent(
+        roomId: RoomId,
+        event: RoomEventPayload,
+        fields: Map<String, Any?> = emptyMap(),
+        courtesy: (suspend (DagPayload) -> Pair<AccountId, DagPayload>?)? = null,
+    ): MessageId =
+        publishNode(roomId, MessageDraft.RoomEvent(event), event::class.simpleName.orEmpty(), fields, courtesy)
+
+    /**
+     * The one publish shape: engine append → synchronous fold + commit → broadcast (the fold first, so the
+     * fan-out reads the fresh member set), plus the optional [courtesy] push to the one account that needs
+     * the node although the fold excluded it. Returns the appended node's id.
+     */
+    private suspend fun publishNode(
+        roomId: RoomId,
+        draft: MessageDraft,
+        label: String,
+        fields: Map<String, Any?>,
+        courtesy: (suspend (DagPayload) -> Pair<AccountId, DagPayload>?)? = null,
+    ): MessageId {
+        val node = dagEngine.append(roomId, draft)
         foldAndCommit(roomId, "publish")
-        broadcast(roomId, listOf(node))
+        broadcast(roomId, listOf(node), courtesies = listOfNotNull(courtesy?.invoke(node)))
         AppLog.info(
             component = LogComponent.ORCHESTRATOR,
             event = LogEvent.MESSAGE_APPENDED,
-            message = "Room Pin published",
-            fields = mapOf("roomId" to roomId, "target" to target, "op" to op),
+            message = "Room $label published",
+            fields = mapOf("roomId" to roomId) + fields,
         )
+        return node.messageId
     }
 
     /**
      * Common fan-out: [nodes] to every ACTIVE member (the just-committed fold
-     * output — a newly added member is already in it), plus one targeted
-     * courtesy payload for the account that needs a head start. Unconditional
-     * and dedup-safe: a target that already holds the courtesy node no-ops it.
+     * output — a newly added member is already in it), plus targeted
+     * [courtesies] for the accounts that need a head start or would miss the
+     * node. Unconditional and dedup-safe: a target that already holds a courtesy node no-ops it.
      */
     private suspend fun broadcast(
         roomId: RoomId,
         nodes: List<DagPayload>,
-        courtesy: Pair<AccountId, DagPayload>? = null,
+        courtesies: List<Pair<AccountId, DagPayload>> = emptyList(),
     ) {
         val members = roomRepository.membersOfRoom(roomId)
         coroutineScope {
-            val sends = ArrayList<Deferred<*>>(nodes.size * members.size + 1)
+            val sends = ArrayList<Deferred<*>>(nodes.size * members.size + courtesies.size)
             for (node in nodes) {
                 for (member in members) {
                     sends.add(async { messageCarrier.sendMessage(member, node) })
                 }
             }
-            if (courtesy != null) {
-                sends.add(async { messageCarrier.sendMessage(courtesy.first, courtesy.second) })
+            for ((target, node) in courtesies) {
+                sends.add(async { messageCarrier.sendMessage(target, node) })
             }
             sends.awaitAll()
         }
@@ -336,9 +572,17 @@ internal class DefaultRoomEventProjector(
             val genesis = resolveGenesis(order, byId) ?: return
             val nodes = HashMap<MessageId, RoomFoldNode>(byId.size)
             for ((id, row) in byId) nodes[id] = foldNodeOf(row)
+            // The room type comes from the defining genesis; only a control room folds with a default role.
+            val created = nodes[genesis.nodeId]?.event as? RoomEventPayload.RoomCreated
+                ?: error("fold invariant violated: room $roomId without a defining RoomCreated")
+            val defaultRoleId = if (created.roomType == RoomType.SPACE_CONTROL) {
+                SpaceIds.defaultRoleId(cryptoProvider, SpaceId(roomId))
+            } else {
+                null
+            }
 
             val current = roomFoldToFixpoint(
-                order, nodes, ancestors, genesis,
+                order, nodes, ancestors, genesis, defaultRoleId,
                 onOscillation = {
                     AppLog.warn(
                         component = LogComponent.ORCHESTRATOR,
@@ -348,7 +592,7 @@ internal class DefaultRoomEventProjector(
                     )
                 },
             )
-            commit(roomId, current, byId, nodes, genesis, trigger)
+            commit(roomId, current, byId, created, trigger)
         }
     }
 
@@ -384,51 +628,41 @@ internal class DefaultRoomEventProjector(
                 (row.payload as? DagPayload.RoomEvent)?.decodeEvent()
             }.getOrNull()
             if (event is RoomEventPayload.RoomCreated) {
-                return RoomGenesisInfo(id, row.payload.senderAccountId)
+                return RoomGenesisInfo(id)
             }
         }
         return null
     }
 
     /**
-     * Writes the fold's verdict on every pin in the fold set (`VALID` iff in [validPins]), touching only the rows
-     * whose value changed; true when any did. Pins outside the fold set stay unjudged (null) and do not count.
+     * The fold's verdict on every pin in the fold set (`VALID` iff in [validPins]), as verdict to ids, only for the
+     * rows whose value changed. Pins outside the fold set stay unjudged (null) and do not count.
      */
-    private suspend fun commitPinVerdicts(rows: Map<MessageId, StoredMessage>, validPins: Set<MessageId>): Boolean {
-        val changed = rows.values
-            .filter { it.payload is DagPayload.Pin }
-            .mapNotNull { row ->
-                val id = row.payload.messageId
-                val verdict = if (id in validPins) MessageAuthorization.VALID else MessageAuthorization.INVALID
-                (id to verdict).takeIf { row.authorization != verdict }
-            }
-        changed.groupBy({ it.second }, { it.first })
-            .forEach { (verdict, ids) -> messageRepository.updateAuthorization(ids, verdict) }
-        return changed.isNotEmpty()
-    }
+    private fun changedPinVerdicts(
+        rows: Map<MessageId, StoredMessage>,
+        validPins: Set<MessageId>,
+    ): Map<MessageAuthorization, List<MessageId>> = rows.values
+        .filter { it.payload is DagPayload.Pin }
+        .mapNotNull { row ->
+            val id = row.payload.messageId
+            val verdict = if (id in validPins) MessageAuthorization.VALID else MessageAuthorization.INVALID
+            (id to verdict).takeIf { row.authorization != verdict }
+        }
+        .groupBy({ it.second }, { it.first })
 
     /**
-     * Commit as a merge for the `rooms` row and a recompute for `room_members`.
-     * Commit material (name/type/space) is resolved from the defining genesis node:
-     * the core outputs decisions (ids + roles/status), never display data.
+     * The fold's output as storage: one [RoomFoldStore] transaction (the `rooms` row from the defining genesis
+     * and the fold's settings, every member row, the access boundaries, for a control room its catalog and
+     * metadata, and the pin verdicts). The core outputs decisions (ids, roles, bits), never display data.
      */
     private suspend fun commit(
         roomId: RoomId,
         result: RoomReplayResult,
         rows: Map<MessageId, StoredMessage>,
-        nodes: Map<MessageId, RoomFoldNode>,
-        genesis: RoomGenesisInfo,
+        created: RoomEventPayload.RoomCreated,
         trigger: String,
     ) {
         val output = result.output
-        val created = nodes[genesis.nodeId]?.event as? RoomEventPayload.RoomCreated
-            ?: error("fold invariant violated: room $roomId without a defining RoomCreated")
-        roomRepository.mergeRoomFromGenesis(
-            roomId = roomId,
-            name = created.roomName,
-            type = created.roomType,
-            spaceId = created.spaceId?.toString(),
-        )
         // Projection deferral (§5): the `room_members.account_id` FK stays — rows for
         // accounts not yet in `accounts` wait for a later fold. Devices imply the
         // account row, so deferred rows are unobservable in the interim.
@@ -436,61 +670,53 @@ internal class DefaultRoomEventProjector(
         val committed = output.members.filterKeys { accountId ->
             identityReader.getAccountIdentity(accountId) != null
         }
-        for ((accountId, member) in committed) {
-            // The removal boundary rides the recompute: non-null exactly on
-            // REMOVED rows (every honored removal has a defining node).
-            if (member.status == RoomMemberStatus.REMOVED) {
-                check(member.removalNodeId != null) {
-                    "fold invariant violated: removed member $accountId in room $roomId without a removal node"
-                }
-            } else {
-                check(member.removalNodeId == null) {
-                    "fold invariant violated: active member $accountId in room $roomId carries a removal node"
-                }
-            }
-            roomRepository.upsertMember(roomId, accountId, member.role, member.status, member.removalNodeId)
-        }
-        roomRepository.removeRoomMembersNotIn(roomId, committed.keys)
-        // Diff the committed projection (deferred rows excluded, so a landing row
-        // always reads as new) against the last commit.
-        val prev = mapMutex.withLock { lastCommits[roomId]?.members }
+        for ((accountId, member) in committed) checkRemovalBoundary(roomId, accountId, member)
+        val prev = mapMutex.withLock { lastCommits[roomId] }
+        val pinVerdicts = changedPinVerdicts(rows, result.validPins)
+        foldStore.commit(
+            RoomFoldCommit(
+                roomId = roomId,
+                name = created.roomName,
+                type = created.roomType,
+                spaceId = created.spaceId,
+                settings = output.settings,
+                members = committed.values.map {
+                    RoomMember(
+                        it.accountId,
+                        it.role,
+                        it.status,
+                        it.removalNodeId,
+                        it.accessBits,
+                        it.cause,
+                        it.extraBits
+                    )
+                },
+                boundaries = output.boundaries,
+                space = output.space?.let { spaceCommit(roomId, it, prev?.space) },
+                pinVerdicts = pinVerdicts,
+            ),
+        )
+        val committedOutput = output.copy(members = committed)
         val changes = ArrayList<RoomStateChange>()
         if (prev == null) {
-            // Baseline: silent except the room itself (the GUI filters UNKNOWN rooms
-            // until the genesis commit lands).
+            // Baseline: silent except the room itself (the GUI filters UNKNOWN rooms until the genesis commit
+            // lands). A space or a room claiming one that lands after boot also announces its state: the link
+            // rule's inputs just changed.
             changes.add(RoomStateChange.RoomCommitted(roomId, created.roomName, created.roomType))
+            if (trigger != BOOT_TRIGGER) {
+                if (output.space != null) changes.add(RoomStateChange.SpaceChanged(SpaceId(roomId)))
+                if (output.space != null || created.spaceId != null) changes.add(RoomStateChange.AccessChanged(roomId))
+            }
         } else {
-            for ((accountId, member) in committed) {
-                val was = prev[accountId]
-                if (was == null) {
-                    if (member.status == RoomMemberStatus.ACTIVE) {
-                        changes.add(RoomStateChange.MemberAdded(roomId, accountId))
-                        if (member.role != RoomMemberRole.MEMBER) {
-                            changes.add(RoomStateChange.MemberRoleChanged(roomId, accountId, member.role))
-                        }
-                    } else {
-                        // Landed already removed (removed-before-identity): the
-                        // added-then-removed pair keeps the ordering invariant.
-                        changes.add(RoomStateChange.MemberAdded(roomId, accountId))
-                        changes.add(RoomStateChange.MemberRemoved(roomId, accountId))
-                    }
-                } else {
-                    if (was.status == RoomMemberStatus.ACTIVE && member.status == RoomMemberStatus.REMOVED) {
-                        changes.add(RoomStateChange.MemberRemoved(roomId, accountId))
-                    } else if (was.status == RoomMemberStatus.REMOVED && member.status == RoomMemberStatus.ACTIVE) {
-                        changes.add(RoomStateChange.MemberAdded(roomId, accountId))
-                        if (member.role != RoomMemberRole.MEMBER) {
-                            changes.add(RoomStateChange.MemberRoleChanged(roomId, accountId, member.role))
-                        }
-                    } else if (was.role != member.role && member.status == RoomMemberStatus.ACTIVE) {
-                        changes.add(RoomStateChange.MemberRoleChanged(roomId, accountId, member.role))
-                    }
-                }
+            changes.addAll(memberChanges(roomId, prev.members, committed))
+            if (accessChanged(prev, committedOutput)) changes.add(RoomStateChange.AccessChanged(roomId))
+            if (output.space != null && controlStateChanged(prev, committedOutput)) {
+                changes.add(RoomStateChange.SpaceChanged(SpaceId(roomId)))
             }
         }
-        if (commitPinVerdicts(rows, result.validPins)) changes.add(RoomStateChange.AuthorizationChanged(roomId))
-        mapMutex.withLock { lastCommits[roomId] = output.copy(members = committed) }
-        for (change in changes) _stateChanges.emit(change)
+        if (pinVerdicts.isNotEmpty()) changes.add(RoomStateChange.AuthorizationChanged(roomId))
+        mapMutex.withLock { lastCommits[roomId] = committedOutput }
+        for (change in changes) changeStream.emit(change)
         AppLog.info(
             component = LogComponent.ORCHESTRATOR,
             event = LogEvent.ROOM_FOLD_COMMITTED,
@@ -503,4 +729,137 @@ internal class DefaultRoomEventProjector(
             ),
         )
     }
+
+    /**
+     * The `READ` boundary rides the member row: every honored removal has a defining node, an `ACTIVE` row has
+     * none, and a banned or invited account has one only if it held `READ` before.
+     */
+    private fun checkRemovalBoundary(roomId: RoomId, accountId: AccountId, member: FoldRoomMember) {
+        when (member.status) {
+            RoomMemberStatus.REMOVED -> check(member.removalNodeId != null) {
+                "fold invariant violated: removed member $accountId in room $roomId without a removal node"
+            }
+
+            RoomMemberStatus.ACTIVE -> check(member.removalNodeId == null) {
+                "fold invariant violated: active member $accountId in room $roomId carries a removal node"
+            }
+
+            RoomMemberStatus.BANNED, RoomMemberStatus.INVITED -> Unit
+        }
+    }
+
+    /**
+     * A control room's derived state as a commit: the catalog, and the metadata of the space and of every room
+     * the catalog lists, each replaced whole per subject and scoped to the control room. A room that lost its
+     * metadata (also one the previous commit [prev] had) is replaced with nothing.
+     */
+    private fun spaceCommit(roomId: RoomId, space: SpaceState, prev: SpaceState?): SpaceCommit {
+        val spaceId = SpaceId(roomId)
+        val rooms = LinkedHashSet<RoomId>()
+        rooms.addAll(space.links.keys)
+        rooms.addAll(space.roomMetadata.keys)
+        rooms.addAll(space.roomMedia.keys)
+        if (prev != null) {
+            rooms.addAll(prev.roomMetadata.keys)
+            rooms.addAll(prev.roomMedia.keys)
+        }
+        val metadata = ArrayList<MetadataReplacement>()
+        metadata.add(metadataReplacement(MetadataSubject.Space(spaceId), roomId, space.metadata, space.media))
+        for (linked in rooms) {
+            metadata.add(
+                metadataReplacement(
+                    MetadataSubject.Room(linked),
+                    roomId,
+                    space.roomMetadata[linked].orEmpty(),
+                    space.roomMedia[linked].orEmpty(),
+                ),
+            )
+        }
+        return SpaceCommit(
+            spaceId,
+            SpaceCatalog(space.links, space.access, space.roomArchived, space.formerOwners),
+            metadata,
+        )
+    }
+
+    /**
+     * One subject's committed metadata: the name always, the other entries under the network's text budget
+     * (docs/spaces/spaces.md A2), and every media ref.
+     */
+    private fun metadataReplacement(
+        subject: MetadataSubject,
+        scopeRoom: RoomId,
+        entries: Map<String, String>,
+        media: Map<String, MediaRef>,
+    ): MetadataReplacement {
+        val (names, others) = entries.entries.partition { it.key == MetadataBounds.NAME_KEY }
+        val admitted = names.map { MetadataEntry(it.key, it.value) } +
+                admitWithinBudget(others.map { MetadataEntry(it.key, it.value) }, config.value.metadataBudgetBytes)
+        return MetadataReplacement(
+            subject,
+            scopeRoom,
+            admitted,
+            media.map { (key, ref) -> StoredMediaRef(subject, scopeRoom, key, ref) },
+        )
+    }
+
+    /**
+     * The member changes between two commits: an account entering `ACTIVE` is added, one leaving it (to
+     * `REMOVED`, `BANNED`, `INVITED` or no row) is removed, and an `ACTIVE` account's role may change. An
+     * `INVITED` or `BANNED` row that was never `ACTIVE` emits nothing; a row that lands already `REMOVED`
+     * (removed before its identity landed) emits the added-then-removed pair that keeps the ordering invariant.
+     */
+    private fun memberChanges(
+        roomId: RoomId,
+        prev: Map<AccountId, FoldRoomMember>,
+        now: Map<AccountId, FoldRoomMember>,
+    ): List<RoomStateChange> {
+        val changes = ArrayList<RoomStateChange>()
+        for ((accountId, member) in now) {
+            val was = prev[accountId]
+            val wasActive = was?.status == RoomMemberStatus.ACTIVE
+            val isActive = member.status == RoomMemberStatus.ACTIVE
+            if (!wasActive && isActive) {
+                changes.add(RoomStateChange.MemberAdded(roomId, accountId))
+                if (member.role != RoomMemberRole.MEMBER) {
+                    changes.add(RoomStateChange.MemberRoleChanged(roomId, accountId, member.role))
+                }
+            } else if (wasActive && !isActive) {
+                changes.add(RoomStateChange.MemberRemoved(roomId, accountId))
+            } else if (was != null && isActive && was.role != member.role) {
+                changes.add(RoomStateChange.MemberRoleChanged(roomId, accountId, member.role))
+            } else if (was == null && member.status == RoomMemberStatus.REMOVED) {
+                changes.add(RoomStateChange.MemberAdded(roomId, accountId))
+                changes.add(RoomStateChange.MemberRemoved(roomId, accountId))
+            }
+        }
+        for ((accountId, was) in prev) {
+            if (accountId !in now && was.status == RoomMemberStatus.ACTIVE) {
+                changes.add(RoomStateChange.MemberRemoved(roomId, accountId))
+            }
+        }
+        return changes
+    }
+
+    /** What decides a member's rendering and actions: effective and extra bits, and the `READ` boundary. */
+    private data class MemberAccess(
+        val accessBits: Set<AccessBit>,
+        val extraBits: Set<AccessBit>,
+        val removalNodeId: MessageId?,
+    )
+
+    /** Members that hold no bit and no boundary are left out: a row appearing without either changes no access. */
+    private fun accessViewOf(output: RoomFoldOutput): Map<AccountId, MemberAccess> =
+        output.members
+            .mapValues { (_, member) -> MemberAccess(member.accessBits, member.extraBits, member.removalNodeId) }
+            .filterValues { it != MemberAccess(emptySet(), emptySet(), null) }
+
+    private fun accessChanged(prev: RoomFoldOutput, now: RoomFoldOutput): Boolean =
+        accessViewOf(prev) != accessViewOf(now) || prev.boundaries != now.boundaries || prev.settings != now.settings
+
+    private fun controlStateChanged(prev: RoomFoldOutput, now: RoomFoldOutput): Boolean =
+        prev.space != now.space || prev.members != now.members || prev.settings != now.settings
 }
+
+/** The trigger of the boot sweep, whose first commits are silent (the consumers read the stored state at boot). */
+private const val BOOT_TRIGGER = "boot"

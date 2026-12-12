@@ -58,6 +58,7 @@ import org.yapyap.gui.state.ChatController
 import org.yapyap.gui.state.MarkController
 import org.yapyap.gui.state.PendingState
 import org.yapyap.gui.state.QuoteCache
+import org.yapyap.gui.state.RoomAccess
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
@@ -99,13 +100,14 @@ fun ChatView(
     onOpenPinned: () -> Unit,
     onOpenMembers: () -> Unit,
     onOpenSearch: () -> Unit,
-    onLeave: () -> Unit,
+    /** Leaves the room; null where it cannot be left (a room of a space). */
+    onLeave: (() -> Unit)?,
     onCloseView: () -> Unit,
     onMarkRead: () -> Unit,
     /** Publishes the room's reactions and pins. */
     marks: MarkController,
-    /** Whether the local account may pin here. */
-    canPin: Boolean,
+    /** What the local account may do here: the composer, reactions and pins follow it. */
+    access: RoomAccess,
     persistDraft: (String) -> Unit,
     initialDraft: String,
     modifier: Modifier = Modifier,
@@ -214,14 +216,14 @@ fun ChatView(
     var replyTarget by remember(roomId) { mutableStateOf<ReplyTarget?>(null) }
     val quoteOf = rememberQuoteOf(quotes, ui.items)
     val messageContext = remember(
-        names, availability, localId, roomNames, chatPrefs.timestamps24h, quoteOf, ui.highlighted, calls, marks, canPin,
+        names, availability, localId, roomNames, chatPrefs.timestamps24h, quoteOf, ui.highlighted, calls, marks, access,
     ) {
         MessageContext(
             names, availability, localId, roomNames, chatPrefs.timestamps24h, quoteOf,
             flashed = ui.highlighted,
             calls = calls,
             marks = marks,
-            canPin = canPin,
+            access = access,
         )
     }
     val messageCallbacks = remember(onAuthorClick, onRoomRef, onError, onNotice, onOpenThread, controller) {
@@ -244,7 +246,10 @@ fun ChatView(
 
     Box(
         modifier.fillMaxSize()
-            .fileDropTarget(onHover = { dropHovered = it }, onDrop = { controller.attach(it, keepCopyMaxBytes) }),
+            .fileDropTarget(
+                onHover = { dropHovered = it && access.canWrite },
+                onDrop = { if (access.canWrite) controller.attach(it, keepCopyMaxBytes) },
+            ),
     ) {
         MessagePane(
             rows = rows,
@@ -314,38 +319,46 @@ fun ChatView(
                 ui.openError?.let { ErrorLine(it) }
                 ui.sendError?.let { ErrorLine(it, onDismiss = controller::dismissSendError) }
                 TypingIndicator(ui.typingNames)
-                if (ui.tray.isNotEmpty()) {
-                    AttachTray(
-                        ui.tray,
-                        onKeepCopyChange = controller::setKeepCopy,
-                        onRemove = controller::removeAttached,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                if (access.canWrite) {
+                    if (ui.tray.isNotEmpty()) {
+                        AttachTray(
+                            ui.tray,
+                            onKeepCopyChange = controller::setKeepCopy,
+                            onRemove = controller::removeAttached,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                        )
+                    }
+                    ChatComposer(
+                        value = composer,
+                        onValueChange = {
+                            composer = it
+                            controller.onComposerTyped()
+                        },
+                        title = title,
+                        maxBytes = maxBytes,
+                        showCharCount = chatPrefs.showCharCount,
+                        sendWithEnter = chatPrefs.sendWithEnter,
+                        onSend = {
+                            val sent = composer
+                            controller.send(sent, maxBytes, replyTarget?.messageId) {
+                                if (composer == sent) composer = ""
+                                replyTarget = null
+                            }
+                        },
+                        reply = replyTarget,
+                        onCancelReply = { replyTarget = null },
+                        onAttach = { controller.attachFromPicker(keepCopyMaxBytes) },
+                        members = mentionMembers,
+                        rooms = roomRefs,
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, bottom = 12.dp, top = 4.dp),
+                    )
+                } else {
+                    ReadOnlyNotice(
+                        archived = access.archived,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp, top = 4.dp),
                     )
                 }
-                ChatComposer(
-                    value = composer,
-                    onValueChange = {
-                        composer = it
-                        controller.onComposerTyped()
-                    },
-                    title = title,
-                    maxBytes = maxBytes,
-                    showCharCount = chatPrefs.showCharCount,
-                    sendWithEnter = chatPrefs.sendWithEnter,
-                    onSend = {
-                        val sent = composer
-                        controller.send(sent, maxBytes, replyTarget?.messageId) {
-                            if (composer == sent) composer = ""
-                            replyTarget = null
-                        }
-                    },
-                    reply = replyTarget,
-                    onCancelReply = { replyTarget = null },
-                    onAttach = { controller.attachFromPicker(keepCopyMaxBytes) },
-                    members = mentionMembers,
-                    rooms = roomRefs,
-                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp, top = 4.dp),
-                )
             },
             modifier = Modifier.fillMaxSize(),
         )

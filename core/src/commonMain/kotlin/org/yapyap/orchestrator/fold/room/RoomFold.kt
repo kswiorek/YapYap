@@ -1,109 +1,75 @@
 package org.yapyap.orchestrator.fold.room
 
+import org.yapyap.orchestrator.store.RoomSettings
+import org.yapyap.protocol.AccessBit
+import org.yapyap.protocol.AccessBits
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.JoinPolicy
 import org.yapyap.protocol.MessageId
+import org.yapyap.protocol.RoleId
+import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
+import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.envelopes.MediaEntry
+import org.yapyap.protocol.envelopes.MediaRef
+import org.yapyap.protocol.envelopes.MetadataEntry
 import org.yapyap.protocol.envelopes.RoomEventPayload
+import org.yapyap.protocol.envelopes.SettingEntry
+import org.yapyap.protocol.envelopes.SettingKeys
+import org.yapyap.protocol.envelopes.hasEntryShapeProblems
+import org.yapyap.protocol.envelopes.hasMediaShapeProblems
 
-/**
- * Pure fold core of a chat room's membership DAG (see docs/room events.md).
+/*
+ * Pure fold core of a room's DAG (docs/room events.md, docs/spaces/spaces.md §C.2–§C.3).
  * No crypto oracles, no verdict output; the engine precomputes authenticity and the
  * adapter feeds the filtered order only. Same stored set folds identically everywhere.
  */
 
-/** One fold input node. Null [event] rows (content messages) ride the order as no-ops:
- * they are needed for ancestry closures and canonical positions but never exercise
- * authority, except pins, which are judged but change nothing. */
-internal data class RoomFoldNode(
-    val id: MessageId,
-    val authorAccountId: AccountId,
-    val event: RoomEventPayload?,
-    /** The node is a `Pin`; the fold judges its validity like an admin act. Such nodes carry a null [event]. */
-    val pin: Boolean,
-)
+/** The bits beyond `READ`: what default bits, extra bits and the archive act on. */
+private val GRANTABLE_BITS: Set<AccessBit> = setOf(AccessBit.WRITE, AccessBit.REACT, AccessBit.PIN)
+
+/** Room types a catalog link may declare (an unknown type decodes to `UNSUPPORTED` and is kept, R19). */
+private val LINKABLE_TYPES: Set<RoomType> = setOf(RoomType.TEXT_CHANNEL, RoomType.VOICE_CHANNEL, RoomType.UNSUPPORTED)
 
 /**
- * Genesis: the unique `VERIFIED` empty-`prevIds` `RoomCreated` node. Self-certifying
- * `roomId`s admit exactly one genesis per room, so no most-descendants resolution exists
- * here — the adapter resolves it defensively and the core recognizes it by [nodeId].
- * Its author becomes owner by definition; [ownerAccountId] is the adapter-resolved owner
- * (carried for call-site symmetry with the global `GenesisInfo`).
- */
-internal data class RoomGenesisInfo(val nodeId: MessageId, val ownerAccountId: AccountId)
-
-/**
- * Chain-derived member projection. Removal is a status, never a role.
- * [removalNodeId] is the defining (last honored) `MemberRemove` node — the
- * removal boundary for the bounded sync serve and the ping-contradiction
- * re-push; null while ACTIVE (re-add clears it).
- */
-internal data class FoldRoomMember(
-    val accountId: AccountId,
-    val role: RoomMemberRole,
-    val status: RoomMemberStatus,
-    val removalNodeId: MessageId? = null,
-)
-
-/**
- * Shadow-state sets only (§4) — no verdict map is written (authenticity-only verdicts, §3).
- * The ever-validly-member set is `members.keys` (`REMOVED` rows are retained as the
- * projection's removal-boundary source). [ownerAccountId] is null only pre-genesis; the slot is never
- * empty once the genesis has folded.
- */
-internal data class RoomFoldOutput(
-    val members: Map<AccountId, FoldRoomMember>,
-    val ownerAccountId: AccountId?,
-)
-
-internal data class RoomReplayResult(
-    val output: RoomFoldOutput,
-    /** First-in-canonical-order defining seal node per sealed account. */
-    val seals: Map<AccountId, MessageId>,
-    /** The pin nodes valid at their position in this walk; the fixpoint's are the committed ones. */
-    val validPins: Set<MessageId>,
-)
-
-/**
- * The revocation footprint of one walk — the restart loop's fixpoint key. One seal kind
- * only (no bans, no tombstones): `MemberRemove` and `RemoveAdmin` mint the same
- * interval-scoped seal.
- */
-internal data class RoomRevocationState(
-    val seals: Map<AccountId, MessageId>,
-)
-
-/**
- * Oscillation selection: most seals in effect wins (contested principal loses); ties break
- * by canonical node order. Deterministic, hence universal. Mirrors `revocationRank`.
+ * Oscillation selection: most seals in effect wins (contested principal loses), then most
+ * narrowings; ties break by canonical node order. Deterministic, hence universal.
+ * Mirrors `revocationRank`.
  */
 private val roomRevocationRank = compareBy<RoomReplayResult>(
     { it.seals.size },
+    { it.narrowings.values.sumOf { nodes -> nodes.size } },
     { it.seals.values.map { node -> node.toString() }.sorted().joinToString() },
+    { it.narrowings.values.flatten().map { node -> node.toString() }.sorted().joinToString() },
 )
 
 /**
- * Restart loop over carried seals. A backdated event sorting before its revocation is
- * caught on the restart, where the revocation is known from the start; a repeated
- * seal-state means the walks cycle (mutual destruction), so the maximal-seal fixpoint is
- * kept. Pure function of the inputs — and non-suspend: the room tier has no crypto
- * oracles, so unlike the global driver this needs no coroutine context.
+ * Restart loop over carried seals and narrowings. A backdated event sorting before its
+ * revocation, or a widening sorting before a concurrent narrowing, is caught on the restart,
+ * where the revocation is known from the start; a repeated state means the walks cycle (mutual
+ * destruction), so the maximal fixpoint is kept. Pure function of the inputs — and non-suspend:
+ * the room tier has no crypto oracles.
+ *
+ * [defaultRoleId] is the space's default role, needed only for `SPACE_CONTROL` rooms (the only
+ * role whose access-map entries C1 accepts, I28).
  */
 internal fun roomFoldToFixpoint(
     order: List<MessageId>,
     nodes: Map<MessageId, RoomFoldNode>,
     ancestors: Map<MessageId, Set<MessageId>>,
     genesis: RoomGenesisInfo?,
+    defaultRoleId: RoleId? = null,
     onOscillation: () -> Unit = {},
     onWalk: (walkIndex: Int, result: RoomReplayResult) -> Unit = { _, _ -> },
 ): RoomReplayResult {
     val history = LinkedHashMap<RoomRevocationState, RoomReplayResult>()
-    var carried = RoomRevocationState(emptyMap())
-    var current = replayRoomFold(order, nodes, ancestors, genesis, carried.seals)
+    var carried = RoomRevocationState(emptyMap(), emptyMap())
+    var current = replayRoomFold(order, nodes, ancestors, genesis, defaultRoleId, carried)
     var walkIndex = 0
     onWalk(walkIndex, current)
     while (true) {
-        val found = RoomRevocationState(current.seals)
+        val found = RoomRevocationState(current.seals, current.narrowings)
         if (found == carried) break
         if (found in history) {
             current = (history.values + current).maxWithOrNull(roomRevocationRank) ?: current
@@ -112,7 +78,7 @@ internal fun roomFoldToFixpoint(
         }
         history[found] = current
         carried = found
-        current = replayRoomFold(order, nodes, ancestors, genesis, carried.seals)
+        current = replayRoomFold(order, nodes, ancestors, genesis, defaultRoleId, carried)
         walkIndex++
         onWalk(walkIndex, current)
     }
@@ -125,8 +91,7 @@ internal fun roomFoldToFixpoint(
  *
  * Contract on [order]: the adapter-filtered fold set — `VERIFIED` ∧ stored-flag rows
  * (all payload types). The set is ancestor-closed because the flag requires every
- * ancestor `VERIFIED` (docs/room events.md §4, §11) — so there is no separate fold
- * set: closures built over the same rows lose nothing, and every id the walk queries
+ * ancestor `VERIFIED` (docs/room events.md §4, §11) — so every id the walk queries
  * from [ancestors] is in [order].
  */
 internal fun replayRoomFold(
@@ -134,56 +99,531 @@ internal fun replayRoomFold(
     nodes: Map<MessageId, RoomFoldNode>,
     ancestors: Map<MessageId, Set<MessageId>>,
     genesis: RoomGenesisInfo?,
-    carriedSeals: Map<AccountId, MessageId>,
-): RoomReplayResult {
-    val members = LinkedHashMap<AccountId, FoldRoomMember>()
-    var owner: AccountId? = null
-    val walkSeals = LinkedHashMap<AccountId, MessageId>()
-    val validPins = LinkedHashSet<MessageId>()
-    // Canonical positions, for the seal order gate below.
-    val positionOf = HashMap<MessageId, Int>(order.size)
-    for ((index, id) in order.withIndex()) positionOf[id] = index
+    defaultRoleId: RoleId?,
+    carried: RoomRevocationState,
+): RoomReplayResult = RoomFoldWalk(order, nodes, ancestors, genesis, defaultRoleId, carried).run()
 
-    // Merged seal view: this walk's discoveries shadow the carried ones (identical in the
-    // common case — the replay is deterministic over a fixed canonical order).
-    fun sealOf(account: AccountId): MessageId? = walkSeals[account] ?: carriedSeals[account]
+/**
+ * The state of one walk and its handlers, one per event kind. Every admin-gated handler uses
+ * [authorized]: effective admin at position, not sealed by a demotion.
+ *
+ * The concurrency rule (R3): each event's effect is classified per [AccessKey]. Membership events
+ * have a fixed direction (remove and ban narrow, add, invite, join and unban widen). A value-set
+ * (`SetAccess`, `SettingSet`, `SpaceRoomAccessSet`, `SpaceRoomSettingSet`) is a diff against what
+ * its author saw — the last write on the key in its ancestry — so a key the author left as it saw
+ * it is not touched, and a stale author cannot undo a concurrent change by restating an old value.
+ * A widening is void when an applied narrowing on the same key (this walk's or a carried one) is
+ * concurrent with it.
+ */
+private class RoomFoldWalk(
+    private val order: List<MessageId>,
+    private val nodes: Map<MessageId, RoomFoldNode>,
+    private val ancestors: Map<MessageId, Set<MessageId>>,
+    private val genesis: RoomGenesisInfo?,
+    private val defaultRoleId: RoleId?,
+    private val carried: RoomRevocationState,
+) {
+    private val members = LinkedHashMap<AccountId, FoldRoomMember>()
+    private var owner: AccountId? = null
+    private var roomType: RoomType? = null
+    private var defaultBits: Set<AccessBit> = RoomSettings.STANDALONE.defaultBits
+    private var joinPolicy: JoinPolicy = RoomSettings.STANDALONE.joinPolicy
+    private var archived: Boolean = RoomSettings.STANDALONE.archived
+    private var settingsCause: MessageId? = null
+    private val boundaries = LinkedHashMap<Pair<AccountId, AccessBit>, MessageId>()
+    private var space: SpaceBuilder? = null
 
-    fun isActive(account: AccountId): Boolean =
-        members[account]?.status == RoomMemberStatus.ACTIVE
+    private val walkSeals = LinkedHashMap<AccountId, MessageId>()
+    private val walkNarrowings = LinkedHashMap<AccessKey, MutableSet<MessageId>>()
 
-    // Plain target match (accounts-only — no device-cascade disjunction). A self-leave
-    // revokes its author, so it seals the leaver's backdated admin-gated acts like any
-    // `MemberRemove`.
-    fun revokesPrincipal(ev: RoomEventPayload?, target: AccountId): Boolean = when (ev) {
-        null -> false
-        is RoomEventPayload.MemberRemove -> ev.targetAccountId == target
-        is RoomEventPayload.RemoveAdmin -> ev.targetAccountId == target
+    /** Applied writes per value key, in canonical order: what an author saw is the last one in its ancestry. */
+    private val writes = HashMap<AccessKey, MutableList<Pair<MessageId, Boolean>>>()
+    private val validPins = LinkedHashSet<MessageId>()
+    private val positionOf: Map<MessageId, Int> = order.withIndex().associate { (index, id) -> id to index }
+
+    private val isControlRoom: Boolean get() = roomType == RoomType.SPACE_CONTROL
+
+    fun run(): RoomReplayResult {
+        for (id in order) {
+            val node = nodes.getValue(id)
+            if (node.pin) {
+                judgePin(node)
+                continue
+            }
+            val event = node.event ?: continue
+            when (event) {
+                is RoomEventPayload.RoomCreated -> onGenesis(node, event)
+                is RoomEventPayload.MemberAdd -> onMemberAdd(node, event)
+                is RoomEventPayload.MemberRemove -> onMemberRemove(node, event)
+                is RoomEventPayload.AddAdmin -> onAddAdmin(node, event)
+                is RoomEventPayload.RemoveAdmin -> onRemoveAdmin(node, event)
+                is RoomEventPayload.MemberInvite -> onMemberInvite(node, event)
+                is RoomEventPayload.MemberJoin -> onMemberJoin(node)
+                is RoomEventPayload.MemberBan -> onMemberBan(node, event)
+                is RoomEventPayload.MemberUnban -> onMemberUnban(node, event)
+                is RoomEventPayload.SetAccess -> onSetAccess(node, event)
+                is RoomEventPayload.SettingSet -> onSettingSet(node, event)
+                is RoomEventPayload.SpaceMetadataSet -> onSpaceMetadataSet(node, event)
+                is RoomEventPayload.SpaceRoomLink -> onSpaceRoomLink(node, event)
+                is RoomEventPayload.SpaceRoomAccessSet -> onSpaceRoomAccessSet(node, event)
+                is RoomEventPayload.SpaceRoomSettingSet -> onSpaceRoomSettingSet(node, event)
+                is RoomEventPayload.SpaceRoomMetadataSet -> onSpaceRoomMetadataSet(node, event)
+                is RoomEventPayload.Unknown ->
+                    error("fold invariant violated: an unknown event is UNSUPPORTED, never in the fold set")
+            }
+        }
+        return RoomReplayResult(
+            output = RoomFoldOutput(
+                members = members,
+                ownerAccountId = owner,
+                roomType = roomType,
+                settings = RoomSettings(defaultBits, joinPolicy, archived, settingsCause),
+                boundaries = boundaries,
+                space = space?.build(),
+            ),
+            seals = walkSeals,
+            narrowings = walkNarrowings,
+            validPins = validPins,
+        )
+    }
+
+    // ------------------------------------------------------------------
+    // Genesis and membership
+    // ------------------------------------------------------------------
+
+    private fun onGenesis(node: RoomFoldNode, event: RoomEventPayload.RoomCreated) {
+        val id = node.id
+        if (id != genesis?.nodeId) return
+        val author = node.authorAccountId
+        roomType = event.roomType
+        // A control room starts with its author alone, who owns it; joining a space is voluntary. A foreign owner
+        // is honoured only for a space room (R7) and only among the initial members: nobody has a standalone room,
+        // and its handover duty, imposed on them.
+        val claimedOwner = event.owner?.takeIf { event.spaceId != null && it in event.initialMemberIds }
+        val ownerId = if (isControlRoom) author else claimedOwner ?: author
+        owner = ownerId
+        put(ownerId, RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE)
+        // An author creating a room for another owner (a space admin creating a space room) administers it.
+        if (author != ownerId) put(author, RoomMemberRole.ADMIN, RoomMemberStatus.ACTIVE)
+        if (!isControlRoom) {
+            for (memberId in event.initialMemberIds) {
+                if (memberId !in members) put(memberId, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE)
+            }
+        }
+        // Genesis bans (R8): never held READ here, so no boundary. The owner is unbannable.
+        for (banned in event.bans) {
+            if (banned != ownerId) put(banned, RoomMemberRole.MEMBER, RoomMemberStatus.BANNED)
+        }
+        applyGenesisSettings(id, event.settings)
+        if (isControlRoom) space = SpaceBuilder()
+        refreshAll(id)
+    }
+
+    private fun applyGenesisSettings(id: MessageId, settings: List<SettingEntry>) {
+        for (entry in settings) {
+            when (entry.key) {
+                SettingKeys.DEFAULT_BITS -> defaultBits = parseDefaultBits(entry.value)
+                SettingKeys.JOIN_POLICY -> joinPolicy = parseJoinPolicy(entry.value)
+                SettingKeys.ARCHIVED -> archived = parseArchived(entry.value)
+            }
+        }
+        for (bit in GRANTABLE_BITS) recordWrite(AccessKey.DefaultBit(bit), id, bit in defaultBits)
+        recordWrite(AccessKey.JoinPolicyOpen, id, joinPolicy == JoinPolicy.OPEN)
+        recordWrite(AccessKey.NotArchived, id, !archived)
+    }
+
+    private fun onMemberAdd(node: RoomFoldNode, event: RoomEventPayload.MemberAdd) {
+        // Joining a space is voluntary: a control room ignores adds.
+        if (isControlRoom || !authorized(node, event)) return
+        val target = event.targetAccountId
+        val current = members[target]
+        // Fresh add, re-add or an invitee added outright; never an ACTIVE duplicate or a banned account.
+        if (current != null && current.status != RoomMemberStatus.REMOVED && current.status != RoomMemberStatus.INVITED) {
+            return
+        }
+        if (voidedWidening(AccessKey.Membership(target), node.id)) return
+        put(target, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE, cause = event.cause)
+        refresh(target, node.id)
+    }
+
+    private fun onMemberRemove(node: RoomFoldNode, event: RoomEventPayload.MemberRemove) {
+        val id = node.id
+        val author = node.authorAccountId
+        val target = event.targetAccountId
+        if (author == target && author == owner) {
+            onHandover(node, event)
+            return
+        }
+        // The successor field is owner-only: any other `MemberRemove` carrying one is ignored whole (no smuggling).
+        if (event.successorAccountId != null) return
+        if (author != target) {
+            // Admin-gated removal of another account; the owner is irrevocable.
+            if (target == owner || !authorized(node, event)) return
+        }
+        recordNarrowing(AccessKey.Membership(target), id)
+        val current = members[target] ?: return
+        when (current.status) {
+            RoomMemberStatus.ACTIVE -> {
+                // Removal resets the role: admin-ness is meaningless while removed.
+                put(target, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, removalNodeId = id, cause = event.cause)
+                mintSeal(target, id)
+                refresh(target, id)
+            }
+            // Withdrawing an invite (or declining one): back to the account's earlier state.
+            RoomMemberStatus.INVITED -> restoreFormer(current, event.cause)
+            RoomMemberStatus.REMOVED, RoomMemberStatus.BANNED -> Unit
+        }
+    }
+
+    /**
+     * Owner handover: the owner's own leave carrying a successor. Honored only in that shape —
+     * one atomic transition, no zero-owner window.
+     */
+    private fun onHandover(node: RoomFoldNode, event: RoomEventPayload.MemberRemove) {
+        val id = node.id
+        val author = node.authorAccountId
+        val successor = event.successorAccountId ?: return
+        val successorMember = members[successor]
+        if (successor == author || successorMember == null || successorMember.status != RoomMemberStatus.ACTIVE) return
+        recordNarrowing(AccessKey.Membership(author), id)
+        put(author, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, removalNodeId = id, cause = event.cause)
+        mintSeal(author, id)
+        members[successor] = successorMember.copy(role = RoomMemberRole.OWNER)
+        owner = successor
+        space?.run { formerOwners += author }
+        refresh(listOf(author, successor), id)
+    }
+
+    private fun onAddAdmin(node: RoomFoldNode, event: RoomEventPayload.AddAdmin) {
+        if (!authorized(node, event)) return
+        val target = event.targetAccountId
+        val current = members[target] ?: return
+        // Granting an ADMIN/OWNER: no-op.
+        if (current.status != RoomMemberStatus.ACTIVE || current.role != RoomMemberRole.MEMBER) return
+        members[target] = current.copy(role = RoomMemberRole.ADMIN, cause = event.cause)
+        refresh(target, node.id)
+    }
+
+    private fun onRemoveAdmin(node: RoomFoldNode, event: RoomEventPayload.RemoveAdmin) {
+        if (!authorized(node, event)) return
+        val target = event.targetAccountId
+        val current = members[target] ?: return
+        // The owner is irrevocable: no forgery can strip the room's repair path.
+        if (current.status != RoomMemberStatus.ACTIVE || target == owner) return
+        members[target] = current.copy(role = RoomMemberRole.MEMBER, cause = event.cause)
+        mintSeal(target, node.id)
+        refresh(target, node.id)
+    }
+
+    private fun onMemberInvite(node: RoomFoldNode, event: RoomEventPayload.MemberInvite) {
+        if (!authorized(node, event)) return
+        val target = event.targetAccountId
+        val current = members[target]
+        if (current != null && current.status != RoomMemberStatus.REMOVED) return
+        if (voidedWidening(AccessKey.Membership(target), node.id)) return
+        // A former member keeps its READ boundary while invited: its earlier messages still render.
+        put(
+            target,
+            RoomMemberRole.MEMBER,
+            RoomMemberStatus.INVITED,
+            removalNodeId = current?.removalNodeId,
+            cause = event.cause
+        )
+    }
+
+    /**
+     * The author's own join: allowed while it is invited, or while the join policy is open; never
+     * while banned. Void when concurrent with a removal or ban of the joiner or a withdrawal of its
+     * invite (all narrowings of its membership), or — for a join that relied on the open policy —
+     * with a close of the policy.
+     */
+    private fun onMemberJoin(node: RoomFoldNode) {
+        val id = node.id
+        val author = node.authorAccountId
+        val current = members[author]
+        if (current?.status == RoomMemberStatus.ACTIVE || current?.status == RoomMemberStatus.BANNED) return
+        val invited = current?.status == RoomMemberStatus.INVITED
+        if (!invited && joinPolicy != JoinPolicy.OPEN) return
+        if (voidedWidening(AccessKey.Membership(author), id)) return
+        if (!invited && voidedWidening(AccessKey.JoinPolicyOpen, id)) return
+        put(author, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE)
+        refresh(author, id)
+    }
+
+    private fun onMemberBan(node: RoomFoldNode, event: RoomEventPayload.MemberBan) {
+        val id = node.id
+        val target = event.targetAccountId
+        if (target == owner || !authorized(node, event)) return
+        recordNarrowing(AccessKey.Membership(target), id)
+        val current = members[target]
+        when (current?.status) {
+            RoomMemberStatus.ACTIVE -> {
+                put(target, RoomMemberRole.MEMBER, RoomMemberStatus.BANNED, removalNodeId = id, cause = event.cause)
+                mintSeal(target, id)
+                refresh(target, id)
+            }
+            // Not holding READ: the ban is no boundary; an earlier one stays.
+            RoomMemberStatus.REMOVED, RoomMemberStatus.INVITED, null ->
+                put(
+                    target,
+                    RoomMemberRole.MEMBER,
+                    RoomMemberStatus.BANNED,
+                    removalNodeId = current?.removalNodeId,
+                    cause = event.cause
+                )
+
+            RoomMemberStatus.BANNED -> Unit
+        }
+    }
+
+    private fun onMemberUnban(node: RoomFoldNode, event: RoomEventPayload.MemberUnban) {
+        if (!authorized(node, event)) return
+        val current = members[event.targetAccountId] ?: return
+        if (current.status != RoomMemberStatus.BANNED) return
+        if (voidedWidening(AccessKey.Membership(event.targetAccountId), node.id)) return
+        restoreFormer(current, event.cause)
+    }
+
+    /**
+     * Leaves [current] (`INVITED` or `BANNED`) for its earlier state: `REMOVED` with its boundary
+     * when it held READ before, otherwise no row (it never held READ, so there is nothing to bound).
+     */
+    private fun restoreFormer(current: FoldRoomMember, cause: MessageId?) {
+        val boundary = current.removalNodeId
+        if (boundary == null) {
+            members.remove(current.accountId)
+        } else {
+            put(
+                current.accountId,
+                RoomMemberRole.MEMBER,
+                RoomMemberStatus.REMOVED,
+                removalNodeId = boundary,
+                cause = cause
+            )
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Access and settings
+    // ------------------------------------------------------------------
+
+    private fun onSetAccess(node: RoomFoldNode, event: RoomEventPayload.SetAccess) {
+        if (!authorized(node, event)) return
+        val target = event.target
+        val current = members[target] ?: return
+        if (current.status != RoomMemberStatus.ACTIVE) return
+        val wanted = event.extraBits.known
+        var extra = current.extraBits
+        var touched = false
+        for (bit in GRANTABLE_BITS) {
+            val grant = applyValue(AccessKey.ExtraBit(target, bit), node.id, bit in wanted) ?: continue
+            extra = if (grant) extra + bit else extra - bit
+            touched = true
+        }
+        if (!touched) return
+        members[target] = current.copy(extraBits = extra, cause = event.cause)
+        refresh(target, node.id)
+    }
+
+    private fun onSettingSet(node: RoomFoldNode, event: RoomEventPayload.SettingSet) {
+        if (!authorized(node, event)) return
+        val id = node.id
+        when (event.key) {
+            SettingKeys.DEFAULT_BITS -> {
+                val wanted = parseDefaultBits(event.value)
+                var bits = defaultBits
+                var touched = false
+                for (bit in GRANTABLE_BITS) {
+                    val grant = applyValue(AccessKey.DefaultBit(bit), id, bit in wanted) ?: continue
+                    bits = if (grant) bits + bit else bits - bit
+                    touched = true
+                }
+                if (!touched) return
+                defaultBits = bits
+            }
+
+            SettingKeys.JOIN_POLICY -> {
+                val open = applyValue(AccessKey.JoinPolicyOpen, id, parseJoinPolicy(event.value) == JoinPolicy.OPEN)
+                    ?: return
+                joinPolicy = if (open) JoinPolicy.OPEN else JoinPolicy.CLOSED
+            }
+
+            SettingKeys.ARCHIVED -> {
+                // The space archive is the owner's alone (§C.6).
+                if (isControlRoom && node.authorAccountId != owner) return
+                val notArchived = applyValue(AccessKey.NotArchived, id, !parseArchived(event.value)) ?: return
+                archived = !notArchived
+            }
+            // An unregistered key: stored, no effect.
+            else -> return
+        }
+        settingsCause = event.cause
+        refreshAll(id)
+    }
+
+    // ------------------------------------------------------------------
+    // Control-room vocabulary (stored and ignored in any other room)
+    // ------------------------------------------------------------------
+
+    private fun onSpaceMetadataSet(node: RoomFoldNode, event: RoomEventPayload.SpaceMetadataSet) {
+        val builder = space ?: return
+        if (!authorized(node, event) || hasShapeProblems(event.entries, event.media)) return
+        applyMetadataDiff(builder.metadata, builder.media, event.entries, event.media)
+    }
+
+    private fun onSpaceRoomLink(node: RoomFoldNode, event: RoomEventPayload.SpaceRoomLink) {
+        val builder = space ?: return
+        if (!authorized(node, event) || event.roomType !in LINKABLE_TYPES) return
+        // A link is permanent: a second link of the same room is a duplicate.
+        builder.links.getOrPut(event.roomId) { event.roomType }
+    }
+
+    private fun onSpaceRoomAccessSet(node: RoomFoldNode, event: RoomEventPayload.SpaceRoomAccessSet) {
+        val builder = space ?: return
+        // C1 knows only the default role (I28).
+        if (!authorized(node, event) || event.roleId != defaultRoleId) return
+        val entry = event.roomId to event.roleId
+        val wanted = event.bits.known
+        var bits = builder.access[entry].orEmpty()
+        for (bit in AccessBit.entries) {
+            val grant = applyValue(AccessKey.SpaceAccess(event.roomId, event.roleId, bit), node.id, bit in wanted)
+                ?: continue
+            bits = if (grant) bits + bit else bits - bit
+        }
+        if (bits.isEmpty()) builder.access.remove(entry) else builder.access[entry] = bits
+    }
+
+    private fun onSpaceRoomSettingSet(node: RoomFoldNode, event: RoomEventPayload.SpaceRoomSettingSet) {
+        val builder = space ?: return
+        if (!authorized(node, event) || event.key != SettingKeys.ARCHIVED) return
+        val notArchived = applyValue(AccessKey.SpaceRoomNotArchived(event.roomId), node.id, !parseArchived(event.value))
+            ?: return
+        if (notArchived) builder.roomArchived.remove(event.roomId) else builder.roomArchived.add(event.roomId)
+    }
+
+    private fun onSpaceRoomMetadataSet(node: RoomFoldNode, event: RoomEventPayload.SpaceRoomMetadataSet) {
+        val builder = space ?: return
+        if (!authorized(node, event) || hasShapeProblems(event.entries, event.media)) return
+        applyMetadataDiff(
+            builder.roomMetadata.getOrPut(event.roomId) { LinkedHashMap() },
+            builder.roomMedia.getOrPut(event.roomId) { LinkedHashMap() },
+            event.entries,
+            event.media,
+        )
+    }
+
+    // ------------------------------------------------------------------
+    // Pins
+    // ------------------------------------------------------------------
+
+    /** A pin holds iff its author holds `PIN` at its position and is not sealed (R12). */
+    private fun judgePin(node: RoomFoldNode) {
+        val author = node.authorAccountId
+        val bits = members[author]?.accessBits.orEmpty()
+        if (AccessBit.PIN in bits && !sealed(author, node.id, null)) validPins += node.id
+    }
+
+    // ------------------------------------------------------------------
+    // Members, effective bits and boundaries
+    // ------------------------------------------------------------------
+
+    /**
+     * Writes [account]'s row, keeping its effective bits until [refresh] recomputes them (so the
+     * transition is seen). Leaving `ACTIVE` clears the extra bits, recorded as writes so a later
+     * `SetAccess` diffs against them.
+     */
+    private fun put(
+        account: AccountId,
+        role: RoomMemberRole,
+        status: RoomMemberStatus,
+        removalNodeId: MessageId? = null,
+        cause: MessageId? = null,
+    ) {
+        val previous = members[account]
+        val keepsExtra = status == RoomMemberStatus.ACTIVE && previous?.status == RoomMemberStatus.ACTIVE
+        val extra = if (keepsExtra) previous.extraBits else emptySet()
+        // Only a removal or ban of an ACTIVE member drops extra bits, and both carry their node as the boundary.
+        if (previous != null && extra.isEmpty() && removalNodeId != null) {
+            for (bit in previous.extraBits) recordWrite(AccessKey.ExtraBit(account, bit), removalNodeId, false)
+        }
+        members[account] = FoldRoomMember(
+            accountId = account,
+            role = role,
+            status = status,
+            removalNodeId = removalNodeId,
+            extraBits = extra,
+            accessBits = previous?.accessBits.orEmpty(),
+            cause = cause,
+        )
+    }
+
+    private fun refreshAll(id: MessageId) = refresh(members.keys.toList(), id)
+
+    private fun refresh(account: AccountId, id: MessageId) = refresh(listOf(account), id)
+
+    /**
+     * Recomputes the effective bits of [accounts] after the event [id]: a bit lost records [id] as
+     * that bit's boundary, a bit regained clears it. `READ`'s boundary is the row's removal node.
+     */
+    private fun refresh(accounts: Collection<AccountId>, id: MessageId) {
+        for (account in accounts) {
+            val member = members[account] ?: continue
+            val bits = effectiveBits(member)
+            if (bits == member.accessBits) continue
+            for (bit in GRANTABLE_BITS) {
+                val had = bit in member.accessBits
+                val has = bit in bits
+                if (had && !has) boundaries[account to bit] = id
+                if (!had && has) boundaries.remove(account to bit)
+            }
+            members[account] = member.copy(accessBits = bits)
+        }
+    }
+
+    private fun effectiveBits(member: FoldRoomMember): Set<AccessBit> {
+        if (member.status != RoomMemberStatus.ACTIVE) return emptySet()
+        val granted = if (member.role == RoomMemberRole.MEMBER) defaultBits + member.extraBits else GRANTABLE_BITS
+        // An archived ordinary room is read-only for everyone; a control room's archive masks nothing (§C.6).
+        val masked = if (archived && !isControlRoom) emptySet() else granted
+        return setOf(AccessBit.READ) + masked
+    }
+
+    // ------------------------------------------------------------------
+    // Authority: seals (demotions) and the concurrency rule
+    // ------------------------------------------------------------------
+
+    private fun sealOf(account: AccountId): MessageId? = walkSeals[account] ?: carried.seals[account]
+
+    // Plain target match (accounts only). A self-leave revokes its author, so it seals the
+    // leaver's backdated admin-gated acts like any removal.
+    private fun revokesPrincipal(event: RoomEventPayload?, target: AccountId): Boolean = when (event) {
+        is RoomEventPayload.MemberRemove -> event.targetAccountId == target
+        is RoomEventPayload.MemberBan -> event.targetAccountId == target
+        is RoomEventPayload.RemoveAdmin -> event.targetAccountId == target
         else -> false
     }
 
-    fun mutuallyRevoked(seal: MessageId, id: MessageId, event: RoomEventPayload?, author: AccountId): Boolean {
-        if (id in ancestors.getValue(seal) || seal in ancestors.getValue(id)) return false
+    private fun mutuallyRevoked(seal: MessageId, id: MessageId, event: RoomEventPayload?, author: AccountId): Boolean {
+        if (!concurrent(seal, id)) return false
         val sealNode = nodes[seal] ?: return false
         val sealEvent = sealNode.event ?: return false
-        return revokesPrincipal(event, sealNode.authorAccountId) &&
-                revokesPrincipal(sealEvent, author)
+        return revokesPrincipal(event, sealNode.authorAccountId) && revokesPrincipal(sealEvent, author)
     }
 
-    fun effectiveAdmin(account: AccountId, id: MessageId, event: RoomEventPayload?): Boolean {
+    private fun effectiveAdmin(account: AccountId, id: MessageId, event: RoomEventPayload?): Boolean {
         val member = members[account] ?: return false
         if (member.status != RoomMemberStatus.ACTIVE) return false
         if (member.role == RoomMemberRole.ADMIN || member.role == RoomMemberRole.OWNER) return true
-        // Demoted only by a concurrent mutual revoker → still admin here;
-        // settled demotions count.
+        // Demoted only by a concurrent mutual revoker → still admin here; settled demotions count.
         val walkSeal = walkSeals[account]
         if (walkSeal != null && mutuallyRevoked(walkSeal, id, event, account)) return true
-        val carriedSeal = carriedSeals[account]
+        val carriedSeal = carried.seals[account]
         return carriedSeal != null && mutuallyRevoked(carriedSeal, id, event, account)
     }
 
     // Seal: voids admin-gated events at-or-before the seal that sit outside its ancestry.
     // Post-seal events are positional (re-grants reopen).
-    fun sealed(account: AccountId, id: MessageId, event: RoomEventPayload?): Boolean {
+    private fun sealed(account: AccountId, id: MessageId, event: RoomEventPayload?): Boolean {
         val seal = sealOf(account) ?: return false
         if (seal == id) return false
         if (mutuallyRevoked(seal, id, event, account)) return false
@@ -191,109 +631,107 @@ internal fun replayRoomFold(
         return id !in ancestors.getValue(seal)
     }
 
+    private fun authorized(node: RoomFoldNode, event: RoomEventPayload): Boolean =
+        effectiveAdmin(node.authorAccountId, node.id, event) && !sealed(node.authorAccountId, node.id, event)
+
     /** Mint the interval-scoped seal on [target]; first in canonical order defines it. */
-    fun mintSeal(target: AccountId, id: MessageId) {
+    private fun mintSeal(target: AccountId, id: MessageId) {
         if (target !in walkSeals) walkSeals[target] = id
     }
 
-    for (id in order) {
-        val node = nodes.getValue(id)
-        val author = node.authorAccountId
-        if (node.pin) {
-            if (effectiveAdmin(author, id, null) && !sealed(author, id, null)) validPins += id
-            continue
-        }
-        val event = node.event ?: continue
-        when (event) {
-            is RoomEventPayload.RoomCreated -> {
-                if (id != genesis?.nodeId) continue
-                // Genesis: the author is owner by definition; the member list seeds the room.
-                members[author] = FoldRoomMember(author, RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE)
-                for (memberId in event.initialMemberIds) {
-                    if (memberId != author && memberId !in members) {
-                        members[memberId] =
-                            FoldRoomMember(memberId, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE)
-                    }
-                }
-                owner = author
-            }
+    private fun concurrent(a: MessageId, b: MessageId): Boolean =
+        a != b && a !in ancestors.getValue(b) && b !in ancestors.getValue(a)
 
-            is RoomEventPayload.MemberAdd -> {
-                if (!effectiveAdmin(author, id, event) || sealed(author, id, event)) continue
-                val current = members[event.targetAccountId]
-                if (current == null || current.status == RoomMemberStatus.REMOVED) {
-                    // Fresh add, or re-add: admin never resurrects on `MemberAdd`.
-                    members[event.targetAccountId] = FoldRoomMember(
-                        event.targetAccountId, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE,
-                    )
-                }
-                // Duplicate add of an ACTIVE member: ignored.
-            }
-
-            is RoomEventPayload.MemberRemove -> {
-                val target = event.targetAccountId
-                if (author == target && author == owner) {
-                    // Owner handover: the owner's own leave carrying a successor. Honored
-                    // only in that shape — one atomic transition, no zero-owner window.
-                    val successor = event.successorAccountId
-                    val successorMember = successor?.let { members[it] }
-                    if (successor == null || successor == author ||
-                        successorMember == null || successorMember.status != RoomMemberStatus.ACTIVE
-                    ) {
-                        continue
-                    }
-                    members[author] =
-                        FoldRoomMember(author, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, id)
-                    mintSeal(author, id)
-                    members[successor] = successorMember.copy(role = RoomMemberRole.OWNER, removalNodeId = null)
-                    owner = successor
-                } else {
-                    // The successor field is owner-only: any other `MemberRemove` carrying
-                    // one is ignored whole (no smuggling).
-                    if (event.successorAccountId != null) continue
-                    if (!isActive(target)) continue
-                    if (author != target) {
-                        // Admin-gated removal of another member; the owner is irrevocable.
-                        if (target == owner) continue
-                        if (!effectiveAdmin(author, id, event) || sealed(author, id, event)) continue
-                    }
-                    // Own-account leave (non-owner): always allowed. Removal resets the
-                    // role — admin-ness is meaningless while removed, and the projection
-                    // never shows OWNER on a removed row.
-                    members[target] =
-                        FoldRoomMember(target, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, id)
-                    mintSeal(target, id)
-                }
-            }
-
-            is RoomEventPayload.AddAdmin -> {
-                if (!effectiveAdmin(author, id, event) || sealed(author, id, event)) continue
-                val current = members[event.targetAccountId] ?: continue
-                if (current.status != RoomMemberStatus.ACTIVE) continue
-                if (current.role == RoomMemberRole.MEMBER) {
-                    members[event.targetAccountId] = current.copy(role = RoomMemberRole.ADMIN)
-                }
-                // Granting an ADMIN/OWNER: no-op.
-            }
-
-            is RoomEventPayload.RemoveAdmin -> {
-                if (!effectiveAdmin(author, id, event) || sealed(author, id, event)) continue
-                val current = members[event.targetAccountId] ?: continue
-                if (current.status != RoomMemberStatus.ACTIVE) continue
-                // The owner is irrevocable: no forgery can strip the room's repair path.
-                if (event.targetAccountId == owner) continue
-                members[event.targetAccountId] = current.copy(role = RoomMemberRole.MEMBER)
-                mintSeal(event.targetAccountId, id)
-            }
-
-            is RoomEventPayload.Unknown ->
-                error("fold invariant violated: an unknown event is UNSUPPORTED, never in the fold set")
-        }
+    private fun recordNarrowing(key: AccessKey, id: MessageId) {
+        walkNarrowings.getOrPut(key) { LinkedHashSet() }.add(id)
     }
 
-    return RoomReplayResult(
-        output = RoomFoldOutput(members = members, ownerAccountId = owner),
-        seals = walkSeals,
-        validPins = validPins,
+    /** True when an applied narrowing on [key] — this walk's or a carried one — is concurrent with [id]. */
+    private fun voidedWidening(key: AccessKey, id: MessageId): Boolean =
+        walkNarrowings[key].orEmpty().any { concurrent(it, id) } ||
+                carried.narrowings[key].orEmpty().any { concurrent(it, id) }
+
+    private fun recordWrite(key: AccessKey, id: MessageId, grant: Boolean) {
+        writes.getOrPut(key) { ArrayList() }.add(id to grant)
+    }
+
+    /** The grant on [key] the author of [id] saw: the last write in its ancestry. */
+    private fun seenGrant(key: AccessKey, id: MessageId): Boolean {
+        val history = writes[key] ?: return key.initialGrant
+        val seen = ancestors.getValue(id)
+        for (index in history.indices.reversed()) {
+            val (writer, grant) = history[index]
+            if (writer in seen) return grant
+        }
+        return key.initialGrant
+    }
+
+    /**
+     * Applies one value [wanted] on [key] by the event [id]: null when the event leaves the key
+     * alone (its author saw this value already) or the widening is void; otherwise the grant now
+     * in force. A narrowing is recorded for the concurrency rule.
+     */
+    private fun applyValue(key: AccessKey, id: MessageId, wanted: Boolean): Boolean? {
+        if (wanted == seenGrant(key, id)) return null
+        if (wanted) {
+            if (voidedWidening(key, id)) return null
+        } else {
+            recordNarrowing(key, id)
+        }
+        recordWrite(key, id, wanted)
+        return wanted
+    }
+
+    private fun hasShapeProblems(entries: List<MetadataEntry>, media: List<MediaEntry>): Boolean =
+        entries.hasEntryShapeProblems(allowNullValues = true) || media.hasMediaShapeProblems(allowNullRefs = true)
+
+    private fun applyMetadataDiff(
+        metadata: MutableMap<String, String>,
+        mediaRefs: MutableMap<String, MediaRef>,
+        entries: List<MetadataEntry>,
+        media: List<MediaEntry>,
+    ) {
+        for (entry in entries) {
+            val value = entry.value
+            if (value == null) metadata.remove(entry.key) else metadata[entry.key] = value
+        }
+        for (entry in media) {
+            val ref = entry.ref
+            if (ref == null) mediaRefs.remove(entry.key) else mediaRefs[entry.key] = ref
+        }
+    }
+}
+
+/** A control room's keyed state while the walk builds it. */
+private class SpaceBuilder {
+    val metadata = LinkedHashMap<String, String>()
+    val media = LinkedHashMap<String, MediaRef>()
+    val links = LinkedHashMap<RoomId, RoomType>()
+    val access = LinkedHashMap<Pair<RoomId, RoleId>, Set<AccessBit>>()
+    val roomArchived = LinkedHashSet<RoomId>()
+    val roomMetadata = LinkedHashMap<RoomId, MutableMap<String, String>>()
+    val roomMedia = LinkedHashMap<RoomId, MutableMap<String, MediaRef>>()
+    val formerOwners = LinkedHashSet<AccountId>()
+
+    fun build(): SpaceState = SpaceState(
+        metadata = metadata,
+        media = media,
+        links = links,
+        access = access,
+        roomArchived = roomArchived,
+        roomMetadata = roomMetadata.filterValues { it.isNotEmpty() },
+        roomMedia = roomMedia.filterValues { it.isNotEmpty() },
+        formerOwners = formerOwners,
     )
 }
+
+/** `defaultBits`: the hex bit string; a missing or unparseable value grants nothing (R19). `READ` is membership, never a default bit. */
+private fun parseDefaultBits(value: String?): Set<AccessBit> =
+    value?.let(AccessBits::fromHex)?.known.orEmpty() intersect GRANTABLE_BITS
+
+/** `joinPolicy`: only `"open"` opens; anything else is closed (R19). */
+private fun parseJoinPolicy(value: String?): JoinPolicy =
+    if (value == SettingKeys.JOIN_POLICY_OPEN) JoinPolicy.OPEN else JoinPolicy.CLOSED
+
+/** `archived`: absent is not archived; any value, known or not, archives (R19). */
+private fun parseArchived(value: String?): Boolean = value != null

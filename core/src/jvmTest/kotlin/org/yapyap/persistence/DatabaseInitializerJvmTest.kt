@@ -30,6 +30,7 @@ class DatabaseInitializerJvmTest {
     @Test
     fun initialize_storeBeforeMetadataTables_migratesThemIn() {
         initializer.initialize(driver)
+        revertSpaceSchema()
         dropMarkSchema()
         exec("DROP TABLE media_refs")
         exec("DROP TABLE metadata_entries")
@@ -46,6 +47,7 @@ class DatabaseInitializerJvmTest {
     @Test
     fun initialize_storeBeforeMarks_migratesColumnsAndTableIn() {
         initializer.initialize(driver)
+        revertSpaceSchema()
         dropMarkSchema()
         exec("PRAGMA user_version = 3")
 
@@ -60,10 +62,62 @@ class DatabaseInitializerJvmTest {
     }
 
     @Test
+    fun initialize_storeBeforeSpaces_rebuildsRoomsAndAddsSpaceSchema() {
+        createVersion3RoomTables()
+        exec("INSERT INTO accounts (account_id) VALUES ('alice'), ('bob'), ('carol')")
+        exec("INSERT INTO rooms (room_id, space_id, type, name) VALUES ('aa', NULL, 'TEXT_CHANNEL', 'general')")
+        exec(
+            "INSERT INTO room_members (room_id, account_id, role, status, removal_node_id, joined_timestamp) VALUES " +
+                    "('aa', 'alice', 'OWNER', 'ACTIVE', NULL, 7), ('aa', 'bob', 'MEMBER', 'ACTIVE', NULL, 8), " +
+                    "('aa', 'carol', 'MEMBER', 'REMOVED', 'ff', 9)",
+        )
+        exec("PRAGMA user_version = 4")
+
+        assertFalse(initializer.initialize(driver))
+
+        assertEquals(YapYapDatabase.Schema.version, longPragma("user_version"))
+        assertEquals(1L, longPragma("foreign_keys"))
+        assertEquals(0L, count("SELECT count(*) FROM pragma_foreign_key_check"))
+        assertFalse(tableExists("spaces"))
+        for (table in listOf(
+            "room_access_boundaries", "space_rooms", "space_room_access", "space_former_owners", "space_offers",
+        )) {
+            assertTrue(tableExists(table), table)
+        }
+        assertEquals(1L, count("SELECT count(*) FROM rooms WHERE room_id = 'aa' AND name = 'general'"))
+        assertEquals(
+            1L,
+            count(
+                "SELECT count(*) FROM rooms WHERE room_id = 'aa' AND space_id IS NULL AND default_bits = 6 " +
+                        "AND join_policy = 'CLOSED' AND archived = 0 AND settings_cause_node_id IS NULL",
+            ),
+        )
+        assertEquals(1L, count("SELECT count(*) FROM pragma_index_list('rooms') WHERE name = 'rooms_space_idx'"))
+        assertEquals(15L, count("SELECT access_bits FROM room_members WHERE account_id = 'alice'"))
+        assertEquals(7L, count("SELECT access_bits FROM room_members WHERE account_id = 'bob'"))
+        assertEquals(0L, count("SELECT access_bits FROM room_members WHERE account_id = 'carol'"))
+        assertEquals(3L, count("SELECT count(*) FROM room_members WHERE cause_node_id IS NULL AND extra_bits = 0"))
+        assertEquals(7L, count("SELECT joined_timestamp FROM room_members WHERE account_id = 'alice'"))
+    }
+
+    @Test
     fun initialize_currentStore_leavesItAsIs() {
         initializer.initialize(driver)
         assertFalse(initializer.initialize(driver))
         assertEquals(YapYapDatabase.Schema.version, longPragma("user_version"))
+    }
+
+    /** Undoes migration 4 on a current store: the space tables go, the legacy `spaces` table comes back. */
+    private fun revertSpaceSchema() {
+        for (table in listOf(
+            "room_access_boundaries", "space_rooms", "space_room_access", "space_former_owners", "space_offers",
+        )) {
+            exec("DROP TABLE $table")
+        }
+        for (column in listOf("access_bits", "extra_bits", "cause_node_id")) {
+            exec("ALTER TABLE room_members DROP COLUMN $column")
+        }
+        exec("CREATE TABLE spaces (space_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, avatar_url TEXT)")
     }
 
     private fun dropMarkSchema() {
@@ -73,6 +127,31 @@ class DatabaseInitializerJvmTest {
             exec("ALTER TABLE messages DROP COLUMN $column")
         }
     }
+
+    /** The pre-spaces shape of the tables migration 4 rebuilds, with the foreign keys it must not leave dangling. */
+    private fun createVersion3RoomTables() {
+        exec("CREATE TABLE accounts (account_id TEXT NOT NULL PRIMARY KEY)")
+        exec("CREATE TABLE spaces (space_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, avatar_url TEXT)")
+        exec(
+            "CREATE TABLE rooms (room_id TEXT NOT NULL PRIMARY KEY, space_id TEXT, type TEXT NOT NULL, " +
+                    "name TEXT NOT NULL, FOREIGN KEY (space_id) REFERENCES spaces(space_id))",
+        )
+        exec("CREATE INDEX rooms_space_idx ON rooms(space_id)")
+        exec(
+            "CREATE TABLE room_members (room_id TEXT NOT NULL, account_id TEXT NOT NULL, role TEXT NOT NULL, " +
+                    "status TEXT NOT NULL, removal_node_id TEXT, joined_timestamp INTEGER NOT NULL, " +
+                    "PRIMARY KEY (room_id, account_id), FOREIGN KEY (room_id) REFERENCES rooms(room_id), " +
+                    "FOREIGN KEY (account_id) REFERENCES accounts(account_id))",
+        )
+    }
+
+    private fun count(sql: String): Long = driver.executeQuery(
+        identifier = null,
+        sql = sql,
+        mapper = { cursor -> QueryResult.Value(if (cursor.next().value) cursor.getLong(0) ?: 0L else 0L) },
+        parameters = 0,
+        binders = null,
+    ).value
 
     private fun exec(sql: String) {
         driver.execute(identifier = null, sql = sql, parameters = 0, binders = null)

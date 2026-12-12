@@ -16,6 +16,7 @@ import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.files.SystemTemporaryDirectory
 import org.yapyap.crypto.e2ee.testTransportLimits
+import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.logging.AppLog
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.call.RecordingCallMedia
@@ -23,6 +24,7 @@ import org.yapyap.orchestrator.fold.room.RoomStateChange
 import org.yapyap.orchestrator.runtime.call.DefaultCallService
 import org.yapyap.orchestrator.runtime.call.JoinResult
 import org.yapyap.orchestrator.runtime.call.LocalCallState
+import org.yapyap.orchestrator.space.SpaceViewReader
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
@@ -38,6 +40,7 @@ import org.yapyap.routing.presence.FakePeerAvailabilityStore
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeLocalIdentity
 import org.yapyap.testfixtures.FakeRoomRepository
+import org.yapyap.testfixtures.FakeSpaceRepository
 import org.yapyap.testfixtures.NoopMediaTracks
 import org.yapyap.testfixtures.PrintingAppLogger
 import org.yapyap.testfixtures.epochSeconds
@@ -282,27 +285,31 @@ class DefaultRouterLiveIntegrationTest {
         val bobRouter = buildRouter(bobIdentity, bobTorTransport, bobWebRtc, clock, bobLocalCall)
 
         val serviceScope = CoroutineScope(SupervisorJob())
+        val aliceRooms = callRoomRepository(room, aliceAccount, bobAccount)
+        val bobRooms = callRoomRepository(room, aliceAccount, bobAccount)
         val aliceService = DefaultCallService(
             callCarrier = aliceRouter.calls,
             media = RecordingCallMedia(),
             log = { _, _, _ -> }, // the call log is not under test here
             localCallState = aliceLocalCall,
-            roomRepository = callRoomRepository(room, aliceAccount, bobAccount),
+            roomRepository = aliceRooms,
             roomChanges = MutableSharedFlow<RoomStateChange>(),
             localIdentity = FakeLocalIdentity(aliceAccount),
             config = aliceConfig,
             clock = clock,
+            spaceViews = SpaceViewReader(aliceRooms, FakeSpaceRepository(), DefaultCryptoProvider()),
         )
         val bobService = DefaultCallService(
             callCarrier = bobRouter.calls,
             media = RecordingCallMedia(),
             log = { _, _, _ -> }, // the call log is not under test here
             localCallState = bobLocalCall,
-            roomRepository = callRoomRepository(room, aliceAccount, bobAccount),
+            roomRepository = bobRooms,
             roomChanges = MutableSharedFlow<RoomStateChange>(),
             localIdentity = FakeLocalIdentity(bobAccount),
             config = bobConfig,
             clock = clock,
+            spaceViews = SpaceViewReader(bobRooms, FakeSpaceRepository(), DefaultCryptoProvider()),
         )
 
         try {
@@ -382,6 +389,7 @@ class DefaultRouterLiveIntegrationTest {
             syncAttemptStore = InMemorySyncAttemptStore(),
             syncPayloadProvider = FakeSyncPayloadProvider(),
             frontierSnapshotProvider = FakeFrontierSnapshotProvider(),
+            spaceOffers = null,
             callPresenceSnapshotProvider = callPresence,
             fileIngest = RefusingFilePorts(),
             fileRequests = RefusingFilePorts(),

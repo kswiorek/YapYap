@@ -1,6 +1,7 @@
 package org.yapyap.orchestrator.dag
 
 import kotlinx.coroutines.flow.Flow
+import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.DagPayload
@@ -30,6 +31,17 @@ internal interface DagEngine {
      * @throws DagException.RoomAlreadyExists if the derived room already holds messages.
      */
     suspend fun createRoom(draft: RoomCreatedDraft): DagPayload.RoomEvent
+
+    /**
+     * Appends this account's `MemberJoin` to [roomId] with [parents] as its `prevIds`, which this device
+     * need not hold: a joiner holds nothing of the room it joins. The node is stored exactly as an ingested
+     * one would be (provisional `UNKNOWN` room row, orphan flag and a causal hold per missing parent), so
+     * the room's history closes the holds as it arrives. With every parent held it is an ordinary chained node.
+     * Returns the signed node.
+     *
+     * @throws IllegalArgumentException when [parents] is empty or exceeds the wire bound.
+     */
+    suspend fun appendJoin(roomId: RoomId, parents: List<MessageId>): DagPayload.RoomEvent
     suspend fun ingest(payload: DagPayload): IngestResult?
 
     /**

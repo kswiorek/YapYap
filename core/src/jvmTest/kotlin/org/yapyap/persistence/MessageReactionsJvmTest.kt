@@ -93,7 +93,9 @@ class MessageReactionsJvmTest {
         val rooms = DefaultRoomRepository(db)
         rooms.ensureRoomExists(room, RoomType.TEXT_CHANNEL, "marks")
         rooms.upsertMember(room, alice, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE)
+        seedAccess(db, room, alice)
         rooms.upsertMember(room, bob, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE)
+        seedAccess(db, room, bob)
         return DefaultMessageRepository(db)
     }
 
@@ -220,14 +222,14 @@ class MessageReactionsJvmTest {
         assertEquals(win(1, MarkOp.ADD), winnerOf(type = DagPayloadType.PIN, key = ""))
         assertEquals(emptyList(), messages.pinned(), "an unjudged pin does not count")
 
-        messages.updateAuthorization(listOf(id(1)), MessageAuthorization.VALID)
+        messages.updateAuthorizationNow(listOf(id(1)), MessageAuthorization.VALID)
         assertEquals(listOf(target), messages.pinned())
         assertEquals(
             listOf(MessageMark(target, DagPayloadType.PIN, "", alice)),
             messages.marksOf(room, listOf(target)),
         )
 
-        messages.updateAuthorization(listOf(id(1)), MessageAuthorization.INVALID)
+        messages.updateAuthorizationNow(listOf(id(1)), MessageAuthorization.INVALID)
         assertEquals(null, winnerOf(type = DagPayloadType.PIN, key = ""))
         assertEquals(emptyList(), messages.pinned())
     }
@@ -238,10 +240,10 @@ class MessageReactionsJvmTest {
         messages.put(targetText())
         messages.put(pin(1, MarkOp.ADD))
         messages.put(pin(2, MarkOp.REMOVE, prev = listOf(1)))
-        messages.updateAuthorization(listOf(id(1)), MessageAuthorization.VALID)
+        messages.updateAuthorizationNow(listOf(id(1)), MessageAuthorization.VALID)
         assertEquals(emptyList(), messages.pinned())
 
-        messages.updateAuthorization(listOf(id(2)), MessageAuthorization.INVALID)
+        messages.updateAuthorizationNow(listOf(id(2)), MessageAuthorization.INVALID)
 
         assertEquals(listOf(target), messages.pinned())
     }
@@ -252,7 +254,7 @@ class MessageReactionsJvmTest {
         messages.put(targetText())
         messages.put(pin(1, MarkOp.ADD))
         messages.put(pin(2, MarkOp.ADD, sender = bob))
-        messages.updateAuthorization(listOf(id(1), id(2)), MessageAuthorization.VALID)
+        messages.updateAuthorizationNow(listOf(id(1), id(2)), MessageAuthorization.VALID)
 
         assertEquals(listOf(target), messages.pinned())
         assertEquals(
@@ -268,7 +270,7 @@ class MessageReactionsJvmTest {
         messages.put(targetText())
         messages.put(pin(1, MarkOp.ADD))
         messages.put(pin(2, MarkOp.REMOVE, prev = listOf(1), sender = bob))
-        messages.updateAuthorization(listOf(id(1), id(2)), MessageAuthorization.VALID)
+        messages.updateAuthorizationNow(listOf(id(1), id(2)), MessageAuthorization.VALID)
 
         assertEquals(emptyList(), messages.pinned())
         assertEquals(win(2, MarkOp.REMOVE), winnerOf(author = bob, type = DagPayloadType.PIN, key = ""))
@@ -280,7 +282,7 @@ class MessageReactionsJvmTest {
         val messages = openRepository()
         messages.put(targetText(), state = VerificationState.REJECTED)
         messages.put(pin(1, MarkOp.ADD))
-        messages.updateAuthorization(listOf(id(1)), MessageAuthorization.VALID)
+        messages.updateAuthorizationNow(listOf(id(1)), MessageAuthorization.VALID)
 
         assertEquals(emptyList(), messages.pinned())
     }
@@ -324,7 +326,7 @@ class MessageReactionsJvmTest {
         messages.put(reaction(3, MarkOp.ADD, sender = bob, on = otherTarget, key = "heart"))
         messages.put(pin(4, MarkOp.ADD))
         messages.put(pin(5, MarkOp.ADD, sender = bob))
-        messages.updateAuthorization(listOf(id(4), id(5)), MessageAuthorization.VALID)
+        messages.updateAuthorizationNow(listOf(id(4), id(5)), MessageAuthorization.VALID)
         val incremental = table()
         assertTrue(incremental.isNotEmpty())
 

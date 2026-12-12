@@ -122,13 +122,15 @@ private val avatarPalette: List<Pair<Long, Long>> = listOf(
     0xFFE91E63 to 0xFF8E1240,
 )
 
-private fun gradientFor(seed: String): Pair<Color, Color> {
+/** The gradient a generated icon of [seed] is painted with. */
+fun gradientFor(seed: String): Pair<Color, Color> {
     val idx = (seed.fold(0) { acc, c -> acc * 31 + c.code } and 0x7FFFFFFF) % avatarPalette.size
     val (a, b) = avatarPalette[idx]
     return Color(a) to Color(b)
 }
 
-private fun initialsOf(name: String): String {
+/** The first letters of the first two words of [name]; "?" when it has none. */
+fun initialsOf(name: String): String {
     val parts = name.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
     if (parts.isEmpty()) return "?"
     val first = parts.first().first().uppercaseChar()

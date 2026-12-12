@@ -149,6 +149,35 @@ class DefaultSyncCoordinatorTest {
     }
 
     @Test
+    fun requestFrontierSync_withCandidates_addsThemToFiledAndExistingRows() = runTest {
+        val coordinator = buildCoordinator()
+        val holder = AccountId("holder-account")
+        val later = AccountId("later-account")
+        val tip = MessageId(Uuid.random())
+
+        coordinator.requestFrontierSync(roomId, listOf(tip), candidates = setOf(holder))
+        assertEquals(listOf(localAccount, remoteAccount, holder), pendingRepo.all().single().candidateAccounts)
+
+        // A repeat re-triggers the same row and still accumulates (insert-if-absent).
+        coordinator.requestFrontierSync(roomId, listOf(tip), candidates = setOf(holder, later))
+        assertEquals(
+            listOf(localAccount, remoteAccount, holder, later),
+            pendingRepo.all().single().candidateAccounts,
+        )
+    }
+
+    @Test
+    fun requestFrontierSync_candidatesInUnknownRoom_mintRowWithoutSender() = runTest {
+        val coordinator = buildCoordinator()
+        val unknownRoom = RoomId(Uuid.random())
+        val holder = AccountId("holder-account")
+
+        coordinator.requestFrontierSync(unknownRoom, listOf(MessageId(Uuid.random())), candidates = setOf(holder))
+
+        assertEquals(listOf(holder), pendingRepo.all().single().candidateAccounts)
+    }
+
+    @Test
     fun requestFrontierSync_multipleMembers_allMembersAreCandidates() = runTest {
         // Own devices are valid sync candidates: the local account stays in.
         val thirdAccount = AccountId("third-account")

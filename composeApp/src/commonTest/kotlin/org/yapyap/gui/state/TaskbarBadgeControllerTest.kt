@@ -13,6 +13,7 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.SpaceId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Instant
@@ -21,7 +22,14 @@ import kotlin.uuid.Uuid
 @OptIn(ExperimentalCoroutinesApi::class)
 class TaskbarBadgeControllerTest {
     private val room =
-        RoomDetails(RoomId(Uuid.random()), "General", RoomType.TEXT_CHANNEL, emptyList(), hasNewerContent = false)
+        RoomDetails(
+            RoomId(Uuid.random()),
+            "General",
+            RoomType.TEXT_CHANNEL,
+            emptyList(),
+            accessBits = emptySet(),
+            hasNewerContent = false
+        )
     private val someone = AccountId("someone")
 
     private class RecordingTaskbarBadge : TaskbarBadge {
@@ -54,35 +62,77 @@ class TaskbarBadgeControllerTest {
 
     @Test
     fun taskbarBadgeFor_noRooms_isNone() {
-        assertEquals(TaskbarBadgeState.None, taskbarBadgeFor(emptyList()))
+        assertEquals(TaskbarBadgeState.None, taskbarBadgeFor(emptyList(), emptyList()))
     }
 
     @Test
     fun taskbarBadgeFor_unreadOnly_isDot() {
-        assertEquals(TaskbarBadgeState.Dot, taskbarBadgeFor(listOf(item(unread = true))))
+        assertEquals(TaskbarBadgeState.Dot, taskbarBadgeFor(listOf(item(unread = true)), emptyList()))
     }
 
     @Test
     fun taskbarBadgeFor_mentionsInTwoRooms_countsBoth() {
         val items = listOf(item(unread = true, mention = true), item(mention = true), item())
-        assertEquals(TaskbarBadgeState.Count(2), taskbarBadgeFor(items))
+        assertEquals(TaskbarBadgeState.Count(2), taskbarBadgeFor(items, emptyList()))
     }
 
     @Test
     fun taskbarBadgeFor_mentionInMutedRoom_isIgnored() {
-        assertEquals(TaskbarBadgeState.None, taskbarBadgeFor(listOf(item(mention = true, muted = true))))
+        assertEquals(TaskbarBadgeState.None, taskbarBadgeFor(listOf(item(mention = true, muted = true)), emptyList()))
     }
 
     @Test
     fun taskbarBadgeFor_unreadInMutedRoom_isIgnored() {
-        assertEquals(TaskbarBadgeState.None, taskbarBadgeFor(listOf(item(unread = true, muted = true))))
+        assertEquals(TaskbarBadgeState.None, taskbarBadgeFor(listOf(item(unread = true, muted = true)), emptyList()))
+    }
+
+    private fun spaceRoom(
+        unread: Boolean = false,
+        mention: Boolean = false,
+        muted: Boolean = false,
+        hidden: Boolean = false
+    ) =
+        SpaceRoomItem(
+            SpaceId(RoomId(Uuid.random())),
+            item(unread, mention, muted),
+            roomAccess(emptySet(), archived = false),
+            hidden
+        )
+
+    @Test
+    fun taskbarBadgeFor_unreadSpaceRoom_isDot() {
+        assertEquals(TaskbarBadgeState.Dot, taskbarBadgeFor(emptyList(), listOf(spaceRoom(unread = true))))
+    }
+
+    @Test
+    fun taskbarBadgeFor_mentionInSpaceRoomAndStandaloneRoom_countsBoth() {
+        assertEquals(
+            TaskbarBadgeState.Count(2),
+            taskbarBadgeFor(listOf(item(mention = true)), listOf(spaceRoom(mention = true)))
+        )
+    }
+
+    @Test
+    fun taskbarBadgeFor_unreadInMutedSpaceRoom_isIgnored() {
+        assertEquals(
+            TaskbarBadgeState.None,
+            taskbarBadgeFor(emptyList(), listOf(spaceRoom(unread = true, muted = true)))
+        )
+    }
+
+    @Test
+    fun taskbarBadgeFor_mentionInHiddenSpaceRoom_isIgnored() {
+        assertEquals(
+            TaskbarBadgeState.None,
+            taskbarBadgeFor(emptyList(), listOf(spaceRoom(mention = true, hidden = true)))
+        )
     }
 
     @Test
     fun start_showsEachDistinctStateAndClearsWhenCancelled() = runTest {
         val items = MutableStateFlow<List<RoomListItem>>(emptyList())
         val badge = RecordingTaskbarBadge()
-        TaskbarBadgeController(backgroundScope, items, badge).start()
+        TaskbarBadgeController(backgroundScope, items, MutableStateFlow(emptyList()), badge).start()
         runCurrent()
         items.value = listOf(item(unread = true))
         runCurrent()

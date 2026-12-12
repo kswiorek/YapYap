@@ -67,7 +67,7 @@ import yapyap.composeapp.generated.resources.roomlist_unsupported
 private const val PREVIEW_MAX_CHARS = 80
 private const val SEARCH_FIELD_BG_ALPHA = 0.4f
 
-/** The room list pane: search entry, header with a new-room button, and one row per room. */
+/** The Home room list pane: search entry, then the standalone rooms under a header with a new-room button. */
 @Composable
 fun RoomList(
     items: List<RoomListItem>,
@@ -101,39 +101,45 @@ fun RoomList(
                 style = yapType.bodySm.copy(color = colors.textMuted),
             )
         }
-        Row(
-            Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BasicText(
-                stringResource(Res.string.roomlist_dm).uppercase(),
-                style = yapType.headingXs.copy(color = colors.textMuted),
-                modifier = Modifier.weight(1f),
-            )
-            YapIconButton(
-                FontAwesomeIcons.Solid.Plus,
-                stringResource(Res.string.desc_new_room),
-                onNewRoom,
-                size = 16.dp,
-                tint = colors.textMuted,
-                padding = 4.dp,
-            )
-        }
-        if (items.isEmpty()) {
-            BasicText(
-                stringResource(Res.string.roomlist_empty_title),
-                style = yapType.headingSm.copy(color = colors.textSubtle),
-                modifier = Modifier.padding(16.dp),
-            )
-            YapButton(
-                stringResource(Res.string.roomlist_empty_action),
-                onClick = onNewRoom,
-                variant = YapButtonVariant.Secondary,
-                modifier = Modifier.padding(horizontal = 8.dp),
-                icon = FontAwesomeIcons.Solid.Plus,
-            )
-        } else {
-            LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+        LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+            item(key = "dm-header") {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BasicText(
+                        stringResource(Res.string.roomlist_dm).uppercase(),
+                        style = yapType.headingXs.copy(color = colors.textMuted),
+                        modifier = Modifier.weight(1f),
+                    )
+                    YapIconButton(
+                        FontAwesomeIcons.Solid.Plus,
+                        stringResource(Res.string.desc_new_room),
+                        onNewRoom,
+                        size = 16.dp,
+                        tint = colors.textMuted,
+                        padding = 4.dp,
+                    )
+                }
+            }
+            if (items.isEmpty()) {
+                item(key = "dm-empty") {
+                    Column {
+                        BasicText(
+                            stringResource(Res.string.roomlist_empty_title),
+                            style = yapType.headingSm.copy(color = colors.textSubtle),
+                            modifier = Modifier.padding(16.dp),
+                        )
+                        YapButton(
+                            stringResource(Res.string.roomlist_empty_action),
+                            onClick = onNewRoom,
+                            variant = YapButtonVariant.Secondary,
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                            icon = FontAwesomeIcons.Solid.Plus,
+                        )
+                    }
+                }
+            } else {
                 items(items, key = { roomKey(it.details.roomId) }) { item ->
                     RoomRow(
                         item = item,

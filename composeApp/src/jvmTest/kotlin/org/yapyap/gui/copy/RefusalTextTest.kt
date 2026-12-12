@@ -7,6 +7,7 @@ import org.yapyap.orchestrator.runtime.onboarding.InviteDefect
 import org.yapyap.orchestrator.runtime.onboarding.SponsorRefusal
 import org.yapyap.orchestrator.runtime.room.CreateRoomRefusal
 import org.yapyap.orchestrator.runtime.room.RoomEventRefusal
+import org.yapyap.orchestrator.runtime.space.SpaceEventRefusal
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -44,8 +45,31 @@ class RefusalTextTest {
             RoomEventRefusal.UnknownMember,
             RoomEventRefusal.InvalidSuccessor,
             RoomEventRefusal.OwnerIrrevocable,
+            RoomEventRefusal.SpaceRoom,
             RoomEventRefusal.NotReady,
         ).forEach { assertTrue(RefusalText.roomEvent(it).isNotBlank(), "$it") }
+    }
+
+    @Test
+    fun space_everyRefusal_hasText() = runTest {
+        listOf(
+            SpaceEventRefusal.SpaceNotFound,
+            SpaceEventRefusal.RoomNotFound,
+            SpaceEventRefusal.NotMember,
+            SpaceEventRefusal.Banned,
+            SpaceEventRefusal.NotAdmin,
+            SpaceEventRefusal.NotOwner,
+            SpaceEventRefusal.UnknownAccount,
+            SpaceEventRefusal.TargetNotEligible,
+            SpaceEventRefusal.OwnerIrrevocable,
+            SpaceEventRefusal.InvalidSuccessor,
+            SpaceEventRefusal.InvalidName,
+            SpaceEventRefusal.InvalidMetadata,
+            SpaceEventRefusal.InvalidRoomType,
+            SpaceEventRefusal.SpaceClosed,
+            SpaceEventRefusal.OfferNotFound,
+            SpaceEventRefusal.HistoryIncomplete,
+        ).forEach { assertTrue(RefusalText.space(it).isNotBlank(), "$it") }
     }
 
     @Test

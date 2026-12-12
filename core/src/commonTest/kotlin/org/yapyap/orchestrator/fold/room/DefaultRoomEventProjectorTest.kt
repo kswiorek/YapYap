@@ -4,19 +4,31 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.yapyap.crypto.primitives.DefaultCryptoProvider
+import org.yapyap.orchestrator.OrchestratorConfig
+import org.yapyap.orchestrator.dag.DagEngine
 import org.yapyap.orchestrator.dag.IngestResult
 import org.yapyap.orchestrator.dag.MessageAuthorization
+import org.yapyap.orchestrator.dag.MessageDraft
+import org.yapyap.orchestrator.dag.RoomCreatedDraft
 import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.dag.VerificationStateChange
+import org.yapyap.orchestrator.file.MediaPush
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.fold.global.IdentityStateChange
+import org.yapyap.orchestrator.metadata.MetadataSubject
 import org.yapyap.orchestrator.store.Room
 import org.yapyap.orchestrator.store.RoomMember
 import org.yapyap.orchestrator.store.RoomRepository
+import org.yapyap.orchestrator.store.RoomSettings
+import org.yapyap.orchestrator.sync.SyncCoordinator
+import org.yapyap.protocol.AccessBit
+import org.yapyap.protocol.AccessBits
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.AccountRole
 import org.yapyap.protocol.DeviceType
@@ -27,24 +39,35 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.SpaceId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.DagPayload
-import org.yapyap.protocol.envelopes.MarkOp
 import org.yapyap.protocol.envelopes.Invite
+import org.yapyap.protocol.envelopes.MarkOp
 import org.yapyap.protocol.envelopes.MediaEntry
+import org.yapyap.protocol.envelopes.MediaRef
+import org.yapyap.protocol.envelopes.MetadataBounds
 import org.yapyap.protocol.envelopes.MetadataEntry
 import org.yapyap.protocol.envelopes.RecoveryRequest
 import org.yapyap.protocol.envelopes.RoomEventPayload
+import org.yapyap.protocol.envelopes.SettingEntry
+import org.yapyap.protocol.envelopes.SettingKeys
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.SignedPreKey
 import org.yapyap.routing.message.FakeInboundMessagePipeline
 import org.yapyap.routing.router.AccountPushReport
-import org.yapyap.testfixtures.FakeDagEngine
+import org.yapyap.testfixtures.FakeIdentityResolver
 import org.yapyap.testfixtures.FakeMessageRepository
+import org.yapyap.testfixtures.FakeMetadataRepository
+import org.yapyap.testfixtures.FakeSpaceRepository
 import org.yapyap.testfixtures.InMemoryIdentityStore
 import org.yapyap.testfixtures.NoopMessageCarrier
+import org.yapyap.testfixtures.RecordingOutgoingAttachments
+import org.yapyap.testfixtures.RecordingRoomFoldStore
+import org.yapyap.testfixtures.RoomFoldRowsSink
 import org.yapyap.testfixtures.epochSeconds
+import org.yapyap.testfixtures.fileIdOfName
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -74,8 +97,8 @@ private data class MemberCell(
 )
 
 /** Precise in-memory [RoomRepository]: rooms + full member rows for assertions. */
-private class RecordingRoomRepository : RoomRepository {
-    data class RoomCell(var name: String, var type: RoomType, var spaceId: String?)
+private class RecordingRoomRepository : RoomRepository, RoomFoldRowsSink {
+    data class RoomCell(var name: String, var type: RoomType, var spaceId: SpaceId?)
 
     val rooms = mutableMapOf<RoomId, RoomCell>()
     val members = mutableMapOf<Pair<RoomId, AccountId>, MemberCell>()
@@ -119,18 +142,40 @@ private class RecordingRoomRepository : RoomRepository {
         rooms.keys.filter { it != RoomId.GLOBAL }
 
     override suspend fun roomOf(roomId: RoomId): Room? =
-        rooms[roomId]?.let { Room(roomId, it.spaceId, it.type, it.name) }
+        rooms[roomId]?.let { Room(roomId, it.spaceId, it.type, it.name, RoomSettings.STANDALONE) }
 
-    override suspend fun mergeRoomFromGenesis(roomId: RoomId, name: String, type: RoomType, spaceId: String?) {
+    var settings: RoomSettings = RoomSettings.STANDALONE
+    var boundaries: Map<Pair<AccountId, AccessBit>, MessageId> = emptyMap()
+    val rows = mutableMapOf<Pair<RoomId, AccountId>, RoomMember>()
+
+    override suspend fun commitFold(
+        roomId: RoomId,
+        name: String,
+        type: RoomType,
+        spaceId: SpaceId?,
+        settings: RoomSettings,
+        members: Collection<RoomMember>,
+        boundaries: Map<Pair<AccountId, AccessBit>, MessageId>,
+    ) {
         val cell = rooms.getOrPut(roomId) { RoomCell(name, type, null) }
         cell.name = name
         cell.type = type
-        if (spaceId != null) cell.spaceId = spaceId
+        cell.spaceId = spaceId
+        this.settings = settings
+        this.boundaries = boundaries
+        this.members.keys.removeAll { it.first == roomId }
+        rows.keys.removeAll { it.first == roomId }
+        for (member in members) {
+            this.members[roomId to member.accountId] = MemberCell(member.role, member.status, member.removalNodeId)
+            rows[roomId to member.accountId] = member
+        }
     }
 
-    override suspend fun removeRoomMembersNotIn(roomId: RoomId, keep: Collection<AccountId>) {
-        members.keys.removeAll { (r, a) -> r == roomId && a !in keep }
-    }
+    override suspend fun boundariesOf(roomId: RoomId): Map<Pair<AccountId, AccessBit>, MessageId> = boundaries
+
+    override suspend fun roomsOfSpace(spaceId: SpaceId): List<Room> = error("not used")
+
+    override suspend fun controlRoomIds(): List<RoomId> = error("not used")
 }
 
 private class FakeGlobalEventProjector : GlobalEventProjector {
@@ -176,12 +221,108 @@ private class FakeRouter : NoopMessageCarrier() {
     }
 }
 
+/** Records the sync rows the projector asks for. */
+private class RecordingSyncCoordinator : SyncCoordinator {
+    data class Request(
+        val roomId: RoomId,
+        val tips: List<MessageId>,
+        val senderAccount: AccountId?,
+        val candidates: Set<AccountId>
+    )
+
+    val requests = mutableListOf<Request>()
+    val joinRequests = mutableListOf<Request>()
+
+    override fun start(scope: CoroutineScope) = Unit
+    override suspend fun stop() = Unit
+    override suspend fun refreshCandidatesFor(roomId: RoomId) = Unit
+    override suspend fun requestFrontierSync(
+        roomId: RoomId,
+        tips: List<MessageId>,
+        senderAccount: AccountId?,
+        candidates: Set<AccountId>,
+    ) {
+        requests += Request(roomId, tips, senderAccount, candidates)
+    }
+
+    override suspend fun requestJoinSync(roomId: RoomId, parents: List<MessageId>, candidates: Set<AccountId>) {
+        joinRequests += Request(roomId, parents, null, candidates)
+    }
+}
+
+/**
+ * Engine double that stores what the projector appends into [messages], authored by [ROwner]: chained nodes
+ * hang off the room frontier, a join keeps the parents it is given and is stored as an orphan.
+ */
+private class StoringDagEngine(private val messages: FakeMessageRepository) : DagEngine {
+    private val changes = MutableSharedFlow<VerificationStateChange>(extraBufferCapacity = 64)
+    override val verificationStateChanges: Flow<VerificationStateChange> = changes.asSharedFlow()
+    var tick = 5_000L
+
+    private fun payloadOf(roomId: RoomId, prevIds: List<MessageId>, event: RoomEventPayload) = DagPayload.RoomEvent(
+        messageId = MessageId(Uuid.random()),
+        roomId = roomId,
+        senderAccountId = ROwner,
+        authorDeviceId = RDevice,
+        prevIds = prevIds,
+        createdAt = epochSeconds(tick++),
+        eventBytes = event.encode(),
+        authorSignature = byteArrayOf(0x01),
+    )
+
+    fun emitChange(change: VerificationStateChange) {
+        changes.tryEmit(change)
+    }
+
+    override suspend fun append(roomId: RoomId, draft: MessageDraft): DagPayload {
+        val prev = messages.findRoomFrontier(roomId).map { it.payload.messageId }
+        val payload = when (draft) {
+            is MessageDraft.RoomEvent -> payloadOf(roomId, prev, draft.event)
+            is MessageDraft.Pin -> DagPayload.Pin(
+                MessageId(Uuid.random()), roomId, ROwner, RDevice, prev, epochSeconds(tick++), draft.target, draft.op,
+                authorSignature = byteArrayOf(0x01),
+            )
+
+            else -> error("not used")
+        }
+        messages.insert(payload, false, true, VerificationState.VERIFIED)
+        return payload
+    }
+
+    override suspend fun createRoom(draft: RoomCreatedDraft): DagPayload.RoomEvent {
+        val event = RoomEventPayload.RoomCreated(
+            draft.memberAccountIds.toList(), draft.roomName, draft.roomType, draft.spaceId,
+            draft.owner, draft.settings, draft.bans,
+        )
+        val payload = payloadOf(RoomId(Uuid.random()), emptyList(), event)
+        messages.insert(payload, false, true, VerificationState.VERIFIED)
+        return payload
+    }
+
+    override suspend fun appendJoin(roomId: RoomId, parents: List<MessageId>): DagPayload.RoomEvent {
+        val payload = payloadOf(roomId, parents, RoomEventPayload.MemberJoin())
+        val held = parents.all { messages.findById(it) != null }
+        messages.insert(payload, !held, held, VerificationState.VERIFIED)
+        return payload
+    }
+
+    override suspend fun ingest(payload: DagPayload): IngestResult? = error("not used")
+    override suspend fun reverifyPendingFor(deviceId: PeerId): List<VerificationStateChange> = error("not used")
+    override suspend fun reverifyAllPending(): List<VerificationStateChange> = error("not used")
+    override suspend fun reverifyAllUnsupported(): List<VerificationStateChange> = emptyList()
+}
+
 private class Harness {
     val messageRepo = FakeMessageRepository()
     val roomRepo = RecordingRoomRepository()
     val identityRepo = InMemoryIdentityStore()
     val pipeline = FakeInboundMessagePipeline()
-    val dagEngine = FakeDagEngine()
+    val dagEngine = StoringDagEngine(messageRepo)
+    val spaceRepo = FakeSpaceRepository()
+    val metadataRepo = FakeMetadataRepository()
+    val sync = RecordingSyncCoordinator()
+    val attachments = RecordingOutgoingAttachments()
+    val localIdentity = FakeIdentityResolver(ROwner, RDevice)
     val globalProjector = FakeGlobalEventProjector()
     val router = FakeRouter()
     val seen = mutableListOf<RoomStateChange>()
@@ -191,8 +332,14 @@ private class Harness {
         globalEventProjector = globalProjector,
         messageRepository = messageRepo,
         roomRepository = roomRepo,
+        foldStore = RecordingRoomFoldStore(roomRepo, spaceRepo, metadataRepo, messageRepo),
         identityReader = identityRepo,
+        localIdentity = localIdentity,
+        cryptoProvider = DefaultCryptoProvider(),
         messageCarrier = router,
+        syncCoordinator = sync,
+        mediaPush = MediaPush(attachments, roomRepo, localIdentity),
+        config = MutableStateFlow(OrchestratorConfig()),
     )
     private var tick = 1000L
 
@@ -201,6 +348,20 @@ private class Harness {
         // and the boot sweep commits (unlike the global tier's silent baseline).
         scope.launch { projector.stateChanges.collect { seen.add(it) } }
         projector.start(scope)
+    }
+
+    /** A booted room owned by [ROwner] with [members], returning its id. */
+    suspend fun bootedRoom(
+        members: List<AccountId>,
+        scope: CoroutineScope,
+        event: RoomEventPayload.RoomCreated = roomCreated(members = members),
+    ): RoomId {
+        val room = RoomId(Uuid.random())
+        roomRepo.ensureRoomExists(room, RoomType.UNKNOWN, "")
+        known(ROwner, RAdmin, RMember, ROutsider)
+        store(roomEvent(room, ROwner, emptyList(), event))
+        startIn(scope)
+        return room
     }
 
     fun roomEvent(
@@ -265,7 +426,7 @@ private class Harness {
     }
 
     fun triggerReverify(messageId: MessageId, roomId: RoomId) {
-        dagEngine.emit(
+        dagEngine.emitChange(
             VerificationStateChange(messageId, roomId, VerificationState.PENDING, VerificationState.VERIFIED),
         )
     }
@@ -359,9 +520,10 @@ class DefaultRoomEventProjectorTest {
             MemberCell(RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),
             h.roomRepo.members[room to ROutsider],
         )
-        assertEquals(2, h.seen.size)
+        assertEquals(3, h.seen.size)
         assertEquals(RoomStateChange.RoomCommitted(room, "room", RoomType.TEXT_CHANNEL), h.seen[0])
         assertEquals(RoomStateChange.MemberAdded(room, ROutsider), h.seen[1])
+        assertEquals(RoomStateChange.AccessChanged(room), h.seen[2])
         // Only the engine's own promotion changed; the projector wrote nothing.
         val after = h.flagSnapshot()
         assertEquals(before + (add.messageId to (VerificationState.VERIFIED to true)), after)
@@ -427,8 +589,9 @@ class DefaultRoomEventProjectorTest {
             MemberCell(RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, remove.messageId),
             h.roomRepo.members[room to RMember],
         )
-        assertEquals(1, h.seen.size)
+        assertEquals(2, h.seen.size)
         assertEquals(RoomStateChange.MemberRemoved(room, RMember), h.seen[0])
+        assertEquals(RoomStateChange.AccessChanged(room), h.seen[1])
     }
 
     @Test
@@ -461,8 +624,9 @@ class DefaultRoomEventProjectorTest {
             MemberCell(RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),
             h.roomRepo.members[room to RMember],
         )
-        assertEquals(1, h.seen.size)
+        assertEquals(2, h.seen.size)
         assertEquals(RoomStateChange.MemberAdded(room, RMember), h.seen[0])
+        assertEquals(RoomStateChange.AccessChanged(room), h.seen[1])
     }
 
     @Test
@@ -495,9 +659,10 @@ class DefaultRoomEventProjectorTest {
             MemberCell(RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE),
             h.roomRepo.members[room to RAdmin],
         )
-        assertEquals(2, h.seen.size)
+        assertEquals(3, h.seen.size)
         assertEquals(RoomStateChange.MemberRemoved(room, ROwner), h.seen[0])
         assertEquals(RoomStateChange.MemberRoleChanged(room, RAdmin, RoomMemberRole.OWNER), h.seen[1])
+        assertEquals(RoomStateChange.AccessChanged(room), h.seen[2])
     }
 
     @Test
@@ -525,9 +690,10 @@ class DefaultRoomEventProjectorTest {
             MemberCell(RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),
             h.roomRepo.members[room to RMember],
         )
-        assertEquals(2, h.seen.size)
+        assertEquals(3, h.seen.size)
         assertEquals(RoomStateChange.RoomCommitted(room, "room", RoomType.TEXT_CHANNEL), h.seen[0])
         assertEquals(RoomStateChange.MemberAdded(room, RMember), h.seen[1])
+        assertEquals(RoomStateChange.AccessChanged(room), h.seen[2])
     }
 
     @Test
@@ -555,8 +721,10 @@ class DefaultRoomEventProjectorTest {
         h.triggerIngest(addA)
         runCurrent()
 
-        assertEquals(1, h.seen.size)
-        assertEquals(RoomStateChange.MemberAdded(roomA, ROutsider), h.seen[0])
+        assertEquals(
+            listOf(RoomStateChange.MemberAdded(roomA, ROutsider), RoomStateChange.AccessChanged(roomA)),
+            h.seen,
+        )
         assertNull(h.roomRepo.members[roomB to ROutsider])
     }
 
@@ -573,5 +741,253 @@ class DefaultRoomEventProjectorTest {
         runCurrent()
 
         assertTrue(h.seen.isEmpty())
+    }
+
+    private fun eventOf(payload: DagPayload): RoomEventPayload = (payload as DagPayload.RoomEvent).decodeEvent()
+
+
+    @Test
+    fun genesis_settingsAndBans_areCommitted() = runTest {
+        val h = Harness()
+        val created = RoomEventPayload.RoomCreated(
+            listOf(RMember), "room", RoomType.TEXT_CHANNEL, null,
+            settings = listOf(SettingEntry(SettingKeys.DEFAULT_BITS, AccessBits.of(setOf(AccessBit.WRITE)).toHex())),
+            bans = listOf(ROutsider),
+        )
+        val room = h.bootedRoom(listOf(RMember), backgroundScope, created)
+        runCurrent()
+
+        assertEquals(setOf(AccessBit.WRITE), h.roomRepo.settings.defaultBits)
+        assertEquals(RoomMemberStatus.BANNED, h.roomRepo.members[room to ROutsider]?.status)
+        // A banned row that never was ACTIVE announces nothing.
+        assertEquals(
+            listOf<RoomStateChange>(RoomStateChange.RoomCommitted(room, "room", RoomType.TEXT_CHANNEL)),
+            h.seen
+        )
+    }
+
+    @Test
+    fun publishSetAccess_commitsExtraBitsAndSignalsAccessChanged() = runTest {
+        val h = Harness()
+        val room = h.bootedRoom(listOf(RMember), backgroundScope)
+        runCurrent()
+        h.seen.clear()
+        val cause = MessageId(Uuid.random())
+
+        val id = h.projector.publishSetAccess(room, RMember, setOf(AccessBit.PIN), cause)
+
+        val row = h.roomRepo.rows.getValue(room to RMember)
+        assertEquals(setOf(AccessBit.PIN), row.extraBits)
+        assertTrue(AccessBit.PIN in row.accessBits)
+        assertEquals(cause, row.causeNodeId)
+        assertEquals(listOf<RoomStateChange>(RoomStateChange.AccessChanged(room)), h.seen)
+        val event = eventOf(h.messageRepo.byId.getValue(id).payload) as RoomEventPayload.SetAccess
+        assertEquals(RMember, event.target)
+        assertEquals(cause, event.cause)
+    }
+
+    @Test
+    fun publishMemberInvite_commitsInvitedRow_withoutPushingToTheInvitee() = runTest {
+        val h = Harness()
+        val room = h.bootedRoom(listOf(RAdmin), backgroundScope)
+        runCurrent()
+        h.seen.clear()
+        val cause = MessageId(Uuid.random())
+
+        val id = h.projector.publishMemberInvite(room, ROutsider, cause)
+
+        assertEquals(RoomMemberStatus.INVITED, h.roomRepo.members[room to ROutsider]?.status)
+        assertTrue(h.router.sent.none { it.first == ROutsider })
+        assertTrue(h.router.sent.any { it.first == RAdmin && it.second.messageId == id })
+        assertEquals(cause, (eventOf(h.messageRepo.byId.getValue(id).payload) as RoomEventPayload.MemberInvite).cause)
+        assertTrue(h.seen.none { it is RoomStateChange.MemberAdded || it is RoomStateChange.MemberRemoved })
+    }
+
+    @Test
+    fun publishMemberBan_commitsBannedRow_andPushesTheNodeToTheTarget() = runTest {
+        val h = Harness()
+        val room = h.bootedRoom(listOf(RMember), backgroundScope)
+        runCurrent()
+        h.seen.clear()
+
+        val id = h.projector.publishMemberBan(room, RMember)
+
+        val row = h.roomRepo.rows.getValue(room to RMember)
+        assertEquals(RoomMemberStatus.BANNED, row.status)
+        assertEquals(id, row.removalNodeId)
+        assertTrue(h.router.sent.any { it.first == RMember && it.second.messageId == id })
+        assertTrue(h.seen.contains(RoomStateChange.MemberRemoved(room, RMember)))
+        assertTrue(h.seen.contains(RoomStateChange.AccessChanged(room)))
+    }
+
+    @Test
+    fun publishHelpers_appendTheirEventWithTheCause() = runTest {
+        val h = Harness()
+        val room = h.bootedRoom(listOf(RMember), backgroundScope)
+        runCurrent()
+        val cause = MessageId(Uuid.random())
+
+        val events = listOf(
+            h.projector.publishMemberAdd(room, ROutsider, cause),
+            h.projector.publishAddAdmin(room, RMember, cause),
+            h.projector.publishRemoveAdmin(room, RMember, cause),
+            h.projector.publishMemberRemove(room, ROutsider, null, cause),
+            h.projector.publishMemberUnban(room, ROutsider, cause),
+            h.projector.publishSetting(room, SettingEntry(SettingKeys.ARCHIVED, SettingKeys.ARCHIVED_TRUE), cause),
+        ).map { eventOf(h.messageRepo.byId.getValue(it).payload) }
+
+        assertEquals(RoomEventPayload.MemberAdd(ROutsider, cause), events[0])
+        assertEquals(RoomEventPayload.AddAdmin(RMember, cause), events[1])
+        assertEquals(RoomEventPayload.RemoveAdmin(RMember, cause), events[2])
+        assertEquals(RoomEventPayload.MemberRemove(ROutsider, null, cause), events[3])
+        assertEquals(RoomEventPayload.MemberUnban(ROutsider, cause), events[4])
+        assertEquals(RoomEventPayload.SettingSet(SettingKeys.ARCHIVED, SettingKeys.ARCHIVED_TRUE, cause), events[5])
+    }
+
+    @Test
+    fun publishMemberJoin_pushesToCandidatesAndAsksTheHistoryAtOnce() = runTest {
+        val h = Harness()
+        h.known(ROwner, RAdmin, RMember)
+        val room = RoomId(Uuid.random())
+        h.roomRepo.ensureRoomExists(room, RoomType.UNKNOWN, "")
+        val parents = listOf(MessageId(Uuid.random()), MessageId(Uuid.random()))
+
+        val id = h.projector.publishMemberJoin(room, parents, setOf(RAdmin, RMember))
+
+        val stored = h.messageRepo.byId.getValue(id)
+        assertTrue(stored.isOrphaned)
+        assertEquals(parents, stored.payload.prevIds)
+        assertEquals(
+            setOf(RAdmin, RMember),
+            h.router.sent.filter { it.second.messageId == id }.map { it.first }.toSet()
+        )
+        assertEquals(
+            listOf(RecordingSyncCoordinator.Request(room, parents, null, setOf(RAdmin, RMember))),
+            h.sync.joinRequests,
+        )
+        assertTrue(h.sync.requests.isEmpty())
+        // The orphan has no genesis: nothing is committed.
+        assertNull(h.roomRepo.rooms[room]?.takeIf { it.type != RoomType.UNKNOWN })
+    }
+
+    @Test
+    fun publishControlJoin_pushesToCandidatesAndLeavesTheSyncAsBackup() = runTest {
+        val h = Harness()
+        h.known(ROwner, RAdmin, RMember)
+        val space = SpaceId(RoomId(Uuid.random()))
+        h.roomRepo.ensureRoomExists(space.roomId, RoomType.UNKNOWN, "")
+        val parents = listOf(MessageId(Uuid.random()))
+
+        val id = h.projector.publishControlJoin(space, parents, setOf(RAdmin))
+
+        assertEquals(setOf(RAdmin), h.router.sent.filter { it.second.messageId == id }.map { it.first }.toSet())
+        assertEquals(
+            listOf(RecordingSyncCoordinator.Request(space.roomId, parents, null, setOf(RAdmin))),
+            h.sync.requests
+        )
+        assertTrue(h.sync.joinRequests.isEmpty())
+    }
+
+    private fun avatar(name: String) = MediaEntry(
+        MetadataBounds.AVATAR_KEY,
+        MediaRef(fileIdOfName(name), "image/png", 10, null),
+    )
+
+    @Test
+    fun controlRoom_commitsCatalogAndMetadataPerSubject() = runTest {
+        val h = Harness()
+        val space = RoomId(Uuid.random())
+        val linked = RoomId(Uuid.random())
+        h.roomRepo.ensureRoomExists(space, RoomType.UNKNOWN, "")
+        h.known(ROwner, RAdmin)
+        val genesis = h.roomEvent(
+            space, ROwner, emptyList(),
+            RoomEventPayload.RoomCreated(listOf(RAdmin), "space", RoomType.SPACE_CONTROL, null),
+        )
+        h.store(genesis)
+        val meta = h.roomEvent(
+            space, ROwner, listOf(genesis.messageId),
+            RoomEventPayload.SpaceMetadataSet(
+                listOf(MetadataEntry(MetadataBounds.NAME_KEY, "Space"), MetadataEntry("topic", "t")),
+                listOf(avatar("space")),
+            ),
+        )
+        h.store(meta)
+        val link = h.roomEvent(
+            space, ROwner, listOf(meta.messageId),
+            RoomEventPayload.SpaceRoomLink(linked, RoomType.TEXT_CHANNEL),
+        )
+        h.store(link)
+        h.store(
+            h.roomEvent(
+                space, ROwner, listOf(link.messageId),
+                RoomEventPayload.SpaceRoomMetadataSet(
+                    linked, listOf(MetadataEntry(MetadataBounds.NAME_KEY, "general")), listOf(avatar("general")),
+                ),
+            ),
+        )
+        h.startIn(backgroundScope)
+        runCurrent()
+
+        val spaceId = SpaceId(space)
+        assertEquals(RoomType.SPACE_CONTROL, h.roomRepo.rooms[space]?.type)
+        assertEquals(mapOf(linked to RoomType.TEXT_CHANNEL), h.spaceRepo.catalogs.getValue(spaceId).links)
+        assertEquals(
+            setOf("name", "topic"),
+            h.metadataRepo.entriesOf(MetadataSubject.Space(spaceId)).map { it.key }.toSet(),
+        )
+        val spaceMedia = h.metadataRepo.mediaOf(MetadataSubject.Space(spaceId)).single()
+        assertEquals(space, spaceMedia.scopeRoom)
+        assertEquals(
+            listOf(MetadataEntry("name", "general")),
+            h.metadataRepo.entriesOf(MetadataSubject.Room(linked)),
+        )
+        assertEquals(space, h.metadataRepo.mediaOf(MetadataSubject.Room(linked)).single().scopeRoom)
+        // The boot baseline is silent.
+        assertEquals(
+            listOf<RoomStateChange>(RoomStateChange.RoomCommitted(space, "space", RoomType.SPACE_CONTROL)),
+            h.seen
+        )
+
+        // A later metadata publish changes the space.
+        h.seen.clear()
+        h.projector.publishSpaceMetadata(spaceId, listOf(MetadataEntry("topic", null)), emptyList())
+        assertEquals(listOf("name"), h.metadataRepo.entriesOf(MetadataSubject.Space(spaceId)).map { it.key })
+        assertTrue(h.seen.contains(RoomStateChange.SpaceChanged(spaceId)))
+    }
+
+    @Test
+    fun publishSpaceMetadata_pushesChangedHotMediaToTheControlRoomMembers() = runTest {
+        val h = Harness()
+        val space = h.bootedRoom(
+            listOf(RAdmin), backgroundScope,
+            RoomEventPayload.RoomCreated(listOf(RAdmin), "space", RoomType.SPACE_CONTROL, null),
+        )
+        runCurrent()
+        val entry = avatar("pushed")
+        // A control room ignores adds: the admin joins on an invite.
+        val invite = h.projector.publishMemberInvite(space, RAdmin)
+        val join = h.roomEvent(space, RAdmin, listOf(invite), RoomEventPayload.MemberJoin())
+        h.store(join)
+        h.triggerIngest(join)
+        runCurrent()
+
+        h.projector.publishSpaceMetadata(SpaceId(space), emptyList(), listOf(entry))
+
+        assertEquals(listOf(requireNotNull(entry.ref).fileId to RAdmin), h.attachments.pushes)
+    }
+
+    @Test
+    fun publishSpaceCreated_createsAControlRoomWithTheAuthorAsOnlyMember() = runTest {
+        val h = Harness()
+        h.known(ROwner)
+        h.startIn(backgroundScope)
+        runCurrent()
+
+        val spaceId = h.projector.publishSpaceCreated("My space")
+
+        assertEquals(RoomType.SPACE_CONTROL, h.roomRepo.rooms[spaceId.roomId]?.type)
+        assertEquals(listOf(ROwner), h.roomRepo.membersOfRoom(spaceId.roomId))
+        assertTrue(h.spaceRepo.catalogs.containsKey(spaceId))
     }
 }

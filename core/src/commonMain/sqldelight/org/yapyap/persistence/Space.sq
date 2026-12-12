@@ -1,0 +1,103 @@
+import kotlin.Boolean;
+import kotlin.time.Instant;
+import org.yapyap.protocol.AccountId;
+import org.yapyap.protocol.RoleId;
+import org.yapyap.protocol.RoomId;
+import org.yapyap.protocol.RoomType;
+import org.yapyap.protocol.SpaceId;
+
+-- Space tables (docs/spaces/spaces.md R14, §C.2), owned by the orchestrator. No foreign keys: a space
+-- is its control room, and these rows are projections of that room's fold (catalog) or device-local
+-- inbox state (offers).
+
+-- The catalog's room links: one row per room the space's control room lists. Replaced per space
+-- in the control room's fold commit.
+CREATE TABLE space_rooms (
+    space_id TEXT AS SpaceId NOT NULL,
+    room_id TEXT AS RoomId NOT NULL,
+    room_type TEXT AS RoomType NOT NULL,
+    archived_intent INTEGER AS Boolean NOT NULL DEFAULT 0,
+    PRIMARY KEY (space_id, room_id)
+);
+
+CREATE INDEX space_rooms_room_idx ON space_rooms(room_id);
+
+-- The catalog's per-role access: bits is an AccessBit mask.
+CREATE TABLE space_room_access (
+    space_id TEXT AS SpaceId NOT NULL,
+    room_id TEXT AS RoomId NOT NULL,
+    role_id TEXT AS RoleId NOT NULL,
+    bits INTEGER NOT NULL,
+    PRIMARY KEY (space_id, room_id, role_id)
+);
+
+-- Accounts that handed the space over (the link rule's pending-handover case, spaces.md §C.6).
+CREATE TABLE space_former_owners (
+    space_id TEXT AS SpaceId NOT NULL,
+    account_id TEXT AS AccountId NOT NULL,
+    PRIMARY KEY (space_id, account_id)
+);
+
+-- Device-local invitation offers (the space offer inbox). The three blobs are ByteWriter-encoded id lists.
+CREATE TABLE space_offers (
+    space_id TEXT AS SpaceId NOT NULL,
+    inviter_account_id TEXT AS AccountId NOT NULL,
+    control_parents BLOB NOT NULL,
+    room_parents BLOB NOT NULL,
+    candidates BLOB NOT NULL,
+    name_hint TEXT,
+    received_at INTEGER AS Instant NOT NULL,
+    PRIMARY KEY (space_id, inviter_account_id)
+);
+
+deleteCatalogLinks:
+DELETE FROM space_rooms WHERE space_id = :spaceId;
+
+insertCatalogLink:
+INSERT INTO space_rooms (space_id, room_id, room_type, archived_intent)
+VALUES (:spaceId, :roomId, :roomType, :archivedIntent);
+
+deleteFormerOwners:
+DELETE FROM space_former_owners WHERE space_id = :spaceId;
+
+insertFormerOwner:
+INSERT INTO space_former_owners (space_id, account_id) VALUES (:spaceId, :accountId);
+
+selectFormerOwners:
+SELECT account_id FROM space_former_owners WHERE space_id = :spaceId;
+
+deleteCatalogAccess:
+DELETE FROM space_room_access WHERE space_id = :spaceId;
+
+insertCatalogAccess:
+INSERT INTO space_room_access (space_id, room_id, role_id, bits)
+VALUES (:spaceId, :roomId, :roleId, :bits);
+
+selectCatalogLinks:
+SELECT room_id, room_type, archived_intent FROM space_rooms WHERE space_id = :spaceId;
+
+selectCatalogAccess:
+SELECT room_id, role_id, bits FROM space_room_access WHERE space_id = :spaceId;
+
+selectSpacesLinking:
+SELECT space_id FROM space_rooms WHERE room_id = :roomId;
+
+upsertOffer:
+INSERT OR REPLACE INTO space_offers (
+    space_id, inviter_account_id, control_parents, room_parents, candidates, name_hint, received_at
+) VALUES (:spaceId, :inviter, :controlParents, :roomParents, :candidates, :nameHint, :receivedAt);
+
+selectOffers:
+SELECT * FROM space_offers ORDER BY received_at, space_id, inviter_account_id;
+
+selectOffer:
+SELECT * FROM space_offers WHERE space_id = :spaceId AND inviter_account_id = :inviter;
+
+deleteOffer:
+DELETE FROM space_offers WHERE space_id = :spaceId AND inviter_account_id = :inviter;
+
+deleteOffersOfSpace:
+DELETE FROM space_offers WHERE space_id = :spaceId;
+
+deleteOffersReceivedBefore:
+DELETE FROM space_offers WHERE received_at < :receivedBefore;

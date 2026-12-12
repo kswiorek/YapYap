@@ -2,9 +2,11 @@ package org.yapyap.wiring
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.io.files.Path
 import org.yapyap.crypto.e2ee.CryptoPeerLocks
 import org.yapyap.crypto.e2ee.maintenance.CryptoMaintenance
@@ -46,6 +48,7 @@ import org.yapyap.orchestrator.file.receive.ReceivePaths
 import org.yapyap.orchestrator.fold.global.DefaultGlobalEventProjector
 import org.yapyap.orchestrator.fold.global.IdentityStateChange
 import org.yapyap.orchestrator.fold.room.DefaultRoomEventProjector
+import org.yapyap.orchestrator.fold.room.RoomStateChange
 import org.yapyap.orchestrator.maintenance.MaintenanceScheduler
 import org.yapyap.orchestrator.onboarding.DefaultOnboardingProvider
 import org.yapyap.orchestrator.onboarding.DefaultRecoveryResponder
@@ -54,12 +57,15 @@ import org.yapyap.orchestrator.pipeline.DefaultInboundMessagePipeline
 import org.yapyap.orchestrator.runtime.DefaultOrchestratorRuntime
 import org.yapyap.orchestrator.runtime.call.LocalCallState
 import org.yapyap.orchestrator.runtime.identity.SignedPreKeyPublisher
+import org.yapyap.orchestrator.space.DefaultSpaceOfferInbox
 import org.yapyap.orchestrator.store.DefaultCausalHoldRepository
 import org.yapyap.orchestrator.store.DefaultMessageDeliveryRepository
 import org.yapyap.orchestrator.store.DefaultMessageRepository
 import org.yapyap.orchestrator.store.DefaultMetadataRepository
 import org.yapyap.orchestrator.store.DefaultPendingSyncRepository
+import org.yapyap.orchestrator.store.DefaultRoomFoldStore
 import org.yapyap.orchestrator.store.DefaultRoomRepository
+import org.yapyap.orchestrator.store.DefaultSpaceRepository
 import org.yapyap.orchestrator.store.MessageReprojector
 import org.yapyap.orchestrator.sync.DefaultFrontierSnapshotProvider
 import org.yapyap.orchestrator.sync.DefaultRoomVisibility
@@ -158,6 +164,7 @@ internal class NodeGraph(
     private val deliveryRepository = DefaultMessageDeliveryRepository(database)
     private val causalHoldRepository = DefaultCausalHoldRepository(database)
     private val roomRepository = DefaultRoomRepository(database)
+    private val spaceRepository = DefaultSpaceRepository(database)
     private val pendingSyncRepository = DefaultPendingSyncRepository(database)
     private val deviceRoutes = DefaultDeviceRouteStore(database, identityStore)
     private val fileSealStore = DefaultFileSealStore(database)
@@ -254,6 +261,16 @@ internal class NodeGraph(
 
     private val localCallState = LocalCallState(roomRepository, clock, config.orchestratorConfig)
 
+    // Built before the router, which stores offers through it; only a full client takes offers (the runtime starts it).
+    private val spaceOfferInbox = DefaultSpaceOfferInbox(
+        spaceRepository = spaceRepository,
+        roomRepository = roomRepository,
+        identity = identityStore,
+        localIdentity = localIdentity,
+        config = config.orchestratorConfig,
+        clock = clock,
+    )
+
     private val router = DefaultRouter(
         ctx = routingContext,
         routes = deviceRoutes,
@@ -268,6 +285,7 @@ internal class NodeGraph(
             visibility = roomVisibility,
         ),
         frontierSnapshotProvider = DefaultFrontierSnapshotProvider(roomRepository, messageRepository, localDeviceId),
+        spaceOffers = spaceOfferInbox.takeIf { bootConfig.mode == NodeMode.FULL_CLIENT },
         callPresenceSnapshotProvider = localCallState,
         fileIngest = fileReceiveEngine,
         fileRequests = fileRequestSource,
@@ -344,16 +362,9 @@ internal class NodeGraph(
         config = config.orchestratorConfig,
     )
 
-    // Room membership plane: sole writer of chain-derived chat-room membership.
-    private val roomEventProjector = DefaultRoomEventProjector(
-        pipeline = pipeline,
-        dagEngine = dagEngine,
-        globalEventProjector = globalEventProjector,
-        messageRepository = messageRepository,
-        roomRepository = roomRepository,
-        identityReader = identityStore,
-        messageCarrier = router.messages,
-    )
+    // Room plane: sole writer of chain-derived room state (membership, access, space catalogs). Its change
+    // stream is built first because the sync coordinator it publishes through also consumes it.
+    private val roomStateChanges = MutableSharedFlow<RoomStateChange>(extraBufferCapacity = 64)
 
     private val syncCoordinator = DefaultSyncCoordinator(
         pipeline = pipeline,
@@ -361,9 +372,34 @@ internal class NodeGraph(
         messageRepository = messageRepository,
         pendingSyncRepository = pendingSyncRepository,
         messageCarrier = router.messages,
-        roomChanges = roomEventProjector.stateChanges,
+        roomChanges = roomStateChanges,
         identityChanges = globalEventProjector.stateChanges,
         orchestratorConfig = config.orchestratorConfig,
+    )
+
+    private val roomFoldStore = DefaultRoomFoldStore(
+        database = database,
+        rooms = roomRepository,
+        spaces = spaceRepository,
+        metadata = metadataRepository,
+        messages = messageRepository,
+    )
+
+    private val roomEventProjector = DefaultRoomEventProjector(
+        pipeline = pipeline,
+        dagEngine = dagEngine,
+        globalEventProjector = globalEventProjector,
+        messageRepository = messageRepository,
+        roomRepository = roomRepository,
+        foldStore = roomFoldStore,
+        identityReader = identityStore,
+        localIdentity = localIdentity,
+        cryptoProvider = crypto,
+        messageCarrier = router.messages,
+        syncCoordinator = syncCoordinator,
+        mediaPush = mediaPush,
+        config = config.orchestratorConfig,
+        changeStream = roomStateChanges,
     )
 
     // File pull trigger: when to ask for a file, through the router's file carrier.
@@ -378,9 +414,14 @@ internal class NodeGraph(
         receiveEvents = fileReceiveEngine.receiveEvents,
         config = config.orchestratorConfig,
         media = metadataRepository,
-        mediaChanges = globalEventProjector.stateChanges
-            .filterIsInstance<IdentityStateChange.AccountMetadataChanged>()
-            .map { },
+        mediaChanges = merge(
+            globalEventProjector.stateChanges
+                .filterIsInstance<IdentityStateChange.AccountMetadataChanged>()
+                .map { },
+            roomEventProjector.stateChanges
+                .filterIsInstance<RoomStateChange.SpaceChanged>()
+                .map { },
+        ),
         mediaMaxBytes = config.smallFileMaxBytes,
         clock = clock,
     )
@@ -452,7 +493,10 @@ internal class NodeGraph(
             cryptoProvider = crypto,
             globalEventProjector = globalEventProjector,
             roomEventProjector = roomEventProjector,
+            syncCoordinator = syncCoordinator,
             roomRepository = roomRepository,
+            spaceRepository = spaceRepository,
+            spaceOfferInbox = spaceOfferInbox,
             localDeviceType = bootConfig.localDeviceType,
             outgoingAttachments = outgoingAttachments,
             fileReceives = fileReceiveStore,

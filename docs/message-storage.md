@@ -143,8 +143,27 @@ pinned list is the renderable targets of its winning `PIN` `ADD` rows whose `aut
 query (`selectPinned`).
 
 Render predicate: marks never render as message rows (every renderable read excludes `REACTION` and `PIN`), and a node
-the room fold judged `INVALID` never renders (`authorization IS NULL OR 'VALID'`). The mark reads (the marks of a page's
-targets and the pinned list) apply the same member-era visibility to the winning node as the page read does.
+the room fold judged `INVALID` never renders (`authorization IS NULL OR 'VALID'`). Beyond that, visibility is per access
+bit and enforced in SQL ([`room events.md`](room%20events.md) §12; docs/spaces/spaces.md §C.2):
+
+- Each row requires one bit of its author, picked by payload type: `TEXT` needs `WRITE` (bit index 1), `CALL` needs
+  `READ`
+  (0), `REACTION` needs `REACT` (2); a `PIN` row is judged by the fold's `authorization` and needs `READ`.
+- The row renders iff the author's `ACTIVE` `room_members` row holds that bit (`access_bits & (1 << bit) != 0`), **or**
+  the row is in the ancestor closure of the author's boundary for that bit. The boundaries are the `removal_node_id` of
+  every non-`ACTIVE` row for `READ` (a `REMOVED` or `BANNED` row, or a former member invited again) and the
+  `room_access_boundaries` rows for the other bits, matched by bit index. Never held means no boundary, so hidden.
+- One recursive CTE over `message_parents`, seeded from both boundary sources and keyed by (account, bit), is repeated
+  in the eight renderable reads (the window pages in both directions, the call list, the thread pages and
+  summaries, `selectIsRenderable`, search) and in the two mark reads; each carries a `KEEP IN SYNC` comment, since
+  SQLDelight has no query fragments. A change of access or settings re-runs the open windows' mark reads (the room
+  fold's
+  `AccessChanged` signal).
+- Orphans from authors who lost the bit never render: the closure is rooted at a chainable boundary node, so only
+  ancestry-complete history is reachable from it. Orphans from authors who hold the bit still render.
+
+The mark reads (the marks of a page's targets and the pinned list) apply the same predicate to the winning node, and to
+the target, as the page read does.
 
 ## 5. Search
 
@@ -166,8 +185,9 @@ CREATE VIRTUAL TABLE message_fts USING fts5(
   `message_fts`; the displayed text is never touched.
 - User input is never passed to `MATCH` as FTS syntax: it is folded and split into terms at everything that is not a letter, digit or combining mark, each quoted and
   given a trailing `*`, joined with AND.
-- Results pass the same render-visibility predicate as the room pages (removed members only inside their member
-  era, rejected rows never; never-members never), per room, so hidden rows never leave the database. Rooms whose
+- Results pass the same render-visibility predicate as the room pages (per access bit: an author who lost a bit only
+  inside that bit's boundary closure, rejected rows never; never-holders never), per room, so hidden rows never leave
+  the database. Rooms whose
   genesis has not folded (`UNKNOWN`) are left out, as in the room list. Order: newest first, paged with the
   same `(created_at, message_id)` keyset cursor as the room pages, so a page never shifts as new messages arrive.
 - Only readable `TEXT` nodes have a row; events and unreadable nodes are not indexed. A new message is inserted
@@ -175,8 +195,8 @@ CREATE VIRTUAL TABLE message_fts USING fts5(
   `message_id` is `UNINDEXED` and a delete scans the table.
 - Input bounds: `limit` must be in `1..200` (SQLite reads a negative `LIMIT` as unbounded) and only the first 16
   terms of a query count, so one search cannot return or match without bound.
-- Cost: the member-era walk of the visibility rule covers only REMOVED members of rooms that hold a match, not every
-  removed member of every room.
+- Cost: the boundary walk of the visibility rule covers only the boundaries of rooms that hold a match, not every
+  boundary of every room.
 - Every platform's SQLite driver must provide FTS5 (desktop SQLCipher does; the Android and iOS drivers must be
   built with it) or the schema fails at open.
 - The index lives inside the SQLCipher database: plaintext exists only encrypted at rest.

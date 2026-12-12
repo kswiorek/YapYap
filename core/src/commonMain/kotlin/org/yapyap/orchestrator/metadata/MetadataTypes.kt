@@ -2,15 +2,16 @@ package org.yapyap.orchestrator.metadata
 
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.SpaceId
 import org.yapyap.protocol.envelopes.MediaRef
 
 /**
  * The stored kind of a metadata subject, public only because the generated SQLDelight code references it.
  * Stored by name: adding a value is a schema-visible change.
  */
-public enum class MetadataSubjectKind { ACCOUNT, ROOM }
+public enum class MetadataSubjectKind { ACCOUNT, ROOM, SPACE }
 
-/** Whose metadata a row set belongs to: an account (GLOBAL scope) or a room. */
+/** Whose metadata a row set belongs to: an account (GLOBAL scope), a room, or a space (scoped to its control room). */
 internal sealed interface MetadataSubject {
     val kind: MetadataSubjectKind
 
@@ -25,6 +26,11 @@ internal sealed interface MetadataSubject {
     data class Room(val roomId: RoomId) : MetadataSubject {
         override val kind: MetadataSubjectKind = MetadataSubjectKind.ROOM
         override val idString: String get() = roomId.value.toHexString()
+    }
+
+    data class Space(val spaceId: SpaceId) : MetadataSubject {
+        override val kind: MetadataSubjectKind = MetadataSubjectKind.SPACE
+        override val idString: String get() = spaceId.roomId.value.toHexString()
     }
 }
 

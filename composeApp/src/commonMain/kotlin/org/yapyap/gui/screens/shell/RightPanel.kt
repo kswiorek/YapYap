@@ -198,8 +198,9 @@ private fun MemberList(
                     id = m.accountId,
                     role = m.role,
                     isLocal = m.accountId == localId,
-                    manageable = canManage && m.accountId != localId,
-                    onManage = { onManage(m.accountId) },
+                    onClick = if (canManage && m.accountId != localId) {
+                        { onManage(m.accountId) }
+                    } else null,
                 )
             }
         }
@@ -209,7 +210,7 @@ private fun MemberList(
 private class MemberSection(val key: String, val title: StringResource, val members: List<RoomMemberView>)
 
 @Composable
-private fun SectionHeader(text: String) {
+fun SectionHeader(text: String) {
     BasicText(
         text,
         style = yapType.headingXs.copy(color = yapColors.textMuted),
@@ -217,14 +218,14 @@ private fun SectionHeader(text: String) {
     )
 }
 
+/** One member: avatar, name, availability and the role chip of [role] (none when null); clickable when [onClick] is set. */
 @Composable
-private fun MemberRow(
+fun MemberRow(
     view: AccountView?,
     id: AccountId,
-    role: RoomMemberRole,
+    role: RoomMemberRole?,
     isLocal: Boolean,
-    manageable: Boolean,
-    onManage: () -> Unit,
+    onClick: (() -> Unit)?,
 ) {
     val colors = yapColors
     val name = view?.displayName ?: stringResource(Res.string.room_unknown_user)
@@ -232,11 +233,11 @@ private fun MemberRow(
         Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(YapRadius.sm))
             .then(
-                if (manageable) {
-                    Modifier.clickable { onManage() }
-                        // Desktop right-click opens the same manage sheet;
+                if (onClick != null) {
+                    Modifier.clickable { onClick() }
+                        // Desktop right-click opens the same sheet;
                         // touch/long-press users get it via the left-click path.
-                        .secondaryClick(onManage)
+                        .secondaryClick(onClick)
                 } else Modifier
             )
             .padding(horizontal = 8.dp, vertical = 6.dp),
@@ -262,7 +263,7 @@ private fun MemberRow(
                 )
             }
         }
-        RoleChip(role)
+        role?.let { RoleChip(it) }
     }
 }
 

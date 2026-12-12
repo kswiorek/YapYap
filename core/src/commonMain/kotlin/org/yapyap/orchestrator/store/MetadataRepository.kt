@@ -11,6 +11,7 @@ import org.yapyap.persistence.databaseDispatcher
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.SpaceId
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MediaRef
 import org.yapyap.protocol.envelopes.MetadataBounds
@@ -57,7 +58,15 @@ internal class DefaultMetadataRepository(
         scopeRoom: RoomId,
         entries: List<MetadataEntry>,
         media: List<StoredMediaRef>,
-    ): Unit = withContext(dbDispatcher) {
+    ): Unit = withContext(dbDispatcher) { replaceNow(subject, scopeRoom, entries, media) }
+
+    /** [replace] on the calling database thread, joining the caller's transaction when there is one. */
+    fun replaceNow(
+        subject: MetadataSubject,
+        scopeRoom: RoomId,
+        entries: List<MetadataEntry>,
+        media: List<StoredMediaRef>,
+    ) {
         require(media.all { it.subject == subject && it.scopeRoom == scopeRoom }) {
             "media must belong to the replaced subject and scope room"
         }
@@ -122,6 +131,7 @@ internal class DefaultMetadataRepository(
     private fun subjectOf(kind: MetadataSubjectKind, id: String): MetadataSubject = when (kind) {
         MetadataSubjectKind.ACCOUNT -> MetadataSubject.Account(AccountId(id))
         MetadataSubjectKind.ROOM -> MetadataSubject.Room(RoomId(Uuid.parseHex(id)))
+        MetadataSubjectKind.SPACE -> MetadataSubject.Space(SpaceId(RoomId(Uuid.parseHex(id))))
     }
 
     /** Both dimensions or neither: a row with one of them is corrupt. */

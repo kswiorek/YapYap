@@ -383,12 +383,29 @@ space integration test is added (optional; WebRTC natives may be flaky).
 
 GUI docs as in A8, plus `docs/gui/04-screens.md`.
 
-- A space list in the sidebar, with the linked rooms the user is in grouped under it; voice rooms show the call
-  affordance and text rooms don't. Broken links are not shown.
+- Spaces live in the existing icon rail, Discord-style, under Home, Friends and Inbox: one icon per space (initials
+  until C3 brings avatars), an unread dot and mention badge summed over its rooms, then the add-space button. The
+  order is the user's: icons are dragged to reorder, and dropping one onto another makes a folder (a collapsed
+  folder shows a grid of its spaces, an expanded one lists them in a tinted column). Order and folders are a
+  device-local GUI preference, like mute and hide. When the icons outnumber the window, the space part of the rail
+  scrolls (wheel and drag, no visible scrollbar) while Home, Friends, Inbox and the add buttons stay put.
+- Clicking a space opens its view: the space pane replaces the room list (the space name on top, then the rooms in
+  default sections, text rooms then voice rooms, each collapsible; voice rooms show the call affordance and text
+  rooms don't; hidden rooms behind a reveal toggle; broken links are not shown). The space remembers its last room
+  per window and opens it, else its first text room. Home keeps the standalone rooms and the pending offers.
+- In a space room the members button shows the space's members on the right, grouped by role; membership follows
+  the space, so there is no add or manage there.
+- Clicking the space name opens the space profile, a modal like a user's profile: background (a placeholder until C3),
+  icon,
+  name, description (the `description` text entry), member and room counts, an invite button, and for admins a manage
+  button whose dialog edits the name and description in C1.
+- Invite people from the space header or the profile: an admin invites (invite events, then the offer); in an open
+  space any member shares an offer. Withdrawing an invite and the offer status stay in C3's member management.
 - Pending offers with accept/dismiss (the TTL is enforced by core).
 - The composer, reaction and pin affordances follow the effective bits; an archived room or space shows read-only.
 - Space rooms offer mute and hide, never leave (R9).
 - Create a space; create a room (name, type, default access).
+- Keyboard room navigation walks the rooms of the open space, or the standalone rooms at Home.
 
 **Verify:** `./gradlew :composeApp:jvmTest`, then owner checkpoint 4 with three nodes.
 
@@ -443,9 +460,13 @@ GUI docs as in A8, plus `docs/gui/04-screens.md`.
 
 # C3 — the rest of the GUI
 
-- Member management: kick, ban/unban, admin grant/revoke, invite with offer status, withdraw.
+- Member management: kick, ban/unban, admin grant/revoke, offer status of invites, withdraw.
 - Join policy toggle; room and space archive/unarchive (owner-only for the space); the archived tab.
-- The room tree from metadata (category, ordering keys); space and room avatars and backgrounds (hot media, I4).
+- The room tree from metadata (category, ordering keys) replaces C1's default text/voice sections in the space pane;
+  space and room avatars and backgrounds (hot media, I4) fill the rail icon, the folder grid and the space profile.
+- The manage dialog grows the member management, join policy and archive above; leave the space (with the owner's
+  successor) from the space name menu.
+- Folder name and colour in the rail.
 - Hidden-roles list honoured in member display (a GUI politeness, §C.7).
 
 **Verify:** `./gradlew :composeApp:jvmTest`, then owner checkpoint 5.

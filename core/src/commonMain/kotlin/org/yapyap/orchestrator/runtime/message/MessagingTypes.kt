@@ -336,8 +336,8 @@ public sealed interface SendRefusal {
     public data object TooLarge : SendRefusal
 
     /**
-     * The local account lacks the right for this act: in this version a pin by a non-admin; with spaces it
-     * becomes the room's access bits.
+     * The local account lacks the room's access bit for this act: `WRITE` to send, `REACT` to react, `PIN` to
+     * pin. Admins hold every bit, and an archived room masks all three for everyone.
      */
     public data object NotPermitted : SendRefusal
 

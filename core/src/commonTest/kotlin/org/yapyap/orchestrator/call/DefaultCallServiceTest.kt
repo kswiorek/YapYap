@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.media.AudioOptions
 import org.yapyap.media.MediaDeviceId
 import org.yapyap.media.VoiceGate
@@ -27,6 +28,7 @@ import org.yapyap.orchestrator.runtime.call.PublishRefusal
 import org.yapyap.orchestrator.runtime.call.PublishResult
 import org.yapyap.orchestrator.runtime.call.SelfCallState
 import org.yapyap.orchestrator.runtime.call.SourceKind
+import org.yapyap.orchestrator.space.SpaceViewReader
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
@@ -48,13 +50,14 @@ import org.yapyap.routing.router.CallInbound
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeLocalIdentity
 import org.yapyap.testfixtures.FakeRoomRepository
+import org.yapyap.testfixtures.FakeSpaceRepository
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertSame
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.seconds
@@ -142,6 +145,7 @@ class DefaultCallServiceTest {
             localIdentity = FakeLocalIdentity(local),
             config = configFlow,
             clock = clock,
+            spaceViews = SpaceViewReader(rooms, FakeSpaceRepository(), DefaultCryptoProvider()),
         )
         service.start(backgroundScope)
         runCurrent()

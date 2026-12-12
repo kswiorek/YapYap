@@ -30,4 +30,10 @@ public enum class RoomMemberRole {
 public enum class RoomMemberStatus {
     ACTIVE,
     REMOVED,
+
+    /** Invited but not yet joined; holds no access until the join. */
+    INVITED,
+
+    /** Removed and barred from rejoining until unbanned. */
+    BANNED,
 }

@@ -30,28 +30,46 @@ erDiagram
 %% ==========================================
 %% DOMAIN 2: THE DAG ENGINE (Logical State)
 %% ==========================================
-    SPACES ||--o{ ROOMS: groups
     ROOMS ||--o{ ROOM_MEMBERS: contains
+    ROOMS ||--o{ ROOM_ACCESS_BOUNDARIES: bounds
     ROOMS ||--o{ MESSAGES: contains
-
-    SPACES {
-        string space_id PK "The 'Server' ID"
-        string name "e.g., 'Gaming Group'"
-        string avatar_url
-    }
+    ROOMS ||--o{ SPACE_ROOMS: "control room links"
 
     ROOMS {
         string room_id PK
-        string space_id FK "Which Server this belongs to (Nullable)"
-        string type "TEXT_CHANNEL, VOICE_CHANNEL, or GLOBAL_CONTROL"
+        string space_id "Genesis claim: the space's control room id (Nullable, no FK)"
+        string type "TEXT_CHANNEL, VOICE_CHANNEL, SPACE_CONTROL, GLOBAL"
         string name "e.g., '#general'"
+        integer default_bits "Bits beyond READ every member holds"
+        string join_policy "OPEN or CLOSED"
+        integer archived
+        string settings_cause_node_id "Control node a space room's settings execute"
     }
 
     ROOM_MEMBERS {
         string room_id FK
-        string account_pub_key FK "Humans join rooms, not devices"
-        string role "ADMIN or MEMBER"
+        string account_id FK "Humans join rooms, not devices"
+        string role "OWNER, ADMIN or MEMBER"
+        string status "ACTIVE, INVITED, REMOVED or BANNED"
+        string removal_node_id "READ boundary"
+        integer access_bits "Effective bits"
+        integer extra_bits "Bits granted beyond the defaults"
+        string cause_node_id
         integer joined_timestamp
+    }
+
+    ROOM_ACCESS_BOUNDARIES {
+        string room_id PK
+        string account_id PK
+        integer bit PK "WRITE, REACT or PIN"
+        string boundary_node_id
+    }
+
+    SPACE_ROOMS {
+        string space_id PK
+        string room_id PK
+        string room_type
+        integer archived_intent
     }
 
     MESSAGES ||--o{ CAUSAL_HOLD: blocks

@@ -15,10 +15,10 @@ internal sealed interface VisibilityScope {
     /** ACTIVE member: every message in the room. */
     data object All : VisibilityScope
 
-    /** REMOVED member: [removalNode] and its ancestors, nothing after. */
+    /** REMOVED or BANNED member, or an INVITED former member: [removalNode] and its ancestors, nothing after. */
     data class UpTo(val removalNode: MessageId) : VisibilityScope
 
-    /** Never a member, or removed without a removal node: nothing. */
+    /** Never a member (no row, or INVITED / BANNED without a boundary): nothing. */
     data object None : VisibilityScope
 }
 
@@ -43,7 +43,8 @@ internal class DefaultRoomVisibility(
         val member = rooms.memberRowOf(roomId, account) ?: return VisibilityScope.None
         return when (member.status) {
             RoomMemberStatus.ACTIVE -> VisibilityScope.All
-            RoomMemberStatus.REMOVED -> member.removalNodeId?.let { VisibilityScope.UpTo(it) } ?: VisibilityScope.None
+            RoomMemberStatus.REMOVED, RoomMemberStatus.BANNED, RoomMemberStatus.INVITED ->
+                member.removalNodeId?.let { VisibilityScope.UpTo(it) } ?: VisibilityScope.None
         }
     }
 

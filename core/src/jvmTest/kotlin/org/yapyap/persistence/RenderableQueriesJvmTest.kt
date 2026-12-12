@@ -86,11 +86,13 @@ class RenderableQueriesJvmTest {
         )
         rooms.ensureRoomExists(room, RoomType.TEXT_CHANNEL, "boundary")
         rooms.upsertMember(room, FixtureAccountId, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE)
+        seedAccess(connection!!.database, room, FixtureAccountId)
         // The removal node is a plain Text stand-in here: the query only reads ids
         // and edges (in production it is a RoomEvent, filtered later by display type).
         val removal = textIn(room, removed, 2L, eraParents)
         messages.seedLinked(removal)
         rooms.upsertMember(room, removed, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, removal.messageId)
+        seedRemovalBoundaries(connection!!.database, room, removed, removal.messageId)
         return removal.messageId
     }
 
@@ -104,6 +106,7 @@ class RenderableQueriesJvmTest {
         seedLocalAccountAndDevice(db, FixtureAccountId, FixtureDevicePeerId)
         rooms.ensureRoomExists(room, RoomType.TEXT_CHANNEL, "active")
         rooms.upsertMember(room, FixtureAccountId, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE)
+        seedAccess(db, room, FixtureAccountId)
 
         val old = textIn(room, FixtureAccountId, 1L)
         val new = textIn(room, FixtureAccountId, 2L, listOf(old.messageId))
@@ -238,6 +241,7 @@ class RenderableQueriesJvmTest {
         seedLocalAccountAndDevice(db, FixtureAccountId, FixtureDevicePeerId)
         rooms.ensureRoomExists(room, RoomType.TEXT_CHANNEL, "unsupported")
         rooms.upsertMember(room, FixtureAccountId, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE)
+        seedAccess(db, room, FixtureAccountId)
         val root = textIn(room, FixtureAccountId, 1L)
         messages.seedLinked(root)
         return Triple(messages, room, root.messageId)
@@ -380,8 +384,11 @@ class RenderableQueriesJvmTest {
         val invalid = textIn(room, FixtureAccountId, 4L)
         val invalidInThread = textIn(room, FixtureAccountId, 5L).copy(threadRoot = threadRootId)
         listOf(kept, keptInThread, invalid, invalidInThread).forEach { messages.seedLinked(it) }
-        messages.updateAuthorization(listOf(invalid.messageId, invalidInThread.messageId), MessageAuthorization.INVALID)
-        messages.updateAuthorization(listOf(kept.messageId), MessageAuthorization.VALID)
+        messages.updateAuthorizationNow(
+            listOf(invalid.messageId, invalidInThread.messageId),
+            MessageAuthorization.INVALID
+        )
+        messages.updateAuthorizationNow(listOf(kept.messageId), MessageAuthorization.VALID)
 
         assertEquals(
             listOf(kept.messageId, threadRootId),

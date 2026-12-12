@@ -919,7 +919,8 @@ DELETED descriptor is refused the same way, permanently.
 **The media leg of the pull trigger.** A pushed profile image is no exception to that rule: its OFFER is refused until
 a pull row exists. The coordinator opens the row itself (`pullHotMedia`) for each hot media ref (`avatar`, `bg`) whose
 `totalBytes` is within the small-file limit and whose MIME type starts with `image/`, once at start (the boot sweep)
-and after every `AccountMetadataChanged` fold commit. Validation lives with this consumer, not in the fold. A push
+and after every `AccountMetadataChanged` fold commit and every control-room commit (`SpaceChanged`). Validation lives
+with this consumer, not in the fold. A push
 that lost the race with the fold commit is refused and the pull row's request fetches the file instead; there is no
 other bypass.
 
@@ -1029,11 +1030,18 @@ references the `fileId`.
   peer device.
 - A message that references a file shares it with everyone who can see that message, its author included. This is
   intended.
-- **The owner-scoped leg (metadata media).** A file that an account's metadata names (`media_refs`, e.g. an avatar)
+- **The owner-scoped leg (metadata media).** A file that a subject's metadata names (`media_refs`, e.g. an avatar)
   has a second way to pass the gate: the requester is an ACTIVE member of the scope room the ref was written under
   (`room_members`, GLOBAL included). The descriptor must be HELD on both legs. Candidates for such a file are the
-  subject account first, then the message senders, then the scope room's ACTIVE members, with this device last;
-  `requestTotalBytes` falls back to the ref's `totalBytes`.
+  subject account first (for account media), then the message senders, then the scope room's ACTIVE members, with this
+  device last; `requestTotalBytes` falls back to the ref's `totalBytes`.
+- **The media scope rule for spaces.** A space's metadata media and the metadata media of its linked rooms are scoped to
+  the space's control room, not to the room they decorate: the room projector writes them to `media_refs` with the
+  subjects `SPACE` and `ROOM` and the control room as scope. So the serve gate admits ACTIVE members of the control room
+  (every space member, including those who read none of the rooms), the pull candidates are the control room's ACTIVE
+  members, and the hot push (`MediaPush`, after the publish commit) goes to the control room's ACTIVE members other than
+  the author. Hot media here are the same `avatar` and `bg` keys as for accounts. A media change in the control room
+  (`RoomStateChange.SpaceChanged`) triggers the pull coordinator's hot-media pass like an account metadata change.
   Accepted residual: a member may name any file id as its media, including an image attachment of a private room it
   can read. File ids are content hashes, so this equals re-uploading those bytes as its avatar, which no provenance
   rule can prevent; it is the same residual as re-posting the file.
@@ -1138,7 +1146,8 @@ references it or a send is preparing it, and otherwise until the user deletes it
   any copy, unless something references it.
 - On startup the send path cleans its tmp files and drops descriptors nothing references (a crash between import
   and append, or superseded profile media); the first send waits for that pass. A file is *referenced* iff a
-  `message_attachments` row or a `media_refs` row (the account and space metadata's media) names it. Only unreferenced
+  `message_attachments` row or a `media_refs` row (the account, space and room metadata's media) names it. Only
+  unreferenced
   descriptors are dropped: a current profile picture is kept, and one its metadata no longer names is dropped at the
   next boot.
 

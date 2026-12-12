@@ -226,6 +226,64 @@ Modal (medium 602) / full-screen sheet on Compact.
 
 ---
 
+## S7b — Spaces (sidebar, create space, create space room)
+
+Source: `SpacesController` over `OrchestratorRuntime.spaces` (docs/spaces/spaces.md, plan C1.14).
+
+- **Rail.** Home, Friends and Inbox stay fixed on top, then a short divider, then the spaces in a region of their own
+  that scrolls (wheel and drag, no visible scrollbar), then the add-space and sponsor buttons fixed at the bottom.
+  A space is a 48 dp icon (initials until C3 brings pictures): a circle that turns into a rounded square on hover and
+  while selected, a left pill (tall selected, medium hovered, a dot when an unmuted, unhidden room is unread), a red
+  badge counting the rooms with a mention, the name as tooltip, dimmed when archived. A folder is a tinted rounded
+  square showing up to four mini icons (click opens it); open, it is a tinted column with a folder glyph (click
+  closes it) above its spaces. A closed folder aggregates the pill and badge of its spaces. Order and folders are the
+  device-local `UiPreferences.spaceRail` (`SpaceRail`, reconciled with the spaces that exist).
+- **Rail drag and drop.** Press and drag an icon or a folder: it follows the pointer; between icons an insertion line
+  shows where it lands, over the middle half of a space the target is ringed (stack: a new folder, or into the
+  target's folder; over a closed folder: into it). Folders move between top-level entries only. A click without a
+  drag selects. The target is resolved by the plain function `resolveRailDrop` over the icons' extents.
+- **Space pane.** Opening a space replaces the Home room list with `SpacePane` (same width, call bar and user panel
+  below): a 48 dp header with the space name (opens the space profile), an invite button for whoever may invite, and
+  "+" creating a room for owner/admin of a space not archived, then the "Text rooms" and "Voice rooms" sections
+  (collapsible, default sections until C3's
+  metadata categories) with rooms as rows: `#` or speaker icon, the live-call icon on voice rooms only, mute/hide
+  menu, lock when archived. Hidden rooms sit behind a `Show N hidden` toggle. Folded sections and revealed hidden
+  rooms are per window, never saved. Broken links are not listed (core filters them).
+- **Selection.** The shell remembers the last room per destination (Home and each space) for the window. Opening a space
+  shows its remembered room if it is still there, else its first visible text room, else the empty state with the
+  space name. A room selected from anywhere (search, quick switcher, mention, call bar, incoming call) switches to the
+  pane that lists it (`destinationOf`). Keyboard room navigation walks the visible rooms of the current pane.
+- **Home.** The standalone rooms only. Space invitations live in the Inbox popout (below).
+- **Inbox.** The bell opens a popout with the tabs Unread, Mentions, Scheduled (all empty) and Invitations. The
+  Invitations tab lists the pending offers (`"<inviter> invited you to <space>"`, the time received, Join and
+  Dismiss; the core enforces the TTL). Once the local account has accepted (`SpaceOfferView.joining`) the row shows
+  `Joining…` instead of the buttons, and `SpacesController.acceptOffer` ignores such an offer. The tab label and the
+  rail's bell carry a count of the offers not yet joining.
+- **Members in a space room.** The Members button shows `SpaceMembersPanel`: the space's `ACTIVE` members as Owner,
+  Admins and Members (headers with counts), each row opening the profile. Membership follows the space, so there is
+  no add or manage.
+- **Space profile.** Clicking the space name opens `SpaceProfileModal`, a modal like a user's profile: a placeholder
+  banner, the icon, name, member and room counts, the description (the `description` text entry; "No description"
+  when absent), an archived notice, then "Invite people" for whoever may invite and, for owner/admin of a space not
+  archived, "Manage space" opening `ManageSpaceDialog` (name and description; `SpacesController.updateSpace` writes the
+  `name` and `description` entries, a blank description removes the entry).
+- **Inviting.** The header's invite button (or the profile's) opens `SpaceInviteDialog`: a searchable multi-select of
+  the known accounts that are not the local account, a member or banned. An owner/admin invites (`SpaceService.invite`:
+  the invite events, then the offer; an account already invited is listed as such and gets
+  its offer again); in an open space any member shares an offer instead (`shareOffer`; invited accounts are not
+  listed). One toast counts the invitations sent; each refusal gets its own.
+- **Space rooms are never left (R9).** The header shows no leave button; the row menu (right click, or the
+  `...` button on hover) offers mute and hide. Both are local UI preferences (`mutedRooms`, `hiddenRooms`); a
+  hidden room disappears from the space pane, with a `Show N hidden` toggle and the quick switcher still
+  reaching it.
+- **Access.** The chat follows the room's effective bits: no `WRITE` replaces the composer (and thread composer, file
+  drop, reply, thread creation, edit, delete) with a read-only notice; no `REACT` removes the add-reaction
+  affordances and makes the chips inert; no `PIN` removes pin/unpin. An archived room or space is read-only
+  whatever its bits. Standalone rooms use the same rule with their own bits.
+- **Create space.** Dialog with a name; refusals and failures end in a toast (`RefusalText.space`).
+- **Create room in a space.** Dialog with name, type (text/voice) and the default access every member holds as
+  switches: sees the room (`READ`), can write/speak, can react, can pin (the last two for text rooms only).
+
 ## S8 — Settings
 
 Full-window modal on desktop (`min(1400 dp, 100 % − 80) × min(945 dp, 100 % − 80)`, radius 12,

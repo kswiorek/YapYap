@@ -1,11 +1,15 @@
 package org.yapyap.orchestrator.fold.room
 
+import org.yapyap.protocol.AccessBit
+import org.yapyap.protocol.AccessBits
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.envelopes.RoomEventPayload
+import org.yapyap.protocol.envelopes.SettingEntry
+import org.yapyap.protocol.envelopes.SettingKeys
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -81,7 +85,7 @@ private fun genRoomWorld(seed: Int): RoomFuzzWorld {
         ),
         emptySet(),
     )
-    val genesis = RoomGenesisInfo(genesisId, owner0)
+    val genesis = RoomGenesisInfo(genesisId)
 
     // Honest setup: owner grants one admin (never the attacker — picked below).
     val admin = roomFuzzAccount(1 + r.nextInt(nAccounts - 1))
@@ -287,6 +291,7 @@ class RoomFoldDynamicsFuzzTest {
                     world.expectedOwner,
                     RoomMemberRole.OWNER,
                     RoomMemberStatus.ACTIVE,
+                    accessBits = setOf(AccessBit.READ, AccessBit.WRITE, AccessBit.REACT, AccessBit.PIN),
                 ),
                 members[world.expectedOwner],
                 "seed $seed: owner row not OWNER/ACTIVE",
@@ -304,4 +309,225 @@ class RoomFoldDynamicsFuzzTest {
         assertTrue(maxWalks >= 2, "expected the restart loop to run (honest removal mints a seal)")
         assertTrue(handovers > 0, "expected some honest-handover seeds")
     }
+
+    @Test
+    fun narrowings_plantedBanAndDefaultBitsNarrowing_survivePrivateConcurrentNoise() {
+        val seeds = 3000
+        var finalUnbans = 0
+        var oscillations = 0
+        repeat(seeds) { seed ->
+            val world = genAccessWorld(seed)
+            if (world.finalUnban) finalUnbans++
+            val result = roomFoldToFixpoint(
+                order = world.order,
+                nodes = world.nodes,
+                ancestors = world.ancestors,
+                genesis = world.genesis,
+                onOscillation = { oscillations++ },
+            )
+            val members = result.output.members
+            val victim = members[world.victim]
+            if (world.finalUnban) {
+                // An honest unban descending from everything is the only way out of a ban.
+                if (victim != null && (victim.status == RoomMemberStatus.BANNED || victim.status == RoomMemberStatus.ACTIVE)) {
+                    fail("seed $seed: victim ${victim.status} after a descending unban")
+                }
+            } else {
+                assertEquals(
+                    RoomMemberStatus.BANNED,
+                    victim?.status,
+                    "seed $seed: banned victim not BANNED (narrowing undone by a concurrent widening)",
+                )
+            }
+            val owner = members[world.owner]
+            assertEquals(RoomMemberStatus.ACTIVE, owner?.status, "seed $seed: owner not ACTIVE")
+            assertEquals(RoomMemberRole.OWNER, owner?.role, "seed $seed: owner lost its role")
+            assertTrue(
+                AccessBit.PIN !in result.output.settings.defaultBits,
+                "seed $seed: PIN narrowing undone by a concurrent widening",
+            )
+
+            val again = roomFoldToFixpoint(world.order, world.nodes, world.ancestors, world.genesis)
+            assertEquals(result.output, again.output, "seed $seed: fold not deterministic")
+            assertEquals(result.seals, again.seals, "seed $seed: seals not deterministic")
+            assertEquals(result.narrowings, again.narrowings, "seed $seed: narrowings not deterministic")
+
+            val noOps = world.noOpIds
+            val scrubbed = roomFoldToFixpoint(
+                order = world.order.filter { it !in noOps },
+                nodes = world.nodes.filterKeys { it !in noOps },
+                ancestors = world.ancestors.filterKeys { it !in noOps }.mapValues { (_, anc) -> anc - noOps },
+                genesis = world.genesis,
+            )
+            assertEquals(scrubbed.output, result.output, "seed $seed: content or pin rows perturbed the output")
+            assertEquals(scrubbed.seals, result.seals, "seed $seed: content or pin rows perturbed the seals")
+            assertEquals(
+                scrubbed.narrowings,
+                result.narrowings,
+                "seed $seed: content or pin rows perturbed the narrowings"
+            )
+        }
+        println("room-access-fuzz: $seeds seeds, finalUnbans=$finalUnbans oscillations=$oscillations")
+        assertTrue(finalUnbans > 0, "expected some seeds with an honest descending unban")
+    }
+}
+
+private data class AccessFuzzWorld(
+    val order: List<MessageId>,
+    val nodes: Map<MessageId, RoomFoldNode>,
+    val ancestors: Map<MessageId, Set<MessageId>>,
+    val genesis: RoomGenesisInfo,
+    val owner: AccountId,
+    /** Honestly banned by the owner; noise never descends from that ban. */
+    val victim: AccountId,
+    /** An honest owner unban descending from every node closes the scenario. */
+    val finalUnban: Boolean,
+    val noOpIds: Set<MessageId>,
+)
+
+private fun allBits(vararg bits: AccessBit): Set<AccessBit> = bits.toSet()
+
+/**
+ * One world per seed with two planted narrowings by the owner — a ban of the victim and a removal of `PIN`
+ * from the default bits — amid noise by several admins whose ancestry never includes the ban, nor the
+ * default-bits writes for the `PIN` narrowing's own ancestry, so both are genuine narrowings and no event
+ * descending from them can legitimately undo them. Parent sets are random, so noise is concurrent and
+ * sorts before or after the planted events.
+ */
+private fun genAccessWorld(seed: Int): AccessFuzzWorld {
+    val r = Random(seed * 7919 + 13)
+    val accounts = (0 until 7).map { roomFuzzAccount(it) }
+    val owner = accounts[0]
+    val admins = listOf(accounts[1], accounts[2])
+    val victim = accounts[6]
+    val authors = listOf(owner) + admins
+    val victimInitiallyMember = r.nextBoolean()
+
+    val order = ArrayList<MessageId>()
+    val nodes = HashMap<MessageId, RoomFoldNode>()
+    val ancestors = HashMap<MessageId, Set<MessageId>>()
+    fun emit(
+        author: AccountId,
+        event: RoomEventPayload?,
+        parents: Collection<MessageId>,
+        pin: Boolean = false
+    ): MessageId {
+        val id = MessageId(Uuid.random())
+        val closure = HashSet<MessageId>()
+        for (parent in parents) {
+            closure.add(parent)
+            closure.addAll(ancestors.getValue(parent))
+        }
+        order.add(id)
+        nodes[id] = RoomFoldNode(id = id, authorAccountId = author, event = event, pin = pin)
+        ancestors[id] = closure
+        return id
+    }
+
+    val members = accounts.filter { it != victim || victimInitiallyMember }
+    val genesisId = emit(
+        owner,
+        RoomEventPayload.RoomCreated(
+            initialMemberIds = members,
+            roomName = "access-fuzz",
+            roomType = RoomType.TEXT_CHANNEL,
+            spaceId = null,
+            settings = listOf(
+                SettingEntry(
+                    SettingKeys.DEFAULT_BITS,
+                    AccessBits.of(allBits(AccessBit.WRITE, AccessBit.REACT, AccessBit.PIN)).toHex()
+                ),
+            ),
+        ),
+        emptyList(),
+    )
+    var setup = genesisId
+    for (admin in admins) setup = emit(owner, RoomEventPayload.AddAdmin(admin), listOf(setup))
+
+    val noOps = HashSet<MessageId>()
+    val bitsTainted = HashSet<MessageId>()
+    val banDescendants = HashSet<MessageId>()
+    var banId: MessageId? = null
+    var narrowId: MessageId? = null
+
+    fun randomBits(): Set<AccessBit> =
+        listOf(AccessBit.WRITE, AccessBit.REACT, AccessBit.PIN).filter { r.nextBoolean() }.toSet()
+
+    fun noiseEvent(): RoomEventPayload {
+        val target = accounts.random(r)
+        val aboutVictim = if (r.nextInt(3) == 0) victim else target
+        return when (r.nextInt(14)) {
+            0, 1 -> RoomEventPayload.MemberInvite(aboutVictim)
+            2 -> RoomEventPayload.MemberJoin()
+            3, 4 -> RoomEventPayload.MemberUnban(aboutVictim)
+            5, 6 -> RoomEventPayload.MemberAdd(aboutVictim)
+            7 -> RoomEventPayload.MemberRemove(target, null)
+            8 -> RoomEventPayload.MemberBan(target)
+            9 -> RoomEventPayload.SetAccess(target, AccessBits.of(randomBits()))
+            10, 11 -> RoomEventPayload.SettingSet(SettingKeys.DEFAULT_BITS, AccessBits.of(randomBits()).toHex())
+            12 -> RoomEventPayload.SettingSet(
+                SettingKeys.JOIN_POLICY,
+                if (r.nextBoolean()) SettingKeys.JOIN_POLICY_OPEN else SettingKeys.JOIN_POLICY_CLOSED,
+            )
+
+            else -> if (r.nextBoolean()) RoomEventPayload.AddAdmin(target) else RoomEventPayload.RemoveAdmin(target)
+        }
+    }
+
+    fun pickParents(exclude: Set<MessageId>): List<MessageId> {
+        val pool = order.filter { it !in exclude && ancestors.getValue(it).none { a -> a in exclude } }
+        return listOf(setup) + pool.shuffled(r).take(r.nextInt(5))
+    }
+
+    val noiseCount = 6 + r.nextInt(9)
+    val banAt = r.nextInt(noiseCount + 1)
+    val narrowAt = r.nextInt(noiseCount + 1)
+    for (i in 0..noiseCount) {
+        if (i == banAt) {
+            // The owner's honest ban; it may descend from anything but the PIN narrowing's exclusions do not apply.
+            banId = emit(owner, RoomEventPayload.MemberBan(victim), pickParents(emptySet()))
+        }
+        if (i == narrowAt) {
+            // Its ancestry holds no default-bits write, so it saw PIN granted and truly narrows it.
+            narrowId = emit(
+                owner,
+                RoomEventPayload.SettingSet(
+                    SettingKeys.DEFAULT_BITS,
+                    AccessBits.of(allBits(AccessBit.WRITE, AccessBit.REACT)).toHex(),
+                ),
+                pickParents(bitsTainted),
+            )
+        }
+        if (i == noiseCount) break
+        val excluded = setOfNotNull(banId, narrowId)
+        val event = noiseEvent()
+        val author = if (event is RoomEventPayload.MemberJoin) accounts.random(r) else authors.random(r)
+        val id = emit(author, event, pickParents(excluded))
+        if (event is RoomEventPayload.SettingSet && event.key == SettingKeys.DEFAULT_BITS) bitsTainted.add(id)
+        if (bitsTainted.any { it in ancestors.getValue(id) }) bitsTainted.add(id)
+        if (banId != null && banId in ancestors.getValue(id)) banDescendants.add(id)
+    }
+    check(banDescendants.isEmpty()) { "noise descended from the planted ban" }
+
+    // Content and pin rows with random ancestry: no-ops by construction.
+    repeat(1 + r.nextInt(3)) {
+        noOps.add(emit(accounts.random(r), null, pickParents(emptySet())))
+    }
+    repeat(r.nextInt(3)) {
+        noOps.add(emit(accounts.random(r), null, pickParents(emptySet()), pin = true))
+    }
+
+    val finalUnban = r.nextInt(3) == 0
+    if (finalUnban) emit(owner, RoomEventPayload.MemberUnban(victim), order.toList())
+
+    return AccessFuzzWorld(
+        order = order,
+        nodes = nodes,
+        ancestors = ancestors,
+        genesis = RoomGenesisInfo(genesisId),
+        owner = owner,
+        victim = victim,
+        finalUnban = finalUnban,
+        noOpIds = noOps,
+    )
 }

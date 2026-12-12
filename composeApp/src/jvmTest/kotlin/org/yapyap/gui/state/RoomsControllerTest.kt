@@ -30,6 +30,7 @@ import org.yapyap.orchestrator.runtime.room.CreateRoomResult
 import org.yapyap.orchestrator.runtime.room.RoomDetails
 import org.yapyap.orchestrator.runtime.room.RoomEventOutcome
 import org.yapyap.orchestrator.runtime.room.RoomService
+import org.yapyap.orchestrator.runtime.space.SpaceService
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.AccountRole
 import org.yapyap.protocol.IdentityStatus
@@ -56,7 +57,7 @@ class RoomsControllerTest {
     private val roomC = details("Gamma")
 
     private fun details(name: String, type: RoomType = RoomType.TEXT_CHANNEL) =
-        RoomDetails(RoomId(Uuid.random()), name, type, emptyList(), hasNewerContent = false)
+        RoomDetails(RoomId(Uuid.random()), name, type, emptyList(), accessBits = emptySet(), hasNewerContent = false)
 
     private fun account(id: AccountId, name: String, local: Boolean) = AccountView(
         accountId = id,
@@ -123,6 +124,7 @@ class RoomsControllerTest {
             override val admin: AdminService get() = error(UNUSED)
             override val account: AccountService get() = error(UNUSED)
             override val calls: CallService get() = error(UNUSED)
+            override val spaces: SpaceService get() = error(UNUSED)
             override val media: Media get() = error(UNUSED)
         }
         return RoomsController(backgroundScope, runtime, prefs).also { it.start() }

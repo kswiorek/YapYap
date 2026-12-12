@@ -1,16 +1,21 @@
 package org.yapyap.protocol.envelopes
 
+import org.yapyap.protocol.AccessBits
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.ByteReader
 import org.yapyap.protocol.ByteWriter
+import org.yapyap.protocol.MAX_ACCESS_BIT_BYTES
 import org.yapyap.protocol.MAX_CALL_WATCHING
 import org.yapyap.protocol.MAX_PING_ROOMS
 import org.yapyap.protocol.MAX_ROOM_CREATED_MEMBERS
 import org.yapyap.protocol.MAX_WIRE_ID_LIST
 import org.yapyap.protocol.MessageId
+import org.yapyap.protocol.MessagePayloadFamily
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.SpaceId
+import org.yapyap.protocol.SpaceOfferPayloadType
 import org.yapyap.protocol.SyncId
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.Test
@@ -298,6 +303,73 @@ class DecodeBoundsTest {
         }
         assertFailsWith<IllegalArgumentException> {
             DagPayload.decode(pin.encodeNode(DagPayload.CURRENT_BODY_VERSION, pinBody))
+        }
+    }
+
+    @Test
+    fun accessBitsDecode_countOverTheBound_fails() {
+        val count = MAX_ACCESS_BIT_BYTES + 1
+        val bytes = byteArrayOf(count.toByte()) + ByteArray(count) { 1 }
+
+        assertFailsWith<IllegalArgumentException> { AccessBits.decode(ByteReader(bytes)) }
+    }
+
+    // --- space offer
+
+    private fun spaceOffer() = SpaceOfferPayload.Offer(
+        spaceId = SpaceId(RoomId(Uuid.random())),
+        controlParents = listOf(id()),
+        roomParents = listOf(SpaceOfferPayload.RoomParents(RoomId(Uuid.random()), listOf(id()))),
+        candidates = listOf(AccountId("a")),
+        nameHint = null,
+    )
+
+    @Test
+    fun spaceOfferDecode_controlParentCountOutOfBounds_fails() =
+        assertEveryBadCountFails(spaceOffer().encode(), countOffset = 2 + 16) { SpaceOfferPayload.Offer.decode(it) }
+
+    @Test
+    fun spaceOfferDecode_roomCountOutOfBounds_fails() =
+        assertEveryBadCountFails(spaceOffer().encode(), countOffset = 2 + 16 + 4 + 16) {
+            SpaceOfferPayload.Offer.decode(
+                it
+            )
+        }
+
+    @Test
+    fun spaceOfferDecode_roomParentCountOutOfBounds_fails() =
+        assertEveryBadCountFails(spaceOffer().encode(), countOffset = 2 + 16 + 4 + 16 + 4 + 16) {
+            SpaceOfferPayload.Offer.decode(it)
+        }
+
+    @Test
+    fun spaceOfferDecode_candidateCountOutOfBounds_fails() =
+        assertEveryBadCountFails(spaceOffer().encode(), countOffset = 2 + 16 + 4 + 16 + 4 + 16 + 4 + 16) {
+            SpaceOfferPayload.Offer.decode(it)
+        }
+
+    @Test
+    fun spaceOfferDecode_nameHintOverBound_fails() {
+        val writer = ByteWriter(64)
+        writer.writeByte(MessagePayloadFamily.SPACE_OFFER.wireValue.toInt())
+        writer.writeByte(SpaceOfferPayloadType.OFFER.wireValue.toInt())
+        writer.writeUuid(Uuid.random())
+        repeat(3) { writer.writeInt(0) }
+        writer.writeString("x".repeat(MetadataBounds.MAX_NAME_BYTES + 1))
+
+        assertFailsWith<IllegalArgumentException> { SpaceOfferPayload.Offer.decode(writer.toByteArray()) }
+    }
+
+    @Test
+    fun spaceOfferConstruction_listOverBound_fails() {
+        assertFailsWith<IllegalArgumentException> {
+            SpaceOfferPayload.Offer(
+                SpaceId(RoomId(Uuid.random())),
+                List(MAX_WIRE_ID_LIST + 1) { id() },
+                emptyList(),
+                emptyList(),
+                null,
+            )
         }
     }
 }

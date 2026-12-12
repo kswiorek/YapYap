@@ -53,7 +53,14 @@ private class FakeOnboardingRouter(
 private class NoopSyncCoordinator : SyncCoordinator {
     override fun start(scope: CoroutineScope) = Unit
     override suspend fun stop() = Unit
-    override suspend fun requestFrontierSync(roomId: RoomId, tips: List<MessageId>, senderAccount: AccountId?) = Unit
+    override suspend fun requestFrontierSync(
+        roomId: RoomId,
+        tips: List<MessageId>,
+        senderAccount: AccountId?,
+        candidates: Set<AccountId>,
+    ) = Unit
+
+    override suspend fun requestJoinSync(roomId: RoomId, parents: List<MessageId>, candidates: Set<AccountId>) = Unit
     override suspend fun refreshCandidatesFor(roomId: RoomId) = Unit
 }
 

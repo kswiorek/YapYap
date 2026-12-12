@@ -5,15 +5,19 @@ import kotlinx.coroutines.withContext
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.persistence.Rooms
 import org.yapyap.persistence.YapYapDatabase
 import org.yapyap.persistence.databaseDispatcher
+import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.JoinPolicy
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.SpaceId
 import kotlin.time.Clock
 
 /** One committed `room_members` row: the fold's member-at-some-point record. */
@@ -22,19 +26,49 @@ internal data class RoomMember(
     val role: RoomMemberRole,
     val status: RoomMemberStatus,
     /**
-     * Defining `MemberRemove` node when [status] is REMOVED (the removal boundary:
-     * bounded sync serve + ping-contradiction re-push). Null on ACTIVE rows and on
-     * GLOBAL rows (no room-DAG removal exists there).
+     * The READ boundary: the node that ended the account's read access (bounded sync serve +
+     * ping-contradiction re-push). Always set on REMOVED, optional on BANNED and INVITED, null on
+     * ACTIVE rows and on GLOBAL rows (no room-DAG removal exists there).
      */
     val removalNodeId: MessageId? = null,
+    /** The effective access bits, `READ` included while ACTIVE; empty on every other status. */
+    val accessBits: Set<AccessBit> = emptySet(),
+    /** The control-room node the row's last access-relevant change cited, if any. */
+    val causeNodeId: MessageId? = null,
+    /** The member's `SetAccess` extra bits, part of [accessBits] while ACTIVE. */
+    val extraBits: Set<AccessBit> = emptySet(),
 )
+
+/**
+ * A room's fold-committed settings (docs/spaces/spaces.md §C.2): the bits every `ACTIVE` member holds
+ * beyond `READ`, the join policy and the archive. [cause] is the control-room node the last applied
+ * setting change cited (null when none did).
+ */
+internal data class RoomSettings(
+    val defaultBits: Set<AccessBit>,
+    val joinPolicy: JoinPolicy,
+    val archived: Boolean,
+    val cause: MessageId?,
+) {
+    companion object {
+        /** Settings of a room whose genesis names none: today's standalone behaviour (pins stay admin-only). */
+        val STANDALONE: RoomSettings = RoomSettings(
+            defaultBits = setOf(AccessBit.WRITE, AccessBit.REACT),
+            joinPolicy = JoinPolicy.CLOSED,
+            archived = false,
+            cause = null,
+        )
+    }
+}
 
 /** One `rooms` row: genesis-merged display state (provisional UNKNOWN until the fold commits). */
 internal data class Room(
     val roomId: RoomId,
-    val spaceId: String?,
+    /** The genesis claim of the space the room belongs to; the link rule is checked at read. */
+    val spaceId: SpaceId?,
     val type: RoomType,
     val name: String,
+    val settings: RoomSettings,
 )
 
 internal interface RoomRepository {
@@ -69,10 +103,9 @@ internal interface RoomRepository {
     suspend fun ensureRoomExists(roomId: RoomId, type: RoomType, name: String)
 
     /**
-     * The fold recompute's row writer (docs/room events.md §5): upserts one
-     * fold-output member row — ACTIVE or REMOVED alike (rows are retained on
-     * removal). [removalNodeId] is the defining `MemberRemove` node, non-null
-     * exactly on chat REMOVED rows; GLOBAL rows always pass null.
+     * The global projector's row writer: upserts one GLOBAL member row, ACTIVE or REMOVED alike (rows are
+     * retained on removal). Chat-room rows are written only by the room fold commit ([RoomFoldStore]); [removalNodeId] is null on
+     * GLOBAL rows.
      */
     suspend fun upsertMember(
         roomId: RoomId,
@@ -95,20 +128,14 @@ internal interface RoomRepository {
     /** The `rooms` row, or null when the room is unknown locally. */
     suspend fun roomOf(roomId: RoomId): Room?
 
-    /**
-     * Genesis merge for the `rooms` row (docs/room events.md §5): targeted update of
-     * name/type, never INSERT OR REPLACE (preserves local-only columns). A non-null
-     * [spaceId] writes only once its spaces row exists — deferred otherwise (FK) and
-     * retried on later folds.
-     */
-    suspend fun mergeRoomFromGenesis(roomId: RoomId, name: String, type: RoomType, spaceId: String?)
+    /** The room's non-`READ` access boundaries: the node that revoked each (account, bit). */
+    suspend fun boundariesOf(roomId: RoomId): Map<Pair<AccountId, AccessBit>, MessageId>
 
-    /**
-     * Defensive convergence for the `room_members` recompute: rows outside the fold
-     * output shouldn't exist (`members.keys` retains REMOVED); the delete keeps the
-     * projection exactly equal to the fold output.
-     */
-    suspend fun removeRoomMembersNotIn(roomId: RoomId, keep: Collection<AccountId>)
+    /** Rooms whose genesis names [spaceId] (the claim, before the link rule). */
+    suspend fun roomsOfSpace(spaceId: SpaceId): List<Room>
+
+    /** The ids of every committed `SPACE_CONTROL` room. */
+    suspend fun controlRoomIds(): List<RoomId>
 }
 
 internal class DefaultRoomRepository(
@@ -134,16 +161,12 @@ internal class DefaultRoomRepository(
 
     override suspend fun memberStatusesOfRoom(roomId: RoomId): List<RoomMember> =
         withContext(dbDispatcher) {
-            database.roomQueries.selectMemberStatusesForRoom(roomId)
-                .executeAsList()
-                .map { RoomMember(it.account_id, it.role, it.status, it.removal_node_id) }
+            database.roomQueries.selectMemberStatusesForRoom(roomId, ::roomMemberFrom).executeAsList()
         }
 
     override suspend fun memberRowOf(roomId: RoomId, accountId: AccountId): RoomMember? =
         withContext(dbDispatcher) {
-            database.roomQueries.selectMemberRow(roomId, accountId)
-                .executeAsOneOrNull()
-                ?.let { RoomMember(it.account_id, it.role, it.status, it.removal_node_id) }
+            database.roomQueries.selectMemberRow(roomId, accountId, ::roomMemberFrom).executeAsOneOrNull()
         }
 
     override suspend fun roomsOfPeer(peerId: PeerId): List<RoomId> =
@@ -218,51 +241,109 @@ internal class DefaultRoomRepository(
         withContext(dbDispatcher) {
             database.roomQueries.selectRoomById(roomId)
                 .executeAsOneOrNull()
-                ?.let { Room(it.room_id, it.space_id, it.type, it.name) }
+                ?.let(::roomFrom)
         }
 
-    override suspend fun mergeRoomFromGenesis(
+    /**
+     * The room projector's room-row commit, on the calling database thread and joining the caller's transaction
+     * ([RoomFoldStore] makes it one with the rest of the fold): merges the `rooms` row (targeted update, never
+     * INSERT OR REPLACE, so local-only columns survive) with the genesis fields and [settings], upserts every
+     * row of [members] (a row that already exists keeps its join time), deletes the member rows not in
+     * [members], and replaces the room's non-`READ` access [boundaries] set-based.
+     */
+    fun commitFoldNow(
         roomId: RoomId,
         name: String,
         type: RoomType,
-        spaceId: String?,
+        spaceId: SpaceId?,
+        settings: RoomSettings,
+        members: Collection<RoomMember>,
+        boundaries: Map<Pair<AccountId, AccessBit>, MessageId>,
     ) {
-        withContext(dbDispatcher) {
-            database.roomQueries.updateRoomFromGenesis(name, type, roomId)
-            if (spaceId != null) {
-                // Deferred until the space row exists (FK): a later fold retries.
-                runCatching { database.roomQueries.updateRoomSpaceId(spaceId, roomId) }
-                    .onFailure {
-                        AppLog.debug(
-                            component = LogComponent.DATABASE,
-                            event = LogEvent.ROOM_CREATED,
-                            message = "Deferred room space write — space row absent",
-                            fields = mapOf(
-                                "roomId" to roomId,
-                                "spaceId" to spaceId,
-                            ),
-                        )
-                    }
-            }
-            AppLog.debug(
-                component = LogComponent.DATABASE,
-                event = LogEvent.ROOM_CREATED,
-                message = "Merged room row from genesis",
-                fields = mapOf(
-                    "roomId" to roomId,
-                    "name" to name,
-                ),
+        require(boundaries.keys.none { it.second == AccessBit.READ }) { "READ boundaries live on the member row" }
+        val queries = database.roomQueries
+        val now = Clock.System.now()
+        database.transaction {
+            queries.ensureRoomExists(roomId, type, name)
+            queries.updateRoomFromFold(
+                name = name,
+                type = type,
+                spaceId = spaceId,
+                defaultBits = AccessBit.maskOf(settings.defaultBits).toLong(),
+                joinPolicy = settings.joinPolicy,
+                archived = settings.archived,
+                causeNodeId = settings.cause,
+                roomId = roomId,
             )
+            for (member in members) {
+                queries.insertFoldMemberIfAbsent(roomId, member.accountId, member.role, member.status, now)
+                queries.updateFoldMember(
+                    roomId = roomId,
+                    accountId = member.accountId,
+                    role = member.role,
+                    status = member.status,
+                    removalNodeId = member.removalNodeId,
+                    accessBits = AccessBit.maskOf(member.accessBits).toLong(),
+                    extraBits = AccessBit.maskOf(member.extraBits).toLong(),
+                    causeNodeId = member.causeNodeId,
+                )
+            }
+            if (members.isEmpty()) {
+                queries.deleteAllRoomMembers(roomId)
+            } else {
+                queries.deleteRoomMembersNotIn(roomId, members.map { it.accountId })
+            }
+            queries.deleteBoundariesOfRoom(roomId)
+            for ((key, nodeId) in boundaries) {
+                queries.insertBoundary(roomId, key.first, key.second.index.toLong(), nodeId)
+            }
         }
     }
 
-    override suspend fun removeRoomMembersNotIn(roomId: RoomId, keep: Collection<AccountId>) {
+    override suspend fun boundariesOf(roomId: RoomId): Map<Pair<AccountId, AccessBit>, MessageId> =
         withContext(dbDispatcher) {
-            if (keep.isEmpty()) {
-                database.roomQueries.deleteAllRoomMembers(roomId)
-            } else {
-                database.roomQueries.deleteRoomMembersNotIn(roomId, keep)
+            database.roomQueries.selectBoundariesOfRoom(roomId).executeAsList().associate {
+                (it.account_id to accessBitOf(it.bit.toInt())) to it.boundary_node_id
             }
         }
-    }
+
+    override suspend fun roomsOfSpace(spaceId: SpaceId): List<Room> =
+        withContext(dbDispatcher) {
+            database.roomQueries.selectRoomsOfSpace(spaceId).executeAsList().map(::roomFrom)
+        }
+
+    override suspend fun controlRoomIds(): List<RoomId> =
+        withContext(dbDispatcher) {
+            database.roomQueries.selectRoomIdsOfType(RoomType.SPACE_CONTROL).executeAsList()
+        }
+
+    private fun roomMemberFrom(
+        accountId: AccountId,
+        role: RoomMemberRole,
+        status: RoomMemberStatus,
+        removalNodeId: MessageId?,
+        accessBits: Long,
+        causeNodeId: MessageId?,
+        extraBits: Long,
+    ): RoomMember = RoomMember(
+        accountId, role, status, removalNodeId, AccessBit.setOf(accessBits.toInt()), causeNodeId,
+        AccessBit.setOf(extraBits.toInt()),
+    )
+
+    private fun roomFrom(row: Rooms): Room = Room(
+        roomId = row.room_id,
+        spaceId = row.space_id,
+        type = row.type,
+        name = row.name,
+        settings = RoomSettings(
+            defaultBits = AccessBit.setOf(row.default_bits.toInt()),
+            joinPolicy = row.join_policy,
+            archived = row.archived,
+            cause = row.settings_cause_node_id,
+        ),
+    )
+
+    private fun accessBitOf(index: Int): AccessBit =
+        AccessBit.entries.singleOrNull { it.index == index }
+            ?: error("room_access_boundaries row has unknown bit $index")
 }

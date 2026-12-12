@@ -6,6 +6,7 @@ import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.SyncId
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.SpaceOfferPayload
 import kotlin.time.Duration
 import kotlin.time.Instant
 
@@ -35,6 +36,12 @@ internal interface MessageCarrier {
      * own-account send with no other devices is a normal, quiet outcome.
      */
     suspend fun sendMessage(target: AccountId, payload: DagPayload): AccountPushReport
+
+    /**
+     * Pushes [offer] to every device of [target] through the same outbox path as [sendMessage],
+     * relay backup included. An offer is a hint: nothing about it is retried beyond the outbox's own schedule.
+     */
+    suspend fun sendSpaceOffer(target: AccountId, offer: SpaceOfferPayload.Offer): AccountPushReport
 
     /**
      * Push-path ACKs, resolved to the acknowledging account: a message pushed by [sendMessage]

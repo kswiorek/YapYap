@@ -105,13 +105,20 @@ the information a verdict would.
 
 ### Event types (`RoomEventPayload`, mirroring `GlobalEventPayload`)
 
-| Event          | Carries                                                   | Authorization (fold state at position)                                                                                                                                                                                         |
-|----------------|-----------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `RoomCreated`  | member account list, room name, type, optional space UUID | Genesis (`prevIds == []`); valid signature + the author's device resolves (authenticity — member-level, §2 no-status-gate); member-list targets and the space id are ungated in the fold, deferred only at the projection (§5) |
-| `MemberAdd`    | target account id                                         | Author's account `is_admin` at position (seal-subject)                                                                                                                                                                         |
-| `MemberRemove` | target account id, optional successor (owner handover)    | Admin-gated for others (owner irrevocable); own-account leave always allowed; owner's own leave requires a valid successor                                                                                                     |
-| `AddAdmin`     | target account id                                         | Admin-gated (seal-subject)                                                                                                                                                                                                     |
-| `RemoveAdmin`  | target account id                                         | Admin-gated (seal-subject); owner irrevocable                                                                                                                                                                                  |
+| Event                                                 | Carries                                                                         | Authorization (fold state at position)                                                                                                                                                                                               |
+|-------------------------------------------------------|---------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `RoomCreated`                                         | member account list, room name, type, optional space id, owner?, settings, bans | Genesis (`prevIds == []`); valid signature + the author's device resolves (authenticity — member-level, §2 no-status-gate); member-list targets, bans and the space id are ungated in the fold, deferred only at the projection (§5) |
+| `MemberAdd`                                           | target account id, cause?                                                       | Author's account `is_admin` at position (seal-subject); ignored in a control room                                                                                                                                                    |
+| `MemberRemove`                                        | target account id, optional successor (owner handover), cause?                  | Admin-gated for others (owner irrevocable); own-account leave always allowed; owner's own leave requires a valid successor                                                                                                           |
+| `AddAdmin`                                            | target account id, cause?                                                       | Admin-gated (seal-subject)                                                                                                                                                                                                           |
+| `RemoveAdmin`                                         | target account id, cause?                                                       | Admin-gated (seal-subject); owner irrevocable                                                                                                                                                                                        |
+| `MemberInvite` (6)                                    | target, cause?                                                                  | Admin-gated; target neither `ACTIVE` nor `BANNED` (§12)                                                                                                                                                                              |
+| `MemberJoin` (7)                                      | empty — the author joins                                                        | The author `INVITED` at position, or the join policy open at position; never while `BANNED`                                                                                                                                          |
+| `MemberBan` (8)                                       | target, cause?                                                                  | Admin-gated (seal-subject); the owner is unbannable                                                                                                                                                                                  |
+| `MemberUnban` (9)                                     | target, cause?                                                                  | Admin-gated; target `BANNED`                                                                                                                                                                                                         |
+| `SetAccess` (10)                                      | target, extra bits, cause?                                                      | Admin-gated; target `ACTIVE`                                                                                                                                                                                                         |
+| `SettingSet` (11)                                     | key, value?, cause?                                                             | Admin-gated; in a control room `archived` is owner-only                                                                                                                                                                              |
+| `SpaceMetadataSet` (12) … `SpaceRoomMetadataSet` (16) | the control-room vocabulary (§12)                                               | Admin-gated; control rooms only (stored and ignored elsewhere)                                                                                                                                                                       |
 
 Every room event body ends in an optional `WireExtensions` block (an empty block is not written; a body ending where
 it would start reads as empty; a present block holds at least one entry). Each kind keeps unknown tags
@@ -170,7 +177,8 @@ non-genesis messages need no check: a wrong id is just a different room). Ignore
 sealed, unreachable and poisoned events all store `VERIFIED` — authorization is the
 fold's business and never touches the verdict.
 
-Membership is **render-time policy over the projection** — and the boundary is the
+Membership is **render-time policy over the projection** (generalized per access bit in §12: the paragraph below is
+the `READ` case) — and the boundary is the
 removal node's ancestor closure (the member era: the same boundary as the bounded
 sync serve, §6): what we serve a removed member is what we show of them.
 `ACTIVE` row → renders; `REMOVED` row → renders only inside the closure of the
@@ -280,7 +288,9 @@ tier's "concurrent-but-unsynced admin events die — rare, re-doable by a surviv
 ### Pins are judged at their position (validPins)
 
 A `Pin` node (reactions and pins, [`spaces/spaces.md`](spaces/spaces.md) Module B) is walked in canonical order like an
-`AddAdmin`, and is valid iff its author is an effective admin at that position and no demotion seal reaches it. Pins are
+`AddAdmin`, and is valid iff its author holds the `PIN` bit at that position (§12; admins and the owner hold every bit)
+and no
+demotion seal reaches it. Pins are
 never mutually revoked, and a valid pin changes nothing else in the fold; `Text` and `Reaction` nodes ride the walk as
 no-ops. The walk's output `validPins` holds the pins valid at their position; the committed set is the fixpoint's.
 A pin outside the fold set (unknown author, incomplete ancestry, poisoned) is not judged at all.
@@ -382,7 +392,7 @@ room admins.
 ## 5. Projection & storage
 
 - `room_members` = projection of the fold output, **with rows retained on removal**: a
-  `status` column (`ACTIVE`/`REMOVED`) alongside the role (`OWNER`/`ADMIN`/`MEMBER`) —
+  `status` column (`ACTIVE`/`REMOVED`, and `INVITED`/`BANNED` since §12) alongside the role (`OWNER`/`ADMIN`/`MEMBER`) —
   removal is a status, not a role (§11) — plus a `removal_node_id` column (nullable
   UUID): the defining (last honored) `MemberRemove` node per REMOVED member, the removal
   boundary for the bounded sync serve and the ping-contradiction re-push (§6 as built).
@@ -402,15 +412,23 @@ room admins.
 - Commit is a merge for the `rooms` row (name/type from genesis; preserve local-only fields if
   any appear) and a recompute for `room_members` (full recompute per commit — role +
   status + removal node from the fold's shadow state; `joined_timestamp` is recomputable or dropped from
-  semantics; the commit asserts the boundary invariant, non-null exactly on REMOVED chat rows). The provisional row
+  semantics; the commit asserts the boundary invariant: `removal_node_id` is non-null on every `REMOVED` row and null on
+  every `ACTIVE` one, and optional on `BANNED` / `INVITED` rows, §12). The same transaction writes the effective and
+  extra
+  bits, the `cause_node_id`, the non-`READ` boundaries (`room_access_boundaries`, replaced per room) and the room's
+  settings columns. One fold's whole output (the room row, members, boundaries, a control room's catalog, the
+  per-subject metadata and the pin verdicts) is committed in one database transaction through `RoomFoldStore`, so a
+  reader never sees new members with an old catalog; each table is still written by its owning store
+  (`DefaultRoomFoldStore` calls the repositories' non-suspend `*Now` writers). The provisional row
   minted by
    ingest-time `ensureRoomExists` (type `RoomType.UNKNOWN`, empty name — a local-only
    provisional marker, never on the wire: the `RoomCreated` codec rejects the type, and
    `RoomService` filters `UNKNOWN` rooms from the GUI-facing room list until the
    genesis commit overwrites it) is merged via a targeted
   update — not `INSERT OR REPLACE`, which would clobber local-only columns. `space_id` is
-  genesis-declared: a non-null `RoomCreated.spaceId` writes the column (deferred until the
-  space row exists, like unknown-account member rows); a null one preserves any local value.
+  genesis-declared: a non-null `RoomCreated.spaceId` writes the column, a null one preserves any local value. It is a
+  claim, not a reference (no foreign key, no `spaces` table): whether the room belongs to the space is the link rule,
+  checked at read ([`spaces/spaces.md`](spaces/spaces.md) §C.1).
 - **Projection deferral for unknown accounts** (the `room_members.account_id` FK stays):
   the fold counts unknown members normally (sovereignty + purity — account existence is
   GLOBAL sync state and must not gate fold authorization; a tombstoned account keeps its
@@ -625,7 +643,10 @@ dead zone, found while designing the courtesy push).
   rides frontier sync); `MemberRemove` pushes the removal node to the target (the fold just excluded them from the
   ACTIVE fan-out, so without this they
   would never hear at all). `createRoom` needs no courtesy leg — the common
-  broadcast to the genesis member list covers it.
+  broadcast to the genesis member list covers it. A space control room adds a third (`SpaceHistoryPush`,
+  docs/spaces/spaces.md §C.8): a new member's inviter pushes it the whole control history, capped by
+  `spaceHistoryPushMax`, because the space stays invisible to the joiner until that history folds. A space room join's
+  own gap row is asked at once (`requestJoinSync`) instead of after the sync grace.
 - **The removed-member dead zone (found, then closed).** A removed member's
   device gets no push (out of the fan-out), no ping (members filter it out of
   advertised frontiers), and no pull (gate NACK) — a stale device diverges
@@ -895,12 +916,11 @@ discipline) plus room-specific cases:
   completeness, re-opening the late-sync wounds §2's rules exist to avoid).
 - `RoomMemberRole.ADMIN`/`OWNER` exposure in the GUI (fold supports both from the
   start; UI last).
-- Servers / room-grouping tier (multiple rooms under server admins) — deliberately
-  undesigned; the account-principal fold generalizes, but nothing here should pre-shape it.
-  One reservation: `RoomCreated` already carries an optional `spaceId` (nullable UUID,
-  creator-declared at genesis, immutable — a room never moves between spaces). The room
-  fold never validates or consumes it; it only feeds the `rooms.space_id` merge (§5).
-  Null until spaces exist.
+- Servers / room-grouping tier — built as spaces (§12; the design is [`spaces/spaces.md`](spaces/spaces.md) Module C).
+  The reservation of §2 is in use: `RoomCreated` carries an optional `spaceId` (a `SpaceId`, creator-declared at
+  genesis, immutable — a room never moves between spaces). The room fold still never validates or consumes it; it
+  feeds the `rooms.space_id` merge (§5), and the space's link rule (spaces.md §C.1) is the only judge of it. Null for a
+  standalone room.
 - E2EE is per-device-pair fan-out over the fold-derived member list (no sender keys were built,
   so membership changes need no key rotation — [`e2ee.md`](e2ee.md#bans-and-keys)).
 - Provenance bit (§7) and unsolicited-traffic rate limiting — post-PoC.
@@ -971,3 +991,148 @@ discipline) plus room-specific cases:
   `PENDING` (unresolvable-author, unreachable, gap-parked) nodes into the frontier —
   re-opening the freeze-DoS and the `PENDING`-window. The flag requires every ancestor
   `VERIFIED`, not merely non-`REJECTED`.
+
+## 12. Access bits, invites, bans and settings; the control room (spaces C1)
+
+The room-tier extensions every room runs, standalone rooms included, and the control room's vocabulary. The design is
+[`spaces/spaces.md`](spaces/spaces.md) §C.2–§C.3 (decisions R1–R21); this section states the rules as built, in
+`RoomFold.kt`. The defaults of a standalone room reproduce §2–§4: closed, not archived, members hold `WRITE | REACT`,
+admins pin.
+
+### Statuses
+
+`RoomMemberStatus` is `ACTIVE`, `REMOVED`, `INVITED`, `BANNED`. Every access reader filters `ACTIVE`. A non-`ACTIVE` row
+with a `removal_node_id` is bounded by it everywhere a `REMOVED` row is (the bounded sync serve, the render closure, the
+ping-contradiction re-push); a `BANNED` or `INVITED` row without one is never-member, like no row.
+
+### Access bits
+
+| Bit     | Index | Mask | Gates                                      |
+|---------|-------|------|--------------------------------------------|
+| `READ`  | 0     | 1    | membership itself; `Call` nodes; listening |
+| `WRITE` | 1     | 2    | `Text` nodes; speaking in a voice room     |
+| `REACT` | 2     | 4    | `Reaction` nodes                           |
+| `PIN`   | 3     | 8    | `Pin` nodes (judged by the fold, §4)       |
+
+- `AccessBit` is a public enum, so the GUI reads effective bits as `Set<AccessBit>`. The wire form (`AccessBits`, core
+  internal) is a count byte and that many bytes (bit *i* is bit *i* mod 8 of byte *i* / 8), at most
+  `MAX_ACCESS_BIT_BYTES = 32`, a protocol constant. A decoder keeps bits it does not know so the event re-encodes
+  unchanged; the fold reads the known bits only. Equality ignores zero padding; encoding writes the shortest form.
+- **Effective bits** of an `ACTIVE` member are `READ` plus the room's `defaultBits` plus its own `extraBits`; admins and
+  the owner hold every bit; an ordinary room's `archived` setting masks `WRITE | REACT | PIN` for everyone, admins and
+  the owner included. A control room's archive masks nothing. Every other status holds no bits. The projection stores
+  them in `room_members.access_bits` and the member's own grant in `extra_bits`, which the reconciler compares;
+  `extra_bits` is cleared when the member stops being `ACTIVE`.
+- **Boundaries.** The `READ` boundary is the row's `removal_node_id`. For each other bit the event after which an
+  account
+  went from holding the bit to not holding it is that bit's boundary (`room_access_boundaries`, keyed by account and bit
+  index); regaining the bit clears it. The archive, a `defaultBits` narrowing, a `SetAccess` narrowing and a removal
+  all produce boundaries this way. Never held, no boundary.
+
+### Settings
+
+`SettingSet` registers three keys: `defaultBits` (the `AccessBits` bytes in lowercase hex; `READ` is never a default
+bit), `joinPolicy` (`"open"`, `"closed"`) and `archived` (`"true"`, or null to unarchive). Unregistered keys are stored
+and ignored. An unknown value of a registered key takes the narrowest meaning: `joinPolicy` closed, `archived` archived,
+an unparseable `defaultBits` no bits. Genesis `settings` seed the same state. The `rooms` row keeps `default_bits`,
+`join_policy`, `archived` and `settings_cause_node_id` (the `cause` of the last applied setting change).
+
+### Genesis
+
+`RoomCreated` gains `owner` (null: the author), `settings` and `bans`, all in the body's `WireExtensions` block, so
+stored genesis bytes still decode. A foreign owner is honoured only for a space room (a genesis naming a space id)
+and only when it is among the initial members; otherwise the fold ignores the claim and the author owns the room, so
+nobody has a standalone room, and its handover duty, imposed on them. Decode checks framing only (at most
+`MAX_WIRE_ID_LIST` bans). An author who creates a room for another owner (a space admin creating a space room) is
+seated as `ADMIN`, the owner as `OWNER`. Genesis bans seat `BANNED`
+rows without a boundary (the account never held `READ`); the owner is unbannable. A `SPACE_CONTROL` genesis seats its
+author alone as owner, whatever the member list says.
+
+### Membership handlers
+
+- **`MemberInvite`**: target absent or `REMOVED` becomes `INVITED`; a former member keeps its `READ` boundary while
+  invited. Ignored for an `ACTIVE`, `INVITED` or `BANNED` target.
+- **`MemberJoin`** (the author's own, no target): `ACTIVE` `MEMBER` iff the author is `INVITED` at position, or the join
+  policy is open at position; never while `BANNED` or already `ACTIVE`.
+- **`MemberRemove`** on an `INVITED` target withdraws (or, by the target itself, declines) the invitation: the row goes
+  back to what it was before, `REMOVED` with its old boundary for a former member, no row otherwise.
+- **`MemberBan`** (admin; owner unbannable; mints the same interval-scoped seal as a removal): the **ban boundary rule**
+  is general. Only banning an `ACTIVE` member makes the ban node its `READ` boundary (role reset, seal minted). A
+  `REMOVED` target keeps the boundary it has; a never-member or `INVITED` target becomes `BANNED` with whatever boundary
+  it has (none for a never-member). **`MemberUnban`**: `BANNED` goes back to `REMOVED` keeping its boundary, and a row
+  without a boundary is dropped.
+- **`SetAccess`** (admin; target `ACTIVE`): sets the target's `extraBits` over `WRITE`, `REACT` and `PIN`.
+- `MemberAdd` accepts a target with no row, an `INVITED` one or a `REMOVED` one, never an `ACTIVE` or `BANNED` one; a
+  control room ignores it, because
+  joining a space is voluntary (invite and join, or an open policy).
+- `cause` (on `MemberAdd`, `MemberRemove`, `AddAdmin`, `RemoveAdmin` and every new admin kind except the control
+  vocabulary) is the control-room node the event executes. The fold stores it (`room_members.cause_node_id`, the setting
+  cause) and never reads it for judgment; the space reconciler does (spaces.md §C.5).
+
+### Concurrent narrowing beats widening
+
+An **access key** is one of: (account, `READ`) — membership; (account, bit) — one bit of a member's `SetAccess` grant;
+each bit of the room's `defaultBits`; `joinPolicy`; `archived`; and in a control room each (room, role, bit) of the
+access map and each room's archive intent. Each event is classified per key, and **a widening is void when an applied
+narrowing on the same key is concurrent with it** (neither is an ancestor of the other). Sequential changes apply in
+canonical order as before.
+
+- **Membership events have an intrinsic direction.** Removal (self-leave and handover included) and ban narrow; add,
+  invite, join and unban widen. A join also depends on what authorized it: it is void when concurrent with a narrowing
+  of
+  the joiner's membership (a removal, a ban, a withdrawn invite), and, if it relied on the open policy rather than an
+  invitation, when concurrent with a close of the policy.
+- **Value sets are classified per key as a diff against what the author saw.** `SettingSet(defaultBits)`, `SetAccess`
+  and
+  `SpaceRoomAccessSet` carry whole values, so the fold splits them: each bit is its own key, the author-seen value is
+  the
+  last applied write on that key in the event's ancestry (the initial value when there is none), and a key the author
+  left as it saw it is untouched. A narrowed bit applies and is recorded; a widened bit applies unless a concurrent
+  narrowing voids it, in which case it keeps its previous value while the event's other bits still apply. A stale admin
+  restating an old value therefore cannot undo a concurrent change. Leaving `ACTIVE` writes `false` on the member's
+  grant
+  keys at the removal node, so a later `SetAccess` diffs against the cleared state.
+- **Authorized narrowing-intent events are recorded even when they change nothing** (a removal of a non-member, a ban of
+  an account without a row), so a concurrent widening of the same key still loses. An event that fails authorization, or
+  a narrowing that is itself sealed, is not recorded and voids nothing.
+- **Fixpoint.** Applied narrowings travel with the seals through `roomFoldToFixpoint` (`RoomRevocationState`), so a
+  narrowing later in canonical order voids an earlier concurrent widening on the restart; oscillation ranks by seals,
+  then narrowings. This one rule replaces separate join-close, invite-withdrawal and ban seals.
+
+### Control-room vocabulary
+
+Kinds 12–16 are admin-gated, per-key last-writer-wins in canonical order, null deletes, and take effect in a
+`SPACE_CONTROL` room only (stored, ignored elsewhere). The fold's `SpaceState` holds their result.
+
+| Kind                   | Carries                                     | Effect on `SpaceState`                                                                                                                          |
+|------------------------|---------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------|
+| `SpaceMetadataSet`     | text entries, media entries (diff)          | space metadata and media; fold-opaque; entries with shape problems void the whole event                                                         |
+| `SpaceRoomLink`        | room id, room type                          | catalog entry; permanent, a second link of the same room is a duplicate; types `TEXT_CHANNEL`, `VOICE_CHANNEL` and the local-only `UNSUPPORTED` |
+| `SpaceRoomAccessSet`   | room id, role id, bits                      | the access map; only the space's default role is accepted; each of the four bits is an access key                                               |
+| `SpaceRoomSettingSet`  | room id, key (`archived`), value?           | the room's archive intent (an access key)                                                                                                       |
+| `SpaceRoomMetadataSet` | room id, text entries, media entries (diff) | the room's metadata and media; fold-opaque                                                                                                      |
+
+The default role's id is derived from the space (`SpaceIds.defaultRoleId`: `"YapYapDefaultRoleV1"` plus the control
+room id, hashed). The control room's `archived` is owner-only. Its handover records the leaver in `SpaceState`'s former
+owners, which the link rule reads (pending handover, spaces.md §C.6). The control room carries no content and is never
+listed.
+
+### Projection of the control room
+
+The room projector's commit writes `space_rooms`, `space_room_access` and `space_former_owners` (replaced per space in
+one pass) and the space and room metadata into `metadata_entries` / `media_refs` with the subjects `SPACE` and `ROOM`,
+both scoped to the control room ([`file/design.md`](file/design.md) §9, the owner-scoped leg). Changed hot media is
+pushed to the control room's `ACTIVE`
+members. `RoomStateChange` gains `AccessChanged(roomId)` (bits, boundaries or settings changed; it also refreshes the
+open message windows' marks) and `SpaceChanged(spaceId)` (control-room state changed).
+
+### Render and serve
+
+A node of kind k by author a requires one bit: `Text` `WRITE`, `Call` `READ`, `Reaction` `REACT`; a `Pin` is judged by
+the fold and needs its author's `READ`. It renders iff a's `ACTIVE` row holds the bit in `access_bits`, or the node is
+in
+the ancestor closure of a's boundary for that bit; never held means no boundary and hidden ([
+`message-storage.md`](message-storage.md) §4, "Render predicate", for the query). The serve gate and the ping
+contradiction use the `READ`
+boundary alone: `ACTIVE` full, any other row bounded by its `removal_node_id`, no boundary nothing. `rePushRemoval`
+re-delivers the boundary node to any non-`ACTIVE` account that still advertises the room.

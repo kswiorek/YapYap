@@ -1,0 +1,83 @@
+package org.yapyap.orchestrator.runtime.space
+
+import kotlinx.coroutines.flow.StateFlow
+import org.yapyap.protocol.AccessBit
+import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.JoinPolicy
+import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.SpaceId
+
+/**
+ * GUI-facing space management (docs/spaces/spaces.md Module C). A space is policy over its rooms: every action
+ * writes the control room first, then the room events that carry it out, each citing the control node as its
+ * cause (R5). A crash in between leaves the rooms behind the control state; the reconciler finishes the action.
+ *
+ * The service pre-checks against the local projection and refuses with values; the folds judge every event
+ * regardless, so a race with a revocation degrades to a no-op write. Infrastructure failures throw.
+ */
+public interface SpaceService {
+    /** The spaces the local account is an `ACTIVE` member of, in full, refreshed on every space or room change. */
+    public val spaces: StateFlow<List<SpaceDetails>>
+
+    /** Invitations received and not yet answered, oldest first. */
+    public val offers: StateFlow<List<SpaceOfferView>>
+
+    /** Creates a space owned by the local account and invites [invites] to it; the invites follow the creation. */
+    public suspend fun createSpace(name: String, invites: Set<AccountId> = emptySet()): CreateSpaceResult
+
+    /**
+     * Creates a room in the space (admin). [defaultRoleBits] are the bits the default role holds on it, `READ`
+     * included when every member reads it; without `READ` only the admins are in the room. A room created by a
+     * non-owner admin gets its room admins and invites from the owner's device.
+     */
+    public suspend fun createRoom(
+        spaceId: SpaceId,
+        name: String,
+        type: RoomType,
+        defaultRoleBits: Set<AccessBit>,
+    ): CreateSpaceRoomResult
+
+    public suspend fun setRoomAccess(
+        spaceId: SpaceId,
+        roomId: RoomId,
+        defaultRoleBits: Set<AccessBit>
+    ): SpaceEventOutcome
+
+    public suspend fun setRoomArchived(spaceId: SpaceId, roomId: RoomId, archived: Boolean): SpaceEventOutcome
+    public suspend fun setJoinPolicy(spaceId: SpaceId, policy: JoinPolicy): SpaceEventOutcome
+
+    /** Sets or, with a null value, removes text metadata keys of the space (`name`, ...); other keys stay. */
+    public suspend fun setSpaceMetadata(spaceId: SpaceId, fields: Map<String, String?>): SpaceEventOutcome
+    public suspend fun setRoomMetadata(
+        spaceId: SpaceId,
+        roomId: RoomId,
+        fields: Map<String, String?>
+    ): SpaceEventOutcome
+
+    /** Owner only. Archiving makes every linked room read-only; structural management stays live. */
+    public suspend fun archiveSpace(spaceId: SpaceId): SpaceEventOutcome
+    public suspend fun unarchiveSpace(spaceId: SpaceId): SpaceEventOutcome
+
+    /** Invites [target] (admin): the control and room invites, then an offer carrying the frontiers to join on. */
+    public suspend fun invite(spaceId: SpaceId, target: AccountId): SpaceEventOutcome
+
+    /** Sends [target] an offer for an open space (any member). */
+    public suspend fun shareOffer(spaceId: SpaceId, target: AccountId): SpaceEventOutcome
+
+    /** Joins the control room on the offer's parents; the room joins are the reconciler's. */
+    public suspend fun acceptOffer(spaceId: SpaceId, inviter: AccountId): SpaceEventOutcome
+    public suspend fun dismissOffer(spaceId: SpaceId, inviter: AccountId)
+
+    /** Leaves the space and its rooms. The owner's leave is the handover and needs a [successor]; others take none. */
+    public suspend fun leave(spaceId: SpaceId, successor: AccountId? = null): SpaceEventOutcome
+
+    public suspend fun kick(spaceId: SpaceId, target: AccountId): SpaceEventOutcome
+    public suspend fun ban(spaceId: SpaceId, target: AccountId): SpaceEventOutcome
+    public suspend fun unban(spaceId: SpaceId, target: AccountId): SpaceEventOutcome
+
+    /** Withdraws the invitation of an `INVITED` account. */
+    public suspend fun withdrawInvite(spaceId: SpaceId, target: AccountId): SpaceEventOutcome
+    public suspend fun grantAdmin(spaceId: SpaceId, target: AccountId): SpaceEventOutcome
+    public suspend fun revokeAdmin(spaceId: SpaceId, target: AccountId): SpaceEventOutcome
+}

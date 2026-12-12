@@ -4,12 +4,13 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.SpaceId
 import org.yapyap.protocol.envelopes.CallChange
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.GlobalEventPayload
 import org.yapyap.protocol.envelopes.MarkOp
 import org.yapyap.protocol.envelopes.RoomEventPayload
-import kotlin.uuid.Uuid
+import org.yapyap.protocol.envelopes.SettingEntry
 
 /**
  * A stored message's verdict, assigned by the DAG engine (rooms) or the global fold (GLOBAL).
@@ -83,12 +84,21 @@ internal data class RoomCreatedDraft(
     val memberAccountIds: Set<AccountId>,
     val roomName: String,
     val roomType: RoomType,
-    val spaceId: Uuid? = null,
+    val spaceId: SpaceId? = null,
+    /** The room's owner, who must be among [memberAccountIds]; null means the author. */
+    val owner: AccountId? = null,
+    /** The room's initial settings. */
+    val settings: List<SettingEntry> = emptyList(),
+    /** Accounts banned from the start. */
+    val bans: List<AccountId> = emptyList(),
 ) {
     init {
         require(roomType != RoomType.GLOBAL_CONTROL) { "chat rooms must not use GLOBAL_CONTROL" }
         require(roomType != RoomType.UNKNOWN) { "room type UNKNOWN is local-only" }
         require(roomType != RoomType.UNSUPPORTED) { "room type UNSUPPORTED is local-only" }
+        require(owner == null || (spaceId != null && owner in memberAccountIds)) {
+            "a foreign owner is named only for a space room, and must be an initial member"
+        }
     }
 }
 

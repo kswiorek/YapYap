@@ -1,6 +1,5 @@
 package org.yapyap.orchestrator.file
 
-import org.yapyap.orchestrator.dag.MessageAuthorization
 import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.runtime.message.ThreadSummary
 import org.yapyap.orchestrator.store.AttachmentOrigin
@@ -11,6 +10,7 @@ import org.yapyap.orchestrator.store.Room
 import org.yapyap.orchestrator.store.RoomMember
 import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.orchestrator.store.StoredMessage
+import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.MessageId
@@ -19,6 +19,7 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.SpaceId
 import org.yapyap.protocol.envelopes.DagPayload
 import kotlin.time.Instant
 
@@ -114,9 +115,6 @@ internal class FakeMessageRepository : MessageRepository {
         return false
     }
 
-    override suspend fun updateAuthorization(messageIds: Collection<MessageId>, value: MessageAuthorization) =
-        error("not used")
-
     override suspend fun marksOf(roomId: RoomId, targets: Collection<MessageId>): List<MessageMark> =
         error("not used")
 
@@ -164,6 +162,8 @@ internal class FakeMessageRepository : MessageRepository {
 
     override suspend fun isRenderable(roomId: RoomId, messageId: MessageId): Boolean = error("not used")
     override suspend fun findAllInRoom(roomId: RoomId): List<StoredMessage> = error("not used")
+    override suspend fun findRoomEventsBySender(roomId: RoomId, sender: AccountId): List<StoredMessage> =
+        error("not used")
     override suspend fun findFoldableInRoom(roomId: RoomId): List<StoredMessage> = error("not used")
     override suspend fun hasMessages(roomId: RoomId): Boolean = error("not used")
     override suspend fun updateOrphanedFlag(messageId: MessageId, isOrphaned: Boolean) = error("not used")
@@ -210,8 +210,10 @@ internal class FakeRoomRepository(
     override suspend fun removeMember(roomId: RoomId, accountId: AccountId) = error("not used")
     override suspend fun allChatRoomIds(): List<RoomId> = error("not used")
     override suspend fun roomOf(roomId: RoomId): Room? = error("not used")
-    override suspend fun mergeRoomFromGenesis(roomId: RoomId, name: String, type: RoomType, spaceId: String?) =
-        error("not used")
 
-    override suspend fun removeRoomMembersNotIn(roomId: RoomId, keep: Collection<AccountId>) = error("not used")
+    override suspend fun boundariesOf(roomId: RoomId): Map<Pair<AccountId, AccessBit>, MessageId> = error("not used")
+
+    override suspend fun roomsOfSpace(spaceId: SpaceId): List<Room> = error("not used")
+
+    override suspend fun controlRoomIds(): List<RoomId> = error("not used")
 }

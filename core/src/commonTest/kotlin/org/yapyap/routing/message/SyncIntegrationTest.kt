@@ -165,6 +165,7 @@ class SyncIntegrationTest {
             systemSender = stack.systemSender,
             syncAttemptStore = InMemorySyncAttemptStore(),
             syncProvider = provider,
+            spaceOffers = null,
             peerPolicy = DefaultSyncPeerPolicy(stack.ctx),
             maxIdlePoll = MutableStateFlow(1.seconds),
             torLinkKeeper = stack.torLinkKeeper,

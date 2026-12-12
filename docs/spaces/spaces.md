@@ -340,7 +340,8 @@ keep today's behavior.
 
 **Statuses:** `ACTIVE`, `REMOVED`, `INVITED`, `BANNED`. Every access reader keeps filtering on
 `ACTIVE`; the `REMOVED` legs (bounded serve, render closure, ping contradiction) treat
-`BANNED` alike, with the ban node as the boundary. `INVITED` and no row are never-member.
+`BANNED` alike, bounded by the row's `removal_node_id`. An `INVITED` or `BANNED` row without a boundary, and no row,
+are never-member (the boundary rule is in room events.md §12).
 
 **Access bits:** `READ = 1` (membership itself — an `ACTIVE` row), `WRITE = 2`, `REACT = 4`,
 `PIN = 8`. An `ACTIVE` member's effective bits are `READ ∪ defaultBits ∪ extraBits`; admins
@@ -371,8 +372,8 @@ position, not sealed", the existing gate):
 | `AddAdmin`/`RemoveAdmin` | + cause?                   | As today.                                                                                                                                                                                               |
 | `MemberInvite` (new)     | target, cause?             | Admin; target neither `ACTIVE` nor `BANNED` → `INVITED`.                                                                                                                                                |
 | `MemberJoin` (new)       | nothing — the author joins | Author `INVITED` at position, or join policy open at position; author not `BANNED` → `ACTIVE` `MEMBER`.                                                                                                 |
-| `MemberBan` (new)        | target, cause?             | Admin; the owner is unbannable → `BANNED` (removes too; boundary = the ban node).                                                                                                                       |
-| `MemberUnban` (new)      | target, cause?             | Admin; `BANNED` → `REMOVED`, the boundary kept.                                                                                                                                                         |
+| `MemberBan` (new)        | target, cause?             | Admin; the owner is unbannable → `BANNED`. Banning an `ACTIVE` member makes the ban node its `READ` boundary; any other target keeps the boundary it has (none for a never-member).                     |
+| `MemberUnban` (new)      | target, cause?             | Admin; `BANNED` → `REMOVED`, the boundary kept; a row without a boundary is dropped.                                                                                                                    |
 | `SetAccess` (new)        | target, extraBits, cause?  | Admin; target `ACTIVE`; sets the member's `extraBits` (absolute).                                                                                                                                       |
 | `SettingSet` (new)       | key, value?, cause?        | Admin; registered keys `defaultBits`, `joinPolicy` (open / closed), `archived`. In a control room `archived` is owner-only and masks nothing (the space archive, §C.6).                                 |
 
@@ -429,7 +430,9 @@ each room's archive intent — so a stale admin cannot re-widen policy either.
 The space's own settings are the control room's `SettingSet` keys: `joinPolicy` (open / closed,
 closed by default) and `archived` (owner-only). The **default role**'s id is derived,
 `uuidFromHash("YapYapDefaultRoleV1" || spaceId)` (I28); every `ACTIVE` member holds it
-implicitly. The control room carries no content; the GUI never lists it.
+implicitly. The control room carries no content: it is created with no default bits, and send, react and pin are refused
+there with `NotPermitted`; the GUI never lists it. `SpaceService` writes only control-room events and then runs a
+reconcile pass; the room events they imply are the reconciler's.
 
 The catalog lives in the control room because discovery needs it: a device must learn which
 rooms exist before it holds any of them.
@@ -496,14 +499,22 @@ may author:
   the parents from the stored offer — at most one outstanding `MemberJoin` per room (none while
   one of its joins newer than its last removal exists), so a refused join is never retried in a
   loop; leaves every space room once it is no longer `ACTIVE` in the space (as a room owner,
-  the leave is a handover naming the space owner, §C.6). Anything else waits for an admin.
+  the leave is a handover naming the space owner, §C.6, planned once the space owner is `ACTIVE` in the room;
+  until then an admin's add of the space owner comes first). Anything else waits for an admin.
 - **as an admin:** every correction — adds, removes, invites, withdrawals, bans, unbans,
   `SetAccess`, settings, `AddAdmin` / `RemoveAdmin` — in the rooms where it is a room admin.
 
-**Stale views.** Before correcting a key in a room, the reconciler checks the `cause` of the
-room's latest applied change on that key. If the device does not hold that control node, its
-control view is behind: it waits, and files a sync row for the node in the control room (the
-room event's author as candidate). A cause can only delay a correction, never authorize one.
+**Offers.** A stored offer goes once every offered room has the account's join, bans it, or is unlinked in a control
+view that has reached the offer's (all the offer's control parents held); a room missing from the catalog before that
+keeps the offer, which expires by its lifetime. Passes of one space never overlap, whoever calls `reconcile`.
+
+**Stale views.** Every room event the reconciler writes cites as `cause` the newest node of its local
+control-room frontier (the control view the correction was computed from). Before correcting a key in a room, it
+checks the `cause` of the room's latest applied change on that key. If the device does not hold that control node, its
+control view is behind: it holds the correction back and files a sync row for the node in the control room (once, when
+it first sees the node missing; the room's `ACTIVE` admins are the candidates). A cause can only delay a
+correction, by at most `staleCauseWait` (a local mechanic, `OrchestratorConfig`, 5 min default, counted from when the
+device first saw the node missing), and never authorize one; a cause the device holds never holds anything back.
 
 **Duplicates.** The device that authored the control node corrects at once; other admins wait
 `reconcileGrace` (a local mechanic, `OrchestratorConfig`, 30 s default) before correcting
@@ -589,7 +600,14 @@ confidentiality boundary.
   rooms the default role can read (every member reads all of them), plus candidates.
 - **Accepting** is §C.4's user action. The joins are orphans whose gap rows take the offer's
   candidates, and the join nodes are pushed to them. The offer stays in `space_offers` until
-  every join is written or it expires.
+  every join is written or it expires. Accepting again while the local join is outstanding (a `MemberJoin` newer than
+  the account's last removal) writes nothing.
+- **The control history is pushed.** When a control fold makes an account `ACTIVE`, the devices of the account that
+  invited it (the space owner's, when no invite preceded the join) push it the control room's foldable nodes, oldest
+  first in canonical order and at most `OrchestratorConfig.spaceHistoryPushMax` of them. The control join's own gap
+  row keeps the usual sync grace and is only the backup. The room joins the joiner's reconciler writes once the
+  catalog arrives pull their history at once (`SyncCoordinator.requestJoinSync`, no grace): a room's history can be
+  long, and a join has nothing in flight to wait for.
 - **No invite key.** The invite names its target, so nobody else can use it; single use follows
   from the binding.
 - **Withdrawing:** the control `MemberRemove` on the `INVITED` account, then the room ones. A
@@ -890,7 +908,11 @@ Settled while mapping the design onto the code. The plan files reference these b
   inviter. The receiver keeps it in a device-local `space_offers` inbox keyed by (space,
   inviter), which backs the pending-invite list, the reconciler's join parents (§C.5) and its
   TTL — a network setting (`spaceOfferLifetime`, 2 days default), so every member expires
-  offers alike. Invite nodes themselves are never pushed to the invitee.
+  offers alike. The offer is stored before its packet is ACKed (the router calls the inbox synchronously; an inbox
+  not started yet defers, a node without a runtime declines), is untagged in the outbox (no delivery report),
+  and the inbox keeps at most `OrchestratorConfig.maxSpaceOffersPerInviter` offers per inviter and `maxSpaceOffersTotal`
+  in all (device-local config, default 8 and 64; oldest evicted); an offer for a space already
+  joined here is dropped. Invite nodes themselves are never pushed to the invitee.
 - **I13 — the offer's display hint is unverified** until the join lands: the space name only (media cannot be fetched
   before the invitee is ACTIVE in the control room).
 - **I14 — `RoomMemberStatus` gains `INVITED` and `BANNED`** in every room (R2). Every access
@@ -898,7 +920,8 @@ Settled while mapping the design onto the code. The plan files reference these b
   boundary.
 - **I15 — voice rooms:** `Call` nodes require `READ` (listening means writing a `Call`
   JOINED node); `SPEAK` gates sending audio — the honest client stays muted and receivers'
-  `CallMediaRouter` drops tracks from non-speakers. Typing indicators require `WRITE`,
+  `DefaultCallService` disables the incoming audio streams of accounts without `WRITE` in the room (routing's
+  `CallMediaRouter` has no room or account concept). Typing indicators require `WRITE`,
   checked by receivers.
 - **I16 — `SpaceId` value class** over the control room's `RoomId`.
 - **I17 — GUI API:** a new `SpaceService` in `OrchestratorRuntime` (spaces, room tree,
@@ -936,6 +959,36 @@ Settled while mapping the design onto the code. The plan files reference these b
 - **I30 — one migration per module** (`2.sqm` A, `3.sqm` B, `4.sqm` C1, `5.sqm` C2 if C2 needs
   schema), each with the `CREATE TABLE` changes mirrored in the `.sq` files.
 - **I31 — discovery by frontier probe, not catalog-minted sync rows:** *Superseded by the redesign (R1–R15).*
+
+### Decisions (C1 as built)
+
+Settled while building C1; each is a plain rule of the code.
+
+- **Ban boundary.** Only banning an `ACTIVE` member makes the ban node its `READ` boundary. A `REMOVED` target keeps
+  its old boundary; a never-member or `INVITED` target becomes `BANNED` with the boundary it has (none for a
+  never-member). Unbanning a row without a boundary drops the row.
+- **Per-bit concurrency for value sets.** Each bit of `SettingSet(defaultBits)`, `SetAccess` extra bits and
+  `SpaceRoomAccessSet` is its own access key. A narrowed bit applies; a widened bit voided by a concurrent narrowing
+  keeps its previous value.
+- **Classification by diff.** A value-set event is classified per key as a diff against the author-seen value (the last
+  write on that key in the event's ancestry). Membership events have an intrinsic direction (remove and ban narrow; add,
+  invite, join and unban widen). An authorized narrowing-intent event is recorded even when it changes nothing.
+- **The cause a reconciler cites** is the newest node of its local control-room frontier, not the node that last
+  changed the key.
+- **Stored extra bits and former owners.** `room_members.extra_bits` is stored (the reconciler compares it with the
+  desired `extraBits`), and `space_former_owners` records the owners who handed the space over (the link rule's
+  pending-handover case).
+- **`AccessBit` is a public enum**; the GUI gets effective bits as `Set<AccessBit>` (`RoomDetails.accessBits`,
+  `SpaceRoomView.accessBits`). The wire `AccessBits` stays core-internal.
+- **Control-room genesis** seats only its author, who is the owner; a control room ignores `MemberAdd`. Joining a space
+  is voluntary: an invite and a join, or an open policy.
+- **A room of a space whose control room is not held is listed nowhere.** It is neither standalone nor linked until the
+  control history folds; a room of a held control room that the catalog does not link stays standalone (the link
+  rule).
+- **Offers carry `joining`.** `SpaceOfferView.joining` is true once the local join is outstanding or done, so the GUI
+  shows the offer as joining instead of offering Join again.
+- **The speaker drop** for accounts without `WRITE` is done in `DefaultCallService` (it disables their incoming audio
+  streams and mutes the local microphone when the local account lacks `WRITE`), not in routing's `CallMediaRouter`.
 
 ---
 

@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="desc_new_space">New space</string>
+    <string name="desc_new_space_room">New room in this space</string>
+    <string name="desc_space_folder">Space folder</string>
+    <string name="desc_space_profile">Space profile</string>
+    <string name="desc_space_invite">Invite people</string>
+    <string name="desc_room_menu">Room options</string>
+    <string name="space_archived">Archived</string>
+    <string name="space_show_hidden">Show %1$d hidden</string>
+    <string name="space_hide_hidden">Hide hidden rooms</string>
+    <string name="space_room_mute">Mute room</string>
+    <string name="space_room_unmute">Unmute room</string>
+    <string name="space_room_hide">Hide room</string>
+    <string name="space_room_unhide">Unhide room</string>
+
+    <string name="space_section_text">Text rooms</string>
+    <string name="space_section_voice">Voice rooms</string>
+    <string name="space_pane_empty">No rooms to show.</string>
+
+    <string name="space_members_owner">Owner — %1$d</string>
+    <string name="space_members_admins">Admins — %1$d</string>
+    <string name="space_members_members">Members — %1$d</string>
+
+    <string name="space_overview_counts">%1$s · %2$s</string>
+    <plurals name="space_overview_members">
+        <item quantity="one">%1$d member</item>
+        <item quantity="other">%1$d members</item>
+    </plurals>
+    <plurals name="space_overview_rooms">
+        <item quantity="one">%1$d room</item>
+        <item quantity="other">%1$d rooms</item>
+    </plurals>
+    <string name="space_overview_no_description">No description</string>
+    <string name="space_overview_archived">This space is archived and read-only.</string>
+    <string name="space_manage">Manage space</string>
+    <string name="manage_space_title">Manage space</string>
+    <string name="manage_space_name_hint">Space name</string>
+    <string name="manage_space_description_hint">Description (optional)</string>
+    <string name="space_update_failed">Couldn\'t save the space.</string>
+
+    <string name="space_invite">Invite people</string>
+    <string name="space_invite_title">Invite to %1$s</string>
+    <string name="space_invite_search">Search people</string>
+    <string name="space_invite_empty">No one left to invite.</string>
+    <string name="space_invite_invited">Invited — sends the offer again</string>
+    <string name="space_invite_confirm">Send invitations</string>
+    <string name="space_invite_failed">Couldn\'t send an invitation.</string>
+    <plurals name="space_invite_sent">
+        <item quantity="one">Invitation sent.</item>
+        <item quantity="other">%1$d invitations sent.</item>
+    </plurals>
+
+    <string name="space_offer_text">%1$s invited you to %2$s</string>
+    <string name="space_offer_unnamed">a space</string>
+    <string name="space_offer_accept">Join space</string>
+    <string name="space_offer_dismiss">Dismiss invitation</string>
+    <string name="space_offer_joining">Joining…</string>
+    <string name="inbox_tab_invitations">Invitations</string>
+    <string name="inbox_invitations_headline">No invitations</string>
+    <string name="inbox_invitations_body">Invitations to spaces will be listed here.</string>
+    <string name="space_offer_accepted">Joined the space.</string>
+    <string name="space_offer_accept_failed">Couldn\'t join the space.</string>
+    <string name="space_offer_dismiss_failed">Couldn\'t dismiss the invitation.</string>
+
+    <string name="room_read_only">You can read this room but not write in it.</string>
+    <string name="room_read_only_archived">This room is archived and read-only.</string>
+
+    <string name="create_space_title">Create a space</string>
+    <string name="create_space_name_hint">Space name</string>
+    <string name="space_create_failed">Couldn\'t create the space.</string>
+
+    <string name="create_space_room_title">Create a room</string>
+    <string name="create_space_room_name_hint">Room name</string>
+    <string name="create_space_room_text">Text</string>
+    <string name="create_space_room_voice">Voice</string>
+    <string name="create_space_room_access">Everyone in the space</string>
+    <string name="create_space_room_visible">Sees this room</string>
+    <string name="create_space_room_write">Can write</string>
+    <string name="create_space_room_speak">Can speak</string>
+    <string name="create_space_room_react">Can react</string>
+    <string name="create_space_room_pin">Can pin messages</string>
+    <string name="space_room_create_failed">Couldn\'t create the room.</string>
+</resources>

@@ -1,5 +1,6 @@
 package org.yapyap.orchestrator.runtime.room
 
+import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
@@ -21,6 +22,8 @@ public data class RoomDetails(
     val name: String,
     val type: RoomType,
     val members: List<RoomMemberView>,
+    /** The local account's effective bits in the room, empty unless it is an `ACTIVE` member; the composer, reactions and pins follow them. */
+    val accessBits: Set<AccessBit>,
     /** True while the room holds a node this version cannot read; the GUI shows an "update" notice. */
     val hasNewerContent: Boolean,
 )
@@ -76,6 +79,9 @@ public sealed interface RoomEventRefusal {
 
     /** Admin op targeting the owner (irrevocable — the room's repair path). */
     public data object OwnerIrrevocable : RoomEventRefusal
+
+    /** The room belongs to a space: membership follows the space's rules, so a single room is never left (R9). */
+    public data object SpaceRoom : RoomEventRefusal
 
     /** Room frontier unchainable — still syncing. */
     public data object NotReady : RoomEventRefusal

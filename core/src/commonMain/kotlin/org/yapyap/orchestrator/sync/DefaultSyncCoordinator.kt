@@ -130,11 +130,17 @@ internal class DefaultSyncCoordinator(
     // Ping-triggered frontier sync
     // ------------------------------------------------------------------
 
-    override suspend fun requestFrontierSync(roomId: RoomId, tips: List<MessageId>, senderAccount: AccountId?) {
+    override suspend fun requestFrontierSync(
+        roomId: RoomId,
+        tips: List<MessageId>,
+        senderAccount: AccountId?,
+        candidates: Set<AccountId>,
+    ) {
         syncMutex.withLock {
+            val firstAttemptAt = clock.now() + orchestratorConfig.value.syncGracePeriod
             for (tip in tips) {
                 if (messageRepository.findById(tip) == null) {
-                    insertSyncForTarget(roomId, tip, senderAccount)
+                    insertSyncForTarget(roomId, tip, listOfNotNull(senderAccount) + candidates, firstAttemptAt)
                 }
                 // Known tip: chainable (nothing to do), orphan (holds chase parents),
                 // or quarantined (complete holds but non-VERIFIED ancestry; nothing to do).
@@ -147,16 +153,31 @@ internal class DefaultSyncCoordinator(
         rePushRemoval(roomId, senderAccount)
     }
 
+    override suspend fun requestJoinSync(roomId: RoomId, parents: List<MessageId>, candidates: Set<AccountId>) {
+        syncMutex.withLock {
+            val now = clock.now()
+            for (parent in parents) {
+                if (messageRepository.findById(parent) == null) insertSyncForTarget(
+                    roomId,
+                    parent,
+                    candidates.toList(),
+                    now
+                )
+            }
+        }
+    }
+
     /**
      * Ping-contradiction recovery (docs/room events.md §6): a ping advertising a room our
-     * fold says the sender's account was removed from proves that device never saw its
+     * fold says the sender's account is out of (removed, banned, or invited after membership — any
+     * non-ACTIVE row carrying a removal node) proves that device never saw its
      * removal — re-deliver the removal node so its orphan machinery mints sync rows and the
      * bounded serve gate fills the gap. Rate-governed per (account, room); self-extinguishing,
      * since a converged device stops advertising the room (shared-room ping filter).
      */
     private suspend fun rePushRemoval(roomId: RoomId, account: AccountId) {
         val row = roomRepository.memberRowOf(roomId, account) ?: return
-        if (row.status != RoomMemberStatus.REMOVED) return
+        if (row.status == RoomMemberStatus.ACTIVE) return
         val node = row.removalNodeId?.let { messageRepository.findById(it) }?.payload ?: return
         val now = clock.now()
         val key = account to roomId
@@ -229,8 +250,9 @@ internal class DefaultSyncCoordinator(
             // Inserteds target other IDs, gap closure re-emits nothing for it, and
             // duplicate re-ingests return null.
             pendingSyncRepository.deleteSyncsByTarget(roomId, result.payload.messageId)
+            val firstAttemptAt = clock.now() + orchestratorConfig.value.syncGracePeriod
             for (missing in result.missingPrevIds) {
-                insertSyncForTarget(roomId, missing, senderAccount = authorAccount)
+                insertSyncForTarget(roomId, missing, listOf(authorAccount), firstAttemptAt)
             }
         }
     }
@@ -254,27 +276,29 @@ internal class DefaultSyncCoordinator(
     // ------------------------------------------------------------------
 
     /**
-     * [senderAccount] is the account that revealed this target: the ping sender
-     * for frontier tips, the orphan's author for gap parents, null when unknown
-     * (onboarding, unresolvable ping senders).
+     * [revealers] are the accounts that revealed this target or are known to hold it: the ping sender
+     * and the caller's candidates for frontier tips, the orphan's author for gap parents, empty when
+     * unknown (onboarding, unresolvable ping senders). A new row is first asked at [firstAttemptAt]: after the
+     * grace for gaps a push may still fill, at once for a join's history nobody pushes.
      */
     private suspend fun insertSyncForTarget(
         roomId: RoomId,
         targetMessageId: MessageId,
-        senderAccount: AccountId?,
+        revealers: List<AccountId>,
+        firstAttemptAt: Instant,
     ) {
         val existing = pendingSyncRepository.findSyncByTarget(roomId, targetMessageId)
         if (existing != null) {
-            // Universal accumulation: the sender is always a candidate for the
-            // rows its signal re-triggers — insert-if-absent, so multi-device
+            // Universal accumulation: the revealers are always candidates for the
+            // rows their signal re-triggers — insert-if-absent, so multi-device
             // senders of one account and repeat triggers dedup naturally.
-            if (senderAccount != null) {
-                pendingSyncRepository.addCandidateAccounts(existing.syncId, listOf(senderAccount))
+            if (revealers.isNotEmpty()) {
+                pendingSyncRepository.addCandidateAccounts(existing.syncId, revealers.distinct())
             }
             return
         }
         val members = roomRepository.membersOfRoom(roomId)
-        val candidates = (members + listOfNotNull(senderAccount)).distinct()
+        val candidates = (members + revealers).distinct()
         if (candidates.isEmpty() && roomRepository.memberStatusesOfRoom(roomId).isEmpty()) {
             // Unknown room, unresolvable sender: a row could never be sent
             // (pickNextDevice over an empty candidate set is always null), so
@@ -304,6 +328,6 @@ internal class DefaultSyncCoordinator(
             targetMessageId = targetMessageId,
             candidateAccounts = candidates,
         )
-        messageCarrier.startSync(syncId, firstAttemptAt = clock.now() + orchestratorConfig.value.syncGracePeriod)
+        messageCarrier.startSync(syncId, firstAttemptAt = firstAttemptAt)
     }
 }

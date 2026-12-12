@@ -16,6 +16,7 @@ import org.yapyap.gui.session.runGuarded
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
+import org.yapyap.orchestrator.runtime.message.MessagingService
 import org.yapyap.orchestrator.runtime.message.RoomPreview
 import org.yapyap.orchestrator.runtime.room.RoomDetails
 import org.yapyap.protocol.AccountId
@@ -49,6 +50,39 @@ fun roomTitle(details: RoomDetails, names: Map<AccountId, String>, localId: Acco
             .sorted()
             .joinToString(", ")
     }
+
+/** A room's preview; a failed read shows the room without one, and the next message event reads it again. */
+suspend fun readPreview(messaging: MessagingService, details: RoomDetails): RoomPreview? =
+    if (details.type == RoomType.UNSUPPORTED) null
+    else runGuarded { messaging.roomPreview(details.roomId) }.getOrNull()
+
+fun roomListItem(
+    details: RoomDetails,
+    preview: RoomPreview?,
+    title: String,
+    localId: AccountId?,
+    lastReadAt: Map<String, Long>,
+    pinned: List<String>,
+    muted: List<String>,
+): RoomListItem {
+    val key = roomKey(details.roomId)
+    val lastRead = lastReadAt[key] ?: 0L
+    val ts = preview?.timestamp?.toEpochMilliseconds() ?: 0L
+    val unread = ts > lastRead && preview != null && preview.senderAccountId != localId
+    val previewText = (preview?.item as? MessageDisplayItem.Text)?.text
+    val mentionDot = previewText != null && localId != null &&
+            preview.senderAccountId != localId &&
+            MentionMatcher.mentionsMe(previewText, localId)
+    return RoomListItem(
+        details = details,
+        preview = preview,
+        pinned = key in pinned,
+        muted = key in muted,
+        unread = unread,
+        mentionDot = mentionDot,
+        title = title,
+    )
+}
 
 /**
  * Composes the room list: projection order from `rooms.rooms`, sorted by
@@ -96,32 +130,12 @@ class RoomsController(
         val emptyTitle = getString(Res.string.room_empty_title)
         val previews = coroutineScope {
             rooms.map { details ->
-                // A failed read shows the room without a preview; the next message event reads it again.
-                async {
-                    if (details.type == RoomType.UNSUPPORTED) null
-                    else runGuarded { runtime.messaging.roomPreview(details.roomId) }.getOrNull()
-                }
+                async { readPreview(runtime.messaging, details) }
             }.awaitAll()
         }
         return rooms.zip(previews) { details, preview ->
-            val key = roomKey(details.roomId)
             val title = roomTitle(details, names, localId).ifBlank { emptyTitle }
-            val lastRead = lastReadAt[key] ?: 0L
-            val ts = preview?.timestamp?.toEpochMilliseconds() ?: 0L
-            val unread = ts > lastRead && preview != null && preview.senderAccountId != localId
-            val previewText = (preview?.item as? MessageDisplayItem.Text)?.text
-            val mentionDot = previewText != null && localId != null &&
-                    preview.senderAccountId != localId &&
-                    MentionMatcher.mentionsMe(previewText, localId)
-            RoomListItem(
-                details = details,
-                preview = preview,
-                pinned = key in pinned,
-                muted = key in muted,
-                unread = unread,
-                mentionDot = mentionDot,
-                title = title,
-            )
+            roomListItem(details, preview, title, localId, lastReadAt, pinned, muted)
         }.sortedWith(
             compareByDescending<RoomListItem> { it.pinned }
                 .thenByDescending { it.preview?.timestamp?.toEpochMilliseconds() ?: Long.MIN_VALUE }

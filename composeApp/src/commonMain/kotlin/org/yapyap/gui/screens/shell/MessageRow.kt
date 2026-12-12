@@ -136,7 +136,7 @@ internal fun MessageRow(
     val mentionedMe = context.localId != null && MentionMatcher.mentionsMe(item.text, context.localId)
     val active = hovered || menuAt != null
     val surface = context.surface
-    val toolbarActions = remember(surface) { messageToolbarActions(surface) }
+    val toolbarActions = remember(surface, context.access) { messageToolbarActions(surface, context.access) }
     val background = when {
         active -> colors.modHover
         mentionedMe || item.messageId == context.flashed -> colors.mentionRowBg
@@ -220,6 +220,7 @@ internal fun MessageRow(
                                 context.names,
                                 onToggle = { key, add -> react(key, add) },
                                 onAdd = { pickerOpen = true },
+                                canReact = context.access.canReact,
                                 modifier = Modifier.padding(top = 4.dp, end = 24.dp),
                             )
                         }
@@ -249,7 +250,7 @@ internal fun MessageRow(
         menuAt?.let { at ->
             YapContextMenu(
                 offset = at,
-                items = messageMenuActions(surface, own, item.text.isNotEmpty(), context.canPin, pinned).map { action ->
+                items = messageMenuActions(surface, own, item.text.isNotEmpty(), context.access, pinned).map { action ->
                     action?.let {
                         ContextMenuItem(
                             it.icon(),

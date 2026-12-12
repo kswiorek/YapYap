@@ -17,7 +17,9 @@ import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.fold.room.RoomEventProjector
 import org.yapyap.orchestrator.identity.IdentityReader
 import org.yapyap.orchestrator.pipeline.InboundMessagePipeline
+import org.yapyap.orchestrator.space.SpaceViewReader
 import org.yapyap.orchestrator.store.MessageRepository
+import org.yapyap.orchestrator.store.Room
 import org.yapyap.orchestrator.store.RoomMember
 import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.protocol.AccountId
@@ -41,6 +43,7 @@ internal class DefaultRoomService(
     private val dagEngine: DagEngine,
     private val identityReader: IdentityReader,
     private val localIdentity: LocalIdentity,
+    private val spaceViews: SpaceViewReader,
 ) : RoomService {
 
     private val _rooms = MutableStateFlow<List<RoomDetails>>(emptyList())
@@ -81,19 +84,42 @@ internal class DefaultRoomService(
         collectJob = null
     }
 
+    /**
+     * Standalone rooms only: the rooms linked to a space belong to the space, and its control room is never a chat.
+     * A room that claims a space whose control room is here but does not link it is standalone (the link rule).
+     */
     private suspend fun refreshRooms() {
         _rooms.value = roomRepository.allChatRoomIds().mapNotNull { roomId ->
-            detailsOf(roomId)?.takeIf { it.type != RoomType.UNKNOWN }
+            val record = roomRepository.roomOf(roomId)?.takeIf { isStandalone(it) }
+            record?.let { detailsOf(it) }?.takeIf { it.type != RoomType.UNKNOWN }
         }
     }
 
-    override suspend fun room(roomId: RoomId): RoomDetails? = detailsOf(roomId)
+    /**
+     * A room claiming a space whose control room is not committed here yet is a space room still arriving (a join
+     * whose control history is in flight): it is listed nowhere until the control room links it.
+     */
+    private suspend fun isStandalone(room: Room): Boolean {
+        val spaceId = room.spaceId ?: return true
+        return spaceViews.control(spaceId) != null && !spaceViews.isLinked(room)
+    }
 
-    private suspend fun detailsOf(roomId: RoomId): RoomDetails? {
-        val record = roomRepository.roomOf(roomId) ?: return null
+    override suspend fun room(roomId: RoomId): RoomDetails? = roomRepository.roomOf(roomId)?.let { detailsOf(it) }
+
+    private suspend fun detailsOf(record: Room): RoomDetails? {
+        if (record.type == RoomType.SPACE_CONTROL) return null
+        val roomId = record.roomId
         val members = roomRepository.memberStatusesOfRoom(roomId)
             .map { RoomMemberView(it.accountId, it.role, it.status) }
-        return RoomDetails(roomId, record.name, record.type, members, messageRepository.hasUnsupported(roomId))
+        val own = roomRepository.memberRowOf(roomId, localIdentity.getLocalAccountId())
+        return RoomDetails(
+            roomId = roomId,
+            name = record.name,
+            type = record.type,
+            members = members,
+            accessBits = own?.accessBits.orEmpty(),
+            hasNewerContent = messageRepository.hasUnsupported(roomId),
+        )
     }
 
     override suspend fun createRoom(name: String?, members: Set<AccountId>): CreateRoomResult {
@@ -161,9 +187,9 @@ internal class DefaultRoomService(
     }
 
     override suspend fun leaveRoom(roomId: RoomId, successorAccountId: AccountId?): RoomEventOutcome {
-        if (roomRepository.roomOf(roomId) == null) {
-            return RoomEventOutcome.Refused(RoomEventRefusal.RoomNotFound)
-        }
+        val record = roomRepository.roomOf(roomId)
+            ?: return RoomEventOutcome.Refused(RoomEventRefusal.RoomNotFound)
+        if (spaceViews.isLinked(record)) return RoomEventOutcome.Refused(RoomEventRefusal.SpaceRoom)
         val local = localIdentity.getLocalAccountId()
         val self = roomRepository.memberRowOf(roomId, local)
             ?.takeIf { it.status == RoomMemberStatus.ACTIVE }
