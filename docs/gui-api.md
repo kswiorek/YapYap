@@ -10,18 +10,22 @@ through the runtime, that is a missing runtime API — ask, don't bypass.**
 ### Bring-up sequence
 
 ```kotlin
-val orchestrator = OrchestratorFactory(
-    dataDirectory,
-    NodeMode.FULL_CLIENT,
-    // loopback defaults to NONE (real Tor/WebRTC), keyringNamespace to null (legacy keyring).
-).create()
+// Each platform's OrchestratorFactory has its own constructor; the common class declares only create().
+val factory = OrchestratorFactory(dataDirectory, NodeMode.FULL_CLIENT)   // desktop
+// val factory = OrchestratorFactory(context, dataDirectory)            // Android (always FULL_CLIENT)
+// loopback defaults to NONE (real Tor/WebRTC), keyringNamespace to null (legacy keyring).
+val orchestrator = factory.create()
 orchestrator.start()                    // boot recovery → router → domain loops
 val runtime: OrchestratorRuntime = orchestrator.runtime()
 ```
 
+The platform entry point (`main.kt`, Android's `MainActivity`, iOS's `MainViewController`) builds the factory and
+hands it to `YapSession`, which calls `create()` on each start.
+
 - `dataDirectory` holds `vault.db*`, `tor/`, `logs/`, `state.toml`, `userSettings.toml`
   (per platform). Key material lives in the OS keyring under service `org.yapyap`
-  (suffixed per `keyringNamespace` when set) — never in the data directory.
+  (suffixed per `keyringNamespace` when set) — never in the data directory. On Android the keyring is the app's
+  own: entries sealed by a key in AndroidKeyStore, kept under `noBackupFilesDir`.
 - `orchestrator.state: StateFlow<OrchestratorState>` drives top-level UI:
   `Created → SetupRequired → Starting → Running`, plus `Stopping/Stopped`,
   `ResetRequired(reason)` and `Failed(cause)`. While `Starting`,
@@ -63,11 +67,11 @@ YapYap --data-dir .yapyap-dev-b --loopback --keyring-ns dev-b
 ```
 
 This is equivalent to constructing the factory directly (the only way on
-Android/iOS, which have no CLI):
+Android, which has no CLI):
 
 ```kotlin
-OrchestratorFactory(dirA, NodeMode.FULL_CLIENT, LoopbackTransport.TOR, "dev-a")
-OrchestratorFactory(dirB, NodeMode.FULL_CLIENT, LoopbackTransport.TOR, "dev-b")
+OrchestratorFactory(dirA, NodeMode.FULL_CLIENT, LoopbackTransport.TOR, "dev-a")   // desktop
+OrchestratorFactory(context, dir, LoopbackTransport.TOR, "dev-a")                 // Android
 ```
 
 - `loopback = LoopbackTransport.TOR` swaps the Tor daemon for a localhost-TCP

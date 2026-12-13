@@ -5,7 +5,7 @@ import kotlinx.io.files.Path
 import kotlinx.io.files.SystemTemporaryDirectory
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.orchestrator.file.io.FileAccess
-import org.yapyap.orchestrator.file.io.JvmFileAccess
+import org.yapyap.orchestrator.file.io.NioFileAccess
 import org.yapyap.orchestrator.file.io.PositionedHandle
 import org.yapyap.persistence.openMemoryDatabase
 import org.yapyap.protocol.blockSizeFor
@@ -23,7 +23,7 @@ import kotlin.time.Clock
 import kotlin.uuid.Uuid
 
 /** Counts positioned reads: total bytes served, call count, largest single read, lowest offset. */
-internal class CountingAccess(private val delegate: FileAccess = JvmFileAccess()) : FileAccess by delegate {
+internal class CountingAccess(private val delegate: FileAccess = NioFileAccess()) : FileAccess by delegate {
     var readCalls: Long = 0
     var bytesRead: Long = 0
     var maxLength: Int = 0
@@ -71,7 +71,7 @@ internal class CountingAccess(private val delegate: FileAccess = JvmFileAccess()
  * test emulate a referenced original edited between the two passes of one block.
  */
 internal class FlipBetweenPassesAccess(
-    private val delegate: FileAccess = JvmFileAccess(),
+    private val delegate: FileAccess = NioFileAccess(),
     private val targetStart: Long,
     private val targetEnd: Long,
     private val blockSize: Long,
@@ -117,7 +117,7 @@ class FilePlaintextSourceJvmTest {
     private val crypto = DefaultCryptoProvider()
 
     private suspend fun tempDir(prefix: String): Path {
-        val access = JvmFileAccess()
+        val access = NioFileAccess()
         val dir = Path(SystemTemporaryDirectory.toString(), "$prefix-${Uuid.random()}")
         access.createDirectories(dir)
         return dir
@@ -220,7 +220,7 @@ class FilePlaintextSourceJvmTest {
 
     @Test
     fun serve_startingMidBlock_returnsExactSlice() = runTest {
-        val access = JvmFileAccess()
+        val access = NioFileAccess()
         val f = fixture("yapyap-plaintext-mid", access)
         val bytes = ByteArray(3_000_000) { (it % 251).toByte() }
         val blockSize = blockSizeFor(bytes.size.toLong())
@@ -251,7 +251,7 @@ class FilePlaintextSourceJvmTest {
 
     @Test
     fun rottenBlock_stopsAtBlock_andMarksDescriptor() = runTest {
-        val access = JvmFileAccess()
+        val access = NioFileAccess()
         val f = fixture("yapyap-plaintext-rot", access)
         val bytes = ByteArray(3_000_000) { (it * 3).toByte() }
         val blockSize = blockSizeFor(bytes.size.toLong())
@@ -288,7 +288,7 @@ class FilePlaintextSourceJvmTest {
 
     @Test
     fun blockChangedBetweenPasses_stopsAtBlock() = runTest {
-        val access = JvmFileAccess()
+        val access = NioFileAccess()
         val f = fixture("yapyap-plaintext-flip", access)
         val bytes = ByteArray(3_000_000) { (it * 5 + 1).toByte() }
         val blockSize = blockSizeFor(bytes.size.toLong())
@@ -301,7 +301,7 @@ class FilePlaintextSourceJvmTest {
         val descriptor = f.store.importHeld(FileSource.LocalPath(src), "flip.bin", null, keepCopy = true)
         // Block 1 reads intact on the first (hashing) pass, corrupted on the re-read pass.
         val flip = FlipBetweenPassesAccess(
-            delegate = JvmFileAccess(),
+            delegate = NioFileAccess(),
             targetStart = blockSize.toLong(),
             targetEnd = 2L * blockSize,
             blockSize = blockSize.toLong(),

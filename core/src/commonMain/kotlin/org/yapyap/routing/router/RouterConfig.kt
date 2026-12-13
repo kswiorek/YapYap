@@ -233,6 +233,12 @@ internal data class RouterConfig(
     /** Idle reservation TTL (design §7.2): partial deposits older than this free their quota. */
     val fileRelayIdleTtl: Duration = 1.hours,
     /**
+     * Whether this device offers to hold and forward other devices' messages and files. Off, its pings
+     * report an availability of 0, which relay selection reads as opted out. A user setting; phones
+     * start with it off (`wiring/runtimeDefaultsFor`).
+     */
+    val relayForOthers: Boolean = true,
+    /**
      * This device's store-and-forward pledge (design §15): the bytes it holds for other
      * devices' traffic, split between relayed file ciphertext and the message relay cache by
      * [fileRelayShare]. Our own outbox rows are never part of it.

@@ -1,6 +1,8 @@
 # Mobile — implementation plan
 
-Status: planned 2026-12-13; Phase 1 (build bring-up) and Phase 1b (Gradle 9, AGP 9, the Android app module) done.
+Status: planned 2026-12-13; Phase 1 (build bring-up), Phase 1b (Gradle 9, AGP 9, the Android app module),
+Phase 2 (the core on Android), Phase 3 (background service and notifications) and Phase 4 (background mode setting,
+periodic sync, relay opt-out; the battery measurement is still to do) done.
 This is
 how the codebase gets from "the Android and iOS targets compile" to a usable Android app (messaging, files, voice
 calls), with iOS outlined for later. Each phase is its own change that leaves the app working, and is meant to be
@@ -18,9 +20,9 @@ Session-start prompt (paste it, with N filled in):
 | 0     | This plan                                                 | done    | 2026-12-13     |
 | 1     | Android build bring-up and CI                             | done    | 2026-12-13     |
 | 1b    | Gradle 9, AGP 9 and the Android app module                | done    | 2026-12-13     |
-| 2     | Android core platform and first message                   | planned |                |
-| 3     | Process lifecycle, always-on service and notifications    | planned |                |
-| 4     | Periodic-sync mode, background setting, battery and relay | planned |                |
+| 2     | Android core platform and first message                   | done    | 2026-12-13     |
+| 3     | Process lifecycle, always-on service and notifications    | done    | 2026-12-13     |
+| 4     | Periodic-sync mode, background setting, battery and relay | done    | 2026-12-13; battery measurement left (TODO in Phase 4) |
 | 5     | Compact and Medium shell: navigation and layout           | planned |                |
 | 6     | Compact shell: touch and input polish                     | planned |                |
 | 7     | Android files, sharing and QR scanning                    | planned |                |
@@ -42,6 +44,9 @@ needs 2 and 5; Phase 8 needs 3.
 4. **Distribution is sideloaded APKs (GitHub releases), F-Droid-friendly; not Google Play.** So the `specialUse`
    foreground-service type and the battery-optimization exemption request are fine, and no dependency may pull in
    Google Play Services.
+5. **Phones don't relay for others unless their user opts in** (Phase 4). "Relay for others" is a user setting,
+   off by default on phones and on elsewhere; off, a device reports an availability of 0, which relay selection
+   already reads as opted out.
 
 ## Ground rules
 
@@ -62,9 +67,14 @@ needs 2 and 5; Phase 8 needs 3.
 - **Android tasks.** The APK: `./gradlew :androidApp:assembleDebug -PenableAndroid=true`, then
   `adb install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk`. Host (local JVM) tests:
   `:core:testAndroidHostTest` and `:composeApp:testAndroidHostTest`, sources in `src/androidHostTest`. Device tests
-  are off until a module adds `withDeviceTest { instrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }`
-  to its `kotlin { android { } }` block; they then live in `src/androidDeviceTest` and run with
-  `:<module>:connectedAndroidDeviceTest`.
+  need `withDeviceTest { instrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }` in the module's
+  `kotlin { android { } }` block (`:core` has it since Phase 2); they live in `src/androidDeviceTest` and run on a
+  started emulator with `:<module>:connectedAndroidDeviceTest`.
+- **Driving the emulator.** `adb shell uiautomator dump` lists Compose text and content descriptions with their
+  bounds, so a script can tap by label (`adb shell input tap x y`) and read what is on screen, such as an invite
+  code; `adb shell input text` types (`%s` for a space). The soft keyboard's Enter adds a newline in the composer;
+  hide the keyboard (`input keyevent 4`) and send with `adb shell input keyboard keyevent 66`. A debug build allows
+  `adb shell run-as org.yapyap` to read the app's files.
 - **IDE.** A sync with Android enabled needs an IDE that knows AGP 9.5: the owner's Android Studio 2026.2.3 does;
   IntelliJ IDEA 2026.2.3's Android plugin knows AGP only up to 9.1.0 and refuses the sync. Without an SDK configured,
   IntelliJ syncs the desktop and core as before.
@@ -75,6 +85,7 @@ needs 2 and 5; Phase 8 needs 3.
 - **Test on the tablet AVD until the compact shell lands** (phases 5–6). The desktop shell needs about 772 dp of
   width (rail 72 + room list 300 + chat ≥ 400), so it is unusable on a phone before then.
 - **Two-node checks** pair a desktop instance (the `.run` configurations, e.g. `Desktop app`) with the emulator.
+  The emulator reaches the host's Tor network like any device; both sides use real Tor.
 - **Same-change docs.** Each phase ends by updating this file's status table, `docs/guide.md` §8 and any doc whose
   subject it changed.
 
@@ -86,39 +97,62 @@ needs 2 and 5; Phase 8 needs 3.
   resources, `applicationId`, ABI filters, packaging, build types, AGP's built-in Kotlin). Android actuals and
   `YapYapApplication` stay in `composeApp`. Components the manifest declares (services, receivers, providers) may live
   in either module; the manifest itself is `androidApp`'s.
-- `OrchestratorFactory.android.kt` and `OrchestratorFactory.ios.kt` are `TODO()`: the app crashes in
-  `YapSession.start()`, which builds the factory with the common constructor
-  `(dataDirectory, mode, loopback, keyringNamespace)`.
-- Only `JvmPlatform` (in `OrchestratorFactory.jvm.kt`) implements the seven `Platform` primitives:
-  `JavaKeyringSessionFactory` (java-keyring), `JvmNetworkMonitor` (polls interfaces, detects sleep by wall-clock
-  gaps), `JvmEncryptedDriverFactory` (willena SQLCipher JDBC, hex-string passphrase, WAL, foreign keys on, one
-  connection), `JvmMediaNative` (webrtc-java), `JvmAppLogger`, `JvmConfigFileWatcher` (WatchService) and
-  `JvmFileAccess` (java.io/java.nio; content URIs unsupported).
+- The core runs on Android (Phase 2). The common `expect class OrchestratorFactory` declares only `create()`; each
+  platform's has its own constructor: the desktop's `(dataDirectory, mode, loopback, keyringNamespace)`, Android's
+  `(context, dataDirectory, loopback, keyringNamespace)` (always `FULL_CLIENT`, `DeviceType.ANDROID`), iOS's
+  `(dataDirectory)`, whose `create()` is still `TODO()`. The entry point builds it and hands it to `YapSession`;
+  on Android that is `YapYapApplication`, so `:androidApp` depends on `:composeApp` only.
+- `JvmPlatform` and `AndroidPlatform` implement the seven `Platform` primitives. Both JVMs share, in
+  `core/src/jvmCommonMain`, `NioFileAccess` (java.nio paths), `FileAppLogger` (the file log plus a console:
+  standard output, or logcat on Android) and `networkKey`; `PollingNetworkMonitor` (commonMain) runs both network
+  monitors. The desktop: `JavaKeyringSessionFactory` (java-keyring), `JvmNetworkMonitor` (interfaces, wall clock),
+  `JvmEncryptedDriverFactory` (willena SQLCipher JDBC, hex passphrase, WAL, foreign keys, one connection),
+  `JvmMediaNative` (webrtc-java), `JvmConfigFileWatcher` (WatchService). Android:
+  `AndroidKeystoreKeyringSessionFactory` (each entry sealed by an AES-256-GCM key in AndroidKeyStore, bound to its
+  service and account, one `AtomicFile` per entry under `noBackupFilesDir/keyring`), `AndroidEncryptedDriverFactory`
+  (SQLCipher for Android 4.21.0 under `AndroidSqliteDriver`, same passphrase, WAL, foreign keys, one connection),
+  `AndroidNetworkMonitor` (default-network callback, `elapsedRealtime` as the sleep clock), `AndroidMediaNative`
+  (WebRTC engine on one `PeerConnectionFactory`; media methods throw "Calls are not built on Android yet"),
+  `AndroidFileAccess` (content URIs through `ContentResolver`) and a config watcher that never fires.
 - Platform pieces that already exist for Android: `DataDirLock.android.kt` (file lock + `Process.myPid`),
   `createResourceLoader` (`TorBackend.android.kt`, `ResourceLoaderTorExec`; see Phase 1 for exec), and the WebRTC
   sender actuals `tuneSender`, `receiverMid`, `addTrackOnOwnTransceiver` (through `getNative()`; untested).
   iOS has `DataDirLock.ios.kt` (posix `flock`), the noexec Tor loader, and stubbed sender actuals.
 - `BootConfig.localDeviceType` comes from the factory (`DeviceType.ANDROID` and `APPLE` exist in the protocol).
-- The Android host-test fixtures (`core/src/androidHostTest/.../PlatformTestFixtures.android.kt`) are `TODO()`:
-  WebRTC engine, in-memory database, `FileAccess`. Only the opt-in integration tests call them, so the default
-  `:core:testAndroidHostTest` run passes (1351 tests) and CI runs it with `:composeApp:testAndroidHostTest` (320).
-- GUI mobile actuals are stubs: `LocalFiles.android/ios.kt` throws "Files are not available on this device yet";
-  `platformNotificationSink()` is `NoOp`; `resolveDataDirectory()` is `filesDir/yapyap` on Android and
-  `Library/Application Support/yapyap` on iOS.
-- `MainActivity` (in `androidApp`) creates `YapSession` in `onCreate` and stops it in `onDestroy`: every rotation
-  restarts Tor and the node. `YapYapApplication` (in `composeApp`) only keeps `appContext`. The manifest
-  (`androidApp/src/main/AndroidManifest.xml`) has `android:allowBackup="true"`.
+- The Android host-test fixtures (`core/src/androidHostTest/.../PlatformTestFixtures.android.kt`) give an in-memory
+  database (JDBC sqlite-driver) and `NioFileAccess`; the WebRTC engine fails, as the local JVM has no `org.webrtc`
+  natives. Only the opt-in integration tests call them. CI runs `:core:testAndroidHostTest` and
+  `:composeApp:testAndroidHostTest`. `:core` has device tests (`core/src/androidDeviceTest`, 16): the keyring, the
+  SQLCipher driver, `AndroidFileAccess` and the network monitor; CI does not run them.
+- GUI mobile actuals: `LocalFiles.android/ios.kt` throws "Files are not available on this device yet";
+  `platformNotificationSink()` is `AndroidNotificationSink` on Android and `NoOp` on iOS; `resolveDataDirectory()` is
+  `filesDir/yapyap` on Android and `Library/Application Support/yapyap` on iOS.
+- Lifecycle (Phase 3): `YapYapApplication` (in `composeApp`) builds the factory and the one `YapSession` and never
+  stops it; `MainActivity` (in `androidApp`) only renders it, sets `windowFocused` from resume/pause, handles
+  rotation in place (`configChanges`), and asks for `POST_NOTIFICATIONS`, then once for the battery-optimization
+  exemption (always-on mode only). `YapSession` owns the `MessageNotifier`, one per Running node. In the always-on
+  mode `NodeService` (`specialUse` foreground service) runs while the node is Running: `BackgroundRunner` starts it
+  on Running and stops it in every other settled state; `BootReceiver` starts it on `BOOT_COMPLETED` and
+  `MY_PACKAGE_REPLACED`, and the service then starts the session. The manifest also asks for `INTERNET` and `ACCESS_NETWORK_STATE` and turns backup off
+  (`allowBackup="false"`, `res/xml/data_extraction_rules.xml` excludes everything).
+- The composer has no send button on touch: the soft keyboard's Enter adds a newline (Phase 6).
 - The shell has desktop layouts only: `MainShell.kt` (814 lines) switches docked/overlaid right panel at
   `WIDE_BREAKPOINT` = 1150 dp. `SettingsModal.kt` already goes full-screen below 600 dp wide or 600 dp high.
   The compact shell is specified in `docs/gui/02-layout-and-adaptive.md` §2–3 and `docs/gui/10-windows.md` (Mobile),
   and listed as open in `docs/gui/07-implementation-plan.md` M4.
-- `NotificationSink.notify(title, body)` carries no room, so a notification cannot open its room yet.
-- `NetworkStateTracker` (in `transport/network/NetworkMonitor.kt`) is pure change detection, reusable by mobile
-  monitors.
-- `FileSource.ContentUri` already exists for Android content URIs; `FileAccess` KDoc expects the Android platform to
-  bridge it to `ContentResolver`.
+- `NotificationSink.notify(roomId, title, body, silent)`: Android posts one notification per room (tag = room id)
+  on the `messages` channel, and a tap sends an `OPEN_ROOM` intent that `openRoomFrom` turns into
+  `YapSession.openRoom`; the shell opens `roomToOpen`. Android-only resources (notification icon, channel names) live
+  in `composeApp/src/androidMain/res` (`org.yapyap.composeapp.R`).
+- `NetworkStateTracker` (in `transport/network/NetworkMonitor.kt`) is pure change detection; `PollingNetworkMonitor`
+  wraps it for both platforms (2 s polls, a change settles over two, a sleep-clock jump over 30 s is a wake-up).
+- `FileSource.ContentUri` reads through `AndroidFileAccess`; the GUI has no Android picker yet (Phase 7).
+- Background mode (Phase 4): the user picks always on (the Phase 3 node service) or periodic (no service; the node
+  stops a minute after the app leaves the screen, and WorkManager boots it every 15 to 45 minutes for a sync window),
+  in Notifications → "In the background". `BackgroundRunner` (`composeApp` androidMain) carries both.
 - Relaying: `DefaultRelaySelectionPolicy` picks relays by self-reported reliability; a score of 0 means "opted out".
-  Nothing today stops a phone with good uptime from being picked.
+  Phones report 0 unless their user turns "Relay for others" on (`RouterConfig.relayForOthers`, default by device
+  type in `wiring/runtimeDefaultsFor`).
 - An earlier push design exists in `docs/push notification diagram.mmd` (a relay sends an APNs/FCM data push, the
   app wakes, boots Tor and syncs). It is not part of this plan (§Future).
 
@@ -126,7 +160,12 @@ needs 2 and 5; Phase 8 needs 3.
 
 - Core platform: `core/src/commonMain/kotlin/org/yapyap/wiring/{Platform.kt, OrchestratorFactory.kt,
   DefaultNodeAssembler.kt}` (`createOrchestrator`), `core/src/{jvmMain,androidMain,iosMain}/kotlin/org/yapyap/wiring/
-  OrchestratorFactory.*.kt` (`JvmPlatform` is the reference).
+  OrchestratorFactory.*.kt` (`JvmPlatform`, `AndroidPlatform`). Android's primitives under
+  `core/src/androidMain/kotlin/org/yapyap/`: `crypto/AndroidKeystoreKeyringSessionFactory.kt`,
+  `persistence/AndroidEncryptedDriverFactory.kt`, `transport/network/AndroidNetworkMonitor.kt`,
+  `media/AndroidMediaNative.kt`, `orchestrator/file/io/AndroidFileAccess.kt`, `logging/Logcat.kt`. Shared by both
+  JVMs: `core/src/jvmCommonMain/kotlin/org/yapyap/{orchestrator/file/io/{NioFileAccess,ChannelPositionedHandle},
+  logging/FileAppLogger,transport/network/NetworkKeys}.kt`.
 - Platform member interfaces (under `core/src/commonMain/kotlin/org/yapyap/`): `crypto/store/KeyringSession.kt`,
   `transport/network/NetworkMonitor.kt`, `persistence/DatabaseFactory.kt` + `DatabaseInitializer.kt`,
   `logging/AppLogger.kt`, `config/ConfigFileWatcher.kt`, `orchestrator/file/io/FileAccess.kt`,
@@ -137,13 +176,18 @@ needs 2 and 5; Phase 8 needs 3.
   `composeApp/build.gradle.kts`, `androidApp/build.gradle.kts`, `gradle/libs.versions.toml`, `gradle.properties`
   (`appVersion`), `gradle/gradle-daemon-jvm.properties`, `.github/workflows/{android,desktop-release}.yml`.
 - Android app: `androidApp/src/main/AndroidManifest.xml`, `androidApp/src/main/kotlin/org/yapyap/MainActivity.kt`,
-  `androidApp/src/main/res/`.
-- GUI: `composeApp/src/androidMain/kotlin/org/yapyap/YapYapApplication.kt`,
+  `androidApp/src/main/res/` (`xml/data_extraction_rules.xml`).
+- GUI: `composeApp/src/androidMain/kotlin/org/yapyap/{YapYapApplication,NodeService,BootReceiver,BackgroundRunner,
+  SyncWorker,LingerWorker}.kt`,
+  `composeApp/src/androidMain/kotlin/org/yapyap/gui/session/NotificationSink.android.kt`,
+  `composeApp/src/androidMain/res/`,
   `composeApp/src/iosMain/kotlin/org/yapyap/MainViewController.kt`, and under
-  `composeApp/src/commonMain/kotlin/org/yapyap/gui/`: `session/{YapSession,NotificationSink,DataDir}.kt`,
+  `composeApp/src/commonMain/kotlin/org/yapyap/gui/`: `session/{YapSession,NotificationSink,DataDir,
+  BackgroundModeChoice}.kt`, `prefs/UiPreferences.kt` (`BackgroundMode`),
   `platform/LocalFiles.kt`, `screens/shell/MainShell.kt`, `screens/settings/SettingsModal.kt`,
   `capabilities/Capabilities.kt`.
-- Tests: `core/src/androidHostTest/.../PlatformTestFixtures.android.kt`, `core/src/jvmTest/.../ArchitectureTest.kt`,
+- Tests: `core/src/androidHostTest/.../PlatformTestFixtures.android.kt`, `core/src/androidDeviceTest/`,
+  `core/src/jvmTest/.../ArchitectureTest.kt`,
   `PublicApiSurfaceTest`, `GuiApiBoundaryTest` (scans `composeApp/src` and `androidApp/src`).
 - Docs: `docs/guide.md` §5 and §8, `docs/transport.md` (network changes), `docs/gui-api.md`,
   `docs/gui/{02-layout-and-adaptive,07-implementation-plan,08-feature-readiness,10-windows}.md`,
@@ -389,6 +433,58 @@ ways over Tor, and both keep their identity across an app restart. A small file 
 **Docs.** guide §5 (factory shape), §8 (Android core works; network monitoring on Android); `docs/transport.md`
 (Android network monitor); `docs/gui-api.md` if the factory changed; tech-stack (SQLCipher for Android).
 
+**Outcome (2026-12-13).**
+
+- **Factory.** The common class declares only `create()`. The desktop's constructor keeps its shape
+  `(dataDirectory, mode, loopback, keyringNamespace)`; Android's is `(context, dataDirectory, loopback,
+  keyringNamespace)`, with no mode (a phone is a `FULL_CLIENT`) and the dev options kept for two-instance profiles;
+  iOS's is `(dataDirectory)`. `YapSession` takes the factory; `PublicApiSurfaceTest` and `GuiApiBoundaryTest` needed
+  no change (`OrchestratorFactory` was already listed). `:androidApp` now depends on `:core`, because `MainActivity`
+  builds the factory; once Phase 3 moves the session into `YapYapApplication` (in `composeApp`), that class can build
+  it and the dependency can go.
+- **`jvmCommonMain`** is wired by hand (`dependsOn`), which turns the default hierarchy template off unless
+  `applyDefaultHierarchyTemplate()` is called explicitly; without it the iOS source sets lose `iosMain`. It holds
+  `NioFileAccess` (was `JvmFileAccess`) with `ChannelPositionedHandle`, `FileAppLogger` (was `JvmAppLogger`; it takes
+  the platform's console as a function) and `networkKey`. The poll, settle and wake loop of `JvmNetworkMonitor` moved
+  to `PollingNetworkMonitor` in commonMain, so both monitors share it; `NoEngineTracks` moved to commonMain too.
+- **Keyring.** One file per entry, named by the hex of its service and account, holding the GCM IV and ciphertext;
+  the service and account are the AAD, so an entry copied onto another name does not open. `AtomicFile` keeps the
+  old value if a write is cut off. Reading a missing entry throws, as java-keyring does (`DefaultKeyStore` maps that to
+  absent); deleting one is a no-op. The Keystore key (`org.yapyap.keyring`) needs no user authentication, because
+  the node must run unattended (Phase 3). One process-wide lock covers key creation and the files.
+- **SQLCipher for Android** (4.21.0, with `androidx.sqlite` 2.7.1) does not load its native library itself:
+  `System.loadLibrary("sqlcipher")` runs once. The database opens without the WAL flag, so the pool keeps one
+  connection, and then switches with `PRAGMA journal_mode = WAL`. A wrong key fails at open (SQLCipher reads the
+  schema there), and the corruption handler never deletes the file.
+- **Network monitor.** One per process. The default-network callback keeps the current key set and
+  `PollingNetworkMonitor` reads it every 2 s, with `SystemClock.elapsedRealtime` as the sleep clock (it counts deep
+  sleep). Airplane mode on the emulator: OFFLINE put Tor in `NoNetwork` at once; on return, ONLINE, then SWITCHED 4 s
+  later when the IPv6 address arrived (one extra Tor refresh, harmless). The session to the desktop reopened within
+  a second, and the transport was `Online` again after 3 min 24 s, when Tor had re-uploaded the descriptor for the
+  new IP and the self-dial passed (the same code path as on the desktop). Not handled yet: `onBlockedStatusChanged`
+  (Doze or data saver blocking the app while the default network stays up), and the 30 s wake gap may fire on every
+  screen-off suspend. Phase 3 measures both.
+- **Media.** `PeerConnectionFactory.initialize` runs once per process. The factory builder's default audio device
+  module is created although nothing uses it yet; Phase 8 configures it. `withSound` is ignored. The media methods
+  throw "Calls are not built on Android yet"; the device lists are empty.
+- **Config watcher:** `ConfigStore.updateUser` updates the config flow without a watcher (checked in the code), so
+  Android's never fires.
+- **Manifest:** `INTERNET` and `ACCESS_NETWORK_STATE`; backup off (`allowBackup="false"`, and
+  `data_extraction_rules.xml` excludes every domain from cloud backup and device transfer).
+- **Checked.** `check` without an SDK: core `jvmTest` 1792, composeApp `jvmTest` 460 (unchanged). Android host
+  tests: core 1351, composeApp 320. `:core:connectedAndroidDeviceTest` on `yapyap_tablet`: 16 of 16 (keyring 8,
+  SQLCipher 3, file access 3, network monitor 2). Two-node run, real Tor on both sides: the desktop node (a temporary
+  harness on the public GUI API, with its own keyring namespace; not committed) created a network; the tablet chose
+  "Join with a new account", and its invite code, read off the screen, was pasted into `sponsorNewcomer`; the tablet
+  joined within seconds. A room, then messages both ways; a 20 KB file desktop → Android landed in the Android file
+  store with the same SHA-256. Both restarted (the app force-stopped, the desktop node stopped and started on the
+  same data): both came straight back to `Running` with the same accounts, room and history, and exchanged a message
+  each way again. The test data was wiped afterwards (`resetApp` on the desktop, `pm clear` on the tablet).
+- **Found for later phases:** the soft keyboard's Enter adds a newline in the composer and there is no send button
+  (Phase 6 step 2); the two-node run sent with a hardware-keyboard Enter.
+- **Left for the owner:** the same run with the real desktop GUI (`Desktop app`) in place of the harness, and on an
+  arm64 device (only the x86_64 emulator ran).
+
 ## Phase 3 — Process lifecycle, always-on service and notifications
 
 **Goal.** The node outlives the activity, keeps running in the background, and shows notifications.
@@ -400,7 +496,8 @@ ways over Tor, and both keep their identity across an app restart. A small file 
 
 1. **Session ownership.** `YapYapApplication` creates the one `YapSession`; `MainActivity` only renders it, so
    rotation never restarts the core (`docs/gui/07` §2 already says so). `windowFocused` follows the activity's
-   resume/pause or `ProcessLifecycleOwner`.
+   resume/pause or `ProcessLifecycleOwner`. `YapYapApplication` then builds the `OrchestratorFactory` too, and
+   `:androidApp`'s dependency on `:core` (added in Phase 2 for `MainActivity`) goes.
 2. **`NodeService`.** A foreground service, declared in `androidApp`'s manifest,
    `foregroundServiceType="specialUse"` (with the `PROPERTY_SPECIAL_USE_FGS_SUBTYPE` property) and a low-importance
    "connected" notification. Started with the app and on `BOOT_COMPLETED` (verify Android 15's boot-start
@@ -410,6 +507,10 @@ ways over Tor, and both keep their identity across an app restart. A small file 
 3. **Notifications.** `AndroidNotificationSink` with channels for messages, calls and the service; the
    `POST_NOTIFICATIONS` runtime permission (API 33+). Extend the GUI-only `NotificationSink.notify(title, body)` with
    the room id so that tapping a notification opens that room (desktop sinks ignore it).
+4. **Network monitor in the background** (Phase 2 outcome). With the service running and the screen off, watch
+   `NETWORK_CHANGED` in logcat: whether the 30 s wake gap fires on every suspend (each one refreshes Tor), and
+   whether Doze or data saver block the app while the default network stays up (`onBlockedStatusChanged`, which
+   `AndroidNetworkMonitor` ignores). Change the monitor only on what this shows.
 
 **Exit.** With the screen off and after `adb shell dumpsys deviceidle force-idle`, messages from the desktop arrive
 as notifications; tapping one opens its room; rotation keeps Tor up; after a reboot the service is running again.
@@ -417,6 +518,55 @@ as notifications; tapping one opens its room; rotation keeps Tor up; after a reb
 **Verify.** `./gradlew check`; Android unit tests; the manual checks above with `adb logcat`.
 
 **Docs.** guide §8 (Android background behaviour); `docs/gui/08-feature-readiness.md` (notifications on Android).
+
+**Outcome (2026-12-13).**
+
+- **Session ownership.** `YapYapApplication` builds the factory and the one `YapSession` and never stops it;
+  `MainActivity` only renders it, so `:androidApp` depends on `:composeApp` alone. `windowFocused` follows the
+  activity's resume and pause, and starts false (nothing is on screen until an activity resumes). The activity also
+  handles rotation, resizing and keyboard changes in place (`configChanges`), so the GUI keeps the open room, scroll
+  positions and drafts. `App` starts the session only if nothing has (the service may have), since a second
+  `start()` would boot the core twice.
+- **Notifier in the session.** `MessageNotifier` moved from the shell's composition into `YapSession`: one per
+  Running node, so notifications need no window (the desktop behaves as before). `YapSession.roomToOpen` carries a
+  room asked for from outside the shell; the shell opens it like a room-list click.
+- **`NotificationSink.notify(roomId, title, body, silent)`.** The desktop sinks ignore the room and `silent` (the
+  desktop plays its own sound through `NotificationSound`); on Android `silent` makes the in-app sound switch work.
+  `AndroidNotificationSink` posts one notification per room on the `messages` channel (importance high), replaced by
+  the room's next message (tag = room id). A tap sends an `OPEN_ROOM` intent with the room in its data URI (so each
+  room keeps its own pending intent) and `NEW_TASK | CLEAR_TOP | SINGLE_TOP`; `openRoomFrom` ignores other intents and
+  ones replayed from recents. No calls channel yet: Phase 8 adds it with the ringing notification.
+- **`NodeService`** (`specialUse`, with the subtype property; a quiet ongoing notification on the `node` channel,
+  importance low). `YapYapApplication` starts it when the node is Running and stops it when the node settles anywhere
+  else (setup, reset, failed, stopped), so a device without an account never shows it. `BootReceiver` starts it on
+  `BOOT_COMPLETED` and `MY_PACKAGE_REPLACED` (both exempt from the background-start limits, and `specialUse` is not
+  among Android 15's boot-restricted types); the service then starts the session itself. `START_STICKY`; a refused
+  foreground stops the service. Android-only resources (status-bar icon from the mono logo, channel and service
+  text) live in `composeApp/src/androidMain/res`, which the KMP library plugin packs with `androidResources`.
+- **Permissions.** `MainActivity` asks for `POST_NOTIFICATIONS` (Android 13+), then once (a flag in
+  `SharedPreferences`) for the battery-optimization exemption.
+- **Checked on `yapyap_tablet`** (API 36) against a desktop node (a temporary harness on the public GUI API, real
+  Tor, deleted after). No service during setup; once Running the service is foreground with type `0x40000000`. No
+  notification while the activity is resumed. Screen off and `deviceidle force-idle`: a message arrived as a
+  notification within 5 s, also after the activity was destroyed. A tap opened the room both on a cold start and
+  through `onNewIntent` (one activity instance). Two rotations kept the process, the Tor child (same PIDs) and the
+  open room. After `adb reboot`, after `adb install -r` and after `kill -9` the service came back on its own (boot
+  and update through `BootReceiver`, the kill as a sticky restart in about 2 s), with Tor, and messages notified.
+- **Network monitor in the background (step 4).** In about 1 h 40 min of screen-off time and forced deep idle the
+  monitor logged no change, and Tor kept working. A foreground service keeps network access in Doze and under Data
+  Saver: with Data Saver on, and separately in forced deep idle with the battery exemption removed, messages still
+  notified within 5 s. Even the sticky restart after a kill entered the foreground without the exemption. So the
+  exemption is for vendors' battery managers, app standby and background starts, and `onBlockedStatusChanged` needs
+  no handling. The 30 s wake gap could not be measured: the emulator holds `emulator_wake_lock` and its kernel never
+  suspended (`suspend_stats` 0). A real phone with the screen off will suspend between packets, so whether every
+  resume reports `WOKE` (and refreshes Tor) is left for Phase 4's battery measurement on a phone. `AndroidNetworkMonitor`
+  is unchanged.
+- **Tests.** `check` without an SDK: core `jvmTest` 1792, composeApp `jvmTest` 460 (`MessageNotifierTest` now asserts
+  the room and `silent`). Android host tests: core 1351, composeApp 320. The test data was wiped afterwards
+  (`resetApp` on the desktop node, `pm clear` on the tablet).
+- **For Phase 4.** The mode setting plugs into `YapYapApplication.keepNodeServiceWithNode` (the service follows the
+  node in always-on mode) and `BootReceiver`; the battery prompt in `MainActivity` belongs to always-on mode only.
+- **Left for the owner:** the same checks on a real arm64 phone, with the real desktop GUI on the other side.
 
 ## Phase 4 — Periodic-sync mode, background setting, battery and relay policy
 
@@ -439,8 +589,9 @@ is known.
    picked to store and forward other people's messages and files, costing battery and mobile data. Recommendation:
    opt phones out by default with a local-mechanics `RouterConfig` field that makes the self-reported score 0;
    `RelaySelectionPolicy` already treats 0 as opted out.
-4. **Battery.** Measure always-on over hours with `dumpsys batterystats` (and Battery Historian if useful). Tune
-   ping or keepalive cadence only on evidence, and record the numbers here.
+4. **Battery.** Measure always-on over hours with `dumpsys batterystats` (and Battery Historian if useful), on a
+   real phone: the emulator never suspends. Check there too whether each resume from suspend reports `WOKE` and
+   refreshes Tor (Phase 3 outcome). Tune ping or keepalive cadence only on evidence, and record the numbers here.
 
 **Exit.** Both modes work; periodic mode delivers within its window; the always-on battery cost is recorded in
 this file.
@@ -449,6 +600,80 @@ this file.
 `adb shell cmd jobscheduler run -f org.yapyap <job-id>`; the battery measurement.
 
 **Docs.** guide §8; `docs/router.md` if the relay opt-out lands; the settings docs (`docs/gui/05-settings.md`).
+
+**Outcome (2026-12-13).**
+
+- **Setting.** `NotificationPrefs.background` (`BackgroundMode.ALWAYS_ON`, the default, or `PERIODIC`) in the GUI's
+  `ui-prefs.json`, shown as "In the background" in the Notifications pane where `backgroundModeChoice()` is true
+  (an `expect fun`: Android only).
+- **`BackgroundRunner`** (`composeApp` androidMain, built by `YapYapApplication`) follows the mode. Always on: what
+  Phase 3 built (the node service follows the node) and no workers. Periodic: the service stops, a unique
+  `PeriodicWorkRequest` (15 min, network constraint, `KEEP`) is scheduled on every process start, the node boots
+  when the activity resumes, and when it pauses a `LingerWorker` holds the node for `LINGER` (1 min after the last
+  pause). `SyncWorker` boots the node and holds it for `SYNC_WINDOW`. Both are holds: the node stops when the last
+  one ends while the app is off screen and the mode is still periodic, also when WorkManager cancels a worker. The
+  linger runs as a worker because Android freezes a cached process: a coroutine timer would not fire until the next
+  thaw. `BootReceiver` starts the service only in the always-on mode (the broadcast's process start re-schedules the
+  periodic work); `MainActivity` asks for the battery exemption only in the always-on mode.
+- **`YapSession`.** Boots, stops and resets now hold one lock, so a stop asked for during a boot waits for it
+  instead of finding nothing to stop; `stopNode()` stops the node and keeps the session. Callers create the
+  orchestrator from the main thread (the runner switches to it), so the activity, the service and the workers create
+  one.
+- **Relay policy** (owner decision 5). `RouterConfig.relayForOthers`, a user setting ("Relay for others", Advanced →
+  Router). `wiring/runtimeDefaultsFor(deviceType)` makes the defaults the settings apply onto: off for `ANDROID` and
+  `APPLE`, on for `DESKTOP` and `HEADLESS`; `ConfigStore` and the derivation helpers take those defaults instead of
+  `RuntimeConfig()`. Off, `PingProvider` reports an availability of 0, which `DefaultRelaySelectionPolicy` already
+  reads as opted out. Until a peer's first ping after it restarts, it judges a phone by its measured score alone, so
+  a deposit can still land in that window. `WorkManager` 2.12.0 (`work-runtime`) brings no Google Play Services
+  (checked in the release runtime classpath).
+- **Checked on `yapyap_tablet`** (API 36) against a desktop node (a temporary harness on the public GUI API, real
+  Tor, deleted after):
+  - *Choosing Periodic* stopped the node service and scheduled the periodic work, whose first run starts at once.
+  - *Leaving the app:* the node stopped 60 s after Home when nothing else held it, and when a sync window was
+    running it stopped 2 s after that window ended (3 min after it began). A switch away and back within the
+    minute kept the node up; it stopped 60 s after the second Home. Opening the app booted it again (Tor up in 2 s,
+    no Stopped screen seen).
+  - *Delivery:* a message sent while the node was stopped notified 5 s after its sync run began (Tor came up in
+    1 s from its cached state, and the desktop pushed as soon as the link opened). The run stopped the node 3 min
+    after it began.
+  - *Scheduling, measured:* JobScheduler gave each run a 5-minute timeout (the plan assumed 10), so
+    `SYNC_WINDOW` (3 min) keeps a margin both ways. The run due at 16:15 was still waiting at 16:26 with every
+    constraint met: on this idle device JobScheduler had started no job of any app for 40 minutes, holding ready
+    jobs of apps outside the active standby bucket until five are ready or 31 minutes pass
+    (`max_non_active_job_batch_delay_ms`), and Doze stretches it further. So periodic runs come 15 to about 46
+    minutes apart; the setting's text says "every 15 to 45 minutes, less often while the phone sleeps". This run was
+    then forced (`cmd jobscheduler run -f -n androidx.work.systemjobscheduler org.yapyap <id>`). WorkManager
+    declines a forced run before the period is due (the job ends within milliseconds), so the plan's forced-run check
+    works only once the run is due. The time box held; no "sync settled" signal is needed.
+  - *Reboot in periodic mode:* the process came up on the boot broadcasts with no service, node or Tor, and the
+    periodic job was still scheduled. *Back to Always on:* the job was cancelled, the service started with the node,
+    Tor stayed up in the background, and a message notified within 1 s.
+- **Checked on a Galaxy S25+** (SM-S936B, Android 17, arm64) in the always-on mode: it joined the harness's network
+  through the setup screens (invite code read off the screen), received messages in the open room, and with the app
+  in the background a message raised its notification at once. The phone's data was wiped afterwards (`pm clear`).
+- **Tests.** `check` without an SDK: core `jvmTest` 1796 (`SettingsTest`: phone defaults and the opt-in surviving a
+  reload; `PingProviderTest`: the reported availability with and without relaying), composeApp `jvmTest` 460.
+  Android host tests: core 1353, composeApp 320. The background runner has no unit test: it is glue over
+  WorkManager and the activity lifecycle, checked on the device as above. The harness node was wiped (`resetApp`),
+  the tablet cleared (`pm clear`).
+- **Found for later:** the connection banner reads "Connecting to Tor… 14%%": Compose resources leave `%%` as it is,
+  on every platform and in three more strings (in the roadmap's technical debt). A sync that pulls a backlog posts each message to its room's notification in turn, so a long
+  backlog may alert repeatedly (only single messages were checked).
+- **Battery: not measured yet (TODO, owner).** The phone was needed back before a run of hours could start; see
+  the procedure below. Until then the always-on cost is unknown, and so is whether each resume from suspend reports
+  `WOKE` (Phase 3's open question). Ping and keepalive cadences are unchanged.
+
+**Battery measurement (TODO).** On a real phone (the emulator never suspends), overnight if possible:
+
+1. Install the debug APK, onboard against the desktop app, open a room; choose the mode (always on first; periodic
+   on another night for comparison). In the always-on mode grant the battery exemption.
+2. On USB: `adb shell dumpsys batterystats --reset`, then unplug, turn the screen off and leave the phone. If
+   someone can, send it a message from the desktop now and then and note when it notifies.
+3. Plug back in and at once: `adb shell dumpsys batterystats > all.txt`, `adb shell dumpsys batterystats
+   org.yapyap > yapyap.txt`, `adb shell dumpsys battery`. Record here: the hours on battery and the level drop, the
+   app's estimated power (mAh) and share, its CPU time, wake locks and Wi-Fi/mobile bytes, and the time in deep idle.
+4. `adb shell run-as org.yapyap grep NETWORK_CHANGED files/yapyap/logs/yapyap.log`: if `change=WOKE` shows up on
+   most resumes, each one refreshes Tor, and the 30 s wake gap (`NetworkStateTracker`) needs a rethink.
 
 ## Phase 5 — Compact and Medium shell: navigation and layout
 
@@ -542,8 +767,8 @@ above the small-file limit transfers over the WebRTC pull path.
 2. Check the existing Android `tuneSender`, `receiverMid` and `addTrackOnOwnTransceiver` against a live call.
 3. Permissions and audio: `RECORD_AUDIO`, `BLUETOOTH_CONNECT`; the `microphone` foreground-service type during
    calls; `MODE_IN_COMMUNICATION`, audio focus, a proximity wake lock on the earpiece.
-4. Ringing: a full-screen-intent call notification with accept and decline. Telecom `ConnectionService` is
-   deferred.
+4. Ringing: a full-screen-intent call notification with accept and decline, on a calls channel (Phase 3 made only
+   `messages` and `node`). Telecom `ConnectionService` is deferred.
 5. Capabilities: `video` and `screenShare` off on Android; the compact call bar and strip layouts.
 
 **Exit.** Android and the desktop hear each other; mute, deafen and route switching work; the call survives screen

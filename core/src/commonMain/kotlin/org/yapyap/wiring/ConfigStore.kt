@@ -32,35 +32,40 @@ import org.yapyap.routing.router.TransportLimits
 import org.yapyap.transport.tor.backend.TorBackendConfig
 import org.yapyap.transport.webrtc.backend.WebRtcBackendConfig
 
+/**
+ * Derives every layer's config from [defaults] (the device type's, `runtimeDefaultsFor`) and the overrides in
+ * [userSettingsFile] and the network's, and persists the effective result in [stateFile].
+ */
 internal class ConfigStore(
     private val userSettingsFile: Path,
     private val stateFile: Path,
+    private val defaults: RuntimeConfig,
 ) : UserSettings {
-    private val _tor = MutableStateFlow(RuntimeConfig().tor)
+    private val _tor = MutableStateFlow(defaults.tor)
     val torConfig: StateFlow<TorBackendConfig> = _tor.asStateFlow()
 
-    private val _webRtc = MutableStateFlow(RuntimeConfig().webRtc)
+    private val _webRtc = MutableStateFlow(defaults.webRtc)
     val webRtcConfig: StateFlow<WebRtcBackendConfig> = _webRtc.asStateFlow()
 
-    private val _router = MutableStateFlow(RuntimeConfig().router)
+    private val _router = MutableStateFlow(defaults.router)
     val routerConfig: StateFlow<RouterConfig> = _router.asStateFlow()
 
-    private val _crypto = MutableStateFlow(RuntimeConfig().crypto)
+    private val _crypto = MutableStateFlow(defaults.crypto)
     val cryptoConfig: StateFlow<CryptoSessionConfig> = _crypto.asStateFlow()
 
-    private val _orchestrator = MutableStateFlow(RuntimeConfig().orchestrator)
+    private val _orchestrator = MutableStateFlow(defaults.orchestrator)
     val orchestratorConfig: StateFlow<OrchestratorConfig> = _orchestrator.asStateFlow()
 
-    private val _maxTextMessageBytes = MutableStateFlow(MessageLimits.from(RuntimeConfig()).maxTextMessageBytes)
+    private val _maxTextMessageBytes = MutableStateFlow(MessageLimits.from(defaults).maxTextMessageBytes)
     val maxTextMessageBytes: StateFlow<Int> = _maxTextMessageBytes.asStateFlow()
 
-    private val _maxMessageContentBytes = MutableStateFlow(MessageLimits.from(RuntimeConfig()).maxContentBytes)
+    private val _maxMessageContentBytes = MutableStateFlow(MessageLimits.from(defaults).maxContentBytes)
     val maxMessageContentBytes: StateFlow<Int> = _maxMessageContentBytes.asStateFlow()
 
-    private val _cryptoLimits = MutableStateFlow(MessageLimits.from(RuntimeConfig()).crypto)
+    private val _cryptoLimits = MutableStateFlow(MessageLimits.from(defaults).crypto)
     val cryptoLimits: StateFlow<CryptoLimits> = _cryptoLimits.asStateFlow()
 
-    private val _transportLimits = MutableStateFlow(MessageLimits.from(RuntimeConfig()).transport)
+    private val _transportLimits = MutableStateFlow(MessageLimits.from(defaults).transport)
     val transportLimits: StateFlow<TransportLimits> = _transportLimits.asStateFlow()
 
     /** The router's file-transfer sizes, chained from [transportLimits] (guide §2, size limits). */
@@ -73,7 +78,7 @@ internal class ConfigStore(
     private val _overrides = MutableStateFlow<Overrides>(emptyMap())
     val overrides: StateFlow<Overrides> = _overrides.asStateFlow()
 
-    private val _settings = MutableStateFlow(buildSettings(emptyMap()))
+    private val _settings = MutableStateFlow(buildSettings(emptyMap(), defaults))
     override val settings: StateFlow<List<Setting>> = _settings.asStateFlow()
 
     private val writeMutex = Mutex()
@@ -88,7 +93,7 @@ internal class ConfigStore(
         val networkOverrides = stateRuntime?.let { projectNetwork(it) } ?: emptyMap()
 
         // 3. derive effective
-        val effective = derive(userOverrides + networkOverrides)
+        val effective = derive(userOverrides + networkOverrides, defaults)
 
         // 4. refresh state.toml on boot (it's the persisted truth)
         writeFile(stateFile, toml.encodeToString(effective))
@@ -109,7 +114,7 @@ internal class ConfigStore(
             return@withLock UpdateResult.Failure("Setting '$id' is not user-editable")
 
         val next = if (value == null) _userOverrides.value - id else _userOverrides.value + (id to value)
-        refusalOf(id, _userOverrides.value + _networkOverrides.value, next + _networkOverrides.value)
+        refusalOf(id, _userOverrides.value + _networkOverrides.value, next + _networkOverrides.value, defaults)
             ?.let { return@withLock UpdateResult.Failure(it) }
 
         writeFile(userSettingsFile, next.toTomlText())
@@ -140,14 +145,14 @@ internal class ConfigStore(
     }
 
     private fun rederiveAndCommit() {
-        val effective = derive(_userOverrides.value + _networkOverrides.value)
+        val effective = derive(_userOverrides.value + _networkOverrides.value, defaults)
         writeFile(stateFile, toml.encodeToString(effective))
         commit(effective)
     }
 
     private fun commit(effective: RuntimeConfig) {
         _overrides.value = _userOverrides.value + _networkOverrides.value
-        _settings.value = buildSettings(_overrides.value)
+        _settings.value = buildSettings(_overrides.value, defaults)
         _tor.value = effective.tor
         _webRtc.value = effective.webRtc
         _crypto.value = effective.crypto

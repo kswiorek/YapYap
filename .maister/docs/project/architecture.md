@@ -39,7 +39,11 @@ Lower layers declare ports that upper layers implement (`DeviceDirectory`, `Sync
 - **Platform entry points**: the desktop `main.kt` and iOS `MainViewController` live in `composeApp`; the Android app
   is its own module, `androidApp/` (`MainActivity`, manifest, launcher resources, packaging), because AGP 9 keeps
   application modules out of multiplatform ones. `composeApp` keeps every Android actual (expect/actual cannot cross
-  modules) and `YapYapApplication`, whose context those actuals read
+  modules), `YapYapApplication`, whose context those actuals read, and the Android components the manifest declares
+  (`NodeService`, the foreground service that keeps the node alive in the always-on mode; `BootReceiver`; the
+  periodic mode's `SyncWorker` and `LingerWorker`, which `BackgroundRunner` schedules). Each entry point builds its
+  platform's `OrchestratorFactory` (the desktop's from the CLI options, Android's from a `Context`) and hands it to
+  `YapSession`; on Android that is `YapYapApplication`, so the session outlives every activity
 - **Key boundary**: `GuiApiBoundaryTest` (scans `composeApp/src` and `androidApp/src`)
 
 ### Orchestrator (`org.yapyap.orchestrator.*`)
@@ -118,8 +122,10 @@ decrypt-and-handle; DEFER is silent (never NACKed).
 
 - **Tor network** (embedded kmp-tor) — default transport for all traffic incl. WebRTC signaling
 - **WebRTC** (ktor-client-webrtc; webrtc-java on the JVM) — low-latency messaging and large file transfers
-- **OS keyring** (java-keyring) — DB master key and key store
-- **SQLCipher** (SQLDelight JDBC driver build) — encrypted at-rest storage
+- **OS keyring** (java-keyring on the desktop; on Android an AES-256-GCM key in AndroidKeyStore sealing each entry) —
+  DB master key and key store
+- **SQLCipher** (SQLDelight JDBC driver build on the desktop; SQLCipher for Android under `AndroidSqliteDriver`) —
+  encrypted at-rest storage
 
 ## Database Schema
 
@@ -137,7 +143,8 @@ TOML files parsed via tomlkt into typed config objects, injected as `StateFlow`.
 - Desktop installers via GitHub Actions `desktop-release.yml` (`jpackage`: Msi/Deb/Rpm/AppImage/Exe on tag)
 - Headless relay nodes run the same core (e.g. on Raspberry Pis) to anchor availability
 - Android/iOS packaging exists (`iosApp` Xcode shell; the `androidApp` module, included only with an Android SDK);
-  mobile behaviors incomplete (`docs/guide.md` §8; plan in `docs/mobile/plan.md`)
+  the core runs on Android (backup off: `allowBackup="false"` and data-extraction rules exclude everything); mobile
+  behaviors incomplete (`docs/guide.md` §8; plan in `docs/mobile/plan.md`)
 
 ---
 **Quality caveat (owner note)**: both sides of file transfer were reviewed and cleaned up in November 2026 — the

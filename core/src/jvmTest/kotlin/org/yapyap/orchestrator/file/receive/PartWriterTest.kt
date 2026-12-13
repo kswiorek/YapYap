@@ -6,14 +6,14 @@ import kotlinx.io.files.SystemTemporaryDirectory
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.orchestrator.file.io.AppendHandle
 import org.yapyap.orchestrator.file.io.FileAccess
-import org.yapyap.orchestrator.file.io.JvmFileAccess
+import org.yapyap.orchestrator.file.io.NioFileAccess
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.uuid.Uuid
 
 /** Counts append-handle opens, so handle reuse is observable. */
-private class CountingOpens(private val delegate: FileAccess = JvmFileAccess()) : FileAccess by delegate {
+private class CountingOpens(private val delegate: FileAccess = NioFileAccess()) : FileAccess by delegate {
     val opens = mutableListOf<Path>()
 
     override suspend fun openAppendWriter(path: Path, truncateToLength: Long?): AppendHandle {
@@ -24,7 +24,7 @@ private class CountingOpens(private val delegate: FileAccess = JvmFileAccess()) 
 
 class PartWriterTest {
     private val crypto = DefaultCryptoProvider()
-    private val files = JvmFileAccess()
+    private val files = NioFileAccess()
     private val writer = PartWriter(files, crypto)
 
     private fun tempDir(prefix: String): Path =

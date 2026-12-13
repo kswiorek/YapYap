@@ -117,7 +117,8 @@ Each layer defines its own config type next to its code, size limits are chained
 transport limits, content-lifetime config invariants (content lifetime < supersededSessionRetention) are checked at
 wiring, four kinds of number (protocol constants change only with the format; derived sizes chained from transport
 limits, never configured or checked after the fact; network values as FieldSource.NETWORK RouterConfig fields,
-receiver-enforced; local mechanics as plain RouterConfig fields outside the settings FIELDS — never invent a value).
+receiver-enforced; local mechanics as plain RouterConfig fields outside the settings FIELDS — never invent a value), per-device-type
+defaults picked only in wiring/runtimeDefaultsFor (no layer branches on the platform for a config value).
 
 #### API Surface (`standards/architecture/api-surface.md`)
 
@@ -426,6 +427,10 @@ overrides them.**
 **Last Generated**: 2026-11-25 — standards-discover Phase 8 (153 standards applied from discovery findings in
 config/code/docs/external analysis; three new categories added — architecture/, protocol/, build/; web-only baseline
 files backend/api.md and frontend/css.md pruned; INDEX regenerated)
-**Last Updated**: 2026-12-13 — mobile plan phase 1b: Gradle 9.9.4 and AGP 9.5.3 in the tech-stack summary; the GUI
-boundary standard covers the new `androidApp` module (`GuiApiBoundaryTest` scans its sources)
+**Last Updated**: 2026-12-13 — mobile plan phase 4: the background mode (always on or periodic, WorkManager in
+tech-stack, the workers in architecture); phones opt out of relaying (vision, roadmap); per-device-type defaults in
+`wiring/runtimeDefaultsFor` (config and limits). Phase 3: `YapYapApplication` owns the session and builds the factory, so
+`:androidApp` depends on `:composeApp` only (GUI boundary, tech-stack); the node service and Android resources in
+`composeApp` (architecture). Phase 2: the core runs on Android (SQLCipher for Android, `jvmCommonMain`, device tests);
+`FileAppLogger` (logging); platform naming and the per-platform factory constructor (composition root)
 **Maintained by**: Documentation Manager skill

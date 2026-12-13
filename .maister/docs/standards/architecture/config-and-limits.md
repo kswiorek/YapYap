@@ -18,6 +18,26 @@ Evidence:
   layer-free types … The aggregate of all layer configs (`RuntimeConfig`), the settings registry that maps file keys
   onto it, and loading, watching and distributing config live in the composition root."
 
+### Per-device-type defaults are picked at the composition root
+
+A config default that differs by device type (a phone against a desktop or a headless relay) is picked in one place,
+`wiring/runtimeDefaultsFor(deviceType)`, which hands `ConfigStore` the defaults the user's settings apply onto. The
+field stays one field with one meaning on every device, and the layer reads only its own config: no layer branches on
+the platform or on `DeviceType` to choose a config value, and nothing else starts from a bare `RuntimeConfig()` where
+the device's defaults apply (the derivation helpers in `wiring/SettingFields` take them as a parameter). Example:
+`RouterConfig.relayForOthers` is off for `ANDROID` and `APPLE` and on for `DESKTOP` and `HEADLESS`; `PingProvider`
+only reads the flag.
+
+Sources: docs (guide.md §2; docs/mobile/plan.md Phase 4, owner decision 5) · code · confidence 85.
+Evidence:
+
+- guide.md §2 (config): "where a default differs by device type, `wiring/runtimeDefaultsFor` picks it, and no layer
+  branches on the platform to choose a config value."
+- docs/mobile/plan.md owner decision 5: "Relay for others" is "off by default on phones and on elsewhere"; Phase 4
+  outcome: "`wiring/runtimeDefaultsFor(deviceType)` makes the defaults the settings apply onto".
+- Code: `wiring/RuntimeConfig.kt` (`runtimeDefaultsFor`), `wiring/VaultGraph.kt` (`ConfigStore(…,
+  runtimeDefaultsFor(bootConfig.localDeviceType))`), `routing/presence/PingProvider.kt` (reads `relayForOthers` only).
+
 ### Size limits are chained by the composition root
 
 Each layer states only its own framing overhead (`BinaryEnvelope.maxContentBytes`,

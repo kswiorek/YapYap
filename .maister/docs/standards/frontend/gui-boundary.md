@@ -5,7 +5,8 @@ corroborated by the enforcing tests (`composeApp/src/jvmTest/kotlin/org/yapyap/G
 `core/src/jvmTest/kotlin/org/yapyap/PublicApiSurfaceTest.kt`) and the build configuration. The structural counterpart is
 the module layering: `:composeApp` depends on `:core` (via `implementation(project(":core"))`); `:core` declares
 zero GUI framework dependencies — never the reverse. `:androidApp`, the Android app around the GUI (entry activity,
-manifest, packaging), depends on `:composeApp` only and is held to the same boundary.
+manifest, packaging), depends on `:composeApp` only (`YapYapApplication` in `:composeApp` builds
+`OrchestratorFactory`); it is held to the same boundary.
 
 ### GUI reaches the core through exactly three types — ask, don't bypass
 

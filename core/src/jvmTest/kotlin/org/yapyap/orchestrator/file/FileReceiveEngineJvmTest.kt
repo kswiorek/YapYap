@@ -16,7 +16,7 @@ import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.file.io.AppendHandle
 import org.yapyap.orchestrator.file.io.FileAccess
-import org.yapyap.orchestrator.file.io.JvmFileAccess
+import org.yapyap.orchestrator.file.io.NioFileAccess
 import org.yapyap.orchestrator.file.receive.ReceiveEngine
 import org.yapyap.orchestrator.file.receive.ReceivePaths
 import org.yapyap.persistence.YapYapDatabase
@@ -55,7 +55,7 @@ private class RecordedEnds {
 }
 
 private class FailingWriteAccess(
-    private val delegate: FileAccess = JvmFileAccess(),
+    private val delegate: FileAccess = NioFileAccess(),
     private val failAfterBytes: Long,
     private val message: String = "No space left on device",
 ) : FileAccess by delegate {
@@ -80,7 +80,7 @@ private class FailingWriteAccess(
 }
 
 /** Counts fsyncs through append handles. */
-private class SyncCountingAccess(private val delegate: FileAccess = JvmFileAccess()) : FileAccess by delegate {
+private class SyncCountingAccess(private val delegate: FileAccess = NioFileAccess()) : FileAccess by delegate {
     var syncs = 0
 
     override suspend fun openAppendWriter(path: Path, truncateToLength: Long?): AppendHandle {
@@ -94,8 +94,8 @@ private class SyncCountingAccess(private val delegate: FileAccess = JvmFileAcces
     }
 }
 
-/** JvmFileAccess that refuses to move or delete a file whose append handle is still open, as Windows does. */
-private class LockingFileAccess(private val delegate: FileAccess = JvmFileAccess()) : FileAccess by delegate {
+/** NioFileAccess that refuses to move or delete a file whose append handle is still open, as Windows does. */
+private class LockingFileAccess(private val delegate: FileAccess = NioFileAccess()) : FileAccess by delegate {
     private val open = mutableMapOf<Path, Int>()
 
     override suspend fun openAppendWriter(path: Path, truncateToLength: Long?): AppendHandle {
@@ -377,10 +377,10 @@ class FileReceiveEngineJvmTest {
             val total = 3L * 1024 * 1024
             val (fileId, blockSize, hashes) = sampleFile(total)
             val bytes = bytesFor(total)
-            val crashingFiles = object : FileAccess by JvmFileAccess() {
+            val crashingFiles = object : FileAccess by NioFileAccess() {
                 override suspend fun move(source: Path, target: Path) {
                     if (step == "move") throw InjectedCrash(step)
-                    JvmFileAccess().move(source, target)
+                    NioFileAccess().move(source, target)
                 }
             }
             val h = harness(
@@ -717,7 +717,7 @@ class FileReceiveEngineJvmTest {
 
     @Test
     fun twoConcurrentOffers_fitOnlyOneAtATime() = runTest {
-        val limited = object : FileAccess by JvmFileAccess() {
+        val limited = object : FileAccess by NioFileAccess() {
             override suspend fun freeSpaceBytes(directory: Path): Long = 1500L
         }
         val h = harness(files = limited)
@@ -763,7 +763,7 @@ class FileReceiveEngineJvmTest {
 
     @Test
     fun endedReceives_needNoRequest() = runTest {
-        val limited = object : FileAccess by JvmFileAccess() {
+        val limited = object : FileAccess by NioFileAccess() {
             override suspend fun freeSpaceBytes(directory: Path): Long = 10L
         }
         val h = harness(files = limited)
@@ -978,7 +978,7 @@ class FileReceiveEngineJvmTest {
     @Test
     fun fetchAppend_diskFull_endsTheReceiveAsNoSpace() = runTest {
         var free = Long.MAX_VALUE
-        val filling = object : FileAccess by JvmFileAccess() {
+        val filling = object : FileAccess by NioFileAccess() {
             override suspend fun freeSpaceBytes(directory: Path): Long = free
         }
         val h = harness(files = filling)
@@ -1117,7 +1117,7 @@ class FileReceiveEngineJvmTest {
         val total = 1L * 1024 * 1024
         val (fileId, blockSize, hashes) = sampleFile(total)
         val bytes = bytesFor(total)
-        val crashingMove = object : FileAccess by JvmFileAccess() {
+        val crashingMove = object : FileAccess by NioFileAccess() {
             override suspend fun move(source: Path, target: Path) = throw InjectedCrash("move")
         }
         val h = harness(files = crashingMove)

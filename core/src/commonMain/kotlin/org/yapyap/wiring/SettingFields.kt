@@ -223,13 +223,13 @@ internal data class Derivation(
 )
 
 /**
- * Applies [overrides] onto the defaults, keeping the config valid at every step: an override is
+ * Applies [overrides] onto [defaults], keeping the config valid at every step: an override is
  * applied only when its field accepts the value and the result keeps [ConfigInvariants]. Rejected
  * overrides are retried after each pass, so two related overrides land whatever their order in
  * [FIELDS]; whatever still can't land is reported in [Derivation.rejected].
  */
-internal fun deriveChecked(overrides: Overrides, fields: List<Field> = FIELDS): Derivation {
-    var config = RuntimeConfig()
+internal fun deriveChecked(overrides: Overrides, defaults: RuntimeConfig, fields: List<Field> = FIELDS): Derivation {
+    var config = defaults
     val pending = fields.filter { it.id in overrides }.toMutableList()
     val rejected = mutableMapOf<String, String>()
     do {
@@ -260,15 +260,21 @@ internal fun deriveChecked(overrides: Overrides, fields: List<Field> = FIELDS): 
  * Why changing the overrides from [current] to [next] is refused, or null when it is allowed: the
  * changed setting [id] can't land, or the change stops another override from landing.
  */
-internal fun refusalOf(id: String, current: Overrides, next: Overrides, fields: List<Field> = FIELDS): String? {
-    val before = deriveChecked(current, fields).rejected
-    val broken = deriveChecked(next, fields).rejected.filterKeys { it == id || it !in before }
+internal fun refusalOf(
+    id: String,
+    current: Overrides,
+    next: Overrides,
+    defaults: RuntimeConfig,
+    fields: List<Field> = FIELDS,
+): String? {
+    val before = deriveChecked(current, defaults, fields).rejected
+    val broken = deriveChecked(next, defaults, fields).rejected.filterKeys { it == id || it !in before }
     return broken.takeIf { it.isNotEmpty() }?.entries?.joinToString("; ") { (key, reason) -> "$key: $reason" }
 }
 
 /** [deriveChecked], logging each override it had to drop. */
-internal fun derive(overrides: Overrides): RuntimeConfig {
-    val derivation = deriveChecked(overrides)
+internal fun derive(overrides: Overrides, defaults: RuntimeConfig): RuntimeConfig {
+    val derivation = deriveChecked(overrides, defaults)
     for ((id, reason) in derivation.rejected) {
         AppLog.warn(
             component = LogComponent.CONFIG,
@@ -280,8 +286,8 @@ internal fun derive(overrides: Overrides): RuntimeConfig {
     return derivation.config
 }
 
-internal fun buildSettings(overrides: Overrides): List<Setting> {
-    val effective = deriveChecked(overrides).config
+internal fun buildSettings(overrides: Overrides, defaults: RuntimeConfig): List<Setting> {
+    val effective = deriveChecked(overrides, defaults).config
     return FIELDS.map { field -> field.setting(field.read(effective)) }
 }
 

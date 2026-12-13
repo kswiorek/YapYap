@@ -45,6 +45,5 @@ dependencies {
     implementation(libs.androidx.activity.compose)
     implementation(libs.compose.runtime)
     implementation(libs.compose.uiToolingPreview)
-    implementation(libs.kotlinx.io.core)
     debugImplementation(libs.compose.uiTooling)
 }

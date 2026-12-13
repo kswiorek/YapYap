@@ -107,7 +107,11 @@ internal class VaultGraph private constructor(
             scope: CoroutineScope
         ): VaultGraph {
             // Loads userSettings.toml + the state.toml cache, then derives every layer's config.
-            val configStore = ConfigStore(layout.userSettingsFile, layout.stateFile)
+            val configStore = ConfigStore(
+                layout.userSettingsFile,
+                layout.stateFile,
+                runtimeDefaultsFor(bootConfig.localDeviceType),
+            )
             configStore.start(platform.configFileWatcher(layout.userSettingsFile), scope)
 
             // TODO: [Sprint 7] fetch NetworkPolicy from clearnet API and call

@@ -1,15 +1,13 @@
 package org.yapyap.wiring
 
-import kotlinx.io.files.Path
-import org.yapyap.orchestrator.NodeMode
 import org.yapyap.orchestrator.Orchestrator
 
-public expect class OrchestratorFactory(
-    dataDirectory: Path,
-    mode: NodeMode,
-    loopback: LoopbackTransport = LoopbackTransport.NONE,
-    keyringNamespace: String? = null,
-) {
+/**
+ * The GUI's entry point to the core: builds the [Orchestrator] for one data directory. Each platform's class declares
+ * its own constructor, taking what that platform needs (an Android `Context`, the desktop's run options); the GUI's
+ * platform entry point builds it and hands it on.
+ */
+public expect class OrchestratorFactory {
     public fun create(): Orchestrator
 }
 

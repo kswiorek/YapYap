@@ -19,7 +19,7 @@ import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.file.io.FileAccess
-import org.yapyap.orchestrator.file.io.JvmFileAccess
+import org.yapyap.orchestrator.file.io.NioFileAccess
 import org.yapyap.orchestrator.file.io.PositionedHandle
 import org.yapyap.orchestrator.runtime.message.PickedFile
 import org.yapyap.orchestrator.runtime.message.SendRefusal
@@ -154,7 +154,7 @@ private class RecordingFileStore(
 @OptIn(ExperimentalCoroutinesApi::class)
 class OutgoingAttachmentsTest {
     private val crypto = DefaultCryptoProvider()
-    private val files = JvmFileAccess()
+    private val files = NioFileAccess()
 
     private class Rig(
         val db: YapYapDatabase,

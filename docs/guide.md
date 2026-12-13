@@ -135,7 +135,8 @@ lose the boundary that matters most here: who knows about devices and packets, a
   `TorBackendConfig`, …). `config` itself holds only layer-free types: the GUI's setting model (`Setting`,
   `ConfigValue`, `UpdateResult`) and the config-file watcher. The aggregate of all layer configs (`RuntimeConfig`), the
   settings registry that maps file keys onto it, and loading, watching and distributing
-  config live in the composition root.
+  config live in the composition root. So do the defaults the settings apply onto: where a default differs by device
+  type, `wiring/runtimeDefaultsFor` picks it, and no layer branches on the platform to choose a config value.
 - **Size limits** — each layer states only its own framing overhead (`BinaryEnvelope.maxContentBytes`,
   `CryptoLimits.forSessionWireFrameBudget`); the composition root chains them from the transport limits
   (`wiring/MessageLimits`, `wiring/FileLimits`) and hands each consumer its piece: the router
@@ -259,6 +260,10 @@ The orchestrator never constructs anything. It declares what its lifecycle needs
 `Node` in `orchestrator/boot`), and `wiring` implements those. The public entry point
 `OrchestratorFactory` lives in `wiring`; each platform (JVM, Android, iOS) gives it a `Platform` (keyring,
 database driver, network monitor, media stack (`MediaNative`), logger, config watcher, file access).
+The common `expect class` declares only `create()`: each platform's class has its own constructor for what that
+platform needs (the desktop: data directory, node mode and the dev options; Android: a `Context` and the data
+directory), and the GUI's platform entry point (`main.kt`, `MainActivity`, `MainViewController`) builds it and hands
+it to `YapSession`. Code that runs on both JVMs (the desktop's and Android's) lives once, in `jvmCommonMain`.
 
 - **A platform supplies primitives, never components.** The common wiring builds every backend from them and
   picks loopback stand-ins (`LoopbackTransport` is a run mode, not a platform difference).
@@ -324,7 +329,9 @@ never a loss.
   gone (before the OFFER lands: no link or no ACK in time; after: no link, its link closing, or no chunk
   ACK at all for `chunkAckTimeout` — never one slow chunk), one round per seal, the same seal at every
   relay, and a forwarding relay never re-deposits (one relay hop, ever). See
-  [`envelope-redesign.md`](envelope-redesign.md) §5.4.
+  [`envelope-redesign.md`](envelope-redesign.md) §5.4. A device that does not relay for others
+  (`relayForOthers`, a user setting, off by default on phones) reports an availability of 0 on its pings, which the
+  policy reads as opted out.
 - Upward, the router reports only push-path ACKs, per account (`MessageCarrier.deliveries` for messages,
   `BootstrapCarrier.deliveries` for bootstrap packets). An ACK proves delivery;
   its absence proves nothing, since relays and the pull path never ACK to the original sender.
@@ -413,7 +420,8 @@ Working:
 Not done yet:
 
 - GUI file actions on mobile (open, save, pick, drop): the desktop GUI file screens are built ([
-  `gui/11-files-and-embeds.md`](gui/11-files-and-embeds.md)); the core has no Android `FileAccess` yet.
+  `gui/11-files-and-embeds.md`](gui/11-files-and-embeds.md)), and the core's Android `FileAccess` reads content
+  URIs; the Android pickers and viewers are not built.
 - File transfer soak and test matrix (multi-GB fetches with forced drops, receiver restarts).
 - Audio/video media: designed in [`av/design.md`](av/design.md); call presence works (`runtime.calls`: who is in
   each room's call, ringing, join and leave) and so does the call log (`Call` DAG nodes, read into
@@ -423,9 +431,15 @@ Not done yet:
   viewer (focus, full view, pop-out window), encoder tuning (stream quality, the GPU's codec, upload budget) and voice
   activity ([`av/plan.md`](av/plan.md) 3.14–3.17; their two-node checks by hand are left). Mobile
   media is not built yet, so the mobile call UI is knowingly inert until it is.
-- Mobile: the Android app builds, installs and launches (CI keeps it building), but the core does not run there
-  yet: the Android and iOS `OrchestratorFactory` are stubs. Push and background behavior, network monitoring on
-  Android/iOS. The mobile work is planned phase by phase in [`mobile/plan.md`](mobile/plan.md) (Android first; iOS
+- Mobile: the core runs on Android (Keystore-backed keyring, SQLCipher for Android, a network monitor on the default
+  network's callback, WebRTC data channels; CI keeps the app building), so a desktop and an Android device onboard
+  each other and message over Tor. The session lives in the `Application`, and messages raise notifications that open
+  their room. The user picks the background mode: always on (while the node is Running a foreground service,
+  `specialUse`, keeps the process alive, also in Doze, and starts it again after a reboot or an update) or periodic
+  (the node stops a minute after the app leaves the screen, and WorkManager boots it every 15 to 45 minutes for a
+  sync window). Phones don't relay for others unless their user turns it on. The phone-width shell, file pickers and
+  calls are not built. The iOS `OrchestratorFactory` is a stub. Push is not
+  planned. The mobile work is planned phase by phase in [`mobile/plan.md`](mobile/plan.md) (Android first; iOS
   outlined).
 - `file/design.md` rewritten on seals and hops ([`envelope-redesign.md`](envelope-redesign.md) is the
   newer decision where they differ).

@@ -15,7 +15,7 @@ import org.yapyap.media.MediaNative
 import org.yapyap.media.MediaConfig
 import org.yapyap.orchestrator.boot.BootConfig
 import org.yapyap.orchestrator.file.io.FileAccess
-import org.yapyap.orchestrator.file.io.JvmFileAccess
+import org.yapyap.orchestrator.file.io.NioFileAccess
 import org.yapyap.persistence.DriverFactory
 import org.yapyap.protocol.DeviceType
 import org.yapyap.transport.network.NetworkMonitor
@@ -42,7 +42,7 @@ internal class TestPlatform(
         override fun changes(): Flow<Unit> = emptyFlow()
     }
 
-    override fun fileAccess(): FileAccess = JvmFileAccess()
+    override fun fileAccess(): FileAccess = NioFileAccess()
 }
 
 /** A full-client desktop orchestrator on [dir], wired like production but on [platform]. */

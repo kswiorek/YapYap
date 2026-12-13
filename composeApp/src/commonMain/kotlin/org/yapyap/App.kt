@@ -88,7 +88,8 @@ fun App(session: YapSession?) {
                 val orchState by session.orchestratorFlow.collectAsState()
                 val orch = orchState
                 if (orch == null) {
-                    LaunchedEffect(session) { session.start() }
+                    // Something else may have started it since (Android's node service): start() twice would boot twice.
+                    LaunchedEffect(session) { if (session.orchestrator == null) session.start() }
                     SplashScreen(stringResource(Res.string.splash_starting))
                 } else {
                     val state by orch.state.collectAsState()

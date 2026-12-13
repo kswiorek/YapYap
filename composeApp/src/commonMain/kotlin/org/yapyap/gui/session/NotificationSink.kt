@@ -1,11 +1,17 @@
 package org.yapyap.gui.session
 
-/** Outbound user-visible notification: the desktop's own notifications where the platform has them. */
+import org.yapyap.protocol.RoomId
+
+/**
+ * Outbound user-visible notification: the platform's own notifications where it has them. [roomId] is the room the
+ * message came from, so a platform that can act on a tap opens it; [silent] asks a platform that sounds its own
+ * notifications to stay quiet (the desktop plays its sound through [NotificationSound] instead).
+ */
 fun interface NotificationSink {
-    fun notify(title: String, body: String)
+    fun notify(roomId: RoomId, title: String, body: String, silent: Boolean)
 
     object NoOp : NotificationSink {
-        override fun notify(title: String, body: String) = Unit
+        override fun notify(roomId: RoomId, title: String, body: String, silent: Boolean) = Unit
     }
 }
 

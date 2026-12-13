@@ -28,7 +28,8 @@ import yapyap.composeapp.generated.resources.room_unknown_user
 /**
  * Raises a system notification for each incoming message from someone else, unless the room is
  * muted, desktop notifications are off, or the window has focus (and "notify when focused" is off).
- * The bundled sound plays with each raised notification, only while the sound preference is on.
+ * The bundled sound plays with each raised notification, only while the sound preference is on; with
+ * it off, the notification is raised silent. One per running node: [YapSession] starts it.
  */
 class MessageNotifier(
     private val scope: CoroutineScope,
@@ -75,7 +76,7 @@ class MessageNotifier(
             .ifBlank { getString(Res.string.room_empty_title) }
         // Requested before the notification is raised, so the sound is already requested when its text is seen.
         if (current.notifications.sound) sound.play()
-        sink.notify(getString(Res.string.notify_title, sender, room), body)
+        sink.notify(event.roomId, getString(Res.string.notify_title, sender, room), body, !current.notifications.sound)
     }
 
     private suspend fun bodyOf(item: MessageDisplayItem, references: ReferenceNames): String? = when (item) {

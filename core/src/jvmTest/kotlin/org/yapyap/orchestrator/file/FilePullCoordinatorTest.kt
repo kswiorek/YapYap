@@ -16,7 +16,7 @@ import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.IngestResult
 import org.yapyap.orchestrator.dag.VerificationState
-import org.yapyap.orchestrator.file.io.JvmFileAccess
+import org.yapyap.orchestrator.file.io.NioFileAccess
 import org.yapyap.orchestrator.file.receive.ReceiveEngine
 import org.yapyap.orchestrator.file.receive.ReceivePaths
 import org.yapyap.orchestrator.pipeline.InboundMessagePipeline
@@ -103,7 +103,7 @@ class FilePullCoordinatorTest {
         val rooms = FakeRoomRepository(memberships)
         val router = RecordingFileRouter()
         val pipeline = FakePipeline()
-        val files = JvmFileAccess()
+        val files = NioFileAccess()
         val work = Path(SystemTemporaryDirectory.toString(), "yapyap-coordtest-${MessageId(Uuid.random())}")
         files.createDirectories(work)
         val crypto = DefaultCryptoProvider()

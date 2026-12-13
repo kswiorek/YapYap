@@ -8,10 +8,15 @@ import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
-internal class JvmAppLogger(
+/**
+ * Writes each line to `yapyap.log` in [logDirectory], timestamped in UTC, and to the platform's [console]
+ * (standard output on the desktop, logcat on Android).
+ */
+internal class FileAppLogger(
     private val logDirectory: Path,
     fileName: String = "yapyap.log",
     private val minLevel: LogLevel = LogLevel.DEBUG,
+    private val console: (LogLevel, String) -> Unit,
 ) : AppLogger {
 
     private val logFile: Path = Path(logDirectory, fileName)
@@ -73,7 +78,7 @@ internal class JvmAppLogger(
         }
 
         synchronized(writeLock) {
-            println(output)
+            console(level, output)
             // The logs dir may have been wiped (resetApp) or deleted externally
             // since init. Recreate it on every write so logging never fails
             // on a missing dir/file — sink(append=true) recreates the file.
@@ -92,9 +97,9 @@ internal class JvmAppLogger(
                     sink.flush()
                 }
             } catch (e: Exception) {
-                // Logging must never crash the app: stdout above already
+                // Logging must never crash the app: the console above already
                 // preserved the line; stay on Noop-equivalent behaviour.
-                println("[JvmAppLogger] dropped log line (sink failed): ${e.message}")
+                console(LogLevel.WARN, "[FileAppLogger] dropped log line (sink failed): ${e.message}")
             }
         }
     }

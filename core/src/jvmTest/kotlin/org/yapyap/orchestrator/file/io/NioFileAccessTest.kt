@@ -15,8 +15,8 @@ import kotlin.uuid.Uuid
 /**
  * (JVM): chunk-shaped I/O boundary over `FileChannel`.
  */
-class JvmFileAccessTest {
-    private val access = JvmFileAccess()
+class NioFileAccessTest {
+    private val access = NioFileAccess()
 
     private suspend fun tempPath(name: String): Path {
         val dir = Path(SystemTemporaryDirectory.toString(), "yapyap-file-io-${Uuid.random()}")

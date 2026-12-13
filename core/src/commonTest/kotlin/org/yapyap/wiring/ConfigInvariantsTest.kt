@@ -128,6 +128,7 @@ class ConfigInvariantsTest {
                 "ttl" to ConfigValue.Period(4.days),
                 "retention" to ConfigValue.Period(5.days),
             ),
+            defaults,
             fields,
         )
         assertEquals(emptyMap(), derivation.rejected)
@@ -137,7 +138,7 @@ class ConfigInvariantsTest {
 
     @Test
     fun derive_dropsAnOverrideThatBreaksARelation_atLoad() {
-        val derivation = deriveChecked(mapOf("ttl" to ConfigValue.Period(4.days)), fields)
+        val derivation = deriveChecked(mapOf("ttl" to ConfigValue.Period(4.days)), defaults, fields)
         assertTrue("ttl" in derivation.rejected, "rejected: ${derivation.rejected}")
         assertEquals(defaults, derivation.config)
     }
@@ -145,8 +146,10 @@ class ConfigInvariantsTest {
     @Test
     fun settingsChange_thatBreaksARelation_isRefused() {
         val current = mapOf<String, ConfigValue>("retention" to ConfigValue.Period(5.days))
-        assertNotNull(refusalOf("retention", current, mapOf("retention" to ConfigValue.Period(1.days)), fields))
-        assertNull(refusalOf("retention", current, mapOf("retention" to ConfigValue.Period(4.days)), fields))
+        val shorter = mapOf("retention" to ConfigValue.Period(1.days))
+        val longer = mapOf("retention" to ConfigValue.Period(4.days))
+        assertNotNull(refusalOf("retention", current, shorter, defaults, fields))
+        assertNull(refusalOf("retention", current, longer, defaults, fields))
     }
 
     @Test
@@ -156,6 +159,6 @@ class ConfigInvariantsTest {
             "retention" to ConfigValue.Period(5.days),
         )
         // Without the retention override, retention falls back to 3 days and ttl no longer fits.
-        assertNotNull(refusalOf("retention", current, current - "retention", fields))
+        assertNotNull(refusalOf("retention", current, current - "retention", defaults, fields))
     }
 }

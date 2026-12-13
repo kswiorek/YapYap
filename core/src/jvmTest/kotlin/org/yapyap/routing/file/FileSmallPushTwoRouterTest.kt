@@ -32,7 +32,7 @@ import org.yapyap.orchestrator.file.DefaultPendingFilePullStore
 import org.yapyap.orchestrator.file.FileReceiveStatus
 import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.orchestrator.file.FileUserControl
-import org.yapyap.orchestrator.file.io.JvmFileAccess
+import org.yapyap.orchestrator.file.io.NioFileAccess
 import org.yapyap.orchestrator.file.receive.ReceiveEngine
 import org.yapyap.orchestrator.file.receive.ReceivePaths
 import org.yapyap.orchestrator.runtime.file.DefaultFileTransferService
@@ -206,7 +206,7 @@ class FileSmallPushTwoRouterTest {
         val aliceProtection = protection(sessionManager(aliceIdentity), aliceSigner)
         val bobProtection = protection(sessionManager(bobIdentity), bobSigner)
 
-        val files = JvmFileAccess()
+        val files = NioFileAccess()
         val fileConfig = MutableStateFlow(orchestratorConfig)
 
         val aliceDb = openMemoryDatabase().database

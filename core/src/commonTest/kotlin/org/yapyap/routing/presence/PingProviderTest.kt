@@ -19,6 +19,7 @@ import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlin.uuid.Uuid
 
 /**
@@ -39,9 +40,10 @@ class PingProviderTest {
     private fun buildProvider(
         stack: SyncRoutingStack,
         frontiersAskedFor: MutableList<AccountId> = mutableListOf(),
+        config: RouterConfig = RouterConfig(),
     ): PingProvider = PingProvider(
         ctx = stack.ctx,
-        config = MutableStateFlow(RouterConfig()),
+        config = MutableStateFlow(config),
         frontierSnapshotProvider = object : FrontierSnapshotProvider {
             override suspend fun latestRoomFrontiers(account: AccountId): List<Pair<RoomId, List<MessageId>>> {
                 frontiersAskedFor += account
@@ -116,5 +118,29 @@ class PingProviderTest {
 
         assertEquals(listOf(remoteAccount), askedFor)
         assertEquals(1, stack.tor.sends.size, "the probe is answered")
+    }
+
+    private fun sentPing(stack: SyncRoutingStack): SystemPayload.Ping =
+        SystemPayload.decode(stack.tor.sends.single().second.routingHeader) as SystemPayload.Ping
+
+    @Test
+    fun ping_relayingForOthers_reportsOwnAvailability() = runTest {
+        val stack = stack()
+        val provider = buildProvider(stack)
+
+        provider.pingPeer(remoteDevice)
+
+        assertTrue(sentPing(stack).selfReportedAvailability > 0.0, "a fresh device reports its neutral score")
+    }
+
+    @Test
+    fun ping_notRelayingForOthers_reportsZeroAvailability() = runTest {
+        // Relay selection reads a reported 0 as opted out, so no peer deposits with us.
+        val stack = stack()
+        val provider = buildProvider(stack, config = RouterConfig(relayForOthers = false))
+
+        provider.pingPeer(remoteDevice)
+
+        assertEquals(0.0, sentPing(stack).selfReportedAvailability)
     }
 }

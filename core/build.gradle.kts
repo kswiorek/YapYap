@@ -48,12 +48,18 @@ kotlin {
     compilerOptions {
         freeCompilerArgs.add("-Xexpect-actual-classes")
     }
+    // jvmCommonMain (below) is wired by hand, which turns the default hierarchy off unless it is applied explicitly.
+    applyDefaultHierarchyTemplate()
     if (enableAndroid) {
         extensions.configure<KotlinMultiplatformAndroidLibraryTarget>("android") {
             namespace = "org.yapyap.core"
             compileSdk = libs.versions.android.compileSdk.get().toInt()
             minSdk = libs.versions.android.minSdk.get().toInt()
             withHostTest {}
+            // The keyring and the encrypted database need the device's Keystore and SQLCipher natives.
+            withDeviceTest {
+                instrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+            }
             compilerOptions {
                 jvmTarget.set(JvmTarget.JVM_11)
             }
@@ -80,6 +86,14 @@ kotlin {
     }
 
     sourceSets {
+        // What runs on both JVMs, the desktop's and Android's (java.nio, java.net, java.time).
+        val jvmCommonMain by creating {
+            dependsOn(commonMain.get())
+        }
+        jvmMain.get().dependsOn(jvmCommonMain)
+        if (enableAndroid) {
+            androidMain.get().dependsOn(jvmCommonMain)
+        }
         commonMain.dependencies {
             implementation(libs.kotlinx.coroutinesCore)
             implementation(libs.runtime)
@@ -102,7 +116,18 @@ kotlin {
         if (enableAndroid) {
             androidMain.dependencies {
                 implementation(libs.android.driver)
+                implementation(libs.androidx.sqlite)
+                implementation(libs.sqlcipher.android)
                 implementation(libs.cryptography.provider.jdk.bc)
+            }
+            // Host tests run on the local JVM: plain SQLite through JDBC, as the desktop tests do.
+            getByName("androidHostTest").dependencies {
+                implementation(libs.sqlite.driver)
+                implementation(libs.sqlite.jdbc)
+            }
+            getByName("androidDeviceTest").dependencies {
+                implementation(libs.kotlin.test)
+                implementation(libs.androidx.test.runner)
             }
         }
         iosMain.dependencies {

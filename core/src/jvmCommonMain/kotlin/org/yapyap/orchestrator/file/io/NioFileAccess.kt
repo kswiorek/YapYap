@@ -19,13 +19,14 @@ import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 
 /**
- * JVM `FileAccess` (design §11): `FileChannel`-backed positioned reads,
- * append-only writes with an explicit fsync, and volume free-space.
+ * `FileAccess` on java.nio paths (design §11), for the desktop and Android alike: `FileChannel`-backed positioned
+ * reads, append-only writes with an explicit fsync, and volume free-space.
  *
  * Every function switches to the IO dispatcher internally: no blocking fsync
- * ever runs on a router or node coroutine. Content URIs do not occur on JVM.
+ * ever runs on a router or node coroutine. A content URI has no size here and does not open; Android's
+ * `AndroidFileAccess` opens them.
  */
-internal class JvmFileAccess : FileAccess {
+internal class NioFileAccess : FileAccess {
     override suspend fun exists(path: Path): Boolean = withContext(Dispatchers.IO) {
         Files.exists(nio(path))
     }
@@ -101,14 +102,14 @@ internal class JvmFileAccess : FileAccess {
                 raf.setLength(truncateToLength)
             }
             channel.position(channel.size())
-            JvmAppendHandle(channel, raf)
+            ChannelAppendHandle(channel, raf)
         }
 
     override suspend fun openPositionedReader(path: Path, startOffset: Long): PositionedHandle =
         withContext(Dispatchers.IO) {
             require(startOffset >= 0) { "startOffset must be >= 0 but was $startOffset" }
             val channel = FileChannel.open(nio(path), StandardOpenOption.READ)
-            JvmPositionedHandle(channel, startOffset)
+            ChannelPositionedHandle(channel, startOffset)
         }
 
     override suspend fun size(source: FileSource): Long? = when (source) {
@@ -131,7 +132,7 @@ internal class JvmFileAccess : FileAccess {
 
     private fun nio(path: Path) = Paths.get(path.toString())
 
-    private class JvmAppendHandle(
+    private class ChannelAppendHandle(
         private val channel: FileChannel,
         private val raf: RandomAccessFile,
     ) : AppendHandle {
@@ -161,42 +162,6 @@ internal class JvmFileAccess : FileAccess {
         override fun close() {
             runCatching { channel.close() }
             runCatching { raf.close() }
-        }
-    }
-
-    private class JvmPositionedHandle(
-        private val channel: FileChannel,
-        private val startOffset: Long,
-    ) : PositionedHandle {
-        override suspend fun size(): Long = withContext(Dispatchers.IO) { channel.size() }
-
-        override suspend fun readAt(offset: Long, buf: ByteArray, bufOffset: Int, length: Int): Int =
-            withContext(Dispatchers.IO) {
-                require(offset >= 0) { "offset must be >= 0 but was $offset" }
-                require(bufOffset >= 0 && length >= 0 && bufOffset + length <= buf.size) {
-                    "bufOffset ($bufOffset) + length ($length) exceeds size ${buf.size}"
-                }
-                if (length == 0) return@withContext 0
-                val byteBuf = ByteBuffer.wrap(buf, bufOffset, length)
-                channel.read(byteBuf, startOffset + offset)
-            }
-
-        override suspend fun readFully(offset: Long, buf: ByteArray, length: Int): Int {
-            require(offset >= 0) { "offset must be >= 0 but was $offset" }
-            require(length >= 0 && length <= buf.size) {
-                "length ($length) exceeds buffer size ${buf.size}"
-            }
-            var got = 0
-            while (got < length) {
-                val n = readAt(offset + got, buf, got, length - got)
-                if (n <= 0) break
-                got += n
-            }
-            return got
-        }
-
-        override fun close() {
-            runCatching { channel.close() }
         }
     }
 }

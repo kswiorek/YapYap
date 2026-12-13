@@ -55,7 +55,9 @@ owns the app `CoroutineScope`, `UiPreferencesController`, `NotificationSink`, no
 sound player; `start()`/`stop()` map to orchestrator lifecycle:
 
 - Desktop: created in `main()`'s `application {}`; `onCloseRequest` → graceful stop + exit.
-- Android: `Application` subclass (Manifest edit) so rotation never recreates it.
+- Android: `YapYapApplication` (the `Application` subclass) builds it, so no activity recreates it; `MainActivity`
+  only renders it. While the node is Running, `NodeService` (a foreground service) keeps the process alive.
+  The `MessageNotifier` lives in the session, so notifications need no window.
 - iOS: top-level `remember` in `MainViewController`.
 
 `expect/actual` surface kept minimal: data-dir resolution, clipboard, open-folder,

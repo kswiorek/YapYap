@@ -53,6 +53,14 @@ routing/
   call/                   CallPresenceService (+ handles, inbound face, port/)
 ```
 
+Presence (`routing/presence`) pings every linked peer each `pingInterval`, carrying our room frontiers and our
+self-reported availability: the uptime score `PeerAvailabilityRegistry` keeps, or 0 when `RouterConfig.relayForOthers`
+is off. `DefaultRelaySelectionPolicy` blends each peer's report with the score it measures itself (geometric mean),
+so a reported 0 opts that peer out of relaying. `relayForOthers` is a user setting whose default the composition
+root picks by device type (`wiring/runtimeDefaultsFor`): off on phones (Android, Apple), whose battery and mobile
+data relaying would spend, on elsewhere. Until a peer's first ping after it restarts, it judges us by its measured
+score alone, so an opted-out phone may still be handed a deposit in that window.
+
 The call service (`routing/call/CallPresenceService`, the `CallCarrier`) carries call presence ([
 `av/design.md`](av/design.md) §4.2–§4.3): it fans a `CallPresence` SYSTEM packet out per account over open
 links only (the local account's other devices included, never this device), hands inbound presence up per

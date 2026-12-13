@@ -1134,7 +1134,7 @@ GUI-only send without a message, if it ever exists, gets its own table (§18).
 
 ## 11. File I/O: kotlinx.io plus one positioned read
 
-kotlinx.io is the house standard (`ConfigStore`, `JvmAppLogger`, `KmpTorBackend`, `DataDirLock`, `Platform`), and v1
+kotlinx.io is the house standard (`ConfigStore`, `FileAppLogger`, `KmpTorBackend`, `DataDirLock`, `Platform`), and v1
 uses it everywhere but one place. Positioned I/O is on kotlinx.io's roadmap (the files-API redesign, kotlinx-io issue
 #241) but not shipped, so the design needs it only for reads:
 

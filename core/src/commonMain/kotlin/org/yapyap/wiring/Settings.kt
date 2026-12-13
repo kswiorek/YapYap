@@ -5,6 +5,15 @@ package org.yapyap.wiring
 // ---------------------------------------------------------------------------
 
 internal val FIELDS: List<Field> = listOf(
+    ToggleField(
+        id = "relayForOthers",
+        title = "Relay for others",
+        description = "Hold messages and files for other devices while they are offline. Phones start with it off, to save battery and mobile data.",
+        group = "Router",
+        source = FieldSource.USER,
+        readValue = { it.router.relayForOthers },
+        writeValue = { cfg, v -> cfg.copy(router = cfg.router.copy(relayForOthers = v)) },
+    ),
     NumberField(
         id = "relayStoragePledgeBytes",
         title = "Relay storage",

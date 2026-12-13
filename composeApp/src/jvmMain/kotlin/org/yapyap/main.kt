@@ -71,7 +71,9 @@ import org.yapyap.gui.theme.YapTheme
 import org.yapyap.gui.theme.resolveDarkTheme
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
+import org.yapyap.orchestrator.NodeMode
 import org.yapyap.wiring.LoopbackTransport
+import org.yapyap.wiring.OrchestratorFactory
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.window_title
 import yapyap.composeapp.generated.resources.window_title_local
@@ -130,9 +132,8 @@ fun main(args: Array<String>) {
     val dataDir: Path = cli.dataDir?.let(::Path) ?: resolveDataDirectory()
     val prefs = PrefsFile(dataDir)
     val session = YapSession(
+        orchestratorFactory = OrchestratorFactory(dataDir, NodeMode.FULL_CLIENT, cli.loopback, cli.keyringNamespace),
         dataDirectory = dataDir,
-        loopback = cli.loopback,
-        keyringNamespace = cli.keyringNamespace,
         notificationSink = platformNotificationSink(),
         notificationSound = JvmNotificationSound(),
         taskbarBadge = JvmTaskbarBadge(),

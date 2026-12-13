@@ -389,15 +389,6 @@ internal class JvmMediaNative(
     }
 }
 
-/** Tracks are built by [JvmMediaNative] itself; Ktor's own track factory (which opens devices its way) is never used. */
-private object NoEngineTracks : MediaTrackFactory {
-    override suspend fun createAudioTrack(constraints: WebRtcMedia.AudioTrackConstraints): WebRtcMedia.AudioTrack =
-        error("Tracks are opened through MediaNative")
-
-    override suspend fun createVideoTrack(constraints: WebRtcMedia.VideoTrackConstraints): WebRtcMedia.VideoTrack =
-        error("Tracks are opened through MediaNative")
-}
-
 /** A frame valid while libwebrtc's sink callback runs; converted only when asked. */
 private class JvmVideoFrame(private val buffer: VideoFrameBuffer) : VideoFrame {
     override val width: Int get() = buffer.width

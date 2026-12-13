@@ -66,7 +66,6 @@ import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.gui.state.CallController
 import org.yapyap.gui.state.CallVideoKey
-import org.yapyap.gui.state.MessageNotifier
 import org.yapyap.gui.state.QuoteCache
 import org.yapyap.gui.state.ReadStateStore
 import org.yapyap.gui.state.RoomListItem
@@ -172,8 +171,6 @@ private fun ShellContent(
     val prefs by session.prefsController.prefs.collectAsState()
     val roomsController = remember(runtime) { RoomsController(scope, runtime, session.prefsController) }
     LaunchedEffect(roomsController) { roomsController.start() }
-    val notifier = remember(runtime) { MessageNotifier(scope, runtime, session) }
-    LaunchedEffect(notifier) { notifier.start() }
     val taskbarBadge = remember(runtime) { TaskbarBadgeController(scope, roomsController.items, session.taskbarBadge) }
     LaunchedEffect(taskbarBadge) { taskbarBadge.start() }
     val members = remember(runtime) {
@@ -280,6 +277,14 @@ private fun ShellContent(
     LaunchedEffect(searchController, selected) { searchController.setRoom(selected) }
     var destination by remember { mutableStateOf(RailDestination.Home) }
     var dialog by remember { mutableStateOf<ShellDialog?>(null) }
+    // A room asked for from outside the shell (a tapped notification) opens like a room-list click.
+    val roomToOpen by session.roomToOpen.collectAsState()
+    LaunchedEffect(roomToOpen) {
+        val roomId = roomToOpen ?: return@LaunchedEffect
+        selectedId = roomId
+        destination = RailDestination.Home
+        session.roomOpened()
+    }
     // Member panel visibility: a manual toggle wins, but it resets whenever the window crosses
     // the wide/narrow breakpoint (shrinking hides the panel, growing shows it).
     var rightOverride by remember { mutableStateOf<Boolean?>(null) }

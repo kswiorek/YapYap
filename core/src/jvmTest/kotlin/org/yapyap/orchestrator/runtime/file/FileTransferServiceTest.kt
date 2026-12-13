@@ -30,7 +30,7 @@ import org.yapyap.orchestrator.file.FileStorage
 import org.yapyap.orchestrator.file.PendingFilePullStatus
 import org.yapyap.orchestrator.file.ReceiveManifest
 import org.yapyap.orchestrator.file.io.FileAccess
-import org.yapyap.orchestrator.file.io.JvmFileAccess
+import org.yapyap.orchestrator.file.io.NioFileAccess
 import org.yapyap.orchestrator.file.receive.ReceiveEngine
 import org.yapyap.orchestrator.file.receive.ReceivePaths
 import org.yapyap.orchestrator.pipeline.InboundMessagePipeline
@@ -94,7 +94,7 @@ class FileTransferServiceTest {
         }
     }
 
-    private suspend fun harness(files: FileAccess = JvmFileAccess()): Harness {
+    private suspend fun harness(files: FileAccess = NioFileAccess()): Harness {
         val db = openMemoryDatabase().database
         val clock = FakeClock(now)
         val receives = DefaultFileReceiveStore(db)
@@ -453,11 +453,11 @@ class FileTransferServiceTest {
         return messageId
     }
 
-    private fun readableSources(): FileAccess = object : FileAccess by JvmFileAccess() {
+    private fun readableSources(): FileAccess = object : FileAccess by NioFileAccess() {
         override suspend fun size(source: FileSource): Long? = 1_000L
     }
 
-    private fun missingSources(): FileAccess = object : FileAccess by JvmFileAccess() {
+    private fun missingSources(): FileAccess = object : FileAccess by NioFileAccess() {
         override suspend fun size(source: FileSource): Long? = null
     }
 }

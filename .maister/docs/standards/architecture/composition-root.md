@@ -100,12 +100,14 @@ Evidence:
 
 `Platform` supplies only what really differs per platform, as inputs — `DriverFactory`, `KeyringSessionFactory`,
 `AppLogger`, `ConfigFileWatcher`, `FileAccess`, `NetworkMonitor`, the WebRTC engine — implemented per source set as
-`Jvm*`/`Java*` classes in jvmMain. The common wiring builds every backend from them and picks loopback stand-ins
+`Jvm*`/`Java*` classes in jvmMain and `Android*` classes in androidMain. What both JVMs share lives once in
+`jvmCommonMain`, named for the technology rather than a platform (`NioFileAccess`, `FileAppLogger`). The common wiring builds every backend from them and picks loopback stand-ins
 (`LoopbackTransport` is a run mode, not a platform difference). A choice that needs no runtime input and is never
 swapped is an `expect fun` inside its own package (the Tor resource loader); one that needs an input from the app (an
 Android `Context`, the keyring namespace) or that tests must replace is a `Platform` member. expect/actual stays
-rare: `OrchestratorFactory`, the `DataDirLock` functions and the Tor resource loader, with actuals in files suffixed
-`.jvm.kt`.
+rare: `OrchestratorFactory` (whose common class declares only `create()`, each platform's actual its own
+constructor), the `DataDirLock` functions and the Tor resource loader, with actuals in files suffixed `.jvm.kt`,
+`.android.kt` and `.ios.kt`.
 
 Sources: code · confidence 78.
 Evidence:
@@ -113,11 +115,13 @@ Evidence:
 - 3 expect declarations in commonMain (wiring/OrchestratorFactory.kt, orchestrator/boot/DataDirLock.kt, tor/backend)
   vs ~8 platform interfaces supplied via wiring/Platform.kt.
 - 3 of 3 actual files use the `.jvm.kt` suffix: DataDirLock.jvm.kt, OrchestratorFactory.jvm.kt,
-  TorBackend.jvm.kt; other jvmMain implementations are `Jvm*`/`Java*`-prefixed (JvmAppLogger,
-  JvmConfigFileWatcher, JvmNetworkMonitor, JavaKeyringSessionFactory, jvmDataWebRtcEngine, JvmEncryptedDriverFactory).
+  TorBackend.jvm.kt; other jvmMain implementations are `Jvm*`/`Java*`-prefixed (JvmConfigFileWatcher,
+  JvmNetworkMonitor, JavaKeyringSessionFactory, jvmDataWebRtcEngine, JvmEncryptedDriverFactory); androidMain's are
+  `Android*`-prefixed (AndroidKeystoreKeyringSessionFactory, AndroidEncryptedDriverFactory, AndroidNetworkMonitor,
+  AndroidFileAccess, AndroidMediaNative).
 - docs/guide.md §5 and docs/av/plan.md phase 1: "A platform supplies primitives, never components."
 - Examples: wiring/Platform.kt, core/src/jvmMain/kotlin/org/yapyap/wiring/OrchestratorFactory.jvm.kt,
-  core/src/jvmMain/kotlin/org/yapyap/logging/JvmAppLogger.kt.
+  core/src/androidMain/kotlin/org/yapyap/wiring/OrchestratorFactory.android.kt.
 
 ```kotlin
 // wiring/Platform.kt — a platform capability as an internal interface

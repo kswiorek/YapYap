@@ -94,7 +94,20 @@ data class NotificationPrefs(
     val sound: Boolean = true,
     val showMentionBadges: Boolean = true,
     val notifyWhenFocused: Boolean = false,
+    /** How the node runs while the app is not on screen; only Android offers the choice ([org.yapyap.gui.session.backgroundModeChoice]). */
+    val background: BackgroundMode = BackgroundMode.ALWAYS_ON,
 )
+
+@Serializable
+enum class BackgroundMode {
+    /** The node keeps running in a foreground service: messages arrive at once, at a battery cost. */
+    @SerialName("always_on")
+    ALWAYS_ON,
+
+    /** The node stops soon after the app leaves the screen and wakes every 15 to 45 minutes to sync. */
+    @SerialName("periodic")
+    PERIODIC,
+}
 
 @Serializable
 data class ChatPrefs(

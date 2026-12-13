@@ -39,7 +39,7 @@ import org.yapyap.orchestrator.file.DefaultPendingFilePullStore
 import org.yapyap.orchestrator.file.FileDescriptorStore
 import org.yapyap.orchestrator.file.FileReceiveStatus
 import org.yapyap.orchestrator.file.FileSource
-import org.yapyap.orchestrator.file.io.JvmFileAccess
+import org.yapyap.orchestrator.file.io.NioFileAccess
 import org.yapyap.orchestrator.file.receive.ReceiveEngine
 import org.yapyap.orchestrator.file.receive.ReceivePaths
 import org.yapyap.orchestrator.pipeline.InboundMessagePipeline
@@ -181,7 +181,7 @@ class FileLargePullTwoRouterTest {
         val messages = DefaultMessageRepository(db)
         val rooms = DefaultRoomRepository(db)
         val pending = DefaultPendingFilePullStore(db)
-        val files = JvmFileAccess()
+        val files = NioFileAccess()
         val work = Path(SystemTemporaryDirectory.toString(), "yapyap-file-large-$tag-${Uuid.random()}")
         files.createDirectories(work)
         val storeDir = Path(work.toString(), "store")
@@ -471,7 +471,7 @@ class FileLargePullTwoRouterTest {
     private suspend fun Mesh.publishLargeFile(): DagPayload.Text {
         val sourceBytes = ByteArray(fileBytesTotal.toInt()) { (it * 7).toByte() }
         val sourcePath = Path(alice.work.toString(), "big.bin")
-        JvmFileAccess().openAppendWriter(sourcePath, null).use {
+        NioFileAccess().openAppendWriter(sourcePath, null).use {
             it.write(sourceBytes)
             it.flushAndSync()
         }
@@ -522,7 +522,7 @@ class FileLargePullTwoRouterTest {
 
     private suspend fun readFinal(node: Node, fileId: FileId, size: Int): ByteArray {
         val path = Path(node.work.toString(), "store", fileId.value)
-        return JvmFileAccess().openPositionedReader(path).use { reader ->
+        return NioFileAccess().openPositionedReader(path).use { reader ->
             val out = ByteArray(size)
             var got = 0
             while (got < out.size) {
@@ -728,7 +728,7 @@ class FileLargePullTwoRouterTest {
             val size = 64L * 1024L * 1024L
             val sourceBytes = ByteArray(size.toInt()) { (it * 7).toByte() }
             val sourcePath = Path(defaultMesh.alice.work.toString(), "big64.bin")
-            JvmFileAccess().openAppendWriter(sourcePath, null).use {
+            NioFileAccess().openAppendWriter(sourcePath, null).use {
                 it.write(sourceBytes)
                 it.flushAndSync()
             }
@@ -808,7 +808,7 @@ class FileLargePullTwoRouterTest {
             val blockSize = blockSizeFor(fileBytesTotal)
             val corruptAt = blockSize + 10
             stored[corruptAt] = (stored[corruptAt] + 1).toByte()
-            JvmFileAccess().openAppendWriter(holderPath, 0).use {
+            NioFileAccess().openAppendWriter(holderPath, 0).use {
                 it.write(stored)
                 it.flushAndSync()
             }
@@ -835,7 +835,7 @@ class FileLargePullTwoRouterTest {
             val fileA = payloadA.attachments.single().fileId
             val bytesB = ByteArray(fileBytesTotal.toInt()) { (it * 3 + 1).toByte() }
             val srcB = Path(mesh.alice.work.toString(), "big-b.bin")
-            JvmFileAccess().openAppendWriter(srcB, null).use { it.write(bytesB); it.flushAndSync() }
+            NioFileAccess().openAppendWriter(srcB, null).use { it.write(bytesB); it.flushAndSync() }
             val descB = mesh.alice.fileStore.importHeld(
                 FileSource.LocalPath(srcB), "b.bin", mimeType, keepCopy = true,
             )

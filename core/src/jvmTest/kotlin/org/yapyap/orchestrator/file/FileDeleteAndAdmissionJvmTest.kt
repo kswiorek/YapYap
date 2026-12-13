@@ -17,7 +17,7 @@ import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.IngestResult
 import org.yapyap.orchestrator.file.io.FileAccess
-import org.yapyap.orchestrator.file.io.JvmFileAccess
+import org.yapyap.orchestrator.file.io.NioFileAccess
 import org.yapyap.orchestrator.file.receive.ReceiveEngine
 import org.yapyap.orchestrator.file.receive.ReceivePaths
 import org.yapyap.orchestrator.pipeline.InboundMessagePipeline
@@ -62,7 +62,7 @@ import kotlin.uuid.Uuid
 class FileDeleteAndAdmissionJvmTest {
 
     private val crypto = DefaultCryptoProvider()
-    private val files = JvmFileAccess()
+    private val files = NioFileAccess()
 
     private class Backend(
         val db: YapYapDatabase,

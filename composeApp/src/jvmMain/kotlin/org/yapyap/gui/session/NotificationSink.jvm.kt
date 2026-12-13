@@ -39,7 +39,7 @@ interface FreedesktopNotifications : DBusInterface {
 private fun desktopNotifications(): NotificationSink? {
     val bus = sessionBus?.takeIf { it.hasService(NOTIFICATIONS_BUS) } ?: return null
     val service = bus.getRemoteObject(NOTIFICATIONS_BUS, NOTIFICATIONS_OBJECT, FreedesktopNotifications::class.java)
-    return NotificationSink { title, body ->
+    return NotificationSink { _, title, body, _ ->
         // The body may be read as markup, so the message text is escaped; -1 keeps the server's timeout.
         runGuarded { service.notify(APP_NAME, UInt32(0), "", title, escapeMarkup(body), emptyList(), emptyMap(), -1) }
     }
@@ -53,7 +53,7 @@ private fun trayNotifications(): NotificationSink? {
             loadAppIcon()?.let { TrayIcon(it).apply { isImageAutoSize = true }.also(SystemTray.getSystemTray()::add) }
         }.getOrNull()
     }
-    return NotificationSink { title, body -> trayIcon?.displayMessage(title, body, TrayIcon.MessageType.INFO) }
+    return NotificationSink { _, title, body, _ -> trayIcon?.displayMessage(title, body, TrayIcon.MessageType.INFO) }
 }
 
 private fun escapeMarkup(text: String): String =

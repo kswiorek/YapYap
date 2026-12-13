@@ -117,8 +117,10 @@ Defaults reflect **today**; screens read the flag and choose `RealThing()` vs `S
 | Add friend / requests                 | **STUB**            | Tab exists inside W24                                             | Empty state + `Soon` input           | `FriendsService`                |
 | Blocking                              | **STUB**            | Member menu item with `Soon`                                      | —                                    | `ModerationService`             |
 | Notifications (desktop)               | **READY**           | Local desktop notifications                                       | —                                    | `NotificationSink`              |
-| Notifications (push / background)     | **STUB**            | —                                                                 | Settings row with `Soon`             | Push pipeline                   |
-| Notification sounds                   | **READY** (desktop) | Bundled chime, on/off in Notifications                            | —                                    | `NotificationSound`             |
+| Notifications (Android)               | **READY**           | One per room on the Messages channel; a tap opens the room        | —                                    | `AndroidNotificationSink`       |
+| Background mode (Android)             | **READY**           | Always on (node service) or periodic (WorkManager sync every ~15 min) | Notifications → "In the background" | `BackgroundRunner`, `backgroundModeChoice()` |
+| Notifications (push)                  | **STUB**            | Android notifies with the app closed through its background mode  | Settings row with `Soon`             | Push pipeline                   |
+| Notification sounds                   | **READY**           | Desktop: bundled chime; Android: the channel's sound, silenced by the switch | —                         | `NotificationSound`, `silent`   |
 
 ### Structure
 

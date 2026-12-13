@@ -7,9 +7,16 @@ import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.PaneTitle
 import org.yapyap.gui.components.SettingsRow
 import org.yapyap.gui.components.SoonChip
+import org.yapyap.gui.components.YapChipChoice
 import org.yapyap.gui.components.YapSwitch
+import org.yapyap.gui.prefs.BackgroundMode
 import org.yapyap.gui.session.YapSession
+import org.yapyap.gui.session.backgroundModeChoice
 import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.settings_background
+import yapyap.composeapp.generated.resources.settings_background_always_on
+import yapyap.composeapp.generated.resources.settings_background_desc
+import yapyap.composeapp.generated.resources.settings_background_periodic
 import yapyap.composeapp.generated.resources.settings_badges
 import yapyap.composeapp.generated.resources.settings_badges_desc
 import yapyap.composeapp.generated.resources.settings_desktop_notif
@@ -67,5 +74,19 @@ fun NotificationsPane(session: YapSession) {
         stringResource(Res.string.settings_badges),
         stringResource(Res.string.settings_badges_desc)
     ) { SoonChip() }
+    if (backgroundModeChoice()) {
+        SettingsRow(stringResource(Res.string.settings_background), stringResource(Res.string.settings_background_desc)) {
+            YapChipChoice(
+                options = listOf(
+                    stringResource(Res.string.settings_background_always_on) to BackgroundMode.ALWAYS_ON,
+                    stringResource(Res.string.settings_background_periodic) to BackgroundMode.PERIODIC,
+                ),
+                selected = notifications.background,
+                onSelect = { mode ->
+                    session.prefsController.update { it.copy(notifications = it.notifications.copy(background = mode)) }
+                },
+            )
+        }
+    }
     SettingsRow(stringResource(Res.string.settings_push), stringResource(Res.string.settings_push_desc)) { SoonChip() }
 }

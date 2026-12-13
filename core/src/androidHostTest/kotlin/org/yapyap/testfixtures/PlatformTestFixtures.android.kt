@@ -1,14 +1,22 @@
 package org.yapyap.testfixtures
 
-import io.ktor.client.webrtc.*
+import app.cash.sqldelight.db.SqlDriver
+import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import io.ktor.client.webrtc.WebRtcEngine
 import org.yapyap.orchestrator.file.io.FileAccess
+import org.yapyap.orchestrator.file.io.NioFileAccess
 import org.yapyap.persistence.DatabaseConnection
+import org.yapyap.persistence.DatabaseFactory
+import org.yapyap.persistence.DriverFactory
+
+// Host tests run on the local JVM: no Android natives, so plain SQLite through JDBC and the java.nio file access.
 
 internal actual fun testWebRtcEngine(): WebRtcEngine =
-    TODO("[Multiplatform] Android live-test WebRTC engine: supplied with the mobile WebRTC engine work")
+    error("The Android host tests run on the local JVM, which has no org.webrtc natives")
 
 internal actual fun openTestMemoryDatabase(): DatabaseConnection =
-    TODO("[Multiplatform] Android in-memory database fixture (SQLDelight android driver)")
+    DatabaseFactory(object : DriverFactory {
+        override fun createDriver(): SqlDriver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
+    }).createConnection()
 
-internal actual fun testFileAccess(): FileAccess =
-    TODO("[Multiplatform] Android FileAccess for tests: supplied with the mobile file work")
+internal actual fun testFileAccess(): FileAccess = NioFileAccess()

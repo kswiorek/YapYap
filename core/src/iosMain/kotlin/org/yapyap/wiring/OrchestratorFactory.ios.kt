@@ -1,15 +1,10 @@
 package org.yapyap.wiring
 
 import kotlinx.io.files.Path
-import org.yapyap.orchestrator.NodeMode
 import org.yapyap.orchestrator.Orchestrator
 
-public actual class OrchestratorFactory actual constructor(
-    dataDirectory: Path,
-    mode: NodeMode,
-    loopback: LoopbackTransport,
-    keyringNamespace: String?,
-) {
+/** iOS's factory for [dataDirectory]; the iOS core is not built yet (docs/mobile/plan.md, phase 10). */
+public actual class OrchestratorFactory(dataDirectory: Path) {
     public actual fun create(): Orchestrator {
         TODO("[Multiplatform] Not yet implemented")
     }

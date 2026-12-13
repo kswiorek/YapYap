@@ -3,6 +3,7 @@ package org.yapyap.wiring
 import kotlinx.serialization.Serializable
 import org.yapyap.crypto.e2ee.CryptoSessionConfig
 import org.yapyap.orchestrator.OrchestratorConfig
+import org.yapyap.protocol.DeviceType
 import org.yapyap.routing.router.RouterConfig
 import org.yapyap.transport.tor.backend.TorBackendConfig
 import org.yapyap.transport.webrtc.backend.WebRtcBackendConfig
@@ -16,3 +17,12 @@ internal data class RuntimeConfig(
     val crypto: CryptoSessionConfig = CryptoSessionConfig(),
     val orchestrator: OrchestratorConfig = OrchestratorConfig(),
 )
+
+/**
+ * The defaults the settings apply onto, which differ only by device type: a phone does not relay for others until
+ * its user turns it on, since holding and forwarding other devices' traffic costs battery and mobile data.
+ */
+internal fun runtimeDefaultsFor(deviceType: DeviceType): RuntimeConfig = when (deviceType) {
+    DeviceType.ANDROID, DeviceType.APPLE -> RuntimeConfig(router = RouterConfig(relayForOthers = false))
+    DeviceType.DESKTOP, DeviceType.HEADLESS -> RuntimeConfig()
+}

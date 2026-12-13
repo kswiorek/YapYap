@@ -31,7 +31,7 @@ import org.yapyap.orchestrator.file.DefaultFileStore
 import org.yapyap.orchestrator.file.DefaultPendingFilePullStore
 import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.orchestrator.file.FileUserControl
-import org.yapyap.orchestrator.file.io.JvmFileAccess
+import org.yapyap.orchestrator.file.io.NioFileAccess
 import org.yapyap.orchestrator.file.receive.ReceiveEngine
 import org.yapyap.orchestrator.file.receive.ReceivePaths
 import org.yapyap.orchestrator.runtime.file.DefaultFileTransferService
@@ -229,7 +229,7 @@ class FileRelayThreeRouterTest {
         val relay2Protection = protection(sessionManager(relay2Identity), relay2Signer)
         val bobProtection = protection(sessionManager(bobIdentity), bobSigner)
 
-        val files = JvmFileAccess()
+        val files = NioFileAccess()
         val fileConfig = MutableStateFlow(OrchestratorConfig())
         val chunkSize = 220 * 1024
         val senderRouterConfig = RouterConfig(chunkAckTimeout = 3.seconds, fileChunkRetryDelay = 1.seconds)

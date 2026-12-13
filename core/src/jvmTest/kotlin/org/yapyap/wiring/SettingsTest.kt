@@ -6,9 +6,12 @@ import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.files.SystemTemporaryDirectory
 import net.peanuuutz.tomlkt.Toml
 import org.yapyap.config.ConfigValue
+import org.yapyap.config.ToggleSetting
 import org.yapyap.config.UpdateResult
+import org.yapyap.protocol.DeviceType
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
@@ -46,7 +49,7 @@ class SettingsTest {
     fun derive_appliesUserOverride() {
         val field = userNumberField()
         val newValue = defaultNumber(field) + 1
-        val runtime = derive(mapOf(field.id to ConfigValue.Number(newValue)))
+        val runtime = derive(mapOf(field.id to ConfigValue.Number(newValue)), RuntimeConfig())
         assertEquals(newValue, (field.read(runtime) as ConfigValue.Number).value)
     }
 
@@ -56,7 +59,7 @@ class SettingsTest {
             val newValue = defaultNumber(field) + 1
             val overrides: Overrides = mapOf(field.id to ConfigValue.Number(newValue))
             assertEquals(overrides, Toml.parseToTomlTable(overrides.toTomlText()).toOverrides(), field.id)
-            assertEquals(ConfigValue.Number(newValue), field.read(derive(overrides)), field.id)
+            assertEquals(ConfigValue.Number(newValue), field.read(derive(overrides, RuntimeConfig())), field.id)
         }
     }
 
@@ -67,8 +70,8 @@ class SettingsTest {
         assertEquals("Files", field.group)
         val newValue = 4L * 1024 * 1024
         val overrides: Overrides = mapOf(field.id to ConfigValue.Number(newValue))
-        assertEquals(ConfigValue.Number(newValue), field.read(derive(overrides)))
-        assertEquals(newValue, derive(overrides).router.smallFileMaxBytes)
+        assertEquals(ConfigValue.Number(newValue), field.read(derive(overrides, RuntimeConfig())))
+        assertEquals(newValue, derive(overrides, RuntimeConfig()).router.smallFileMaxBytes)
     }
 
     @Test
@@ -82,7 +85,7 @@ class SettingsTest {
         val dir = Path(SystemTemporaryDirectory, "yapyap-config-${Uuid.random()}")
         SystemFileSystem.createDirectories(dir)
         try {
-            val store = ConfigStore(Path(dir, "userSettings.toml"), Path(dir, "state.toml"))
+            val store = ConfigStore(Path(dir, "userSettings.toml"), Path(dir, "state.toml"), RuntimeConfig())
 
             val userField = userNumberField()
             val networkField = networkPeriodField()
@@ -98,9 +101,38 @@ class SettingsTest {
             assertTrue(store.updateUser(networkField.id, ConfigValue.Number(1L)) is UpdateResult.Failure)
 
             // A fresh store reloads the same effective overrides from the files.
-            val reloaded = ConfigStore(Path(dir, "userSettings.toml"), Path(dir, "state.toml"))
+            val reloaded = ConfigStore(Path(dir, "userSettings.toml"), Path(dir, "state.toml"), RuntimeConfig())
             assertEquals(ConfigValue.Number(4096L), reloaded.overrides.value[userField.id])
             assertEquals(ConfigValue.Period(999.seconds), reloaded.overrides.value[networkField.id])
+        } finally {
+            deleteRecursively(dir)
+        }
+    }
+
+    @Test
+    fun relayForOthers_offOnPhones_onElsewhere() {
+        for (type in DeviceType.entries) {
+            val phone = type == DeviceType.ANDROID || type == DeviceType.APPLE
+            assertEquals(!phone, runtimeDefaultsFor(type).router.relayForOthers, type.name)
+        }
+    }
+
+    @Test
+    fun configStore_onAPhone_relayingIsOffUntilTheUserTurnsItOn() = runBlocking {
+        val dir = Path(SystemTemporaryDirectory, "yapyap-config-${Uuid.random()}")
+        SystemFileSystem.createDirectories(dir)
+        try {
+            val phoneDefaults = runtimeDefaultsFor(DeviceType.ANDROID)
+            val store = ConfigStore(Path(dir, "userSettings.toml"), Path(dir, "state.toml"), phoneDefaults)
+            assertFalse(store.routerConfig.value.relayForOthers)
+            val shown = store.settings.value.single { it.id == "relayForOthers" }
+            assertEquals(false, (shown as ToggleSetting).value, "the setting shows the phone's default")
+
+            assertEquals(UpdateResult.Success, store.updateUser("relayForOthers", ConfigValue.Toggle(true)))
+            assertTrue(store.routerConfig.value.relayForOthers)
+
+            val reloaded = ConfigStore(Path(dir, "userSettings.toml"), Path(dir, "state.toml"), phoneDefaults)
+            assertTrue(reloaded.routerConfig.value.relayForOthers, "the choice survives a restart")
         } finally {
             deleteRecursively(dir)
         }

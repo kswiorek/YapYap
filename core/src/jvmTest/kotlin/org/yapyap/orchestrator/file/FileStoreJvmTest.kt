@@ -8,7 +8,7 @@ import kotlinx.io.files.SystemTemporaryDirectory
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.orchestrator.file.io.AppendHandle
 import org.yapyap.orchestrator.file.io.FileAccess
-import org.yapyap.orchestrator.file.io.JvmFileAccess
+import org.yapyap.orchestrator.file.io.NioFileAccess
 import org.yapyap.orchestrator.file.io.PositionedHandle
 import org.yapyap.persistence.openMemoryDatabase
 import org.yapyap.protocol.FileId
@@ -36,7 +36,7 @@ private class TickClock : Clock {
 
 class FileStoreJvmTest {
     private val crypto = DefaultCryptoProvider()
-    private val files = JvmFileAccess()
+    private val files = NioFileAccess()
 
     private suspend fun tempDir(prefix: String): Path {
         val dir = Path(SystemTemporaryDirectory.toString(), "$prefix-${Uuid.random()}")

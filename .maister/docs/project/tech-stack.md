@@ -70,7 +70,10 @@ No backend framework — the core is a hand-layered network stack. Key libraries
   `org.yapyap.persistence`; 17 `.sq` files; schema changes ship with `.sqm` migrations, run with FKs off and
   checked with `foreign_key_check` — a structural break old stores cannot migrate from is the one exception)
 - **Client/ORM**: SQLDelight; JVM driver is a SQLCipher build (`willena` sqlite-jdbc 3.51.2.0) so the DB is encrypted at
-  rest, with the master key held in the OS keyring
+  rest, with the master key held in the OS keyring. On Android, **SQLCipher for Android 4.21.0**
+  (`net.zetetic:sqlcipher-android`, with `androidx.sqlite` 2.7.1) under SQLDelight's `AndroidSqliteDriver`: the same
+  passphrase (the master key's hex), WAL and foreign keys on, one connection; the master key sits in the Keystore-backed
+  keyring (an AES-256-GCM key in AndroidKeyStore seals each entry, kept under `noBackupFilesDir`)
 - **Rationale**: type-safe SQL with a strict one-owner-per-table data-ownership rule (guide §4); encryption at rest fits
   the threat model of a messenger storing identity keys and history locally
 
@@ -96,10 +99,16 @@ No backend framework — the core is a hand-layered network stack. Key libraries
   multiplatform plugin, so `:core` and `:composeApp` use the Android-KMP library plugin
   (`com.android.kotlin.multiplatform.library`, configured in `kotlin { android { } }`: one variant, no build types)
   and the app is its own module, `:androidApp` (`com.android.application` with AGP's built-in Kotlin): `MainActivity`,
-  the manifest, launcher resources, `applicationId`, ABI filters, packaging, build types. Android actuals and
-  `YapYapApplication` stay in `composeApp`; its Compose resources reach the APK through `androidResources`
+  the manifest, launcher resources, `applicationId`, ABI filters, packaging, build types. Android actuals,
+  `YapYapApplication` (which builds `OrchestratorFactory` and the session), the node service, the boot receiver and the
+  periodic mode's WorkManager workers (`androidx.work:work-runtime` 2.12.0, JobScheduler underneath, no Play
+  Services) stay in `composeApp`, with their Android resources (notification icon, channel names) in `src/androidMain/res`; its
+  Compose and Android resources reach the APK through `androidResources`. `:androidApp` depends on `:composeApp` only
+- `:core` has a shared source set `jvmCommonMain` (jvm + android, wired by hand with `applyDefaultHierarchyTemplate()`
+  so `iosMain` stays) for what runs on both JVMs: the java.nio `FileAccess`, the file logger, network keys
 - Test source sets `androidHostTest` (local JVM, `testAndroidHostTest`) in `core` and `composeApp`; device tests
-  (`androidDeviceTest`) are off until a module enables `withDeviceTest {}`
+  (`androidDeviceTest`, `:core:connectedAndroidDeviceTest` on a running emulator) in `core` only: the keyring,
+  SQLCipher, file access and network monitor, which need the device
 - SDK packages: `platforms;android-37.0` (compileSdk 37) and build-tools 37; `sdk.dir` in the gitignored
   `local.properties` or `-PenableAndroid=true` with `ANDROID_HOME`
 - ABIs: `arm64-v8a` and `x86_64` only (`abiFilters` in `androidApp`)
@@ -162,5 +171,6 @@ Gradle Plugin 2.5 that clears a Gradle 10 deprecation) and are each their own ch
 Deliberately pending: ProGuard/R8 is disabled for release with documented reflection issues (`docs/guide.md` §8).
 
 ---
-*Last Updated*: 2026-12-13 (Gradle 9, AGP 9, the Android app module; mobile plan phase 1b) *Auto-detected*: technologies and versions auto-detected from build files and source; "20–40
+*Last Updated*: 2026-12-13 (the Android core platform: SQLCipher for Android, `jvmCommonMain`, device tests; mobile
+plan phase 2) *Auto-detected*: technologies and versions auto-detected from build files and source; "20–40
 people" scope user-confirmed.

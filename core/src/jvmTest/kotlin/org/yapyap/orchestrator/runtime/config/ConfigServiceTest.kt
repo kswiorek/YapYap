@@ -98,7 +98,7 @@ class ConfigServiceTest {
         val dir = newDir()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
-            val store = ConfigStore(Path(dir, "userSettings.toml"), Path(dir, "state.toml"))
+            val store = ConfigStore(Path(dir, "userSettings.toml"), Path(dir, "state.toml"), RuntimeConfig())
             val service = DefaultConfigService(store)
 
             val byId = service.settings.value.associateBy { it.id }
@@ -118,7 +118,7 @@ class ConfigServiceTest {
         val dir = newDir()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
-            val store = ConfigStore(Path(dir, "userSettings.toml"), Path(dir, "state.toml"))
+            val store = ConfigStore(Path(dir, "userSettings.toml"), Path(dir, "state.toml"), RuntimeConfig())
             val service = DefaultConfigService(store)
 
             val field = userNumberField()
@@ -136,7 +136,7 @@ class ConfigServiceTest {
         val dir = newDir()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
-            val store = ConfigStore(Path(dir, "userSettings.toml"), Path(dir, "state.toml"))
+            val store = ConfigStore(Path(dir, "userSettings.toml"), Path(dir, "state.toml"), RuntimeConfig())
             val service = DefaultConfigService(store)
 
             val field = userNumberField()
@@ -159,7 +159,7 @@ class ConfigServiceTest {
         val dir = newDir()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
-            val store = ConfigStore(Path(dir, "userSettings.toml"), Path(dir, "state.toml"))
+            val store = ConfigStore(Path(dir, "userSettings.toml"), Path(dir, "state.toml"), RuntimeConfig())
             val service = DefaultConfigService(store)
 
             assertTrue(service.update(nonEditableField().id, ConfigValue.Number(1L)) is UpdateResult.Failure)
@@ -182,7 +182,7 @@ class ConfigServiceTest {
         val dir = newDir()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
-            val store = ConfigStore(Path(dir, "userSettings.toml"), Path(dir, "state.toml"))
+            val store = ConfigStore(Path(dir, "userSettings.toml"), Path(dir, "state.toml"), RuntimeConfig())
             val service = DefaultConfigService(store)
 
             val networkField = networkPeriodField()
@@ -211,7 +211,7 @@ class ConfigServiceTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             val userFile = Path(dir, "userSettings.toml")
-            val store = ConfigStore(userFile, Path(dir, "state.toml"))
+            val store = ConfigStore(userFile, Path(dir, "state.toml"), RuntimeConfig())
             val service = DefaultConfigService(store)
 
             val field = userNumberField()

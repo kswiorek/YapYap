@@ -1,39 +1,90 @@
 package org.yapyap
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
-import kotlinx.io.files.Path
-import org.yapyap.gui.platform.PrefsFile
+import org.yapyap.gui.prefs.BackgroundMode
 import org.yapyap.gui.session.YapSession
-import org.yapyap.gui.session.platformNotificationSink
-import org.yapyap.gui.session.resolveDataDirectory
+import org.yapyap.gui.session.openRoomFrom
 
+private const val BACKGROUND_PREFS = "background"
+private const val BATTERY_EXEMPTION_ASKED = "batteryExemptionAsked"
+
+/** Renders the application's [YapSession]; the session, and the node in it, outlive this activity. */
 class MainActivity : ComponentActivity() {
-    private var session: YapSession? = null
+    private val session: YapSession get() = (application as YapYapApplication).session
+
+    private val askNotificationPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { askBatteryExemption() }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        val dataDir: Path = resolveDataDirectory()
-        val prefs = PrefsFile(dataDir)
-        session = YapSession(
-            dataDirectory = dataDir,
-            notificationSink = platformNotificationSink(),
-            readPrefs = prefs::read,
-            writePrefs = prefs::write,
-        ).also { it.start() }
+        if (savedInstanceState == null) {
+            session.openRoomFrom(intent)
+            askBackgroundPermissions()
+        }
         setContent {
             App(session)
         }
     }
 
-    override fun onDestroy() {
-        session?.stop()
-        super.onDestroy()
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        session.openRoomFrom(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        session.setWindowFocused(true)
+    }
+
+    override fun onPause() {
+        session.setWindowFocused(false)
+        super.onPause()
+    }
+
+    /** Message notifications need the permission from Android 13; the battery exemption is asked after it. */
+    private fun askBackgroundPermissions() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            askNotificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            askBatteryExemption()
+        }
+    }
+
+    /**
+     * The exemption keeps app standby and vendors' battery managers from restricting the always-on mode's node
+     * service, and lets the app start it from the background (Android 12+); the periodic mode needs none. Asked once:
+     * after a refusal it stays in the system's battery settings. The request is fine outside Google Play, where this
+     * app is not distributed.
+     */
+    @SuppressLint("BatteryLife")
+    private fun askBatteryExemption() {
+        val prefs = getSharedPreferences(BACKGROUND_PREFS, MODE_PRIVATE)
+        val power = getSystemService(PowerManager::class.java)
+        val alwaysOn = session.prefsController.prefs.value.notifications.background == BackgroundMode.ALWAYS_ON
+        if (!alwaysOn || power.isIgnoringBatteryOptimizations(packageName) ||
+            prefs.getBoolean(BATTERY_EXEMPTION_ASKED, false)
+        ) {
+            return
+        }
+        prefs.edit().putBoolean(BATTERY_EXEMPTION_ASKED, true).apply()
+        startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
     }
 }
 

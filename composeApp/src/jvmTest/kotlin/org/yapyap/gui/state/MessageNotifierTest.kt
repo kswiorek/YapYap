@@ -29,6 +29,7 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -46,10 +47,12 @@ class MessageNotifierTest {
     private val sink = RecordingNotificationSink()
     private val sound = RecordingNotificationSound()
 
+    private data class Shown(val roomId: RoomId, val title: String, val body: String, val silent: Boolean)
+
     private class RecordingNotificationSink : NotificationSink {
-        val shown = Channel<Pair<String, String>>(Channel.UNLIMITED)
-        override fun notify(title: String, body: String) {
-            shown.trySend(title to body)
+        val shown = Channel<Shown>(Channel.UNLIMITED)
+        override fun notify(roomId: RoomId, title: String, body: String, silent: Boolean) {
+            shown.trySend(Shown(roomId, title, body, silent))
         }
     }
 
@@ -63,7 +66,7 @@ class MessageNotifierTest {
     }
 
     /** Notification text is read from resources off the test dispatcher, so this waits in real time. */
-    private suspend fun nextNotification(): Pair<String, String> =
+    private suspend fun nextNotification(): Shown =
         withContext(Dispatchers.Default) { withTimeout(10.seconds) { sink.shown.receive() } }
 
     /** Makes the notifier eligible again and sends a probe: only the probe may arrive. */
@@ -71,7 +74,7 @@ class MessageNotifierTest {
         focused.value = false
         prefs.value = UiPreferences.DEFAULT
         deliver(text = "probe")
-        assertEquals("probe", nextNotification().second)
+        assertEquals("probe", nextNotification().body)
     }
 
     private fun account(id: AccountId, name: String) = AccountView(
@@ -120,9 +123,11 @@ class MessageNotifierTest {
     fun message_fromSomeoneElse_notifiesWithSenderRoomAndPlainBody() = runTest {
         start()
         deliver(text = "**hello** there")
-        val (title, body) = nextNotification()
-        assertTrue("Alice" in title && "General" in title, title)
-        assertEquals("hello there", body)
+        val shown = nextNotification()
+        assertTrue("Alice" in shown.title && "General" in shown.title, shown.title)
+        assertEquals("hello there", shown.body)
+        assertEquals(room.roomId, shown.roomId)
+        assertFalse(shown.silent)
     }
 
     @Test
@@ -162,7 +167,7 @@ class MessageNotifierTest {
         prefs.value = prefs.value.copy(notifications = prefs.value.notifications.copy(notifyWhenFocused = true))
         start()
         deliver()
-        assertEquals("hello", nextNotification().second)
+        assertEquals("hello", nextNotification().body)
     }
 
     @Test
@@ -181,11 +186,11 @@ class MessageNotifierTest {
     }
 
     @Test
-    fun message_withSoundOff_notifiesWithoutPlayingSound() = runTest {
+    fun message_withSoundOff_notifiesSilentWithoutPlayingSound() = runTest {
         prefs.value = prefs.value.copy(notifications = prefs.value.notifications.copy(sound = false))
         start()
         deliver()
-        nextNotification()
+        assertTrue(nextNotification().silent)
         assertEquals(0, sound.plays)
     }
 
@@ -202,6 +207,6 @@ class MessageNotifierTest {
     fun message_withOnlyAFile_notifiesWithFileText() = runTest {
         start()
         deliver(text = "", attachments = listOf(MessageAttachment(FileId("a".repeat(64)), "a.png", null, 10)))
-        assertTrue(nextNotification().second.isNotBlank())
+        assertTrue(nextNotification().body.isNotBlank())
     }
 }

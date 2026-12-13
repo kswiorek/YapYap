@@ -273,6 +273,10 @@
     <string name="settings_sound_desc">Bundled sound</string>
     <string name="settings_badges">Show mention badges</string>
     <string name="settings_badges_desc">Red pills in the room list</string>
+    <string name="settings_background">In the background</string>
+    <string name="settings_background_desc">Always on: messages arrive at once, at a cost in battery. Periodic: checks for messages every 15 to 45 minutes, less often while the phone sleeps.</string>
+    <string name="settings_background_always_on">Always on</string>
+    <string name="settings_background_periodic">Periodic</string>
     <string name="settings_push">Push notifications</string>
     <string name="settings_push_desc">Needs the mobile push pipeline</string>
     <string name="settings_keybinds_note">Custom keybinds are coming in a later build.</string>

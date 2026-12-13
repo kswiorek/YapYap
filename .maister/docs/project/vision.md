@@ -14,8 +14,11 @@ large file transfers, and all communication — including group chats — is end
   (e.g. Raspberry Pis) anchoring availability
 - **Tech Stack**: Kotlin 2.3.20 (KMP) core + Compose Multiplatform 1.10.3 GUI; SQLDelight/SQLCipher persistence;
   embedded Tor + WebRTC transports; X3DH + Double Ratchet E2EE
-- **Platform reality**: desktop JVM works end-to-end; Android/iOS compile but mobile behaviors (push, background,
-  network monitoring) are explicitly "not done" (`docs/guide.md` §8)
+- **Platform reality**: desktop JVM works end-to-end; the core runs on Android (onboarding, messages and files
+  with a desktop over Tor), in the background either always on (a foreground service) or syncing periodically, as
+  the user picks, with message notifications; the remaining mobile behaviors (phone layout, file pickers, calls) are
+  explicitly "not done" and iOS
+  only compiles (`docs/guide.md` §8)
 
 ## Purpose
 

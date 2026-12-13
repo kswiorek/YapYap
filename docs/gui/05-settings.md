@@ -88,6 +88,12 @@ No editable fields — changing identity is a network event, not a setting.
 | Show mention badges               | switch  | on *(mentions aren't a backend feature — see note)* |
 | Notify when the window is focused | switch  | off                                                 |
 | Taskbar / dock badge              | switch  | on (desktop only)                                   |
+| In the background                 | chips   | Always on (Android only; Periodic is the other)     |
+
+**In the background** (`NotificationPrefs.background`, shown where `backgroundModeChoice()` is true: Android) is
+how the node runs while the app is off screen. *Always on* keeps it in a foreground service; *Periodic* stops it a
+minute after the app leaves the screen and boots it for a short sync window every 15 to 45 minutes (WorkManager and
+JobScheduler's batching; less often in Doze). See [`../mobile/plan.md`](../mobile/plan.md) Phase 4.
 
 > **Note:** YapYap has no mention system yet. Render the mention rows with the `Soon` chip rather
 > than hiding them, so the notification model stays visible as it fills in.

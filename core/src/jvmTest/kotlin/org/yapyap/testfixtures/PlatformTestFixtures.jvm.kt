@@ -4,7 +4,7 @@ import io.ktor.client.webrtc.WebRtcEngine
 import org.yapyap.media.JvmMediaNative
 import org.yapyap.media.MediaConfig
 import org.yapyap.orchestrator.file.io.FileAccess
-import org.yapyap.orchestrator.file.io.JvmFileAccess
+import org.yapyap.orchestrator.file.io.NioFileAccess
 import org.yapyap.persistence.DatabaseConnection
 import org.yapyap.persistence.openMemoryDatabase
 
@@ -18,4 +18,4 @@ internal actual fun testWebRtcEngine(): WebRtcEngine {
 
 internal actual fun openTestMemoryDatabase(): DatabaseConnection = openMemoryDatabase()
 
-internal actual fun testFileAccess(): FileAccess = JvmFileAccess()
+internal actual fun testFileAccess(): FileAccess = NioFileAccess()

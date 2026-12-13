@@ -118,7 +118,7 @@ internal class PingProvider(
         val ping = Ping(
             pingId = echoPingId ?: Uuid.random(),
             isReply = echoPingId != null,
-            selfReportedAvailability = peerAvailabilityRegistry.currentSelfScore(),
+            selfReportedAvailability = selfReportedAvailability(),
             roomFrontiers = ctx.devices.getAccountIdForDevice(peerId)
                 ?.let { frontierSnapshotProvider.latestRoomFrontiers(it) }
                 .orEmpty(),
@@ -127,6 +127,13 @@ internal class PingProvider(
         // Only an originating probe (not an echo) is a real liveness attempt we want tracked.
         if (echoPingId == null) peerAvailabilityRegistry.notePingSent(peerId)
     }
+
+    /**
+     * Our availability as peers should judge us for relaying: our uptime score, or 0 (opted out, see
+     * [org.yapyap.routing.policy.DefaultRelaySelectionPolicy]) when we don't relay for others.
+     */
+    private fun selfReportedAvailability(): Double =
+        if (config.value.relayForOthers) peerAvailabilityRegistry.currentSelfScore() else 0.0
 
     private suspend fun sendLogOff(peerId: PeerId) {
         systemSender.sendLogOff(peerId)

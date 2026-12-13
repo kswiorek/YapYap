@@ -1,0 +1,9 @@
+<resources>
+    <!-- Android-only text the system shows outside the app: notification channels and the node service. -->
+    <string name="channel_messages">Messages</string>
+    <string name="channel_messages_desc">New messages in your rooms</string>
+    <string name="channel_node">Background connection</string>
+    <string name="channel_node_desc">Shown while YapYap stays connected so that messages arrive with the app closed</string>
+    <string name="node_running_title">Running in the background</string>
+    <string name="node_running_text">Messages arrive while the app is closed</string>
+</resources>
