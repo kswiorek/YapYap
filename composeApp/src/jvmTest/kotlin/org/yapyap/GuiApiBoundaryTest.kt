@@ -18,6 +18,8 @@ import kotlin.test.assertTrue
  *   in the `org.yapyap.orchestrator` root package (exact list below; never its sub-packages),
  * - the shared vocabulary types (exact list below),
  * - `:composeApp`'s own code (`org.yapyap.*` outside the core packages above).
+ *
+ * The scan covers `:androidApp` too: the Android app around the GUI is held to the same boundary.
  */
 class GuiApiBoundaryTest {
 
@@ -93,6 +95,19 @@ class GuiApiBoundaryTest {
         "persistence", "protection", "protocol", "routing", "transport",
     )
 
+    /** Every Kotlin file of the GUI, keyed by its path from the repository root. */
+    private fun guiSources(): List<Pair<String, File>> {
+        val root = if (File("composeApp").isDirectory) File(".") else File("..")
+        return listOf("composeApp/src", "androidApp/src").flatMap { dir ->
+            val base = File(root, dir)
+            assertTrue(base.isDirectory, "Cannot locate $dir from ${File(".").absolutePath}")
+            base.walkTopDown()
+                .filter { it.isFile && it.extension == "kt" }
+                .map { "$dir/${base.toPath().relativize(it.toPath())}" to it }
+                .toList()
+        }
+    }
+
     @Test
     fun `GUI uses no star imports for core packages`() {
         // Star imports can't be verified against the allow-list (a star could
@@ -101,23 +116,18 @@ class GuiApiBoundaryTest {
         // collapsing explicit imports into `.*` (see .editorconfig: star-import
         // thresholds are disabled repo-wide, but a manual star still fails here
         // with this message instead of the generic one below).
-        val base = if (File("src").isDirectory) File("src") else File("composeApp/src")
-        assertTrue(base.isDirectory, "Cannot locate composeApp sources from ${File(".").absolutePath}")
         val stars = mutableListOf<String>()
-        base.walkTopDown()
-            .filter { it.isFile && it.extension == "kt" }
-            .forEach { file ->
-                val rel = base.toPath().relativize(file.toPath()).toString()
-                file.readLines().forEachIndexed { index, raw ->
-                    val line = raw.trim()
-                    if (!line.startsWith("import org.yapyap.") || !line.endsWith(".*")) return@forEachIndexed
-                    val secondSegment = line.removePrefix("import org.yapyap.").substringBefore('.')
-                    if (secondSegment in corePackages) stars += "$rel:${index + 1}: $line"
-                }
+        guiSources().forEach { (rel, file) ->
+            file.readLines().forEachIndexed { index, raw ->
+                val line = raw.trim()
+                if (!line.startsWith("import org.yapyap.") || !line.endsWith(".*")) return@forEachIndexed
+                val secondSegment = line.removePrefix("import org.yapyap.").substringBefore('.')
+                if (secondSegment in corePackages) stars += "$rel:${index + 1}: $line"
             }
+        }
         assertTrue(
             stars.isEmpty(),
-            "Star imports of core packages are forbidden in :composeApp " +
+            "Star imports of core packages are forbidden in the GUI " +
                     "(${stars.size}) — replace with explicit imports:\n" +
                     stars.joinToString("\n") { "  $it" },
         )
@@ -125,25 +135,20 @@ class GuiApiBoundaryTest {
 
     @Test
     fun `GUI only imports the orchestrator API`() {
-        val base = if (File("src").isDirectory) File("src") else File("composeApp/src")
-        assertTrue(base.isDirectory, "Cannot locate composeApp sources from ${File(".").absolutePath}")
         val offenders = mutableListOf<String>()
-        base.walkTopDown()
-            .filter { it.isFile && it.extension == "kt" }
-            .forEach { file ->
-                val rel = base.toPath().relativize(file.toPath()).toString()
-                file.readLines().forEachIndexed { index, raw ->
-                    val line = raw.trim()
-                    if (!line.startsWith("import org.yapyap.")) return@forEachIndexed
-                    val fqn = line.removePrefix("import ").trim()
-                    if (fqn in allowedExactImports) return@forEachIndexed
-                    if (allowedSubtrees.any { fqn.startsWith(it) }) return@forEachIndexed
-                    if (fqn.endsWith(".*")) return@forEachIndexed // owned by the star-import test above
-                    val secondSegment = fqn.removePrefix("org.yapyap.").substringBefore('.')
-                    if (secondSegment !in corePackages) return@forEachIndexed // own app code
-                    offenders += "$rel:${index + 1}: $line"
-                }
+        guiSources().forEach { (rel, file) ->
+            file.readLines().forEachIndexed { index, raw ->
+                val line = raw.trim()
+                if (!line.startsWith("import org.yapyap.")) return@forEachIndexed
+                val fqn = line.removePrefix("import ").trim()
+                if (fqn in allowedExactImports) return@forEachIndexed
+                if (allowedSubtrees.any { fqn.startsWith(it) }) return@forEachIndexed
+                if (fqn.endsWith(".*")) return@forEachIndexed // owned by the star-import test above
+                val secondSegment = fqn.removePrefix("org.yapyap.").substringBefore('.')
+                if (secondSegment !in corePackages) return@forEachIndexed // own app code
+                offenders += "$rel:${index + 1}: $line"
             }
+        }
         assertTrue(
             offenders.isEmpty(),
             "GUI imports outside the orchestrator API (${offenders.size}) — " +

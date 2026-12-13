@@ -1,47 +1,38 @@
 @file:OptIn(ExperimentalKotlinGradlePluginApi::class)
 
+import com.android.build.api.dsl.KotlinMultiplatformAndroidLibraryTarget
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
-import java.util.*
 
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
-    alias(libs.plugins.androidApplication) apply false
+    alias(libs.plugins.androidMultiplatformLibrary) apply false
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
     alias(libs.plugins.composeHotReload)
     kotlin("plugin.serialization") version "2.3.20"
 }
 
-val appVersion = "0.2.2"
-
-fun hasAndroidSdkConfigured(): Boolean {
-    val localPropertiesFile = rootProject.file("local.properties")
-
-    if (localPropertiesFile.exists()) {
-        val properties = Properties()
-        localPropertiesFile.inputStream().use(properties::load)
-        if (!properties.getProperty("sdk.dir").isNullOrBlank()) {
-            return true
-        }
-    }
-
-    return !System.getenv("ANDROID_SDK_ROOT").isNullOrBlank() || !System.getenv("ANDROID_HOME").isNullOrBlank()
-}
-
-val enableAndroid = providers.gradleProperty("enableAndroid")
-    .map(String::toBoolean)
-    .orElse(hasAndroidSdkConfigured())
-    .get()
+// Set by settings.gradle.kts: the Android target needs the SDK.
+val enableAndroid = gradle.extra["enableAndroid"] as Boolean
 
 if (enableAndroid) {
-    apply(plugin = "com.android.application")
+    apply(plugin = "com.android.kotlin.multiplatform.library")
 }
 
 kotlin {
     if (enableAndroid) {
-        androidTarget {
+        // The GUI and its Android actuals; the app around them is :androidApp.
+        extensions.configure<KotlinMultiplatformAndroidLibraryTarget>("android") {
+            namespace = "org.yapyap.composeapp"
+            compileSdk = libs.versions.android.compileSdk.get().toInt()
+            minSdk = libs.versions.android.minSdk.get().toInt()
+            withHostTest {}
+            // Packs the Compose resources into the library for the app to merge.
+            androidResources {
+                enable = true
+            }
             compilerOptions {
                 jvmTarget.set(JvmTarget.JVM_11)
             }
@@ -97,8 +88,6 @@ kotlin {
         }
         if (enableAndroid) {
             androidMain.dependencies {
-                implementation(libs.compose.uiToolingPreview)
-                implementation(libs.androidx.activity.compose)
                 implementation(libs.ktor.client.okhttp)
                 // Animated GIF/WebP through Coil on Android; the other targets animate through Skia.
                 implementation(libs.coil.gif)
@@ -126,44 +115,6 @@ kotlin {
         iosMain.dependencies {
             implementation(libs.ktor.client.darwin)
         }
-    }
-}
-
-if (enableAndroid) {
-    extensions.configure<com.android.build.api.dsl.ApplicationExtension>("android") {
-        namespace = "org.yapyap"
-        compileSdk = libs.versions.android.compileSdk.get().toInt()
-
-        // IntelliJ's Android plugin treats a file at src/androidMain/AndroidManifest.xml as proof
-        // that the project is Android and then refuses to sync without an SDK. Keeping the manifest
-        // in a non-conventional folder lets the project sync SDK-free when Android is disabled.
-        sourceSets.getByName("main").manifest.srcFile("src/androidMain/manifest/AndroidManifest.xml")
-
-        defaultConfig {
-            applicationId = "org.yapyap"
-            minSdk = libs.versions.android.minSdk.get().toInt()
-            targetSdk = libs.versions.android.targetSdk.get().toInt()
-            versionCode = 1
-            versionName = appVersion
-        }
-        packaging {
-            resources {
-                excludes += "/META-INF/{AL2.0,LGPL2.1}"
-            }
-        }
-        buildTypes {
-            getByName("release") {
-                isMinifyEnabled = false
-            }
-        }
-        compileOptions {
-            sourceCompatibility = JavaVersion.VERSION_11
-            targetCompatibility = JavaVersion.VERSION_11
-        }
-    }
-
-    dependencies {
-        add("debugImplementation", libs.compose.uiTooling)
     }
 }
 
@@ -196,7 +147,7 @@ compose.desktop {
                 TargetFormat.Exe
             )
             packageName = "YapYap"
-            packageVersion = appVersion
+            packageVersion = providers.gradleProperty("appVersion").get()
             // Ship the full JDK runtime instead of a jdeps-stripped image.
             // Stripped images break libraries that load JDK classes reflectively
             // (dbus-java SASL needs jdk.security.auth, sqlite needs java.sql, ...):
@@ -228,7 +179,7 @@ compose.desktop {
 // Newlines inside <string>/<item> values render as blank lines in the app (CMP
 // does not collapse them like Android res does), so values must stay single
 // line. Fails the build with the offending keys instead of shipping weird gaps.
-val checkComposeStringValues by tasks.registering {
+val checkComposeStringValues = tasks.register("checkComposeStringValues") {
     // Trivial file check; not worth making configuration-cache compatible.
     notCompatibleWithConfigurationCache("Reads the string files directly on execution")
     doLast {
@@ -249,4 +200,11 @@ val checkComposeStringValues by tasks.registering {
 
 tasks.named("check") {
     dependsOn(checkComposeStringValues)
+}
+
+// GuiApiBoundaryTest reads the GUI's sources itself, including some the JVM tests never compile (androidMain and
+// :androidApp), so a change to them must rerun it.
+tasks.named<Test>("jvmTest") {
+    inputs.dir("src").withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.dir("../androidApp/src").withPathSensitivity(PathSensitivity.RELATIVE)
 }

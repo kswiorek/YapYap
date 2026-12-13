@@ -15,12 +15,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Set up JDK 21 (with jpackage)
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: 21
-
+      # The Gradle daemon and the packaged app both run on the JetBrains Runtime 25 (with jpackage) that
+      # gradle/gradle-daemon-jvm.properties names; Gradle downloads it. The runner's own JDK only starts the wrapper.
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 

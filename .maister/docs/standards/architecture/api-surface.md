@@ -2,7 +2,7 @@
 
 How `:core`'s public surface is kept deliberate. This file merges the build-config rule (`core/build.gradle.kts`), the
 enforcing test (`core/src/jvmTest/kotlin/org/yapyap/PublicApiSurfaceTest.kt`) and the CI analysis into one standard. The
-two-module layering (:composeApp depends on :core, never the reverse; :core declares zero GUI framework dependencies) is
+module layering (:composeApp depends on :core, never the reverse; :core declares zero GUI framework dependencies) is
 the structural counterpart — see frontend/gui-boundary.md for the consumer-side rule.
 
 ### Explicit API mode with a whitelisted public surface for :core

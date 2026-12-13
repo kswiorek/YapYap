@@ -1,0 +1,37 @@
+name: Android
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [ master ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      # The runner's preinstalled SDK (ANDROID_HOME) lacks the compileSdk platform.
+      - name: Install Android platform
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" > /dev/null
+
+      # The Gradle daemon runs on the JetBrains Runtime 25 that gradle/gradle-daemon-jvm.properties names; Gradle
+      # downloads it. The runner's own JDK only starts the wrapper.
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build debug APK and run the Android host tests
+        run: |
+          chmod +x gradlew
+          ./gradlew :androidApp:assembleDebug :core:testAndroidHostTest :composeApp:testAndroidHostTest -PenableAndroid=true --console=plain
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: android-test-reports
+          path: |
+            core/build/reports/tests/testAndroidHostTest/**
+            composeApp/build/reports/tests/testAndroidHostTest/**
+          if-no-files-found: ignore

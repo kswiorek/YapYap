@@ -25,6 +25,8 @@ end to end: the routing side in `docs/file/cleanup.md` and the orchestrator side
 `docs/file/orchestrator-cleanup.md` with its follow-up review in `docs/file/code-review-report.md` (November 2026).
 The GUI file-transfer surface and link embeds are built on the desktop (`docs/gui/11-files-and-embeds.md`).
 WebRTC health (session repair, reachability probe, flap backoff) is described in `docs/webrtc-health.md`.
+The mobile version (Android first, iOS outlined) is planned phase by phase in `docs/mobile/plan.md`: its status
+table, owner decisions, current-state notes and per-phase briefs are the starting point for any mobile work.
 
 ### Vision (`project/vision.md`)
 
@@ -49,8 +51,9 @@ hardening).
 Full technology choices with versions and rationale: Kotlin 2.3.20 (KMP) + Compose Multiplatform 1.10.3 GUI; kmp-tor
 2.6.0 (embedded Tor), ktor-client-webrtc 3.6.2 (webrtc-java 1.0.2 on the JVM), cryptography 0.6.0 (X3DH + Double
 Ratchet); SQLDelight 2.3.2 over SQLCipher
-with a keyring-held master key; Gradle 8.14.3 with a single version catalog; governance tests as build gates;
-deliberately framework-light core.
+with a keyring-held master key; Gradle 9.9.4 (daemon on the JetBrains Runtime 25) with a single version catalog;
+AGP 9.5.3 with the Android app in its own `androidApp` module; governance tests as build gates; deliberately
+framework-light core.
 
 ### Architecture (`project/architecture.md`)
 
@@ -423,6 +426,6 @@ overrides them.**
 **Last Generated**: 2026-11-25 — standards-discover Phase 8 (153 standards applied from discovery findings in
 config/code/docs/external analysis; three new categories added — architecture/, protocol/, build/; web-only baseline
 files backend/api.md and frontend/css.md pruned; INDEX regenerated)
-**Last Updated**: 2026-12-05 — data-types standard gains "Time values are typed" (`Instant`/`Duration`, bare numbers
-only at wire and storage columns; owner decision on the AV streams branch)
+**Last Updated**: 2026-12-13 — mobile plan phase 1b: Gradle 9.9.4 and AGP 9.5.3 in the tech-stack summary; the GUI
+boundary standard covers the new `androidApp` module (`GuiApiBoundaryTest` scans its sources)
 **Maintained by**: Documentation Manager skill

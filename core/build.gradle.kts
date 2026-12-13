@@ -1,34 +1,18 @@
 @file:OptIn(ExperimentalKotlinGradlePluginApi::class)
 
+import com.android.build.api.dsl.KotlinMultiplatformAndroidLibraryTarget
 import org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
-import java.util.*
 
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
-    alias(libs.plugins.androidLibrary) apply false
+    alias(libs.plugins.androidMultiplatformLibrary) apply false
     id("app.cash.sqldelight") version "2.3.2"
     kotlin("plugin.serialization") version "2.3.20"
 }
 
-fun hasAndroidSdkConfigured(): Boolean {
-    val localPropertiesFile = rootProject.file("local.properties")
-
-    if (localPropertiesFile.exists()) {
-        val properties = Properties()
-        localPropertiesFile.inputStream().use(properties::load)
-        if (!properties.getProperty("sdk.dir").isNullOrBlank()) {
-            return true
-        }
-    }
-
-    return !System.getenv("ANDROID_SDK_ROOT").isNullOrBlank() || !System.getenv("ANDROID_HOME").isNullOrBlank()
-}
-
-val enableAndroid = providers.gradleProperty("enableAndroid")
-    .map(String::toBoolean)
-    .orElse(hasAndroidSdkConfigured())
-    .get()
+// Set by settings.gradle.kts: the Android target needs the SDK.
+val enableAndroid = gradle.extra["enableAndroid"] as Boolean
 
 // sqlite-driver transitively pulls org.xerial:sqlite-jdbc, but we ship the
 // io.github.willena fork instead (libs.sqlite.jdbc). Two jars with the same
@@ -39,7 +23,7 @@ configurations.configureEach {
 }
 
 if (enableAndroid) {
-    apply(plugin = "com.android.library")
+    apply(plugin = "com.android.kotlin.multiplatform.library")
 }
 
 val webrtcNativeClassifier: String? = run {
@@ -65,7 +49,11 @@ kotlin {
         freeCompilerArgs.add("-Xexpect-actual-classes")
     }
     if (enableAndroid) {
-        androidTarget {
+        extensions.configure<KotlinMultiplatformAndroidLibraryTarget>("android") {
+            namespace = "org.yapyap.core"
+            compileSdk = libs.versions.android.compileSdk.get().toInt()
+            minSdk = libs.versions.android.minSdk.get().toInt()
+            withHostTest {}
             compilerOptions {
                 jvmTarget.set(JvmTarget.JVM_11)
             }
@@ -141,20 +129,6 @@ kotlin {
     }
 }
 
-if (enableAndroid) {
-    extensions.configure<com.android.build.api.dsl.LibraryExtension>("android") {
-        namespace = "org.yapyap.core"
-        compileSdk = libs.versions.android.compileSdk.get().toInt()
-        defaultConfig {
-            minSdk = libs.versions.android.minSdk.get().toInt()
-        }
-        compileOptions {
-            sourceCompatibility = JavaVersion.VERSION_11
-            targetCompatibility = JavaVersion.VERSION_11
-        }
-    }
-}
-
 sqldelight {
     databases {
         create("YapYapDatabase") {
@@ -164,7 +138,7 @@ sqldelight {
 }
 
 /**
- * Opt-in slow / environment-sensitive integration tests (every Test task: jvmTest, android unit tests) (real Tor, real WebRTC stack), e.g.:
+ * Opt-in slow / environment-sensitive integration tests (every Test task: jvmTest, Android host tests) (real Tor, real WebRTC stack), e.g.:
  * `./gradlew :core:jvmTest -PintegrationTests=true --rerun-tasks`
  */
 val integrationTestsEnabled =
@@ -189,4 +163,10 @@ tasks.withType<AbstractTestTask>().configureEach {
             excludeTestsMatching("*VideoSenderTuningIntegrationTest")
         }
     }
+}
+
+// ArchitectureTest and PublicApiSurfaceTest read the sources themselves, including source sets the JVM tests never
+// compile (androidMain, iosMain), so a change to them must rerun the tests.
+tasks.named<Test>("jvmTest") {
+    inputs.dir("src").withPathSensitivity(PathSensitivity.RELATIVE)
 }

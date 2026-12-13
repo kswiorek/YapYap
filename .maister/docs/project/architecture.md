@@ -36,7 +36,11 @@ Lower layers declare ports that upper layers implement (`DeviceDirectory`, `Sync
 - **Location**: `composeApp/src/commonMain/kotlin/org/yapyap/gui/`
 - **Purpose**: Compose Multiplatform app — screens (shell, setup, settings, createroom, quickswitcher, reset),
   session/CLI-args/data-dir handling, markdown + mentions rendering, theme from `docs/gui/` design tokens
-- **Key boundary**: `GuiApiBoundaryTest`
+- **Platform entry points**: the desktop `main.kt` and iOS `MainViewController` live in `composeApp`; the Android app
+  is its own module, `androidApp/` (`MainActivity`, manifest, launcher resources, packaging), because AGP 9 keeps
+  application modules out of multiplatform ones. `composeApp` keeps every Android actual (expect/actual cannot cross
+  modules) and `YapYapApplication`, whose context those actuals read
+- **Key boundary**: `GuiApiBoundaryTest` (scans `composeApp/src` and `androidApp/src`)
 
 ### Orchestrator (`org.yapyap.orchestrator.*`)
 
@@ -132,8 +136,8 @@ TOML files parsed via tomlkt into typed config objects, injected as `StateFlow`.
 
 - Desktop installers via GitHub Actions `desktop-release.yml` (`jpackage`: Msi/Deb/Rpm/AppImage/Exe on tag)
 - Headless relay nodes run the same core (e.g. on Raspberry Pis) to anchor availability
-- Android/iOS packaging exists (`iosApp` Xcode shell; conditional Android target); mobile behaviors incomplete
-  (`docs/guide.md` §8)
+- Android/iOS packaging exists (`iosApp` Xcode shell; the `androidApp` module, included only with an Android SDK);
+  mobile behaviors incomplete (`docs/guide.md` §8; plan in `docs/mobile/plan.md`)
 
 ---
 **Quality caveat (owner note)**: both sides of file transfer were reviewed and cleaned up in November 2026 — the

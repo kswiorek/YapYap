@@ -3,8 +3,9 @@
 How the Compose GUI consumes the core. This file derives from docs/gui-api.md (the authoritative GUI API contract),
 corroborated by the enforcing tests (`composeApp/src/jvmTest/kotlin/org/yapyap/GuiApiBoundaryTest.kt`,
 `core/src/jvmTest/kotlin/org/yapyap/PublicApiSurfaceTest.kt`) and the build configuration. The structural counterpart is
-the two-module layering: `:composeApp` depends on `:core` (via `implementation(project(":core"))`); `:core` declares
-zero GUI framework dependencies — never the reverse.
+the module layering: `:composeApp` depends on `:core` (via `implementation(project(":core"))`); `:core` declares
+zero GUI framework dependencies — never the reverse. `:androidApp`, the Android app around the GUI (entry activity,
+manifest, packaging), depends on `:composeApp` only and is held to the same boundary.
 
 ### GUI reaches the core through exactly three types — ask, don't bypass
 
@@ -13,7 +14,8 @@ org.yapyap.wiring), `Orchestrator`, `OrchestratorRuntime` — plus the service i
 vocabulary types in their signatures. Everything else in `:core` is `internal` and invisible to this module. If the GUI
 needs something not reachable through the runtime, that is a missing runtime API — ask, don't bypass.
 `GuiApiBoundaryTest` fails the build on any other `org.yapyap.*` import (the documented vocabulary list mirrors its
-allow-list exactly); star imports of core packages are banned outright. The GUI never imports from orchestrator
+allow-list exactly); star imports of core packages are banned outright. It scans `composeApp/src` and `androidApp/src`
+alike. The GUI never imports from orchestrator
 sub-packages; nothing in the list names a transport except the dev-only `LoopbackTransport`.
 
 Sources: docs (gui-api.md), code, config, CI config · confidence 92.
@@ -25,8 +27,9 @@ Evidence:
 - GuiApiBoundaryTest.kt: `allowedSubtrees = ["org.yapyap.orchestrator.runtime."]` plus `allowedExactImports` (~35 types:
   Orchestrator, OrchestratorState, NodeMode, SetupIntent/Result, PeerId, RoomId, MessageId, TorEndpoint,
   Setting/ConfigValue/UpdateResult …); a separate test bans star imports of core packages.
-- settings.gradle.kts: exactly two modules, `:core` and `:composeApp`; composeApp declares
-  `implementation(project(":core"))`; core's dependency lists contain no Compose or GUI dependencies.
+- settings.gradle.kts: modules `:core` and `:composeApp`, plus `:androidApp` when the Android SDK is configured;
+  composeApp declares `implementation(project(":core"))`, androidApp `implementation(projects.composeApp)`; core's
+  dependency lists contain no Compose or GUI dependencies.
 - code: 4 of 4 sampled GUI files import only allowlisted types (ChatController, MainShell, YapSession, YapButton — the
   latter has no core imports at all).
 

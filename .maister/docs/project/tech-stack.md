@@ -76,10 +76,38 @@ No backend framework — the core is a hand-layered network stack. Key libraries
 
 ## Build Tools & Package Management
 
-- **Gradle 8.14.3** (Kotlin DSL), `TYPESAFE_PROJECT_ACCESSORS`, foojay toolchain resolver
+- **Gradle 9.9.4** (Kotlin DSL), `TYPESAFE_PROJECT_ACCESSORS`, foojay toolchain resolver
 - **Version catalog** `gradle/libs.versions.toml` — single source for dependency versions
-- JVM 11 bytecode target; Android target conditionally enabled (SDK detection or `-PenableAndroid`) so clones without
-  the Android SDK stay in sync
+- **One JDK**: the Gradle daemon runs on the **JetBrains Runtime 25**, the runtime the desktop app ships on. Daemon JVM
+  criteria in `gradle/gradle-daemon-jvm.properties` (written by `./gradlew updateDaemonJvm --jvm-version=25
+  --jvm-vendor=jetbrains`) make Gradle find or download it, so nobody sets `JAVA_HOME`
+- JVM 11 bytecode target
+- Modules: `:core` and `:composeApp` (Kotlin Multiplatform), plus `:androidApp` (the Android app). The Android parts
+  build only when an SDK is configured (`sdk.dir` in local.properties, `ANDROID_HOME`, or `-PenableAndroid`):
+  `settings.gradle.kts` decides once, includes `:androidApp` and hands the flag to the multiplatform modules, so
+  clones without the Android SDK still build and sync
+- App version: `appVersion` in `gradle.properties`, shared by the desktop package and Android's `versionName`
+- Plugin deprecations that fail only from Gradle 10 (attribute value types in Kotlin Gradle Plugin 2.3.20 and Compose
+  Hot Reload 1.0.0, `Configuration.setVisible`) clear with newer plugin releases (KGP 2.5.0 for the native one)
+
+### Android build
+
+- **Android Gradle Plugin 9.5.3**. AGP 9 forbids `com.android.application`/`com.android.library` next to the
+  multiplatform plugin, so `:core` and `:composeApp` use the Android-KMP library plugin
+  (`com.android.kotlin.multiplatform.library`, configured in `kotlin { android { } }`: one variant, no build types)
+  and the app is its own module, `:androidApp` (`com.android.application` with AGP's built-in Kotlin): `MainActivity`,
+  the manifest, launcher resources, `applicationId`, ABI filters, packaging, build types. Android actuals and
+  `YapYapApplication` stay in `composeApp`; its Compose resources reach the APK through `androidResources`
+- Test source sets `androidHostTest` (local JVM, `testAndroidHostTest`) in `core` and `composeApp`; device tests
+  (`androidDeviceTest`) are off until a module enables `withDeviceTest {}`
+- SDK packages: `platforms;android-37.0` (compileSdk 37) and build-tools 37; `sdk.dir` in the gitignored
+  `local.properties` or `-PenableAndroid=true` with `ANDROID_HOME`
+- ABIs: `arm64-v8a` and `x86_64` only (`abiFilters` in `androidApp`)
+- Tor runs as a child process (kmp-tor exec, as on the desktop). Android executes only files in `nativeLibraryDir`, so
+  `packaging.jniLibs.useLegacyPackaging = true` extracts the native libraries at install
+- WebRTC: ktor-client-webrtc's Android engine brings `io.getstream:stream-webrtc-android` 1.3.10
+  (`libjingle_peerconnection_so`); nothing pulls in Google Play Services
+- Emulators: AVDs `yapyap_phone` (Pixel 8) and `yapyap_tablet` (Pixel Tablet), API 36 `google_apis` x86_64
 
 ## Infrastructure
 
@@ -89,7 +117,10 @@ None — a distributed P2P app has no server infrastructure by design.
 
 ### CI/CD
 
-**GitHub Actions** `desktop-release.yml`: JDK 21, `jpackage` native installers on tag (Msi/Deb/Rpm/AppImage/Exe).
+**GitHub Actions**, both on the JetBrains Runtime 25 that the daemon JVM criteria name (Gradle downloads it; no
+`setup-java`). `desktop-release.yml`: `jpackage` native installers on tag (Msi/Deb/Rpm/AppImage/Exe).
+`android.yml`: on each pull request and push to `master`, builds the debug APK (`:androidApp:assembleDebug`) and runs
+the Android host tests (`:core:testAndroidHostTest`, `:composeApp:testAndroidHostTest`).
 The desktop app itself runs and ships on the **JetBrains Runtime 25** (`compose.desktop.application.javaHome` from a
 `JvmVendorSpec.JETBRAINS` toolchain, provisioned by foojay), with **jbr-api 1.12.0** so the custom title bar can merge
 into
@@ -115,20 +146,21 @@ Kotlin static typing with `explicitApi()` on `core`; layering rules are enforced
 ## Key Dependencies
 
 kotlinx coroutines 1.10.2, kotlinx-serialization 1.11.0 (**config only** — the wire protocol is hand-written binary
-codecs, not JSON/serialization), kotlinx-datetime 0.7.1, kotlinx-io 0.8.1; Android: AGP 8.13.2, compileSdk 37 (okhttp
-5.5
-through ktor-client-okhttp needs it; AGP's untested-SDK warning is suppressed in gradle.properties), targetSdk 36,
-minSdk 28 (ktor-client-webrtc's floor)
+codecs, not JSON/serialization), kotlinx-datetime 0.7.1, kotlinx-io 0.8.1; Android: AGP 9.5.3, compileSdk 37 (okhttp 5.5
+through ktor-client-okhttp needs it), targetSdk 36, minSdk 28 (ktor-client-webrtc's floor)
 
 ## Version Management
 
-Single version catalog (`gradle/libs.versions.toml`); application version currently **0.0.6** (pre-release)
+Single version catalog (`gradle/libs.versions.toml`); application version `appVersion` in `gradle.properties`,
+currently **0.2.2** (pre-release)
 
 ## Migration Path
 
-Not applicable — the stack is current throughout (Kotlin 2.3.20, CMP 1.10.3, SQLDelight 2.3.2, coroutines 1.10.2).
+Gradle 9.9.4 and AGP 9.5.3 are current (2026-12-13). Kotlin 2.3.20, CMP 1.10.3 and SQLDelight 2.3.2 were kept through
+that upgrade because they work; newer releases exist (Compose Multiplatform 1.13.0, SQLDelight 2.4.1, and a Kotlin
+Gradle Plugin 2.5 that clears a Gradle 10 deprecation) and are each their own change.
 Deliberately pending: ProGuard/R8 is disabled for release with documented reflection issues (`docs/guide.md` §8).
 
 ---
-*Last Updated*: 2026-11-25 *Auto-detected*: technologies and versions auto-detected from build files and source; "20–40
+*Last Updated*: 2026-12-13 (Gradle 9, AGP 9, the Android app module; mobile plan phase 1b) *Auto-detected*: technologies and versions auto-detected from build files and source; "20–40
 people" scope user-confirmed.

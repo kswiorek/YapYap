@@ -113,7 +113,7 @@ Evidence:
 - 3 expect declarations in commonMain (wiring/OrchestratorFactory.kt, orchestrator/boot/DataDirLock.kt, tor/backend)
   vs ~8 platform interfaces supplied via wiring/Platform.kt.
 - 3 of 3 actual files use the `.jvm.kt` suffix: DataDirLock.jvm.kt, OrchestratorFactory.jvm.kt,
-  KmpTorNoExecBackend.jvm.kt; other jvmMain implementations are `Jvm*`/`Java*`-prefixed (JvmAppLogger,
+  TorBackend.jvm.kt; other jvmMain implementations are `Jvm*`/`Java*`-prefixed (JvmAppLogger,
   JvmConfigFileWatcher, JvmNetworkMonitor, JavaKeyringSessionFactory, jvmDataWebRtcEngine, JvmEncryptedDriverFactory).
 - docs/guide.md §5 and docs/av/plan.md phase 1: "A platform supplies primitives, never components."
 - Examples: wiring/Platform.kt, core/src/jvmMain/kotlin/org/yapyap/wiring/OrchestratorFactory.jvm.kt,

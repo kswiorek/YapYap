@@ -28,11 +28,15 @@
 - [x] **Wire the GUI file-transfer surface** — built on the desktop (Nov 2026): attachment previews with
   download/progress, the lightbox, sending with a tray and drag-and-drop, the Files settings section, and link
   embeds on one Coil image pipeline (`docs/gui/11-files-and-embeds.md`). Mobile file actions stay stubs.
+- [ ] **Mobile version** (owner-selected 2026-12-13) — phased in `docs/mobile/plan.md`: Android first (core
+  platform, always-on or periodic background mode, compact shell, files, voice calls, signed sideload/F-Droid
+  APKs with R8), iOS outlined for later on a Mac; push wake-ups and mobile video stay future work. Phase 1 done
+  2026-12-13: the Android app builds and launches, CI (`android.yml`) keeps it building
 
 ### Medium Priority (from project analysis; not yet owner-prioritized)
 
-- [ ] **Mobile behaviors** — push notifications, background behavior, network monitoring on Android/iOS (guide §8 "not
-  done"); re-enable ProGuard/R8 (currently disabled, documented reflection issues)
+- [ ] **Re-enable desktop ProGuard** — disabled for the desktop release build (documented reflection issues in
+  `composeApp/build.gradle.kts`); Android R8 is part of the mobile plan's Phase 9
 - [x] **E2EE key lifecycle** (`docs/e2ee.md`) — signed-prekey rotation and one-time prekeys reserved per peer, merged
   2026-12-02 (replaces the epoch-2 upgrade)
 - [ ] **Docs drift fixes** — `docs/e2ee.md` still references old `org.yapyap.backend.*` package paths; README transport

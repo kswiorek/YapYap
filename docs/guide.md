@@ -423,7 +423,10 @@ Not done yet:
   viewer (focus, full view, pop-out window), encoder tuning (stream quality, the GPU's codec, upload budget) and voice
   activity ([`av/plan.md`](av/plan.md) 3.14–3.17; their two-node checks by hand are left). Mobile
   media is not built yet, so the mobile call UI is knowingly inert until it is.
-- Mobile: push and background behavior, network monitoring on Android/iOS.
+- Mobile: the Android app builds, installs and launches (CI keeps it building), but the core does not run there
+  yet: the Android and iOS `OrchestratorFactory` are stubs. Push and background behavior, network monitoring on
+  Android/iOS. The mobile work is planned phase by phase in [`mobile/plan.md`](mobile/plan.md) (Android first; iOS
+  outlined).
 - `file/design.md` rewritten on seals and hops ([`envelope-redesign.md`](envelope-redesign.md) is the
   newer decision where they differ).
 - Metadata minimization beyond the current observability profiles (desirable, not a v1 blocker).
