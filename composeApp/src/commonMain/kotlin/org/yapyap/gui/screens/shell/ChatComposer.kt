@@ -72,8 +72,12 @@ import yapyap.composeapp.generated.resources.reply_replying_to
 /** How far past [ChatComposer]'s `maxBytes` the field still takes input, so an over-long paste shows its count in red. */
 private const val OVERFLOW_SLACK_BYTES = 512
 
-/** One line of the composer: the attach button takes this height so it centres on the first line. */
+/** One line of the composer: the buttons fill this height so their icons centre on the first line. */
 private val LineHeight = 24.dp
+
+/** The composer's icon glyphs: the attach and emoji buttons, and the reply bar's dismiss. */
+private val IconSize = 18.dp
+private val ReplyIconSize = 12.dp
 
 /**
  * The message input with its attach and emoji buttons and byte counter. [onSend] fires on Enter (or
@@ -155,8 +159,9 @@ fun ChatComposer(
                     stringResource(Res.string.desc_attach),
                     onAttach,
                     Modifier.padding(end = 8.dp).size(LineHeight),
+                    size = IconSize,
                     tint = colors.textMuted,
-                    padding = 0.dp,
+                    padding = (LineHeight - IconSize) / 2,
                 )
                 BasicTextField(
                     value = field,
@@ -223,8 +228,9 @@ fun ChatComposer(
                     stringResource(Res.string.desc_emoji_picker),
                     { pickerOpen = !pickerOpen },
                     Modifier.padding(start = 8.dp).size(LineHeight),
+                    size = IconSize,
                     tint = if (pickerOpen) colors.textStrong else colors.textMuted,
-                    padding = 0.dp,
+                    padding = (LineHeight - IconSize) / 2,
                 )
             }
         }
@@ -269,10 +275,10 @@ private fun ReplyBar(target: ReplyTarget, onCancel: () -> Unit) {
             FontAwesomeIcons.Solid.Times,
             stringResource(Res.string.reply_cancel),
             onCancel,
-            Modifier.size(24.dp),
-            size = 12.dp,
+            Modifier.size(LineHeight),
+            size = ReplyIconSize,
             tint = colors.textMuted,
-            padding = 0.dp,
+            padding = (LineHeight - ReplyIconSize) / 2,
         )
     }
 }
