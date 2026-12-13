@@ -38,6 +38,7 @@ import compose.icons.fontawesomeicons.solid.Bell
 import compose.icons.fontawesomeicons.solid.Clock
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.gui.components.BackPressHandler
 import org.yapyap.gui.components.EmptyState
 import org.yapyap.gui.components.SoonChip
 import org.yapyap.gui.theme.YapRadius
@@ -85,13 +86,13 @@ private enum class InboxTab(
 }
 
 /**
- * W28: the inbox, a 480 x 600 popout beside the rail bell. A transparent layer behind the card
- * dismisses it on an outside click or Esc; the tabs exist, every one is empty.
+ * W28: the inbox as a 480 x 600 popout beside the rail bell. A transparent layer behind the card
+ * dismisses it on an outside click, Esc or a back event.
  */
 @Composable
 fun InboxPopout(onDismiss: () -> Unit, modifier: Modifier = Modifier) {
     val colors = yapColors
-    var tab by remember { mutableStateOf(InboxTab.Unread) }
+    BackPressHandler(onBack = onDismiss)
     Box(
         modifier.fillMaxSize()
             .clickable(interactionSource = null, indication = null, onClick = onDismiss)
@@ -102,31 +103,39 @@ fun InboxPopout(onDismiss: () -> Unit, modifier: Modifier = Modifier) {
                 } else false
             },
     ) {
-        Column(
+        InboxPage(
             Modifier.align(Alignment.TopStart).padding(start = 80.dp, top = 8.dp, end = 8.dp, bottom = 8.dp)
                 .width(INBOX_WIDTH).height(INBOX_HEIGHT)
                 .clip(RoundedCornerShape(YapRadius.md))
                 .background(colors.bgSurface)
                 .border(1.dp, colors.borderNormal, RoundedCornerShape(YapRadius.md))
                 .clickable(interactionSource = null, indication = null) { },
+        )
+    }
+}
+
+/** The inbox itself: title, tabs and the selected tab's list; the tabs exist, every one is empty. */
+@Composable
+fun InboxPage(modifier: Modifier = Modifier) {
+    val colors = yapColors
+    var tab by remember { mutableStateOf(InboxTab.Unread) }
+    Column(modifier) {
+        Row(
+            Modifier.fillMaxWidth().height(49.dp).padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                Modifier.fillMaxWidth().height(49.dp).padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                BasicText(
-                    stringResource(Res.string.inbox_title),
-                    style = yapType.headingMd.copy(color = colors.textStrong),
-                )
-                Spacer(Modifier.width(8.dp))
-                SoonChip()
-            }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                InboxTab.entries.forEach { InboxTabButton(it, it == tab) { tab = it } }
-            }
-            Box(Modifier.fillMaxWidth().height(1.dp).background(colors.borderNormal))
-            EmptyState(tab.icon, stringResource(tab.headline), stringResource(tab.body))
+            BasicText(
+                stringResource(Res.string.inbox_title),
+                style = yapType.headingMd.copy(color = colors.textStrong),
+            )
+            Spacer(Modifier.width(8.dp))
+            SoonChip()
         }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            InboxTab.entries.forEach { InboxTabButton(it, it == tab) { tab = it } }
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(colors.borderNormal))
+        EmptyState(tab.icon, stringResource(tab.headline), stringResource(tab.body))
     }
 }
 

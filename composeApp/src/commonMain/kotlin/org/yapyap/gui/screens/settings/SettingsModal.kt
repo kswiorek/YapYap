@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -55,10 +56,14 @@ import compose.icons.fontawesomeicons.solid.Users
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.capabilities.LocalCapabilities
+import org.yapyap.gui.components.BackPressHandler
 import org.yapyap.gui.components.ConfirmDialog
+import org.yapyap.gui.components.LocalWidthClass
 import org.yapyap.gui.components.ScrimOverlay
+import org.yapyap.gui.components.WidthClass
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.files.FilesPane
+import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
@@ -105,11 +110,13 @@ private enum class Section(val group: SectionGroup, val label: StringResource, v
     Advanced(SectionGroup.Network, Res.string.settings_nav_advanced, FontAwesomeIcons.Solid.Cog),
 }
 
-private val COMPACT_WIDTH = 600.dp
+private val SHORT_HEIGHT = 600.dp
+private val COMPACT_NAV_ROW = 48.dp
 
 /**
- * The settings overlay. Wide windows show a nav column beside the pane; compact ones show the nav
- * list first and push the chosen pane with a back button. The panel tracks the live window size.
+ * The settings overlay. Wider windows show a nav column beside the pane; a Compact one shows the nav
+ * list first and pushes the chosen pane, which its back button and a back event pop. It is a full
+ * screen on a Compact or short window and a centred panel otherwise, tracking the live window size.
  */
 @Composable
 fun SettingsModal(
@@ -130,9 +137,12 @@ fun SettingsModal(
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) { focusRequester.requestFocus() }
     val keyCapture = remember { KeyCapture(focusRequester) }
+    val compact = LocalWidthClass.current == WidthClass.Compact
     // Escape or a click outside while a key binding waits for its key cancels the wait, not the modal.
     ScrimOverlay(onDismiss = { if (!keyCapture.cancel()) onClose() }) {
         CompositionLocalProvider(LocalSettingsOverlay provides overlay, LocalKeyCapture provides keyCapture) {
+            // After the scrim's own handler, so a pushed pane pops before the modal closes.
+            BackPressHandler(enabled = compact && pushed) { pushed = false }
             BoxWithConstraints(
                 Modifier.fillMaxSize()
                     .focusRequester(focusRequester)
@@ -140,9 +150,8 @@ fun SettingsModal(
                     .focusable(),
                 contentAlignment = Alignment.Center,
             ) {
-                val compact = maxWidth < COMPACT_WIDTH
                 val showingPane = !compact || pushed
-                val panelModifier = if (maxHeight < 600.dp) {
+                val panelModifier = if (compact || maxHeight < SHORT_HEIGHT) {
                     Modifier.fillMaxSize()
                 } else {
                     Modifier.width((maxWidth - 80.dp).coerceIn(320.dp, 1400.dp))
@@ -235,23 +244,30 @@ private fun SettingsHeader(title: String, onBack: (() -> Unit)?, onClose: () -> 
 private fun SettingsNav(selected: Section, onSelect: (Section) -> Unit, modifier: Modifier = Modifier) {
     Column(modifier.background(yapColors.bgApp).verticalScroll(rememberScrollState()).padding(12.dp)) {
         val voiceAvailable = LocalCapabilities.current.voice
-        Section.entries.filter { voiceAvailable || it != Section.Voice }.groupBy { it.group }
+        // A Compact window lists the sections full screen, in touch-sized rows; touch has no keyboard shortcuts.
+        val compact = LocalWidthClass.current == WidthClass.Compact
+        val touch = touchInput()
+        Section.entries.filter { (voiceAvailable || it != Section.Voice) && !(touch && it == Section.Keybinds) }
+            .groupBy { it.group }
             .forEach { (group, sections) ->
-            BasicText(
-                stringResource(group.label).uppercase(),
-                style = yapType.headingXs.copy(color = yapColors.textMuted),
-                modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
-            )
-                sections.forEach { NavItem(stringResource(it.label), it.icon, it == selected) { onSelect(it) } }
-        }
+                BasicText(
+                    stringResource(group.label).uppercase(),
+                    style = yapType.headingXs.copy(color = yapColors.textMuted),
+                    modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
+                )
+                sections.forEach {
+                    NavItem(stringResource(it.label), it.icon, it == selected, compact) { onSelect(it) }
+                }
+            }
     }
 }
 
 @Composable
-private fun NavItem(text: String, icon: ImageVector, selected: Boolean, onClick: () -> Unit) {
+private fun NavItem(text: String, icon: ImageVector, selected: Boolean, compact: Boolean, onClick: () -> Unit) {
     val colors = yapColors
     Row(
         Modifier.fillMaxWidth()
+            .heightIn(min = if (compact) COMPACT_NAV_ROW else 0.dp)
             .clip(RoundedCornerShape(YapRadius.sm))
             .background(if (selected) colors.modActive else Color.Transparent)
             .clickable(onClick = onClick)

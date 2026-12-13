@@ -237,9 +237,7 @@ private fun ThreadView(
 
     LaunchedEffect(open.rootId, open.items.size, atPresent) {
         // New replies keep the view at the newest one, unless a jump is under way or the newest are not loaded.
-        if (atPresent && open.scrollTarget == null) {
-            runGuarded { listState.scrollToItem(maxOf(0, listState.layoutInfo.totalItemsCount - 1)) }
-        }
+        if (atPresent && open.scrollTarget == null) listState.scrollToEnd()
     }
     // The thread's window loads its page at once, so the target is in the first rows that arrive; when it
     // is not, the window could not open around it and shows the latest replies instead.
@@ -267,6 +265,13 @@ private fun ThreadView(
             if (last != null && last >= total - LOAD_MORE_THRESHOLD) controller.loadNewer()
         }
     }
+    // Whether the list shows its end, kept from the last scroll: a list that only got shorter still counts.
+    var pinnedToEnd by remember(open.rootId) { mutableStateOf(true) }
+    LaunchedEffect(listState, open.rootId) {
+        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+            .collect { pinnedToEnd = !listState.canScrollForward }
+    }
+    KeepEndOnResize(listState) { pinnedToEnd && atPresent }
 
     val quoteOf = rememberQuoteOf(quotes, listOfNotNull(open.root) + open.items)
     val context = remember(names, availability, localId, roomNames, chatPrefs.timestamps24h, quoteOf, open.highlighted) {

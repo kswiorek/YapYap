@@ -44,6 +44,8 @@ import compose.icons.fontawesomeicons.solid.Undo
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.gui.components.LocalWidthClass
+import org.yapyap.gui.components.WidthClass
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.composer.MentionCandidate
 import org.yapyap.gui.composer.RoomCandidate
@@ -127,8 +129,11 @@ fun ChatView(
     callLines: Boolean = false,
     /** Whether the room has a call right now: its last logged call is still going. */
     callLive: Boolean = false,
+    /** Returns to the room list from a chat stacked over it (Compact and Medium windows); null when beside it. */
+    onBack: (() -> Unit)? = null,
 ) {
     val colors = yapColors
+    val compact = LocalWidthClass.current == WidthClass.Compact
     val scope = rememberCoroutineScope()
     val currentLocalId by rememberUpdatedState(localId)
     val currentNames by rememberUpdatedState(names)
@@ -155,13 +160,9 @@ fun ChatView(
     // While newer messages are not loaded the list ends before the present, so it never follows the end.
     val atPresent = !ui.hasMoreNewer
 
-    suspend fun scrollToEnd() {
-        runGuarded { listState.scrollToItem(maxOf(0, listState.layoutInfo.totalItemsCount - 1)) }
-    }
-
     LaunchedEffect(ui.items.size, ui.pending.size, ui.sends.size, atPresent) {
         val anything = ui.items.isNotEmpty() || ui.pending.isNotEmpty() || ui.sends.isNotEmpty()
-        if (pinnedToBottom && atPresent && ui.scrollTarget == null && anything) scrollToEnd()
+        if (pinnedToBottom && atPresent && ui.scrollTarget == null && anything) listState.scrollToEnd()
         onMarkRead()
     }
     LaunchedEffect(listState) {
@@ -172,6 +173,7 @@ fun ChatView(
                 if (pinnedToBottom) controller.loadNewer()
             }
     }
+    KeepEndOnResize(listState) { pinnedToBottom && !controller.state.value.hasMoreNewer }
     // The prefs controller debounces the writes.
     LaunchedEffect(composer) {
         persistDraft(composer)
@@ -243,7 +245,7 @@ fun ChatView(
             showJumpToPresent = !pinnedToBottom || !atPresent,
             onJumpToPresent = {
                 pinnedToBottom = true
-                if (atPresent) scope.launch { scrollToEnd() } else controller.jumpToPresent()
+                if (atPresent) scope.launch { listState.scrollToEnd() } else controller.jumpToPresent()
             },
             header = {
                 Column {
@@ -257,6 +259,7 @@ fun ChatView(
                         onLeave,
                         onCloseView,
                         onStartCall = onStartCall,
+                        onBack = onBack,
                     )
                     callStrip?.invoke()
                 }
@@ -331,7 +334,14 @@ fun ChatView(
                     onAttach = { controller.attachFromPicker(keepCopyMaxBytes) },
                     members = mentionMembers,
                     rooms = roomRefs,
-                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp, top = 4.dp),
+                    hasAttachments = ui.tray.isNotEmpty(),
+                    modifier = Modifier.fillMaxWidth().then(
+                        if (compact) {
+                            Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp, top = 4.dp)
+                        } else {
+                            Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp, top = 4.dp)
+                        },
+                    ),
                 )
             },
             modifier = Modifier.fillMaxSize(),

@@ -1,11 +1,11 @@
 package org.yapyap.gui.screens.setup
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -78,9 +78,11 @@ fun RecoveryKeyModal(
                         .padding(12.dp),
                 )
             }
-            Row(
+            // Wraps on a phone-width screen; the spacer keeps Continue apart from the others on one line.
+            FlowRow(
                 Modifier.fillMaxWidth().padding(top = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 YapButton(
                     if (ack) stringResource(Res.string.setup_stored_done) else stringResource(Res.string.setup_stored),
@@ -88,7 +90,6 @@ fun RecoveryKeyModal(
                     variant = YapButtonVariant.Secondary,
                     icon = FontAwesomeIcons.Solid.Check,
                 )
-                Spacer(Modifier.width(8.dp))
                 YapButton(
                     if (copied) stringResource(Res.string.invite_copied) else stringResource(Res.string.recovery_copy),
                     onClick = {

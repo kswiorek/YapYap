@@ -2,6 +2,9 @@ package org.yapyap.gui.screens.shell
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -20,11 +23,14 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,6 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -50,6 +57,7 @@ import compose.icons.fontawesomeicons.solid.ArrowRight
 import compose.icons.fontawesomeicons.solid.Comments
 import compose.icons.fontawesomeicons.solid.Copy
 import compose.icons.fontawesomeicons.solid.EllipsisH
+import compose.icons.fontawesomeicons.solid.EyeSlash
 import compose.icons.fontawesomeicons.solid.Hashtag
 import compose.icons.fontawesomeicons.solid.Pen
 import compose.icons.fontawesomeicons.solid.Reply
@@ -59,12 +67,16 @@ import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.Avatar
 import org.yapyap.gui.components.ContextMenuItem
 import org.yapyap.gui.components.FloatingSurface
+import org.yapyap.gui.components.LocalOpenSheet
 import org.yapyap.gui.components.SoonChip
 import org.yapyap.gui.components.StatusDot
+import org.yapyap.gui.components.YapActionList
 import org.yapyap.gui.components.YapContextMenu
 import org.yapyap.gui.components.YapTooltip
+import org.yapyap.gui.embeds.hidePreviewsAction
 import org.yapyap.gui.mentions.LocalReferenceNames
 import org.yapyap.gui.mentions.MentionMatcher
+import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.screens.setup.copyToClipboard
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
@@ -73,6 +85,7 @@ import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.protocol.AccountId
 import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.embed_hide_all
 import yapyap.composeapp.generated.resources.msg_action_add_reaction
 import yapyap.composeapp.generated.resources.msg_action_copy_id
 import yapyap.composeapp.generated.resources.msg_action_copy_text
@@ -97,7 +110,8 @@ private val MenuWidthEstimate = 220.dp
 /**
  * One message as its own hover and right-click target: the author header and avatar on the first
  * message of a group, the reply quote above it, the thread chip below, a floating toolbar on hover
- * and the action menu on right-click or the toolbar's More. The [MessageContext.surface] picks what
+ * and the action menu on right-click or the toolbar's More. On touch a long-press opens the same
+ * actions in a sheet, led by the link's when it lands on one. The [MessageContext.surface] picks what
  * is offered: a search result has no toolbar or thread chip, and a click on it opens the message.
  */
 @Composable
@@ -122,6 +136,10 @@ internal fun MessageRow(
     val active = hovered || menuAt != null
     val surface = context.surface
     val toolbarActions = remember(surface) { messageToolbarActions(surface) }
+    val hasText = item.text.isNotEmpty()
+    val menuActions = remember(surface, own, hasText) { messageMenuActions(surface, own, hasText) }
+    val openSheet = LocalOpenSheet.current
+    val pressedLink = remember { PressedLink() }
     val background = when {
         active -> colors.modHover
         mentionedMe || item.messageId == context.flashed -> colors.mentionRowBg
@@ -151,54 +169,77 @@ internal fun MessageRow(
         }
     }
 
+    fun openActionSheet() {
+        val link = pressedLink.url
+        openSheet { dismiss ->
+            val hidePreviews = hidePreviewsAction(item.messageId, item.text)
+            val items = buildList {
+                link?.let { addAll(linkMenuItems(it)) }
+                if (link != null) add(null)
+                addAll(menuItems(menuActions, ::perform))
+                hidePreviews?.let {
+                    val label = stringResource(Res.string.embed_hide_all)
+                    add(ContextMenuItem(FontAwesomeIcons.Solid.EyeSlash, label, onClick = it))
+                }
+            }
+            YapActionList(items, dismiss) { ActionSheetHeader(name, item.timestamp, context.timestamps24h) }
+        }
+    }
+    val longPress by rememberUpdatedState(::openActionSheet)
+
     Box(
         Modifier.fillMaxWidth().heightIn(min = 28.dp)
             .background(background)
             .hoverable(hover)
             .then(if (surface == MessageSurface.Search) Modifier.clickable { callbacks.onOpen(item) } else Modifier)
             .onSizeChanged { width = it.width }
-            .onMessageSecondaryPress { menuAt = IntOffset(it.x.roundToInt(), it.y.roundToInt()) },
+            .onMessageSecondaryPress { menuAt = IntOffset(it.x.roundToInt(), it.y.roundToInt()) }
+            .then(if (touchInput()) Modifier.onTouchLongPress(pressedLink) { longPress() } else Modifier),
     ) {
-        Column(Modifier.fillMaxWidth().padding(top = if (showHeader) 2.dp else 1.dp, bottom = 1.dp)) {
-            item.replyTo?.let { quoted ->
-                DisableSelection {
-                    ReplyPreview(
-                        context.quoteOf(quoted),
-                        context.names,
-                        onJump = callbacks.onOpen.takeIf { surface != MessageSurface.Search },
-                    )
-                }
-            }
-            Row(Modifier.fillMaxWidth()) {
-                Box(Modifier.width(56.dp), contentAlignment = Alignment.TopCenter) {
+        // The text records the link a touch press lands on, for the long-press sheet.
+        CompositionLocalProvider(LocalPressedLink provides pressedLink) {
+            Column(Modifier.fillMaxWidth().padding(top = if (showHeader) 2.dp else 1.dp, bottom = 1.dp)) {
+                item.replyTo?.let { quoted ->
                     DisableSelection {
-                        if (showHeader) {
-                            val online = context.availability[item.accountId]?.let { it == AvailabilityLabel.ONLINE }
-                            Box {
-                                Avatar(item.accountId, name, size = 40.dp)
-                                StatusDot(online, Modifier.align(Alignment.BottomEnd).size(12.dp))
+                        ReplyPreview(
+                            context.quoteOf(quoted),
+                            context.names,
+                            onJump = callbacks.onOpen.takeIf { surface != MessageSurface.Search },
+                        )
+                    }
+                }
+                Row(Modifier.fillMaxWidth()) {
+                    Box(Modifier.width(56.dp), contentAlignment = Alignment.TopCenter) {
+                        DisableSelection {
+                            if (showHeader) {
+                                val online =
+                                    context.availability[item.accountId]?.let { it == AvailabilityLabel.ONLINE }
+                                Box {
+                                    Avatar(item.accountId, name, size = 40.dp)
+                                    StatusDot(online, Modifier.align(Alignment.BottomEnd).size(12.dp))
+                                }
+                            } else if (active) {
+                                HoverTime(item, context.timestamps24h)
                             }
-                        } else if (active) {
-                            HoverTime(item, context.timestamps24h)
                         }
                     }
-                }
-                Column(Modifier.weight(1f)) {
-                    if (showHeader) {
-                        DisableSelection { MessageHeader(item.accountId, item.timestamp, name, context, callbacks) }
-                    }
-                    MessageBody(
-                        item, context.names, callbacks.onRoomRef, callbacks.onError,
-                        Modifier.padding(top = 2.dp, end = 24.dp), context.roomNames, context.highlight,
-                    )
-                    item.thread?.takeIf { surface == MessageSurface.Chat }?.let { thread ->
-                        DisableSelection {
-                            ThreadChip(
-                                thread,
-                                context.timestamps24h,
-                                onClick = { callbacks.onOpenThread(thread.rootId, null) },
-                                modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
-                            )
+                    Column(Modifier.weight(1f)) {
+                        if (showHeader) {
+                            DisableSelection { MessageHeader(item.accountId, item.timestamp, name, context, callbacks) }
+                        }
+                        MessageBody(
+                            item, context.names, callbacks.onRoomRef, callbacks.onError,
+                            Modifier.padding(top = 2.dp, end = 24.dp), context.roomNames, context.highlight,
+                        )
+                        item.thread?.takeIf { surface == MessageSurface.Chat }?.let { thread ->
+                            DisableSelection {
+                                ThreadChip(
+                                    thread,
+                                    context.timestamps24h,
+                                    onClick = { callbacks.onOpenThread(thread.rootId, null) },
+                                    modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -214,22 +255,47 @@ internal fun MessageRow(
             }
         }
         menuAt?.let { at ->
-            YapContextMenu(
-                offset = at,
-                items = messageMenuActions(surface, own, item.text.isNotEmpty()).map { action ->
-                    action?.let {
-                        ContextMenuItem(
-                            it.icon(),
-                            it.label(),
-                            danger = it.danger,
-                            trailing = if (it.soon) ({ SoonChip() }) else null,
-                            onClick = { perform(it) },
-                        )
-                    }
-                },
-                onDismiss = { menuAt = null },
+            YapContextMenu(offset = at, items = menuItems(menuActions, ::perform), onDismiss = { menuAt = null })
+        }
+    }
+}
+
+/** The entries of a message's menu, its popup or its sheet: [actions] with their icons and labels; null divides. */
+@Composable
+private fun menuItems(actions: List<MessageAction?>, perform: (MessageAction) -> Unit): List<ContextMenuItem?> =
+    actions.map { action ->
+        action?.let {
+            ContextMenuItem(
+                it.icon(),
+                it.label(),
+                danger = it.danger,
+                trailing = if (it.soon) ({ SoonChip() }) else null,
+                onClick = { perform(it) },
             )
         }
+    }
+
+/** The top of a message's action sheet: who wrote it and when, which a follow-up message shows only on hover. */
+@Composable
+private fun ActionSheetHeader(name: String, timestamp: Instant, use24h: Boolean) {
+    val colors = yapColors
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BasicText(
+            name,
+            style = yapType.bodyMdMedium.copy(color = colors.textStrong),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        BasicText(
+            groupStampText(timestamp, use24h),
+            style = yapType.bodyXs.copy(color = colors.textMuted),
+            maxLines = 1,
+        )
     }
 }
 
@@ -349,6 +415,40 @@ private fun MessageAction.label(): String = stringResource(
         MessageAction.Delete -> Res.string.msg_action_delete
     },
 )
+
+/**
+ * The link under the finger when a touch press began on a message: the message's text records it, and a long-press
+ * on a link leads the message's action sheet with the link's own actions.
+ */
+internal class PressedLink {
+    var url: String? = null
+}
+
+/** The [PressedLink] of the message row around this text; null outside one. */
+internal val LocalPressedLink = staticCompositionLocalOf<PressedLink?> { null }
+
+/**
+ * Calls [onLongPress] on a touch long-press anywhere on the message, its links, name and chips included. The press is
+ * not consumed, so a tap still reaches them, and a scroll cancels it; once it fires the rest of the gesture is
+ * consumed before the children see it, so the one under the finger takes no click on release. [pressedLink] is
+ * cleared as the press begins, before the text under it records its link.
+ */
+private fun Modifier.onTouchLongPress(pressedLink: PressedLink, onLongPress: () -> Unit): Modifier =
+    pointerInput(pressedLink) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            pressedLink.url = null
+            // The children see this press first and may consume it (a link, a name): wait it out, so only a later
+            // consumption (a scroll) cancels the long-press.
+            awaitPointerEvent(PointerEventPass.Main)
+            if (down.type != PointerType.Touch || awaitLongPressOrCancellation(down.id) == null) return@awaitEachGesture
+            onLongPress()
+            do {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                event.changes.forEach { it.consume() }
+            } while (event.changes.any { it.pressed })
+        }
+    }
 
 /**
  * Calls [onPress] with the pointer position on a right-click that nothing below consumed. It runs in

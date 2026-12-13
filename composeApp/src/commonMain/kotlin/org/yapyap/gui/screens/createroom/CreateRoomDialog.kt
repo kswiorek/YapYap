@@ -24,11 +24,12 @@ import compose.icons.fontawesomeicons.solid.Plus
 import compose.icons.fontawesomeicons.solid.Times
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.AccountPickRow
-import org.yapyap.gui.components.ScrimOverlay
+import org.yapyap.gui.components.LocalWidthClass
+import org.yapyap.gui.components.WidthClass
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
-import org.yapyap.gui.components.YapDialogCard
 import org.yapyap.gui.components.YapIconButton
+import org.yapyap.gui.components.YapModal
 import org.yapyap.gui.components.YapTextField
 import org.yapyap.gui.screens.shell.accountRoleText
 import org.yapyap.gui.theme.yapColors
@@ -70,72 +71,73 @@ fun CreateRoomDialog(
         else others.filter { it.displayName.contains(query, ignoreCase = true) }
     }
     val canCreate = selected.isNotEmpty() && !creating
+    val compact = LocalWidthClass.current == WidthClass.Compact
     fun create() {
         if (canCreate) onCreate(name.trim(), selected)
     }
-    ScrimOverlay(
+    YapModal(
         onDismiss = onDismiss,
-        maxContentWidth = DIALOG_MAX_WIDTH,
+        maxWidth = DIALOG_MAX_WIDTH,
         onConfirm = ::create,
         confirmEnabled = canCreate,
     ) {
-        YapDialogCard {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                BasicText(
-                    stringResource(Res.string.create_title),
-                    style = yapType.headingXl.copy(color = colors.textStrong),
-                    modifier = Modifier.weight(1f),
-                )
-                YapIconButton(
-                    FontAwesomeIcons.Solid.Times,
-                    stringResource(Res.string.desc_close),
-                    onDismiss,
-                    size = 16.dp,
-                    tint = colors.textMuted,
-                    padding = 4.dp,
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-            YapTextField(name, { name = it }, placeholder = stringResource(Res.string.create_name_hint))
-            Spacer(Modifier.height(8.dp))
-            YapTextField(query, { query = it }, placeholder = stringResource(Res.string.create_search_hint))
-            if (filtered.isEmpty()) {
-                BasicText(
-                    if (others.isEmpty()) stringResource(Res.string.create_empty_roster)
-                    else stringResource(Res.string.create_no_match, query),
-                    style = yapType.bodySm.copy(color = colors.textMuted),
-                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
-                )
-            }
-            LazyColumn(Modifier.fillMaxWidth().height(ROSTER_HEIGHT).padding(top = 8.dp)) {
-                items(filtered, key = { it.accountId.id }) { account ->
-                    val isSelected = account.accountId in selected
-                    AccountPickRow(
-                        account = account,
-                        selected = isSelected,
-                        onClick = {
-                            selected = if (isSelected) selected - account.accountId else selected + account.accountId
-                        },
-                        subtitle = accountRoleText(account.role),
-                    )
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                YapButton(
-                    stringResource(Res.string.common_cancel),
-                    onClick = onDismiss,
-                    variant = YapButtonVariant.Secondary,
-                    icon = FontAwesomeIcons.Solid.Times,
-                )
-                Spacer(Modifier.width(8.dp))
-                YapButton(
-                    stringResource(Res.string.common_create),
-                    onClick = ::create,
-                    enabled = canCreate,
-                    icon = FontAwesomeIcons.Solid.Plus,
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            BasicText(
+                stringResource(Res.string.create_title),
+                style = yapType.headingXl.copy(color = colors.textStrong),
+                modifier = Modifier.weight(1f),
+            )
+            YapIconButton(
+                FontAwesomeIcons.Solid.Times,
+                stringResource(Res.string.desc_close),
+                onDismiss,
+                size = 16.dp,
+                tint = colors.textMuted,
+                padding = 4.dp,
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        YapTextField(name, { name = it }, placeholder = stringResource(Res.string.create_name_hint))
+        Spacer(Modifier.height(8.dp))
+        YapTextField(query, { query = it }, placeholder = stringResource(Res.string.create_search_hint))
+        if (filtered.isEmpty()) {
+            BasicText(
+                if (others.isEmpty()) stringResource(Res.string.create_empty_roster)
+                else stringResource(Res.string.create_no_match, query),
+                style = yapType.bodySm.copy(color = colors.textMuted),
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
+            )
+        }
+        // A full screen (Compact) gives the roster the room the buttons leave.
+        val rosterHeight = if (compact) Modifier.weight(1f) else Modifier.height(ROSTER_HEIGHT)
+        LazyColumn(Modifier.fillMaxWidth().then(rosterHeight).padding(top = 8.dp)) {
+            items(filtered, key = { it.accountId.id }) { account ->
+                val isSelected = account.accountId in selected
+                AccountPickRow(
+                    account = account,
+                    selected = isSelected,
+                    onClick = {
+                        selected = if (isSelected) selected - account.accountId else selected + account.accountId
+                    },
+                    subtitle = accountRoleText(account.role),
                 )
             }
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            YapButton(
+                stringResource(Res.string.common_cancel),
+                onClick = onDismiss,
+                variant = YapButtonVariant.Secondary,
+                icon = FontAwesomeIcons.Solid.Times,
+            )
+            Spacer(Modifier.width(8.dp))
+            YapButton(
+                stringResource(Res.string.common_create),
+                onClick = ::create,
+                enabled = canCreate,
+                icon = FontAwesomeIcons.Solid.Plus,
+            )
         }
     }
 }

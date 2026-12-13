@@ -22,11 +22,13 @@
             android:supportsRtl="true"
             android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <!-- Compose follows a rotation, a resize or a keyboard change in place, so the GUI keeps its state (the open
-             room, scroll positions, drafts) instead of being rebuilt. -->
+             room, scroll positions, drafts) instead of being rebuilt. adjustResize: the window neither pans nor
+             resizes for the soft keyboard; Compose gets its inset and pads the app above it. -->
         <activity
                 android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
                 android:exported="true"
-                android:name=".MainActivity">
+                android:name=".MainActivity"
+                android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
 

@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -11,12 +12,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,20 +37,28 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Regular
 import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.regular.Smile
+import compose.icons.fontawesomeicons.solid.PaperPlane
 import compose.icons.fontawesomeicons.solid.Plus
 import compose.icons.fontawesomeicons.solid.Times
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.gui.components.LocalOpenSheet
+import org.yapyap.gui.components.LocalWidthClass
+import org.yapyap.gui.components.WidthClass
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.components.isConfirmKeyPress
 import org.yapyap.gui.composer.ComposerEdit
 import org.yapyap.gui.composer.ComposerSuggestion
+import org.yapyap.gui.composer.Emoji
+import org.yapyap.gui.composer.EmojiPicker
 import org.yapyap.gui.composer.EmojiPickerPopup
 import org.yapyap.gui.composer.MentionCandidate
 import org.yapyap.gui.composer.RoomCandidate
@@ -59,6 +70,7 @@ import org.yapyap.gui.composer.suggestionsFor
 import org.yapyap.gui.mentions.LocalReferenceNames
 import org.yapyap.gui.mentions.ReferenceTransformation
 import org.yapyap.gui.mentions.keepReferencesWhole
+import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -66,25 +78,35 @@ import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.chat_composer_hint
 import yapyap.composeapp.generated.resources.desc_attach
 import yapyap.composeapp.generated.resources.desc_emoji_picker
+import yapyap.composeapp.generated.resources.desc_send
 import yapyap.composeapp.generated.resources.reply_cancel
 import yapyap.composeapp.generated.resources.reply_replying_to
 
 /** How far past [ChatComposer]'s `maxBytes` the field still takes input, so an over-long paste shows its count in red. */
 private const val OVERFLOW_SLACK_BYTES = 512
 
+/** The emoji sheet on a Compact window is at most this tall (a sheet stops at 85 % of the window anyway). */
+private val EmojiSheetHeight = 420.dp
+
 /** One line of the composer: the buttons fill this height so their icons centre on the first line. */
 private val LineHeight = 24.dp
 
-/** The composer's icon glyphs: the attach and emoji buttons, and the reply bar's dismiss. */
+/** On touch the buttons are touch targets, and the input is as tall so its first line centres on them. */
+private val TouchTarget = 48.dp
+
+/** The composer's icon glyphs: the attach, emoji and send buttons, and the reply bar's dismiss. */
 private val IconSize = 18.dp
+private val TouchIconSize = 20.dp
 private val ReplyIconSize = 12.dp
 
 /**
  * The message input with its attach and emoji buttons and byte counter. [onSend] fires on Enter (or
- * Ctrl/Cmd+Enter when [sendWithEnter] is off); Shift+Enter inserts a newline.
+ * Ctrl/Cmd+Enter when [sendWithEnter] is off); Shift+Enter inserts a newline. On touch the soft keyboard's
+ * Enter adds a newline and a send button sends; it is lit while there is text or [hasAttachments].
  *
  * Typing `@`, `#` or `:xx` at a word start opens an autocomplete popup over [members], [rooms] or the
- * emoji table; while it is open Up/Down/Enter/Tab/Esc drive it and Enter never sends.
+ * emoji table; while it is open Up/Down/Enter/Tab/Esc drive it and Enter never sends. The emoji
+ * picker is a popup above the composer, and a sheet on a Compact window.
  */
 @Composable
 fun ChatComposer(
@@ -102,8 +124,15 @@ fun ChatComposer(
     /** The message being replied to: a bar shows above the input, and Esc in the input calls [onCancelReply]. */
     reply: ReplyTarget? = null,
     onCancelReply: () -> Unit = {},
+    /** Files wait in the attach tray: the touch send button is lit without text. */
+    hasAttachments: Boolean = false,
 ) {
     val colors = yapColors
+    val touch = touchInput()
+    val compact = LocalWidthClass.current == WidthClass.Compact
+    val openSheet = LocalOpenSheet.current
+    val buttonSize = if (touch) TouchTarget else LineHeight
+    val iconSize = if (touch) TouchIconSize else IconSize
     var field by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
     // The parent owns the text (draft restore, clear after send); the cursor is only known here.
     if (field.text != value) field = TextFieldValue(value, TextRange(value.length))
@@ -142,26 +171,49 @@ fun ChatComposer(
         apply(applySuggestion(field.text, field.selection.start, query, suggestion))
     }
 
+    fun insertEmoji(emoji: Emoji) {
+        apply(insertText(field.text, field.selection.start, field.selection.end, emoji.char))
+        focus.requestFocus()
+    }
+    val currentInsertEmoji by rememberUpdatedState(::insertEmoji)
+
+    fun toggleEmoji() {
+        if (!compact) {
+            pickerOpen = !pickerOpen
+            return
+        }
+        openSheet { dismiss ->
+            EmojiPicker(
+                onPick = {
+                    dismiss()
+                    currentInsertEmoji(it)
+                },
+                focusSearch = false,
+                modifier = Modifier.fillMaxWidth().heightIn(max = EmojiSheetHeight).fillMaxHeight(),
+            )
+        }
+    }
+
     val topRadius = if (reply == null) YapRadius.sm else 0.dp
     val inputShape = RoundedCornerShape(topRadius, topRadius, YapRadius.sm, YapRadius.sm)
     Box(modifier) {
         Column {
-            reply?.let { ReplyBar(it, onCancelReply) }
+            reply?.let { ReplyBar(it, onCancelReply, if (touch) TouchTarget else LineHeight) }
             Row(
                 Modifier.fillMaxWidth()
                     .clip(inputShape)
                     .background(colors.bgSurface)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = if (touch) 0.dp else 12.dp, vertical = if (touch) 0.dp else 8.dp),
                 verticalAlignment = Alignment.Bottom,
             ) {
                 YapIconButton(
                     FontAwesomeIcons.Solid.Plus,
                     stringResource(Res.string.desc_attach),
                     onAttach,
-                    Modifier.padding(end = 8.dp).size(LineHeight),
-                    size = IconSize,
+                    Modifier.padding(end = if (touch) 0.dp else 8.dp).size(buttonSize),
+                    size = iconSize,
                     tint = colors.textMuted,
-                    padding = (LineHeight - IconSize) / 2,
+                    padding = (buttonSize - iconSize) / 2,
                 )
                 BasicTextField(
                     value = field,
@@ -173,7 +225,8 @@ fun ChatComposer(
                         }
                     },
                     visualTransformation = references,
-                    modifier = Modifier.weight(1f).heightIn(min = LineHeight, max = 160.dp)
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    modifier = Modifier.weight(1f).heightIn(min = buttonSize, max = 160.dp)
                         .focusRequester(focus)
                         .onPreviewKeyEvent { ev ->
                             // Key-down only: press and release would both act. Numpad Enter is its own key.
@@ -226,12 +279,23 @@ fun ChatComposer(
                 YapIconButton(
                     FontAwesomeIcons.Regular.Smile,
                     stringResource(Res.string.desc_emoji_picker),
-                    { pickerOpen = !pickerOpen },
-                    Modifier.padding(start = 8.dp).size(LineHeight),
-                    size = IconSize,
+                    ::toggleEmoji,
+                    Modifier.padding(start = if (touch) 0.dp else 8.dp).size(buttonSize),
+                    size = iconSize,
                     tint = if (pickerOpen) colors.textStrong else colors.textMuted,
-                    padding = (LineHeight - IconSize) / 2,
+                    padding = (buttonSize - iconSize) / 2,
                 )
+                if (touch) {
+                    YapIconButton(
+                        FontAwesomeIcons.Solid.PaperPlane,
+                        stringResource(Res.string.desc_send),
+                        onSend,
+                        Modifier.size(buttonSize),
+                        size = iconSize,
+                        tint = if (field.text.isNotBlank() || hasAttachments) colors.brand else colors.textMuted,
+                        padding = (buttonSize - iconSize) / 2,
+                    )
+                }
             }
         }
         if (suggestions.isNotEmpty()) {
@@ -240,9 +304,8 @@ fun ChatComposer(
         if (pickerOpen) {
             EmojiPickerPopup(
                 onPick = {
-                    apply(insertText(field.text, field.selection.start, field.selection.end, it.char))
                     pickerOpen = false
-                    focus.requestFocus()
+                    insertEmoji(it)
                 },
                 onDismiss = {
                     pickerOpen = false
@@ -253,9 +316,9 @@ fun ChatComposer(
     }
 }
 
-/** The strip above the input while replying: who is quoted, and an X to drop the reply. */
+/** The strip above the input while replying: who is quoted, and an X ([buttonSize] square) to drop the reply. */
 @Composable
-private fun ReplyBar(target: ReplyTarget, onCancel: () -> Unit) {
+private fun ReplyBar(target: ReplyTarget, onCancel: () -> Unit, buttonSize: Dp) {
     val colors = yapColors
     Row(
         Modifier.fillMaxWidth()
@@ -275,10 +338,10 @@ private fun ReplyBar(target: ReplyTarget, onCancel: () -> Unit) {
             FontAwesomeIcons.Solid.Times,
             stringResource(Res.string.reply_cancel),
             onCancel,
-            Modifier.size(LineHeight),
+            Modifier.size(buttonSize),
             size = ReplyIconSize,
             tint = colors.textMuted,
-            padding = (LineHeight - ReplyIconSize) / 2,
+            padding = (buttonSize - ReplyIconSize) / 2,
         )
     }
 }

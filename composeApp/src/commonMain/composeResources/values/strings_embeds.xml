@@ -3,6 +3,7 @@
 <resources>
     <string name="embed_more">+%1$d more previews</string>
     <string name="embed_hide">Hide preview</string>
+    <string name="embed_hide_all">Hide link previews</string>
     <string name="desc_embed_image">Linked image</string>
     <string name="settings_text_images">Text &amp; images</string>
     <string name="settings_embeds">Show embeds and link previews</string>

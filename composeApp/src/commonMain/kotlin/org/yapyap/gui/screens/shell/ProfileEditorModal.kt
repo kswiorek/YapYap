@@ -31,12 +31,13 @@ import compose.icons.fontawesomeicons.solid.Times
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.capabilities.LocalCapabilities
 import org.yapyap.gui.components.Avatar
-import org.yapyap.gui.components.ScrimOverlay
+import org.yapyap.gui.components.LocalWidthClass
 import org.yapyap.gui.components.SoonChip
 import org.yapyap.gui.components.StubField
+import org.yapyap.gui.components.WidthClass
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
-import org.yapyap.gui.components.YapDialogCard
+import org.yapyap.gui.components.YapModal
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -58,6 +59,7 @@ import yapyap.composeapp.generated.resources.profile_pronouns
 import yapyap.composeapp.generated.resources.profile_pronouns_placeholder
 
 private val EDITOR_MAX_WIDTH = 602.dp
+private val EDITOR_MAX_HEIGHT = 640.dp
 private val BANNER_HEIGHT = 100.dp
 private val AVATAR_SIZE = 80.dp
 
@@ -69,71 +71,75 @@ private val AVATAR_SIZE = 80.dp
 fun ProfileEditorModal(local: AccountView, onDismiss: () -> Unit) {
     val colors = yapColors
     val editable = LocalCapabilities.current.profileEditing
-    ScrimOverlay(onDismiss = onDismiss, maxContentWidth = EDITOR_MAX_WIDTH) {
-        YapDialogCard(Modifier.heightIn(max = 640.dp)) {
-            BasicText(
-                stringResource(Res.string.profile_editor_title),
-                style = yapType.headingLg.copy(color = colors.textStrong),
-            )
-            Column(
-                Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(top = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Box {
-                    BannerSlot(showSoon = !editable)
-                    Box(Modifier.padding(start = 16.dp, top = BANNER_HEIGHT - AVATAR_SIZE / 2)) {
-                        Avatar(local.accountId, local.displayName, size = AVATAR_SIZE)
-                    }
-                }
-                Row(
-                    Modifier.padding(start = AVATAR_SIZE + 32.dp).height(AVATAR_SIZE / 2 - 16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    BasicText(
-                        stringResource(Res.string.profile_avatar_change),
-                        style = yapType.bodySmMedium.copy(color = colors.textMuted),
-                    )
-                    if (!editable) {
-                        Spacer(Modifier.width(8.dp))
-                        SoonChip()
-                    }
-                }
-                Field(stringResource(Res.string.profile_display_name), soon = false) {
-                    StubField(stringResource(Res.string.profile_display_name), text = local.displayName)
-                    BasicText(
-                        stringResource(Res.string.profile_display_name_note),
-                        style = yapType.bodyXs.copy(color = colors.textMuted),
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
-                }
-                Field(stringResource(Res.string.profile_bio), soon = !editable) {
-                    StubField(stringResource(Res.string.profile_bio_placeholder))
-                }
-                Field(stringResource(Res.string.profile_pronouns), soon = !editable) {
-                    StubField(stringResource(Res.string.profile_pronouns_placeholder))
-                }
-                Field(stringResource(Res.string.profile_links), soon = !editable) {
-                    StubField(stringResource(Res.string.profile_links_placeholder))
+    // A card stops growing at its maximum height; a full screen (Compact) is as tall as the window.
+    val compact = LocalWidthClass.current == WidthClass.Compact
+    YapModal(
+        onDismiss = onDismiss,
+        maxWidth = EDITOR_MAX_WIDTH,
+        modifier = if (compact) Modifier else Modifier.heightIn(max = EDITOR_MAX_HEIGHT),
+    ) {
+        BasicText(
+            stringResource(Res.string.profile_editor_title),
+            style = yapType.headingLg.copy(color = colors.textStrong),
+        )
+        Column(
+            Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(top = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Box {
+                BannerSlot(showSoon = !editable)
+                Box(Modifier.padding(start = 16.dp, top = BANNER_HEIGHT - AVATAR_SIZE / 2)) {
+                    Avatar(local.accountId, local.displayName, size = AVATAR_SIZE)
                 }
             }
             Row(
-                Modifier.fillMaxWidth().padding(top = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                Modifier.padding(start = AVATAR_SIZE + 32.dp).height(AVATAR_SIZE / 2 - 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                YapButton(
-                    stringResource(Res.string.common_cancel),
-                    onDismiss,
-                    variant = YapButtonVariant.Secondary,
-                    icon = FontAwesomeIcons.Solid.Times,
+                BasicText(
+                    stringResource(Res.string.profile_avatar_change),
+                    style = yapType.bodySmMedium.copy(color = colors.textMuted),
                 )
-                YapButton(
-                    stringResource(Res.string.common_save),
-                    onClick = {},
-                    enabled = editable,
-                    icon = FontAwesomeIcons.Solid.Check,
+                if (!editable) {
+                    Spacer(Modifier.width(8.dp))
+                    SoonChip()
+                }
+            }
+            Field(stringResource(Res.string.profile_display_name), soon = false) {
+                StubField(stringResource(Res.string.profile_display_name), text = local.displayName)
+                BasicText(
+                    stringResource(Res.string.profile_display_name_note),
+                    style = yapType.bodyXs.copy(color = colors.textMuted),
+                    modifier = Modifier.padding(top = 4.dp),
                 )
             }
+            Field(stringResource(Res.string.profile_bio), soon = !editable) {
+                StubField(stringResource(Res.string.profile_bio_placeholder))
+            }
+            Field(stringResource(Res.string.profile_pronouns), soon = !editable) {
+                StubField(stringResource(Res.string.profile_pronouns_placeholder))
+            }
+            Field(stringResource(Res.string.profile_links), soon = !editable) {
+                StubField(stringResource(Res.string.profile_links_placeholder))
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(top = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            YapButton(
+                stringResource(Res.string.common_cancel),
+                onDismiss,
+                variant = YapButtonVariant.Secondary,
+                icon = FontAwesomeIcons.Solid.Times,
+            )
+            YapButton(
+                stringResource(Res.string.common_save),
+                onClick = {},
+                enabled = editable,
+                icon = FontAwesomeIcons.Solid.Check,
+            )
         }
     }
 }

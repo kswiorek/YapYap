@@ -63,6 +63,7 @@ kotlin {
             implementation(libs.compose.runtime)
             implementation(libs.compose.foundation)
             implementation(libs.compose.material3)
+            implementation(libs.navigationevent.compose)
             implementation(libs.compose.ui)
             implementation(libs.compose.components.resources)
             implementation(libs.compose.uiToolingPreview)
@@ -188,15 +189,23 @@ val checkComposeStringValues = tasks.register("checkComposeStringValues") {
     notCompatibleWithConfigurationCache("Reads the string files directly on execution")
     doLast {
         val pattern = Regex("""<(string|item)\b[^>]*name="([^"]+)"[^>]*>(.*?)</\1>""", RegexOption.DOT_MATCHES_ALL)
-        val bad = file("src/commonMain/composeResources/values").listFiles { it: File -> it.extension == "xml" }
+        val values = file("src/commonMain/composeResources/values").listFiles { it: File -> it.extension == "xml" }
             .orEmpty()
             .flatMap { values -> pattern.findAll(values.readText()).toList() }
+        val multiline = values
             .filter { it.groupValues[3].contains('\n') || it.groupValues[3] != it.groupValues[3].trim() }
             .map { it.groupValues[2] }
-        if (bad.isNotEmpty()) {
+        if (multiline.isNotEmpty()) {
             throw GradleException(
                 "String resource values must be single-line (newlines render as blank lines): " +
-                        bad.joinToString(", "),
+                        multiline.joinToString(", "),
+            )
+        }
+        val escapedPercent = values.filter { "%%" in it.groupValues[3] }.map { it.groupValues[2] }
+        if (escapedPercent.isNotEmpty()) {
+            throw GradleException(
+                "String resource values write a percent sign as a single % (Compose shows %% as is): " +
+                        escapedPercent.joinToString(", "),
             )
         }
     }

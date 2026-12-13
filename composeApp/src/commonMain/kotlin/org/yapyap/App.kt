@@ -2,15 +2,19 @@ package org.yapyap
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -31,7 +35,9 @@ import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.capabilities.Capabilities
 import org.yapyap.gui.capabilities.LocalCapabilities
+import org.yapyap.gui.components.LocalWidthClass
 import org.yapyap.gui.components.ToastHost
+import org.yapyap.gui.components.WidthClass
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapLogo
@@ -123,53 +129,62 @@ fun WithUiZoom(prefs: UiPreferences, content: @Composable () -> Unit) {
 private fun AppRoot(session: YapSession, orch: Orchestrator, state: OrchestratorState) {
     // Global overlay: reset/start failures must be visible in every state,
     // not just Running (MainShell is not composed elsewhere).
-    Box(Modifier.fillMaxSize()) {
-        when (state) {
-            OrchestratorState.Created -> SplashScreen()
-            OrchestratorState.Starting -> {
-                val progress by orch.bootProgress.collectAsState()
-                BootSplash(progress)
-            }
+    // The app draws edge to edge on Android: the padding keeps it clear of the status and navigation bars, a display
+    // cutout and the soft keyboard (none of them on the desktop). The keyboard shrinks the whole app, so the composer,
+    // a dialog's field and a sheet sit above it; the manifest's adjustResize hands its inset to Compose.
+    BoxWithConstraints(
+        Modifier.fillMaxSize()
+            .background(yapColors.bgApp)
+            .windowInsetsPadding(WindowInsets.safeDrawing),
+    ) {
+        CompositionLocalProvider(LocalWidthClass provides WidthClass.of(maxWidth)) {
+            when (state) {
+                OrchestratorState.Created -> SplashScreen()
+                OrchestratorState.Starting -> {
+                    val progress by orch.bootProgress.collectAsState()
+                    BootSplash(progress)
+                }
 
-            OrchestratorState.SetupRequired -> SetupScreen(session)
-            OrchestratorState.Running -> {
-                val runtime = remember(orch) { runGuarded { orch.runtime() } }
-                val transportStatus by orch.transportStatus.collectAsState()
-                val directLinkStatus by orch.directLinkStatus.collectAsState()
-                runtime.fold(
-                    onSuccess = { MainShell(session, it, transportStatus, directLinkStatus) },
-                    onFailure = { FailureScreen(session, it) },
+                OrchestratorState.SetupRequired -> SetupScreen(session)
+                OrchestratorState.Running -> {
+                    val runtime = remember(orch) { runGuarded { orch.runtime() } }
+                    val transportStatus by orch.transportStatus.collectAsState()
+                    val directLinkStatus by orch.directLinkStatus.collectAsState()
+                    runtime.fold(
+                        onSuccess = { MainShell(session, it, transportStatus, directLinkStatus) },
+                        onFailure = { FailureScreen(session, it) },
+                    )
+                }
+
+                is OrchestratorState.ResetRequired -> ResetScreen(session, state.reason, state.details)
+                is OrchestratorState.Failed -> FailureScreen(session, state.cause)
+                OrchestratorState.Stopping -> SplashScreen(stringResource(Res.string.splash_stopping))
+                OrchestratorState.Stopped -> StoppedScreen(session)
+            }
+            val toast by session.toast.collectAsState()
+            // Toasts dismiss themselves after a few seconds; clicking dismisses sooner.
+            LaunchedEffect(toast?.atMillis) {
+                val shown = toast ?: return@LaunchedEffect
+                delay(TOAST_HOLD)
+                if (session.toast.value?.atMillis == shown.atMillis) session.clearToast()
+            }
+            // The recovery key is staged by SetupController and survives the setup → shell
+            // navigation. Above content, below toasts.
+            val pendingKey by session.pendingRecoveryKey.collectAsState()
+            val keyCopiedMsg = stringResource(Res.string.toast_key_copied)
+            pendingKey?.let { key ->
+                RecoveryKeyModal(
+                    recoveryKey = key,
+                    onAcknowledge = { session.acknowledgeRecoveryKey() },
+                    onCopied = { session.showToast(keyCopiedMsg, ToastKind.Success) },
                 )
             }
-
-            is OrchestratorState.ResetRequired -> ResetScreen(session, state.reason, state.details)
-            is OrchestratorState.Failed -> FailureScreen(session, state.cause)
-            OrchestratorState.Stopping -> SplashScreen(stringResource(Res.string.splash_stopping))
-            OrchestratorState.Stopped -> StoppedScreen(session)
-        }
-        val toast by session.toast.collectAsState()
-        // Toasts dismiss themselves after a few seconds; clicking dismisses sooner.
-        LaunchedEffect(toast?.atMillis) {
-            val shown = toast ?: return@LaunchedEffect
-            delay(TOAST_HOLD)
-            if (session.toast.value?.atMillis == shown.atMillis) session.clearToast()
-        }
-        // The recovery key is staged by SetupController and survives the setup → shell
-        // navigation. Above content, below toasts.
-        val pendingKey by session.pendingRecoveryKey.collectAsState()
-        val keyCopiedMsg = stringResource(Res.string.toast_key_copied)
-        pendingKey?.let { key ->
-            RecoveryKeyModal(
-                recoveryKey = key,
-                onAcknowledge = { session.acknowledgeRecoveryKey() },
-                onCopied = { session.showToast(keyCopiedMsg, ToastKind.Success) },
+            ToastHost(
+                toast,
+                onDismiss = { session.clearToast() },
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
             )
         }
-        ToastHost(
-            toast,
-            onDismiss = { session.clearToast() },
-            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
-        )
     }
 }
 

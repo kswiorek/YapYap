@@ -22,9 +22,10 @@ import org.yapyap.gui.theme.yapColors
  * open and the panel sizes itself once. An overlay Box lives in the main window, so
  * window-relative sizing stays live and resizing keeps working.
  *
- * `onDismiss == null` means explicit-dismiss only (recovery key): no scrim-click
- * or Esc dismissal. Key handling uses the tunnel phase, so Esc reaches the scrim
- * from any focused child — no focus bookkeeping needed.
+ * `onDismiss == null` means explicit-dismiss only (recovery key): no scrim-click,
+ * Esc or back dismissal. Key handling uses the tunnel phase, so Esc reaches the scrim
+ * from any focused child — no focus bookkeeping needed. A back event (Android's back,
+ * Esc from outside the overlay) dismisses too, and goes nowhere else while it is shown.
  *
  * Sizing: cards get an EXPLICIT width (`min(window − 32, maxContentWidth)`).
  * `fillMaxWidth() + widthIn(max)` does NOT cap — the fill's min-width wins and the
@@ -42,16 +43,12 @@ fun ScrimOverlay(
     confirmEnabled: Boolean = true,
     content: @Composable () -> Unit,
 ) {
+    BackPressHandler { onDismiss?.invoke() }
     BoxWithConstraints(
         modifier.fillMaxSize()
             .background(yapColors.scrim)
-            .then(
-                if (onDismiss != null) {
-                    Modifier.clickable(interactionSource = null, indication = null) { onDismiss() }
-                } else {
-                    Modifier
-                },
-            )
+            // A scrim tap dismisses, or does nothing: it never reaches the screen beneath.
+            .clickable(interactionSource = null, indication = null) { onDismiss?.invoke() }
             .onEnterConfirm(enabled = onConfirm != null && confirmEnabled) { onConfirm?.invoke() }
             .onPreviewKeyEvent { ev ->
                 if (onDismiss != null && ev.key == Key.Escape) {

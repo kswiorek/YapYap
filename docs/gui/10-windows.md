@@ -49,6 +49,12 @@ Reference: the live Discord client (screenshots in `assets/screens/`, geometry f
 
 - No custom title bar. Respect `safeDrawing` (notch, status bar) and `ime` insets.
 - The app draws its own 56 dp top app bar inside the safe area.
+- On a Compact window (< 600 dp; [`02`](02-layout-and-adaptive.md) §2) the dialogs built on `YapModal` fill the
+  window instead of floating: the QR invite (W5), the quick switcher (W6), create room (W7), the profile editor and
+  sponsor; settings (W8) too, pushing a section as W9. The recovery key (W4) and confirm dialogs stay cards. Back
+  (Android's, and Esc on the desktop) closes what Esc closes; an overlay that Esc leaves open swallows it.
+- As built (mobile plan Phase 5): the shell is padded by the system bars and the display cutout; the keyboard
+  (`ime`) is Phase 6.
 
 ---
 

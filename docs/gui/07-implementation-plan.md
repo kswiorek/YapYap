@@ -289,9 +289,10 @@ and masked links) so the embed extractor distinguishes by node type; fallback if
 doesn't separate them cleanly: mark via the sentinel pre-transform. Links inside code
 never embed.
 
-**Receiver-side suppression — X on the card (hover-revealed on desktop) and `Hide
-preview` in the message context menu (touch); same action, persisted as local per-device
-display state in `UiPreferences` (`embeds.dismissed`):**
+**Receiver-side suppression — X on the card (hover-revealed on desktop) and `Hide link
+previews` in the message's long-press sheet (touch; it hides all of the message's previews);
+the same dismissal, persisted as local per-device display state in `UiPreferences`
+(`embeds.dismissed`):**
 
 - Key: `(messageId, linkIndex)` — per-embed, multi-link safe.
 - Bounded LRU set (~512 entries) — embeds render only for visible messages, so this is
@@ -319,15 +320,15 @@ force-disabled; honest loading/failed/offline states; no fake thumbnails or anim
 
 ## 8. Milestones
 
-Status (1 December 2026):
+Status (13 December 2026):
 
-| Milestone | State                                                                                                                                                                                                                                      |
-|-----------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| M1        | Done.                                                                                                                                                                                                                                      |
-| M2        | Done.                                                                                                                                                                                                                                      |
-| M3        | Done except the Voice room stub (W29, left for the A/V work). Beyond the plan: replies and threads are real (§10.12), search is real over the whole history.                                                                                 |
-| M4        | Desktop notification sound and taskbar badge done; packaging targets exist; Android/iOS compile. Open: the compact/mobile shell (drawer, bottom nav, sheets, long-press), syntax highlighting, the two-orchestrator integration test (§9). |
-| M5        | Done, plus attachments ([`11-files-and-embeds.md`](11-files-and-embeds.md)).                                                                                                                                                               |
+| Milestone | State                                                                                                                                                                                                                                                                                                                                             |
+|-----------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| M1        | Done.                                                                                                                                                                                                                                                                                                                                             |
+| M2        | Done.                                                                                                                                                                                                                                                                                                                                             |
+| M3        | Done except the Voice room stub (W29, left for the A/V work). Beyond the plan: replies and threads are real (§10.12), search is real over the whole history.                                                                                                                                                                                      |
+| M4        | Done except the optional syntax highlighting and the two-orchestrator integration test (§9). Desktop notification sound and taskbar badge; packaging targets; Android/iOS compile; the Compact and Medium shell (mobile plan Phase 5); touch: long-press sheets, 48 dp targets, soft keyboard (Phase 6).                                          |
+| M5        | Done, plus attachments ([`11-files-and-embeds.md`](11-files-and-embeds.md)).                                                                                                                                                                                                                                                                      |
 
 **M1 — Bring-up.**
 Theme in place; `YapSession` + platform entry points (desktop/Android/iOS); custom title bar

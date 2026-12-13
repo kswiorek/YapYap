@@ -1,7 +1,7 @@
 ## Resources
 
 Compose Multiplatform string resources. This file merges the Gradle lint task (composeApp/build.gradle.kts) with the
-.editorconfig rule that keeps formatters from undoing it.
+.editorconfig rule that keeps formatters from undoing it, and the task's rule for percent signs.
 
 ### Single-line Compose string resource values
 
@@ -21,4 +21,23 @@ Evidence:
 
 ```xml
 <string name="app_title">YapYap</string>  <!-- value on one line, no wrapping or padding newlines -->
+```
+
+### A percent sign is a single `%`
+
+Write a literal percent sign as `%`, never Android's escaped `%%`: Compose Multiplatform's `stringResource` substitutes
+only the `%1$s`/`%1$d` placeholders and shows `%%` as is. `checkComposeStringValues` also fails the build naming any
+value that contains `%%`.
+
+Sources: code, CI config · confidence 90.
+Evidence:
+
+- "Connecting to Tor… 67%%" showed on the phone and the desktop; `transport_connecting`,
+  `transport_recovering_progress`, `files_state_downloading` and `call_volume_percent` were fixed in mobile plan
+  Phase 6 (the roadmap's debt item).
+- composeApp/build.gradle.kts: `checkComposeStringValues` throws a `GradleException` listing keys whose value contains
+  `%%`; checked by putting one back.
+
+```xml
+<string name="call_volume_percent">%1$d %</string>  <!-- not %1$d %% -->
 ```

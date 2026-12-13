@@ -1,6 +1,7 @@
 package org.yapyap.gui.screens.shell
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -14,9 +15,14 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import org.yapyap.gui.session.runGuarded
 import org.yapyap.gui.theme.yapColors
 
 /**
@@ -72,5 +78,32 @@ internal fun MessagePane(
             overlay()
         }
         bottom()
+    }
+}
+
+/**
+ * Scrolls a message list to its very end. Scrolling to the last row alone shows that row's top, and the newest
+ * group can be taller than the list: a run of messages from one author, or any group once the soft keyboard has
+ * made the list short.
+ */
+internal suspend fun LazyListState.scrollToEnd() {
+    runGuarded {
+        scrollToItem(maxOf(0, layoutInfo.totalItemsCount - 1))
+        val last = layoutInfo.visibleItemsInfo.lastOrNull() ?: return@runGuarded
+        val hidden = last.offset + last.size - layoutInfo.viewportEndOffset
+        if (hidden > 0) scrollBy(hidden.toFloat())
+    }
+}
+
+/**
+ * A message list that showed its end keeps showing it when it gets shorter: the soft keyboard opening, the window
+ * shrinking. The list keeps its first row otherwise, which hides the newest messages. [followsEnd] is asked on each
+ * size change: whether the list showed its end before, and that end is the present.
+ */
+@Composable
+internal fun KeepEndOnResize(listState: LazyListState, followsEnd: () -> Boolean) {
+    val follows by rememberUpdatedState(followsEnd)
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.layoutInfo.viewportSize.height }.collect { if (follows()) listState.scrollToEnd() }
     }
 }

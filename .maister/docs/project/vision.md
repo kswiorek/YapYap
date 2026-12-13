@@ -16,8 +16,8 @@ large file transfers, and all communication — including group chats — is end
   embedded Tor + WebRTC transports; X3DH + Double Ratchet E2EE
 - **Platform reality**: desktop JVM works end-to-end; the core runs on Android (onboarding, messages and files
   with a desktop over Tor), in the background either always on (a foreground service) or syncing periodically, as
-  the user picks, with message notifications; the remaining mobile behaviors (phone layout, file pickers, calls) are
-  explicitly "not done" and iOS
+  the user picks, with message notifications, and the shell fits a phone and works by touch; the remaining mobile
+  behaviors (file pickers, calls) are explicitly "not done" and iOS
   only compiles (`docs/guide.md` §8)
 
 ## Purpose

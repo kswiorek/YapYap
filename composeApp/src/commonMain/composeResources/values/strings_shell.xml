@@ -65,7 +65,7 @@
     <string name="call_unmute_for_me">Unmute for me</string>
     <string name="call_user_volume">User volume</string>
     <string name="call_stream_volume">Stream volume</string>
-    <string name="call_volume_percent">%1$d %%</string>
+    <string name="call_volume_percent">%1$d %</string>
     <string name="call_muted_for_me">Muted for you</string>
     <string name="call_calling">Calling…</string>
     <string name="call_in_progress">In call</string>
@@ -94,4 +94,9 @@
     <string name="call_share_screen">Screen</string>
     <string name="call_share_window">Window</string>
     <string name="call_share_cancel">Cancel</string>
+    <!-- Compact shell (phones): top app bar, drawer and bottom navigation -->
+    <string name="desc_open_menu">Open menu</string>
+    <string name="desc_find_room">Find a conversation</string>
+    <string name="nav_chats">Chats</string>
+    <string name="nav_you">You</string>
 </resources>

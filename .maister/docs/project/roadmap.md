@@ -37,7 +37,10 @@
   activity in a foreground service (started again at boot), and messages notify on Android and open their room.
   Phase 4 done 2026-12-13: the background mode is a setting (always on, or periodic sync through WorkManager), and
   phones don't relay for others unless their user opts in; the always-on battery cost is still to be measured on a
-  phone (a TODO in the plan)
+  phone (a TODO in the plan). Phase 5 done 2026-12-13: the shell adapts to the window's width class (a phone gets a
+  top bar, bottom navigation, a drawer, sheets and system back; a narrow tablet the rail beside one pane). Phase 6
+  done 2026-12-13: touch works (a long-press sheet for a message's actions, 48 dp targets, a send button, the emoji
+  picker as a sheet) and the app shrinks above the soft keyboard with the chat kept at its newest message
 
 ### Medium Priority (from project analysis; not yet owner-prioritized)
 
@@ -54,12 +57,9 @@
 - [ ] **Flaky import-concurrency test** — `prepare_runsAtMostMaxConcurrentImportsAtATime` races two concurrent
   imports of identical contents onto one store path; fix the sources' contents or let `importCopy` treat a lost move
   as another import of the same bytes winning (TODO in the test)
-- [ ] **`%%` shown literally in GUI strings** — Compose resources' formatter substitutes only `%1$d`/`%1$s`
-  placeholders and does not unescape Android-style `%%`, so the banner reads "Connecting to Tor… 14%%" (on every
-  platform). Affected: `transport_connecting` and `transport_recovering_progress` (`strings.xml`),
-  `files_state_downloading` (`strings_files_settings.xml`), `call_volume_percent` (`strings_shell.xml`). Fix: a single
-  `%` in those values, and have `checkComposeStringValues` refuse `%%` so it does not come back (found in mobile
-  Phase 4)
+- [x] **`%%` shown literally in GUI strings** — Compose resources' formatter substitutes only `%1$d`/`%1$s`
+  placeholders and does not unescape Android-style `%%`, so the banner read "Connecting to Tor… 14%%". Fixed in
+  mobile Phase 6: the four values write a single `%`, and `checkComposeStringValues` refuses `%%`
 - [ ] **ArchitectureTest `knownDebt` list** — only-shrinks by design; keep shrinking it
 - [ ] **Dangling items** — unused `spaces` table; WebRTC health is done (session repair and reachability,
   `docs/webrtc-health.md`)

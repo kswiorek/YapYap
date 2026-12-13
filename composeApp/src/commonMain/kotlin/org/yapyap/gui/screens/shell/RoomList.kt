@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
@@ -35,7 +37,9 @@ import compose.icons.fontawesomeicons.solid.VolumeUp
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.Avatar
+import org.yapyap.gui.components.LocalWidthClass
 import org.yapyap.gui.components.StatusDot
+import org.yapyap.gui.components.WidthClass
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapIconButton
@@ -66,7 +70,12 @@ import yapyap.composeapp.generated.resources.roomlist_sent_file
 private const val PREVIEW_MAX_CHARS = 80
 private const val SEARCH_FIELD_BG_ALPHA = 0.4f
 
-/** The room list pane: search entry, header with a new-room button, and one row per room. */
+/** A room row on a Compact window (a phone): a touch-sized row with a larger avatar and text. */
+private val COMPACT_ROW_HEIGHT = 64.dp
+private val COMPACT_AVATAR = 40.dp
+private val AVATAR = 32.dp
+
+/** The room list pane: search entry, header with a new-room button, and one row per room; touch-sized on Compact. */
 @Composable
 fun RoomList(
     items: List<RoomListItem>,
@@ -81,6 +90,7 @@ fun RoomList(
     liveCallRooms: Set<RoomId> = emptySet(),
 ) {
     val colors = yapColors
+    val compact = LocalWidthClass.current == WidthClass.Compact
     // Fills the pane: fixed search and section header, weight(1f) list.
     Column(
         modifier.fillMaxSize().background(colors.bgApp).padding(horizontal = 8.dp),
@@ -93,7 +103,7 @@ fun RoomList(
                 .clip(RoundedCornerShape(YapRadius.sm))
                 .background(colors.bgApp.copy(alpha = SEARCH_FIELD_BG_ALPHA))
                 .clickable { onFind() }
-                .padding(horizontal = 12.dp, vertical = 9.dp),
+                .padding(horizontal = 12.dp, vertical = if (compact) 14.dp else 9.dp),
         ) {
             BasicText(
                 stringResource(Res.string.roomlist_search_hint),
@@ -115,7 +125,7 @@ fun RoomList(
                 onNewRoom,
                 size = 16.dp,
                 tint = colors.textMuted,
-                padding = 4.dp,
+                padding = if (compact) 16.dp else 4.dp,
             )
         }
         if (items.isEmpty()) {
@@ -141,6 +151,7 @@ fun RoomList(
                         localId = localId,
                         availability = availability,
                         onClick = { onSelect(item.details.roomId) },
+                        compact = compact,
                     )
                 }
             }
@@ -156,8 +167,10 @@ private fun RoomRow(
     localId: AccountId?,
     availability: Map<AccountId, AvailabilityLabel>,
     onClick: () -> Unit,
+    compact: Boolean,
 ) {
     val colors = yapColors
+    val avatar = if (compact) COMPACT_AVATAR else AVATAR
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
     val bg = when {
@@ -169,6 +182,7 @@ private fun RoomRow(
     Row(
         Modifier
             .fillMaxWidth()
+            .heightIn(min = if (compact) COMPACT_ROW_HEIGHT else 0.dp)
             .clip(RoundedCornerShape(YapRadius.sm))
             .background(bg)
             .clickable(interactionSource = interaction, indication = null) { onClick() }
@@ -183,19 +197,19 @@ private fun RoomRow(
         val otherId = item.details.members.firstOrNull { it.accountId != localId }?.accountId
             ?: item.details.members.firstOrNull()?.accountId
         if (isGroup || otherId == null) {
-            GroupAvatar(item.title)
+            GroupAvatar(item.title, avatar)
         } else {
             Box {
-                Avatar(otherId, item.title, size = 32.dp)
+                Avatar(otherId, item.title, size = avatar)
                 val online = availability[otherId]?.let { it == AvailabilityLabel.ONLINE }
                 StatusDot(online, Modifier.align(Alignment.BottomEnd).size(12.dp))
             }
         }
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(if (compact) 12.dp else 8.dp))
         Column(Modifier.weight(1f)) {
             BasicText(
                 item.title,
-                style = yapType.bodySmMedium.copy(
+                style = (if (compact) yapType.bodyMdMedium else yapType.bodySmMedium).copy(
                     color = when {
                         item.muted -> colors.textMuted
                         item.unread || selected -> colors.textStrong
@@ -227,7 +241,7 @@ private fun RoomRow(
             }
             BasicText(
                 previewText.take(PREVIEW_MAX_CHARS),
-                style = yapType.bodyXs.copy(
+                style = (if (compact) yapType.bodySm else yapType.bodyXs).copy(
                     color = if (item.unread) colors.textDefault else colors.textMuted,
                 ),
                 maxLines = 1,
@@ -257,10 +271,10 @@ private fun RoomRow(
 }
 
 @Composable
-private fun GroupAvatar(name: String) {
+private fun GroupAvatar(name: String, size: Dp) {
     val first = name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "#"
     Box(
-        Modifier.size(32.dp).clip(CircleShape).background(yapColors.bgAccent),
+        Modifier.size(size).clip(CircleShape).background(yapColors.bgAccent),
         contentAlignment = Alignment.Center,
     ) {
         BasicText(first, style = yapType.bodySmMedium.copy(color = yapColors.textStrong))

@@ -27,8 +27,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
-import org.yapyap.gui.components.ScrimOverlay
-import org.yapyap.gui.components.YapDialogCard
+import org.yapyap.gui.components.YapModal
 import org.yapyap.gui.components.YapTextField
 import org.yapyap.gui.components.isConfirmKeyPress
 import org.yapyap.gui.state.RoomListItem
@@ -64,51 +63,51 @@ fun QuickSwitcher(
     val index = requestedIndex.coerceIn(0, (filtered.size - 1).coerceAtLeast(0))
     val searchFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { searchFocus.requestFocus() }
-    ScrimOverlay(onDismiss = onClose, maxContentWidth = SWITCHER_MAX_WIDTH) {
-        YapDialogCard(
-            Modifier.onPreviewKeyEvent { ev ->
-                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                when {
-                    ev.key == Key.DirectionDown -> {
-                        requestedIndex = (index + 1).coerceAtMost(filtered.size - 1); true
-                    }
-
-                    ev.key == Key.DirectionUp -> {
-                        requestedIndex = (index - 1).coerceAtLeast(0); true
-                    }
-
-                    isConfirmKeyPress(ev.key) -> {
-                        filtered.getOrNull(index)?.let { onOpen(it.details.roomId) }; true
-                    }
-
-                    else -> false
+    YapModal(
+        onDismiss = onClose,
+        maxWidth = SWITCHER_MAX_WIDTH,
+        modifier = Modifier.onPreviewKeyEvent { ev ->
+            if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            when {
+                ev.key == Key.DirectionDown -> {
+                    requestedIndex = (index + 1).coerceAtMost(filtered.size - 1); true
                 }
-            },
-        ) {
-            BasicText(
-                stringResource(Res.string.switcher_title),
-                style = yapType.bodyMd.copy(color = colors.textDefault),
-            )
-            YapTextField(
-                query,
-                { query = it; requestedIndex = 0 },
-                placeholder = stringResource(Res.string.switcher_hint),
-                modifier = Modifier.padding(top = 8.dp).focusRequester(searchFocus),
-            )
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = RESULT_LIST_MAX_HEIGHT).padding(top = 8.dp)) {
-                itemsIndexed(filtered, key = { _, it -> roomKey(it.details.roomId) }) { i, item ->
-                    BasicText(
-                        item.title,
-                        style = yapType.bodyMd.copy(
-                            color = if (i == index) colors.textStrong else colors.textSubtle,
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                            .clip(RoundedCornerShape(YapRadius.sm))
-                            .background(if (i == index) colors.modActive else Color.Transparent)
-                            .clickable { onOpen(item.details.roomId) }
-                            .padding(horizontal = 12.dp, vertical = 9.dp),
-                    )
+
+                ev.key == Key.DirectionUp -> {
+                    requestedIndex = (index - 1).coerceAtLeast(0); true
                 }
+
+                isConfirmKeyPress(ev.key) -> {
+                    filtered.getOrNull(index)?.let { onOpen(it.details.roomId) }; true
+                }
+
+                else -> false
+            }
+        },
+    ) {
+        BasicText(
+            stringResource(Res.string.switcher_title),
+            style = yapType.bodyMd.copy(color = colors.textDefault),
+        )
+        YapTextField(
+            query,
+            { query = it; requestedIndex = 0 },
+            placeholder = stringResource(Res.string.switcher_hint),
+            modifier = Modifier.padding(top = 8.dp).focusRequester(searchFocus),
+        )
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max = RESULT_LIST_MAX_HEIGHT).padding(top = 8.dp)) {
+            itemsIndexed(filtered, key = { _, it -> roomKey(it.details.roomId) }) { i, item ->
+                BasicText(
+                    item.title,
+                    style = yapType.bodyMd.copy(
+                        color = if (i == index) colors.textStrong else colors.textSubtle,
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(YapRadius.sm))
+                        .background(if (i == index) colors.modActive else Color.Transparent)
+                        .clickable { onOpen(item.details.roomId) }
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                )
             }
         }
     }

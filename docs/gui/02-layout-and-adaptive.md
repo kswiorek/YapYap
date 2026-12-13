@@ -67,8 +67,13 @@ breakpoint tokens 640 / 1024 / 1280):
 |--------------|------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | **Compact**  | `< 600 dp`       | One pane. Rail + room list live in a **drawer**; chat is a screen. Bottom navigation bar with 4 destinations. Member list and profile open as **bottom sheets**. |
 | **Medium**   | `600 – 1023 dp`  | Rail + **one** pane. Room list and chat swap in a navigation stack; a back affordance appears in the header. Right panel is an overlay sheet.                    |
-| **Expanded** | `1024 – 1439 dp` | Rail + room list + chat. Right panel is an **overlay** over chat, opened from the header button.                                                                 |
-| **Wide**     | `≥ 1440 dp`      | Rail + room list + chat + **docked** right panel (default on for 1:1 rooms, opt-in for groups).                                                                  |
+| **Expanded** | `1024 – 1149 dp` | Rail + room list + chat. Right panel is an **overlay** over chat, opened from the header button.                                                                 |
+| **Wide**     | `≥ 1150 dp`      | Rail + room list + chat + **docked** right panel (default on for 1:1 rooms, opt-in for groups).                                                                  |
+
+**As built** (`components/WidthClass.kt`, mobile plan Phase 5): Wide starts at **1150 dp**, not 1440. That is
+where the side panel already docked before the classes existed, so the default 1280 × 800 desktop window keeps its
+docked panel; the chat still gets ≥ 400 dp beside a 300 dp panel. The docked panel is on by default for every room,
+not only 1:1 rooms. The class is measured after the interface zoom.
 
 Extra rules:
 
@@ -79,10 +84,9 @@ Extra rules:
 
 ### What collapses, in order
 
-1. Right panel docks → overlays (1440 → 1200)
-2. Right panel disappears behind a header button (1200 → 1024)
-3. Chat and room list stop being side-by-side (1024 → 600)
-4. Rail becomes a drawer, bottom nav appears, sheets replace panels (< 600)
+1. Right panel docks → overlays, behind a header button (below 1150; authored as 1440 → 1200 → 1024)
+2. Chat and room list stop being side-by-side (1024 → 600)
+3. Rail becomes a drawer, bottom nav appears, sheets replace panels (< 600)
 
 ---
 
@@ -109,6 +113,30 @@ Extra rules:
   does not exist — use a newline button or just allow multiline with a send FAB.
 - Swipe-back pops the chat screen; the drawer edge-swipe opens the rail.
 - Safe areas: `WindowInsets.safeDrawing` on the shell, `ime` on the composer.
+
+**As built** (mobile plan Phase 5, `screens/shell/CompactShell.kt`): the top bar holds the menu (the drawer), the
+app name and find (the quick switcher). The bottom navigation has four destinations: **Chats** (the room list),
+**Friends**, **Inbox** and **You**; You opens a sheet with the account, Edit profile and Settings, the desktop user
+panel's content. The drawer holds the rail's entries (Home, Friends, Inbox, New room, Sponsor a device). Members and
+profiles are a bottom sheet; search, pinned messages and threads cover the chat. Back (Android's, or Esc on the
+desktop) pops the chat; the drawer opens from its button only. The edge swipe is not built, by decision: Android's
+gesture navigation takes back from both screen edges, so a drawer swipe would fight it.
+
+**As built, touch** (mobile plan Phase 6). Sizes follow the width class: on Compact the room rows are 64 dp with
+40 dp avatars, the chat header is 56 dp with 48 dp icon targets (back, call, search, members, and a More sheet for
+threads, pinned and leaving), and the settings nav rows are 48 dp. Behaviour follows the input (`touchInput()`,
+`gui/platform/TouchInput.kt`: Android and iOS):
+
+- A long-press on a message opens its actions as a bottom sheet (`components/YapActionList.kt`, opened through the
+  shell's `LocalOpenSheet`), under the author and time: on a link, Open link and Copy link come first; then the
+  message's own actions; then "Hide link previews" when it shows any. Messages are not text-selectable on touch
+  (Copy text is in the sheet); a code block's copy button is always shown.
+- The composer has a send button and 48 dp buttons; the soft keyboard's Enter adds a newline. The emoji picker is a
+  sheet on Compact and the popup elsewhere. Mention and room autocomplete sit above the composer, so above the keyboard.
+- Insets: the activity is edge-to-edge with `adjustResize`, and `AppRoot` pads by `WindowInsets.safeDrawing`, which
+  includes the keyboard, so the whole shell shrinks above it. A message list that showed its newest message keeps
+  showing it when the keyboard opens (`KeepEndOnResize` in `MessagePane.kt`).
+- Settings hide Keybinds, "Send with Enter" and push-to-talk. A sheet is at most 640 dp wide and centred on a tablet.
 
 ---
 

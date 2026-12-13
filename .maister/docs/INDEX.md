@@ -252,7 +252,10 @@ gates, GUI module uses default visibility.
 
 Single responsibility, reusability, composability, clear interface, encapsulation, consistent naming, local state,
 minimal props, documentation, Yap-prefixed design system with variant enums (YapButton/YapTheme/yapColors; variants as
-small enums, not boolean flags).
+small enums, not boolean flags), back through BackPressHandler (Android's back and the desktop's unconsumed Esc; the
+last composed, enabled handler wins; ScrimOverlay registers one), covering layers swallow taps (the empty-clickable
+idiom), action menus built once as ContextMenuItem lists: a YapContextMenu popup for a pointer, a YapActionList sheet
+through the shell's LocalOpenSheet for touch.
 
 #### State (`standards/frontend/state.md`)
 
@@ -262,8 +265,9 @@ toasts/state — never thrown into composition.
 
 #### Resources (`standards/frontend/resources.md`)
 
-Single-line Compose string resource values (newlines render as blank lines in CMP); enforced by the
-checkComposeStringValues Gradle task wired into check, with .editorconfig keeping formatters from re-wrapping.
+Single-line Compose string resource values (newlines render as blank lines in CMP) and a percent sign written as a
+single `%` (CMP shows `%%` as is); enforced by the checkComposeStringValues Gradle task wired into check, with
+.editorconfig keeping formatters from re-wrapping.
 
 #### Accessibility (`standards/frontend/accessibility.md`)
 
@@ -273,7 +277,10 @@ heading structure, focus management.
 #### Responsive Design (`standards/frontend/responsive.md`)
 
 Mobile-first, standard breakpoints, fluid layouts, relative units, cross-device testing, touch-friendly targets, mobile
-performance, readable typography, content priority.
+performance, readable typography, content priority. Project application: layout follows `LocalWidthClass`
+(Compact/Medium/Expanded/Wide, the only width breakpoints) and dialogs are built on YapModal (full screen on Compact);
+behaviour that depends on the input (long-press, send button, selection, hover, keyboard-only settings) asks
+`touchInput()`, sizes ask the width class, and touch targets are at least 48 dp.
 
 ### Backend Standards
 
@@ -427,10 +434,14 @@ overrides them.**
 **Last Generated**: 2026-11-25 — standards-discover Phase 8 (153 standards applied from discovery findings in
 config/code/docs/external analysis; three new categories added — architecture/, protocol/, build/; web-only baseline
 files backend/api.md and frontend/css.md pruned; INDEX regenerated)
-**Last Updated**: 2026-12-13 — mobile plan phase 4: the background mode (always on or periodic, WorkManager in
-tech-stack, the workers in architecture); phones opt out of relaying (vision, roadmap); per-device-type defaults in
-`wiring/runtimeDefaultsFor` (config and limits). Phase 3: `YapYapApplication` owns the session and builds the factory, so
-`:androidApp` depends on `:composeApp` only (GUI boundary, tech-stack); the node service and Android resources in
-`composeApp` (architecture). Phase 2: the core runs on Android (SQLCipher for Android, `jvmCommonMain`, device tests);
-`FileAppLogger` (logging); platform naming and the per-platform factory constructor (composition root)
+**Last Updated**: 2026-12-13 — mobile plan phase 6: touch and the soft keyboard (roadmap, vision; the `%%`
+strings debt closed); frontend standards for input-dependent behaviour (responsive), action menus as popup or sheet
+(components) and the single `%` (resources). Phase 5: navigationevent-compose for back (tech-stack); frontend standards
+for back handling and tap-swallowing layers (components) and width classes with YapModal (responsive). Phase 4: the
+background mode (always on or periodic, WorkManager in tech-stack, the workers in architecture); phones opt out of
+relaying (vision, roadmap); per-device-type defaults in `wiring/runtimeDefaultsFor` (config and limits). Phase 3:
+`YapYapApplication` owns the session and builds the factory, so `:androidApp` depends on `:composeApp` only (GUI
+boundary, tech-stack); the node service and Android resources in `composeApp` (architecture). Phase 2: the core runs on
+Android (SQLCipher for Android, `jvmCommonMain`, device tests); `FileAppLogger` (logging); platform naming and the
+per-platform factory constructor (composition root)
 **Maintained by**: Documentation Manager skill

@@ -1,12 +1,11 @@
 # Mobile — implementation plan
 
 Status: planned 2026-12-13; Phase 1 (build bring-up), Phase 1b (Gradle 9, AGP 9, the Android app module),
-Phase 2 (the core on Android), Phase 3 (background service and notifications) and Phase 4 (background mode setting,
-periodic sync, relay opt-out; the battery measurement is still to do) done.
-This is
-how the codebase gets from "the Android and iOS targets compile" to a usable Android app (messaging, files, voice
-calls), with iOS outlined for later. Each phase is its own change that leaves the app working, and is meant to be
-executed in a **fresh session** from this file alone.
+Phase 2 (the core on Android), Phase 3 (background service and notifications), Phase 4 (background mode setting,
+periodic sync, relay opt-out; the battery measurement is still to do), Phase 5 (the Compact and Medium shell) and
+Phase 6 (touch and the soft keyboard) done. This is how the codebase gets from "the Android and iOS targets compile"
+to a usable Android app (messaging, files, voice calls), with iOS outlined for later. Each phase is its own change
+that leaves the app working, and is meant to be executed in a **fresh session** from this file alone.
 
 Session-start prompt (paste it, with N filled in):
 
@@ -23,8 +22,8 @@ Session-start prompt (paste it, with N filled in):
 | 2     | Android core platform and first message                   | done    | 2026-12-13     |
 | 3     | Process lifecycle, always-on service and notifications    | done    | 2026-12-13     |
 | 4     | Periodic-sync mode, background setting, battery and relay | done    | 2026-12-13; battery measurement left (TODO in Phase 4) |
-| 5     | Compact and Medium shell: navigation and layout           | planned |                |
-| 6     | Compact shell: touch and input polish                     | planned |                |
+| 5     | Compact and Medium shell: navigation and layout           | done    | 2026-12-13     |
+| 6     | Compact shell: touch and input polish                     | done    | 2026-12-13     |
 | 7     | Android files, sharing and QR scanning                    | planned |                |
 | 8     | Android voice calls                                       | planned |                |
 | 9     | Android release hardening and docs                        | planned |                |
@@ -75,6 +74,15 @@ needs 2 and 5; Phase 8 needs 3.
   code; `adb shell input text` types (`%s` for a space). The soft keyboard's Enter adds a newline in the composer;
   hide the keyboard (`input keyevent 4`) and send with `adb shell input keyboard keyevent 66`. A debug build allows
   `adb shell run-as org.yapyap` to read the app's files.
+- **Driving the desktop app.** The session is Wayland and has no xdotool, so run the app in a rootful Xwayland
+  window: `Xwayland :99 -geometry 1400x900 -decorate`, then `env -u WAYLAND_DISPLAY DISPLAY=:99 YAPYAP_X11=1
+  ./gradlew :composeApp:run --args="--data-dir <scratch> --loopback --keyring-ns <ns>"`. With no window manager a
+  script can resize the window (`XMoveResizeWindow`) and click and type through XTEST (`libX11`/`libXtst` from
+  Python's `ctypes`); `import -display :99 -window root shot.png` takes a screenshot. Two loopback instances on that
+  display share its clipboard, so one can paste the other's invite code. With two windows and no window manager,
+  give the one to drive the input focus (`XRaiseWindow`, `XSetInputFocus`) or its clicks are lost; raising a window
+  reorders `XQueryTree`'s list, so find it by id. Afterwards delete the data directories and
+  `secret-tool clear service org.yapyap.<ns>`.
 - **IDE.** A sync with Android enabled needs an IDE that knows AGP 9.5: the owner's Android Studio 2026.2.3 does;
   IntelliJ IDEA 2026.2.3's Android plugin knows AGP only up to 9.1.0 and refuses the sync. Without an SDK configured,
   IntelliJ syncs the desktop and core as before.
@@ -82,8 +90,10 @@ needs 2 and 5; Phase 8 needs 3.
   x86_64. Start one headless with `~/Android/Sdk/emulator/emulator -avd yapyap_tablet -no-window -no-audio
   -no-boot-anim -no-snapshot-save` (drop `-no-window` to see it). The emulator must be ≥ 37.3: 36.6.11 segfaulted at
   boot on this machine. adb is `~/Android/Sdk/platform-tools/adb`; `adb root` works on these images.
-- **Test on the tablet AVD until the compact shell lands** (phases 5–6). The desktop shell needs about 772 dp of
-  width (rail 72 + room list 300 + chat ≥ 400), so it is unusable on a phone before then.
+- **Phones and tablets.** Since Phase 5 the shell fits a phone (Compact) as well as a tablet, so `yapyap_phone` or
+  a real phone works for GUI checks. The tablet AVD covers Medium (portrait, 800 dp) and Wide (landscape, 1280 dp);
+  `adb shell wm size 1080x2340` and `wm density 420` turn it into a phone-sized screen (`wm size reset`,
+  `wm density reset` after). Two devices on one adb need `-s <serial>` (or `ANDROID_SERIAL`).
 - **Two-node checks** pair a desktop instance (the `.run` configurations, e.g. `Desktop app`) with the emulator.
   The emulator reaches the host's Tor network like any device; both sides use real Tor.
 - **Same-change docs.** Each phase ends by updating this file's status table, `docs/guide.md` §8 and any doc whose
@@ -135,11 +145,30 @@ needs 2 and 5; Phase 8 needs 3.
   on Running and stops it in every other settled state; `BootReceiver` starts it on `BOOT_COMPLETED` and
   `MY_PACKAGE_REPLACED`, and the service then starts the session. The manifest also asks for `INTERNET` and `ACCESS_NETWORK_STATE` and turns backup off
   (`allowBackup="false"`, `res/xml/data_extraction_rules.xml` excludes everything).
-- The composer has no send button on touch: the soft keyboard's Enter adds a newline (Phase 6).
-- The shell has desktop layouts only: `MainShell.kt` (814 lines) switches docked/overlaid right panel at
-  `WIDE_BREAKPOINT` = 1150 dp. `SettingsModal.kt` already goes full-screen below 600 dp wide or 600 dp high.
-  The compact shell is specified in `docs/gui/02-layout-and-adaptive.md` §2–3 and `docs/gui/10-windows.md` (Mobile),
-  and listed as open in `docs/gui/07-implementation-plan.md` M4.
+- Touch (Phase 6): input-dependent behaviour asks `touchInput()` (`gui/platform/TouchInput.kt`, true on Android
+  and iOS), sizes ask the width class. A long-press on a message opens its actions as a bottom sheet
+  (`components/YapActionList.kt` in a sheet the shell hosts, opened through `LocalOpenSheet`); right-click is the
+  desktop's (`screens/shell/SecondaryClick.kt`, common). The composer has a send button (the keyboard's Enter adds a
+  newline), and the emoji picker is a sheet on Compact. Messages are not selectable on touch. Settings hide Keybinds,
+  "Send with Enter" and push-to-talk. Not touch-ready yet: the attachment's hover panel and a playing video's
+  controls (Phase 7), the call tiles' hover controls (Phase 8).
+- The shell picks its layout by `WidthClass` (Phase 5; `components/WidthClass.kt`, measured at `AppRoot` after the
+  interface zoom and provided as `LocalWidthClass`): Compact < 600 dp, Medium < 1024, Expanded < 1150, Wide. Compact
+  (`screens/shell/CompactShell.kt`): a 56 dp top bar (menu, title, find), the room list, Friends or the inbox above a
+  bottom navigation bar (Chats, Friends, Inbox, You); the chat is a pushed screen; the rail is a drawer; You, members
+  and profiles are bottom sheets (`components/YapBottomSheet.kt`); search, pinned and threads cover the chat. Medium:
+  the rail beside one pane, the chat stacked over the room list with a back arrow in its header. Expanded and Wide
+  are the desktop layouts. Dialogs that use `components/YapModal.kt` (create room, quick switcher, profile editor,
+  sponsor, the invite overlay) and settings fill a Compact window; the recovery-key modal stays a card.
+- Back: `components/BackPressHandler.kt` wraps navigationevent-compose's `NavigationBackHandler` (system and
+  predictive back on Android, Esc on the desktop); the last one composed and enabled wins. Every `ScrimOverlay` takes
+  back (it dismisses, or swallows it when the overlay has no dismiss), settings pop a pushed pane first, and the
+  stacked shell walks outwards: the panel over the chat, the chat, the Compact inbox, Friends. The drawer opens from
+  its button only (no edge swipe, by decision in Phase 6), and the predictive-back gesture has no preview
+  animation.
+- Insets: the activity is edge-to-edge with `windowSoftInputMode="adjustResize"`, and `AppRoot` pads by
+  `WindowInsets.safeDrawing` (system bars, cutout and the keyboard), so the app shrinks above the keyboard. A message
+  list at its newest message stays there when it shrinks (`KeepEndOnResize`, `screens/shell/MessagePane.kt`).
 - `NotificationSink.notify(roomId, title, body, silent)`: Android posts one notification per room (tag = room id)
   on the `messages` channel, and a tap sends an `OPEN_ROOM` intent that `openRoomFrom` turns into
   `YapSession.openRoom`; the shell opens `roomToOpen`. Android-only resources (notification icon, channel names) live
@@ -184,7 +213,9 @@ needs 2 and 5; Phase 8 needs 3.
   `composeApp/src/iosMain/kotlin/org/yapyap/MainViewController.kt`, and under
   `composeApp/src/commonMain/kotlin/org/yapyap/gui/`: `session/{YapSession,NotificationSink,DataDir,
   BackgroundModeChoice}.kt`, `prefs/UiPreferences.kt` (`BackgroundMode`),
-  `platform/LocalFiles.kt`, `screens/shell/MainShell.kt`, `screens/settings/SettingsModal.kt`,
+  `platform/{LocalFiles,TouchInput}.kt`, `screens/shell/{MainShell,CompactShell,ChatHeader,ChatComposer,
+  MessageRow,MessagePane,SecondaryClick}.kt`, `composer/EmojiPicker.kt`, `screens/settings/SettingsModal.kt`,
+  `components/{WidthClass,BackPressHandler,YapModal,YapBottomSheet,YapActionList,ScrimOverlay}.kt`,
   `capabilities/Capabilities.kt`.
 - Tests: `core/src/androidHostTest/.../PlatformTestFixtures.android.kt`, `core/src/androidDeviceTest/`,
   `core/src/jvmTest/.../ArchitectureTest.kt`,
@@ -702,6 +733,56 @@ a build showing the setup screens before that.
 
 **Docs.** `docs/gui/07-implementation-plan.md` M4 status; `02` if a recommendation changed in practice.
 
+**Outcome (2026-12-13).**
+
+- **Width classes** (`components/WidthClass.kt`): Compact < 600 dp, Medium 600–1023, Expanded 1024–1149, Wide
+  ≥ 1150. Wide starts at 1150, not the 1440 of `02` §2: that is where the old `WIDE_BREAKPOINT` docked the side
+  panel, so the default 1280 dp desktop window keeps its docked panel and Expanded and Wide look as before. `AppRoot`
+  measures the window after the interface zoom and provides `LocalWidthClass`; `MainShell` switches on it.
+- **Compact** (`screens/shell/CompactShell.kt`). The root is a 56 dp top bar (menu, app name, find, which opens the
+  quick switcher) over the room list, with a bottom navigation bar: Chats, Friends, Inbox and You. Friends and the
+  inbox (`InboxPage`, the popout's content) replace the list in place; You opens a sheet with the account, Edit
+  profile and Settings (the desktop user panel). The drawer holds the rail: Home, Friends, Inbox, New room, Sponsor
+  a device. A chat is a pushed screen whose header has a back arrow, the search as an icon (no search field) and no
+  close button. Members and profiles open as a bottom sheet (`components/YapBottomSheet.kt`: drag the handle down to
+  dismiss); search, pinned messages and threads cover the chat and swallow its taps.
+- **Medium**: the rail beside one pane, the room list or the chat stacked over it with the same back arrow; the side
+  panel floats over the chat and the inbox is the popout, as on Expanded.
+- **Dialogs.** `components/YapModal.kt` is a scrim card on wider windows and fills a Compact window; create room
+  (whose roster then takes the free height), the quick switcher, the profile editor (no height cap), sponsor and
+  the invite overlay use it. Settings fill a Compact window (and one under 600 dp high, as before). The
+  recovery-key modal stays a card. Its buttons and the invite overlay's now wrap: on a phone they cut "Continue",
+  and on the desktop's 480 dp invite card "Done".
+- **Back** (`components/BackPressHandler.kt`) is navigationevent-compose 1.0.1
+  (`org.jetbrains.androidx.navigationevent`), the line Compose Multiplatform 1.10 is built on; CMP's own
+  `BackHandler` is deprecated for it. The same handler takes Android's back (and its predictive gesture, without a
+  preview) and the desktop's Esc, which the dispatcher sends when no key handler consumed it, so the existing Esc
+  handlers keep priority. Each `ScrimOverlay`, the lightbox, the inbox popout and the stream full view take back;
+  settings pop a pushed pane first; the stacked shell walks outwards (the panel over the chat, the chat, the Compact
+  inbox, Friends).
+- **Resizing** keeps the open room. The panel follows the class: it docks when the window grows to Wide and closes
+  when it shrinks out of it; a stacked chat opens without it; the drawer and the You sheet close when the window
+  leaves Compact.
+- **Insets:** `AppRoot` pads by the system bars and the display cutout (the activity is edge-to-edge). The keyboard
+  still pans the window (Phase 6).
+- **Checked on the Galaxy S25+** (Android 17; 411 dp wide, Compact) against `yapyap_tablet` over real Tor: the
+  phone ran genesis, the tablet joined with a new account (its invite code read off the screen and typed into the
+  phone's sponsor dialog with `adb shell input text`), the phone made a room and sent a message. Every destination
+  above, each sheet and full-screen panel, and back out of each (also through a dialog over a sheet). In landscape
+  the phone is Medium. On the tablet: landscape is Wide (1280 dp, the desktop layout with the docked panel), portrait
+  Medium (800 dp); set to 1080 × 2340 at 420 dpi it showed the newcomer's recovery-key modal and invite overlay at
+  phone width. Found and fixed on the way: the full-screen panel let taps through to the chat header under it.
+- **Checked on the desktop** in a nested display (see Ground rules) with two loopback instances, one onboarding the
+  other, a room and a message: the same window at 1280 (unchanged), 1100 (Expanded), 800 (Medium) and 480 dp
+  (Compact); Esc as back from the chat, the drawer, the You sheet and a settings pane; resizing with the room and the
+  members sheet open.
+- **Standards** (owner-approved): back goes through `BackPressHandler` and covering layers swallow taps
+  (`frontend/components.md`); layout follows `LocalWidthClass` and dialogs are `YapModal`s (`frontend/responsive.md`).
+- **Tests.** `check`: core `jvmTest` 1796, composeApp `jvmTest` 464 (`WidthClassTest`, the class boundaries).
+  Android host tests: core 1353, composeApp 324. The layouts and back paths have no UI tests (the GUI has none);
+  they were checked as above. The phone had no YapYap before and has none now (uninstalled); the tablet was cleared
+  and its display reset; the desktop profiles' data and keyring entries were deleted.
+
 ## Phase 6 — Compact shell: touch and input polish
 
 **Goal.** Full messaging flows work by touch.
@@ -712,12 +793,16 @@ a build showing the setup screens before that.
 **Steps.**
 
 1. Long-press opens a context sheet, in place of the hover toolbar and right-click (`SecondaryClick.android.kt`).
-   Hit targets ≥ 48 dp; 64–72 dp rows on Compact.
+   Hit targets ≥ 48 dp; 64–72 dp rows on Compact (Phase 5 left the room list rows and the chat header's icons at
+   their desktop size; the drawer rows are 48 dp). `02` §3's drawer edge swipe is not built: on Android it would
+   compete with the back gesture from the same edge, so decide whether it is wanted.
 2. Composer: `imePadding`, `WindowInsets.safeDrawing` on the shell, a send button with multiline input (no
-   Shift+Enter), the emoji picker as a sheet, autocomplete popups above the keyboard.
+   Shift+Enter), the emoji picker as a sheet, autocomplete popups above the keyboard. Phase 5 pads `AppRoot` by the
+   system bars and the cutout only and lets the keyboard pan the window; the composer needs `adjustResize` (or
+   `adjustNothing`) in the manifest with the IME inset handled in Compose.
 3. The message list stays at the bottom when the keyboard opens.
-4. The setup wizard and the recovery-key modal work on a phone. Push-to-talk and keyboard shortcuts are hidden on
-   touch.
+4. The setup wizard and the recovery-key modal work on a phone (Phase 5 made the modal's buttons wrap; check the
+   rest by touch). Push-to-talk and keyboard shortcuts are hidden on touch.
 
 **Exit.** On the phone AVD: set up, open a room, send with mentions, emoji and replies, use the message menu,
 search, and change settings, all by touch.
@@ -725,6 +810,51 @@ search, and change settings, all by touch.
 **Verify.** `./gradlew check`; the phone AVD; desktop unchanged.
 
 **Docs.** `docs/gui/07` M4 → done; `docs/gui/08` where touch changes readiness.
+
+**Outcome (2026-12-13).**
+
+- **Touch or not** (`gui/platform/TouchInput.kt`): `touchInput()` is true on Android and iOS. Behaviour that depends
+  on the input asks it; sizes ask the width class. So a tablet gets long-press and the send button in the desktop
+  layout, where Compose's 48 dp minimum touch target pads the small icon buttons.
+- **Message actions.** A long-press (touch only) opens a bottom sheet (`components/YapActionList.kt`) under the author
+  and time: Open link and Copy link first when the press was on a link (`LocalPressedLink`), then the message's
+  actions (the popup menu's, with their `Soon` chips), then "Hide link previews" when it shows any. The rest of the
+  press is consumed, so lifting the finger does not open the link. `MainShell` hosts the sheet (`LocalOpenSheet`), as
+  a `ScrimOverlay` covers only its parent. On the desktop the hover toolbar and right-click are unchanged;
+  `SecondaryClick.kt` is common now (`buttons.isSecondaryPressed`) and its three actuals are gone. Messages are not
+  selectable on touch, since selection would take the long-press: Copy text is in the sheet, and a code block's copy
+  button always shows.
+- **Compact sizes:** room rows 64 dp with 40 dp avatars; a 56 dp chat header with 48 dp targets (back, call, search,
+  members, and More, a sheet with threads, pinned and leave); 48 dp settings nav rows.
+- **Composer on touch:** a send button (brand-tinted when there is text or an attachment), 48 dp buttons, sentence
+  capitalisation; the keyboard's Enter adds a newline. The emoji picker (grid now `Adaptive`) is a sheet on Compact:
+  the keyboard drops while it is open and comes back with the emoji inserted. Autocomplete sits above the composer.
+- **Keyboard:** `adjustResize` in the manifest and `safeDrawing` at `AppRoot`. `KeepEndOnResize` keeps the chat and a
+  thread at the newest message when the keyboard opens. `LazyListState.scrollToEnd()` now reaches the end of the last
+  row: scrolling to the last row showed its top, which hid the newest messages whenever the newest group was taller
+  than the list (with the keyboard up, or on the desktop after a long run from one author).
+- **Hidden on touch:** the Keybinds tab, "Send with Enter", the input mode and push-to-talk rows.
+- **No drawer edge swipe**, by decision: Android's gesture navigation takes back from both screen edges.
+- **Found and fixed on the way:** "Connecting to Tor… 67%%": Compose's `stringResource` does not unescape `%%`, so
+  four strings now write `%`, and `checkComposeStringValues` refuses `%%` (the roadmap's debt item). The
+  recovery-key modal's scrim let taps through to the screen under it (a `ScrimOverlay` without a dismiss now
+  swallows them). A sheet spanned a tablet's whole width (now at most 640 dp, centred).
+- **Checked on the Galaxy S25+** (411 dp, Compact) with `yapyap_tablet` over real Tor, all by touch: genesis and the
+  recovery-key modal; the phone sponsored the tablet's new account from the drawer and made a room; a mention picked
+  above the keyboard, an emoji from the sheet, a reply from the long-press sheet; a link's long-press (no browser on
+  release); Hide link previews; an own message's sheet and its `Soon` toast; the header's More sheet; a thread made
+  from the sheet, with a reply; search and a result's sheet (Jump to message); Chat and Voice & Video settings; back
+  closes a sheet before the chat; with 14 new messages the list kept the newest above the keyboard. On the tablet at
+  1280 dp (Wide): the long-press sheet (centred) and the send button.
+- **Checked on the desktop** (nested display, two loopback instances, a room and messages): right-click opens the
+  message menu with the hover toolbar; the emoji popup (8 columns, footer); no send button; Keybinds still listed.
+- **Standards** (owner-approved): behaviour follows the input (`touchInput()`), sizes the width class
+  (`frontend/responsive.md`); action menus are one `ContextMenuItem` list shown as a popup or, on touch, a
+  `YapActionList` sheet through `LocalOpenSheet` (`frontend/components.md`); a percent sign is a single `%`
+  (`frontend/resources.md`).
+- **Tests.** `check`: core `jvmTest` 1796, composeApp `jvmTest` 464. Android host tests: core 1353, composeApp 324.
+  No UI tests (the GUI has none); checked as above. The phone has no YapYap again; the tablet was cleared and its
+  display reset; the desktop profiles' data and keyring entries were deleted.
 
 ## Phase 7 — Android files, sharing and QR scanning
 
@@ -739,7 +869,10 @@ search, and change settings, all by touch.
    returning `FileSource.ContentUri`; `openFile` through a `FileProvider` URI (declared in `androidApp`'s manifest)
    and `ACTION_VIEW`; `saveFileCopy` through `CreateDocument`; `fileDropTarget` stays a no-op. An activity-result
    bridge (launchers registered in `MainActivity`, a `CompletableDeferred`) that survives activity recreation.
-2. Check Coil, `AnimatedImage`, `VideoView`, `readImageSize` and `readVideoShape` on Android.
+2. Check Coil, `AnimatedImage`, `VideoView`, `readImageSize` and `readVideoShape` on Android. Give touch a path to
+   what hover shows (Phase 6 left these): the attachment's info panel and file actions (`MediaHoverPanel` in
+   `files/AttachmentView.kt`, shown only `if (hovered && !playing)`) and a playing video's controls
+   (`media/VideoPlayer.kt` shows them when hovered or paused).
 3. Receive `ACTION_SEND` / `ACTION_SEND_MULTIPLE`: pick a room, put the files in the attach tray.
 4. Optional: scan invite QR codes with CameraX and ZXing core (no Google dependencies, so F-Droid-friendly).
 

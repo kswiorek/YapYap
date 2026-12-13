@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -60,6 +61,7 @@ import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.FloatingSurface
 import org.yapyap.gui.components.YapTooltip
+import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -76,7 +78,6 @@ import yapyap.composeapp.generated.resources.emoji_empty
 import yapyap.composeapp.generated.resources.emoji_pick_hint
 import yapyap.composeapp.generated.resources.emoji_search_hint
 
-private const val COLUMNS = 8
 private val PickerWidth = 352.dp
 private val PickerHeight = 380.dp
 private val CellSize = 40.dp
@@ -109,12 +110,29 @@ private fun EmojiCategory.icon(): ImageVector = when (this) {
 }
 
 /**
- * Emoji picker popup anchored above its parent's right edge: search field, category tabs that jump to
- * their section, a grid, and a footer naming the hovered emoji's `:shortcode:`. It takes focus (for the
- * search field) and closes itself through [onDismiss] on Escape, outside click, or [onPick].
+ * Emoji picker popup anchored above its parent's right edge (the desktop's, and a wider window's on touch). It takes
+ * focus for its search field and closes itself through [onDismiss] on Escape, an outside click, or [onPick].
  */
 @Composable
 internal fun EmojiPickerPopup(onPick: (Emoji) -> Unit, onDismiss: () -> Unit) {
+    Popup(
+        popupPositionProvider = rememberAbovePositionProvider(alignEnd = true),
+        onDismissRequest = onDismiss,
+        properties = PopupProperties(focusable = true),
+    ) {
+        FloatingSurface(Modifier.width(PickerWidth).height(PickerHeight)) {
+            EmojiPicker(onPick, focusSearch = true, Modifier.fillMaxSize())
+        }
+    }
+}
+
+/**
+ * The emoji picker: a search field, category tabs that jump to their section, a grid, and (with a pointer that
+ * hovers) a footer naming the hovered emoji's `:shortcode:`. [focusSearch] focuses the search field on open: not in a
+ * sheet on touch, where it would raise the soft keyboard over the grid.
+ */
+@Composable
+internal fun EmojiPicker(onPick: (Emoji) -> Unit, focusSearch: Boolean, modifier: Modifier = Modifier) {
     val colors = yapColors
     var query by remember { mutableStateOf("") }
     var hovered by remember { mutableStateOf<Emoji?>(null) }
@@ -122,61 +140,54 @@ internal fun EmojiPickerPopup(onPick: (Emoji) -> Unit, onDismiss: () -> Unit) {
     val gridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    LaunchedEffect(focusSearch) { if (focusSearch) focus.requestFocus() }
 
-    Popup(
-        popupPositionProvider = rememberAbovePositionProvider(alignEnd = true),
-        onDismissRequest = onDismiss,
-        properties = PopupProperties(focusable = true),
-    ) {
-        FloatingSurface(Modifier.width(PickerWidth).height(PickerHeight)) {
-            Column(Modifier.fillMaxSize()) {
-                SearchField(query, { query = it }, Modifier.padding(12.dp).focusRequester(focus))
-                if (query.isBlank()) {
-                    CategoryTabs { category ->
-                        val index = entries.indexOf(GridEntry.Header(category))
-                        if (index >= 0) scope.launch { gridState.scrollToItem(index) }
-                    }
-                }
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    if (entries.isEmpty()) {
-                        BasicText(
-                            stringResource(Res.string.emoji_empty),
-                            style = yapType.bodySm.copy(color = colors.textMuted),
-                            modifier = Modifier.align(Alignment.Center),
-                        )
-                    } else {
-                        LazyVerticalGrid(
-                            columns = GridCells.Fixed(COLUMNS),
-                            state = gridState,
-                            modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp),
-                        ) {
-                            entries.forEach { entry ->
-                                when (entry) {
-                                    is GridEntry.Header -> item(
-                                        key = "h:${entry.category}",
-                                        span = { GridItemSpan(COLUMNS) }) {
-                                        BasicText(
-                                            stringResource(entry.category.title()).uppercase(),
-                                            style = yapType.bodyXsMedium.copy(color = colors.textMuted),
-                                            modifier = Modifier.padding(start = 6.dp, top = 8.dp, bottom = 4.dp),
-                                        )
-                                    }
+    Column(modifier) {
+        SearchField(query, { query = it }, Modifier.padding(12.dp).focusRequester(focus))
+        if (query.isBlank()) {
+            CategoryTabs { category ->
+                val index = entries.indexOf(GridEntry.Header(category))
+                if (index >= 0) scope.launch { gridState.scrollToItem(index) }
+            }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            if (entries.isEmpty()) {
+                BasicText(
+                    stringResource(Res.string.emoji_empty),
+                    style = yapType.bodySm.copy(color = colors.textMuted),
+                    modifier = Modifier.align(Alignment.Center),
+                )
+            } else {
+                // As many columns of at least a cell as fit: eight in the popup, more across a phone's sheet.
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(CellSize),
+                    state = gridState,
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp),
+                ) {
+                    entries.forEach { entry ->
+                        when (entry) {
+                            is GridEntry.Header -> item(
+                                key = "h:${entry.category}",
+                                span = { GridItemSpan(maxLineSpan) }) {
+                                BasicText(
+                                    stringResource(entry.category.title()).uppercase(),
+                                    style = yapType.bodyXsMedium.copy(color = colors.textMuted),
+                                    modifier = Modifier.padding(start = 6.dp, top = 8.dp, bottom = 4.dp),
+                                )
+                            }
 
-                                    is GridEntry.Cell -> item(key = "e:${entry.emoji.shortcode}") {
-                                        EmojiCell(
-                                            entry.emoji,
-                                            onHover = { hovered = entry.emoji },
-                                            onClick = { onPick(entry.emoji) })
-                                    }
-                                }
+                            is GridEntry.Cell -> item(key = "e:${entry.emoji.shortcode}") {
+                                EmojiCell(
+                                    entry.emoji,
+                                    onHover = { hovered = entry.emoji },
+                                    onClick = { onPick(entry.emoji) })
                             }
                         }
                     }
                 }
-                Footer(hovered)
             }
         }
+        if (!touchInput()) Footer(hovered)
     }
 }
 
@@ -258,7 +269,7 @@ private fun EmojiCell(emoji: Emoji, onHover: () -> Unit, onClick: () -> Unit) {
     val hover by source.collectIsHoveredAsState()
     LaunchedEffect(hover) { if (hover) onHover() }
     Box(
-        Modifier.size(CellSize).clip(RoundedCornerShape(YapRadius.xs))
+        Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(YapRadius.xs))
             .background(if (hover) colors.modActive else Color.Transparent)
             .hoverable(source)
             .clickable(role = Role.Button, onClick = onClick),

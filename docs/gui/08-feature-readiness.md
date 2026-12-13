@@ -93,8 +93,8 @@ Defaults reflect **today**; screens read the flag and choose `RealThing()` vs `S
 | Attachment card               | **READY**                   | Name, size, icon, state; download, open, save a copy                                                                 | —                                      | `AttachmentView`                |
 | Attachment send/download      | **READY** (desktop)         | Picker, drop and paste send; cards download and open                                                                 | —                                      | `FileTransferService`           |
 | Inline previews (image/video) | **READY** (desktop)         | Images and GIFs inline (GIFs animate), videos with a light player; lightbox                                          | —                                      | `AttachmentView`, `Lightbox`    |
-| Reactions                     | **STUB**                    | Reaction row reserved, 0 dp; hover toolbar has one disabled-with-`Soon` action                                       | Empty state inside the reaction popout | `ReactionRow`, `MessageAction`  |
-| Replies                       | **READY**                   | Reply from the toolbar/menu; quoted preview above the message                                                        | —                                      | `Message.replyTo`               |
+| Reactions                     | **STUB**                    | Reaction row reserved, 0 dp; the hover toolbar (on touch the long-press sheet) has a `Soon` action                   | Empty state inside the reaction popout | `ReactionRow`, `MessageAction`  |
+| Replies                       | **READY**                   | Reply from the toolbar or menu (on touch the long-press sheet); quoted preview above the message                     | —                                      | `Message.replyTo`               |
 | Threads                       | **READY**                   | Thread chip under the root; W27 panel lists and opens threads                                                        | —                                      | `openThread`, `threads`         |
 | Edits / deletes               | **STUB**                    | `Edit`/`Delete` menu items with `Soon`                                                                               | —                                      | sealed `MessageDisplayItem`     |
 | Pins                          | **STUB**                    | Header overflow → "Pinned messages" opens stub page                                                                  | Stub page W26                          | `PinnedStore`                   |
@@ -102,7 +102,7 @@ Defaults reflect **today**; screens read the flag and choose `RealThing()` vs `S
 | Mentions                      | **READY**                   | Id-based pills; `@`/`#` autocomplete in the composer; highlight and dot                                              | —                                      | `MentionMatcher`                |
 | GIFs / stickers               | **STUB**                    | Composer buttons hidden until the popout stubs exist                                                                 | Stub popouts W19 sibling tabs          | Picker tabs                     |
 | Custom emoji                  | **STUB**                    | Unicode emoji picker and `:shortcode:` completion; no server emoji                                                   | Second tab "Server" with `Soon`        | Picker tabs                     |
-| Embeds / link previews        | **READY** (desktop)         | Linked images and OG cards under the message; per-embed hide                                                         | —                                      | `EmbedRenderer`                 |
+| Embeds / link previews        | **READY** (desktop)         | Linked images and OG cards under the message; per-embed hide (on touch the message's, from its sheet)                | —                                      | `EmbedRenderer`                 |
 
 ### Presence & social
 
@@ -148,7 +148,7 @@ Defaults reflect **today**; screens read the flag and choose `RealThing()` vs `S
 | Custom themes / accent                | **STUB**  | Accent swatches work; "Custom" swatch with `Soon`                | —                              | palette generation          |
 | Density / message display / text size | **READY** | Real                                                             | —                              | prefs                       |
 | Localisation                          | **STUB**  | English only                                                     | Language row with `Soon`       | string resources            |
-| Custom keybinds                       | **STUB**  | Read-only table                                                  | "Customise" button with `Soon` | keymap store                |
+| Custom keybinds                       | **STUB**  | Read-only table; hidden on touch                                 | "Customise" button with `Soon` | keymap store                |
 
 ---
 

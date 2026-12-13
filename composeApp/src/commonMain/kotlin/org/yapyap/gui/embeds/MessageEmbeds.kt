@@ -47,6 +47,30 @@ fun selectEmbeds(
     return EmbedSelection(remaining.take(prefs.maxPerMessage), (remaining.size - prefs.maxPerMessage).coerceAtLeast(0))
 }
 
+/**
+ * Hides every preview of a message's [text] that is not hidden yet, those past the per-message cap included: the
+ * action sheet's way on touch, where no hover reveals each card's own X. Null when the message has none to hide.
+ */
+@Composable
+fun hidePreviewsAction(messageId: MessageId, text: String): (() -> Unit)? {
+    if (!LocalCapabilities.current.embeds) return null
+    val preferences = LocalUiPreferences.current
+    val prefs by preferences.prefs.collectAsState()
+    val messageKey = remember(messageId) { messageId.value.toHexString() }
+    val shown = remember(text, messageKey, prefs.embeds) {
+        selectEmbeds(EmbedExtractor.extract(text), messageKey, prefs.embeds, expanded = true).shown
+    }
+    if (shown.isEmpty()) return null
+    return {
+        preferences.update { current ->
+            val embeds = shown.fold(current.embeds) { acc, candidate ->
+                acc.withDismissed(dismissalKey(messageKey, candidate.linkIndex))
+            }
+            current.copy(embeds = embeds)
+        }
+    }
+}
+
 /** The previews of the links in a message's [text], under the text. */
 @Composable
 fun MessageEmbeds(messageId: MessageId, text: String, modifier: Modifier = Modifier) {

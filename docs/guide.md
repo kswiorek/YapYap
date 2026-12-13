@@ -436,11 +436,15 @@ Not done yet:
   each other and message over Tor. The session lives in the `Application`, and messages raise notifications that open
   their room. The user picks the background mode: always on (while the node is Running a foreground service,
   `specialUse`, keeps the process alive, also in Doze, and starts it again after a reboot or an update) or periodic
-  (the node stops a minute after the app leaves the screen, and WorkManager boots it every 15 to 45 minutes for a
-  sync window). Phones don't relay for others unless their user turns it on. The phone-width shell, file pickers and
-  calls are not built. The iOS `OrchestratorFactory` is a stub. Push is not
-  planned. The mobile work is planned phase by phase in [`mobile/plan.md`](mobile/plan.md) (Android first; iOS
-  outlined).
+  (the node stops a minute after the app leaves the screen, and WorkManager boots it every 15 to 45 minutes for a sync
+  window). Phones don't relay for others unless their user turns it on. The shell adapts to the window's width class:
+  on a phone a top bar, bottom navigation, a drawer for the rail, sheets, and the chat as a pushed screen with system
+  back (Esc on the desktop); on a narrow tablet the rail beside one pane ([`gui/02`](gui/02-layout-and-adaptive.md)
+  §2–3). On touch a long-press opens a message's actions as a sheet, the composer has a send button and stays above
+  the soft keyboard, and the emoji picker is a sheet on a phone. File pickers, the attachment and video controls on
+  touch, and calls are not built. The iOS
+  `OrchestratorFactory` is a stub. Push is not planned. The mobile work is planned phase by phase in
+  [`mobile/plan.md`](mobile/plan.md) (Android first; iOS outlined).
 - `file/design.md` rewritten on seals and hops ([`envelope-redesign.md`](envelope-redesign.md) is the
   newer decision where they differ).
 - Metadata minimization beyond the current observability profiles (desirable, not a v1 blocker).

@@ -68,6 +68,7 @@ import org.yapyap.gui.media.Video
 import org.yapyap.gui.media.VideoView
 import org.yapyap.gui.media.show
 import org.yapyap.gui.platform.LocalPushToTalkHook
+import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.prefs.CameraQuality
 import org.yapyap.gui.prefs.CodecChoice
 import org.yapyap.gui.prefs.InputMode
@@ -261,20 +262,24 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
         modifier = Modifier.padding(top = 8.dp),
     )
     Spacer(Modifier.height(16.dp))
-    SettingsRow(
-        stringResource(Res.string.settings_voice_input_mode),
-        stringResource(Res.string.settings_voice_input_mode_desc),
-    ) {
-        YapChipChoice(
-            options = listOf(
-                stringResource(Res.string.settings_voice_input_voice_activity) to InputMode.VOICE_ACTIVITY,
-                stringResource(Res.string.settings_voice_ptt) to InputMode.PUSH_TO_TALK,
-            ),
-            selected = voice.inputMode,
-            onSelect = { mode -> updateVoice(session) { it.copy(inputMode = mode) } },
-        )
+    // Push to talk holds a key: touch has none to hold, so it always uses voice activity.
+    val touch = touchInput()
+    if (!touch) {
+        SettingsRow(
+            stringResource(Res.string.settings_voice_input_mode),
+            stringResource(Res.string.settings_voice_input_mode_desc),
+        ) {
+            YapChipChoice(
+                options = listOf(
+                    stringResource(Res.string.settings_voice_input_voice_activity) to InputMode.VOICE_ACTIVITY,
+                    stringResource(Res.string.settings_voice_ptt) to InputMode.PUSH_TO_TALK,
+                ),
+                selected = voice.inputMode,
+                onSelect = { mode -> updateVoice(session) { it.copy(inputMode = mode) } },
+            )
+        }
     }
-    if (voice.inputMode == InputMode.PUSH_TO_TALK) {
+    if (!touch && voice.inputMode == InputMode.PUSH_TO_TALK) {
         SettingsRow(
             stringResource(Res.string.settings_voice_ptt_key),
             stringResource(Res.string.settings_voice_ptt_key_desc)

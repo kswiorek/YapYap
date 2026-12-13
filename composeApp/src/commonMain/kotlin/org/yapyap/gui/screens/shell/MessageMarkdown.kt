@@ -2,6 +2,8 @@ package org.yapyap.gui.screens.shell
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -25,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.LinkInteractionListener
@@ -70,6 +73,7 @@ import org.yapyap.gui.markdown.DiscordSpanStyles
 import org.yapyap.gui.markdown.TokenRun
 import org.yapyap.gui.markdown.withDiscordSpans
 import org.yapyap.gui.markdown.withSearchHighlight
+import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.prefs.LocalUiPreferences
 import org.yapyap.gui.screens.setup.copyToClipboard
 import org.yapyap.gui.theme.YapColors
@@ -212,11 +216,15 @@ private fun SourceText(model: MarkdownComponentModel) {
     RichText(AnnotatedString(model.node.getTextInNode(model.content).toString()), model.typography.paragraph)
 }
 
-/** Text whose links open on click and offer Open / Copy on right-click. */
+/**
+ * Text whose links open on click and offer Open / Copy on right-click. In a message row it also records the link a
+ * touch press lands on ([LocalPressedLink]), which the row's long-press sheet then leads with.
+ */
 @Composable
 private fun RichText(text: AnnotatedString, style: TextStyle) {
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     var menu by remember { mutableStateOf<Pair<IntOffset, String>?>(null) }
+    val pressedLink = LocalPressedLink.current
     Box {
         BasicText(
             text,
@@ -226,30 +234,35 @@ private fun RichText(text: AnnotatedString, style: TextStyle) {
                 val url = layout?.let { linkAt(text, it, position.x, position.y) } ?: return@onSecondaryPress false
                 menu = IntOffset(position.x.roundToInt(), position.y.roundToInt()) to url
                 true
-            },
+            }.then(
+                if (pressedLink == null) {
+                    Modifier
+                } else {
+                    Modifier.pointerInput(text, pressedLink) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            layout?.let { pressedLink.url = linkAt(text, it, down.position.x, down.position.y) }
+                        }
+                    }
+                },
+            ),
         )
         menu?.let { (offset, url) ->
-            YapContextMenu(
-                offset = offset,
-                items = listOfNotNull(
-                    if (isOpenableUrl(url)) {
-                        ContextMenuItem(
-                            FontAwesomeIcons.Solid.ExternalLinkAlt,
-                            stringResource(Res.string.link_open)
-                        ) { openUrl(url) }
-                    } else {
-                        null
-                    },
-                    ContextMenuItem(
-                        FontAwesomeIcons.Solid.Link,
-                        stringResource(Res.string.link_copy)
-                    ) { copyToClipboard(url) },
-                ),
-                onDismiss = { menu = null },
-            )
+            YapContextMenu(offset = offset, items = linkMenuItems(url), onDismiss = { menu = null })
         }
     }
 }
+
+/** What a link offers in a menu or a message's action sheet: open it (when it can be opened here) and copy it. */
+@Composable
+internal fun linkMenuItems(url: String): List<ContextMenuItem> = listOfNotNull(
+    if (isOpenableUrl(url)) {
+        ContextMenuItem(FontAwesomeIcons.Solid.ExternalLinkAlt, stringResource(Res.string.link_open)) { openUrl(url) }
+    } else {
+        null
+    },
+    ContextMenuItem(FontAwesomeIcons.Solid.Link, stringResource(Res.string.link_copy)) { copyToClipboard(url) },
+)
 
 /** The URL of the link drawn under ([x], [y]), or null when the point is not on a link. */
 private fun linkAt(text: AnnotatedString, layout: TextLayoutResult, x: Float, y: Float): String? {
@@ -280,7 +293,8 @@ private fun CodeBlock(code: String, language: String?) {
             style = yapType.bodySm.copy(color = colors.textDefault, fontFamily = FontFamily.Monospace),
             modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 10.dp),
         )
-        if (hovered) {
+        // Touch has no hover to reveal the copy button: it always shows there.
+        if (hovered || touchInput()) {
             Box(
                 Modifier.align(Alignment.TopEnd).padding(4.dp)
                     .clip(RoundedCornerShape(4.dp)).background(colors.bgSurfaceHigh),

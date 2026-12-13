@@ -23,6 +23,7 @@ import org.yapyap.gui.components.YapSwitch
 import org.yapyap.gui.embeds.LocalEmbedPreviews
 import org.yapyap.gui.files.formatBytes
 import org.yapyap.gui.media.LocalYapImageLoader
+import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.session.ToastKind
 import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.session.runGuarded
@@ -63,14 +64,20 @@ private val KEEP_COPY_LIMITS_MB = listOf(25L, 100L, 250L, 1024L)
 fun ChatPane(session: YapSession) {
     val prefs by session.prefsController.prefs.collectAsState()
     PaneTitle(stringResource(Res.string.settings_nav_chat))
-    SettingsRow(stringResource(Res.string.settings_send_enter), stringResource(Res.string.settings_send_enter_desc)) {
-        YapSwitch(
-            checked = prefs.chat.sendWithEnter,
-            onCheckedChange = { v ->
-                session.prefsController.update { it.copy(chat = it.chat.copy(sendWithEnter = v)) }
-            },
-            label = stringResource(Res.string.settings_send_enter),
-        )
+    // Touch sends with the composer's button; the soft keyboard's Enter adds a newline.
+    if (!touchInput()) {
+        SettingsRow(
+            stringResource(Res.string.settings_send_enter),
+            stringResource(Res.string.settings_send_enter_desc),
+        ) {
+            YapSwitch(
+                checked = prefs.chat.sendWithEnter,
+                onCheckedChange = { v ->
+                    session.prefsController.update { it.copy(chat = it.chat.copy(sendWithEnter = v)) }
+                },
+                label = stringResource(Res.string.settings_send_enter),
+            )
+        }
     }
     SettingsRow(stringResource(Res.string.settings_char_count), stringResource(Res.string.settings_char_count_desc)) {
         YapSwitch(

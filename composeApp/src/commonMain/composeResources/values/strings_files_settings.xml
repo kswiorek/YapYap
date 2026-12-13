@@ -22,7 +22,7 @@
     <string name="files_date">%1$d %2$s</string>
     <string name="files_unknown_sender">Unknown member</string>
     <string name="files_unknown_room">Unknown room</string>
-    <string name="files_state_downloading">Downloading %1$d%%</string>
+    <string name="files_state_downloading">Downloading %1$d%</string>
     <string name="files_state_stalled">Waiting for a source…</string>
     <string name="files_state_requesting">Requesting…</string>
     <string name="files_state_unavailable">No one online has this file yet</string>

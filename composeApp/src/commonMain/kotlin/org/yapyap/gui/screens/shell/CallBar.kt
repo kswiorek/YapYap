@@ -24,6 +24,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
@@ -123,6 +124,12 @@ private fun RoomLink(title: String, onClick: () -> Unit) {
 
 /** The header's call button: starts the room's call, or joins it when one is live. */
 @Composable
-fun StartCallButton(onClick: () -> Unit) {
-    YapIconButton(FontAwesomeIcons.Solid.Phone, stringResource(Res.string.call_start), onClick, size = 20.dp)
+fun StartCallButton(onClick: () -> Unit, padding: Dp = 6.dp) {
+    YapIconButton(
+        FontAwesomeIcons.Solid.Phone,
+        stringResource(Res.string.call_start),
+        onClick,
+        size = 20.dp,
+        padding = padding,
+    )
 }

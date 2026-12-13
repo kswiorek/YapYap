@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
@@ -90,8 +91,7 @@ internal fun MessageGroup(row: ChatGroup, context: MessageContext, callbacks: Me
     }
     Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
         if (row.startsUnread) NewDivider()
-        // One selection per group: drag across its messages, copy with Ctrl+C.
-        SelectionContainer {
+        val messages = @Composable {
             Column {
                 row.items.forEachIndexed { index, item ->
                     when (item) {
@@ -103,6 +103,9 @@ internal fun MessageGroup(row: ChatGroup, context: MessageContext, callbacks: Me
                 }
             }
         }
+        // One selection per group: drag across its messages, copy with Ctrl+C. Touch has none: a long-press opens the
+        // message's actions (Copy text among them), where a selection would start on the same gesture.
+        if (touchInput()) messages() else SelectionContainer { messages() }
     }
 }
 

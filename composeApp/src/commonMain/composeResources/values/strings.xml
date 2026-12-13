@@ -120,11 +120,11 @@
     <!-- Transport banner -->
     <string name="transport_no_network">No network connection.</string>
     <string name="transport_no_network_hint">Messages will be sent when you're back online.</string>
-    <string name="transport_connecting">Connecting to Tor… %1$d%%</string>
+    <string name="transport_connecting">Connecting to Tor… %1$d%</string>
     <string name="transport_pending_hint">Messages will be sent once connected.</string>
     <string name="transport_reconnecting">Reconnecting to Tor…</string>
     <string name="transport_recovering">Tor got stuck — %1$s…</string>
-    <string name="transport_recovering_progress">Tor got stuck — %1$s… %2$d%%</string>
+    <string name="transport_recovering_progress">Tor got stuck — %1$s… %2$d%</string>
     <string name="transport_action_reconnecting">reconnecting</string>
     <string name="transport_action_restarting">restarting Tor</string>
     <string name="transport_action_refreshing">refreshing Tor's network directory</string>
@@ -360,6 +360,8 @@
     <string name="suggest_header_emoji">Emoji</string>
     <string name="suggest_everyone_hint">Notify everyone in this room</string>
     <string name="desc_attach">Attach</string>
+    <string name="desc_send">Send</string>
+    <string name="desc_more">More</string>
     <string name="desc_expand_devices">Show devices</string>
     <string name="desc_role">Role</string>
     <string name="desc_copy_room">Copy room ID</string>

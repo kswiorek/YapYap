@@ -26,10 +26,9 @@ import compose.icons.fontawesomeicons.solid.Times
 import compose.icons.fontawesomeicons.solid.UserPlus
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.InlineError
-import org.yapyap.gui.components.ScrimOverlay
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
-import org.yapyap.gui.components.YapDialogCard
+import org.yapyap.gui.components.YapModal
 import org.yapyap.gui.components.YapSwitch
 import org.yapyap.gui.components.YapTextField
 import org.yapyap.gui.session.ToastKind
@@ -88,60 +87,58 @@ fun SponsorDialog(
         onDismiss()
     }
 
-    ScrimOverlay(
+    YapModal(
         onDismiss = if (working) null else onDismiss,
-        maxContentWidth = 480.dp,
+        maxWidth = 480.dp,
         onConfirm = ::submit,
         confirmEnabled = canSubmit,
     ) {
-        YapDialogCard {
-            BasicText(
-                stringResource(Res.string.sponsor_title),
-                style = yapType.headingXl.copy(color = yapColors.textStrong),
-            )
-            BasicText(
-                stringResource(Res.string.sponsor_body),
-                style = yapType.bodySm.copy(color = yapColors.textSubtle),
-                modifier = Modifier.padding(top = 8.dp),
-            )
-            YapTextField(
-                value = code,
-                onValueChange = {
-                    code = it
-                    controller.codeChanged(it)
-                },
-                placeholder = stringResource(Res.string.sponsor_hint),
-                // The code is pasted, never read or typed: one masked line, and a wrong one is pasted again.
-                visualTransformation = PasswordVisualTransformation(),
-                modifier = Modifier.padding(top = 12.dp),
-            )
-            when (val s = state) {
-                is SponsorUiState.Idle -> SponsorErrorLine(s.error)
-                SponsorUiState.Inspecting -> Unit
-                is SponsorUiState.Checked -> {
-                    InvitePreview(s.invite, s.grantAdmin, controller::setGrantAdmin)
-                    SponsorErrorLine(s.error)
-                }
+        BasicText(
+            stringResource(Res.string.sponsor_title),
+            style = yapType.headingXl.copy(color = yapColors.textStrong),
+        )
+        BasicText(
+            stringResource(Res.string.sponsor_body),
+            style = yapType.bodySm.copy(color = yapColors.textSubtle),
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        YapTextField(
+            value = code,
+            onValueChange = {
+                code = it
+                controller.codeChanged(it)
+            },
+            placeholder = stringResource(Res.string.sponsor_hint),
+            // The code is pasted, never read or typed: one masked line, and a wrong one is pasted again.
+            visualTransformation = PasswordVisualTransformation(),
+            modifier = Modifier.padding(top = 12.dp),
+        )
+        when (val s = state) {
+            is SponsorUiState.Idle -> SponsorErrorLine(s.error)
+            SponsorUiState.Inspecting -> Unit
+            is SponsorUiState.Checked -> {
+                InvitePreview(s.invite, s.grantAdmin, controller::setGrantAdmin)
+                SponsorErrorLine(s.error)
+            }
 
-                is SponsorUiState.Submitting -> InvitePreview(s.invite, s.grantAdmin, controller::setGrantAdmin)
-            }
-            Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.End) {
-                YapButton(
-                    stringResource(Res.string.common_cancel),
-                    onClick = onDismiss,
-                    variant = YapButtonVariant.Secondary,
-                    enabled = !working,
-                    modifier = Modifier.padding(end = 8.dp),
-                    icon = FontAwesomeIcons.Solid.Times,
-                )
-                YapButton(
-                    if (state is SponsorUiState.Submitting) stringResource(Res.string.sponsor_working)
-                    else stringResource(Res.string.sponsor_button),
-                    onClick = ::submit,
-                    enabled = canSubmit,
-                    icon = FontAwesomeIcons.Solid.UserPlus,
-                )
-            }
+            is SponsorUiState.Submitting -> InvitePreview(s.invite, s.grantAdmin, controller::setGrantAdmin)
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.End) {
+            YapButton(
+                stringResource(Res.string.common_cancel),
+                onClick = onDismiss,
+                variant = YapButtonVariant.Secondary,
+                enabled = !working,
+                modifier = Modifier.padding(end = 8.dp),
+                icon = FontAwesomeIcons.Solid.Times,
+            )
+            YapButton(
+                if (state is SponsorUiState.Submitting) stringResource(Res.string.sponsor_working)
+                else stringResource(Res.string.sponsor_button),
+                onClick = ::submit,
+                enabled = canSubmit,
+                icon = FontAwesomeIcons.Solid.UserPlus,
+            )
         }
     }
 }
