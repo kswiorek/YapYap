@@ -67,7 +67,9 @@ data class Capabilities(
 )
 ```
 
-Defaults reflect **today**; screens read the flag and choose `RealThing()` vs `StubPage()`.
+Defaults reflect **today**; screens read the flag and choose `RealThing()` vs `StubPage()`. The app takes them from
+`platformCapabilities()`: the desktop's are the defaults; Android and iOS turn `video` and `screenShare` off, and
+`voiceDetection` (their WebRTC libraries have no voice detector, so the voice settings offer none).
 
 ---
 
@@ -91,8 +93,8 @@ Defaults reflect **today**; screens read the flag and choose `RealThing()` vs `S
 |-------------------------------|-----------------------------|----------------------------------------------------------------------------------------------------------------------|----------------------------------------|---------------------------------|
 | Text                          | **READY**                   | Links + inline code; parser is minimal                                                                               | —                                      | `MessageBody`                   |
 | Attachment card               | **READY**                   | Name, size, icon, state; download, open, save a copy                                                                 | —                                      | `AttachmentView`                |
-| Attachment send/download      | **READY** (desktop)         | Picker, drop and paste send; cards download and open                                                                 | —                                      | `FileTransferService`           |
-| Inline previews (image/video) | **READY** (desktop)         | Images and GIFs inline (GIFs animate), videos with a light player; lightbox                                          | —                                      | `AttachmentView`, `Lightbox`    |
+| Attachment send/download      | **READY** (desktop, Android) | Picker, drop and paste send; Android: the system picker and other apps' share sheets; cards download and open        | —                                      | `FileTransferService`           |
+| Inline previews (image/video) | **READY** (desktop, Android) | Images and GIFs inline (GIFs animate), videos with a light player; lightbox; on touch a long-press opens and saves   | —                                      | `AttachmentView`, `Lightbox`    |
 | Reactions                     | **STUB**                    | Reaction row reserved, 0 dp; the hover toolbar (on touch the long-press sheet) has a `Soon` action                   | Empty state inside the reaction popout | `ReactionRow`, `MessageAction`  |
 | Replies                       | **READY**                   | Reply from the toolbar or menu (on touch the long-press sheet); quoted preview above the message                     | —                                      | `Message.replyTo`               |
 | Threads                       | **READY**                   | Thread chip under the root; W27 panel lists and opens threads                                                        | —                                      | `openThread`, `threads`         |
@@ -118,7 +120,8 @@ Defaults reflect **today**; screens read the flag and choose `RealThing()` vs `S
 | Blocking                              | **STUB**            | Member menu item with `Soon`                                      | —                                    | `ModerationService`             |
 | Notifications (desktop)               | **READY**           | Local desktop notifications                                       | —                                    | `NotificationSink`              |
 | Notifications (Android)               | **READY**           | One per room on the Messages channel; a tap opens the room        | —                                    | `AndroidNotificationSink`       |
-| Background mode (Android)             | **READY**           | Always on (node service) or periodic (WorkManager sync every ~15 min) | Notifications → "In the background" | `BackgroundRunner`, `backgroundModeChoice()` |
+| Calls (Android)                       | **READY**           | Voice: the output picked beside the call controls (phone, speaker, headset, Bluetooth); a long-press on a participant gives mute and volume; a ringing call notification (Answer, Decline) while the app is off screen; the call goes on with the screen off | — | `AndroidCallSink`, `AudioOutputControl` |
+| Background mode (Android)             | **READY**           | Always on (node service) or periodic (WorkManager sync every 15 to 45 min) | Notifications → "In the background" | `BackgroundRunner`, `backgroundModeChoice()` |
 | Notifications (push)                  | **STUB**            | Android notifies with the app closed through its background mode  | Settings row with `Soon`             | Push pipeline                   |
 | Notification sounds                   | **READY**           | Desktop: bundled chime; Android: the channel's sound, silenced by the switch | —                         | `NotificationSound`, `silent`   |
 
@@ -130,10 +133,10 @@ Defaults reflect **today**; screens read the flag and choose `RealThing()` vs `S
 | Servers / guilds                   | **STUB**           | Rail shows one network icon; no server switching                                                                  | "Add a server" item with `Soon`; W25 page exists | `Grouping` function                       |
 | Categories                         | **STUB**           | One implicit group "Rooms" + "Pinned"                                                                             | Collapsible header renders, only one exists      | `Grouping` function                       |
 | Channel topics                     | **STUB**           | Header shows the last-message preview instead                                                                     | Topic slot, editable later                       | Header subtitle                           |
-| Voice channels                     | **STUB**           | Behind `voice` (on): opening shows the chat with the call strip (who sits there, Join/Leave); joining carries audio | Call strip (`CallStrip.kt`)                      | `RoomType.VOICE_CHANNEL`, `runtime.calls` |
+| Voice channels                     | **STUB**           | Behind `voice` (on): opening shows the chat with the call strip (who sits there, Join/Leave); joining carries audio, on Android too | Call strip (`CallStrip.kt`)                      | `RoomType.VOICE_CHANNEL`, `runtime.calls` |
 | Stage channels                     | **STUB**           | Same as voice with a stage icon                                                                                   | W29 stage variant                                | `RoomType`                                |
 | Forum / announcement channels      | **STUB**           | Render with their icon in the list; opening behaves like a text room + `Soon`                                     | Placeholder layout inside the room               | `RoomType`                                |
-| Video / screen share               | **READY** (desktop) | Camera tiles and screen share with desktop sound on the desktop, behind `video`/`screenShare` (on); the mobile flags are on too, but mobile media is not built, so its tiles stay blank until it lands | —                                                | `Media.showVideo`                         |
+| Video / screen share               | **READY** (desktop) | Camera tiles and screen share with desktop sound on the desktop, behind `video`/`screenShare` (on); off on Android and iOS, which show no camera, share or video settings and watch no camera | —                                                | `Media.showVideo`                         |
 | Roles & permissions                | **READY** (coarse) | Owner / admin / member                                                                                            | Granular ACLs listed with `Soon`                 | `PermissionGate`                          |
 | Server settings                    | **STUB**           | —                                                                                                                 | W25b with the real sections, all stubbed         | `GuildSettings`                           |
 | Server events                      | **STUB**           | —                                                                                                                 | Events pane inside W25b                          | `EventService`                            |

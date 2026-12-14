@@ -60,6 +60,7 @@ class GuiApiBoundaryTest {
         "org.yapyap.media.MediaDevice",
         "org.yapyap.media.MediaDeviceId",
         "org.yapyap.media.MediaDeviceKind",
+        "org.yapyap.media.AudioRoute",
         "org.yapyap.media.AudioOptions",
         "org.yapyap.media.MicTest",
         "org.yapyap.media.VoiceGate",

@@ -16,9 +16,10 @@ large file transfers, and all communication — including group chats — is end
   embedded Tor + WebRTC transports; X3DH + Double Ratchet E2EE
 - **Platform reality**: desktop JVM works end-to-end; the core runs on Android (onboarding, messages and files
   with a desktop over Tor), in the background either always on (a foreground service) or syncing periodically, as
-  the user picks, with message notifications, and the shell fits a phone and works by touch; the remaining mobile
-  behaviors (file pickers, calls) are explicitly "not done" and iOS
-  only compiles (`docs/guide.md` §8)
+  the user picks, with message notifications, the shell fits a phone and works by touch, and files go through the
+  system's picker, viewers, save dialog and share sheet, and voice calls work with the desktop (no video on mobile
+  yet); a version tag builds signed, R8-minified APKs for sideloading (GitHub releases); iOS only compiles
+  (`docs/guide.md` §8)
 
 ## Purpose
 
@@ -47,7 +48,8 @@ Owner-selected primary goals:
    dependency, async-loop questions, push-start concurrency cap), add the missing soak test matrix
    (`docs/file/design.md` describes the seals-and-hops model as built).
 2. **Wire the GUI file-transfer surface** — done on the desktop (Nov 2026): attachments, sending, the Files settings
-   section and link embeds (`docs/gui/11-files-and-embeds.md`); mobile file actions remain (`docs/guide.md` §8).
+   section and link embeds (`docs/gui/11-files-and-embeds.md`); Android's file actions followed (Dec 2026, mobile
+   plan Phase 7), iOS's remain (`docs/guide.md` §8).
 
 ## Evolution
 

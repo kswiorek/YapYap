@@ -30,6 +30,47 @@ In `DefaultWebRtcBackend`, the single writer of WebRTC session state:
   `CONNECTED` and a file channel opened before carries frames after; a session the remote closed reopens as a
   fresh connection.
 
+- **Open gap: a peer that restarts within the grace** (found 2026-12-14 in the mobile plan's Phase 7 checks, not
+  fixed). The Android app was reinstalled while its session with a desktop was up. Five seconds later the desktop,
+  still DISCONNECTED, restarted ICE and sent the renegotiation offer over Tor; the new process had come online
+  meanwhile and answered it as a fresh session. The desktop took that answer as its ICE restart's and kept the
+  session CONNECTED with its old channels, while the phone's side never opened (it gave up after 98 s). The desktop
+  then wrote envelopes into that link and nothing reached the phone: a message and a ping reply from the desktop
+  went nowhere, while the phone's own sends over Tor arrived. The link stayed so for seven minutes, until the phone's
+  process was stopped; the desktop's session then failed and the next one worked. A desktop that restarts fast hits
+  the same. A fix needs the answerer to tell a renegotiation from a new session (an offer that names the
+  session it renegotiates, answered with a refusal by a peer that does not have it, so the offerer tears down and
+  opens afresh), or the offerer to treat an answer from a changed DTLS identity as a new peer. Either is a change
+  to the signal; the owner put the fix on the backlog (2026-12-14, the roadmap's technical debt).
+  A second shape of it (mobile plan Phase 8 checks, 2026-12-14): the reinstalled phone offered a fresh session
+  before the desktop's ICE restart, the desktop applied that offer to its old session and failed it ("the order of
+  m-lines in subsequent offer doesn't match"), so the phone's offer was never answered; the phone, the impolite side
+  of the glare, ignored the desktop's offers meanwhile, and after that neither backend sent another offer: both
+  routers' link opens failed on backoff (30 s up to 4.5 min) for the nine minutes watched. The fix above covers it
+  too, as long as a failed answer also tells the offerer to start afresh. Phase 9's soak hit the first shape when
+  Android killed the app's process (the service came back in 2 s): the desktop's message waited 11 minutes, until
+  the desktop restarted.
+- **Open gap: an offer that is lost is never answered, and nothing gives up on it** (found 2026-12-14 in the mobile
+  plan's Phase 9 soak, not fixed; no restart needed). An offer goes over Tor once, with no retry
+  (`WebRtcSignaler`), and its comment counts on "the session attempt fails and the opener retries". But no session
+  fails for want of an answer: it stays NEGOTIATING. The link keeper's open times out, the session stays in the
+  backend, and every later `openSession` returns at once because the peer already has a session. In a glare the
+  impolite side, waiting on its lost offer, also ignores every offer the peer sends. Seen three ways, each lasting
+  until a node restarted:
+  - *Network switch* (phone Wi-Fi → cellular): both sides restarted ICE. The desktop's offer went into a Tor link
+    that had died with the phone's old network. The desktop, impolite, ignored the phone's offer and went on
+    writing into its half-open link. A message from the desktop waited 22 minutes.
+  - *Airplane mode*: the desktop, its session failed, opened a fresh one while the phone was offline, and the
+    offer was lost. When the phone came back online the desktop ignored the phone's offer. The text still went
+    over Tor, but a 60 MB file waited 25 minutes for a direct link.
+  - *Start*: a restarted desktop sent its first offer three seconds before its Tor link to the phone was up, and
+    the offer was dropped.
+  A fix: the backend fails a session whose offer (first or renegotiation) has had no answer within a timeout, so
+  the keeper's next open builds a fresh session with a fresh offer, as the signaler's comment assumes. The
+  timeout also ends a glare stuck on a dead offer. A cellular switch and airplane mode can happen many times a
+  day on a phone, so this gap matters more there than the restart one. The owner put the fix on the backlog
+  (2026-12-14, the roadmap's technical debt).
+
 ## 2. Reachability (done)
 
 Before this, the WebRTC link keeper's `ready` was Tor's, and nothing told the user that direct links were

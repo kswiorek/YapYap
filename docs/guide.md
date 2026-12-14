@@ -262,8 +262,8 @@ The orchestrator never constructs anything. It declares what its lifecycle needs
 database driver, network monitor, media stack (`MediaNative`), logger, config watcher, file access).
 The common `expect class` declares only `create()`: each platform's class has its own constructor for what that
 platform needs (the desktop: data directory, node mode and the dev options; Android: a `Context` and the data
-directory), and the GUI's platform entry point (`main.kt`, `MainActivity`, `MainViewController`) builds it and hands
-it to `YapSession`. Code that runs on both JVMs (the desktop's and Android's) lives once, in `jvmCommonMain`.
+directory), and the GUI's platform entry point (`main.kt`, Android's `YapYapApplication`, `MainViewController`)
+builds it and hands it to `YapSession`. Code that runs on both JVMs (the desktop's and Android's) lives once, in `jvmCommonMain`.
 
 - **A platform supplies primitives, never components.** The common wiring builds every backend from them and
   picks loopback stand-ins (`LoopbackTransport` is a run mode, not a platform difference).
@@ -419,9 +419,9 @@ Working:
 
 Not done yet:
 
-- GUI file actions on mobile (open, save, pick, drop): the desktop GUI file screens are built ([
-  `gui/11-files-and-embeds.md`](gui/11-files-and-embeds.md)), and the core's Android `FileAccess` reads content
-  URIs; the Android pickers and viewers are not built.
+- GUI file actions on iOS (open, save, pick): the desktop and Android have them ([
+  `gui/11-files-and-embeds.md`](gui/11-files-and-embeds.md) §3.6); iOS's throw (mobile plan Phase 12). No mobile
+  device has a drop target.
 - File transfer soak and test matrix (multi-GB fetches with forced drops, receiver restarts).
 - Audio/video media: designed in [`av/design.md`](av/design.md); call presence works (`runtime.calls`: who is in
   each room's call, ringing, join and leave) and so does the call log (`Call` DAG nodes, read into
@@ -429,11 +429,13 @@ Not done yet:
   indicator; camera and screen share (with desktop sound) work on the desktop, behind the `voice`/`video`/
   `screenShare` capabilities (on). On webrtc-java 1.0.2 they also have per-user and stream volume, a stream
   viewer (focus, full view, pop-out window), encoder tuning (stream quality, the GPU's codec, upload budget) and voice
-  activity ([`av/plan.md`](av/plan.md) 3.14–3.17; their two-node checks by hand are left). Mobile
-  media is not built yet, so the mobile call UI is knowingly inert until it is.
+  activity ([`av/plan.md`](av/plan.md) 3.14–3.17; their two-node checks by hand are left). Android has voice
+  calls (mobile plan Phase 8) without video, screen share or a voice detector (the capabilities are off there);
+  iOS media is not built, so its call UI is knowingly inert until it is.
 - Mobile: the core runs on Android (Keystore-backed keyring, SQLCipher for Android, a network monitor on the default
-  network's callback, WebRTC data channels; CI keeps the app building), so a desktop and an Android device onboard
-  each other and message over Tor. The session lives in the `Application`, and messages raise notifications that open
+  network's callback; CI keeps the app building), so a desktop and an Android device onboard each other and message
+  over Tor, and over a direct WebRTC link once one is up (a large file came over one in mobile plan Phase 7). The
+  session lives in the `Application`, and messages raise notifications that open
   their room. The user picks the background mode: always on (while the node is Running a foreground service,
   `specialUse`, keeps the process alive, also in Doze, and starts it again after a reboot or an update) or periodic
   (the node stops a minute after the app leaves the screen, and WorkManager boots it every 15 to 45 minutes for a sync
@@ -441,9 +443,14 @@ Not done yet:
   on a phone a top bar, bottom navigation, a drawer for the rail, sheets, and the chat as a pushed screen with system
   back (Esc on the desktop); on a narrow tablet the rail beside one pane ([`gui/02`](gui/02-layout-and-adaptive.md)
   §2–3). On touch a long-press opens a message's actions as a sheet, the composer has a send button and stays above
-  the soft keyboard, and the emoji picker is a sheet on a phone. File pickers, the attachment and video controls on
-  touch, and calls are not built. The iOS
-  `OrchestratorFactory` is a stub. Push is not planned. The mobile work is planned phase by phase in
+  the soft keyboard, and the emoji picker is a sheet on a phone. Files are picked, opened and saved through the
+  system's picker, viewers and save dialog, and come in from other apps' share sheets; on touch a long-press on an
+  attachment offers Open and Save a copy, and a tap shows a playing video's controls. Voice calls work on Android,
+  with the phone's echo canceller, the output picked beside the call controls (earpiece, speaker, headset,
+  Bluetooth), a call that goes on with the screen off (the node service records as a `microphone` service), and a
+  ringing call notification while the app is off screen. The Android release build is minified by R8 and signed
+  with a key kept out of the repository; a version tag builds an APK per ABI and a universal one and attaches them
+  to the GitHub release (`android-release.yml`, mobile plan Phase 9). The iOS `OrchestratorFactory` is a stub. Push is not planned. The mobile work is planned phase by phase in
   [`mobile/plan.md`](mobile/plan.md) (Android first; iOS outlined).
 - `file/design.md` rewritten on seals and hops ([`envelope-redesign.md`](envelope-redesign.md) is the
   newer decision where they differ).

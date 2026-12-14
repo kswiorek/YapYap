@@ -35,6 +35,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.LocalPlatformContext
 import kotlinx.coroutines.launch
@@ -65,11 +66,13 @@ import org.yapyap.gui.media.yapImageLoader
 import org.yapyap.gui.mentions.LocalReferenceNames
 import org.yapyap.gui.mentions.ReferenceNames
 import org.yapyap.gui.platform.LocalPushToTalkHook
+import org.yapyap.gui.platform.askCallPermissions
 import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.prefs.LocalUiPreferences
 import org.yapyap.gui.screens.setup.Base64Encoder
 import org.yapyap.gui.screens.setup.NewcomerStatusBanner
 import org.yapyap.gui.screens.setup.copyToClipboard
+import org.yapyap.gui.session.IncomingShare
 import org.yapyap.gui.session.ToastKind
 import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.session.runGuarded
@@ -199,11 +202,16 @@ private fun ShellContent(
     val videoCalls = LocalCapabilities.current.video
     val screenShare = LocalCapabilities.current.screenShare
     val calls = remember(runtime) {
-        CallController(scope, runtime.calls, runtime.media, session.prefsController) {
+        CallController(scope, runtime.calls, runtime.media, session.prefsController, askPermissions = ::askCallPermissions) {
             session.showToast(it, ToastKind.Error)
         }
     }
     LaunchedEffect(calls) { calls.start() }
+    // A phone's output beside the call controls; it lists the outputs only while a call shows it.
+    val outputControl: @Composable (Dp) -> Unit = { size ->
+        val devices by runtime.media.devices.collectAsState()
+        AudioOutputControl(devices, prefs.voice.outputDevice, calls::setOutputDevice, size)
+    }
     val callVideos =
         remember(calls) { CallVideos(calls::showVideo, calls::showCameras) }
     val callScreens = remember(calls) {
@@ -315,6 +323,19 @@ private fun ShellContent(
         destination = RailDestination.Home
         session.roomOpened()
     }
+    // A call answered from its notification joins like the ringing dialog's Accept.
+    val callToAnswer by session.callToAnswer.collectAsState()
+    LaunchedEffect(callToAnswer) {
+        val roomId = callToAnswer ?: return@LaunchedEffect
+        calls.join(roomId)
+        selectedId = roomId
+        destination = RailDestination.Home
+        session.callAnswered()
+    }
+    // Content shared from another app asks which room it goes to; that room's chat then takes it.
+    val incomingShare by session.incomingShare.collectAsState()
+    LaunchedEffect(incomingShare) { if (incomingShare != null) dialog = ShellDialog.ShareTo }
+    var shareFor by remember { mutableStateOf<Pair<RoomId, IncomingShare>?>(null) }
     // Side panel visibility: a manual toggle wins, but it resets whenever the window enters or leaves
     // Wide (shrinking hides the panel, growing shows it docked).
     var rightOverride by remember { mutableStateOf<Boolean?>(null) }
@@ -547,6 +568,7 @@ private fun ShellContent(
                         onDeafen = calls::toggleDeafen,
                         onCamera = if (videoCalls) calls::toggleCamera else null,
                         onLeave = calls::leave,
+                        outputControl = outputControl,
                     )
                 }
             }
@@ -655,6 +677,8 @@ private fun ShellContent(
                         )
                     },
                     persistDraft = { store.saveDraft(roomId, it) },
+                    share = shareFor?.takeIf { it.first == roomId }?.second,
+                    onShareTaken = { shareFor = null },
                     callStrip = if (voice && (roomCall != null || roomType == RoomType.VOICE_CHANNEL)) {
                         {
                             CallStrip(
@@ -671,6 +695,7 @@ private fun ShellContent(
                                 onUserVolume = calls::setUserVolume,
                                 onStreamVolume = calls::setStreamVolume,
                                 videos = callVideos,
+                                cameras = videoCalls,
                                 screens = if (screenShare) callScreens else null,
                                 focused = focused,
                                 poppedOut = poppedOut,
@@ -683,6 +708,7 @@ private fun ShellContent(
                                 onMute = calls::toggleMute,
                                 onDeafen = calls::toggleDeafen,
                                 onCamera = if (videoCalls) calls::toggleCamera else null,
+                                outputControl = outputControl,
                                 mediaStalled = mediaStalled,
                             )
                         }
@@ -948,6 +974,11 @@ private fun ShellContent(
                         null
                     )
                 }
+            },
+            onShareTo = { roomId ->
+                session.takeShare()?.let { shareFor = roomId to it }
+                selectedId = roomId
+                destination = RailDestination.Home
             },
             onCancelOnboardingConfirmed = cancelOnboarding,
         )

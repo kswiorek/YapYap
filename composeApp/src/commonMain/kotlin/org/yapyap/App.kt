@@ -33,8 +33,8 @@ import compose.icons.fontawesomeicons.solid.Redo
 import compose.icons.fontawesomeicons.solid.TrashAlt
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
-import org.yapyap.gui.capabilities.Capabilities
 import org.yapyap.gui.capabilities.LocalCapabilities
+import org.yapyap.gui.capabilities.platformCapabilities
 import org.yapyap.gui.components.LocalWidthClass
 import org.yapyap.gui.components.ToastHost
 import org.yapyap.gui.components.WidthClass
@@ -88,7 +88,7 @@ fun App(session: YapSession?) {
     val prefs by session.prefsController.prefs.collectAsState()
     YapTheme(darkTheme = resolveDarkTheme(prefs.appearance.theme)) {
         CompositionLocalProvider(
-            LocalCapabilities provides Capabilities(),
+            LocalCapabilities provides platformCapabilities(),
         ) {
             WithUiZoom(prefs) {
                 val orchState by session.orchestratorFlow.collectAsState()

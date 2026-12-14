@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What StoredFileProvider may lend another app: the file store (the data directory is filesDir/yapyap) and nothing
+     else. A file is lent only through a URI the app grants with the view intent. -->
+<paths>
+    <files-path name="store" path="yapyap/files/store/"/>
+</paths>

@@ -7,7 +7,8 @@ this design turns into screens. The embed design of record is
 [`07-implementation-plan.md`](07-implementation-plan.md) §7b (milestone M5); this document keeps it
 and only adds what it did not settle.
 
-**Status: built** (30 November 2026, desktop). The owner's decisions are recorded in §9.
+**Status: built** (30 November 2026, desktop; Android's file actions and sharing in, 14 December 2026, mobile plan
+Phase 7). The owner's decisions are recorded in §9.
 
 ## 1. Scope
 
@@ -20,8 +21,9 @@ and only adds what it did not settle.
 | Link embeds (§7b)            | `Capabilities.embeds = false`, prefs fields exist unused | Image embeds and OG page cards, both suppressions, cache, settings rows |
 | Drag-and-drop overlay (W23)  | stub                                                     | Real on desktop: drop files onto the chat, into the same attach tray    |
 
-Desktop is the target. Android and iOS get honest stubs: core has no Android `FileAccess` yet, so a
-`ContentUri` source can be neither produced nor read (mobile behaviours are not done, per the roadmap).
+The desktop was the target. Android has the file actions since mobile Phase 7: the system's picker, save dialog
+and viewers (§3.6), touch paths to what hover shows (§3.3, §3.4) and files shared in from other apps (§4). iOS keeps
+honest stubs that throw, shown as a toast (mobile plan Phase 12).
 
 ## 2. One image pipeline
 
@@ -113,7 +115,8 @@ decoded (corrupt, or a format Skia lacks, such as HEIC), or a video's player rep
   image or GIF box from it (`reservedImageBox`: natural size at the screen density, scaled down to the caps, aspect
   kept), and the video poster and player take its aspect until their own header is read. The row has its final height
   from the first frame. A failed read or an unreadable format means no size and the old behaviour: the row grows when
-  the image loads. The size is the stored pixels (no EXIF turn). Desktop reads it; Android and iOS send none yet.
+  the image loads. The size is the stored pixels (no EXIF turn). The desktop and Android read it (Android through a
+file descriptor on the path or the content URI); iOS sends none yet.
   The card shown while the file is not here (§3.2) does not reserve the box.
 - **The chat list holds row heights** (`holdRowHeight`, `RowHeights` in `gui/screens/shell/`). A lazy list drops a
   row that scrolls out and composes it afresh when it comes back, and everything the row loads on its own (an image,
@@ -122,6 +125,9 @@ decoded (corrupt, or a format Skia lacks, such as HEIC), or a video's player rep
   content is that tall again; then it follows the content. The scroll position no longer depends on what loads, for
   any kind of content. A row seen for the first time still grows once.
 - On hover (desktop): the file name, the size, and Open and Save a copy buttons in the corner.
+- On touch, where nothing hovers: a long-press on an attachment opens the message's action sheet, which then starts
+  with the file's name and size and its Open and Save a copy (`attachmentMenuItems`, `files/FileActions.kt`); a tap
+  still opens the lightbox, which has both buttons too.
 - Several image attachments on one message stack in their order. A grid is deferred.
 
 ### 3.4 Inline GIFs and videos
@@ -166,6 +172,9 @@ player.
   full-width row above the buttons: play or pause, position and duration, mute, and full view. Below 220 dp wide the
   time text is hidden, so a narrow portrait video keeps a usable bar. A click on the picture toggles play and pause.
   While paused, a play button shows in the centre.
+- **On touch** (`touchInput()`) a playing video shows no controls until it is tapped: a tap shows the bar and a pause
+  button in the centre for 3 s, each touch on them starts the 3 s again, and a tap while they show hides them. A tap
+  on a paused or ended video plays it with the controls showing.
 - **Full view** pauses the inline player and opens the lightbox at the same position (§3.5). When the lightbox closes,
   the inline video shows its poster (its first frame) again.
 - The hover panel (name, size, Open, Save a copy) shows over a poster. It is hidden while the video plays, which keeps
@@ -183,7 +192,7 @@ player.
 W22 shows one item: an image, a GIF or a video (`LightboxMedia`, with its kind and, for a video, a start position). The
 shell hosts the one lightbox, so media opens over the whole window from the chat, a thread or a search result. It
 is fit to the window over a 92 % scrim, with the name and size, Open, Save a copy, and close on Esc or a scrim click.
-There is still no next or previous.
+A long name is cut short, so the buttons stay on a phone's screen. There is still no next or previous.
 
 - A GIF plays looping, as it does inline.
 - A video starts at the inline player's position (`startAt`, on the 0 to 1000 scale) once its media is open. It has the
@@ -193,16 +202,38 @@ There is still no next or previous.
 
 ### 3.6 Platform actions
 
-These are new `expect` functions in `org.yapyap.gui.platform`:
+These are `expect` functions in `org.yapyap.gui.platform` (`LocalFiles.kt`). Open and save take the file's name and
+MIME type, since a stored copy is named by its `fileId` and has no extension to tell a viewer what it is.
 
-| Function                                              | Desktop (JVM)                                                   | Android / iOS |
-|-------------------------------------------------------|-----------------------------------------------------------------|---------------|
-| `openFile(source: FileSource)`                        | `Desktop.open` on the path                                      | no-op + toast |
-| `saveCopy(source: FileSource, suggestedName: String)` | save dialog, then a copy on `Dispatchers.IO`                    | no-op + toast |
-| `pickFiles(): List<PickedFileInfo>`                   | `FileDialog` (multi-select); MIME from `Files.probeContentType` | empty + toast |
+- **`openFile(source, name, mimeType)`.** Desktop: `Desktop.open` on the path. Android: `ACTION_VIEW` with a read
+  grant, on the original's content URI for a reference, on `StoredFileProvider`'s URI for a stored copy (it reports
+  the file's name and type to the viewer).
+- **`saveFileCopy(source, suggestedName, mimeType)`.** Desktop: a save dialog, then a copy on `Dispatchers.IO`.
+  Android: the system save dialog (`ACTION_CREATE_DOCUMENT` with the file's type), then a copy on `Dispatchers.IO`;
+  a copy that fails deletes the new document.
+- **`pickFiles(): List<LocalFile>`.** Desktop: `FileDialog` (multi-select), the MIME from `Files.probeContentType`.
+  Android: the system picker (`ACTION_OPEN_DOCUMENT`, any type, multi-select); each document's read grant is made
+  persistent and its source is `FileSource.ContentUri`; one whose grant cannot be kept is copy-only.
 
-`openUrl`'s Android actual is still empty; that stays M4 work. The capabilities flags record that
-the mobile actions are stubs.
+iOS's three throw "Files are not available on this device yet", which the GUI shows as a toast. When no app on the
+device views a file's type, Open shows the open-failed toast; Save a copy still works.
+
+**Android notes.**
+
+- **The activity-result bridge** (`DocumentRequests`, `gui/platform/`): `MainActivity` registers the picker's and
+  the save dialog's launchers on every instance, and a request waits in the process for the result. If the activity
+  was recreated meanwhile (a configuration change it does not handle in place, such as dark mode) or the process
+  died, whoever asked is gone; the result still arrives at the new instance's launcher. Picked documents are then
+  offered as a share (§4), so the user picks the room again; a document the save dialog created is deleted, since
+  nothing will write it.
+- **References and grants.** A referenced original is read through its content URI for as long as the app holds the
+  persisted grant. Android keeps at most 512 of them per app and drops the oldest first, so an original attached long
+  ago can be lost to YapYap (the files page's "Original missing", §5.2) once hundreds of newer ones were picked.
+- **Stored copies** live in `filesDir/yapyap/files/store/`, which `StoredFileProvider` (a `FileProvider` declared in
+  `androidApp`'s manifest, paths in `res/xml/file_paths.xml`) serves and nothing else.
+- The viewer starts from the activity on screen, so back returns to YapYap.
+- `readImageSize` and `readVideoShape` read the header through a file descriptor (`media/SourceBytes.kt`). Coil,
+  the GIF decoder and Media3 read both kinds of source as they are.
 
 ## 4. Sending files
 
@@ -218,6 +249,12 @@ the mobile actions are stubs.
   `dragAndDropTarget`. `Modifier.fileDropTarget` is `@Composable` and keeps one drop target for the element's
   lifetime. Showing the overlay recomposes the chat mid-drag; a target rebuilt then is not the one the drag entered,
   so the first drop was lost and the overlay stayed until a second drag. Mobile has no drop target.
+- **Shared from another app (Android).** YapYap takes `ACTION_SEND` and `ACTION_SEND_MULTIPLE` of any type
+  (`gui/session/ShareReceiver.kt`). The shell asks "Share to which room?" in the quick switcher, opens the room, and
+  puts the files in its tray and any shared text in the composer. A shared file is copy-only: the grant lasts only
+  while the receiving activity lives, so the tray hides its "Keep a copy" switch (`LocalFile.copyOnly`). The activity
+  is `singleTask`, so a share reaches the running app through `onNewIntent`; a share replayed from recents is ignored,
+  as its grant is gone.
 - **Sending.** `sendMessage(roomId, Message(text, pickedFiles))`. `Preparing(sendId)` clears the tray
   at once. A send with files skips the optimistic text row: the preparing row (below) replaces it.
 - **The preparing row.** `ChatController` reads `messaging.outgoingSends` for this room and shows each
@@ -366,13 +403,18 @@ otherwise by mtime. Size stays Coil's LRU. This is §7b's "~80 lines of GC".
 - `gui/screens/settings/`: `SettingsOverlay` (`SettingsDialog`, the overlay-level dialog slot of §5.2).
 - `gui/files/`: `FilesController` (`LocalFilesController`), `AttachmentView` (inline image and file card,
   which replace `FileCard`), `AttachmentPresentation` (the pure §3.2 table), `FileActions` (open and
-  save a copy, with toasts), `AttachTray`, `OutgoingSendRow`, `ByteSizes` (`formatBytes`), and the
+  save a copy, with toasts; `attachmentMenuItems` for the touch sheet), `AttachTray`, `OutgoingSendRow`, `ByteSizes`
+  (`formatBytes`), and the
   files page: `FilesPane`, `StoredFilesController`, `StorageSummary` (pure; tested).
 - `gui/embeds/`: `EmbedExtractor` (pure), `OgParser` (pure), `EmbedHttp` (the client with the rules in
   §6.2), `EmbedPreviews` (one preview per URL, the sidecar JSON, clear and the sweep;
   `LocalEmbedPreviews`), `MessageEmbeds` (`selectEmbeds`, pure; the "+N more previews" button) and
   `EmbedCard` (a GIF page renders as the bare image, §6.3).
 - `gui/platform/`: the `expect`/`actual` file functions (`LocalFiles`), plus `Modifier.fileDropTarget` for W23 (§4).
+  Android adds `DocumentRequests` (the activity-result bridge) and `StoredFileProvider` (§3.6); `media/SourceBytes.kt`
+  reads headers for the two `read*` actuals.
+- Sharing in (Android, §4): `gui/session/IncomingShare.kt` and `YapSession.incomingShare` (common),
+  `gui/session/ShareReceiver.kt` (androidMain); the shell's `ShellDialog.ShareTo` asks for the room.
 - `Capabilities`: `attachments`, `inlinePreviews` and `embeds` are true.
 - `UiPreferences` gains `files: FilePrefs(keepCopyMaxBytes = 250 MB)` and
   `EmbedPrefs.maxPerMessage = 5`. Both have defaults, so old prefs files decode unchanged. Views
@@ -383,6 +425,8 @@ otherwise by mtime. Size stays Coil's LRU. This is §7b's "~80 lines of GC".
   for tests.
 - **Media** (`libs.versions.toml`): `coil-gif` (Coil's GIF decoders, Android) and `composemediaplayer` 0.10.0 (the
   inline video player, §3.4).
+- **Android** (`libs.versions.toml`): `androidx-activity` (the result launchers) and `androidx-core` (its
+  `FileProvider`).
 
 ## 8. Tests
 

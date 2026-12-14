@@ -333,9 +333,10 @@ internal class DefaultMedia(
 
     override fun speech(gate: VoiceGate.VoiceActivity, levels: Flow<Double>): Flow<Boolean> {
         val hangover = config.voiceActivityHangover
-        // The detector reports only changes, from its first speech on: silent until then.
+        // The detector reports only changes, from its first speech on: silent until then. Without a detector the voice
+        // check passes, so it never keeps the microphone shut.
         val voice = if (gate.voice) {
-            native.voiceActivity(config.voiceActivityThreshold, hangover).onStart { emit(false) }
+            native.voiceActivity(config.voiceActivityThreshold, hangover)?.onStart { emit(false) } ?: flowOf(true)
         } else {
             flowOf(true)
         }

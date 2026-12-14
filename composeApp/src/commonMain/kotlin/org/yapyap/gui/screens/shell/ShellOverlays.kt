@@ -29,12 +29,16 @@ import yapyap.composeapp.generated.resources.room_remove_body
 import yapyap.composeapp.generated.resources.room_remove_confirm
 import yapyap.composeapp.generated.resources.room_remove_title
 import yapyap.composeapp.generated.resources.room_unknown_user
+import yapyap.composeapp.generated.resources.share_to_title
 
 /** The one modal the shell shows at a time. */
 sealed interface ShellDialog {
     data object Settings : ShellDialog
     data object CreateRoom : ShellDialog
     data object QuickSwitcher : ShellDialog
+
+    /** Which room the content another app shared goes to ([YapSession.incomingShare]). */
+    data object ShareTo : ShellDialog
     data object Sponsor : ShellDialog
     data object EditProfile : ShellDialog
     data object ConfirmCancelOnboarding : ShellDialog
@@ -62,6 +66,8 @@ fun ShellOverlays(
     onRoomLeft: (RoomId) -> Unit,
     /** Shows a message of a room, as the files page's origin link asks; the dialog is closed first. */
     onOpenMessage: (RoomId, MessageId) -> Unit,
+    /** Opens the room the waiting share goes to, which takes it; the dialog is closed first. */
+    onShareTo: (RoomId) -> Unit,
     onCancelOnboardingConfirmed: () -> Unit,
 ) {
     val close = { onDialog(null) }
@@ -97,6 +103,19 @@ fun ShellOverlays(
                 onOpenRoom(it)
             },
             onClose = close,
+        )
+
+        ShellDialog.ShareTo -> QuickSwitcher(
+            items = items,
+            onOpen = {
+                close()
+                onShareTo(it)
+            },
+            onClose = {
+                close()
+                session.takeShare()
+            },
+            title = stringResource(Res.string.share_to_title),
         )
 
         ShellDialog.EditProfile -> if (local == null) {

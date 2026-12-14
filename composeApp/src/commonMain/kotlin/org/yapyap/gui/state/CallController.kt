@@ -54,6 +54,7 @@ import yapyap.composeapp.generated.resources.call_camera_gone
 import yapyap.composeapp.generated.resources.call_camera_none
 import yapyap.composeapp.generated.resources.call_failed
 import yapyap.composeapp.generated.resources.call_media_stalled
+import yapyap.composeapp.generated.resources.call_no_microphone
 import yapyap.composeapp.generated.resources.call_refused_not_member
 import yapyap.composeapp.generated.resources.call_refused_room_gone
 import yapyap.composeapp.generated.resources.call_share_failed
@@ -92,6 +93,8 @@ class CallController(
     private val prefs: UiPreferencesController,
     private val clock: () -> Duration = TimeSource.Monotonic.markNow()
         .let { start -> { start.elapsedNow() } },
+    /** Asks for what a call needs (the platform's `askCallPermissions`); false when the microphone may not be used. */
+    private val askPermissions: suspend () -> Boolean = { true },
     private val onError: (String) -> Unit,
 ) {
     val live: StateFlow<Map<RoomId, RoomCall>> = calls.calls
@@ -235,6 +238,11 @@ class CallController(
         }
     }
 
+    /** Plays calls on [device] (null: where the system routes them); saved, so the next call starts there too. */
+    fun setOutputDevice(device: MediaDeviceId?) {
+        prefs.update { p -> p.copy(voice = p.voice.copy(outputDevice = device?.value)) }
+    }
+
     /** Sets how loud [account]'s screen share sound plays for this user, 0 to 2 (1 as received); saved. */
     fun setStreamVolume(account: AccountId, volume: Double) {
         prefs.update { p ->
@@ -242,8 +250,12 @@ class CallController(
         }
     }
 
-    /** Starts the room's call, or joins it when it is live; the current call is left first. */
+    /**
+     * Starts the room's call, or joins it when it is live; the current call is left first. The permissions a call needs
+     * are asked for first; without the microphone's, the call is joined listening only, and a toast says why.
+     */
     fun join(roomId: RoomId) = act {
+        if (!askPermissions()) onError(getString(Res.string.call_no_microphone))
         when (val result = calls.join(roomId)) {
             JoinResult.Joined -> Unit
             is JoinResult.Refused -> onError(

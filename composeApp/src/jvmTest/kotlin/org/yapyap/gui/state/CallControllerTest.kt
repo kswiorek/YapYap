@@ -85,7 +85,13 @@ class CallControllerTest {
         val userVolume = mutableListOf<Triple<AccountId, PeerId?, Double>>()
         val streamVolume = mutableListOf<Pair<AccountId, Double>>()
 
-        override suspend fun join(roomId: RoomId): JoinResult = error(UNUSED)
+        val joins = mutableListOf<RoomId>()
+
+        override suspend fun join(roomId: RoomId): JoinResult {
+            joins += roomId
+            return JoinResult.Joined
+        }
+
         override suspend fun leave() = error(UNUSED)
         override suspend fun decline(roomId: RoomId) = error(UNUSED)
         override suspend fun setMuted(muted: Boolean) = error(UNUSED)
@@ -208,12 +214,14 @@ class CallControllerTest {
         service: RecordingCallService,
         media: RecordingMedia,
         prefs: UiPreferencesController,
+        microphoneAllowed: Boolean = true,
     ): CallController = CallController(
         scope = backgroundScope,
         calls = service,
         media = media,
         prefs = prefs,
         clock = { testScheduler.currentTime.milliseconds },
+        askPermissions = { microphoneAllowed },
         onError = { errors += it },
     )
 
@@ -277,6 +285,46 @@ class CallControllerTest {
 
         assertEquals(listOf<MediaDeviceId?>(MediaDeviceId("spk-1"), MediaDeviceId("spk-2")), media.playoutDevices)
         assertEquals(1, service.inputs.size)
+    }
+
+    @Test
+    fun setOutputDevice_chosenThenAutomatic_savedAndApplied() = runTest {
+        val media = RecordingMedia()
+        val prefs = newPrefs()
+        val controller = newController(RecordingCallService(), media, prefs)
+        startController(controller)
+
+        controller.setOutputDevice(MediaDeviceId("speaker:loudspeaker"))
+        runCurrent()
+        controller.setOutputDevice(null)
+        runCurrent()
+
+        assertNull(prefs.prefs.value.voice.outputDevice)
+        assertEquals(listOf(null, MediaDeviceId("speaker:loudspeaker"), null), media.playoutDevices)
+    }
+
+    @Test
+    fun join_permissionsGranted_joinsWithoutToast() = runTest {
+        val service = RecordingCallService()
+        val controller = newController(service, RecordingMedia(), newPrefs())
+
+        controller.join(roomId)
+        runCurrent()
+
+        assertEquals(listOf(roomId), service.joins)
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test
+    fun join_microphoneRefused_toastsAndJoinsListeningOnly() = runTest {
+        val service = RecordingCallService()
+        val controller = newController(service, RecordingMedia(), newPrefs(), microphoneAllowed = false)
+
+        controller.join(roomId)
+        runCurrent()
+
+        assertEquals(listOf(roomId), service.joins)
+        assertEquals(1, errors.size)
     }
 
     @Test

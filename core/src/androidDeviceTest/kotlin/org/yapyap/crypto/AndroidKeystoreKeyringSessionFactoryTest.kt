@@ -92,6 +92,19 @@ class AndroidKeystoreKeyringSessionFactoryTest {
     }
 
     @Test
+    fun getPassword_entryCopiedToOtherName_throws() {
+        AndroidKeystoreKeyringSessionFactory(directory).open().use { session ->
+            session.setPassword("org.yapyap", "slot-a", "a")
+            val entryA = directory.listFiles()!!.single()
+            session.setPassword("org.yapyap", "slot-b", "b")
+            val entryB = directory.listFiles()!!.single { it != entryA }
+            entryA.copyTo(entryB, overwrite = true)
+
+            assertFails { session.getPassword("org.yapyap", "slot-b") }
+        }
+    }
+
+    @Test
     fun defaultKeyStore_onKeystoreKeyring_storesLooksUpAndDeletesKeys() = runBlocking {
         val store = DefaultKeyStore(AndroidKeystoreKeyringSessionFactory(directory))
         val masterKey = ByteArray(32) { it.toByte() }

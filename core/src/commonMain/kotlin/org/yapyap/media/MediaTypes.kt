@@ -25,14 +25,31 @@ public enum class MediaDeviceKind {
 /**
  * A capture or playout device as the pickers show it. A [systemPicker] entry stands for the platform's own dialog
  * (the Wayland portal), which picks what is shared when the source opens; its [label] is empty, for the GUI to
- * name it.
+ * name it. A phone's outputs carry their [route]; the built-in ones (earpiece, loudspeaker) have an empty [label],
+ * for the GUI to name them by it.
  */
 public data class MediaDevice(
     val id: MediaDeviceId,
     val kind: MediaDeviceKind,
     val label: String,
     val systemPicker: Boolean = false,
+    val route: AudioRoute? = null,
 )
+
+/** Which of a phone's outputs a [MediaDeviceKind.SPEAKER] is; the desktop's sound cards have none. */
+public enum class AudioRoute {
+    /** The earpiece, held to the ear. */
+    EARPIECE,
+
+    /** The loudspeaker. */
+    LOUDSPEAKER,
+
+    /** Headphones or a headset, on a wire or over USB. */
+    HEADSET,
+
+    /** A Bluetooth headset, speaker or hearing aid. */
+    BLUETOOTH,
+}
 
 /** A frame size in pixels. */
 public data class VideoSize(val width: Int, val height: Int) {

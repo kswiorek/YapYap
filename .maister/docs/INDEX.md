@@ -1,3 +1,4 @@
+<!-- Maintained by maister — edit the source documents, not this file. -->
 # Documentation Index
 
 **IMPORTANT**: Read this file at the beginning of any development task to understand available documentation and
@@ -33,18 +34,20 @@ table, owner decisions, current-state notes and per-phase briefs are the startin
 YapYap's mission and design premises: a decentralized, serverless messenger for small trusted networks (20–40 people) —
 every device runs the same Kotlin core, all traffic is E2EE (X3DH + Double Ratchet) over Tor with store-and-forward
 relays, and WebRTC (signaled over Tor) is the low-latency / large-file path. Covers current state (pre-release v0.0.6;
-desktop works end-to-end, mobile behaviors not done), owner-selected goals (finalize the file branch — remaining
-`[File cleanup]` TODOs and the soak matrix; wire the
-GUI file-transfer surface), and project evolution.
+desktop works end-to-end; the core runs on Android with an always-on or periodic background mode, notifications and
+a shell that fits a phone and works by touch, files through the system's picker, viewers and share sheet, voice
+calls with the desktop, and signed R8-minified APKs from a version tag; no video on mobile yet, iOS only compiles),
+owner-selected goals (finalize the file branch — remaining `[File cleanup]` TODOs and the soak matrix; wire the GUI
+file-transfer surface), and project evolution.
 
 ### Roadmap (`project/roadmap.md`)
 
 Where the project stands and what's next: working features (Tor/WebRTC transports, router with outbox/relays/ACK/sync,
 1:1 and group E2EE, DAG-based history, sponsor-QR onboarding, SQLCipher persistence, Compose GUI); owner-selected high
-priorities (file-transfer review done on both sides — see the roadmap; wire the GUI file-transfer
-surface); medium
-priorities (mobile behaviors, E2EE backlog, docs drift fixes); technical debt; future considerations (AV/media,
-hardening).
+priorities (file-transfer review done on both sides — see the roadmap; wire the GUI file-transfer surface; the mobile
+version, phased in `docs/mobile/plan.md` with Phases 1–9 done); medium priorities (desktop ProGuard, E2EE backlog,
+docs drift fixes); technical debt (including the WebRTC restart and lost-offer gaps); future considerations
+(AV/media, hardening).
 
 ### Tech Stack (`project/tech-stack.md`)
 
@@ -52,8 +55,8 @@ Full technology choices with versions and rationale: Kotlin 2.3.20 (KMP) + Compo
 2.6.0 (embedded Tor), ktor-client-webrtc 3.6.2 (webrtc-java 1.0.2 on the JVM), cryptography 0.6.0 (X3DH + Double
 Ratchet); SQLDelight 2.3.2 over SQLCipher
 with a keyring-held master key; Gradle 9.9.4 (daemon on the JetBrains Runtime 25) with a single version catalog;
-AGP 9.5.3 with the Android app in its own `androidApp` module; governance tests as build gates; deliberately
-framework-light core.
+AGP 9.5.3 with the Android app in its own `androidApp` module (R8, signing from Gradle properties, ABI splits;
+`android-release.yml` on a tag); governance tests as build gates; deliberately framework-light core.
 
 ### Architecture (`project/architecture.md`)
 
@@ -233,6 +236,12 @@ framework in common code; the GUI surfaces failures as toasts/state instead of l
 Sealed interfaces with data class/object variants for result and state vocabularies; exhaustive when-statements are
 deliberate (no strings/booleans as vocabulary, no else branch on closed types).
 
+#### Release Builds (`standards/global/release-build.md`)
+
+Code shrinking in the release builds (R8 on Android's `androidApp`, ProGuard on the desktop): a class a library loads
+by name gets a keep rule saying what loads it and what fails without it; a dependency reached by name is checked on a
+release build, not only a debug build.
+
 ### Frontend Standards
 
 Located in `.maister/docs/standards/frontend/`
@@ -261,13 +270,16 @@ through the shell's LocalOpenSheet for touch.
 
 Controller pattern: screen-scoped controllers with constructor scope + services, private MutableStateFlow backing
 exposed as StateFlow, process-level YapSession owning the app scope and Orchestrator, runCatching error surfacing as
-toasts/state — never thrown into composition.
+toasts/state — never thrown into composition; system-screen results (pickers, save dialogs) awaited through a
+process-level bridge on a cancellable continuation, never a CompletableDeferred; an unclaimed result is passed on or
+cleaned up, never dropped.
 
 #### Resources (`standards/frontend/resources.md`)
 
-Single-line Compose string resource values (newlines render as blank lines in CMP) and a percent sign written as a
-single `%` (CMP shows `%%` as is); enforced by the checkComposeStringValues Gradle task wired into check, with
-.editorconfig keeping formatters from re-wrapping.
+Single-line Compose string resource values (CMP renders newlines as blank lines), a literal percent written as `%`
+and an apostrophe as a plain `'` (CMP shows `%%` and `\'` as is); the checkComposeStringValues Gradle task, wired into
+check, refuses newlines and `%%` but not `\'` yet (a roadmap debt item), and .editorconfig keeps formatters from
+re-wrapping.
 
 #### Accessibility (`standards/frontend/accessibility.md`)
 
@@ -313,7 +325,8 @@ preserves local signed_prekeys rows only (one_time_prekeys is crypto-owned, not 
 #### Transport (`standards/backend/transport.md`)
 
 One SessionTransport contract (sends only on open sessions), links never closed by a keeper, backend as single writer of
-session state (observers in start ()), never dial an unpublished onion (publish localTorEndpoint once).
+session state (observers in start ()), never dial an unpublished onion (publish localTorEndpoint once), on Android a
+connection's transceivers read only through `withTransceivers` (the library's getters dispose held senders).
 
 #### Structure (`standards/backend/structure.md`)
 
@@ -388,28 +401,9 @@ and frontend/gui-boundary.md.
     - Architecture/protocol standards are project-specific and binding
     - Global standards apply to all code
     - Domain-specific standards (frontend/backend/testing) apply to relevant code
-4. **Keep Updated**: Update documentation when making significant changes
-    - Update project docs when goals, tech stack, or architecture changes
-    - Update standards when team conventions evolve
-    - Update INDEX.md when adding, removing, or significantly changing documentation
-5. **Customize**: Adapt all documentation to your project's actual needs
+4. **Customize**: Adapt all documentation to your project's actual needs
     - Project documentation should reflect your actual project
     - Standards should reflect your team's conventions
-
-## Updating Documentation
-
-### When to Update
-
-- **Project docs**: When project goals, tech stack, or architecture changes
-- **Standards**: When team conventions evolve or new patterns are adopted
-- **INDEX.md**: When adding, removing, or significantly changing documentation
-
-### How to Update
-
-1. Edit the relevant documentation file directly
-2. Update INDEX.md if the file's purpose or description changes
-3. Ensure AGENTS.md and CLAUDE.md still reference this INDEX.md
-4. Commit changes to version control
 
 ---
 
@@ -434,8 +428,17 @@ overrides them.**
 **Last Generated**: 2026-11-25 — standards-discover Phase 8 (153 standards applied from discovery findings in
 config/code/docs/external analysis; three new categories added — architecture/, protocol/, build/; web-only baseline
 files backend/api.md and frontend/css.md pruned; INDEX regenerated)
-**Last Updated**: 2026-12-13 — mobile plan phase 6: touch and the soft keyboard (roadmap, vision; the `%%`
-strings debt closed); frontend standards for input-dependent behaviour (responsive), action menus as popup or sheet
+**Last Updated**: 2026-12-14 — standard from mobile plan phase 9: release builds (keep rules for classes loaded by
+name, checked on a release build).
+2026-12-14 — mobile plan phase 9: the Android release build (tech-stack, roadmap, vision).
+2026-12-14 — standards from mobile plan phase 8: apostrophes in Compose strings (resources),
+Android transceivers read through `withTransceivers` (transport).
+2026-12-14 — mobile plan phase 8: voice calls on Android (vision, roadmap, architecture).
+2026-12-14 — the state standard: system-screen results through a process-level bridge.
+2026-12-14 — mobile plan phase 7: files on Android (vision, roadmap). 2026-12-13 — mobile phases
+1–6 spec review: the vision and roadmap summaries caught up; the
+responsive standard names the dialogs that stay cards (add members became a `YapModal`). Mobile plan phase 6: touch
+and the soft keyboard (roadmap, vision; the `%%` strings debt closed); frontend standards for input-dependent behaviour (responsive), action menus as popup or sheet
 (components) and the single `%` (resources). Phase 5: navigationevent-compose for back (tech-stack); frontend standards
 for back handling and tap-swallowing layers (components) and width classes with YapModal (responsive). Phase 4: the
 background mode (always on or periodic, WorkManager in tech-stack, the workers in architecture); phones opt out of

@@ -73,6 +73,10 @@ import org.yapyap.gui.components.StatusDot
 import org.yapyap.gui.components.YapActionList
 import org.yapyap.gui.components.YapContextMenu
 import org.yapyap.gui.components.YapTooltip
+import org.yapyap.gui.files.LocalFilesController
+import org.yapyap.gui.files.attachmentMenuItems
+import org.yapyap.gui.files.formatBytes
+import org.yapyap.gui.files.rememberFileActions
 import org.yapyap.gui.embeds.hidePreviewsAction
 import org.yapyap.gui.mentions.LocalReferenceNames
 import org.yapyap.gui.mentions.MentionMatcher
@@ -82,6 +86,8 @@ import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
+import org.yapyap.orchestrator.runtime.file.FileState
+import org.yapyap.orchestrator.runtime.message.MessageAttachment
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.protocol.AccountId
 import yapyap.composeapp.generated.resources.Res
@@ -139,7 +145,10 @@ internal fun MessageRow(
     val hasText = item.text.isNotEmpty()
     val menuActions = remember(surface, own, hasText) { messageMenuActions(surface, own, hasText) }
     val openSheet = LocalOpenSheet.current
-    val pressedLink = remember { PressedLink() }
+    val pressed = remember { PressedTarget() }
+    // Its scope is the row's: the sheet's would end as the sheet closes, before a save dialog returns.
+    val fileActions = rememberFileActions(callbacks.onError)
+    val files = LocalFilesController.current
     val background = when {
         active -> colors.modHover
         mentionedMe || item.messageId == context.flashed -> colors.mentionRowBg
@@ -170,19 +179,26 @@ internal fun MessageRow(
     }
 
     fun openActionSheet() {
-        val link = pressedLink.url
+        val link = pressed.url
+        // An attachment leads with its own actions once it is on this device.
+        val file = pressed.attachment?.let { attachment ->
+            (files.states.value[attachment.fileId] as? FileState.Available)?.let { attachment to it.source }
+        }
         openSheet { dismiss ->
             val hidePreviews = hidePreviewsAction(item.messageId, item.text)
             val items = buildList {
                 link?.let { addAll(linkMenuItems(it)) }
-                if (link != null) add(null)
+                file?.let { (attachment, source) -> addAll(attachmentMenuItems(source, attachment, fileActions)) }
+                if (link != null || file != null) add(null)
                 addAll(menuItems(menuActions, ::perform))
                 hidePreviews?.let {
                     val label = stringResource(Res.string.embed_hide_all)
                     add(ContextMenuItem(FontAwesomeIcons.Solid.EyeSlash, label, onClick = it))
                 }
             }
-            YapActionList(items, dismiss) { ActionSheetHeader(name, item.timestamp, context.timestamps24h) }
+            YapActionList(items, dismiss) {
+                ActionSheetHeader(name, item.timestamp, context.timestamps24h, file?.first)
+            }
         }
     }
     val longPress by rememberUpdatedState(::openActionSheet)
@@ -194,10 +210,10 @@ internal fun MessageRow(
             .then(if (surface == MessageSurface.Search) Modifier.clickable { callbacks.onOpen(item) } else Modifier)
             .onSizeChanged { width = it.width }
             .onMessageSecondaryPress { menuAt = IntOffset(it.x.roundToInt(), it.y.roundToInt()) }
-            .then(if (touchInput()) Modifier.onTouchLongPress(pressedLink) { longPress() } else Modifier),
+            .then(if (touchInput()) Modifier.onTouchLongPress(pressed) { longPress() } else Modifier),
     ) {
-        // The text records the link a touch press lands on, for the long-press sheet.
-        CompositionLocalProvider(LocalPressedLink provides pressedLink) {
+        // The text and the attachments record what a touch press lands on, for the long-press sheet.
+        CompositionLocalProvider(LocalPressedTarget provides pressed) {
             Column(Modifier.fillMaxWidth().padding(top = if (showHeader) 2.dp else 1.dp, bottom = 1.dp)) {
                 item.replyTo?.let { quoted ->
                     DisableSelection {
@@ -275,27 +291,40 @@ private fun menuItems(actions: List<MessageAction?>, perform: (MessageAction) ->
         }
     }
 
-/** The top of a message's action sheet: who wrote it and when, which a follow-up message shows only on hover. */
+/**
+ * The top of a message's action sheet: who wrote it and when, which a follow-up message shows only on hover, and the
+ * name and size of the [file] the press was on, which a pointer sees on hover.
+ */
 @Composable
-private fun ActionSheetHeader(name: String, timestamp: Instant, use24h: Boolean) {
+private fun ActionSheetHeader(name: String, timestamp: Instant, use24h: Boolean, file: MessageAttachment?) {
     val colors = yapColors
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        BasicText(
-            name,
-            style = yapType.bodyMdMedium.copy(color = colors.textStrong),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
-        )
-        BasicText(
-            groupStampText(timestamp, use24h),
-            style = yapType.bodyXs.copy(color = colors.textMuted),
-            maxLines = 1,
-        )
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            BasicText(
+                name,
+                style = yapType.bodyMdMedium.copy(color = colors.textStrong),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            BasicText(
+                groupStampText(timestamp, use24h),
+                style = yapType.bodyXs.copy(color = colors.textMuted),
+                maxLines = 1,
+            )
+        }
+        file?.let {
+            BasicText(
+                "${it.fileName} · ${formatBytes(it.totalBytes)}",
+                style = yapType.bodySm.copy(color = colors.textDefault),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
     }
 }
 
@@ -417,27 +446,30 @@ private fun MessageAction.label(): String = stringResource(
 )
 
 /**
- * The link under the finger when a touch press began on a message: the message's text records it, and a long-press
- * on a link leads the message's action sheet with the link's own actions.
+ * What was under the finger when a touch press began on a message: a link (the message's text records it) or an
+ * attachment (the message body records it). A long-press on either leads the message's action sheet with its own
+ * actions.
  */
-internal class PressedLink {
+internal class PressedTarget {
     var url: String? = null
+    var attachment: MessageAttachment? = null
 }
 
-/** The [PressedLink] of the message row around this text; null outside one. */
-internal val LocalPressedLink = staticCompositionLocalOf<PressedLink?> { null }
+/** The [PressedTarget] of the message row around this content; null outside one. */
+internal val LocalPressedTarget = staticCompositionLocalOf<PressedTarget?> { null }
 
 /**
  * Calls [onLongPress] on a touch long-press anywhere on the message, its links, name and chips included. The press is
  * not consumed, so a tap still reaches them, and a scroll cancels it; once it fires the rest of the gesture is
- * consumed before the children see it, so the one under the finger takes no click on release. [pressedLink] is
+ * consumed before the children see it, so the one under the finger takes no click on release. [pressed] is
  * cleared as the press begins, before the text under it records its link.
  */
-private fun Modifier.onTouchLongPress(pressedLink: PressedLink, onLongPress: () -> Unit): Modifier =
-    pointerInput(pressedLink) {
+private fun Modifier.onTouchLongPress(pressed: PressedTarget, onLongPress: () -> Unit): Modifier =
+    pointerInput(pressed) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            pressedLink.url = null
+            pressed.url = null
+            pressed.attachment = null
             // The children see this press first and may consume it (a link, a name): wait it out, so only a later
             // consumption (a scroll) cancels the long-press.
             awaitPointerEvent(PointerEventPass.Main)

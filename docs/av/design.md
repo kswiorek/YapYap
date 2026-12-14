@@ -296,7 +296,7 @@ native objects behind them stay here. It is two parts:
       suspend fun openTrack(device: MediaDevice, format: VideoFormat): WebRtcMedia.Track
       fun setPlayoutDevice(device: MediaDevice)
       fun setVolume(track: WebRtcMedia.AudioTrack, volume: Double)      // per-user volume
-      fun voiceActivity(threshold: Double, hangover: Duration): Flow<Boolean> // speech in the microphone (§8.3)
+      fun voiceActivity(threshold: Double, hangover: Duration): Flow<Boolean>? // speech in the microphone (§8.3)
   }
   ```
 
@@ -361,7 +361,10 @@ module, libwebrtc's echo cancellation works, and remote audio is mixed for free.
 
 - Device choice: `devices()` lists inputs and outputs; `setPlayoutDevice` (an ADM device on desktop, OS routing
   on mobile). The audio module has one input and one output, so the microphone is chosen for every microphone
-  track at once (`CallService.setInput`, which switches a running capture over), not per `open`.
+  track at once (`CallService.setInput`, which switches a running capture over), not per `open`. On Android the
+  outputs are the phone's communication devices, each with an `AudioRoute` (earpiece, loudspeaker, headset,
+  Bluetooth), and no input is listed: the microphone follows the output. The chosen one is routed while playout
+  runs (the audio module's playout start and stop) and handed back to the system after it.
 - Per-user volume: `setVolume` on the remote track, the mixer's gain for that stream, so echo cancellation still
   hears what plays; per-user mute and gating: `enable` on the remote track. Mute, push-to-talk and voice activity:
   `enable` on the local track. Deafen: disabling the remote audio tracks. All of these are driven by
@@ -373,7 +376,8 @@ module, libwebrtc's echo cancellation works, and remote audio is mixed for free.
   (a threshold on that probability, and a hangover that bridges the pauses between words). `media` sends the
   microphone only while speech goes on, unless push-to-talk is the mode (§12.4.5). Gating on events from the
   capture thread loses no syllable, which polling a level would. Android's and iOS's libraries have no such
-  detector; they fill the same call when mobile media is built.
+  detector: their `voiceActivity` is null, and the voice check then passes, so it never keeps the microphone
+  shut. Android (mobile plan Phase 8) sends while unmuted; its settings offer no voice detection.
 - Loudness: the other check voice activity can make, alone or with the detector (Discord's manual sensitivity): the
   microphone sends while its level, our sender's `audioLevel` read about 20× a second (`CallCarrier.inputLevel`,
   only while a loudness check needs it), is at or above a threshold, with the detector's hangover. Both checks:
@@ -386,8 +390,11 @@ module, libwebrtc's echo cancellation works, and remote audio is mixed for free.
   [`../webrtc-health.md`](../webrtc-health.md) §3),
   common code.
 - Mic test: a local loopback call (§12.4).
-- Mobile OS integration (voice processing, Bluetooth routing, Android audio focus, iOS CallKit and
-  `AVAudioSession`) builds on the native module and comes with mobile work.
+- Mobile OS integration builds on the native module. Android (mobile plan Phase 8): a `JavaAudioDeviceModule` with
+  the phone's own echo canceller and noise suppressor where it has them; the GUI's `CallSink` sets the call audio
+  mode and audio focus for the call, holds a proximity lock on the earpiece, and rings with a call notification;
+  the node service records as a `microphone` foreground service during a call. Telecom's `ConnectionService`, and
+  iOS CallKit and `AVAudioSession`, come later.
 
 ### 8.4 Pushed video source
 
@@ -748,6 +755,12 @@ similar extras, changing a share's quality while it is live.
    app or the extension runs its own peer connection.
 6. **Per-user volume: decided.** webrtc-java 1.0.2 exposes libwebrtc's per-stream gain (`AudioTrack.setVolume`);
    Android and iOS have it too. Plan 3.14.
+7. **Android's transceiver list: decided.** `PeerConnection.getTransceivers()` (and `getSenders()`,
+   `getReceivers()`) in the Android library disposes every wrapper it returned before, the transceiver and sender
+   `addTransceiver` returned included, so the transport's held sender would throw on its next `replaceTrack` (a
+   microphone reopened, a second call on the same link). `receiverMid` and the codec order read the list through
+   the private `nativeGetTransceivers` instead (`transport/webrtc/backend/Transceivers.kt`, reflection), whose fresh
+   wrappers they dispose after use; nothing else may call those getters. A device test checks the sender survives.
 
 ## 14. Order of work
 

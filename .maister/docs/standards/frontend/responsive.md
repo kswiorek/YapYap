@@ -42,18 +42,20 @@ The shell and its dialogs read the window's class from `LocalWidthClass` (`gui/c
 < 600 dp, Medium < 1024, Expanded < 1150, Wide), measured once at `AppRoot` after the interface zoom. A composable
 never measures the window's width itself or keeps a width breakpoint of its own. Dialogs are built on `YapModal`: a
 card on a scrim on wider windows, the whole window on Compact. Use `ScrimOverlay` with `YapDialogCard` directly only
-for a card that must stay a card on a phone (the recovery-key modal). A screen that needs more than that switch reads
-`LocalWidthClass` too: create room gives its roster the free height on Compact, the profile editor drops its height
-cap. Height stays a local measurement: settings also fill a window under 600 dp high.
+for a short card that must stay a card on a phone: a confirmation or a few choices (the recovery key, the confirm
+dialog, a member's actions, leaving a room, an incoming call, the screen picker). A screen that needs more than that
+switch reads `LocalWidthClass` too: create room and add members give their list the free height on Compact, the
+profile editor drops its height cap. Height stays a local measurement: settings also fill a window under 600 dp high.
 
 Sources: owner decision (2026-12-13, mobile plan Phase 5), docs (docs/gui/02-layout-and-adaptive.md §2), code ·
 confidence 90.
 Evidence:
 
-- `MainShell`, `YapModal`, `SettingsModal`, `CreateRoomDialog` and `ProfileEditorModal` read `LocalWidthClass`; it
-  replaced `MainShell`'s `WIDE_BREAKPOINT` and `SettingsModal`'s own `COMPACT_WIDTH`.
-- Create room, the quick switcher, the profile editor, sponsor and the invite overlay are `YapModal`s; only
-  `RecoveryKeyModal` uses `YapDialogCard` directly.
+- `MainShell`, `YapModal`, `SettingsModal`, `CreateRoomDialog`, `AddMembersDialog` and `ProfileEditorModal` read
+  `LocalWidthClass`; it replaced `MainShell`'s `WIDE_BREAKPOINT` and `SettingsModal`'s own `COMPACT_WIDTH`.
+- Create room, add members, the quick switcher, the profile editor, sponsor and the invite overlay are `YapModal`s;
+  `RecoveryKeyModal`, `ConfirmDialog`, `MemberActionDialog`, `LeaveRoomDialog`, `IncomingCallDialog` and
+  `ScreenPickerDialog` use `YapDialogCard` directly.
 - `WidthClassTest` pins the class boundaries.
 
 ```kotlin

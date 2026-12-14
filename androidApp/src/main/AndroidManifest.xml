@@ -9,6 +9,14 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <!-- Voice calls: the microphone, a Bluetooth headset's, the call audio mode and routing, the proximity lock at the
+         ear, recording with the app off screen, and the call alert on a locked phone. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
 
     <!-- No backup or device transfer: the keyring's key lives in the Keystore and never leaves the device, so a
          restored database or keyring entry could not be opened. -->
@@ -23,10 +31,12 @@
             android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <!-- Compose follows a rotation, a resize or a keyboard change in place, so the GUI keeps its state (the open
              room, scroll positions, drafts) instead of being rebuilt. adjustResize: the window neither pans nor
-             resizes for the soft keyboard; Compose gets its inset and pads the app above it. -->
+             resizes for the soft keyboard; Compose gets its inset and pads the app above it. singleTask: a share
+             from another app reaches the one activity in the app's task instead of a second one in the sender's. -->
         <activity
                 android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
                 android:exported="true"
+                android:launchMode="singleTask"
                 android:name=".MainActivity"
                 android:windowSoftInputMode="adjustResize">
             <intent-filter>
@@ -34,16 +44,41 @@
 
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- Files and text shared from other apps: the user picks the room they go to. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <action android:name="android.intent.action.SEND_MULTIPLE"/>
+
+                <category android:name="android.intent.category.DEFAULT"/>
+
+                <data android:mimeType="*/*"/>
+            </intent-filter>
         </activity>
+
+        <!-- Lends a stored file to the app that opens it, through a URI granted with the view intent only. -->
+        <provider
+                android:authorities="${applicationId}.files"
+                android:exported="false"
+                android:grantUriPermissions="true"
+                android:name="org.yapyap.gui.platform.StoredFileProvider">
+            <meta-data
+                    android:name="android.support.FILE_PROVIDER_PATHS"
+                    android:resource="@xml/file_paths"/>
+        </provider>
 
         <service
                 android:name=".NodeService"
                 android:exported="false"
-                android:foregroundServiceType="specialUse">
+                android:foregroundServiceType="specialUse|microphone">
             <property
                     android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                     android:value="Keeps a serverless peer-to-peer messenger's node (a Tor onion service) connected, so that messages from other devices arrive while the app is closed; there is no push server to wake it."/>
         </service>
+
+        <!-- A ringing call's Decline, sent only by the app's own notification. -->
+        <receiver
+                android:name=".CallDeclineReceiver"
+                android:exported="false"/>
 
         <receiver
                 android:name=".BootReceiver"

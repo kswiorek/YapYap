@@ -33,8 +33,9 @@ internal interface CallMedia {
 
     /**
      * Whether [gate] lets the microphone send now, changes only, starting with the first answer: the voice check from
-     * libwebrtc's voice detector (`MediaNative.voiceActivity`), the loudness check from [levels], the microphone's
-     * level read at a steady pace. [levels] is collected only for a loudness check above 0.
+     * libwebrtc's voice detector (`MediaNative.voiceActivity`; passing where the platform has none), the loudness check
+     * from [levels], the microphone's level read at a steady pace. [levels] is collected only for a loudness check
+     * above 0.
      */
     fun speech(gate: VoiceGate.VoiceActivity, levels: Flow<Double>): Flow<Boolean>
 

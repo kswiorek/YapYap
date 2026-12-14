@@ -54,6 +54,18 @@ class DefaultMediaTest {
     }
 
     @Test
+    fun speech_voiceCheckWithoutDetector_passesSoOnlyLoudnessGates() = runTest {
+        val native = FakeMediaNative().apply { noVoiceDetector = true }
+        val media = DefaultMedia(native, backgroundScope, EmptyCoroutineContext)
+
+        assertEquals(listOf(true), media.speech(VoiceGate.VoiceActivity(), emptyFlow()).toList())
+        assertEquals(
+            listOf(false, true),
+            media.speech(VoiceGate.VoiceActivity(loudness = 0.2), flow { emit(0.1); emit(0.3) }).toList(),
+        )
+    }
+
+    @Test
     fun speech_neitherCheck_alwaysOn() = runTest {
         val media = DefaultMedia(FakeMediaNative(), backgroundScope, EmptyCoroutineContext)
 

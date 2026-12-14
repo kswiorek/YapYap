@@ -1,6 +1,8 @@
 package org.yapyap.gui.screens.shell
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,6 +12,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
@@ -44,7 +47,19 @@ fun MessageBody(
         is MessageDisplayItem.Text -> Column(modifier) {
             if (item.text.isNotEmpty()) MessageMarkdown(item.text, names, roomNames, onRoomRef, highlight = highlight)
             MessageEmbeds(item.messageId, item.text, Modifier.padding(top = 4.dp))
-            item.attachments.forEach { AttachmentView(it, onError, Modifier.padding(top = 4.dp), highlight) }
+            val pressed = LocalPressedTarget.current
+            item.attachments.forEach { attachment ->
+                // In a message row a touch press records the attachment, which the long-press sheet leads with.
+                val recordPress = pressed?.let { target ->
+                    Modifier.pointerInput(attachment, target) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            target.attachment = attachment
+                        }
+                    }
+                } ?: Modifier
+                AttachmentView(attachment, onError, Modifier.padding(top = 4.dp).then(recordPress), highlight)
+            }
         }
 
         is MessageDisplayItem.Unreadable -> BasicText(

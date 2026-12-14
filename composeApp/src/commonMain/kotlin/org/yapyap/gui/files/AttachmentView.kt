@@ -116,8 +116,8 @@ fun AttachmentView(
             highlight = highlight,
             onAction = { action ->
                 when (action) {
-                    CardAction.Open -> presentation.source?.let(actions::open)
-                    CardAction.SaveCopy -> presentation.source?.let { actions.saveCopy(it, attachment.fileName) }
+                    CardAction.Open -> presentation.source?.let { actions.open(it, attachment) }
+                    CardAction.SaveCopy -> presentation.source?.let { actions.saveCopy(it, attachment) }
                     CardAction.Download -> files.download(fileId)
                     CardAction.Cancel -> files.cancel(fileId)
                 }
@@ -153,7 +153,8 @@ private fun InlineMedia(
     } ?: boxed
     val fallbackAspect = attachment.mediaSize?.aspect()
     val openFull = { startAt: Float ->
-        openLightbox(LightboxMedia(attachment.fileName, attachment.totalBytes, source, kind, startAt))
+        val media = LightboxMedia(attachment.fileName, attachment.mimeType, attachment.totalBytes, source, kind, startAt)
+        openLightbox(media)
     }
     var playing by remember(source) { mutableStateOf(false) }
     Box(modifier.clip(RoundedCornerShape(YapRadius.sm)).hoverable(hover)) {
@@ -232,14 +233,14 @@ private fun MediaHoverPanel(
             YapIconButton(
                 icon = FontAwesomeIcons.Solid.FolderOpen,
                 contentDescription = stringResource(Res.string.attachment_open),
-                onClick = { actions.open(source) },
+                onClick = { actions.open(source, attachment) },
                 size = 16.dp,
                 tint = colors.textStrong,
             )
             YapIconButton(
                 icon = FontAwesomeIcons.Solid.Download,
                 contentDescription = stringResource(Res.string.attachment_save_copy),
-                onClick = { actions.saveCopy(source, attachment.fileName) },
+                onClick = { actions.saveCopy(source, attachment) },
                 size = 16.dp,
                 tint = colors.textStrong,
             )

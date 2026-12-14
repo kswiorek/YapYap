@@ -43,7 +43,7 @@ class AndroidNotificationSink(private val context: Context) : NotificationSink {
     }
 
     override fun notify(roomId: RoomId, title: String, body: String, silent: Boolean) {
-        if (!mayPost()) return
+        if (!context.mayPostNotifications()) return
         val notification = NotificationCompat.Builder(context, MESSAGES_CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
@@ -52,40 +52,45 @@ class AndroidNotificationSink(private val context: Context) : NotificationSink {
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setSilent(silent)
             .setAutoCancel(true)
-            .setContentIntent(openRoomIntent(roomId))
+            .setContentIntent(context.openRoomIntent(roomId))
             .build()
         manager.notify(roomKey(roomId), MESSAGE_NOTIFICATION_ID, notification)
     }
-
-    private fun mayPost(): Boolean =
-        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
-                PackageManager.PERMISSION_GRANTED
-
-    /**
-     * Opens the launcher activity on [roomId]: an existing one gets it through `onNewIntent`. The room rides in the
-     * intent's data, so each room keeps its own pending intent.
-     */
-    private fun openRoomIntent(roomId: RoomId): PendingIntent {
-        val launcher = checkNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName)) {
-            "The app has no launcher activity"
-        }
-        val intent = Intent(ACTION_OPEN_ROOM, Uri.fromParts(ROOM_URI_SCHEME, roomKey(roomId), null))
-            .setComponent(launcher.component)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        return PendingIntent.getActivity(
-            context,
-            0,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-    }
 }
+
+/** Opens the launcher activity on [roomId] ([openRoomFrom]). */
+internal fun Context.openRoomIntent(roomId: RoomId): PendingIntent = launcherIntent(ACTION_OPEN_ROOM, roomId)
+
+/**
+ * Opens the launcher activity with [action] on [roomId]: an existing one gets it through `onNewIntent`. The room rides
+ * in the intent's data, so each room and action keeps its own pending intent.
+ */
+internal fun Context.launcherIntent(action: String, roomId: RoomId): PendingIntent {
+    val launcher = checkNotNull(packageManager.getLaunchIntentForPackage(packageName)) {
+        "The app has no launcher activity"
+    }
+    val intent = Intent(action, roomUri(roomId))
+        .setComponent(launcher.component)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    return PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+}
+
+internal fun roomUri(roomId: RoomId): Uri = Uri.fromParts(ROOM_URI_SCHEME, roomKey(roomId), null)
+
+/** The room an intent built by [launcherIntent] or with [roomUri] names, if it carries [action] and one. */
+internal fun Intent.roomFor(action: String): RoomId? {
+    if (this.action != action) return null
+    val id = data?.takeIf { it.scheme == ROOM_URI_SCHEME }?.schemeSpecificPart ?: return null
+    return runCatching { RoomId(Uuid.parse(id)) }.getOrNull()
+}
+
+/** Whether this app may post notifications: from Android 13 the user grants it. */
+internal fun Context.mayPostNotifications(): Boolean =
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
 /** Opens the room a tapped message notification names; any other intent, or one replayed from recents, is ignored. */
 fun YapSession.openRoomFrom(intent: Intent) {
-    if (intent.action != ACTION_OPEN_ROOM) return
     if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
-    val id = intent.data?.takeIf { it.scheme == ROOM_URI_SCHEME }?.schemeSpecificPart ?: return
-    runCatching { Uuid.parse(id) }.onSuccess { openRoom(RoomId(it)) }
+    intent.roomFor(ACTION_OPEN_ROOM)?.let(::openRoom)
 }

@@ -1,7 +1,7 @@
 ## Resources
 
 Compose Multiplatform string resources. This file merges the Gradle lint task (composeApp/build.gradle.kts) with the
-.editorconfig rule that keeps formatters from undoing it, and the task's rule for percent signs.
+.editorconfig rule that keeps formatters from undoing it, and the rules for percent signs and apostrophes.
 
 ### Single-line Compose string resource values
 
@@ -40,4 +40,23 @@ Evidence:
 
 ```xml
 <string name="call_volume_percent">%1$d %</string>  <!-- not %1$d %% -->
+```
+
+### An apostrophe is a plain `'`
+
+Write an apostrophe in a Compose string resource value as a plain `'`, never Android's escaped `\'`: Compose
+Multiplatform's resources do not unescape it and show the backslash ("Couldn\'t …"), as they show `%%`. This holds for
+every file under `composeResources/values`. `checkComposeStringValues` does not refuse `\'` yet, because older values
+still carry it; fixing them and adding the refusal to the check is the roadmap's technical-debt item "`\'` shown
+literally in GUI strings". Until then, write new and edited values with a plain apostrophe.
+
+Sources: code · confidence 90.
+Evidence:
+
+- The `call_no_microphone` toast read "you\'re" on the phone in mobile plan Phase 8; written with a plain apostrophe it
+  reads "you're".
+- Older values written with `\'` show the same backslash (roadmap, technical debt).
+
+```xml
+<string name="call_no_microphone">… so you're in the call listening only …</string>  <!-- not you\'re -->
 ```

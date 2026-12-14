@@ -24,6 +24,37 @@ The design choices made here rely on the assumption that there are arount 20-40 
 14. Sponsors onboard new users or devices by scanning a QR code with the keys of the newcomer.
 15. The final goal is for the app to run on all platforms (desktop, android, iOS)
 
+### Install
+
+Releases are on the repository's GitHub Releases page, one per `v<version>` tag.
+
+- **Desktop:** the Linux `.rpm` or the portable zip (Linux, Windows), or the Windows `.msi`/`.exe` installer.
+- **Android** (9 or newer): `YapYap-<version>-arm64-v8a.apk` for a phone, `-x86_64.apk` for an emulator or an x86
+  Chromebook, `-universal.apk` for either. Not on Google Play: allow your browser or file manager to install apps,
+  then open the APK. `SHA256SUMS-android.txt` beside them holds their checksums. Every release is signed with the
+  same key, so a newer APK installs over the older one and keeps the app's data; Android refuses one signed with
+  another key, and since the app's data is never backed up (its keys stay in the phone's Keystore), the only way
+  past that refusal is to uninstall and restore the account from its recovery key.
+
+To build the Android APKs yourself: `./gradlew :androidApp:assembleRelease -PenableAndroid=true` with the Android
+SDK in `ANDROID_HOME`; they come out unsigned (`androidApp/build/outputs/apk/release/`) unless a release key is
+configured as below.
+
+### Releasing
+
+1. Set `appVersion` in `gradle.properties`; the Android `versionCode` follows from it.
+2. Tag the commit `v<appVersion>` and push the tag. `desktop-release.yml` builds the desktop packages and
+   `android-release.yml` the signed APKs; both attach them to the tag's release. The Android one refuses a tag that
+   does not match `appVersion`.
+
+The Android release key never enters the repository. The workflow reads it from four repository secrets:
+`ANDROID_KEYSTORE_BASE64` (the keystore file, `base64 -w0 release.jks`), `ANDROID_KEYSTORE_PASSWORD`,
+`ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. A local signed build reads the same values as the Gradle properties
+`yapyapStoreFile` (the keystore's path), `yapyapStorePassword`, `yapyapKeyAlias` and `yapyapKeyPassword` from
+`~/.gradle/gradle.properties`, or from the environment as `ORG_GRADLE_PROJECT_yapyapStoreFile` and so on. Make the
+key once (`keytool -genkeypair -keystore release.jks -alias yapyap -keyalg RSA -keysize 4096 -validity 10000`) and
+keep a copy offline: without it no later APK can update the installed ones.
+
 ### Project structure
 
 #### Main layers:

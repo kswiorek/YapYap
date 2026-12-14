@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -33,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,6 +47,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -73,10 +76,15 @@ import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.Avatar
 import org.yapyap.gui.components.ContextMenuItem
+import org.yapyap.gui.components.LocalOpenSheet
+import org.yapyap.gui.components.LocalWidthClass
+import org.yapyap.gui.components.WidthClass
+import org.yapyap.gui.components.YapActionList
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapContextMenu
 import org.yapyap.gui.components.YapTooltip
+import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.media.ShowVideo
 import org.yapyap.gui.media.Video
 import org.yapyap.gui.media.VideoView
@@ -147,6 +155,9 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 private val PARTICIPANT_AVATAR = 64.dp
+
+/** A call control's size on a Compact window: a full touch target. */
+internal val TOUCH_CONTROL = 48.dp
 private val BADGE = 22.dp
 private val VIDEO_TILE_WIDTH = 320.dp
 
@@ -157,8 +168,10 @@ enum class CallControlStyle { Neutral, Active, Toggled, Danger, Positive }
  * A room's call under its chat header, like Discord's DM call panel: who is in it, with their mute and deafen
  * badges, and this device's controls. Shown while the room has a live call, and always in a voice channel, where
  * it is the channel's view of who sits there. While this device is in the call, tiles show speaking rings and
- * how the direct connection to each peer stands, and right-clicking another participant offers a mute for this
- * user only. Once anyone has a camera on, everyone shows as a video tile, and the cameras on screen are watched.
+ * how the direct connection to each peer stands, and right-clicking (on touch, long-pressing) another participant
+ * offers a mute and a volume for this user only. Once anyone has a camera on, everyone shows as a video tile, and the
+ * cameras on screen are watched; where [cameras] is off (no `video` capability), cameras are neither shown nor
+ * watched. Its controls take a full touch target on a Compact window.
  */
 @Composable
 fun CallStrip(
@@ -176,6 +189,8 @@ fun CallStrip(
     onUserVolume: (AccountId, Double) -> Unit,
     onStreamVolume: (AccountId, Double) -> Unit,
     videos: CallVideos,
+    /** False hides and never watches cameras (no `video` capability). */
+    cameras: Boolean,
     /** Null hides screen sharing (no `screenShare` capability). */
     screens: CallScreens?,
     /** The focused video; it shows as the stage above the rest when it is on screen here. */
@@ -194,6 +209,8 @@ fun CallStrip(
     onDeafen: () -> Unit,
     /** Null hides the camera button (no `video` capability). */
     onCamera: (() -> Unit)?,
+    /** A phone's output control ([AudioOutputControl]) at the given size; it draws nothing elsewhere. */
+    outputControl: @Composable (Dp) -> Unit,
     /** The audio or video system stopped responding; the status says to restart. */
     mediaStalled: Boolean = false,
     modifier: Modifier = Modifier,
@@ -201,12 +218,18 @@ fun CallStrip(
     val colors = yapColors
     val participants = call?.participants.orEmpty()
     val inThisCall = current?.roomId == roomId
+    val camerasShown = cameras && inThisCall
+    val controlSize = if (LocalWidthClass.current == WidthClass.Compact) TOUCH_CONTROL else 44.dp
     val activeSpeaking = if (inThisCall) speaking else Speaking.NONE
     val connections = if (inThisCall) accountConnections(current.peers) else emptyMap()
     val elsewhere = !inThisCall && participants.any { it.account == localId }
     // Cameras are watched while this view shows them (design §12.4.4), and no longer once it goes away.
-    val cameras = if (inThisCall) participants.filter { it.camera && it.account != localId }.map { it.account }.toSet() else emptySet()
-    LaunchedEffect(cameras) { videos.onShow(cameras) }
+    val watchedCameras = if (camerasShown) {
+        participants.filter { it.camera && it.account != localId }.map { it.account }.toSet()
+    } else {
+        emptySet()
+    }
+    LaunchedEffect(watchedCameras) { videos.onShow(watchedCameras) }
     DisposableEffect(Unit) { onDispose { videos.onShow(emptySet()) } }
     val unknown = stringResource(Res.string.room_unknown_user)
     // The screens this device watches (none while screens are hidden), and the cameras in the call: what can hold focus.
@@ -218,7 +241,7 @@ fun CallStrip(
     val screenKeys = participants.filter { it.streaming && it.account != localId && it.account in watched }
         .map { CallVideoKey(it.account, SourceKind.SCREEN) }
         .filter { it !in poppedOut }
-    val cameraKeys = if (inThisCall) {
+    val cameraKeys = if (camerasShown) {
         participants.filter { it.camera }.map { CallVideoKey(it.account, SourceKind.CAMERA) }
     } else {
         emptyList()
@@ -232,13 +255,13 @@ fun CallStrip(
         onBringBack = onBringBack,
     )
     val shownVideos = participants.associate { participant ->
-        participant.account to if (inThisCall && participant.camera) {
+        participant.account to if (camerasShown && participant.camera) {
             videoFor(CallVideoKey(participant.account, SourceKind.CAMERA), current, localId)
         } else {
             null
         }
     }
-    val anyVideo = inThisCall && participants.any { it.camera }
+    val anyVideo = camerasShown && participants.any { it.camera }
     var picking by remember { mutableStateOf(false) }
     val status = when {
         mediaStalled -> Res.string.call_media_stalled
@@ -330,9 +353,10 @@ fun CallStrip(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (inThisCall) {
-                MuteControl(current.self, onMute, size = 44.dp)
-                DeafenControl(current.self, onDeafen, size = 44.dp)
-                onCamera?.let { CameraControl(current.self, it, size = 44.dp) }
+                MuteControl(current.self, onMute, size = controlSize)
+                DeafenControl(current.self, onDeafen, size = controlSize)
+                onCamera?.let { CameraControl(current.self, it, size = controlSize) }
+                outputControl(controlSize)
                 screens?.let {
                     val sharing = SourceKind.SCREEN in current.self.published
                     CallControl(
@@ -340,7 +364,7 @@ fun CallStrip(
                         stringResource(if (sharing) Res.string.call_share_stop else Res.string.call_share_start),
                         { if (sharing) it.stop() else picking = true },
                         if (sharing) CallControlStyle.Active else CallControlStyle.Neutral,
-                        size = 44.dp,
+                        size = controlSize,
                     )
                 }
                 CallControl(
@@ -348,7 +372,7 @@ fun CallStrip(
                     stringResource(Res.string.call_leave),
                     onLeave,
                     CallControlStyle.Danger,
-                    size = 44.dp,
+                    size = controlSize,
                 )
             } else {
                 JoinPill(
@@ -804,16 +828,47 @@ private fun ParticipantTile(
     val name = names[participant.account] ?: stringResource(Res.string.room_unknown_user)
     var menuAt by remember { mutableStateOf<IntOffset?>(null) }
     val ring by animateColorAsState(if (speaking) colors.statusOnline else Color.Transparent)
+    // One menu for both inputs: a popup at a right-click, a sheet on a long-press.
+    val menuItems = listOf(
+        ContextMenuItem(
+            if (mutedForMe) FontAwesomeIcons.Solid.VolumeUp else FontAwesomeIcons.Solid.VolumeMute,
+            stringResource(if (mutedForMe) Res.string.call_unmute_for_me else Res.string.call_mute_for_me),
+            onClick = onToggleUserMuted,
+        ),
+    )
+    val userVolumeLabel = stringResource(Res.string.call_user_volume)
+    val streamVolumeLabel = stringResource(Res.string.call_stream_volume)
+    val menuHeader: @Composable () -> Unit = {
+        Column {
+            VolumeSlider(userVolumeLabel, volume, onUserVolume)
+            if (participant.streaming) VolumeSlider(streamVolumeLabel, streamVolume, onStreamVolume)
+        }
+    }
+    val openSheet = LocalOpenSheet.current
+    val touch = touchInput()
+    // The tile recomposes as the speaking ring animates; the press detector must not restart, and an open sheet
+    // follows the current mute and volume.
+    val sheetItems by rememberUpdatedState(menuItems)
+    val sheetHeader by rememberUpdatedState(menuHeader)
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.width(88.dp).then(
-            if (menuEnabled) {
-                Modifier.onSecondaryPress { position ->
+            when {
+                !menuEnabled -> Modifier
+                touch -> Modifier.pointerInput(Unit) {
+                    detectTapGestures(onLongPress = {
+                        openSheet { dismiss ->
+                            YapActionList(sheetItems, dismiss) {
+                                Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { sheetHeader() }
+                            }
+                        }
+                    })
+                }
+
+                else -> Modifier.onSecondaryPress { position ->
                     menuAt = IntOffset(position.x.roundToInt(), position.y.roundToInt())
                     true
                 }
-            } else {
-                Modifier
             },
         ),
     ) {
@@ -877,27 +932,7 @@ private fun ParticipantTile(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 6.dp),
         )
-        menuAt?.let { at ->
-            YapContextMenu(
-                offset = at,
-                items = listOf(
-                    ContextMenuItem(
-                        if (mutedForMe) FontAwesomeIcons.Solid.VolumeUp else FontAwesomeIcons.Solid.VolumeMute,
-                        stringResource(if (mutedForMe) Res.string.call_unmute_for_me else Res.string.call_mute_for_me),
-                        onClick = onToggleUserMuted,
-                    ),
-                ),
-                onDismiss = { menuAt = null },
-                header = {
-                    Column {
-                        VolumeSlider(stringResource(Res.string.call_user_volume), volume, onUserVolume)
-                        if (participant.streaming) {
-                            VolumeSlider(stringResource(Res.string.call_stream_volume), streamVolume, onStreamVolume)
-                        }
-                    }
-                },
-            )
-        }
+        menuAt?.let { at -> YapContextMenu(offset = at, items = menuItems, onDismiss = { menuAt = null }, header = menuHeader) }
     }
 }
 

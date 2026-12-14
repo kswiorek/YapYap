@@ -223,6 +223,7 @@
     <!-- Quick switcher -->
     <string name="switcher_title">Where would you like to go?</string>
     <string name="switcher_hint">Search rooms…</string>
+    <string name="share_to_title">Share to which room?</string>
 
     <!-- Settings -->
     <string name="settings_title">Settings</string>

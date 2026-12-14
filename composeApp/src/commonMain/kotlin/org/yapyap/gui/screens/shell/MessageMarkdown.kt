@@ -218,13 +218,13 @@ private fun SourceText(model: MarkdownComponentModel) {
 
 /**
  * Text whose links open on click and offer Open / Copy on right-click. In a message row it also records the link a
- * touch press lands on ([LocalPressedLink]), which the row's long-press sheet then leads with.
+ * touch press lands on ([LocalPressedTarget]), which the row's long-press sheet then leads with.
  */
 @Composable
 private fun RichText(text: AnnotatedString, style: TextStyle) {
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     var menu by remember { mutableStateOf<Pair<IntOffset, String>?>(null) }
-    val pressedLink = LocalPressedLink.current
+    val pressed = LocalPressedTarget.current
     Box {
         BasicText(
             text,
@@ -235,13 +235,13 @@ private fun RichText(text: AnnotatedString, style: TextStyle) {
                 menu = IntOffset(position.x.roundToInt(), position.y.roundToInt()) to url
                 true
             }.then(
-                if (pressedLink == null) {
+                if (pressed == null) {
                     Modifier
                 } else {
-                    Modifier.pointerInput(text, pressedLink) {
+                    Modifier.pointerInput(text, pressed) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
-                            layout?.let { pressedLink.url = linkAt(text, it, down.position.x, down.position.y) }
+                            layout?.let { pressed.url = linkAt(text, it, down.position.x, down.position.y) }
                         }
                     }
                 },

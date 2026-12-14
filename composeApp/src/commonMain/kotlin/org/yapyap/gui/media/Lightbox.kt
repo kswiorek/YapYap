@@ -23,6 +23,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import compose.icons.FontAwesomeIcons
@@ -52,6 +53,7 @@ import yapyap.composeapp.generated.resources.desc_lightbox_image
  */
 data class LightboxMedia(
     val name: String,
+    val mimeType: String?,
     val sizeBytes: Long,
     val source: FileSource,
     val kind: MediaKind,
@@ -100,18 +102,25 @@ fun Lightbox(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                BasicText(media.name, style = yapType.bodyMdMedium.copy(color = colors.textStrong), maxLines = 1)
+                // A long name gives way, so the buttons stay on a phone's screen.
+                BasicText(
+                    media.name,
+                    style = yapType.bodyMdMedium.copy(color = colors.textStrong),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
                 BasicText(formatBytes(media.sizeBytes), style = yapType.bodySm.copy(color = colors.textMuted))
                 YapButton(
                     stringResource(Res.string.attachment_open),
-                    onClick = { actions.open(media.source) },
+                    onClick = { actions.open(media.source, media.name, media.mimeType) },
                     variant = YapButtonVariant.Secondary,
                     compact = true,
                     icon = FontAwesomeIcons.Solid.FolderOpen,
                 )
                 YapButton(
                     stringResource(Res.string.attachment_save_copy),
-                    onClick = { actions.saveCopy(media.source, media.name) },
+                    onClick = { actions.saveCopy(media.source, media.name, media.mimeType) },
                     variant = YapButtonVariant.Secondary,
                     compact = true,
                     icon = FontAwesomeIcons.Solid.Download,

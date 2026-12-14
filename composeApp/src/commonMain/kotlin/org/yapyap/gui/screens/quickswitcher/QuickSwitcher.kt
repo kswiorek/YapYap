@@ -45,12 +45,16 @@ private const val SEARCH_RESULT_COUNT = 10
 private val SWITCHER_MAX_WIDTH = 680.dp
 private val RESULT_LIST_MAX_HEIGHT = 240.dp
 
-/** Jump-to-room overlay: recent rooms until a query is typed, then title matches; arrows and Enter pick. */
+/**
+ * Jump-to-room overlay: recent rooms until a query is typed, then title matches; arrows and Enter pick. [title] asks
+ * what the pick is for (a share picks the room it goes to).
+ */
 @Composable
 fun QuickSwitcher(
     items: List<RoomListItem>,
     onOpen: (RoomId) -> Unit,
     onClose: () -> Unit,
+    title: String = stringResource(Res.string.switcher_title),
 ) {
     val colors = yapColors
     var query by remember { mutableStateOf("") }
@@ -85,10 +89,7 @@ fun QuickSwitcher(
             }
         },
     ) {
-        BasicText(
-            stringResource(Res.string.switcher_title),
-            style = yapType.bodyMd.copy(color = colors.textDefault),
-        )
+        BasicText(title, style = yapType.bodyMd.copy(color = colors.textDefault))
         YapTextField(
             query,
             { query = it; requestedIndex = 0 },

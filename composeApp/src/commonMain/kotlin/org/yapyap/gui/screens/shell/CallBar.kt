@@ -32,6 +32,8 @@ import compose.icons.fontawesomeicons.solid.Phone
 import compose.icons.fontawesomeicons.solid.PhoneSlash
 import compose.icons.fontawesomeicons.solid.Signal
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.gui.components.LocalWidthClass
+import org.yapyap.gui.components.WidthClass
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
@@ -47,7 +49,8 @@ import yapyap.composeapp.generated.resources.call_start
 
 /**
  * The call this device is in, pinned above the user panel like Discord's "Voice Connected" card: how the
- * connections stand, the room (clicking it opens the room), mute, deafen and hanging up.
+ * connections stand, the room (clicking it opens the room), mute, deafen, a phone's output and hanging up. Its
+ * controls take a full touch target on a Compact window.
  */
 @Composable
 fun CallBar(
@@ -59,9 +62,13 @@ fun CallBar(
     /** Null hides the camera button (no `video` capability). */
     onCamera: (() -> Unit)?,
     onLeave: () -> Unit,
+    /** A phone's output control ([AudioOutputControl]) at the given size; it draws nothing elsewhere. */
+    outputControl: @Composable (Dp) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = yapColors
+    val compact = LocalWidthClass.current == WidthClass.Compact
+    val controlSize = if (compact) TOUCH_CONTROL else 34.dp
     val states = call.peers.map { it.connection }
     val (status, statusColor) = when {
         PeerConnectionState.FAILED in states -> Res.string.call_connection_failed to colors.danger
@@ -90,15 +97,17 @@ fun CallBar(
                 onLeave,
                 size = 16.dp,
                 tint = colors.danger,
+                padding = if (compact) (TOUCH_CONTROL - 16.dp) / 2 else 6.dp,
             )
         }
         Row(
             Modifier.fillMaxWidth().padding(top = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
         ) {
-            MuteControl(call.self, onMute, size = 34.dp)
-            DeafenControl(call.self, onDeafen, size = 34.dp)
-            onCamera?.let { CameraControl(call.self, it, size = 34.dp) }
+            MuteControl(call.self, onMute, size = controlSize)
+            DeafenControl(call.self, onDeafen, size = controlSize)
+            onCamera?.let { CameraControl(call.self, it, size = controlSize) }
+            outputControl(controlSize)
         }
     }
 }

@@ -41,11 +41,14 @@ import compose.icons.fontawesomeicons.solid.UserPlus
 import compose.icons.fontawesomeicons.solid.UserShield
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.AccountPickRow
+import org.yapyap.gui.components.LocalWidthClass
 import org.yapyap.gui.components.ScrimOverlay
+import org.yapyap.gui.components.WidthClass
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapDialogCard
 import org.yapyap.gui.components.YapIconButton
+import org.yapyap.gui.components.YapModal
 import org.yapyap.gui.components.YapTextField
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
@@ -117,130 +120,131 @@ fun AddMembersDialog(
         RoomMemberRole.ADMIN -> stringResource(Res.string.room_role_admin)
         RoomMemberRole.OWNER -> stringResource(Res.string.member_role_owner)
     }
-    ScrimOverlay(
+    val compact = LocalWidthClass.current == WidthClass.Compact
+    YapModal(
         onDismiss = onDismiss,
-        maxContentWidth = 480.dp,
+        maxWidth = 480.dp,
         onConfirm = ::confirm,
         confirmEnabled = selected.isNotEmpty(),
     ) {
-        YapDialogCard {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                BasicText(
-                    stringResource(Res.string.room_add_title),
-                    style = yapType.headingXl.copy(color = colors.textStrong),
-                    modifier = Modifier.weight(1f),
-                )
-                YapIconButton(
-                    FontAwesomeIcons.Solid.Times,
-                    stringResource(Res.string.desc_close),
-                    onClick = onDismiss,
-                    size = 16.dp,
-                    tint = colors.textMuted,
-                    padding = 4.dp,
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-            YapTextField(query, { query = it }, placeholder = stringResource(Res.string.room_add_search))
-            if (filtered.isEmpty()) {
-                BasicText(
-                    stringResource(Res.string.room_add_empty),
-                    style = yapType.bodySm.copy(color = colors.textMuted),
-                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
-                )
-            }
-            LazyColumn(Modifier.fillMaxWidth().height(240.dp).padding(top = 8.dp)) {
-                items(filtered, key = { it.accountId.id }) { a ->
-                    val role = selected[a.accountId]
-                    val isSel = role != null
-                    val expanded = expandedFor == a.accountId && isSel
-                    Column(Modifier.fillMaxWidth()) {
-                        AccountPickRow(
-                            account = a,
-                            selected = isSel,
-                            onClick = { toggle(a.accountId) },
-                            trailing = {
-                                if (role != null) {
-                                    Box(
-                                        Modifier
-                                            .clip(RoundedCornerShape(YapRadius.sm))
-                                            .background(colors.modSubtle)
-                                            .clickable { expandedFor = if (expanded) null else a.accountId }
-                                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            BasicText(
-                                                roleLabel(role),
-                                                style = yapType.bodyXsMedium.copy(color = colors.textDefault),
-                                            )
-                                            Spacer(Modifier.width(4.dp))
-                                            Icon(
-                                                if (expanded) FontAwesomeIcons.Solid.ChevronUp
-                                                else FontAwesomeIcons.Solid.ChevronDown,
-                                                stringResource(Res.string.desc_role),
-                                                Modifier.size(12.dp),
-                                                colors.textMuted,
-                                            )
-                                        }
-                                    }
-                                    Spacer(Modifier.width(8.dp))
-                                }
-                            },
-                        )
-                        if (expanded) {
-                            // Only MEMBER/ADMIN are grantable; OWNER transfers
-                            // solely via leave-with-successor.
-                            listOf(RoomMemberRole.MEMBER, RoomMemberRole.ADMIN).forEach { option ->
-                                Row(
-                                    Modifier.fillMaxWidth()
-                                        .clickable {
-                                            val cur = selected.toMutableMap()
-                                            cur[a.accountId] = option
-                                            selected = cur
-                                            expandedFor = null
-                                        }
-                                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            BasicText(
+                stringResource(Res.string.room_add_title),
+                style = yapType.headingXl.copy(color = colors.textStrong),
+                modifier = Modifier.weight(1f),
+            )
+            YapIconButton(
+                FontAwesomeIcons.Solid.Times,
+                stringResource(Res.string.desc_close),
+                onClick = onDismiss,
+                size = 16.dp,
+                tint = colors.textMuted,
+                padding = 4.dp,
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        YapTextField(query, { query = it }, placeholder = stringResource(Res.string.room_add_search))
+        if (filtered.isEmpty()) {
+            BasicText(
+                stringResource(Res.string.room_add_empty),
+                style = yapType.bodySm.copy(color = colors.textMuted),
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
+            )
+        }
+        // A full screen (Compact) gives the list the room the buttons leave.
+        val listHeight = if (compact) Modifier.weight(1f) else Modifier.height(240.dp)
+        LazyColumn(Modifier.fillMaxWidth().then(listHeight).padding(top = 8.dp)) {
+            items(filtered, key = { it.accountId.id }) { a ->
+                val role = selected[a.accountId]
+                val isSel = role != null
+                val expanded = expandedFor == a.accountId && isSel
+                Column(Modifier.fillMaxWidth()) {
+                    AccountPickRow(
+                        account = a,
+                        selected = isSel,
+                        onClick = { toggle(a.accountId) },
+                        trailing = {
+                            if (role != null) {
+                                Box(
+                                    Modifier
+                                        .clip(RoundedCornerShape(YapRadius.sm))
+                                        .background(colors.modSubtle)
+                                        .clickable { expandedFor = if (expanded) null else a.accountId }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    BasicText(
-                                        roleLabel(option),
-                                        style = yapType.bodySm.copy(
-                                            color = if (option == role) colors.textStrong
-                                            else colors.textSubtle,
-                                        ),
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    if (option == role) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        BasicText(
+                                            roleLabel(role),
+                                            style = yapType.bodyXsMedium.copy(color = colors.textDefault),
+                                        )
+                                        Spacer(Modifier.width(4.dp))
                                         Icon(
-                                            FontAwesomeIcons.Solid.DotCircle,
-                                            stringResource(Res.string.desc_selected),
-                                            Modifier.size(16.dp),
-                                            colors.brand
+                                            if (expanded) FontAwesomeIcons.Solid.ChevronUp
+                                            else FontAwesomeIcons.Solid.ChevronDown,
+                                            stringResource(Res.string.desc_role),
+                                            Modifier.size(12.dp),
+                                            colors.textMuted,
                                         )
                                     }
+                                }
+                                Spacer(Modifier.width(8.dp))
+                            }
+                        },
+                    )
+                    if (expanded) {
+                        // Only MEMBER/ADMIN are grantable; OWNER transfers
+                        // solely via leave-with-successor.
+                        listOf(RoomMemberRole.MEMBER, RoomMemberRole.ADMIN).forEach { option ->
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .clickable {
+                                        val cur = selected.toMutableMap()
+                                        cur[a.accountId] = option
+                                        selected = cur
+                                        expandedFor = null
+                                    }
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                BasicText(
+                                    roleLabel(option),
+                                    style = yapType.bodySm.copy(
+                                        color = if (option == role) colors.textStrong
+                                        else colors.textSubtle,
+                                    ),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (option == role) {
+                                    Icon(
+                                        FontAwesomeIcons.Solid.DotCircle,
+                                        stringResource(Res.string.desc_selected),
+                                        Modifier.size(16.dp),
+                                        colors.brand
+                                    )
                                 }
                             }
                         }
                     }
                 }
             }
-            Spacer(Modifier.height(12.dp))
-            Row(Modifier.fillMaxWidth()) {
-                Spacer(Modifier.weight(1f))
-                YapButton(
-                    stringResource(Res.string.common_cancel),
-                    onClick = onDismiss,
-                    variant = YapButtonVariant.Secondary,
-                    icon = FontAwesomeIcons.Solid.Times,
-                )
-                Spacer(Modifier.width(8.dp))
-                YapButton(
-                    stringResource(Res.string.room_add_confirm),
-                    onClick = ::confirm,
-                    enabled = selected.isNotEmpty(),
-                    icon = FontAwesomeIcons.Solid.UserPlus,
-                )
-            }
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth()) {
+            Spacer(Modifier.weight(1f))
+            YapButton(
+                stringResource(Res.string.common_cancel),
+                onClick = onDismiss,
+                variant = YapButtonVariant.Secondary,
+                icon = FontAwesomeIcons.Solid.Times,
+            )
+            Spacer(Modifier.width(8.dp))
+            YapButton(
+                stringResource(Res.string.room_add_confirm),
+                onClick = ::confirm,
+                enabled = selected.isNotEmpty(),
+                icon = FontAwesomeIcons.Solid.UserPlus,
+            )
         }
     }
 }

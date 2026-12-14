@@ -90,8 +90,11 @@ kotlin {
         if (enableAndroid) {
             androidMain.dependencies {
                 implementation(libs.ktor.client.okhttp)
-                // Notifications and the node service across Android versions (NotificationCompat, channels).
+                // Notifications and the node service across Android versions (NotificationCompat, channels), and the
+                // FileProvider a received file opens through.
                 implementation(libs.androidx.core.ktx)
+                // The document pickers' result launchers, which MainActivity registers.
+                implementation(libs.androidx.activity)
                 // The periodic background mode's sync runs (no Google Play Services: JobScheduler underneath).
                 implementation(libs.androidx.work.runtime)
                 // Animated GIF/WebP through Coil on Android; the other targets animate through Skia.

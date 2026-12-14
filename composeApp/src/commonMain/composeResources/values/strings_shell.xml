@@ -67,6 +67,13 @@
     <string name="call_stream_volume">Stream volume</string>
     <string name="call_volume_percent">%1$d %</string>
     <string name="call_muted_for_me">Muted for you</string>
+    <string name="call_no_microphone">YapYap may not use the microphone, so you're in the call listening only; you can allow it in the system settings</string>
+    <string name="call_output">Audio output</string>
+    <string name="call_output_automatic">Automatic</string>
+    <string name="call_output_earpiece">Phone</string>
+    <string name="call_output_loudspeaker">Speaker</string>
+    <string name="call_output_headset">Headphones</string>
+    <string name="call_output_bluetooth">Bluetooth</string>
     <string name="call_calling">Calling…</string>
     <string name="call_in_progress">In call</string>
     <string name="call_media_stalled">Audio stopped responding; restart YapYap to use calls again</string>

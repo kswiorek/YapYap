@@ -68,3 +68,28 @@ Evidence:
   `stop`); the router's `Presence.localTorEndpoint()` reads it there instead of caching a second copy."
 - transport.md (Recovery): "No step touches the onion key." / router.md: "read the Tor endpoint from
   `TorTransport.localTorEndpoint`; it caches no copy."
+
+### On Android, read a connection's transceivers only through `withTransceivers`
+
+On Android never call `PeerConnection.getTransceivers()`, `getSenders()` or `getReceivers()` directly:
+stream-webrtc-android first disposes every wrapper such a call handed out before, the transceiver and sender
+`addTransceiver` returned included, so a sender the transport holds throws "RtpSender has been disposed" at its next
+`replaceTrack` (a deafen, a reopened microphone, the next call on the link). Read them inside
+`withTransceivers(connection) { … }` (`transport/webrtc/backend/Transceivers.kt` in `androidMain`), which reads fresh
+wrappers through the library's private `nativeGetTransceivers` and disposes only those after the block; nothing read in
+the block is kept beyond it. This governs every Android actual of the WebRTC backend that looks at a connection's
+transceivers, such as finding a received track's mid or ordering a sender's codecs.
+
+Sources: code, device test · confidence 90.
+Evidence:
+
+- `SenderTrackId.android.kt` (`receiverMid`) and `SenderTuning.android.kt` (codec order) read through
+  `withTransceivers`; before, the first received track disposed the held microphone sender.
+- `AndroidTransceiversTest` (core `androidDeviceTest`): the sender stays usable after `receiverMid`.
+- docs/av/design.md §13 (Android's transceiver list).
+
+```kotlin
+withTransceivers(connection.getNative()) { transceivers ->
+    transceivers.firstOrNull { it.receiver?.track()?.id() == trackId }?.mid
+}
+```

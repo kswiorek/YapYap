@@ -1,9 +1,28 @@
+import com.android.build.api.variant.FilterConfiguration.FilterType
+
 // The Android app: entry activity, manifest, launcher resources and packaging. The GUI and its Android actuals live
 // in :composeApp, a multiplatform library (AGP 9 keeps application modules out of multiplatform ones).
 plugins {
     alias(libs.plugins.androidApplication)
     alias(libs.plugins.composeCompiler)
 }
+
+val appVersion = providers.gradleProperty("appVersion").get()
+
+// Each release counts up: 1.2.3 is 10203. Times ten, which leaves the last digit to the ABI (see the splits).
+val releaseNumber = appVersion.split('.').map(String::toInt).let { parts ->
+    require(parts.size == 3 && parts.all { it in 0..99 }) { "appVersion must be major.minor.patch, each 0-99: $appVersion" }
+    parts[0] * 10_000 + parts[1] * 100 + parts[2]
+}
+
+// The ABIs the APKs carry, each with the versionCode digit of its own APK. The universal APK has 0, so where an
+// installer picks among a release's APKs (F-Droid takes the highest versionCode a device can run) it takes the one
+// built for the device.
+val abiDigits = mapOf("arm64-v8a" to 1, "x86_64" to 2)
+
+// The release key, never in the repository: from ~/.gradle/gradle.properties, or the environment as
+// ORG_GRADLE_PROJECT_<name>. Without it the release APKs come out unsigned, as F-Droid builds them.
+val releaseStoreFile = providers.gradleProperty("yapyapStoreFile")
 
 android {
     namespace = "org.yapyap"
@@ -13,10 +32,20 @@ android {
         applicationId = "org.yapyap"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = providers.gradleProperty("appVersion").get()
+        versionCode = releaseNumber * 10
+        versionName = appVersion
+        // Without it the universal APK would take every ABI the libraries ship (armeabi-v7a and x86 too).
         ndk {
-            abiFilters += listOf("arm64-v8a", "x86_64")
+            abiFilters += abiDigits.keys
+        }
+    }
+    // One APK per ABI and a universal one with both.
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include(*abiDigits.keys.toTypedArray())
+            isUniversalApk = true
         }
     }
     packaging {
@@ -29,14 +58,48 @@ android {
             useLegacyPackaging = true
         }
     }
+    // No dependency list in the APK's signing block: it is encrypted to Google's key, so nobody else can read it, and
+    // F-Droid refuses it.
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+    signingConfigs {
+        if (releaseStoreFile.isPresent) {
+            create("release") {
+                storeFile = file(releaseStoreFile.get())
+                storePassword = providers.gradleProperty("yapyapStorePassword").get()
+                keyAlias = providers.gradleProperty("yapyapKeyAlias").get()
+                keyPassword = providers.gradleProperty("yapyapKeyPassword").get()
+            }
+        }
+    }
     buildTypes {
         getByName("release") {
-            isMinifyEnabled = false
+            // R8: shrinks, optimizes and obfuscates; what it cannot see is kept in proguard-rules.pro.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            signingConfig = signingConfigs.findByName("release")
         }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        variant.outputs.forEach { output ->
+            val abi = output.filters.singleOrNull { it.filterType == FilterType.ABI } ?: return@forEach
+            if (variant.buildType == "release") {
+                output.versionCode.set(releaseNumber * 10 + abiDigits.getValue(abi.identifier))
+            } else {
+                // A debug build is installed by adb: the universal APK alone.
+                output.enabled.set(false)
+            }
+        }
     }
 }
 

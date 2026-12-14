@@ -37,6 +37,8 @@ data class Capabilities(
     val voice: Boolean = true,
     val video: Boolean = true,
     val screenShare: Boolean = true,
+    /** The native voice detector, which voice activity can listen for; Android's library has none. */
+    val voiceDetection: Boolean = true,
     val richPresence: Boolean = false,
     val statusMessage: Boolean = false,
     val profileEditing: Boolean = false,
@@ -48,3 +50,6 @@ data class Capabilities(
 )
 
 val LocalCapabilities = staticCompositionLocalOf { Capabilities() }
+
+/** What this platform's build offers: the defaults on the desktop; voice only on a phone (docs/mobile/plan.md, phase 8). */
+expect fun platformCapabilities(): Capabilities

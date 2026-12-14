@@ -63,8 +63,11 @@ private fun AttachChip(
     ) {
         BasicText(attached.file.name, style = yapType.bodySmMedium.copy(color = colors.textDefault), maxLines = 1)
         BasicText(formatBytes(attached.file.sizeBytes), style = yapType.bodyXs.copy(color = colors.textMuted))
-        YapSwitch(attached.keepCopy, onKeepCopyChange, label = stringResource(Res.string.tray_keep_copy))
-        BasicText(stringResource(Res.string.tray_keep_copy), style = yapType.bodyXs.copy(color = colors.textMuted))
+        // A copy-only file is always sent as a copy: there is nothing to choose.
+        if (!attached.file.copyOnly) {
+            YapSwitch(attached.keepCopy, onKeepCopyChange, label = stringResource(Res.string.tray_keep_copy))
+            BasicText(stringResource(Res.string.tray_keep_copy), style = yapType.bodyXs.copy(color = colors.textMuted))
+        }
         YapIconButton(
             FontAwesomeIcons.Solid.Times,
             stringResource(Res.string.desc_tray_remove, attached.file.name),

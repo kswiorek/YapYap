@@ -4,22 +4,30 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import org.yapyap.orchestrator.file.FileSource
 
-/** A file the user picked or dropped, before the attach tray turns it into a `PickedFile`. */
+/**
+ * A file the user picked, dropped or shared into the app, before the attach tray turns it into a `PickedFile`.
+ * [copyOnly] marks one the app may read only for a while (Android grants a shared file for as long as the activity
+ * lives): it must be sent as a copy, since a reference could not be read later.
+ */
 data class LocalFile(
     val name: String,
     val mimeType: String?,
     val sizeBytes: Long,
     val source: FileSource,
+    val copyOnly: Boolean = false,
 )
 
-/** Opens [source] in the system's default app. Throws when the platform cannot open files yet. */
-expect suspend fun openFile(source: FileSource)
+/**
+ * Opens [source] in the system's default app for [mimeType]. [name] is the file's own name, which the app may show:
+ * a received file is stored under its id. Throws when nothing can open it or the platform cannot open files yet.
+ */
+expect suspend fun openFile(source: FileSource, name: String, mimeType: String?)
 
 /**
  * Asks the user where to save a copy of [source], offering [suggestedName], and copies it there.
  * Returns false when the user cancels; throws on an I/O failure or where the platform cannot save.
  */
-expect suspend fun saveFileCopy(source: FileSource, suggestedName: String): Boolean
+expect suspend fun saveFileCopy(source: FileSource, suggestedName: String, mimeType: String?): Boolean
 
 /** The system's multi-select file picker; empty when the user cancels. Throws where unsupported. */
 expect suspend fun pickFiles(): List<LocalFile>

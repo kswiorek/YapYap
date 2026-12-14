@@ -9,12 +9,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.io.files.Path
 import org.jetbrains.compose.resources.getString
 import org.yapyap.gui.prefs.UiPreferencesController
+import org.yapyap.gui.state.CallNotifier
 import org.yapyap.gui.state.MessageNotifier
 import org.yapyap.orchestrator.Orchestrator
 import org.yapyap.orchestrator.OrchestratorState
@@ -30,8 +32,8 @@ import kotlin.time.Clock
 
 /**
  * Process-level session: owns the [Orchestrator], the app [CoroutineScope], the
- * [UiPreferencesController] and the [MessageNotifier], which runs while the node does, with or
- * without a window. One per process — created in main()/Application/MainViewController, never in
+ * [UiPreferencesController], the [MessageNotifier] and the [CallNotifier], which run while the node
+ * does, with or without a window. One per process — created in main()/Application/MainViewController, never in
  * composition. The entry point builds [orchestratorFactory] (each platform's takes its own inputs)
  * on the same [dataDirectory].
  */
@@ -39,6 +41,7 @@ class YapSession(
     private val orchestratorFactory: OrchestratorFactory,
     val dataDirectory: Path,
     val notificationSink: NotificationSink = NotificationSink.NoOp,
+    val callSink: CallSink = CallSink.NoOp,
     val notificationSound: NotificationSound = NotificationSound.NoOp,
     val taskbarBadge: TaskbarBadge = TaskbarBadge.NoOp,
     readPrefs: () -> String?,
@@ -60,8 +63,8 @@ class YapSession(
     val orchestrator: Orchestrator? get() = _orchestratorFlow.value
 
     /**
-     * Held across each boot, stop and reset, so they run one at a time: a stop asked for while the
-     * node is still starting waits for the boot instead of finding nothing to stop.
+     * Held across each boot, stop, reset and shutdown, so they run one at a time: a stop asked for
+     * while the node is still starting waits for the boot instead of finding nothing to stop.
      */
     private val lifecycle = Mutex()
 
@@ -89,6 +92,37 @@ class YapSession(
     fun roomOpened() {
         _roomToOpen.value = null
     }
+
+    private val _callToAnswer = MutableStateFlow<RoomId?>(null)
+
+    /** A ringing call the user answered from outside the shell (a call notification); the shell joins it. */
+    val callToAnswer: StateFlow<RoomId?> = _callToAnswer.asStateFlow()
+
+    fun answerCall(roomId: RoomId) {
+        _callToAnswer.value = roomId
+    }
+
+    fun callAnswered() {
+        _callToAnswer.value = null
+    }
+
+    /** Stops [roomId] ringing on this device, asked from outside the shell (a call notification). */
+    fun declineCall(roomId: RoomId) {
+        val orch = orchestrator ?: return
+        scope.launch { runGuarded { orch.runtime().calls.decline(roomId) } }
+    }
+
+    private val _incomingShare = MutableStateFlow<IncomingShare?>(null)
+
+    /** Content shared from another app, until the shell has asked which room it goes to; a newer share replaces it. */
+    val incomingShare: StateFlow<IncomingShare?> = _incomingShare.asStateFlow()
+
+    fun share(content: IncomingShare) {
+        _incomingShare.value = content
+    }
+
+    /** The waiting share, which no longer waits: the shell takes it into a room, or drops it when the user declines. */
+    fun takeShare(): IncomingShare? = _incomingShare.getAndUpdate { null }
 
     private val _toast = MutableStateFlow<ToastMessage?>(null)
     val toast: StateFlow<ToastMessage?> = _toast.asStateFlow()
@@ -172,40 +206,59 @@ class YapSession(
     }
 
     /**
-     * Stops the node and keeps the session, so that [start] boots it again (Android's periodic
-     * background mode). A boot in progress finishes first.
+     * Like [start], but an existing node boots only if it is Stopped (Android's periodic background
+     * mode, after [stopNode]); one that is up, booting or waiting for the user is left as it is. The
+     * state is read under the lifecycle lock, so a stop still running finishes first and its node
+     * then boots again. Call it from the main thread, like [start].
      */
-    suspend fun stopNode() {
-        lifecycle.withLock { runGuarded { orchestrator?.stop() } }
+    fun startIfStopped() {
+        val orch = orchestrator ?: return start()
+        scope.launch {
+            lifecycle.withLock {
+                if (orch.state.value != OrchestratorState.Stopped) return@withLock
+                if (runGuarded { orch.start() }.isFailure) {
+                    showToast(getString(Res.string.session_startup_failed), ToastKind.Error)
+                }
+            }
+        }
     }
 
-    /** One [MessageNotifier] per running node: a restart builds a new runtime, and leaving Running cancels it. */
+    /**
+     * Stops the node and keeps the session, so that [startIfStopped] boots it again (Android's
+     * periodic background mode). [stillWanted] is asked under the lifecycle lock, after any boot in
+     * progress, so the stop is decided on what holds when it would run.
+     */
+    suspend fun stopNode(stillWanted: () -> Boolean) {
+        lifecycle.withLock { if (stillWanted()) runGuarded { orchestrator?.stop() } }
+    }
+
+    /**
+     * One [MessageNotifier] and one [CallNotifier] per running node: a restart builds a new runtime, and leaving
+     * Running cancels them.
+     */
     private fun notifyWhileRunning(orch: Orchestrator) {
         scope.launch {
             orch.state.collectLatest { state ->
                 if (state != OrchestratorState.Running) return@collectLatest
                 val runtime = runGuarded { orch.runtime() }.getOrNull() ?: return@collectLatest
-                coroutineScope { MessageNotifier(this, runtime, this@YapSession).start() }
+                coroutineScope {
+                    MessageNotifier(this, runtime, this@YapSession).start()
+                    CallNotifier(this, runtime, this@YapSession).start()
+                }
             }
         }
     }
 
-    fun stop() {
-        scope.launch {
-            runGuarded { orchestrator?.stop() }
-            prefsController.flush()
-        }.invokeOnCompletion { scope.cancel() }
-    }
-
     /**
-     * Inline teardown for process shutdown (window close): same work as [stop]
-     * but awaited, so the JVM must not die mid-teardown and orphan the Tor
-     * daemon (its data-dir lock would break the *next* launch with a dead
-     * control connection). Callers cap it with a timeout and exit regardless.
+     * Teardown for process shutdown (the desktop's window close), awaited so the JVM does not die
+     * mid-teardown and orphan the Tor daemon (its data-dir lock would break the *next* launch with
+     * a dead control connection). The preferences are written first; the stop then waits for a boot
+     * in progress, since a node still starting has nothing to stop yet. Callers cap it with a
+     * timeout and exit regardless.
      */
     suspend fun awaitStop() {
-        runGuarded { orchestrator?.stop() }
         runGuarded { prefsController.flush() }
+        lifecycle.withLock { runGuarded { orchestrator?.stop() } }
         scope.cancel()
     }
 }

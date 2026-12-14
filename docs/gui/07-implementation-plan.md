@@ -50,13 +50,15 @@ Primary inputs:
 
 ### Platform glue
 
-Process-level **`YapSession`** — creates `OrchestratorFactory(dataDir, NodeMode.FULL_CLIENT).create()`,
-owns the app `CoroutineScope`, `UiPreferencesController`, `NotificationSink`, notification
-sound player; `start()`/`stop()` map to orchestrator lifecycle:
+Process-level **`YapSession`** — takes the `OrchestratorFactory` its platform entry point builds and calls
+`create()` on its first start; owns the app `CoroutineScope`, `UiPreferencesController`, `NotificationSink`,
+notification sound player. `start()`, `awaitStop()` (the desktop's shutdown) and Android's `startIfStopped()` and
+`stopNode()` map to the orchestrator lifecycle, one at a time under one lock:
 
 - Desktop: created in `main()`'s `application {}`; `onCloseRequest` → graceful stop + exit.
 - Android: `YapYapApplication` (the `Application` subclass) builds it, so no activity recreates it; `MainActivity`
-  only renders it. While the node is Running, `NodeService` (a foreground service) keeps the process alive.
+  only renders it. In the always-on background mode `NodeService` (a foreground service) keeps the process alive
+  while the node is Running; the periodic mode has no service, and WorkManager boots the node for its sync runs.
   The `MessageNotifier` lives in the session, so notifications need no window.
 - iOS: top-level `remember` in `MainViewController`.
 

@@ -69,6 +69,15 @@ class ChatControllerFilesTest {
     }
 
     @Test
+    fun attach_copyOnlyFileAboveTheLimit_keepsACopy() = runTest {
+        val controller = started(FakeMessagingService())
+
+        controller.attach(listOf(file.copy(sizeBytes = 5000, copyOnly = true)), keepCopyMaxBytes = 1000)
+
+        assertEquals(listOf(true), controller.state.value.tray.map { it.keepCopy })
+    }
+
+    @Test
     fun send_refusedWithFiles_keepsTrayAndShowsError() = runTest {
         val messaging = FakeMessagingService()
         messaging.sendResult = { SendMessageResult.Refused(SendRefusal.HistoryIncomplete) }

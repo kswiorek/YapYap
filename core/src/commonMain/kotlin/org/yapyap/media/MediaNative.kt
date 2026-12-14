@@ -80,8 +80,8 @@ internal interface MediaNative : AutoCloseable {
     /**
      * Speech starting and ending in the microphone's audio after processing, as libwebrtc's voice detector hears it:
      * [threshold] is the voice probability from which audio counts, [hangover] how long speech lasts after the voice
-     * stops. Reports only the changes, and only while the microphone records; a platform without a detector never
-     * reports. Collecting adds the listener and closing the flow removes it.
+     * stops. Reports only the changes, and only while the microphone records. Collecting adds the listener and closing
+     * the flow removes it. Null on a platform whose library has no detector (Android's).
      */
-    fun voiceActivity(threshold: Double, hangover: Duration): Flow<Boolean>
+    fun voiceActivity(threshold: Double, hangover: Duration): Flow<Boolean>?
 }

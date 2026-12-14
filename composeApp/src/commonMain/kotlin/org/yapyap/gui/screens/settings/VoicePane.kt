@@ -54,6 +54,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.gui.capabilities.LocalCapabilities
 import org.yapyap.gui.components.ContextMenuItem
 import org.yapyap.gui.components.PaneTitle
 import org.yapyap.gui.components.SettingsRow
@@ -68,6 +69,7 @@ import org.yapyap.gui.media.Video
 import org.yapyap.gui.media.VideoView
 import org.yapyap.gui.media.show
 import org.yapyap.gui.platform.LocalPushToTalkHook
+import org.yapyap.gui.platform.askCallPermissions
 import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.prefs.CameraQuality
 import org.yapyap.gui.prefs.CodecChoice
@@ -80,6 +82,7 @@ import org.yapyap.gui.prefs.checksLoudness
 import org.yapyap.gui.prefs.loudnessLevel
 import org.yapyap.gui.prefs.loudnessPosition
 import org.yapyap.gui.prefs.voiceGate
+import org.yapyap.gui.screens.shell.outputLabel
 import org.yapyap.gui.session.ToastKind
 import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.session.runGuarded
@@ -170,6 +173,7 @@ import yapyap.composeapp.generated.resources.settings_voice_upload_none
 /** Microphone, speaker, camera, audio processing and push-to-talk. Only writes [VoicePrefs]; the call applies them. */
 @Composable
 fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
+    val capabilities = LocalCapabilities.current
     val prefs by session.prefsController.prefs.collectAsState()
     val devices by runtime.media.devices.collectAsState()
     val voice = prefs.voice
@@ -201,38 +205,43 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
     }
     Spacer(Modifier.height(16.dp))
     MicTestSection(testWanted, test.takeIf { testWanted }) { testWanted = !testWanted }
-    Spacer(Modifier.height(16.dp))
-    PaneTitle(stringResource(Res.string.settings_voice_camera_title))
-    SettingsRow(stringResource(Res.string.settings_voice_camera), stringResource(Res.string.settings_voice_camera_desc)) {
-        DevicePicker(MediaDeviceKind.CAMERA, devices, voice.cameraDevice) { id ->
-            updateVoice(session) { it.copy(cameraDevice = id) }
+    // A platform without video (a phone, so far) offers no camera, screen share or video settings.
+    if (capabilities.video) {
+        Spacer(Modifier.height(16.dp))
+        PaneTitle(stringResource(Res.string.settings_voice_camera_title))
+        SettingsRow(stringResource(Res.string.settings_voice_camera), stringResource(Res.string.settings_voice_camera_desc)) {
+            DevicePicker(MediaDeviceKind.CAMERA, devices, voice.cameraDevice) { id ->
+                updateVoice(session) { it.copy(cameraDevice = id) }
+            }
         }
+        SettingsRow(
+            stringResource(Res.string.settings_voice_camera_quality),
+            stringResource(Res.string.settings_voice_camera_quality_desc)
+        ) {
+            YapChipChoice(
+                options = listOf("360p" to CameraQuality.SD, "720p" to CameraQuality.HD),
+                selected = voice.cameraQuality,
+                onSelect = { quality -> updateVoice(session) { it.copy(cameraQuality = quality) } },
+            )
+        }
+        if (capabilities.screenShare) {
+            SettingsRow(
+                stringResource(Res.string.settings_voice_stream_audio),
+                stringResource(Res.string.settings_voice_stream_audio_desc)
+            ) {
+                YapChipChoice(
+                    options = listOf(
+                        stringResource(Res.string.settings_voice_stream_off) to StreamAudio.OFF,
+                        stringResource(Res.string.settings_voice_stream_all) to StreamAudio.ALL_EXCEPT_YAPYAP,
+                        stringResource(Res.string.settings_voice_stream_one) to StreamAudio.ONE_APP,
+                    ),
+                    selected = voice.streamAudio,
+                    onSelect = { mode -> updateVoice(session) { it.copy(streamAudio = mode) } },
+                )
+            }
+        }
+        CameraTestSection(session, runtime, voice.cameraDevice, voice.cameraQuality)
     }
-    SettingsRow(
-        stringResource(Res.string.settings_voice_camera_quality),
-        stringResource(Res.string.settings_voice_camera_quality_desc)
-    ) {
-        YapChipChoice(
-            options = listOf("360p" to CameraQuality.SD, "720p" to CameraQuality.HD),
-            selected = voice.cameraQuality,
-            onSelect = { quality -> updateVoice(session) { it.copy(cameraQuality = quality) } },
-        )
-    }
-    SettingsRow(
-        stringResource(Res.string.settings_voice_stream_audio),
-        stringResource(Res.string.settings_voice_stream_audio_desc)
-    ) {
-        YapChipChoice(
-            options = listOf(
-                stringResource(Res.string.settings_voice_stream_off) to StreamAudio.OFF,
-                stringResource(Res.string.settings_voice_stream_all) to StreamAudio.ALL_EXCEPT_YAPYAP,
-                stringResource(Res.string.settings_voice_stream_one) to StreamAudio.ONE_APP,
-            ),
-            selected = voice.streamAudio,
-            onSelect = { mode -> updateVoice(session) { it.copy(streamAudio = mode) } },
-        )
-    }
-    CameraTestSection(session, runtime, voice.cameraDevice, voice.cameraQuality)
     Spacer(Modifier.height(16.dp))
     PaneTitle(stringResource(Res.string.settings_voice_processing))
     SettingsRow(stringResource(Res.string.settings_voice_echo), stringResource(Res.string.settings_voice_echo_desc)) {
@@ -287,7 +296,8 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
             PushToTalkKeyButton(voice.pushToTalkKey) { code -> updateVoice(session) { it.copy(pushToTalkKey = code) } }
         }
         SystemPushToTalkRow(voice.pushToTalkKey)
-    } else {
+    } else if (capabilities.voiceDetection) {
+        // Without the native detector (Android) the microphone sends whenever it is unmuted, so nothing to choose.
         SettingsRow(
             stringResource(Res.string.settings_voice_detection),
             stringResource(Res.string.settings_voice_detection_desc),
@@ -313,19 +323,24 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
             }
         }
     }
+    if (!capabilities.video && !capabilities.screenShare) return
     Spacer(Modifier.height(16.dp))
     PaneTitle(stringResource(Res.string.settings_voice_advanced_video))
-    SettingsRow(
-        stringResource(Res.string.settings_voice_camera_codec),
-        stringResource(Res.string.settings_voice_codec_desc),
-    ) {
-        CodecChoices(voice.cameraCodec) { codec -> updateVoice(session) { it.copy(cameraCodec = codec) } }
+    if (capabilities.video) {
+        SettingsRow(
+            stringResource(Res.string.settings_voice_camera_codec),
+            stringResource(Res.string.settings_voice_codec_desc),
+        ) {
+            CodecChoices(voice.cameraCodec) { codec -> updateVoice(session) { it.copy(cameraCodec = codec) } }
+        }
     }
-    SettingsRow(
-        stringResource(Res.string.settings_voice_screen_codec),
-        stringResource(Res.string.settings_voice_codec_desc),
-    ) {
-        CodecChoices(voice.screenCodec) { codec -> updateVoice(session) { it.copy(screenCodec = codec) } }
+    if (capabilities.screenShare) {
+        SettingsRow(
+            stringResource(Res.string.settings_voice_screen_codec),
+            stringResource(Res.string.settings_voice_codec_desc),
+        ) {
+            CodecChoices(voice.screenCodec) { codec -> updateVoice(session) { it.copy(screenCodec = codec) } }
+        }
     }
     SettingsRow(
         stringResource(Res.string.settings_voice_upload_limit),
@@ -341,20 +356,22 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
             onSelect = { mbps -> updateVoice(session) { it.copy(uploadBudgetMbps = mbps) } },
         )
     }
-    SettingsRow(
-        stringResource(Res.string.settings_voice_stream_quality),
-        stringResource(Res.string.settings_voice_stream_quality_desc),
-    ) {
-        Column {
-            StreamResolutionChips(
-                voice.streamResolution,
-                onSelect = { size -> updateVoice(session) { it.copy(streamResolution = size) } },
-            )
-            Spacer(Modifier.height(6.dp))
-            StreamFrameRateChips(
-                voice.streamFrameRate,
-                onSelect = { fps -> updateVoice(session) { it.copy(streamFrameRate = fps) } },
-            )
+    if (capabilities.screenShare) {
+        SettingsRow(
+            stringResource(Res.string.settings_voice_stream_quality),
+            stringResource(Res.string.settings_voice_stream_quality_desc),
+        ) {
+            Column {
+                StreamResolutionChips(
+                    voice.streamResolution,
+                    onSelect = { size -> updateVoice(session) { it.copy(streamResolution = size) } },
+                )
+                Spacer(Modifier.height(6.dp))
+                StreamFrameRateChips(
+                    voice.streamFrameRate,
+                    onSelect = { fps -> updateVoice(session) { it.copy(streamFrameRate = fps) } },
+                )
+            }
         }
     }
 }
@@ -392,7 +409,7 @@ private fun rememberMicTest(
     val failed by rememberUpdatedState(onFailed)
     LaunchedEffect(run, audio, gate) {
         if (!run) return@LaunchedEffect
-        val opened = runGuarded { runtime.media.micTest(audio, gate) }.getOrNull()
+        val opened = if (askCallPermissions()) runGuarded { runtime.media.micTest(audio, gate) }.getOrNull() else null
         if (opened == null) {
             failed()
             return@LaunchedEffect
@@ -621,10 +638,11 @@ private fun DevicePicker(
         MediaDeviceKind.SCREEN, MediaDeviceKind.WINDOW -> FontAwesomeIcons.Solid.Desktop
     }
     val defaultLabel = stringResource(Res.string.settings_voice_default)
+    val labels = kindDevices.associate { it.id to outputLabel(it) }
     val buttonText = if (selectedId == null) {
         defaultLabel
     } else {
-        kindDevices.firstOrNull { it.id.value == selectedId }?.label
+        kindDevices.firstOrNull { it.id.value == selectedId }?.let { labels.getValue(it.id) }
             ?: stringResource(Res.string.settings_voice_not_connected)
     }
     val items = buildList<ContextMenuItem?> {
@@ -642,7 +660,7 @@ private fun DevicePicker(
             add(
                 ContextMenuItem(
                     icon = if (device.id.value == selectedId) FontAwesomeIcons.Solid.Check else kindIcon,
-                    label = device.label,
+                    label = labels.getValue(device.id),
                     onClick = {
                         open = false
                         onSelect(device.id.value)

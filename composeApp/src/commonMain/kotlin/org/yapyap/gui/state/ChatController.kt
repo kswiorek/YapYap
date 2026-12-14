@@ -294,10 +294,10 @@ class ChatController(
         }
     }
 
-    /** Adds [files] to the tray; "Keep a copy" starts on for files up to [keepCopyMaxBytes]. */
+    /** Adds [files] to the tray; "Keep a copy" starts on for files up to [keepCopyMaxBytes], and stays on when copy-only. */
     fun attach(files: List<LocalFile>, keepCopyMaxBytes: Long) {
         val added = files.map { file ->
-            AttachedFile(Uuid.random().toString(), file, keepCopy = file.sizeBytes <= keepCopyMaxBytes)
+            AttachedFile(Uuid.random().toString(), file, keepCopy = file.copyOnly || file.sizeBytes <= keepCopyMaxBytes)
         }
         _state.update { it.copy(tray = it.tray + added) }
         // A picture's size is read off the UI thread; a file sent before it is read goes without one.

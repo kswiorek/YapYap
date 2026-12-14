@@ -39,9 +39,10 @@ private fun orderCodecs(engine: WebRtcEngine, connection: PeerConnection, sender
     val factory = checkNotNull((engine as AndroidWebRtcEngine).config.rtcFactory) {
         "Codec preferences need the engine's PeerConnectionFactory"
     }
-    val transceiver = connection.transceivers.firstOrNull { it.sender.id() == sender.id() } ?: return
     val offered = factory.getRtpSenderCapabilities(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO).codecs
-    transceiver.setCodecPreferences(
-        preferredCodecOrder(offered, preferred) { it.mimeType ?: "video/${it.name}" }
-    )
+    withTransceivers(connection) { transceivers ->
+        transceivers.firstOrNull { it.sender.id() == sender.id() }?.setCodecPreferences(
+            preferredCodecOrder(offered, preferred) { it.mimeType ?: "video/${it.name}" }
+        )
+    }
 }

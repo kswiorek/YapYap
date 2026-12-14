@@ -2,9 +2,11 @@
 
 Status: planned 2026-12-13; Phase 1 (build bring-up), Phase 1b (Gradle 9, AGP 9, the Android app module),
 Phase 2 (the core on Android), Phase 3 (background service and notifications), Phase 4 (background mode setting,
-periodic sync, relay opt-out; the battery measurement is still to do), Phase 5 (the Compact and Medium shell) and
-Phase 6 (touch and the soft keyboard) done. This is how the codebase gets from "the Android and iOS targets compile"
-to a usable Android app (messaging, files, voice calls), with iOS outlined for later. Each phase is its own change
+periodic sync, relay opt-out; the battery measurement is still to do), Phase 5 (the Compact and Medium shell),
+Phase 6 (touch and the soft keyboard), Phase 7 (files and sharing; QR scanning deferred), Phase 8 (voice calls)
+and Phase 9 (the release build; its soak found WebRTC links that don't recover) done. This is how the codebase gets
+from "the Android and iOS targets compile" to a usable Android app (messaging, files, voice calls), with iOS
+outlined for later. Each phase is its own change
 that leaves the app working, and is meant to be executed in a **fresh session** from this file alone.
 
 Session-start prompt (paste it, with N filled in):
@@ -24,9 +26,9 @@ Session-start prompt (paste it, with N filled in):
 | 4     | Periodic-sync mode, background setting, battery and relay | done    | 2026-12-13; battery measurement left (TODO in Phase 4) |
 | 5     | Compact and Medium shell: navigation and layout           | done    | 2026-12-13     |
 | 6     | Compact shell: touch and input polish                     | done    | 2026-12-13     |
-| 7     | Android files, sharing and QR scanning                    | planned |                |
-| 8     | Android voice calls                                       | planned |                |
-| 9     | Android release hardening and docs                        | planned |                |
+| 7     | Android files, sharing and QR scanning                    | done    | 2026-12-14; QR scanning deferred (no invite QR to scan yet) |
+| 8     | Android voice calls                                       | done    | 2026-12-14; the real-phone call is left for the owner |
+| 9     | Android release hardening and docs                        | done    | 2026-12-14; soak found WebRTC links that don't recover (Outcome); CI run with the real key and real-phone soak left for the owner |
 | 10–13 | iOS (outline; needs a Mac with Xcode)                     | outline |                |
 
 Order: 1 → 1b → 2 → 3 → 4, then 7 → 8 → 9. Phase 1b moves the Android app into its own module, so it goes before
@@ -64,7 +66,13 @@ needs 2 and 5; Phase 8 needs 3.
   JetBrains Runtime 25 that `gradle/gradle-daemon-jvm.properties` names. The SDK has cmdline-tools
   (`~/Android/Sdk/cmdline-tools/latest/bin/sdkmanager`), `platforms;android-37.0` and build-tools 37.
 - **Android tasks.** The APK: `./gradlew :androidApp:assembleDebug -PenableAndroid=true`, then
-  `adb install -r androidApp/build/outputs/apk/debug/androidApp-debug.apk`. Host (local JVM) tests:
+  `adb install -r androidApp/build/outputs/apk/debug/androidApp-universal-debug.apk`. The release APKs (R8, one per
+  ABI and a universal one, since Phase 9): `:androidApp:assembleRelease`, signed when the `yapyapStoreFile`,
+  `yapyapStorePassword`, `yapyapKeyAlias` and `yapyapKeyPassword` Gradle properties are set (README, Releasing),
+  unsigned otherwise. A release build and a debug build are signed by different keys, so one does not install over
+  the other: `adb uninstall org.yapyap` first. A release build is not debuggable (no `run-as`); `adb root` reads its
+  files on the AVDs, and its stack traces are obfuscated (`androidApp/build/outputs/mapping/release/mapping.txt`, or
+  `-dontobfuscate` in `proguard-rules.pro` for a local check). Host (local JVM) tests:
   `:core:testAndroidHostTest` and `:composeApp:testAndroidHostTest`, sources in `src/androidHostTest`. Device tests
   need `withDeviceTest { instrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }` in the module's
   `kotlin { android { } }` block (`:core` has it since Phase 2); they live in `src/androidDeviceTest` and run on a
@@ -73,7 +81,9 @@ needs 2 and 5; Phase 8 needs 3.
   bounds, so a script can tap by label (`adb shell input tap x y`) and read what is on screen, such as an invite
   code; `adb shell input text` types (`%s` for a space). The soft keyboard's Enter adds a newline in the composer;
   hide the keyboard (`input keyevent 4`) and send with `adb shell input keyboard keyevent 66`. A debug build allows
-  `adb shell run-as org.yapyap` to read the app's files.
+  `adb shell run-as org.yapyap` to read the app's files. To recreate the activity behind a system screen (a picker),
+  switch dark mode (`adb shell cmd uimode night yes`, then `no`): `uiMode` is not in `configChanges`. "Don't keep
+  activities" set through adb (`always_finish_activities`) does not take effect.
 - **Driving the desktop app.** The session is Wayland and has no xdotool, so run the app in a rootful Xwayland
   window: `Xwayland :99 -geometry 1400x900 -decorate`, then `env -u WAYLAND_DISPLAY DISPLAY=:99 YAPYAP_X11=1
   ./gradlew :composeApp:run --args="--data-dir <scratch> --loopback --keyring-ns <ns>"`. With no window manager a
@@ -99,7 +109,7 @@ needs 2 and 5; Phase 8 needs 3.
 - **Same-change docs.** Each phase ends by updating this file's status table, `docs/guide.md` §8 and any doc whose
   subject it changed.
 
-## Current state (2026-12-13)
+## Current state (2026-12-14)
 
 - The build runs Gradle 9.9.4 and AGP 9.5.3 on the JetBrains Runtime 25 (Phase 1b). `:core` and `:composeApp` are
   Android-KMP libraries (`com.android.kotlin.multiplatform.library`, configured in `kotlin { android { } }`: one
@@ -122,44 +132,59 @@ needs 2 and 5; Phase 8 needs 3.
   service and account, one `AtomicFile` per entry under `noBackupFilesDir/keyring`), `AndroidEncryptedDriverFactory`
   (SQLCipher for Android 4.21.0 under `AndroidSqliteDriver`, same passphrase, WAL, foreign keys, one connection),
   `AndroidNetworkMonitor` (default-network callback, `elapsedRealtime` as the sleep clock), `AndroidMediaNative`
-  (WebRTC engine on one `PeerConnectionFactory`; media methods throw "Calls are not built on Android yet"),
+  (voice since Phase 8: one `PeerConnectionFactory` around a `JavaAudioDeviceModule` with the phone's echo canceller,
+  outputs as communication devices with an `AudioRoute`, no input listed, no video, no voice detector),
   `AndroidFileAccess` (content URIs through `ContentResolver`) and a config watcher that never fires.
 - Platform pieces that already exist for Android: `DataDirLock.android.kt` (file lock + `Process.myPid`),
   `createResourceLoader` (`TorBackend.android.kt`, `ResourceLoaderTorExec`; see Phase 1 for exec), and the WebRTC
-  sender actuals `tuneSender`, `receiverMid`, `addTrackOnOwnTransceiver` (through `getNative()`; untested).
+  sender actuals `tuneSender`, `receiverMid`, `addTrackOnOwnTransceiver` (through `getNative()`; the transceivers
+  are read through `withTransceivers`, never `getTransceivers()`, which disposes the held sender; Phase 8).
   iOS has `DataDirLock.ios.kt` (posix `flock`), the noexec Tor loader, and stubbed sender actuals.
 - `BootConfig.localDeviceType` comes from the factory (`DeviceType.ANDROID` and `APPLE` exist in the protocol).
 - The Android host-test fixtures (`core/src/androidHostTest/.../PlatformTestFixtures.android.kt`) give an in-memory
   database (JDBC sqlite-driver) and `NioFileAccess`; the WebRTC engine fails, as the local JVM has no `org.webrtc`
   natives. Only the opt-in integration tests call them. CI runs `:core:testAndroidHostTest` and
-  `:composeApp:testAndroidHostTest`. `:core` has device tests (`core/src/androidDeviceTest`, 16): the keyring, the
-  SQLCipher driver, `AndroidFileAccess` and the network monitor; CI does not run them.
-- GUI mobile actuals: `LocalFiles.android/ios.kt` throws "Files are not available on this device yet";
+  `:composeApp:testAndroidHostTest`. `:core` has device tests (`core/src/androidDeviceTest`, 18): the keyring, the
+  SQLCipher driver, `AndroidFileAccess`, the network monitor and a sender kept usable after `receiverMid`; CI does
+  not run them.
+- GUI mobile actuals: `LocalFiles.android.kt` (Phase 7) picks, opens and saves through the system's picker, viewers
+  and save dialog, with `DocumentRequests` as the activity-result bridge and `StoredFileProvider` serving stored
+  copies; `LocalFiles.ios.kt` throws "Files are not available on this device yet";
   `platformNotificationSink()` is `AndroidNotificationSink` on Android and `NoOp` on iOS; `resolveDataDirectory()` is
-  `filesDir/yapyap` on Android and `Library/Application Support/yapyap` on iOS.
+  `filesDir/yapyap` on Android and `Library/Application Support/yapyap` on iOS. `platformCapabilities()` turns
+  `video`, `screenShare` and `voiceDetection` off on Android and iOS; `askCallPermissions()` asks for the microphone
+  (and Bluetooth) through `PermissionRequests` on Android and is true elsewhere (Phase 8).
 - Lifecycle (Phase 3): `YapYapApplication` (in `composeApp`) builds the factory and the one `YapSession` and never
   stops it; `MainActivity` (in `androidApp`) only renders it, sets `windowFocused` from resume/pause, handles
   rotation in place (`configChanges`), and asks for `POST_NOTIFICATIONS`, then once for the battery-optimization
-  exemption (always-on mode only). `YapSession` owns the `MessageNotifier`, one per Running node. In the always-on
+  exemption (always-on mode only). `YapSession` owns the `MessageNotifier` and the `CallNotifier`, one each per
+  Running node; the latter hands a ringing call (window not focused) and the current call to `CallSink`, which is
+  `AndroidCallSink` on Android (Phase 8: a call notification on the `calls` channel; the call audio mode, audio focus
+  and a proximity lock on the earpiece). In the always-on
   mode `NodeService` (`specialUse` foreground service) runs while the node is Running: `BackgroundRunner` starts it
-  on Running and stops it in every other settled state; `BootReceiver` starts it on `BOOT_COMPLETED` and
-  `MY_PACKAGE_REPLACED`, and the service then starts the session. The manifest also asks for `INTERNET` and `ACCESS_NETWORK_STATE` and turns backup off
+  on Running, or as the app leaves the screen during a boot (later Android 12+ refuses a background start without
+  the battery exemption), and stops it in every other settled state; `BootReceiver` starts it on `BOOT_COMPLETED` and
+  `MY_PACKAGE_REPLACED`, and the service then starts the session. During a call the service is a `microphone`
+  service too; in the periodic mode it runs only during a call. The manifest also asks for `INTERNET` and `ACCESS_NETWORK_STATE` and turns backup off
   (`allowBackup="false"`, `res/xml/data_extraction_rules.xml` excludes everything).
 - Touch (Phase 6): input-dependent behaviour asks `touchInput()` (`gui/platform/TouchInput.kt`, true on Android
   and iOS), sizes ask the width class. A long-press on a message opens its actions as a bottom sheet
   (`components/YapActionList.kt` in a sheet the shell hosts, opened through `LocalOpenSheet`); right-click is the
   desktop's (`screens/shell/SecondaryClick.kt`, common). The composer has a send button (the keyboard's Enter adds a
   newline), and the emoji picker is a sheet on Compact. Messages are not selectable on touch. Settings hide Keybinds,
-  "Send with Enter" and push-to-talk. Not touch-ready yet: the attachment's hover panel and a playing video's
-  controls (Phase 7), the call tiles' hover controls (Phase 8).
+  "Send with Enter" and push-to-talk. Since Phase 7 a long-press on an attachment leads the sheet with its name, Open
+  and Save a copy (`LocalPressedTarget` says what the press was on), and a tap shows a playing video's controls.
+  Since Phase 8 a long-press on a call participant gives its mute and volume as a sheet, and the call controls take
+  48 dp on Compact.
 - The shell picks its layout by `WidthClass` (Phase 5; `components/WidthClass.kt`, measured at `AppRoot` after the
   interface zoom and provided as `LocalWidthClass`): Compact < 600 dp, Medium < 1024, Expanded < 1150, Wide. Compact
   (`screens/shell/CompactShell.kt`): a 56 dp top bar (menu, title, find), the room list, Friends or the inbox above a
   bottom navigation bar (Chats, Friends, Inbox, You); the chat is a pushed screen; the rail is a drawer; You, members
   and profiles are bottom sheets (`components/YapBottomSheet.kt`); search, pinned and threads cover the chat. Medium:
   the rail beside one pane, the chat stacked over the room list with a back arrow in its header. Expanded and Wide
-  are the desktop layouts. Dialogs that use `components/YapModal.kt` (create room, quick switcher, profile editor,
-  sponsor, the invite overlay) and settings fill a Compact window; the recovery-key modal stays a card.
+  are the desktop layouts. Dialogs that use `components/YapModal.kt` (create room, add members, quick switcher,
+  profile editor, sponsor, the invite overlay) and settings fill a Compact window; short cards (the recovery key,
+  confirmations, a member's actions, leaving a room, an incoming call) stay cards.
 - Back: `components/BackPressHandler.kt` wraps navigationevent-compose's `NavigationBackHandler` (system and
   predictive back on Android, Esc on the desktop); the last one composed and enabled wins. Every `ScrimOverlay` takes
   back (it dismisses, or swallows it when the overlay has no dismiss), settings pop a pushed pane first, and the
@@ -175,13 +200,20 @@ needs 2 and 5; Phase 8 needs 3.
   in `composeApp/src/androidMain/res` (`org.yapyap.composeapp.R`).
 - `NetworkStateTracker` (in `transport/network/NetworkMonitor.kt`) is pure change detection; `PollingNetworkMonitor`
   wraps it for both platforms (2 s polls, a change settles over two, a sleep-clock jump over 30 s is a wake-up).
-- `FileSource.ContentUri` reads through `AndroidFileAccess`; the GUI has no Android picker yet (Phase 7).
+- `FileSource.ContentUri` reads through `AndroidFileAccess`; the picker produces it, with the read grant persisted
+  (Phase 7). Other apps' shares (`ACTION_SEND`, `ACTION_SEND_MULTIPLE`) arrive through `ShareReceiver` as
+  `YapSession.incomingShare`; the shell asks for the room and fills its tray (copy-only) and composer. `MainActivity`
+  is `singleTask`, so a share reaches the running app through `onNewIntent`.
 - Background mode (Phase 4): the user picks always on (the Phase 3 node service) or periodic (no service; the node
   stops a minute after the app leaves the screen, and WorkManager boots it every 15 to 45 minutes for a sync window),
   in Notifications → "In the background". `BackgroundRunner` (`composeApp` androidMain) carries both.
 - Relaying: `DefaultRelaySelectionPolicy` picks relays by self-reported reliability; a score of 0 means "opted out".
   Phones report 0 unless their user turns "Relay for others" on (`RouterConfig.relayForOthers`, default by device
   type in `wiring/runtimeDefaultsFor`).
+- Release build (Phase 9): R8 with `androidApp/proguard-rules.pro` (BouncyCastle's provider package; the libraries
+  bring the rest), resource shrinking, signing from Gradle properties, an APK per ABI and a universal one,
+  `versionCode` from `appVersion` (times ten, plus the ABI's digit), no dependency-info block. A `v*` tag runs
+  `.github/workflows/android-release.yml`, which builds them signed and attaches them to the GitHub release.
 - An earlier push design exists in `docs/push notification diagram.mmd` (a relay sends an APNs/FCM data push, the
   app wakes, boots Tor and syncs). It is not part of this plan (§Future).
 
@@ -200,29 +232,41 @@ needs 2 and 5; Phase 8 needs 3.
   `logging/AppLogger.kt`, `config/ConfigFileWatcher.kt`, `orchestrator/file/io/FileAccess.kt`,
   `orchestrator/file/FileSource.kt`, `media/MediaNative.kt`.
 - Platform `expect fun`s: `transport/tor/backend/TorBackend.kt` (`createResourceLoader`),
-  `orchestrator/boot/DataDirLock.kt`, `transport/webrtc/backend/{TrackSending,SenderTuning,SenderTrackId}.kt`.
+  `orchestrator/boot/DataDirLock.kt`, `transport/webrtc/backend/{TrackSending,SenderTuning,SenderTrackId}.kt`
+  (Android's read transceivers through `core/src/androidMain/.../transport/webrtc/backend/Transceivers.kt`).
 - Build: `settings.gradle.kts` (the `enableAndroid` rule, `:androidApp` inclusion), `core/build.gradle.kts`,
-  `composeApp/build.gradle.kts`, `androidApp/build.gradle.kts`, `gradle/libs.versions.toml`, `gradle.properties`
-  (`appVersion`), `gradle/gradle-daemon-jvm.properties`, `.github/workflows/{android,desktop-release}.yml`.
+  `composeApp/build.gradle.kts`, `androidApp/build.gradle.kts` (release build, signing, ABI splits),
+  `androidApp/proguard-rules.pro`, `gradle/libs.versions.toml`, `gradle.properties` (`appVersion`),
+  `gradle/gradle-daemon-jvm.properties`, `.github/workflows/{android,android-release,desktop-release}.yml`; install
+  and release steps in `README.md`.
 - Android app: `androidApp/src/main/AndroidManifest.xml`, `androidApp/src/main/kotlin/org/yapyap/MainActivity.kt`,
-  `androidApp/src/main/res/` (`xml/data_extraction_rules.xml`).
+  `androidApp/src/main/res/` (`xml/data_extraction_rules.xml`, `xml/file_paths.xml`).
 - GUI: `composeApp/src/androidMain/kotlin/org/yapyap/{YapYapApplication,NodeService,BootReceiver,BackgroundRunner,
-  SyncWorker,LingerWorker}.kt`,
-  `composeApp/src/androidMain/kotlin/org/yapyap/gui/session/NotificationSink.android.kt`,
+  SyncWorker,LingerWorker,CallDeclineReceiver}.kt`,
+  `composeApp/src/androidMain/kotlin/org/yapyap/gui/session/{NotificationSink.android,ShareReceiver,
+  AndroidCallSink}.kt`,
+  `composeApp/src/androidMain/kotlin/org/yapyap/gui/platform/{LocalFiles.android,DocumentRequests,
+  StoredFileProvider,PermissionRequests,CallPermissions.android}.kt`,
+  `composeApp/src/{jvmMain,androidMain,iosMain}/kotlin/org/yapyap/gui/capabilities/Capabilities.*.kt`, `composeApp/src/androidMain/kotlin/org/yapyap/gui/media/{SourceBytes,ImageSize.android,
+  VideoShape.android}.kt`,
   `composeApp/src/androidMain/res/`,
   `composeApp/src/iosMain/kotlin/org/yapyap/MainViewController.kt`, and under
   `composeApp/src/commonMain/kotlin/org/yapyap/gui/`: `session/{YapSession,NotificationSink,DataDir,
-  BackgroundModeChoice}.kt`, `prefs/UiPreferences.kt` (`BackgroundMode`),
-  `platform/{LocalFiles,TouchInput}.kt`, `screens/shell/{MainShell,CompactShell,ChatHeader,ChatComposer,
-  MessageRow,MessagePane,SecondaryClick}.kt`, `composer/EmojiPicker.kt`, `screens/settings/SettingsModal.kt`,
+  BackgroundModeChoice,CallSink}.kt`, `prefs/UiPreferences.kt` (`BackgroundMode`),
+  `platform/{LocalFiles,TouchInput,CallPermissions}.kt`, `screens/shell/{MainShell,CompactShell,ChatHeader,
+  ChatComposer,MessageRow,MessagePane,SecondaryClick,ShellOverlays,CallBar,CallStrip,AudioOutputControl}.kt`,
+  `state/{CallController,CallNotifier}.kt`, `composer/EmojiPicker.kt`,
+  `screens/settings/{SettingsModal,VoicePane}.kt`, `session/IncomingShare.kt`, `files/{AttachmentView,FileActions,AttachTray}.kt`,
+  `media/{VideoPlayer,Lightbox}.kt`,
   `components/{WidthClass,BackPressHandler,YapModal,YapBottomSheet,YapActionList,ScrimOverlay}.kt`,
   `capabilities/Capabilities.kt`.
 - Tests: `core/src/androidHostTest/.../PlatformTestFixtures.android.kt`, `core/src/androidDeviceTest/`,
   `core/src/jvmTest/.../ArchitectureTest.kt`,
   `PublicApiSurfaceTest`, `GuiApiBoundaryTest` (scans `composeApp/src` and `androidApp/src`).
 - Docs: `docs/guide.md` §5 and §8, `docs/transport.md` (network changes), `docs/gui-api.md`,
-  `docs/gui/{02-layout-and-adaptive,07-implementation-plan,08-feature-readiness,10-windows}.md`,
-  `docs/av/design.md` §13, `docs/push notification diagram.mmd`.
+  `docs/gui/{02-layout-and-adaptive,07-implementation-plan,08-feature-readiness,10-windows,11-files-and-embeds}.md`,
+  `docs/webrtc-health.md`,
+  `docs/av/design.md` §8.3 and §13, `docs/push notification diagram.mmd`.
 
 ---
 
@@ -642,12 +686,14 @@ this file.
   `PeriodicWorkRequest` (15 min, network constraint, `KEEP`) is scheduled on every process start, the node boots
   when the activity resumes, and when it pauses a `LingerWorker` holds the node for `LINGER` (1 min after the last
   pause). `SyncWorker` boots the node and holds it for `SYNC_WINDOW`. Both are holds: the node stops when the last
-  one ends while the app is off screen and the mode is still periodic, also when WorkManager cancels a worker. The
+  one ends while the app is off screen and the mode is still periodic, also when WorkManager cancels a worker; that
+  is judged under the session's lock, when the stop would run. The
   linger runs as a worker because Android freezes a cached process: a coroutine timer would not fire until the next
   thaw. `BootReceiver` starts the service only in the always-on mode (the broadcast's process start re-schedules the
   periodic work); `MainActivity` asks for the battery exemption only in the always-on mode.
-- **`YapSession`.** Boots, stops and resets now hold one lock, so a stop asked for during a boot waits for it
-  instead of finding nothing to stop; `stopNode()` stops the node and keeps the session. Callers create the
+- **`YapSession`.** Boots, stops, resets and the desktop's shutdown (`awaitStop()`) hold one lock, so a stop asked
+  for during a boot waits for it instead of finding nothing to stop; `stopNode()` stops the node and keeps the
+  session, and `startIfStopped()` boots it again, each deciding under the lock. Callers create the
   orchestrator from the main thread (the runner switches to it), so the activity, the service and the workers create
   one.
 - **Relay policy** (owner decision 5). `RouterConfig.relayForOthers`, a user setting ("Relay for others", Advanced →
@@ -856,6 +902,36 @@ search, and change settings, all by touch.
   No UI tests (the GUI has none); checked as above. The phone has no YapYap again; the tablet was cleared and its
   display reset; the desktop profiles' data and keyring entries were deleted.
 
+## Review of Phases 1–6 (2026-12-13)
+
+A spec conformance review (`.maister/reviews/spec-conformance-review.md`) found no critical gap; its findings are
+fixed:
+
+- **Always on, leaving during a boot.** The node service started only on Running, so an app left while the node
+  booted, without the battery exemption, could reach Running in the background, where Android 12+ refuses the start:
+  no service, and a frozen process. `BackgroundRunner` now also starts it the moment the app leaves the screen while
+  the node is Created or Starting (judged with the node's state in one collector, so a leave never undoes a later
+  settle). Checked on `yapyap_phone` (API 36, no exemption, `BootReceiver` disabled for the run: a cold start
+  after a force-stop delivered `BOOT_COMPLETED`, and so did one after `kill -9`, and the receiver's start would hide
+  the path): the service started 4 ms after the pause, a second before Tor started, and stayed in the foreground
+  through Running; with the app kept on screen it started only at Running.
+- **Periodic, stop and boot decided under the lock.** `YapSession.stopNode(stillWanted)` asks whether the stop is
+  still wanted (no hold, periodic, off screen) under the lifecycle lock, and `startIfStopped()` reads the state
+  there too, so a return to the app or a switch to Always on during a boot no longer ends in a stop, and a stop in
+  flight is followed by the boot. `LingerWorker` holds whatever the node's state, since a boot asked for just before
+  the app left may still be waiting for a stop. Checked on `yapyap_phone`: the node stopped when the first sync window
+  ended, booted again on reopening, and stopped between 45 and 70 s after the second of two leaves a minute apart.
+- **Desktop shutdown.** `awaitStop()` writes the preferences, then stops under the lock, so a window closed during a
+  boot stops the node once it is up (within `SHUTDOWN_TIMEOUT`); the uncalled `YapSession.stop()` is gone.
+- **Add members** is a `YapModal` (its list takes the free height on Compact); the responsive standard names the
+  dialogs that stay cards.
+- **Keyring.** A device test now checks that an entry copied onto another name does not open (the AAD binding).
+- **Docs.** guide §5 and `gui-api.md` name `YapYapApplication` as Android's entry point; guide §8 no longer counts
+  WebRTC data channels as working on Android (built, first checked in Phase 7); `docs/gui/07`, `08` and `10` and the
+  INDEX summaries caught up.
+- **Tests.** `check`: core `jvmTest` 1796, composeApp `jvmTest` 464. Android host tests: core 1353, composeApp 324.
+  Device tests (`yapyap_phone`): core 17. The emulator's YapYap was uninstalled afterwards.
+
 ## Phase 7 — Android files, sharing and QR scanning
 
 **Goal.** Attach, open, save and share files on Android; optionally scan invite QR codes.
@@ -882,6 +958,55 @@ above the small-file limit transfers over the WebRTC pull path.
 **Verify.** `./gradlew check`; Android unit tests; the two-node runs above.
 
 **Docs.** guide §8 (file actions on mobile done); `docs/gui/11-files-and-embeds.md` (Android notes).
+
+**Outcome (2026-12-14).**
+
+- **File actions** (`gui/platform/LocalFiles.android.kt`; `docs/gui/11` §3.6). `pickFiles` opens the system picker
+  (`OpenMultipleDocuments`, any type) and makes each read grant persistent, so a picked file can go as a reference
+  (`FileSource.ContentUri`); one whose grant cannot be kept is copy-only (`LocalFile.copyOnly`: the tray hides its
+  switch). `openFile` and `saveFileCopy` now take the file's name and MIME type, since a stored copy is named by its
+  `fileId`: Open is `ACTION_VIEW` on the original's URI or on `StoredFileProvider` (a `FileProvider` over
+  `files/store/` that reports the name and type), Save a copy is `ACTION_CREATE_DOCUMENT` with the file's type and a
+  copy on IO (a failed copy deletes the document). `fileDropTarget` stays a no-op.
+- **The bridge** (`gui/platform/DocumentRequests.kt`). `MainActivity` registers the launchers on every instance; a
+  request waits in the process on a cancellable continuation, not the `CompletableDeferred` step 1 named. Found in
+  the checks: with a deferred, an activity recreated while the picker was open (a dark-mode switch) delivered the
+  pick to a deferred whose waiter Compose had already cancelled (the waiter's own cleanup runs only at its next
+  dispatch), and the pick was lost without a word. A continuation stops being active at once, so such a result is
+  known to be unclaimed: a pick is offered as a share ("Share to which room?"), a created document is deleted. The
+  same holds after process death, where the result registry still delivers the result.
+- **Media on Android.** `readImageSize` and `readVideoShape` read headers through a file descriptor
+  (`media/SourceBytes.kt`), so Android sends `mediaSize` like the desktop. Coil showed images from a content URI and
+  from the store, `coil-gif` played a GIF, and Media3 played a stored video and a gallery video by its content URI,
+  posters included.
+- **Touch** (what hover shows on the desktop). A long-press on an attachment leads the message's sheet with the
+  file's name and size, Open and Save a copy (`attachmentMenuItems`; `LocalPressedTarget` replaces
+  `LocalPressedLink` and records a pressed link or attachment). A playing video shows its controls on a tap, for 3 s
+  after the last touch on them; a second tap hides them. The lightbox cuts a long name short so its buttons stay on
+  screen.
+- **Sharing in** (`gui/session/ShareReceiver.kt`, `IncomingShare.kt`). `ACTION_SEND` and `ACTION_SEND_MULTIPLE` of any
+  type; `YapSession.incomingShare` holds it until the shell asks "Share to which room?" (the quick switcher with its
+  own title), then the room opens with the files in its tray (copy-only: the share's grant ends with the receiving
+  activity) and any text in the composer. `MainActivity` is `singleTask`; a share replayed from recents is ignored.
+- **QR scanning (step 4) is deferred.** No device shows an invite as a QR code yet ("QR coming soon" on the invite
+  screen), so a scanner would have nothing to read. Showing the QR comes first; the scanner (CameraX and ZXing core)
+  can follow it.
+- **Checked** on `yapyap_phone` (API 36) over real Tor with a desktop node (a temporary test harness on the GUI API,
+  deleted after): the phone joined by invite; a gallery photo went to the desktop as a reference with its size
+  (1600×1200) and the same bytes; a PDF, a video and a 25 MB file came from the desktop, the 25 MB one over a WebRTC
+  file data channel (the first direct link checked on Android); the PDF opened in the PDF viewer under its own name
+  and back returned to the chat; Save a copy put the PDF and the 25 MB file in Downloads, bytes identical; a 15 MB
+  file picked on the phone went to the desktop over WebRTC, served from its content URI. By touch: the tray with its
+  switch, the long-press sheet (Open handed the photo to Photos), tap-to-show video controls that hide after 3 s, the
+  lightbox, a photo shared from Photos, a text share and two files shared from the Files app, a cancelled pick, and a
+  pick and a save across a recreated activity.
+- **Found, not fixed: a half-open WebRTC link** after a peer restarts within the disconnect grace
+  (`docs/webrtc-health.md` §1, "Open gap"). The phone's reinstall left the desktop writing into a link the phone did
+  not have, for seven minutes, until the phone's process stopped; the fix changes the signal, and the owner put it
+  on the backlog (the roadmap's technical debt).
+- **Tests.** `ChatControllerFilesTest`: a copy-only file keeps its copy above the limit. `check`: core
+  `jvmTest` 1796, composeApp `jvmTest` 465. Android host tests: core 1353, composeApp 324. The emulator's YapYap was
+  uninstalled and the pushed files removed; the desktop node's data and keyring entries were deleted.
 
 ## Phase 8 — Android voice calls
 
@@ -912,6 +1037,80 @@ enough for echo cancellation).
 
 **Docs.** guide §8 (mobile media: voice on Android); `docs/av/design.md` §13; `docs/gui/08` (voice on Android).
 
+**Outcome (2026-12-14).**
+
+- **Media** (`media/AndroidMediaNative.kt`; `docs/av/design.md` §8.3). A `JavaAudioDeviceModule` with the phone's
+  echo canceller and noise suppressor where it has them (its recording and playout errors are logged); the
+  `PeerConnectionFactory` is built around it, and Ktor's engine on that factory. `openMic` needs `RECORD_AUDIO`
+  (without it, it throws and the call goes on listening only), creates the track under the MIC role id and sets
+  libwebrtc's processing from `AudioOptions`; `setVolume` is the remote track's gain. The outputs are the
+  communication devices (before Android 12 the output devices), each a speaker `MediaDevice` with an `AudioRoute`
+  (earpiece, loudspeaker, headset, Bluetooth; a headset's id survives a reconnect), listed live through an
+  `AudioDeviceCallback`; no input is listed, as the microphone follows the route. The chosen output is routed only
+  while playout runs (the module's playout start and stop) and handed back to the system after it; before Android 12
+  through the speakerphone and SCO. No camera, screens or desktop sound: opening a camera finds it gone.
+- **No voice detector: decided differently from step 1.** An empty `voiceActivity` flow would have kept the
+  microphone shut for good, since `DefaultMedia.speech` waits for the detector's first speech under the default gate.
+  `MediaNative.voiceActivity` is nullable instead, and null makes the voice check pass. Android sends while unmuted;
+  its voice settings offer no detection (the `voiceDetection` capability).
+- **Sender actuals (step 2): a bug, fixed.** Android's `PeerConnection.getTransceivers()` disposes every wrapper it
+  returned before, the transceiver and sender `addTransceiver` returned included. After the first received track
+  (`receiverMid`) the held microphone sender would throw "RtpSender has been disposed" at its next `replaceTrack` (a
+  deafen, a reopened microphone, a second call on the link). `transport/webrtc/backend/Transceivers.kt` reads them
+  through the private `nativeGetTransceivers` (reflection) and disposes its own copies; `receiverMid` and the codec
+  order use it (`docs/av/design.md` §13.7). `tuneSender` and `addTrackOnOwnTransceiver` were right as they were. In
+  the calls below a deafen and a rejoin reopened the microphone on the held sender.
+- **Permissions and audio (step 3).** Joining a call or starting the mic test asks for `RECORD_AUDIO` and, from
+  Android 12, `BLUETOOTH_CONNECT` (`askCallPermissions`, through `PermissionRequests`, a bridge like
+  `DocumentRequests`); without the microphone the call joins listening only, and a toast says so. `CallNotifier` (one
+  per running node, in `YapSession`) hands the current call to `AndroidCallSink`, which sets `MODE_IN_COMMUNICATION`
+  and transient voice-communication audio focus, holds a proximity lock while the communication device is the
+  earpiece (from Android 12 it follows the device; before, the lock is held for the whole call), and gives all of
+  it back when the call ends. `NodeService` follows the call itself: `specialUse|microphone` while it runs (when the
+  microphone is granted), with "In a call" and the room in its notification. In the periodic mode the service runs
+  only through a call, and `BackgroundRunner` keeps the node until the call ends; off screen, the node then lingers
+  as after the app leaves the screen. The manifest adds `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`,
+  `BLUETOOTH_CONNECT`, `WAKE_LOCK`, `FOREGROUND_SERVICE_MICROPHONE`, `USE_FULL_SCREEN_INTENT`, the `microphone`
+  service type and `CallDeclineReceiver`.
+- **Ringing (step 4).** While the window is not focused (the in-app dialog rings otherwise), a call-style
+  notification on the `calls` channel (high importance, the ringtone, insistent) with a full-screen intent. Answer
+  opens the app and joins (`answerCallFrom`, `YapSession.answerCall`; the shell joins and opens the room), Decline
+  declines in a broadcast without opening the app, a tap opens the room. No activity shows over the lock screen and
+  Telecom's `ConnectionService` stays deferred: on a locked phone the system shows its call alert, and Answer asks to
+  unlock first.
+- **Capabilities and layout (step 5).** `platformCapabilities()` (expect/actual) turns `video`, `screenShare` and
+  `voiceDetection` off on Android and iOS: no camera or share button and no video settings, and the call strip never
+  watches a camera (`CallStrip`'s `cameras`). The call controls take 48 dp on Compact, with an output control beside
+  them when the outputs have routes (`AudioOutputControl`: a sheet with Automatic and each output, saved like the
+  settings' choice); settings name such outputs by route (Phone, Speaker, a headset by its name). A long-press on a
+  participant opens its mute and volume as a sheet, the right-click popup's items.
+- **Checked on `yapyap_phone`** (API 36, host audio) over real Tor with a desktop node (a temporary harness on the
+  GUI API, deleted after). The phone joined by invite. With the app in the background (always on) the desktop's call
+  rang the call notification; Decline took it away and declined (no dialog on opening the app). Answer opened the
+  app, asked for the microphone and nearby devices, and joined: the desktop saw the phone connected with its
+  microphone stream, and the phone was in `MODE_IN_COMMUNICATION` with voice focus, playout and recording running and
+  the service `specialUse|microphone`. Mute and deafen reached the desktop, and the desktop's mute showed on the
+  phone. The output sheet listed Automatic and Speaker (the emulator has no earpiece) and the routing followed each
+  pick. A minute with the screen off: the call stayed connected and the recording was not silenced. Leaving gave the
+  audio mode, the focus and the microphone type back; rejoining on the same link brought the stream back. In the
+  periodic mode the service ran through the call, the node outlived the linger off screen, and it stopped a minute
+  after the call ended off screen. With the app on screen the in-app dialog rang and no notification was posted.
+  With the microphone refused the call joined listening only, with the toast and without the microphone type.
+- **Left for the owner: a call on a real phone.** The emulator cannot judge the echo canceller, the earpiece with
+  the proximity lock, Bluetooth or wired headsets, or how a call sounds.
+- **Found, not fixed.** The half-open link after a restart (Phase 7) in a second shape: after the phone's
+  reinstall both sides stayed without a direct link for the nine minutes watched (`docs/webrtc-health.md` §1). A
+  `\'` in a Compose string value shows its backslash (the new toast did; 31 existing values do, such as
+  "Couldn\'t …"), like `%%` in Phase 6; the new string writes a plain apostrophe. Our own speaking ring is lit
+  whenever the microphone is on, as no detector reports speech; to judge on a phone. The owner put the apostrophes
+  and the speaking ring on the backlog (the roadmap's technical debt, 2026-12-14).
+- **Tests.** `DefaultMediaTest`: the voice check without a detector. `CallNotifierTest` (4): rings only while the
+  window is not focused, the current call, both cleared when the node stops. `CallControllerTest` (3): the output
+  choice saved and applied, joining with and without the microphone. `AndroidTransceiversTest` (device): the sender
+  stays usable after `receiverMid`. `check`: core `jvmTest` 1797, composeApp `jvmTest` 472. Android host tests:
+  core 1354, composeApp 324. Device tests 18 of 18 on `yapyap_phone`. The emulator's YapYap was uninstalled
+  and the desktop node wiped (`resetApp`).
+
 ## Phase 9 — Android release hardening and docs
 
 **Goal.** A signed, minified release APK built by CI, survived a soak test.
@@ -937,6 +1136,88 @@ ProGuard TODO and its notes on reflectively loaded classes), `.github/workflows/
 **Verify.** The CI release run; the soak list on a real phone.
 
 **Docs.** guide §8, `.maister/docs/project/{tech-stack,roadmap,vision}.md`, README (install), INDEX.md.
+
+**Outcome (2026-12-14).**
+
+- **R8 (step 1).** The release build shrinks, optimizes and obfuscates (`proguard-android-optimize.txt`), and shrinks
+  resources. The libraries ship their own keep rules for everything the step named: org.webrtc (Stream's
+  `-keep class org.webrtc.** { *; }` also keeps the private `nativeGetTransceivers` that `Transceivers.kt` reaches
+  by reflection), SQLCipher, kmp-tor, WorkManager, ktor, kotlinx-serialization, coroutines, Coil and Media3.
+  SQLDelight generates plain code and needs none. `androidApp/proguard-rules.pro` adds two rules. First, BouncyCastle's provider package:
+  cryptography-kotlin asks BouncyCastle's JCA provider for its algorithms by name, and the provider loads their
+  classes by name. Without the rule a release build has no Ed25519 ("no such algorithm: Ed25519 for provider BC"),
+  and setup fails. The whole package (about 2.8 MB per APK), so that an algorithm used later is there too. Second,
+  a `-dontwarn` for `java.lang.management`, which kmp-process reads on a desktop JVM only. The signed APKs: 26.7 MB
+  each per ABI, 37.3 MB universal; a release build takes one to one and a half minutes.
+- **Signing and versions (step 2).** Four Gradle properties, `yapyapStoreFile`, `yapyapStorePassword`,
+  `yapyapKeyAlias` and `yapyapKeyPassword`, from `~/.gradle/gradle.properties` or the environment
+  (`ORG_GRADLE_PROJECT_<name>`, as CI passes them). Without them the release APKs come out unsigned, as F-Droid builds
+  them. `versionCode` is `appVersion` as a number (`major*10000 + minor*100 + patch`, each 0–99, so 0.2.2 is 202)
+  times ten; `versionName` is `appVersion`.
+- **APKs (step 3).** ABI splits with a universal APK. The per-ABI APKs add their digit to the `versionCode`:
+  arm64-v8a 1, x86_64 2, the universal 0 (0.2.2 gives 2021, 2022 and 2020). So where an installer picks among a
+  release's APKs it takes the device's own. `ndk.abiFilters` stays beside the splits: without it the
+  universal APK carried armeabi-v7a and x86 too, which the libraries ship. A debug build makes only the universal APK
+  (`androidApp-universal-debug.apk`; Ground rules). No dependency-info block in the signing block (`dependenciesInfo`
+  off): it is encrypted to Google's key and F-Droid refuses it.
+- **Release workflow (step 4).** `.github/workflows/android-release.yml`, on a `v*` tag or by hand. It refuses a tag
+  that is not `v` + `appVersion`, writes the keystore from secrets, builds `:androidApp:assembleRelease`, deletes the
+  keystore, checks each APK's signature (`apksigner verify`), and names them `YapYap-<version>-<abi>.apk` with a
+  `SHA256SUMS-android.txt`. On a tag it attaches them to the release, which `desktop-release.yml` may have made first
+  (the same action, which makes it otherwise); if both jobs finish together one may fail on the release already
+  existing, and rerunning it attaches. Secrets: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
+  `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` (README, Releasing). Not run on GitHub: the repository has no key yet.
+  Its steps were run locally on APKs signed with a throwaway key, and the YAML parses.
+- **Two-node checks, release APK** on `yapyap_phone` against a desktop node (a temporary harness on the GUI API,
+  deleted after), over real Tor. First with R8 not obfuscating (readable traces while finding the BouncyCastle rule),
+  then again with the final build. The phone joined by invite; messages went both ways; a 20 KB file (over Tor) and a
+  25 MB one (WebRTC pull) arrived with identical checksums. After a force-stop the app came back with its identity,
+  room and history. A call rang the call notification with the app in the background and joined on Answer, with
+  the microphone stream on the desktop; mute and deafen reached it, and leaving and rejoining brought the stream
+  back. The final obfuscated build installed over the earlier one's data, then after `pm clear` set up a new
+  account (key generation, recovery key) and joined.
+- **Soak (step 5), on the emulator** with the obfuscated release APK, always-on mode, a desktop node.
+  - *Wi-Fi → cellular:* Tor was back online in 5 s, but a message from the desktop waited 22 minutes, until the
+    desktop restarted. The desktop's ICE-restart offer went into a Tor link that had died with the old network. As
+    the impolite side it ignored the phone's offer and wrote into its half-open link. *Cellular → Wi-Fi:* the
+    glare resolved (the phone rolled back); 3 s to the phone, 2 s back.
+  - *Airplane mode* (40 s off): the text sent meanwhile arrived 17 s after the network came back. But the
+    desktop's fresh offer, sent while the phone was offline, was lost, and no direct link formed again: a 60 MB file
+    waited 25 minutes, until a desktop restart. (A first run was spoiled by the previous step's stuck offer.)
+  - *Doze:* screen off, unplugged, forced into deep idle (`dumpsys deviceidle force-idle`). A message notified 2 s
+    after sending, and another 3 s after ten minutes of it. The app holds the battery-optimization exemption.
+  - *The OS killing the process* (`kill -9` while in the background): the service was back in 2 s and Tor online in
+    18 s. A message from the desktop then waited 11 minutes, until the desktop restarted: the restart gap's first
+    shape (the phone took the desktop's ICE-restart offer as a new session).
+  - *Low storage:* `/data` filled to Android's FULL level (no space for apps). The process stayed up, the database
+    refused writes (`SQLiteFullException`), so the phone did not ACK and the desktop retried each minute; the logger
+    and Tor's state file failed quietly. The app shows no sign of it; Android posts its own storage warning. Once the
+    space was freed, the held text arrived 83 s later and a 60 MB file announced while full was fetched (once a
+    direct link formed), checksum identical.
+  - **So the exit is not fully met:** a network switch, airplane mode and a killed process leave the WebRTC link
+    unrecovered, which holds messages (when the sender believes the link is up) or large files until a node
+    restarts. One cause is new: an offer that is lost is never answered, and nothing gives up on it
+    (`docs/webrtc-health.md` §1, with a proposed fix: fail a session whose offer has had no answer within a
+    timeout). The other is the backlogged restart gap. The owner put both on the backlog (the roadmap's technical
+    debt, 2026-12-14); the core is unchanged here.
+  - **Left for the owner:** hours of Doze, real cellular networks and the battery, on a real phone.
+- **F-Droid readiness (step 6).** No proprietary dependencies: nothing from Google but Accompanist and Guava (both
+  Apache 2.0), no Play Services or Firebase on the release runtime classpath. The default STUN servers are Google's
+  (`stun.l.google.com`, `WebRtcBackendConfig`). They see an address, not content, but F-Droid may tag that as a
+  non-free network service (`NonFreeNet`) unless the defaults change or the listing explains them. Native code
+  comes prebuilt in Maven Central artifacts: Tor (kmp-tor), libwebrtc (Stream's `stream-webrtc-android`) and
+  SQLCipher. Whether F-Droid accepts them prebuilt or asks to build them from source is its reviewers' call. Two
+  unsigned release builds of the same commit (the second with `--rerun-tasks` and no build cache) gave bit-identical
+  APKs, on one machine and path; another machine's build is unchecked. The APK records the commit
+  (`META-INF/version-control-info.textproto`), so a reproducible-build check needs the same commit.
+  Without a key the build makes the unsigned APKs F-Droid signs itself. An F-Droid recipe takes one ABI's APK per
+  build, with the `versionCode` scheme above.
+- **Tests.** No new tests: the build and its rules are checked by the release builds and the runs above.
+  `check`: core `jvmTest` 1797, composeApp `jvmTest` 472. Android host tests: core 1354, composeApp 324. One core run
+  failed on a race in a test double: `TrackingPacketOutbox.setDueForTarget` (`RouterTestFixtures.kt`) records its
+  call outside its lock, from `Dispatchers.Default`, and the exception leaked into the next test, `SyncHandlerTest`.
+  The rerun passed; not fixed here. The emulator's YapYap was uninstalled, the desktop node and its keyring entries deleted, and the throwaway key stayed outside the
+  repository.
 
 ---
 

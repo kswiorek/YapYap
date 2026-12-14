@@ -54,6 +54,7 @@ import org.yapyap.gui.files.OutgoingAction
 import org.yapyap.gui.files.OutgoingRow
 import org.yapyap.gui.files.OutgoingSendRow
 import org.yapyap.gui.platform.fileDropTarget
+import org.yapyap.gui.session.IncomingShare
 import org.yapyap.gui.prefs.ChatPrefs
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.gui.state.ChatController
@@ -131,6 +132,9 @@ fun ChatView(
     callLive: Boolean = false,
     /** Returns to the room list from a chat stacked over it (Compact and Medium windows); null when beside it. */
     onBack: (() -> Unit)? = null,
+    /** Content shared from another app into this room: taken once, then [onShareTaken] lets the shell drop it. */
+    share: IncomingShare? = null,
+    onShareTaken: () -> Unit = {},
 ) {
     val colors = yapColors
     val compact = LocalWidthClass.current == WidthClass.Compact
@@ -177,6 +181,13 @@ fun ChatView(
     // The prefs controller debounces the writes.
     LaunchedEffect(composer) {
         persistDraft(composer)
+    }
+    // The files go to the tray and the text after the draft; nothing is sent until the user sends it.
+    LaunchedEffect(controller, share) {
+        val incoming = share ?: return@LaunchedEffect
+        controller.attach(incoming.files, keepCopyMaxBytes)
+        incoming.text?.let { text -> composer = if (composer.isBlank()) text else "$composer $text" }
+        onShareTaken()
     }
 
     // The NEW divider stays where the room opened until it is closed: marking the room read moves lastReadAt on.

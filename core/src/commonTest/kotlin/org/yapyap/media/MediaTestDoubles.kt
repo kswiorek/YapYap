@@ -138,9 +138,12 @@ internal class FakeMediaNative : MediaNative {
     /** Every [voiceActivity] threshold asked for, in call order. */
     val voiceThresholds = mutableListOf<Double>()
 
-    override fun voiceActivity(threshold: Double, hangover: Duration): Flow<Boolean> {
+    /** Set by a test for a platform without a voice detector. */
+    var noVoiceDetector: Boolean = false
+
+    override fun voiceActivity(threshold: Double, hangover: Duration): Flow<Boolean>? {
         voiceThresholds += threshold
-        return speech
+        return speech.takeUnless { noVoiceDetector }
     }
 
     /** Every [setVolume] call as (track, volume), in call order. */

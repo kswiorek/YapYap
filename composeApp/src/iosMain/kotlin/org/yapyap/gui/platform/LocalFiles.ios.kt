@@ -4,11 +4,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import org.yapyap.orchestrator.file.FileSource
 
-// Mobile file actions are not built yet (the core has no mobile FileAccess either).
+// The iOS file actions are not built yet (mobile plan, phase 12).
 
-actual suspend fun openFile(source: FileSource): Unit = unsupported()
+actual suspend fun openFile(source: FileSource, name: String, mimeType: String?): Unit = unsupported()
 
-actual suspend fun saveFileCopy(source: FileSource, suggestedName: String): Boolean = unsupported()
+actual suspend fun saveFileCopy(source: FileSource, suggestedName: String, mimeType: String?): Boolean =
+    unsupported()
 
 actual suspend fun pickFiles(): List<LocalFile> = unsupported()
 

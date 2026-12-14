@@ -27,12 +27,12 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import kotlinx.io.files.Path as IoPath
 
-actual suspend fun openFile(source: FileSource) {
+actual suspend fun openFile(source: FileSource, name: String, mimeType: String?) {
     val file = source.localFile()
     withContext(Dispatchers.IO) { Desktop.getDesktop().open(file) }
 }
 
-actual suspend fun saveFileCopy(source: FileSource, suggestedName: String): Boolean {
+actual suspend fun saveFileCopy(source: FileSource, suggestedName: String, mimeType: String?): Boolean {
     val from = source.localFile()
     val title = getString(Res.string.file_dialog_save_copy)
     val portal = PortalFileDialogs.available

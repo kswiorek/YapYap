@@ -1,0 +1,163 @@
+{
+  "reviewer": "spec-conformance",
+  "range": { "base": "3ce8f9e0dc47a8b67e3133306fca671930069115", "head": "274911c2", "branch": "mobile" },
+  "spec": "docs/mobile/plan.md (phases 1-6)",
+  "report": ".maister/reviews/spec-conformance-review.md",
+  "counts": { "critical": 0, "warning": 3, "info": 8 },
+  "findings": [
+    {
+      "id": "SPEC-1",
+      "severity": "warning",
+      "category": "correctness",
+      "title": "Always-on node service is not started when the node reaches Running after the app left the screen",
+      "path": "composeApp/src/androidMain/kotlin/org/yapyap/NodeService.kt",
+      "line": 85,
+      "also": ["composeApp/src/androidMain/kotlin/org/yapyap/BackgroundRunner.kt:94"],
+      "rule": "Owner decision 2: always-on (a foreground service keeps Tor and the node running; the default); current state: NodeService runs while the node is Running",
+      "evidence": "keepServiceWithNode starts the service only on Running; NodeService.start swallows ForegroundServiceStartNotAllowedException. If the user leaves while the node is Starting and the app has no battery exemption, the background start is refused, no service runs and the cached process is frozen; the KDoc claim that background starts always find the service running misses this path.",
+      "fix": "In always-on mode start NodeService while the app is visible (on Starting, or on activity resume with the node Created/Starting); keep stopping it on SetupRequired/ResetRequired/Failed/Stopped; correct the KDoc; add the leave-during-boot check to the device checks.",
+      "outside_change": false
+    },
+    {
+      "id": "SPEC-2",
+      "severity": "warning",
+      "category": "docs",
+      "title": "guide.md §5 and gui-api.md say MainActivity builds the factory and that YapSession calls create() on each start",
+      "path": "docs/guide.md",
+      "line": 265,
+      "also": ["docs/gui-api.md:22", "docs/gui-api.md:23"],
+      "rule": "Phase 3 step 1: YapYapApplication builds the OrchestratorFactory; ground rule: same-change docs",
+      "evidence": "YapYapApplication.kt:29 builds OrchestratorFactory; YapSession.start() (YapSession.kt:158) creates the orchestrator only on its first call.",
+      "fix": "Replace MainActivity with YapYapApplication in both docs; in gui-api.md say YapSession creates the orchestrator on its first start and restarts that instance afterwards.",
+      "outside_change": false
+    },
+    {
+      "id": "SPEC-3",
+      "severity": "warning",
+      "category": "docs",
+      "title": "Responsive standard claims only RecoveryKeyModal uses YapDialogCard directly; six dialogs do",
+      "path": ".maister/docs/standards/frontend/responsive.md",
+      "line": 44,
+      "also": [
+        ".maister/docs/standards/frontend/responsive.md:56",
+        "composeApp/src/commonMain/kotlin/org/yapyap/gui/components/ConfirmDialog.kt:45",
+        "composeApp/src/commonMain/kotlin/org/yapyap/gui/screens/shell/IncomingCallDialog.kt:58",
+        "composeApp/src/commonMain/kotlin/org/yapyap/gui/screens/shell/ScreenPicker.kt:111",
+        "composeApp/src/commonMain/kotlin/org/yapyap/gui/screens/shell/RoomMemberDialogs.kt:126",
+        "composeApp/src/commonMain/kotlin/org/yapyap/gui/screens/shell/RoomMemberDialogs.kt:267",
+        "composeApp/src/commonMain/kotlin/org/yapyap/gui/screens/shell/RoomMemberDialogs.kt:377"
+      ],
+      "rule": "Standard (this change): use ScrimOverlay with YapDialogCard directly only for a card that must stay a card on a phone (the recovery-key modal)",
+      "evidence": "ConfirmDialog, IncomingCallDialog, ScreenPicker, AddMembersDialog, MemberActionDialog and LeaveRoomDialog wrap YapDialogCard in ScrimOverlay; docs/gui/10-windows.md already says confirm dialogs stay cards.",
+      "fix": "Move AddMembersDialog (and optionally the member-action and leave dialogs) onto YapModal and list the deliberate cards (recovery key, confirm, incoming call, screen picker) in the rule and its evidence; or reword the rule and the evidence to name every exception.",
+      "outside_change": false
+    },
+    {
+      "id": "SPEC-4",
+      "severity": "info",
+      "category": "correctness",
+      "title": "Periodic mode decides stop/hold outside the lifecycle lock",
+      "path": "composeApp/src/androidMain/kotlin/org/yapyap/BackgroundRunner.kt",
+      "line": 131,
+      "also": [
+        "composeApp/src/androidMain/kotlin/org/yapyap/BackgroundRunner.kt:80",
+        "composeApp/src/commonMain/kotlin/org/yapyap/gui/session/YapSession.kt:178"
+      ],
+      "rule": "The node stops a minute after the app leaves the screen, and only while the app is off screen and the mode is still periodic",
+      "evidence": "(a) Opening and leaving the app during a sync stop queues a start; linger() sees Stopping/Stopped and returns without a hold, so the node then boots off screen unheld until the next sync hold ends. (b) hold() checks windowFocused/mode before waiting on the lock in stopNode(), so a return to the app or a switch to Always on during a boot can still end in a stop.",
+      "fix": "Evaluate the stop condition inside lifecycle.withLock (e.g. stopNodeIf { holds == 0 && periodic && !windowFocused }); let linger() hold whenever a start is pending or the node is not Stopped, or re-enqueue the linger when a queued start lands while off screen.",
+      "outside_change": false
+    },
+    {
+      "id": "SPEC-5",
+      "severity": "info",
+      "category": "correctness",
+      "title": "Claim that boots, stops and resets hold one lock is broader than the code",
+      "path": "composeApp/src/commonMain/kotlin/org/yapyap/gui/session/YapSession.kt",
+      "line": 206,
+      "also": [
+        "composeApp/src/commonMain/kotlin/org/yapyap/gui/session/YapSession.kt:193",
+        "docs/mobile/plan.md:649",
+        "core/src/commonMain/kotlin/org/yapyap/orchestrator/DefaultOrchestrator.kt:161"
+      ],
+      "rule": "Phase 4 outcome: Boots, stops and resets now hold one lock, so a stop asked for during a boot waits for it",
+      "evidence": "stop() and awaitStop() call orchestrator.stop() without the lifecycle mutex; DefaultOrchestrator.stop() returns at once unless Running, so a desktop window closed during Starting stops nothing.",
+      "fix": "Take the lifecycle lock in awaitStop() (bounded by SHUTDOWN_TIMEOUT); remove or lock the uncalled stop(); or narrow the plan's sentence.",
+      "outside_change": false
+    },
+    {
+      "id": "SPEC-6",
+      "severity": "info",
+      "category": "docs",
+      "title": "docs/gui/10-windows.md still says the keyboard inset is Phase 6",
+      "path": "docs/gui/10-windows.md",
+      "line": 56,
+      "rule": "Ground rule: same-change docs",
+      "evidence": "Phase 6 made AppRoot pad by WindowInsets.safeDrawing (includes the IME) with adjustResize in the manifest.",
+      "fix": "As built (Phases 5-6): AppRoot pads by safeDrawing (system bars, cutout and the soft keyboard); adjustResize in the manifest.",
+      "outside_change": false
+    },
+    {
+      "id": "SPEC-7",
+      "severity": "info",
+      "category": "docs",
+      "title": "docs/gui/07 says NodeService keeps the process alive whenever the node runs",
+      "path": "docs/gui/07-implementation-plan.md",
+      "line": 59,
+      "rule": "Phase 4: periodic mode has no service",
+      "evidence": "BackgroundRunner.runWhileOnScreen stops NodeService in periodic mode.",
+      "fix": "Qualify: in the always-on background mode; periodic mode has no service and syncs through WorkManager.",
+      "outside_change": false
+    },
+    {
+      "id": "SPEC-8",
+      "severity": "info",
+      "category": "docs",
+      "title": "docs/gui/08 gives the periodic cadence as ~15 min",
+      "path": "docs/gui/08-feature-readiness.md",
+      "line": 121,
+      "rule": "Phase 4 outcome: periodic runs come 15 to about 46 minutes apart",
+      "evidence": "The setting text, docs/gui/05-settings.md and the plan say every 15 to 45 minutes.",
+      "fix": "Say every 15 to 45 minutes.",
+      "outside_change": false
+    },
+    {
+      "id": "SPEC-9",
+      "severity": "info",
+      "category": "docs",
+      "title": "INDEX vision and roadmap summaries are stale",
+      "path": ".maister/docs/INDEX.md",
+      "line": 35,
+      "also": [".maister/docs/INDEX.md:45"],
+      "rule": "Ground rule: same-change docs; INDEX is updated when a document's content changes",
+      "evidence": "Vision summary still says 'mobile behaviors not done'; roadmap summary still lists medium 'mobile behaviors' and lacks the Mobile version high priority, both changed in vision.md/roadmap.md by this branch.",
+      "fix": "Refresh both summaries to match vision.md and roadmap.md.",
+      "outside_change": false
+    },
+    {
+      "id": "SPEC-10",
+      "severity": "info",
+      "category": "tests",
+      "title": "guide.md §8 lists WebRTC data channels as working on Android without a recorded check",
+      "path": "docs/guide.md",
+      "line": 435,
+      "rule": "Claims against evidence",
+      "evidence": "No phase 1-6 outcome records a WebRTC link or data-channel transfer on Android; the Android WebRTC sender actuals are called untested and Phase 7's exit first requires the WebRTC pull path.",
+      "fix": "Record the check (a direct link to the desktop opening on Android in a two-node run), or move WebRTC data channels to 'built, checked in Phase 7'.",
+      "outside_change": false
+    },
+    {
+      "id": "SPEC-11",
+      "severity": "info",
+      "category": "tests",
+      "title": "Keyring AAD binding (an entry copied onto another name does not open) is not tested",
+      "path": "core/src/androidDeviceTest/kotlin/org/yapyap/crypto/AndroidKeystoreKeyringSessionFactoryTest.kt",
+      "line": 82,
+      "also": ["docs/mobile/plan.md:482"],
+      "rule": "Phase 2 outcome claim: the service and account are the AAD",
+      "evidence": "Device tests cover a flipped ciphertext byte and namespaces, not a renamed entry.",
+      "fix": "Add getPassword_entryCopiedToOtherName_throws: write slot A, copy its file to slot B's file name, assert reading B fails.",
+      "outside_change": false
+    }
+  ]
+}
