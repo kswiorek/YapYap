@@ -85,6 +85,8 @@ class PublicApiSurfaceTest {
         "org.yapyap.orchestrator.runtime.space.SpaceService",
         "org.yapyap.orchestrator.runtime.space.SpaceDetails",
         "org.yapyap.orchestrator.runtime.space.SpaceMemberView",
+        "org.yapyap.orchestrator.runtime.space.SpaceRoleView",
+        "org.yapyap.orchestrator.runtime.space.CreateRoleResult",
         "org.yapyap.orchestrator.runtime.space.SpaceRoomView",
         "org.yapyap.orchestrator.runtime.space.SpaceOfferView",
         "org.yapyap.orchestrator.runtime.space.SpaceEventOutcome",

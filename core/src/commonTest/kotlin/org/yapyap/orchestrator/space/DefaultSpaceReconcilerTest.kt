@@ -81,10 +81,6 @@ private class RecordingSyncCoordinator : SyncCoordinator {
         requests += SyncRequest(roomId, tips, senderAccount, candidates)
     }
 
-    override suspend fun requestJoinSync(roomId: RoomId, parents: List<MessageId>, candidates: Set<AccountId>) {
-        requests += SyncRequest(roomId, parents, null, candidates)
-    }
-
     override suspend fun refreshCandidatesFor(roomId: RoomId) = Unit
 }
 
@@ -215,6 +211,8 @@ private class Harness(val local: AccountId) {
                 access = access.mapKeys { (roomId, _) -> roomId to role },
                 archivedRooms = emptySet(),
                 formerOwners = formerOwners,
+                roles = emptyList(),
+                assignments = emptyMap(),
             ),
         )
     }

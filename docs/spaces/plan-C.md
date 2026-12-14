@@ -435,8 +435,12 @@ GUI docs as in A8, plus `docs/gui/04-screens.md`.
   - `RoleUnassign(account, roleId)`;
   - `RoleDeleted(roleId)`.
 - `roleId` is random (`Uuid.random()` by the author), never reused.
-- `5.sqm`: `space_roles(space_id, role_id, deleted)` and `role_assignments(space_id, role_id, account_id)`. Role
-  metadata goes to `metadata_entries` with a new subject kind `ROLE`.
+- `5.sqm`: `space_roles(space_id, role_id)` (live roles only: the fold recomputes deletions from history on every
+  run, so no tombstone column) and `role_assignments(space_id, role_id, account_id)`. Role metadata goes to
+  `metadata_entries` with a new subject kind `ROLE`.
+- Role metadata keys (fold-opaque, GUI-read): `name`, `colour` (`#RRGGBB`), `order` (a fractional key: sorts
+  lexicographically, a move writes only the moved role's key between its neighbours, ties by role id; the default
+  role always sorts last), `hoist` (`true` groups its holders in the members panel).
 - Codec tests.
 
 ## C2.2 — Fold and desired state (lead)
@@ -451,8 +455,19 @@ GUI docs as in A8, plus `docs/gui/04-screens.md`.
 ## C2.3 — Service and GUI
 
 - `SpaceService`: `createRole`, `setRoleMetadata`, `assignRole`, `unassignRole`, `deleteRole` (control first, then the
-  room `SetAccess` / adds / removes); `SpaceDetails` lists roles and assignments.
-- GUI: the role editor (name, colour, per-room bits matrix), assignment in member management.
+  room `SetAccess` / adds / removes); `setRoomAccess(defaultRoleBits)` becomes `setRoleAccess(roomId, roleId, bits)`
+  for every role, the default one included; `SpaceDetails` lists roles (metadata, per-room bits) and each member's
+  roles.
+- GUI:
+    - the role editor in the manage dialog (edits a local draft; one Save writes the diff, see
+      `docs/gui/04-screens.md`):
+      the default role listed first (name and per-room bits editable, never
+      deleted or assigned), then the custom roles in order; name, colour, hoist, reorder, the per-room bits matrix,
+      and a Members list to assign and unassign;
+    - the member profile shows the member's roles as coloured chips;
+    - a member's name takes the colour of their highest-ordered coloured role;
+    - the members panel groups by role only: one group per hoisted role in order (a member under their
+      highest-ordered hoisted role, owner and admins marked with a badge), then the rest.
 
 **Verify:** `./gradlew :core:jvmTest :composeApp:jvmTest`
 

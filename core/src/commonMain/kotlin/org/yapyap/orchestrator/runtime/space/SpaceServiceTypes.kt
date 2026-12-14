@@ -20,6 +20,11 @@ public data class SpaceDetails(
     val localRole: RoomMemberRole,
     /** The role every `ACTIVE` member holds implicitly. */
     val defaultRoleId: RoleId,
+    /**
+     * The default role first, then the live custom roles in creation order. Ordering by the `order` metadata key is
+     * the GUI's concern.
+     */
+    val roles: List<SpaceRoleView>,
     /** The space's text metadata; `name` is among the keys. */
     val metadata: Map<String, String>,
     val members: List<SpaceMemberView>,
@@ -32,6 +37,17 @@ public data class SpaceMemberView(
     val role: RoomMemberRole,
     /** `ACTIVE`, `INVITED`, `BANNED` or `REMOVED`. */
     val status: RoomMemberStatus,
+    /** The custom roles the member holds; the default role is implicit and not listed. */
+    val roles: Set<RoleId>,
+)
+
+/** A role of a space: the default role or a live custom role, with its text metadata and its bits on the linked rooms. */
+public data class SpaceRoleView(
+    val roleId: RoleId,
+    /** The role's text metadata (`name`, `colour`, `order`, `hoist`, ...). */
+    val metadata: Map<String, String>,
+    /** The bits the role holds on every linked room; a room the role has no entry for maps to no bits. */
+    val roomBits: Map<RoomId, Set<AccessBit>>,
 )
 
 /** A linked room the local account is `ACTIVE` in. */
@@ -75,6 +91,12 @@ public sealed interface CreateSpaceResult {
     public data class Refused(val reason: SpaceEventRefusal) : CreateSpaceResult
 }
 
+public sealed interface CreateRoleResult {
+    public data class Created(val roleId: RoleId) : CreateRoleResult
+
+    public data class Refused(val reason: SpaceEventRefusal) : CreateRoleResult
+}
+
 public sealed interface CreateSpaceRoomResult {
     public data class Created(val roomId: RoomId) : CreateSpaceRoomResult
 
@@ -97,6 +119,9 @@ public sealed interface SpaceEventRefusal {
     public data object NotAdmin : SpaceEventRefusal
 
     public data object NotOwner : SpaceEventRefusal
+
+    /** No such role: not the default role or a live custom role, or, for the calls that need a custom role, the default role. */
+    public data object RoleNotFound : SpaceEventRefusal
 
     /** The target has no row in the identity tables yet. */
     public data object UnknownAccount : SpaceEventRefusal

@@ -60,7 +60,6 @@ private class NoopSyncCoordinator : SyncCoordinator {
         candidates: Set<AccountId>,
     ) = Unit
 
-    override suspend fun requestJoinSync(roomId: RoomId, parents: List<MessageId>, candidates: Set<AccountId>) = Unit
     override suspend fun refreshCandidatesFor(roomId: RoomId) = Unit
 }
 

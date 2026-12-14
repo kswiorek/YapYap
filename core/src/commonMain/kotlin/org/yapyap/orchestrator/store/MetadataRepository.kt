@@ -10,6 +10,7 @@ import org.yapyap.persistence.YapYapDatabase
 import org.yapyap.persistence.databaseDispatcher
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
+import org.yapyap.protocol.RoleId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.SpaceId
 import org.yapyap.protocol.envelopes.DagPayload
@@ -132,6 +133,7 @@ internal class DefaultMetadataRepository(
         MetadataSubjectKind.ACCOUNT -> MetadataSubject.Account(AccountId(id))
         MetadataSubjectKind.ROOM -> MetadataSubject.Room(RoomId(Uuid.parseHex(id)))
         MetadataSubjectKind.SPACE -> MetadataSubject.Space(SpaceId(RoomId(Uuid.parseHex(id))))
+        MetadataSubjectKind.ROLE -> MetadataSubject.Role(RoleId(Uuid.parseHex(id)))
     }
 
     /** Both dimensions or neither: a row with one of them is corrupt. */

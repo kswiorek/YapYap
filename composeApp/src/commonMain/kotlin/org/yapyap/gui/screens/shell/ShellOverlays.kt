@@ -18,6 +18,7 @@ import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.state.RoomListItem
 import org.yapyap.gui.state.RoomMembersController
 import org.yapyap.gui.state.SpaceListItem
+import org.yapyap.gui.state.SpaceRoles
 import org.yapyap.gui.state.SpacesController
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.orchestrator.runtime.identity.AccountView
@@ -48,7 +49,9 @@ sealed interface ShellDialog {
     data object QuickSwitcher : ShellDialog
     data object Sponsor : ShellDialog
     data object EditProfile : ShellDialog
-    data class UserProfile(val accountId: AccountId) : ShellDialog
+
+    /** [spaceId] is the space the profile was opened from; its roles of the account are shown. */
+    data class UserProfile(val accountId: AccountId, val spaceId: SpaceId? = null) : ShellDialog
     data object ConfirmCancelOnboarding : ShellDialog
     data class AddMembers(val roomId: RoomId) : ShellDialog
     data class ManageMember(val roomId: RoomId, val accountId: AccountId) : ShellDialog
@@ -105,18 +108,18 @@ fun ShellOverlays(
         }
 
         ShellDialog.CreateSpace -> {
-            val working by spacesController.working.collectAsState()
+            val busy by spacesController.busy.collectAsState()
             CreateSpaceDialog(
-                creating = working,
+                creating = busy,
                 onDismiss = close,
                 onCreate = { name -> spacesController.createSpace(name) { close() } },
             )
         }
 
         is ShellDialog.CreateSpaceRoom -> {
-            val working by spacesController.working.collectAsState()
+            val busy by spacesController.busy.collectAsState()
             CreateSpaceRoomDialog(
-                creating = working,
+                creating = busy,
                 onDismiss = close,
                 onCreate = { name, type, bits ->
                     spacesController.createRoom(dialog.spaceId, name, type, bits) { roomId ->
@@ -132,14 +135,19 @@ fun ShellOverlays(
             if (space == null) {
                 LaunchedEffect(dialog) { close() }
             } else {
-                val working by spacesController.working.collectAsState()
+                val busy by spacesController.busy.collectAsState()
+                val accountNames = remember(accounts) { accounts.associate { it.accountId to it.displayName } }
                 ManageSpaceDialog(
-                    initialName = space.details.name,
-                    initialDescription = spaceDescription(space),
-                    saving = working,
+                    details = space.details,
+                    accountNames = accountNames,
+                    saving = busy,
                     onDismiss = close,
-                    onSave = { name, description ->
-                        spacesController.updateSpace(dialog.spaceId, name, description) { close() }
+                    onSave = { draft, onStopped ->
+                        spacesController.saveSpace(
+                            draft,
+                            onSaved = close,
+                            onStopped = onStopped
+                        )
                     },
                 )
             }
@@ -164,7 +172,7 @@ fun ShellOverlays(
             if (space == null || !space.canInvite) {
                 LaunchedEffect(dialog) { close() }
             } else {
-                val working by spacesController.working.collectAsState()
+                val busy by spacesController.busy.collectAsState()
                 val candidates = remember(space, accounts, local) { space.inviteCandidates(accounts, local?.accountId) }
                 val invited = remember(space) {
                     space.details.members.filter { it.status == RoomMemberStatus.INVITED }.map { it.accountId }.toSet()
@@ -173,7 +181,7 @@ fun ShellOverlays(
                     spaceName = space.details.name,
                     candidates = candidates,
                     invited = invited,
-                    sending = working,
+                    sending = busy,
                     onDismiss = close,
                     onConfirm = { targets -> spacesController.invite(space, targets) { close() } },
                 )
@@ -200,8 +208,14 @@ fun ShellOverlays(
             if (account == null) {
                 LaunchedEffect(dialog) { close() }
             } else {
+                val roles = remember(spaces, dialog) {
+                    val details = spaces.firstOrNull { it.details.spaceId == dialog.spaceId }?.details
+                    val held = details?.members?.firstOrNull { it.accountId == dialog.accountId }?.roles.orEmpty()
+                    details?.let { SpaceRoles.held(held, SpaceRoles.custom(it)) }.orEmpty()
+                }
                 UserProfileModal(
                     account = account,
+                    roles = roles,
                     isLocal = account.accountId == local?.accountId,
                     onEdit = { onDialog(ShellDialog.EditProfile) },
                     onDismiss = close,

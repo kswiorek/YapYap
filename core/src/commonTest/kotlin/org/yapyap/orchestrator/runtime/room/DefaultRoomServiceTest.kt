@@ -214,6 +214,8 @@ class DefaultRoomServiceTest {
             access = emptyMap(),
             archivedRooms = emptySet(),
             formerOwners = emptySet(),
+            roles = emptyList(),
+            assignments = emptyMap(),
         )
         rooms.commitFold(
             roomId = room,

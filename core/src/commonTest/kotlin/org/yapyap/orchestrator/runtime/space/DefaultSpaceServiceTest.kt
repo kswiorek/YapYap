@@ -50,6 +50,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
@@ -165,6 +166,8 @@ class DefaultSpaceServiceTest {
             access = mapOf((chat to defaultRole) to everyone),
             archivedRooms = emptySet(),
             formerOwners = emptySet(),
+            roles = emptyList(),
+            assignments = emptyMap(),
         )
         val roomSettings = RoomSettings(setOf(AccessBit.WRITE, AccessBit.REACT), JoinPolicy.CLOSED, false, null)
         val chatMembers =
@@ -451,24 +454,278 @@ class DefaultSpaceServiceTest {
 
     // --- policy --------------------------------------------------------------------------------------------
 
-    @Test
-    fun setRoomAccess_unlinkedRoom_isRefusedRoomNotFound() = runTest {
-        seed()
+    private suspend fun defaultRole(): RoleId = SpaceIds.defaultRoleId(crypto, spaceId)
+    private val customRole = RoleId(Uuid.parse("6f1c2a3e-0000-4000-8000-0000000000d1"))
+    private val unknownRole = RoleId(Uuid.parse("6f1c2a3e-0000-4000-8000-0000000000d2"))
 
-        assertRefused(SpaceEventRefusal.RoomNotFound, service.setRoomAccess(spaceId, unlinked, everyone))
+    /** The seeded catalog with [customRole] live and held by [holders]. */
+    private fun withCustomRole(vararg holders: AccountId) {
+        val catalog = spaceRepository.catalogs.getValue(spaceId)
+        spaceRepository.catalogs[spaceId] = catalog.copy(
+            roles = listOf(customRole),
+            assignments = holders.associateWith { setOf(customRole) },
+        )
     }
 
     @Test
-    fun setRoomAccess_narrowingDefaultBits_writesControlThenReconciles() = runTest {
+    fun setRoleAccess_unlinkedRoom_isRefusedRoomNotFound() = runTest {
         seed()
 
-        val outcome = service.setRoomAccess(spaceId, chat, setOf(AccessBit.READ))
+        assertRefused(SpaceEventRefusal.RoomNotFound, service.setRoleAccess(spaceId, unlinked, defaultRole(), everyone))
+    }
+
+    @Test
+    fun setRoleAccess_unknownRole_isRefusedRoleNotFound() = runTest {
+        seed()
+
+        assertRefused(SpaceEventRefusal.RoleNotFound, service.setRoleAccess(spaceId, chat, unknownRole, everyone))
+    }
+
+    @Test
+    fun setRoleAccess_defaultRole_writesControlThenReconciles() = runTest {
+        seed()
+
+        val outcome = service.setRoleAccess(spaceId, chat, defaultRole(), setOf(AccessBit.READ))
 
         assertEquals(SpaceEventOutcome.Published, outcome)
         assertEquals(listOf(Write.SPACE_ROOM_ACCESS), kinds())
         assertEquals(spaceId.roomId, writes[0].roomId)
+        assertEquals(Triple(chat, defaultRole(), setOf(AccessBit.READ)), writes[0].detail)
         assertEquals(listOf(Written::class, Reconciled::class), journal.map { it::class })
     }
+
+    @Test
+    fun setRoleAccess_customRole_writesTheRolesEntry() = runTest {
+        seed()
+        withCustomRole()
+
+        assertEquals(SpaceEventOutcome.Published, service.setRoleAccess(spaceId, staff, customRole, everyone))
+
+        assertEquals(Triple(staff, customRole, everyone), writes.single().detail)
+        assertEquals(Reconciled(spaceId), journal.last())
+    }
+
+    @Test
+    fun setRoleAccess_plainMember_isRefusedNotAdmin() = runTest {
+        seed(localRole = RoomMemberRole.MEMBER)
+
+        assertRefused(SpaceEventRefusal.NotAdmin, service.setRoleAccess(spaceId, chat, defaultRole(), everyone))
+    }
+
+    // --- custom roles --------------------------------------------------------------------------------------
+
+    @Test
+    fun createRole_admin_writesRoleCreatedWithTheFieldsAndReturnsItsId() = runTest {
+        seed()
+
+        val result = service.createRole(spaceId, mapOf("name" to "Staff", "colour" to "#FF0000"))
+
+        val created = assertIs<CreateRoleResult.Created>(result)
+        assertEquals(Write.ROLE_CREATED, writes.single().kind)
+        assertEquals(
+            created.roleId to listOf(MetadataEntry("name", "Staff"), MetadataEntry("colour", "#FF0000")),
+            writes.single().detail,
+        )
+        assertEquals(spaceId.roomId, writes.single().roomId)
+        assertTrue(reconciles.isEmpty(), "a new role holds no bits, so no room changes")
+    }
+
+    @Test
+    fun createRole_twice_mintsDistinctIds() = runTest {
+        seed()
+
+        val first = assertIs<CreateRoleResult.Created>(service.createRole(spaceId, mapOf("name" to "A")))
+        val second = assertIs<CreateRoleResult.Created>(service.createRole(spaceId, mapOf("name" to "B")))
+
+        assertNotEquals(first.roleId, second.roleId)
+    }
+
+    @Test
+    fun createRole_plainMember_isRefusedNotAdmin() = runTest {
+        seed(localRole = RoomMemberRole.MEMBER)
+
+        assertEquals(
+            CreateRoleResult.Refused(SpaceEventRefusal.NotAdmin),
+            service.createRole(spaceId, mapOf("name" to "Staff")),
+        )
+        assertTrue(writes.isEmpty())
+    }
+
+    @Test
+    fun createRole_blankNameOrBadKey_isRefused() = runTest {
+        seed()
+
+        assertEquals(
+            CreateRoleResult.Refused(SpaceEventRefusal.InvalidName),
+            service.createRole(spaceId, mapOf("name" to " ")),
+        )
+        assertEquals(
+            CreateRoleResult.Refused(SpaceEventRefusal.InvalidMetadata),
+            service.createRole(spaceId, mapOf("Bad Key" to "x")),
+        )
+        assertTrue(writes.isEmpty())
+    }
+
+    @Test
+    fun setRoleMetadata_customAndDefaultRole_isWrittenAsGiven() = runTest {
+        seed()
+        withCustomRole()
+
+        assertEquals(
+            SpaceEventOutcome.Published,
+            service.setRoleMetadata(spaceId, customRole, mapOf("hoist" to "true"))
+        )
+        assertEquals(
+            SpaceEventOutcome.Published,
+            service.setRoleMetadata(spaceId, defaultRole(), mapOf("name" to "Everyone"))
+        )
+
+        assertEquals(listOf(Write.ROLE_METADATA, Write.ROLE_METADATA), kinds())
+        assertEquals(customRole to listOf(MetadataEntry("hoist", "true")), writes[0].detail)
+        assertEquals(defaultRole() to listOf(MetadataEntry("name", "Everyone")), writes[1].detail)
+    }
+
+    @Test
+    fun setRoleMetadata_unknownRole_isRefusedRoleNotFound() = runTest {
+        seed()
+
+        assertRefused(
+            SpaceEventRefusal.RoleNotFound,
+            service.setRoleMetadata(spaceId, unknownRole, mapOf("name" to "x"))
+        )
+    }
+
+    @Test
+    fun setRoleMetadata_badKey_isRefusedInvalidMetadata() = runTest {
+        seed()
+        withCustomRole()
+
+        assertRefused(
+            SpaceEventRefusal.InvalidMetadata,
+            service.setRoleMetadata(spaceId, customRole, mapOf("Bad Key" to "x"))
+        )
+    }
+
+    @Test
+    fun assignRole_activeMember_writesControlThenReconciles() = runTest {
+        seed()
+        withCustomRole()
+
+        val outcome = service.assignRole(spaceId, member, customRole)
+
+        assertEquals(SpaceEventOutcome.Published, outcome)
+        assertEquals(listOf(Write.ROLE_ASSIGN), kinds())
+        assertEquals(member, writes[0].target)
+        assertEquals(customRole, writes[0].detail)
+        assertEquals(listOf(Written::class, Reconciled::class), journal.map { it::class })
+    }
+
+    @Test
+    fun assignRole_unknownOrDefaultRole_isRefusedRoleNotFound() = runTest {
+        seed()
+        withCustomRole()
+
+        assertRefused(SpaceEventRefusal.RoleNotFound, service.assignRole(spaceId, member, unknownRole))
+        assertRefused(SpaceEventRefusal.RoleNotFound, service.assignRole(spaceId, member, defaultRole()))
+    }
+
+    @Test
+    fun assignRole_nonActiveOrAlreadyHolding_isRefusedTargetNotEligible() = runTest {
+        seed()
+        withCustomRole(member)
+
+        assertRefused(SpaceEventRefusal.TargetNotEligible, service.assignRole(spaceId, invited, customRole))
+        assertRefused(SpaceEventRefusal.TargetNotEligible, service.assignRole(spaceId, banned, customRole))
+        assertRefused(SpaceEventRefusal.TargetNotEligible, service.assignRole(spaceId, outsider, customRole))
+        assertRefused(SpaceEventRefusal.TargetNotEligible, service.assignRole(spaceId, member, customRole))
+    }
+
+    @Test
+    fun assignRole_plainMember_isRefusedNotAdmin() = runTest {
+        seed(localRole = RoomMemberRole.MEMBER)
+        withCustomRole()
+
+        assertRefused(SpaceEventRefusal.NotAdmin, service.assignRole(spaceId, admin, customRole))
+    }
+
+    @Test
+    fun unassignRole_holder_writesControlThenReconciles() = runTest {
+        seed()
+        withCustomRole(member)
+
+        val outcome = service.unassignRole(spaceId, member, customRole)
+
+        assertEquals(SpaceEventOutcome.Published, outcome)
+        assertEquals(listOf(Write.ROLE_UNASSIGN), kinds())
+        assertEquals(member, writes[0].target)
+        assertEquals(customRole, writes[0].detail)
+        assertEquals(Reconciled(spaceId), journal.last())
+    }
+
+    @Test
+    fun unassignRole_nonHolderOrUnknownRole_isRefused() = runTest {
+        seed()
+        withCustomRole(member)
+
+        assertRefused(SpaceEventRefusal.TargetNotEligible, service.unassignRole(spaceId, admin, customRole))
+        assertRefused(SpaceEventRefusal.RoleNotFound, service.unassignRole(spaceId, member, unknownRole))
+        assertRefused(SpaceEventRefusal.RoleNotFound, service.unassignRole(spaceId, member, defaultRole()))
+    }
+
+    @Test
+    fun deleteRole_customRole_writesControlThenReconciles() = runTest {
+        seed()
+        withCustomRole(member)
+
+        val outcome = service.deleteRole(spaceId, customRole)
+
+        assertEquals(SpaceEventOutcome.Published, outcome)
+        assertEquals(listOf(Write.ROLE_DELETED), kinds())
+        assertEquals(customRole, writes[0].detail)
+        assertEquals(listOf(Written::class, Reconciled::class), journal.map { it::class })
+    }
+
+    @Test
+    fun deleteRole_defaultOrUnknownRole_isRefusedRoleNotFound() = runTest {
+        seed()
+        withCustomRole()
+
+        assertRefused(SpaceEventRefusal.RoleNotFound, service.deleteRole(spaceId, defaultRole()))
+        assertRefused(SpaceEventRefusal.RoleNotFound, service.deleteRole(spaceId, unknownRole))
+    }
+
+    @Test
+    fun deleteRole_plainMember_isRefusedNotAdmin() = runTest {
+        seed(localRole = RoomMemberRole.MEMBER)
+        withCustomRole()
+
+        assertRefused(SpaceEventRefusal.NotAdmin, service.deleteRole(spaceId, customRole))
+    }
+
+    @Test
+    fun start_withCustomRoles_listsTheDefaultRoleFirstWithMetadataPerRoomBitsAndHolders() =
+        runTest(UnconfinedTestDispatcher()) {
+            seed(localRole = RoomMemberRole.MEMBER)
+            withCustomRole(member)
+            val catalog = spaceRepository.catalogs.getValue(spaceId)
+            spaceRepository.catalogs[spaceId] = catalog.copy(
+                access = catalog.access + ((staff to customRole) to setOf(AccessBit.READ)),
+            )
+            metadata.replace(
+                MetadataSubject.Role(customRole), spaceId.roomId, listOf(MetadataEntry("name", "Staff")), emptyList(),
+            )
+
+            val details = started().single()
+
+            assertEquals(listOf(defaultRole(), customRole), details.roles.map { it.roleId })
+            val default = details.roles[0]
+            assertEquals(mapOf(chat to everyone, staff to emptySet()), default.roomBits)
+            val custom = details.roles[1]
+            assertEquals(mapOf("name" to "Staff"), custom.metadata)
+            assertEquals(mapOf(chat to emptySet(), staff to setOf(AccessBit.READ)), custom.roomBits)
+            assertEquals(setOf(customRole), details.members.single { it.accountId == member }.roles)
+            assertEquals(emptySet(), details.members.single { it.accountId == admin }.roles)
+        }
 
     @Test
     fun setRoomArchived_writesTheIntentThenArchivesTheRoom() = runTest {

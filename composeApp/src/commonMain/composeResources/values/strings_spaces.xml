@@ -18,9 +18,10 @@
     <string name="space_section_voice">Voice rooms</string>
     <string name="space_pane_empty">No rooms to show.</string>
 
-    <string name="space_members_owner">Owner — %1$d</string>
-    <string name="space_members_admins">Admins — %1$d</string>
     <string name="space_members_members">Members — %1$d</string>
+    <string name="space_members_role_group">%1$s — %2$d</string>
+    <string name="space_member_owner_badge">Owner</string>
+    <string name="space_member_admin_badge">Admin</string>
 
     <string name="space_overview_counts">%1$s · %2$s</string>
     <plurals name="space_overview_members">
@@ -37,6 +38,12 @@
     <string name="manage_space_title">Manage space</string>
     <string name="manage_space_name_hint">Space name</string>
     <string name="manage_space_description_hint">Description (optional)</string>
+    <string name="manage_space_nav_space">Space</string>
+    <string name="manage_space_nav_roles">Roles</string>
+    <string name="manage_space_overview">Overview</string>
+    <string name="manage_space_unsaved">Unsaved changes</string>
+    <string name="manage_space_display">Display</string>
+    <string name="manage_space_permissions">Permissions</string>
     <string name="space_update_failed">Couldn\'t save the space.</string>
 
     <string name="space_invite">Invite people</string>
@@ -81,4 +88,37 @@
     <string name="create_space_room_react">Can react</string>
     <string name="create_space_room_pin">Can pin messages</string>
     <string name="space_room_create_failed">Couldn\'t create the room.</string>
+
+    <string name="space_role_failed">Couldn\'t update the role.</string>
+    <string name="space_role_default_name">Everyone</string>
+    <string name="space_role_unnamed">Role</string>
+    <string name="space_role_new">New role</string>
+    <string name="space_role_new_name">New role</string>
+    <string name="space_role_name_hint">Role name</string>
+    <string name="space_role_default_hint">Every member of the space holds this role.</string>
+    <string name="space_role_colour">Colour</string>
+    <string name="space_role_colour_none">No colour</string>
+    <string name="space_role_hoist">Show members separately</string>
+    <string name="space_role_hoist_desc">List members with this role under its own heading in the member list, instead of with everyone else.</string>
+    <string name="space_role_no_rooms">The space has no rooms yet.</string>
+    <string name="space_role_members">Members — %1$d</string>
+    <string name="space_role_add_member">Add a member</string>
+    <string name="space_role_no_candidates">No one to add.</string>
+    <string name="space_role_unknown_room">Unknown room</string>
+    <string name="space_role_move_up">Move up</string>
+    <string name="space_role_move_down">Move down</string>
+    <string name="space_role_unassign">Remove from role</string>
+    <string name="space_role_delete">Delete role</string>
+    <string name="space_role_delete_title">Delete this role?</string>
+    <string name="space_role_delete_desc">Its members and its access to every room go with it once you save.</string>
+    <string name="space_role_delete_confirm">The role, its members and its access to every room are removed once you save.</string>
+    <string name="space_access_see">See</string>
+    <string name="space_access_write">Write</string>
+    <string name="space_access_react">React</string>
+    <string name="space_access_pin">Pin</string>
+    <string name="space_access_listen">Listen</string>
+    <string name="space_access_speak">Speak</string>
+    <string name="manage_space_discard_title">Discard changes?</string>
+    <string name="manage_space_discard_body">Your changes to this space have not been saved.</string>
+    <string name="manage_space_discard_confirm">Discard</string>
 </resources>

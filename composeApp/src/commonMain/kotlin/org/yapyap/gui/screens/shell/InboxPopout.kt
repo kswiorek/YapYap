@@ -126,6 +126,8 @@ fun InboxPopout(
     /** Display names of the accounts, for the inviter of an offer. */
     inviterNames: Map<AccountId, String>,
     use24h: Boolean,
+    /** A space call is running: the answers to the invitations are disabled until it ends. */
+    busy: Boolean,
     onAcceptOffer: (SpaceOfferView) -> Unit,
     onDismissOffer: (SpaceOfferView) -> Unit,
     onDismiss: () -> Unit,
@@ -170,7 +172,7 @@ fun InboxPopout(
             }
             Box(Modifier.fillMaxWidth().height(1.dp).background(colors.borderNormal))
             if (tab == InboxTab.Invitations && offers.isNotEmpty()) {
-                InvitationList(offers, inviterNames, use24h, onAcceptOffer, onDismissOffer)
+                InvitationList(offers, inviterNames, use24h, busy, onAcceptOffer, onDismissOffer)
             } else {
                 EmptyState(tab.icon, stringResource(tab.headline), stringResource(tab.body))
             }
@@ -223,12 +225,13 @@ private fun InvitationList(
     offers: List<SpaceOfferView>,
     names: Map<AccountId, String>,
     use24h: Boolean,
+    busy: Boolean,
     onAccept: (SpaceOfferView) -> Unit,
     onDismiss: (SpaceOfferView) -> Unit,
 ) {
     LazyColumn(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(offers, key = { "${it.spaceId.roomId.value}:${it.inviter.id}" }) { offer ->
-            InvitationRow(offer, names, use24h, { onAccept(offer) }, { onDismiss(offer) })
+            InvitationRow(offer, names, use24h, busy, { onAccept(offer) }, { onDismiss(offer) })
         }
     }
 }
@@ -238,6 +241,7 @@ private fun InvitationRow(
     offer: SpaceOfferView,
     names: Map<AccountId, String>,
     use24h: Boolean,
+    busy: Boolean,
     onAccept: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -274,8 +278,14 @@ private fun InvitationRow(
                     stringResource(Res.string.space_offer_accept),
                     onAccept,
                     tint = colors.positive,
+                    enabled = !busy,
                 )
-                YapIconButton(FontAwesomeIcons.Solid.Times, stringResource(Res.string.space_offer_dismiss), onDismiss)
+                YapIconButton(
+                    FontAwesomeIcons.Solid.Times,
+                    stringResource(Res.string.space_offer_dismiss),
+                    onDismiss,
+                    enabled = !busy,
+                )
             }
         }
     }

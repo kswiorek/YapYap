@@ -1771,6 +1771,300 @@ class RoomFoldTest {
     }
 
     @Test
+    fun roleCreated_byAdmin_addsRoleWithMetadata() {
+        val c = controlFixture()
+        val first = RoleId(Uuid.random())
+        val second = RoleId(Uuid.random())
+        c.w.emit(TAdmin, RoomEventPayload.RoleCreated(first, listOf(meta("name", "mods"), meta("color", "red"))))
+        c.w.emit(TOwner, RoomEventPayload.RoleCreated(second, emptyList()))
+        val space = c.fold().output.space
+
+        assertEquals(listOf(first, second), space?.roles)
+        assertEquals(mapOf(first to mapOf("name" to "mods", "color" to "red")), space?.roleMetadata)
+    }
+
+    @Test
+    fun roleCreated_duplicateDefaultIdOrDeleted_isIgnored() {
+        val c = controlFixture()
+        val role = RoleId(Uuid.random())
+        c.w.emit(TAdmin, RoomEventPayload.RoleCreated(role, listOf(meta("name", "a"))))
+        c.w.emit(TAdmin, RoomEventPayload.RoleCreated(role, listOf(meta("name", "b"))))
+        c.w.emit(TAdmin, RoomEventPayload.RoleCreated(c.role, listOf(meta("name", "default"))))
+        val gone = RoleId(Uuid.random())
+        c.w.emit(TAdmin, RoomEventPayload.RoleCreated(gone, emptyList()))
+        c.w.emit(TAdmin, RoomEventPayload.RoleDeleted(gone))
+        c.w.emit(TAdmin, RoomEventPayload.RoleCreated(gone, listOf(meta("name", "again"))))
+        val space = c.fold().output.space
+
+        assertEquals(listOf(role), space?.roles)
+        assertEquals(mapOf(role to mapOf("name" to "a")), space?.roleMetadata)
+    }
+
+    @Test
+    fun roleCreated_byNonAdminOrShapeInvalid_isIgnored() {
+        val c = controlFixture()
+        c.w.emit(TMember, RoomEventPayload.RoleCreated(RoleId(Uuid.random()), emptyList()))
+        c.w.emit(TAdmin, RoomEventPayload.RoleCreated(RoleId(Uuid.random()), listOf(meta("k", "1"), meta("k", "2"))))
+
+        assertEquals(emptyList(), c.fold().output.space?.roles)
+    }
+
+    @Test
+    fun roleMetadataSet_liveOrDefaultRole_mergesDiff() {
+        val c = controlFixture()
+        val role = RoleId(Uuid.random())
+        c.w.emit(TAdmin, RoomEventPayload.RoleCreated(role, listOf(meta("name", "a"), meta("color", "red"))))
+        c.w.emit(TAdmin, RoomEventPayload.RoleMetadataSet(role, listOf(meta("name", "b"), meta("color", null))))
+        c.w.emit(TAdmin, RoomEventPayload.RoleMetadataSet(c.role, listOf(meta("name", "everyone"))))
+
+        assertEquals(
+            mapOf(role to mapOf("name" to "b"), c.role to mapOf("name" to "everyone")),
+            c.fold().output.space?.roleMetadata,
+        )
+    }
+
+    @Test
+    fun roleMetadataSet_unknownDeletedRoleOrNonAdmin_isIgnored() {
+        val c = controlFixture()
+        val role = RoleId(Uuid.random())
+        val gone = RoleId(Uuid.random())
+        c.w.emit(TAdmin, RoomEventPayload.RoleCreated(role, listOf(meta("name", "a"))))
+        c.w.emit(TAdmin, RoomEventPayload.RoleCreated(gone, emptyList()))
+        c.w.emit(TAdmin, RoomEventPayload.RoleDeleted(gone))
+        c.w.emit(TAdmin, RoomEventPayload.RoleMetadataSet(RoleId(Uuid.random()), listOf(meta("name", "x"))))
+        c.w.emit(TAdmin, RoomEventPayload.RoleMetadataSet(gone, listOf(meta("name", "x"))))
+        c.w.emit(TMember, RoomEventPayload.RoleMetadataSet(role, listOf(meta("name", "x"))))
+
+        assertEquals(mapOf(role to mapOf("name" to "a")), c.fold().output.space?.roleMetadata)
+    }
+
+    @Test
+    fun roleAssign_activeMember_assigns() {
+        val c = controlFixture()
+        val role = c.createRole()
+        c.w.emit(TAdmin, RoomEventPayload.RoleAssign(TMember, role))
+
+        assertEquals(mapOf(TMember to setOf(role)), c.fold().output.space?.assignments)
+    }
+
+    @Test
+    fun roleAssign_nonActiveTargetNonAdminOrDuplicate_isIgnoredOrIdempotent() {
+        val c = controlFixture()
+        val role = c.createRole()
+        c.w.emit(TOwner, RoomEventPayload.MemberInvite(TOutsider))
+        c.w.emit(TAdmin, RoomEventPayload.RoleAssign(TOutsider, role))
+        c.w.emit(TAdmin, RoomEventPayload.RoleAssign(AccountId("t-never"), role))
+        c.w.emit(TMember, RoomEventPayload.RoleAssign(TMember, role))
+        assertEquals(emptyMap(), c.fold().output.space?.assignments)
+
+        c.w.emit(TAdmin, RoomEventPayload.RoleAssign(TMember, role))
+        c.w.emit(TAdmin, RoomEventPayload.RoleAssign(TMember, role))
+        assertEquals(mapOf(TMember to setOf(role)), c.fold().output.space?.assignments)
+    }
+
+    @Test
+    fun roleAssign_unknownDeletedOrDefaultRole_isIgnored() {
+        val c = controlFixture()
+        val gone = c.createRole()
+        c.w.emit(TAdmin, RoomEventPayload.RoleDeleted(gone))
+        c.w.emit(TAdmin, RoomEventPayload.RoleAssign(TMember, RoleId(Uuid.random())))
+        c.w.emit(TAdmin, RoomEventPayload.RoleAssign(TMember, gone))
+        c.w.emit(TAdmin, RoomEventPayload.RoleAssign(TMember, c.role))
+
+        assertEquals(emptyMap(), c.fold().output.space?.assignments)
+    }
+
+    @Test
+    fun roleUnassign_removesAssignmentAndLaterAssignRestoresIt() {
+        val c = controlFixture()
+        val role = c.createRole()
+        c.w.emit(TAdmin, RoomEventPayload.RoleAssign(TMember, role))
+        c.w.emit(TAdmin, RoomEventPayload.RoleUnassign(TMember, role))
+        assertEquals(emptyMap(), c.fold().output.space?.assignments)
+
+        c.w.emit(TAdmin, RoomEventPayload.RoleAssign(TMember, role))
+        assertEquals(mapOf(TMember to setOf(role)), c.fold().output.space?.assignments)
+    }
+
+    @Test
+    fun roleUnassign_byNonAdmin_isIgnored() {
+        val c = controlFixture()
+        val role = c.createRole()
+        c.w.emit(TAdmin, RoomEventPayload.RoleAssign(TMember, role))
+        c.w.emit(TMember, RoomEventPayload.RoleUnassign(TMember, role))
+
+        assertEquals(mapOf(TMember to setOf(role)), c.fold().output.space?.assignments)
+    }
+
+    @Test
+    fun roleAssign_concurrentWithUnassign_unassignWinsInBothOrders() {
+        for (assignFirst in listOf(true, false)) {
+            val c = controlFixture()
+            val role = c.createRole()
+            val base = c.w.last()
+            val assign = { c.w.emit(TAdmin, RoomEventPayload.RoleAssign(TMember, role), listOf(base)) }
+            val unassign = { c.w.emit(TOwner, RoomEventPayload.RoleUnassign(TMember, role), listOf(base)) }
+            if (assignFirst) {
+                assign(); unassign()
+            } else {
+                unassign(); assign()
+            }
+
+            assertEquals(emptyMap(), c.fold().output.space?.assignments, "assignFirst=$assignFirst")
+        }
+    }
+
+    @Test
+    fun roleAssign_afterObservingUnassign_lands() {
+        val c = controlFixture()
+        val role = c.createRole()
+        c.w.emit(TAdmin, RoomEventPayload.RoleAssign(TMember, role))
+        c.w.emit(TOwner, RoomEventPayload.RoleUnassign(TMember, role))
+        c.w.emit(TAdmin, RoomEventPayload.RoleAssign(TMember, role))
+
+        assertEquals(mapOf(TMember to setOf(role)), c.fold().output.space?.assignments)
+    }
+
+    @Test
+    fun roleDeleted_dropsAssignmentsAccessAndMetadata() {
+        val c = controlFixture()
+        val role = c.createRole(meta("name", "mods"))
+        val keep = c.createRole(meta("name", "keep"))
+        val room = RoomId(Uuid.random())
+        c.w.emit(TAdmin, RoomEventPayload.RoleAssign(TMember, role))
+        c.w.emit(TAdmin, RoomEventPayload.RoleAssign(TMember, keep))
+        c.w.emit(TAdmin, RoomEventPayload.SpaceRoomAccessSet(room, role, bitsOf(AccessBit.READ)))
+        c.w.emit(TAdmin, RoomEventPayload.SpaceRoomAccessSet(room, keep, bitsOf(AccessBit.READ)))
+        c.w.emit(TAdmin, RoomEventPayload.RoleDeleted(role))
+        val space = c.fold().output.space
+
+        assertEquals(listOf(keep), space?.roles)
+        assertEquals(mapOf(TMember to setOf(keep)), space?.assignments)
+        assertEquals(mapOf((room to keep) to setOf(AccessBit.READ)), space?.access)
+        assertEquals(mapOf(keep to mapOf("name" to "keep")), space?.roleMetadata)
+    }
+
+    @Test
+    fun roleDeleted_laterReferencesAreIgnored() {
+        val c = controlFixture()
+        val role = c.createRole()
+        val room = RoomId(Uuid.random())
+        c.w.emit(TAdmin, RoomEventPayload.RoleDeleted(role))
+        c.w.emit(TAdmin, RoomEventPayload.RoleAssign(TMember, role))
+        c.w.emit(TAdmin, RoomEventPayload.RoleMetadataSet(role, listOf(meta("name", "x"))))
+        c.w.emit(TAdmin, RoomEventPayload.SpaceRoomAccessSet(room, role, bitsOf(AccessBit.READ)))
+        c.w.emit(TAdmin, RoomEventPayload.RoleDeleted(role))
+        val space = c.fold().output.space
+
+        assertEquals(emptyList(), space?.roles)
+        assertEquals(emptyMap(), space?.assignments)
+        assertEquals(emptyMap(), space?.roleMetadata)
+        assertEquals(emptyMap(), space?.access)
+    }
+
+    @Test
+    fun roleDeleted_unknownDefaultOrByNonAdmin_isIgnored() {
+        val c = controlFixture()
+        val role = c.createRole()
+        c.w.emit(TAdmin, RoomEventPayload.RoleDeleted(c.role))
+        c.w.emit(TAdmin, RoomEventPayload.RoleDeleted(RoleId(Uuid.random())))
+        c.w.emit(TMember, RoomEventPayload.RoleDeleted(role))
+
+        assertEquals(listOf(role), c.fold().output.space?.roles)
+    }
+
+    @Test
+    fun memberRemove_clearsAssignmentsAndRejoinStartsClean() {
+        val c = controlFixture()
+        val role = c.createRole()
+        c.w.emit(TAdmin, RoomEventPayload.RoleAssign(TMember, role))
+        c.w.emit(TAdmin, RoomEventPayload.MemberRemove(TMember, null))
+        assertEquals(emptyMap(), c.fold().output.space?.assignments)
+
+        c.w.emit(TAdmin, RoomEventPayload.MemberInvite(TMember))
+        c.w.emit(TMember, RoomEventPayload.MemberJoin())
+        assertEquals(RoomMemberStatus.ACTIVE, memberOf(c.fold(), TMember)?.status)
+        assertEquals(emptyMap(), c.fold().output.space?.assignments)
+    }
+
+    @Test
+    fun memberSelfLeave_clearsAssignments() {
+        val c = controlFixture()
+        val role = c.createRole()
+        c.w.emit(TAdmin, RoomEventPayload.RoleAssign(TMember, role))
+        c.w.emit(TMember, RoomEventPayload.MemberRemove(TMember, null))
+
+        assertEquals(emptyMap(), c.fold().output.space?.assignments)
+    }
+
+    @Test
+    fun memberBan_clearsAssignmentsAndUnbanRejoinStartsClean() {
+        val c = controlFixture()
+        val role = c.createRole()
+        c.w.emit(TAdmin, RoomEventPayload.RoleAssign(TMember, role))
+        c.w.emit(TAdmin, RoomEventPayload.MemberBan(TMember))
+        assertEquals(emptyMap(), c.fold().output.space?.assignments)
+
+        c.w.emit(TAdmin, RoomEventPayload.MemberUnban(TMember))
+        c.w.emit(TAdmin, RoomEventPayload.MemberInvite(TMember))
+        c.w.emit(TMember, RoomEventPayload.MemberJoin())
+        assertEquals(emptyMap(), c.fold().output.space?.assignments)
+    }
+
+    @Test
+    fun ownerHandover_clearsFormerOwnersAssignments() {
+        val c = controlFixture()
+        val role = c.createRole()
+        c.w.emit(TOwner, RoomEventPayload.RoleAssign(TOwner, role))
+        c.w.emit(TOwner, RoomEventPayload.MemberRemove(TOwner, TAdmin))
+
+        assertEquals(emptyMap(), c.fold().output.space?.assignments)
+    }
+
+    @Test
+    fun roleAssign_concurrentWithRemovalSortedAfterRejoin_isVoid() {
+        val c = controlFixture()
+        val role = c.createRole()
+        val base = c.w.last()
+        val removal = c.w.emit(TAdmin, RoomEventPayload.MemberRemove(TMember, null), listOf(base))
+        val invite = c.w.emit(TAdmin, RoomEventPayload.MemberInvite(TMember), listOf(removal))
+        c.w.emit(TMember, RoomEventPayload.MemberJoin(), listOf(invite))
+        c.w.emit(TOwner, RoomEventPayload.RoleAssign(TMember, role), listOf(base))
+
+        assertEquals(emptyMap(), c.fold().output.space?.assignments)
+    }
+
+    @Test
+    fun spaceRoomAccessSet_liveCustomRole_setsAndEmptyRemovesEntry() {
+        val c = controlFixture()
+        val role = c.createRole()
+        val room = RoomId(Uuid.random())
+        c.w.emit(TAdmin, RoomEventPayload.SpaceRoomAccessSet(room, role, bitsOf(AccessBit.READ, AccessBit.PIN)))
+        assertEquals(
+            mapOf((room to role) to setOf(AccessBit.READ, AccessBit.PIN)),
+            c.fold().output.space?.access,
+        )
+
+        c.w.emit(TAdmin, RoomEventPayload.SpaceRoomAccessSet(room, role, bitsOf()))
+        assertEquals(emptyMap(), c.fold().output.space?.access)
+    }
+
+    @Test
+    fun roleVocabulary_inTextChannelRoom_hasNoEffect() {
+        val f = adminFixture()
+        val role = RoleId(Uuid.random())
+        f.w.emit(TAdmin, RoomEventPayload.RoleCreated(role, listOf(meta("name", "x"))))
+        f.w.emit(TAdmin, RoomEventPayload.RoleMetadataSet(role, listOf(meta("name", "y"))))
+        f.w.emit(TAdmin, RoomEventPayload.RoleAssign(TMember, role))
+        f.w.emit(TAdmin, RoomEventPayload.RoleUnassign(TMember, role))
+        f.w.emit(TAdmin, RoomEventPayload.RoleDeleted(role))
+        val withEvents = f.w.fold(f.g, RoleId(Uuid.random()))
+
+        assertNull(withEvents.output.space)
+        assertEquals(adminFixture().let { it.w.fold(it.g) }.output.members.keys, withEvents.output.members.keys)
+    }
+
+    @Test
     fun space_ownerHandover_recordsFormerOwner() {
         val c = controlFixture()
         c.w.emit(TOwner, RoomEventPayload.MemberRemove(TOwner, TAdmin))
@@ -1813,6 +2107,10 @@ private fun adminFixture(
 /** A control room owned by [TOwner] where [TAdmin] is an admin and [TMember] a plain member, both joined by invitation. */
 private class ControlFixture(val w: WorldBuilder, val g: RoomGenesisInfo, val role: RoleId) {
     fun fold(): RoomReplayResult = w.fold(g, role)
+
+    /** Emits a `RoleCreated` by [TAdmin] for a fresh role and returns its id. */
+    fun createRole(vararg entries: MetadataEntry): RoleId =
+        RoleId(Uuid.random()).also { w.emit(TAdmin, RoomEventPayload.RoleCreated(it, entries.toList())) }
 }
 
 private fun controlFixture(): ControlFixture {

@@ -692,6 +692,174 @@ internal sealed interface RoomEventPayload {
     }
 
     /**
+     * Creates the custom role [roleId] with [entries] as its initial metadata. Admin-gated, in the control
+     * room only. The id is random and never reused.
+     */
+    data class RoleCreated(
+        val roleId: RoleId,
+        val entries: List<MetadataEntry>,
+        /** Fields from a newer writer that this version does not know, kept so the event encodes back unchanged. */
+        val unknownExtensions: List<WireExtension> = emptyList(),
+    ) : RoomEventPayload {
+        val kind: RoomEventKind = RoomEventKind.ROLE_CREATED
+
+        override fun encode(): ByteArray {
+            val writer = ByteWriter(128)
+            writer.writeByte(kind.wireValue)
+            writer.writeUuid(roleId.value)
+            writeEntries(writer, entries)
+            WireExtensions.writeTrailing(writer, emptyList(), unknownExtensions)
+            return writer.toByteArray()
+        }
+
+        companion object {
+            fun decode(bytes: ByteArray): RoleCreated {
+                val reader = ByteReader(bytes)
+                requireKind(reader, RoomEventKind.ROLE_CREATED)
+                val roleId = RoleId(reader.readUuid())
+                val entries = readEntries(reader)
+                val extensions = WireExtensions.readTrailing(reader)
+                reader.requireFullyRead()
+                return RoleCreated(roleId, entries, extensions)
+            }
+        }
+    }
+
+    /**
+     * A diff of the metadata of the role [roleId] (a live custom role or the default role): each entry in
+     * [entries] sets its key, a null value deletes it. Text only, no media. Admin-gated, in the control
+     * room only.
+     */
+    data class RoleMetadataSet(
+        val roleId: RoleId,
+        val entries: List<MetadataEntry>,
+        /** Fields from a newer writer that this version does not know, kept so the event encodes back unchanged. */
+        val unknownExtensions: List<WireExtension> = emptyList(),
+    ) : RoomEventPayload {
+        val kind: RoomEventKind = RoomEventKind.ROLE_METADATA_SET
+
+        override fun encode(): ByteArray {
+            val writer = ByteWriter(128)
+            writer.writeByte(kind.wireValue)
+            writer.writeUuid(roleId.value)
+            writeEntries(writer, entries)
+            WireExtensions.writeTrailing(writer, emptyList(), unknownExtensions)
+            return writer.toByteArray()
+        }
+
+        companion object {
+            fun decode(bytes: ByteArray): RoleMetadataSet {
+                val reader = ByteReader(bytes)
+                requireKind(reader, RoomEventKind.ROLE_METADATA_SET)
+                val roleId = RoleId(reader.readUuid())
+                val entries = readEntries(reader)
+                val extensions = WireExtensions.readTrailing(reader)
+                reader.requireFullyRead()
+                return RoleMetadataSet(roleId, entries, extensions)
+            }
+        }
+    }
+
+    /**
+     * Assigns the live custom role [roleId] to [account], an `ACTIVE` member of the control room. Admin-gated,
+     * in the control room only. An unassign concurrent with it wins.
+     */
+    data class RoleAssign(
+        val account: AccountId,
+        val roleId: RoleId,
+        /** Fields from a newer writer that this version does not know, kept so the event encodes back unchanged. */
+        val unknownExtensions: List<WireExtension> = emptyList(),
+    ) : RoomEventPayload {
+        val kind: RoomEventKind = RoomEventKind.ROLE_ASSIGN
+
+        override fun encode(): ByteArray {
+            val writer = ByteWriter(64)
+            writer.writeByte(kind.wireValue)
+            writer.writeString(account.id)
+            writer.writeUuid(roleId.value)
+            WireExtensions.writeTrailing(writer, emptyList(), unknownExtensions)
+            return writer.toByteArray()
+        }
+
+        companion object {
+            fun decode(bytes: ByteArray): RoleAssign {
+                val reader = ByteReader(bytes)
+                requireKind(reader, RoomEventKind.ROLE_ASSIGN)
+                val account = AccountId(reader.readString())
+                val roleId = RoleId(reader.readUuid())
+                val extensions = WireExtensions.readTrailing(reader)
+                reader.requireFullyRead()
+                return RoleAssign(account, roleId, extensions)
+            }
+        }
+    }
+
+    /**
+     * Withdraws the custom role [roleId] from [account]. Admin-gated, in the control room only. It wins over
+     * a concurrent [RoleAssign] of the same pair.
+     */
+    data class RoleUnassign(
+        val account: AccountId,
+        val roleId: RoleId,
+        /** Fields from a newer writer that this version does not know, kept so the event encodes back unchanged. */
+        val unknownExtensions: List<WireExtension> = emptyList(),
+    ) : RoomEventPayload {
+        val kind: RoomEventKind = RoomEventKind.ROLE_UNASSIGN
+
+        override fun encode(): ByteArray {
+            val writer = ByteWriter(64)
+            writer.writeByte(kind.wireValue)
+            writer.writeString(account.id)
+            writer.writeUuid(roleId.value)
+            WireExtensions.writeTrailing(writer, emptyList(), unknownExtensions)
+            return writer.toByteArray()
+        }
+
+        companion object {
+            fun decode(bytes: ByteArray): RoleUnassign {
+                val reader = ByteReader(bytes)
+                requireKind(reader, RoomEventKind.ROLE_UNASSIGN)
+                val account = AccountId(reader.readString())
+                val roleId = RoleId(reader.readUuid())
+                val extensions = WireExtensions.readTrailing(reader)
+                reader.requireFullyRead()
+                return RoleUnassign(account, roleId, extensions)
+            }
+        }
+    }
+
+    /**
+     * Deletes the custom role [roleId] for good: its assignments, access-map entries and metadata go, and
+     * any later event naming it is ignored. Admin-gated, in the control room only.
+     */
+    data class RoleDeleted(
+        val roleId: RoleId,
+        /** Fields from a newer writer that this version does not know, kept so the event encodes back unchanged. */
+        val unknownExtensions: List<WireExtension> = emptyList(),
+    ) : RoomEventPayload {
+        val kind: RoomEventKind = RoomEventKind.ROLE_DELETED
+
+        override fun encode(): ByteArray {
+            val writer = ByteWriter(32)
+            writer.writeByte(kind.wireValue)
+            writer.writeUuid(roleId.value)
+            WireExtensions.writeTrailing(writer, emptyList(), unknownExtensions)
+            return writer.toByteArray()
+        }
+
+        companion object {
+            fun decode(bytes: ByteArray): RoleDeleted {
+                val reader = ByteReader(bytes)
+                requireKind(reader, RoomEventKind.ROLE_DELETED)
+                val roleId = RoleId(reader.readUuid())
+                val extensions = WireExtensions.readTrailing(reader)
+                reader.requireFullyRead()
+                return RoleDeleted(roleId, extensions)
+            }
+        }
+    }
+
+    /**
      * An event of a kind this version does not know, produced only by [decode]; this device never
      * builds one. Its node is never folded: it gets the `UNSUPPORTED` verdict, and is judged again
      * after an upgrade. The bytes are kept so the event encodes back unchanged.
@@ -730,6 +898,11 @@ internal sealed interface RoomEventPayload {
                 RoomEventKind.SPACE_ROOM_ACCESS_SET -> SpaceRoomAccessSet.decode(bytes)
                 RoomEventKind.SPACE_ROOM_SETTING_SET -> SpaceRoomSettingSet.decode(bytes)
                 RoomEventKind.SPACE_ROOM_METADATA_SET -> SpaceRoomMetadataSet.decode(bytes)
+                RoomEventKind.ROLE_CREATED -> RoleCreated.decode(bytes)
+                RoomEventKind.ROLE_METADATA_SET -> RoleMetadataSet.decode(bytes)
+                RoomEventKind.ROLE_ASSIGN -> RoleAssign.decode(bytes)
+                RoomEventKind.ROLE_UNASSIGN -> RoleUnassign.decode(bytes)
+                RoomEventKind.ROLE_DELETED -> RoleDeleted.decode(bytes)
             }
         }
     }
@@ -751,7 +924,12 @@ internal enum class RoomEventKind(val wireValue: Byte) {
     SPACE_ROOM_LINK(13),
     SPACE_ROOM_ACCESS_SET(14),
     SPACE_ROOM_SETTING_SET(15),
-    SPACE_ROOM_METADATA_SET(16);
+    SPACE_ROOM_METADATA_SET(16),
+    ROLE_CREATED(17),
+    ROLE_METADATA_SET(18),
+    ROLE_ASSIGN(19),
+    ROLE_UNASSIGN(20),
+    ROLE_DELETED(21);
 
     companion object {
         /** The kind written as [value], or null for a kind this version does not know. */

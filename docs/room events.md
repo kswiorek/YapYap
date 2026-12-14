@@ -105,20 +105,20 @@ the information a verdict would.
 
 ### Event types (`RoomEventPayload`, mirroring `GlobalEventPayload`)
 
-| Event                                                 | Carries                                                                         | Authorization (fold state at position)                                                                                                                                                                                               |
-|-------------------------------------------------------|---------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `RoomCreated`                                         | member account list, room name, type, optional space id, owner?, settings, bans | Genesis (`prevIds == []`); valid signature + the author's device resolves (authenticity — member-level, §2 no-status-gate); member-list targets, bans and the space id are ungated in the fold, deferred only at the projection (§5) |
-| `MemberAdd`                                           | target account id, cause?                                                       | Author's account `is_admin` at position (seal-subject); ignored in a control room                                                                                                                                                    |
-| `MemberRemove`                                        | target account id, optional successor (owner handover), cause?                  | Admin-gated for others (owner irrevocable); own-account leave always allowed; owner's own leave requires a valid successor                                                                                                           |
-| `AddAdmin`                                            | target account id, cause?                                                       | Admin-gated (seal-subject)                                                                                                                                                                                                           |
-| `RemoveAdmin`                                         | target account id, cause?                                                       | Admin-gated (seal-subject); owner irrevocable                                                                                                                                                                                        |
-| `MemberInvite` (6)                                    | target, cause?                                                                  | Admin-gated; target neither `ACTIVE` nor `BANNED` (§12)                                                                                                                                                                              |
-| `MemberJoin` (7)                                      | empty — the author joins                                                        | The author `INVITED` at position, or the join policy open at position; never while `BANNED`                                                                                                                                          |
-| `MemberBan` (8)                                       | target, cause?                                                                  | Admin-gated (seal-subject); the owner is unbannable                                                                                                                                                                                  |
-| `MemberUnban` (9)                                     | target, cause?                                                                  | Admin-gated; target `BANNED`                                                                                                                                                                                                         |
-| `SetAccess` (10)                                      | target, extra bits, cause?                                                      | Admin-gated; target `ACTIVE`                                                                                                                                                                                                         |
-| `SettingSet` (11)                                     | key, value?, cause?                                                             | Admin-gated; in a control room `archived` is owner-only                                                                                                                                                                              |
-| `SpaceMetadataSet` (12) … `SpaceRoomMetadataSet` (16) | the control-room vocabulary (§12)                                               | Admin-gated; control rooms only (stored and ignored elsewhere)                                                                                                                                                                       |
+| Event                                        | Carries                                                                         | Authorization (fold state at position)                                                                                                                                                                                               |
+|----------------------------------------------|---------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `RoomCreated`                                | member account list, room name, type, optional space id, owner?, settings, bans | Genesis (`prevIds == []`); valid signature + the author's device resolves (authenticity — member-level, §2 no-status-gate); member-list targets, bans and the space id are ungated in the fold, deferred only at the projection (§5) |
+| `MemberAdd`                                  | target account id, cause?                                                       | Author's account `is_admin` at position (seal-subject); ignored in a control room                                                                                                                                                    |
+| `MemberRemove`                               | target account id, optional successor (owner handover), cause?                  | Admin-gated for others (owner irrevocable); own-account leave always allowed; owner's own leave requires a valid successor                                                                                                           |
+| `AddAdmin`                                   | target account id, cause?                                                       | Admin-gated (seal-subject)                                                                                                                                                                                                           |
+| `RemoveAdmin`                                | target account id, cause?                                                       | Admin-gated (seal-subject); owner irrevocable                                                                                                                                                                                        |
+| `MemberInvite` (6)                           | target, cause?                                                                  | Admin-gated; target neither `ACTIVE` nor `BANNED` (§12)                                                                                                                                                                              |
+| `MemberJoin` (7)                             | empty — the author joins                                                        | The author `INVITED` at position, or the join policy open at position; never while `BANNED`                                                                                                                                          |
+| `MemberBan` (8)                              | target, cause?                                                                  | Admin-gated (seal-subject); the owner is unbannable                                                                                                                                                                                  |
+| `MemberUnban` (9)                            | target, cause?                                                                  | Admin-gated; target `BANNED`                                                                                                                                                                                                         |
+| `SetAccess` (10)                             | target, extra bits, cause?                                                      | Admin-gated; target `ACTIVE`                                                                                                                                                                                                         |
+| `SettingSet` (11)                            | key, value?, cause?                                                             | Admin-gated; in a control room `archived` is owner-only                                                                                                                                                                              |
+| `SpaceMetadataSet` (12) … `RoleDeleted` (21) | the control-room vocabulary (§12)                                               | Admin-gated; control rooms only (stored and ignored elsewhere)                                                                                                                                                                       |
 
 Every room event body ends in an optional `WireExtensions` block (an empty block is not written; a body ending where
 it would start reads as empty; a present block holds at least one entry). Each kind keeps unknown tags
@@ -636,17 +636,21 @@ dead zone, found while designing the courtesy push).
   `RoomServiceTypes.kt`; unknown-member pre-checks double as the projection-
   deferral guard for fan-out (a deferred row would miss the push). GUI exposure
   stays last, as planned.
-- **Courtesy pushes (discovery + removal notice).** Two targeted sends outside
-  the common fan-out, both unconditional and dedup-safe: `MemberAdd` pushes the
-  stored genesis node to the target (they were never in the genesis list and
-  hold nothing — a head start, not completeness; the middle history still
-  rides frontier sync); `MemberRemove` pushes the removal node to the target (the fold just excluded them from the
-  ACTIVE fan-out, so without this they
-  would never hear at all). `createRoom` needs no courtesy leg — the common
-  broadcast to the genesis member list covers it. A space control room adds a third (`SpaceHistoryPush`,
-  docs/spaces/spaces.md §C.8): a new member's inviter pushes it the whole control history, capped by
-  `spaceHistoryPushMax`, because the space stays invisible to the joiner until that history folds. A space room join's
-  own gap row is asked at once (`requestJoinSync`) instead of after the sync grace.
+- **Courtesy pushes (removal notice) and the history push.** `MemberRemove` and `MemberBan` push the removal node to
+  the target, unconditionally and dedup-safe (the fold just excluded them from the ACTIVE fan-out, so without this they
+  would never hear at all); a `MemberJoin` also goes to its candidates. `createRoom` needs no courtesy leg — the common
+  broadcast to the genesis member list covers it. A member that joins or is added holds nothing of the room (or only
+  what it held before a removal), and its membership node is an orphan that folds nothing until every ancestor has
+  arrived, so pulling alone would make a (re-)grant wait out `syncGracePeriod`. Pushes are primary and the gap pull is
+  the backup, on one path for every room and every trigger: when the fold makes an account `ACTIVE` in any room but the
+  global one, the devices of the account that authorised the membership (`RoomHistoryPush`) push it the room's
+  history. The authoriser is the author of the activating `MemberAdd`, the author (s) of the `MemberInvite` a
+  `MemberJoin` answered, or the room owner when neither exists (an open join policy). What is pushed is every stored
+  DAG node, of any payload kind, in the ancestor closure of the activating node (inclusive) minus the closure of the
+  account's last removal or ban (its device already holds that part), the newest `OrchestratorConfig.historyPushMax`
+  of them, oldest first in canonical order so each chains on arrival. Both the activating node and the removal are
+  read off the room's events in canonical order; the fold keeps neither. Every device of the authorising account may
+  push (a node already held is a no-op); anything beyond the cap is left to the ordinary gap pull.
 - **The removed-member dead zone (found, then closed).** A removed member's
   device gets no push (out of the fan-out), no ping (members filter it out of
   advertised frontiers), and no pull (gate NACK) — a stale device diverges
@@ -887,8 +891,8 @@ discipline) plus room-specific cases:
   converge independently — each device's own pings trigger its own re-push,
   including our own devices after a self-leave;
 - append path: `createRoom` publishes the genesis (derived id, creator OWNER,
-  broadcast to the genesis list); `MemberAdd` broadcasts plus the genesis courtesy
-  to the target (unconditional — re-add dedups); `MemberRemove` broadcasts plus
+  broadcast to the genesis list); `MemberAdd` broadcasts (the history reaches the
+  target through `RoomHistoryPush`); `MemberRemove` broadcasts plus
   the removal courtesy to the target; non-admin op → local refusal, and
   published-and-ignored (stored `VERIFIED`, no shadow effect, no row — negative
   test); owner handover via `leaveRoom(successor)` end-to-end (atomic OWNER
@@ -1101,16 +1105,26 @@ canonical order as before.
 
 ### Control-room vocabulary
 
-Kinds 12–16 are admin-gated, per-key last-writer-wins in canonical order, null deletes, and take effect in a
+Kinds 12–21 are admin-gated, per-key last-writer-wins in canonical order, null deletes, and take effect in a
 `SPACE_CONTROL` room only (stored, ignored elsewhere). The fold's `SpaceState` holds their result.
 
 | Kind                   | Carries                                     | Effect on `SpaceState`                                                                                                                          |
 |------------------------|---------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------|
 | `SpaceMetadataSet`     | text entries, media entries (diff)          | space metadata and media; fold-opaque; entries with shape problems void the whole event                                                         |
 | `SpaceRoomLink`        | room id, room type                          | catalog entry; permanent, a second link of the same room is a duplicate; types `TEXT_CHANNEL`, `VOICE_CHANNEL` and the local-only `UNSUPPORTED` |
-| `SpaceRoomAccessSet`   | room id, role id, bits                      | the access map; only the space's default role is accepted; each of the four bits is an access key                                               |
+| `SpaceRoomAccessSet`   | room id, role id, bits                      | the access map; the default role or a live custom role is accepted; each of the four bits is an access key                                      |
 | `SpaceRoomSettingSet`  | room id, key (`archived`), value?           | the room's archive intent (an access key)                                                                                                       |
 | `SpaceRoomMetadataSet` | room id, text entries, media entries (diff) | the room's metadata and media; fold-opaque                                                                                                      |
+| `RoleCreated` (17)     | role id, text entries                       | a new live custom role (`roles`, creation order) with its metadata; ignored for the default role, a duplicate or a deleted id                   |
+| `RoleMetadataSet` (18) | role id, text entries (diff)                | merged into the role's metadata (`roleMetadata`); the role must be live or the default role                                                     |
+| `RoleAssign` (19)      | account, role id                            | `assignments`; the role live (never the default role), the account `ACTIVE` here; a widening on the access key (account, role)                  |
+| `RoleUnassign` (20)    | account, role id                            | removes the assignment; the narrowing on the same key: it voids every concurrent `RoleAssign`, in either canonical order                        |
+| `RoleDeleted` (21)     | role id                                     | final: drops the role, its assignments, access-map entries and metadata; later events naming it are ignored                                     |
+
+Role assignment is the one key with a fixed direction beside membership: an unassign is recorded as a narrowing
+whether or not the assign has been applied yet, so the restart loop voids a concurrent assign. An account leaving
+`ACTIVE` in the control room (removal, self-leave, handover, ban) loses its assignments and narrows every live role's
+key, so a rejoined member starts with none.
 
 The default role's id is derived from the space (`SpaceIds.defaultRoleId`: `"YapYapDefaultRoleV1"` plus the control
 room id, hashed). The control room's `archived` is owner-only. Its handover records the leaver in `SpaceState`'s former
@@ -1119,8 +1133,10 @@ listed.
 
 ### Projection of the control room
 
-The room projector's commit writes `space_rooms`, `space_room_access` and `space_former_owners` (replaced per space in
-one pass) and the space and room metadata into `metadata_entries` / `media_refs` with the subjects `SPACE` and `ROOM`,
+The room projector's commit writes `space_rooms`, `space_room_access`, `space_former_owners`, `space_roles` and
+`role_assignments` (replaced per
+space in one pass) and the space, room and role metadata into `metadata_entries` / `media_refs` with the subjects
+`SPACE`, `ROOM` and `ROLE` (a deleted role's metadata is replaced with nothing),
 both scoped to the control room ([`file/design.md`](file/design.md) §9, the owner-scoped leg). Changed hot media is
 pushed to the control room's `ACTIVE`
 members. `RoomStateChange` gains `AccessChanged(roomId)` (bits, boundaries or settings changed; it also refreshes the

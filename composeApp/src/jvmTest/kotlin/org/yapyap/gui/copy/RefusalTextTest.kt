@@ -55,6 +55,7 @@ class RefusalTextTest {
         listOf(
             SpaceEventRefusal.SpaceNotFound,
             SpaceEventRefusal.RoomNotFound,
+            SpaceEventRefusal.RoleNotFound,
             SpaceEventRefusal.NotMember,
             SpaceEventRefusal.Banned,
             SpaceEventRefusal.NotAdmin,

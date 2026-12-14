@@ -11,6 +11,7 @@
     <string name="refusal_create_room_empty_members">Pick at least one person.</string>
     <string name="refusal_create_room_unknown_member">One of those accounts isn\'t synced yet.</string>
 
+    <string name="refusal_role_not_found">That role doesn\'t exist here anymore.</string>
     <string name="refusal_room_not_found">That room doesn\'t exist here anymore.</string>
     <string name="refusal_not_admin">Only admins can do that.</string>
     <string name="refusal_room_not_member">Not an active member of this room.</string>

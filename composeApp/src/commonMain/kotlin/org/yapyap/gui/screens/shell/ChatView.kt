@@ -90,6 +90,8 @@ fun ChatView(
     title: String,
     localId: AccountId?,
     names: Map<AccountId, String>,
+    /** The name colours the roles of a space give their holders; empty outside a space. */
+    nameColours: Map<AccountId, Color>,
     availability: Map<AccountId, AvailabilityLabel>,
     maxBytes: Int,
     keepCopyMaxBytes: Long,
@@ -216,10 +218,12 @@ fun ChatView(
     var replyTarget by remember(roomId) { mutableStateOf<ReplyTarget?>(null) }
     val quoteOf = rememberQuoteOf(quotes, ui.items)
     val messageContext = remember(
-        names, availability, localId, roomNames, chatPrefs.timestamps24h, quoteOf, ui.highlighted, calls, marks, access,
+        names, nameColours, availability, localId, roomNames, chatPrefs.timestamps24h, quoteOf, ui.highlighted, calls,
+        marks, access,
     ) {
         MessageContext(
             names, availability, localId, roomNames, chatPrefs.timestamps24h, quoteOf,
+            nameColours = nameColours,
             flashed = ui.highlighted,
             calls = calls,
             marks = marks,

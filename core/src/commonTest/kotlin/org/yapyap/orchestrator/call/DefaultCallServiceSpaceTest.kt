@@ -132,6 +132,8 @@ class DefaultCallServiceSpaceTest {
             access = emptyMap(),
             archivedRooms = emptySet(),
             formerOwners = emptySet(),
+            roles = emptyList(),
+            assignments = emptyMap(),
         )
         return rooms
     }
@@ -170,6 +172,8 @@ class DefaultCallServiceSpaceTest {
             access = emptyMap(),
             archivedRooms = emptySet(),
             formerOwners = emptySet(),
+            roles = emptyList(),
+            assignments = emptyMap(),
         )
         val h = harness(rooms)
 

@@ -296,7 +296,10 @@ internal fun MessageHeader(
         BasicText(
             name,
             style = yapType.bodyMdMedium.copy(
-                color = if (context.names[accountId] == null) colors.textMuted else colors.textStrong,
+                color = when {
+                    context.names[accountId] == null -> colors.textMuted
+                    else -> context.nameColours[accountId] ?: colors.textStrong
+                },
                 textDecoration = if (nameHovered) TextDecoration.Underline else null,
             ),
             modifier = Modifier.clickable(interactionSource = nameInteraction, indication = null) {

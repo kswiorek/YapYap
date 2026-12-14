@@ -36,8 +36,9 @@ internal object SpaceDesiredState {
     /**
      * The desired state of the linked [room]: per account, banned in the space → banned; an
      * `ACTIVE` admin or the owner → `ACTIVE` room admin; `ACTIVE` with `READ` through the default
-     * role → `ACTIVE` member (extra bits from assigned roles arrive in C2); `INVITED` with the
-     * default role reading the room → `INVITED`; otherwise out. Settings: the default role's bits
+     * role or any custom role it holds → `ACTIVE` member, its extra bits the union of its custom roles' bits on
+     * the room within the grantable ones; `INVITED` with the default role reading the room → `INVITED`
+     * (invitees hold no custom roles); otherwise out. Settings: the default role's bits
      * without `READ`, open iff the space is open and the default role reads the room, archived by
      * the room's intent or the space archive.
      */
@@ -53,8 +54,19 @@ internal object SpaceDesiredState {
                     row.role != RoomMemberRole.MEMBER ->
                         DesiredMember(RoomMemberStatus.ACTIVE, admin = true, extraBits = emptySet())
 
-                    defaultReads -> DesiredMember(RoomMemberStatus.ACTIVE, admin = false, extraBits = emptySet())
-                    else -> null
+                    else -> {
+                        val held = control.catalog.assignments[account].orEmpty()
+                        val roleBits = held.flatMapTo(HashSet()) { control.catalog.access[roomId to it].orEmpty() }
+                        if (defaultReads || AccessBit.READ in roleBits) {
+                            DesiredMember(
+                                RoomMemberStatus.ACTIVE,
+                                admin = false,
+                                extraBits = roleBits intersect GRANTABLE_BITS
+                            )
+                        } else {
+                            null
+                        }
+                    }
                 }
 
                 RoomMemberStatus.INVITED ->

@@ -259,14 +259,60 @@ Source: `SpacesController` over `OrchestratorRuntime.spaces` (docs/spaces/spaces
   Dismiss; the core enforces the TTL). Once the local account has accepted (`SpaceOfferView.joining`) the row shows
   `Joining…` instead of the buttons, and `SpacesController.acceptOffer` ignores such an offer. The tab label and the
   rail's bell carry a count of the offers not yet joining.
-- **Members in a space room.** The Members button shows `SpaceMembersPanel`: the space's `ACTIVE` members as Owner,
-  Admins and Members (headers with counts), each row opening the profile. Membership follows the space, so there is
-  no add or manage.
+- **Members in a space room.** The Members button shows `SpaceMembersPanel`: the space's `ACTIVE` members grouped by
+  role only (`spaceMemberGroups`): one group per hoisted custom role in role order (header = role name and count),
+  each member under their highest hoisted role, everyone else in a final "Members" group. The owner carries a crown
+  and admins a shield beside the name, in whichever group they land. A name takes the colour of the member's
+  highest-ordered custom role that has one (also on message authors in a space room, `MessageContext.nameColours`;
+  the thread and search panels keep the default colour). Each row opens the profile, which shows the member's custom
+  roles as colour-dotted chips in role order (`ShellDialog.UserProfile.spaceId` says which space). Membership follows
+  the space, so there is no add or manage here.
 - **Space profile.** Clicking the space name opens `SpaceProfileModal`, a modal like a user's profile: a placeholder
   banner, the icon, name, member and room counts, the description (the `description` text entry; "No description"
   when absent), an archived notice, then "Invite people" for whoever may invite and, for owner/admin of a space not
-  archived, "Manage space" opening `ManageSpaceDialog` (name and description; `SpacesController.updateSpace` writes the
-  `name` and `description` entries, a blank description removes the entry).
+  archived, "Manage space" opening `ManageSpaceDialog`, which has the size and shape of the settings window (both sit on
+  the shared
+  `NavPanel`: header with close, 253 dp nav column, pane, optional footer; below 600 dp wide the nav comes first and a
+  selection pushes the pane with a back button). The nav has a "Space" group with Overview (name and description; a
+  blank
+  description removes the entry) and a "Roles" group: the default role ("Everyone" unless it has a `name`), the custom
+  roles highest first, each with its colour dot, and a "New role" item that adds one at the top (temporary local id)
+  and selects it. A custom role is reordered by dragging it in the nav (it moves in the draft each time it passes a
+  neighbour's middle, `RoleReorderDrag`); the selected one also shows up/down buttons. The pane of a role has the
+  sections
+  Display (name, a 10-colour palette or none, "Show members separately" hoist for custom roles), Permissions
+  (`RoleAccessMatrix`), Members (custom roles: the holders with a remove button and a `MemberPicker`) and a "Delete
+  role" row (custom roles; a confirm dialog, then the role leaves the draft and the selection falls back to Overview).
+  The default role is renamed and given access, never moved, hoisted, assigned or deleted.
+  Everything edits one local draft (`SpaceDraft`, a snapshot of `SpaceDetails` taken when the dialog opens); nothing is
+  written until Save. While the draft differs from the snapshot an "Unsaved changes" bar under the panel offers Reset
+  (back to the snapshot) and Save, enabled only while the draft is valid. The close button, Esc and the scrim discard
+  the draft, asking first when it is dirty. Saving calls
+  `SpacesController.saveSpace`, which diffs the draft against its snapshot (so only the user's own changes are written)
+  and publishes in this order, stopping at the first refusal (toasted via `RefusalText`, dialog stays open): the space
+  metadata once; per new role one `createRole` with all its metadata, whose returned id is used for its access and
+  holders; per changed role one `setRoleMetadata` with only the changed keys (null removes); `setRoleAccess` for the
+  changed (room, role) pairs; assignments and removals; `deleteRole` (a deleted role's other changes are dropped).
+  A save that stops part-way hands the dialog its draft rebased on what went through (`SpaceDraft.rebased`): the
+  snapshot takes the written changes and created roles take their real ids (a selected new role follows,
+  `ManageSelection.rebased`), so Save again writes only the rest and never creates a role twice.
+  While it runs `SpacesController.busy` is true: Save shows a spinner and the dialog's inputs are disabled; the other
+  controller-driven actions (create space/room, invite, accept/dismiss invitation in the inbox) are disabled on it too.
+  Member picker: a search field that, while focused, opens a dropdown (at most 240 dp tall, scrolling, under the field)
+  of all `ACTIVE` members not holding the role whose name contains the text (`roleMemberCandidates`), avatar and name
+  per row; Up/Down move the highlight, Enter or a click adds the member and keeps the field focused. The bits are a grid
+  with always-visible column headers: See, Write, React, Pin for
+  text rooms and Listen, Speak for voice rooms, each group under its own header (the switches keep their tooltips).
+  See rule (bits are a union of the default role's
+  and the held roles'): turning See off in the default role clears and disables its Write/React/Pin for that room
+  (turning it on re-enables them, still off); a custom role's Write/React/Pin stay usable while it or the default role
+  sees the room, otherwise they are cleared and disabled, so turning the default role's See off also clears them in
+  custom roles that do not see the room themselves.
+  Role metadata keys are GUI-owned (`SpaceRoles`): `name`, `colour` (`#RRGGBB`), `order`, `hoist` (`"true"`, key
+  removed to unset). Order is a fractional index (`RoleOrder`): base-62 digit strings compared lexicographically,
+  ties and missing keys by role id. A save calls `RoleOrder.reorder(baseline, targetOrder)`: the existing roles on a
+  longest run whose keys are valid and strictly increasing in the target order keep their keys, the others (and every
+  new role) get fresh keys strictly between their kept neighbours', so a single move writes one key.
 - **Inviting.** The header's invite button (or the profile's) opens `SpaceInviteDialog`: a searchable multi-select of
   the known accounts that are not the local account, a member or banned. An owner/admin invites (`SpaceService.invite`:
   the invite events, then the offer; an account already invited is listed as such and gets
@@ -321,6 +367,8 @@ Rules:
 - Sub-sections use a 1 px `mod-subtle` rule with a 16 px title above.
 - The whole content area scrolls; the nav does not.
 - `Esc` closes; unsaved changes apply instantly (no Save button) — Discord's model.
+- The window frame (header, nav column, pane, compact push) is `components/NavPanel.kt`, shared with the manage-space
+  dialog, which adds a footer bar for its Save/Reset.
 
 Full catalogue in [`05-settings.md`](05-settings.md).
 

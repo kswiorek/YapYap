@@ -98,10 +98,10 @@ internal data class OrchestratorConfig(
     /** Offers kept over all inviters, newest first. A device-local bound, not a network setting. */
     val maxSpaceOffersTotal: Int = 64,
     /**
-     * Control nodes the inviter's device pushes to a new space member (docs/spaces/spaces.md §C.8), oldest first; a
-     * longer control history is pulled past this. A local mechanic bounding one join's burst of sends.
+     * Nodes a device pushes to an account that just became a member of a room (docs/room events.md §6), the newest of
+     * its history, oldest first; anything older is pulled. A local mechanic bounding one membership's burst of sends.
      */
-    val spaceHistoryPushMax: Int = 500,
+    val historyPushMax: Int = 500,
 ) {
     init {
         require(maintenanceInterval > Duration.ZERO) { "maintenanceIntervalSeconds must be > 0" }
@@ -128,7 +128,7 @@ internal data class OrchestratorConfig(
         require(staleCauseWait > Duration.ZERO) { "staleCauseWait must be > 0" }
         require(spaceOfferLifetime > Duration.ZERO) { "spaceOfferLifetime must be > 0" }
         require(maxSpaceOffersPerInviter > 0) { "maxSpaceOffersPerInviter must be > 0" }
-        require(spaceHistoryPushMax > 0) { "spaceHistoryPushMax must be > 0" }
+        require(historyPushMax > 0) { "historyPushMax must be > 0" }
         require(maxSpaceOffersTotal >= maxSpaceOffersPerInviter) { "maxSpaceOffersTotal must be >= maxSpaceOffersPerInviter" }
     }
 }

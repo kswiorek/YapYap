@@ -74,6 +74,7 @@ import org.yapyap.gui.state.ProfileCache
 import org.yapyap.gui.state.QuoteCache
 import org.yapyap.gui.state.ReadStateStore
 import org.yapyap.gui.state.RoomAccess
+import org.yapyap.gui.state.SpaceRoles
 import org.yapyap.gui.state.RoomMembersController
 import org.yapyap.gui.state.RoomsController
 import org.yapyap.gui.state.SearchController
@@ -259,6 +260,7 @@ private fun ShellContent(
     val spaces by spacesController.spaces.collectAsState()
     val rail by spacesController.rail.collectAsState()
     val offers by spacesController.offers.collectAsState()
+    val spacesBusy by spacesController.busy.collectAsState()
     val spaceRooms = remember(spaces) { spaces.flatMap { it.rooms } }
     // Every room the shell can open: the standalone ones and the linked rooms of the spaces, hidden ones included.
     val allItems = remember(items, spaceRooms) { items + spaceRooms.map { it.item } }
@@ -282,6 +284,9 @@ private fun ShellContent(
     val selectedSpace = remember(spaces, selectedSpaceRoom) {
         selectedSpaceRoom?.let { room -> spaces.firstOrNull { it.details.spaceId == room.spaceId } }
     }
+    val spaceRoles = remember(selectedSpace) { selectedSpace?.let { SpaceRoles.custom(it.details) }.orEmpty() }
+    val nameColours = remember(selectedSpace) { selectedSpace?.let { SpaceRoles.nameColours(it.details) }.orEmpty() }
+    val selectedSpaceId = selectedSpace?.details?.spaceId
     val access = remember(selectedItem, selectedSpaceRoom) {
         selectedSpaceRoom?.access
             ?: selectedItem?.let { roomAccess(it.details.accessBits, archived = false) }
@@ -500,9 +505,10 @@ private fun ShellContent(
                     SidePanelKind.Members -> if (selectedSpace != null) {
                         SpaceMembersPanel(
                             members = selectedSpace.details.members,
+                            roles = spaceRoles,
                             accounts = accountMap,
                             localId = localId,
-                            onOpenProfile = { dialog = ShellDialog.UserProfile(it) },
+                            onOpenProfile = { dialog = ShellDialog.UserProfile(it, selectedSpaceId) },
                             onClose = closePanel,
                         )
                     } else {
@@ -567,7 +573,7 @@ private fun ShellContent(
                             access = access,
                             mentionMembers = mentionMembers,
                             roomRefs = roomRefs,
-                            onAuthorClick = { account -> dialog = ShellDialog.UserProfile(account) },
+                            onAuthorClick = { account -> dialog = ShellDialog.UserProfile(account, selectedSpaceId) },
                             onRoomRef = ::select,
                             onError = { message -> session.showToast(message, ToastKind.Error) },
                             onNotice = { message -> session.showToast(message, ToastKind.Info) },
@@ -678,6 +684,7 @@ private fun ShellContent(
                                         title = selectedItem.title,
                                         localId = localId,
                                         names = names,
+                                        nameColours = nameColours,
                                         availability = availability,
                                         maxBytes = runtime.messaging.maxTextMessageBytes,
                                         keepCopyMaxBytes = prefs.files.keepCopyMaxBytes,
@@ -701,7 +708,7 @@ private fun ShellContent(
                                             null
                                         },
                                         onCloseView = { select(null) },
-                                        onAuthorClick = { dialog = ShellDialog.UserProfile(it) },
+                                        onAuthorClick = { dialog = ShellDialog.UserProfile(it, selectedSpaceId) },
                                         jumpTo = jump,
                                         chatPrefs = prefs.chat,
                                         mentionMembers = mentionMembers,
@@ -799,6 +806,7 @@ private fun ShellContent(
                     offers = offers,
                     inviterNames = names,
                     use24h = prefs.chat.timestamps24h,
+                    busy = spacesBusy,
                     onAcceptOffer = spacesController::acceptOffer,
                     onDismissOffer = spacesController::dismissOffer,
                     onDismiss = { inboxOpen = false },

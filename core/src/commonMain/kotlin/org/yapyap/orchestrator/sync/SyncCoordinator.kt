@@ -34,14 +34,6 @@ internal interface SyncCoordinator {
     )
 
     /**
-     * The local account joined [roomId] on [parents] it was handed (a space room's frontier from an offer or the
-     * room here): nobody pushes a room's history to its joiner, so every missing parent gets its row asked at once
-     * instead of after `syncGracePeriod`. [candidates] are the accounts known to hold the history, as in
-     * [requestFrontierSync]. A parent that already has a row keeps its schedule.
-     */
-    suspend fun requestJoinSync(roomId: RoomId, parents: List<MessageId>, candidates: Set<AccountId>)
-
-    /**
      * Membership refresh for [roomId]: appends the room's current ACTIVE
      * members (own devices included — they are valid sync candidates) to all
      * of its pending sync rows' candidates

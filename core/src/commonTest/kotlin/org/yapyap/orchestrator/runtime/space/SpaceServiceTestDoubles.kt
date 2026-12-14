@@ -30,7 +30,7 @@ import kotlin.uuid.Uuid
 internal enum class Write {
     SPACE_CREATED, ROOM_CREATED, MEMBER_ADD, MEMBER_REMOVE, ADD_ADMIN, REMOVE_ADMIN, MEMBER_INVITE, MEMBER_BAN,
     MEMBER_UNBAN, SETTING, MEMBER_JOIN, CONTROL_JOIN, SPACE_METADATA, SPACE_ROOM_LINK, SPACE_ROOM_ACCESS, SPACE_ROOM_SETTING,
-    SPACE_ROOM_METADATA,
+    SPACE_ROOM_METADATA, ROLE_CREATED, ROLE_METADATA, ROLE_ASSIGN, ROLE_UNASSIGN, ROLE_DELETED,
 }
 
 /** One publish the service made: what, where, to whom, citing which control node, and the id it got back. */
@@ -181,6 +181,21 @@ internal class RecordingSpaceProjector(
 
     override suspend fun publishSpaceRoomSetting(spaceId: SpaceId, roomId: RoomId, setting: SettingEntry) =
         record(Write.SPACE_ROOM_SETTING, spaceId.roomId, detail = roomId to setting)
+
+    override suspend fun publishRoleCreated(spaceId: SpaceId, roleId: RoleId, entries: List<MetadataEntry>) =
+        record(Write.ROLE_CREATED, spaceId.roomId, detail = roleId to entries)
+
+    override suspend fun publishRoleMetadata(spaceId: SpaceId, roleId: RoleId, entries: List<MetadataEntry>) =
+        record(Write.ROLE_METADATA, spaceId.roomId, detail = roleId to entries)
+
+    override suspend fun publishRoleAssign(spaceId: SpaceId, account: AccountId, roleId: RoleId) =
+        record(Write.ROLE_ASSIGN, spaceId.roomId, account, detail = roleId)
+
+    override suspend fun publishRoleUnassign(spaceId: SpaceId, account: AccountId, roleId: RoleId) =
+        record(Write.ROLE_UNASSIGN, spaceId.roomId, account, detail = roleId)
+
+    override suspend fun publishRoleDeleted(spaceId: SpaceId, roleId: RoleId) =
+        record(Write.ROLE_DELETED, spaceId.roomId, detail = roleId)
 
     override suspend fun publishSpaceRoomMetadata(
         spaceId: SpaceId,

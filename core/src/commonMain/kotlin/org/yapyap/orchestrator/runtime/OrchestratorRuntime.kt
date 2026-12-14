@@ -44,7 +44,6 @@ import org.yapyap.orchestrator.runtime.room.DefaultRoomService
 import org.yapyap.orchestrator.runtime.room.RoomService
 import org.yapyap.orchestrator.runtime.space.DefaultSpaceService
 import org.yapyap.orchestrator.runtime.space.SpaceService
-import org.yapyap.orchestrator.space.DefaultSpaceHistoryPush
 import org.yapyap.orchestrator.space.DefaultSpaceReconciler
 import org.yapyap.orchestrator.space.SpaceOfferInbox
 import org.yapyap.orchestrator.space.SpaceViewReader
@@ -54,6 +53,7 @@ import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.orchestrator.store.MetadataReader
 import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.orchestrator.store.SpaceRepository
+import org.yapyap.orchestrator.sync.DefaultRoomHistoryPush
 import org.yapyap.orchestrator.sync.SyncCoordinator
 import org.yapyap.protocol.DeviceType
 import org.yapyap.routing.router.BootstrapCarrier
@@ -221,7 +221,7 @@ internal class DefaultOrchestratorRuntime(
         clock = clock,
     )
 
-    private val spaceHistoryPush = DefaultSpaceHistoryPush(
+    private val roomHistoryPush = DefaultRoomHistoryPush(
         roomChanges = roomEventProjector.stateChanges,
         roomRepository = roomRepository,
         messageRepository = messageRepository,
@@ -285,7 +285,7 @@ internal class DefaultOrchestratorRuntime(
         identity.start(scope)
         spaceOfferInbox.start(scope)
         spaceReconciler.start(scope)
-        spaceHistoryPush.start(scope)
+        roomHistoryPush.start(scope)
         spaces.start(scope)
     }
 
@@ -297,7 +297,7 @@ internal class DefaultOrchestratorRuntime(
         identity.stop()
         spaces.stop()
         spaceReconciler.stop()
-        spaceHistoryPush.stop()
+        roomHistoryPush.stop()
         spaceOfferInbox.stop()
     }
 }

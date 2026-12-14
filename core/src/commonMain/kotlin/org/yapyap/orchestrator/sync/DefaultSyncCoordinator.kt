@@ -153,20 +153,6 @@ internal class DefaultSyncCoordinator(
         rePushRemoval(roomId, senderAccount)
     }
 
-    override suspend fun requestJoinSync(roomId: RoomId, parents: List<MessageId>, candidates: Set<AccountId>) {
-        syncMutex.withLock {
-            val now = clock.now()
-            for (parent in parents) {
-                if (messageRepository.findById(parent) == null) insertSyncForTarget(
-                    roomId,
-                    parent,
-                    candidates.toList(),
-                    now
-                )
-            }
-        }
-    }
-
     /**
      * Ping-contradiction recovery (docs/room events.md §6): a ping advertising a room our
      * fold says the sender's account is out of (removed, banned, or invited after membership — any

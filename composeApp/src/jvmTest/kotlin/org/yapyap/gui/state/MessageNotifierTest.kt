@@ -82,6 +82,7 @@ class MessageNotifierTest {
         joinPolicy = JoinPolicy.OPEN,
         localRole = RoomMemberRole.MEMBER,
         defaultRoleId = RoleId(Uuid.random()),
+        roles = emptyList(),
         metadata = emptyMap(),
         members = emptyList<SpaceMemberView>(),
         rooms = listOf(

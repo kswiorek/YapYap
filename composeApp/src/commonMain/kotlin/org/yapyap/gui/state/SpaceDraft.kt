@@ -1,0 +1,255 @@
+package org.yapyap.gui.state
+
+import org.yapyap.orchestrator.runtime.space.SpaceDetails
+import org.yapyap.orchestrator.runtime.space.SpaceRoleView
+import org.yapyap.protocol.AccessBit
+import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.RoleId
+import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.RoomMemberStatus
+
+private const val NAME_KEY = "name"
+private const val DESCRIPTION_KEY = "description"
+
+/** The bits that only make sense in a room the role (or the default role) can see. */
+private val SEE_DEPENDENT = setOf(AccessBit.WRITE, AccessBit.REACT, AccessBit.PIN)
+
+/**
+ * The edits of the manage dialog, held locally until saved. It starts as a copy of the space ([baseline]); every
+ * change returns a new draft, and [diff] is what differs from the baseline, so a save writes only the user's own
+ * changes, even if other admins changed the space meanwhile. [roles] are the custom roles, highest first, new ones
+ * included under a temporary id; a role removed from the list is deleted by the save.
+ *
+ * Access bits are a union (a member holds the default role's bits plus those of the roles it holds), and the See bit
+ * ([AccessBit.READ]) gates the others in a room: the default role's Write, React and Pin work only while it sees the
+ * room, a custom role's while it or the default role does. Turning See off clears the bits it gates.
+ */
+data class SpaceDraft(
+    val baseline: SpaceDetails,
+    val name: String,
+    val description: String,
+    val defaultRole: RoleDraft,
+    val roles: List<RoleDraft>,
+) {
+    /** Whether the space can be saved as it stands: it needs a name. */
+    val valid: Boolean get() = name.isNotBlank()
+
+    val dirty: Boolean get() = !diff().isEmpty
+
+    fun withName(name: String): SpaceDraft = copy(name = name)
+
+    fun withDescription(description: String): SpaceDraft = copy(description = description)
+
+    fun role(roleId: RoleId): RoleDraft? =
+        if (roleId == defaultRole.roleId) defaultRole else roles.firstOrNull { it.roleId == roleId }
+
+    fun renamed(roleId: RoleId, name: String): SpaceDraft = updated(roleId) { it.copy(name = name) }
+
+    fun coloured(roleId: RoleId, colour: String?): SpaceDraft = updated(roleId) { it.copy(colour = colour) }
+
+    fun hoisted(roleId: RoleId, hoisted: Boolean): SpaceDraft = updated(roleId) { it.copy(hoisted = hoisted) }
+
+    /** Adds a role named [name] with the temporary id [roleId] at the top, holding nothing. */
+    fun withNewRole(roleId: RoleId, name: String): SpaceDraft =
+        copy(roles = listOf(RoleDraft(roleId, name, null, false, emptyMap(), emptySet())) + roles)
+
+    /** Drops the custom role; saving deletes it if it exists in the space. */
+    fun withoutRole(roleId: RoleId): SpaceDraft = copy(roles = roles.filter { it.roleId != roleId })
+
+    /** Moves the custom role one place up (higher) or down; nothing happens at the ends. */
+    fun moved(roleId: RoleId, up: Boolean): SpaceDraft {
+        val from = roles.indexOfFirst { it.roleId == roleId }
+        val to = if (up) from - 1 else from + 1
+        if (from < 0 || to !in roles.indices) return this
+        return copy(roles = roles.toMutableList().apply { add(to, removeAt(from)) })
+    }
+
+    fun withHolder(roleId: RoleId, accountId: AccountId, held: Boolean): SpaceDraft =
+        updated(roleId) { it.copy(holders = if (held) it.holders + accountId else it.holders - accountId) }
+
+    /** Whether the switch of [bit] on [roomId] for [roleId] can be used; See always can, the rest follow the See rule. */
+    fun bitEnabled(roleId: RoleId, roomId: RoomId, bit: AccessBit): Boolean {
+        if (bit == AccessBit.READ) return true
+        val role = role(roleId) ?: return false
+        return role.sees(roomId) || defaultRole.sees(roomId)
+    }
+
+    /** Sets [bit] of [roleId] on [roomId]; a bit its room's See rule disables cannot be turned on. */
+    fun withBit(roleId: RoleId, roomId: RoomId, bit: AccessBit, on: Boolean): SpaceDraft {
+        if (on && !bitEnabled(roleId, roomId, bit)) return this
+        val changed = updated(roleId) {
+            val bits = if (on) it.bits(roomId) + bit else it.bits(roomId) - bit
+            it.copy(access = it.access + (roomId to bits))
+        }
+        return if (bit == AccessBit.READ && !on) changed.clearedWhereUnseen(roomId) else changed
+    }
+
+    private fun clearedWhereUnseen(roomId: RoomId): SpaceDraft {
+        fun cleared(role: RoleDraft): RoleDraft =
+            if (role.sees(roomId) || defaultRole.sees(roomId)) role
+            else role.copy(access = role.access + (roomId to role.bits(roomId) - SEE_DEPENDENT))
+        return copy(defaultRole = cleared(defaultRole), roles = roles.map(::cleared))
+    }
+
+    private fun updated(roleId: RoleId, change: (RoleDraft) -> RoleDraft): SpaceDraft =
+        if (roleId == defaultRole.roleId) copy(defaultRole = change(defaultRole))
+        else copy(roles = roles.map { if (it.roleId == roleId) change(it) else it })
+
+    /** What differs from [baseline], as the writes of a save. */
+    fun diff(): SpaceDiff {
+        val baselineRoles = baseline.roles.associateBy { it.roleId }
+        val baselineCustom = SpaceRoles.custom(baseline)
+        val draftIds = roles.map { it.roleId }
+        val existing = roles.filter { it.roleId in baselineRoles }
+        val created = roles.filter { it.roleId !in baselineRoles }
+        val existingOrderChanged =
+            existing.map { it.roleId } != baselineCustom.map { it.roleId }.filter { it in draftIds }
+        val orderKeys =
+            if (existingOrderChanged || created.isNotEmpty()) RoleOrder.reorder(
+                baselineCustom,
+                draftIds
+            ) else emptyMap()
+
+        val updates = (listOf(defaultRole) + existing).mapNotNull { role ->
+            val fields = changedFields(role, baselineRoles.getValue(role.roleId)).toMutableMap()
+            orderKeys[role.roleId]?.let { fields[SpaceRoles.ORDER] = it }
+            if (fields.isEmpty()) null else RoleUpdate(role.roleId, fields)
+        }
+        val creations = created.map { role ->
+            val fields = buildMap {
+                metadataOf(role, hoistable = true).forEach { (key, value) -> if (value != null) put(key, value) }
+                put(SpaceRoles.ORDER, orderKeys.getValue(role.roleId))
+            }
+            RoleCreation(role.roleId, fields)
+        }
+
+        val kept = listOf(defaultRole) + roles
+        val accessChanges = kept.flatMap { role ->
+            baseline.rooms.mapNotNull { room ->
+                val before = baselineRoles[role.roleId]?.roomBits?.get(room.roomId).orEmpty()
+                val after = role.bits(room.roomId)
+                if (before == after) null else AccessChange(role.roleId, room.roomId, after)
+            }
+        }
+        val holdersBefore = activeHolders(baseline)
+        val assigned = mutableListOf<RoleHolding>()
+        val unassigned = mutableListOf<RoleHolding>()
+        for (role in roles) {
+            val before = holdersBefore[role.roleId].orEmpty()
+            role.holders.filter { it !in before }.forEach { assigned += RoleHolding(role.roleId, it) }
+            before.filter { it !in role.holders }.forEach { unassigned += RoleHolding(role.roleId, it) }
+        }
+        return SpaceDiff(
+            space = spaceFields(),
+            created = creations,
+            updated = updates,
+            access = accessChanges,
+            assigned = assigned,
+            unassigned = unassigned,
+            deleted = baselineCustom.map { it.roleId }.filter { it !in draftIds },
+        )
+    }
+
+    /**
+     * The draft after a save that stopped part-way. [written] are the writes that went through, with role ids as this
+     * draft has them; [createdIds] maps each created role's temporary id to the id the space gave it. The baseline takes
+     * the written changes as if they had been read back and the created roles get their real ids, so the next [diff]
+     * is exactly the writes still to make: nothing written is written again and no role is created twice.
+     */
+    fun rebased(written: SpaceDiff, createdIds: Map<RoleId, RoleId>): SpaceDraft {
+        fun real(roleId: RoleId): RoleId = createdIds[roleId] ?: roleId
+        val metadata = applied(baseline.metadata, written.space)
+        val views = LinkedHashMap<RoleId, SpaceRoleView>()
+        baseline.roles.forEach { views[it.roleId] = it }
+        for (creation in written.created) {
+            val roleId = real(creation.roleId)
+            views[roleId] = SpaceRoleView(roleId, creation.fields, emptyMap())
+        }
+        for (update in written.updated) {
+            val view = views[update.roleId] ?: continue
+            views[update.roleId] = view.copy(metadata = applied(view.metadata, update.fields))
+        }
+        for (change in written.access) {
+            val roleId = real(change.roleId)
+            val view = views[roleId] ?: continue
+            views[roleId] = view.copy(roomBits = view.roomBits + (change.roomId to change.bits))
+        }
+        written.deleted.forEach { views.remove(it) }
+        val assigned = written.assigned.map { RoleHolding(real(it.roleId), it.accountId) }.toSet()
+        val unassigned = written.unassigned.toSet()
+        val members = baseline.members.map { member ->
+            val roles = member.roles +
+                    assigned.filter { it.accountId == member.accountId }.map { it.roleId } -
+                    unassigned.filter { it.accountId == member.accountId }.map { it.roleId }.toSet() -
+                    written.deleted.toSet()
+            member.copy(roles = roles)
+        }
+        val rebasedBaseline = baseline.copy(
+            name = metadata[NAME_KEY] ?: baseline.name,
+            metadata = metadata,
+            roles = views.values.toList(),
+            members = members,
+        )
+        return copy(baseline = rebasedBaseline, roles = roles.map { it.copy(roleId = real(it.roleId)) })
+    }
+
+    private fun spaceFields(): Map<String, String?> = buildMap {
+        val newName = name.trim()
+        if (newName != baseline.name.trim()) put(NAME_KEY, newName)
+        val newDescription = description.trim().ifEmpty { null }
+        if (newDescription != baseline.metadata[DESCRIPTION_KEY]?.trim()?.ifEmpty { null }) {
+            put(DESCRIPTION_KEY, newDescription)
+        }
+    }
+
+    private fun changedFields(role: RoleDraft, before: SpaceRoleView): Map<String, String?> {
+        val hoistable = role.roleId != defaultRole.roleId
+        val old = metadataOf(roleDraftOf(before, emptySet()), hoistable)
+        return metadataOf(role, hoistable).filter { (key, value) -> old[key] != value }
+    }
+
+    companion object {
+        /** The draft of [details]: every edit still to make is empty. */
+        fun of(details: SpaceDetails): SpaceDraft {
+            val holders = activeHolders(details)
+            val default = details.roles.first { it.roleId == details.defaultRoleId }
+            return SpaceDraft(
+                baseline = details,
+                name = details.name,
+                description = details.metadata[DESCRIPTION_KEY].orEmpty(),
+                defaultRole = roleDraftOf(default, emptySet()),
+                roles = SpaceRoles.custom(details).map { roleDraftOf(it, holders[it.roleId].orEmpty()) },
+            )
+        }
+    }
+}
+
+private fun roleDraftOf(view: SpaceRoleView, holders: Set<AccountId>) = RoleDraft(
+    roleId = view.roleId,
+    name = view.metadata[SpaceRoles.NAME].orEmpty(),
+    colour = view.metadata[SpaceRoles.COLOUR],
+    hoisted = SpaceRoles.hoisted(view),
+    access = view.roomBits,
+    holders = holders,
+)
+
+/** The metadata of [role] as written: absent values are null; the default role has no hoisting. */
+private fun metadataOf(role: RoleDraft, hoistable: Boolean): Map<String, String?> = buildMap {
+    put(SpaceRoles.NAME, role.name.trim().ifEmpty { null })
+    put(SpaceRoles.COLOUR, role.colour)
+    if (hoistable) put(SpaceRoles.HOIST, if (role.hoisted) "true" else null)
+}
+
+/** [metadata] with [fields] written over it; a null value removes its key. */
+private fun applied(metadata: Map<String, String>, fields: Map<String, String?>): Map<String, String> {
+    val result = LinkedHashMap(metadata)
+    for ((key, value) in fields) {
+        if (value == null) result.remove(key) else result[key] = value
+    }
+    return result
+}
+
+private fun activeHolders(details: SpaceDetails): Map<RoleId, Set<AccountId>> =
+    details.members.filter { it.status == RoomMemberStatus.ACTIVE }
+        .flatMap { member -> member.roles.map { it to member.accountId } }
+        .groupBy({ it.first }, { it.second }).mapValues { it.value.toSet() }

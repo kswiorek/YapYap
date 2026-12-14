@@ -44,7 +44,6 @@ import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.orchestrator.store.SpaceCatalog
 import org.yapyap.orchestrator.store.SpaceCommit
 import org.yapyap.orchestrator.store.StoredMessage
-import org.yapyap.orchestrator.sync.SyncCoordinator
 import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccessBits
 import org.yapyap.protocol.AccountId
@@ -201,6 +200,13 @@ internal interface RoomEventProjector {
     ): MessageId
 
     suspend fun publishSpaceRoomSetting(spaceId: SpaceId, roomId: RoomId, setting: SettingEntry): MessageId
+
+    /** The custom-role events of a space's control room; [roleId] is the author's random id, never reused. */
+    suspend fun publishRoleCreated(spaceId: SpaceId, roleId: RoleId, entries: List<MetadataEntry>): MessageId
+    suspend fun publishRoleMetadata(spaceId: SpaceId, roleId: RoleId, entries: List<MetadataEntry>): MessageId
+    suspend fun publishRoleAssign(spaceId: SpaceId, account: AccountId, roleId: RoleId): MessageId
+    suspend fun publishRoleUnassign(spaceId: SpaceId, account: AccountId, roleId: RoleId): MessageId
+    suspend fun publishRoleDeleted(spaceId: SpaceId, roleId: RoleId): MessageId
     suspend fun publishSpaceRoomMetadata(
         spaceId: SpaceId,
         roomId: RoomId,
@@ -226,16 +232,11 @@ internal class DefaultRoomEventProjector(
     private val localIdentity: LocalIdentity,
     private val cryptoProvider: CryptoProvider,
     private val messageCarrier: MessageCarrier,
-    private val syncCoordinator: SyncCoordinator,
     private val mediaPush: MediaPush,
     private val config: StateFlow<OrchestratorConfig>,
-    /**
-     * The stream behind [stateChanges]. The caller may own it so a consumer this projector itself depends on
-     * (the sync coordinator) can be built before it.
-     */
-    private val changeStream: MutableSharedFlow<RoomStateChange> = MutableSharedFlow(extraBufferCapacity = 64),
 ) : RoomEventProjector {
 
+    private val changeStream = MutableSharedFlow<RoomStateChange>(extraBufferCapacity = 64)
     override val stateChanges: Flow<RoomStateChange> = changeStream.asSharedFlow()
 
     /** Per-room fold serialization (§5): one room's fold never blocks another's. */
@@ -329,12 +330,7 @@ internal class DefaultRoomEventProjector(
     }
 
     override suspend fun publishMemberAdd(roomId: RoomId, targetAccountId: AccountId, cause: MessageId?): MessageId =
-    // The target was never in the genesis list and holds nothing of the room: push the stored genesis
-    // head-start alongside the broadcast (dedup-safe for re-adds), then normal frontier sync takes over
-        // the middle history.
-        publishEvent(roomId, RoomEventPayload.MemberAdd(targetAccountId, cause), mapOf("target" to targetAccountId)) {
-            genesisPayloadOf(roomId)?.let { targetAccountId to it }
-        }
+        publishEvent(roomId, RoomEventPayload.MemberAdd(targetAccountId, cause), mapOf("target" to targetAccountId))
 
     override suspend fun publishMemberRemove(
         roomId: RoomId,
@@ -394,8 +390,6 @@ internal class DefaultRoomEventProjector(
         candidates: Set<AccountId>,
     ): MessageId {
         val node = appendJoin(roomId, parents, candidates)
-        // The node is stored as an orphan without passing the ingest pipeline, so its gaps get their rows here.
-        syncCoordinator.requestJoinSync(roomId, parents, candidates)
         logJoin(roomId, parents, candidates)
         return node.messageId
     }
@@ -407,7 +401,6 @@ internal class DefaultRoomEventProjector(
     ): MessageId {
         val roomId = spaceId.roomId
         val node = appendJoin(roomId, parents, candidates)
-        syncCoordinator.requestFrontierSync(roomId, parents, candidates = candidates)
         logJoin(roomId, parents, candidates)
         return node.messageId
     }
@@ -459,6 +452,33 @@ internal class DefaultRoomEventProjector(
             RoomEventPayload.SpaceRoomSettingSet(roomId, setting.key, setting.value),
             mapOf("linked" to roomId, "key" to setting.key),
         )
+
+    override suspend fun publishRoleCreated(spaceId: SpaceId, roleId: RoleId, entries: List<MetadataEntry>): MessageId =
+        publishEvent(spaceId.roomId, RoomEventPayload.RoleCreated(roleId, entries), mapOf("role" to roleId))
+
+    override suspend fun publishRoleMetadata(
+        spaceId: SpaceId,
+        roleId: RoleId,
+        entries: List<MetadataEntry>
+    ): MessageId =
+        publishEvent(spaceId.roomId, RoomEventPayload.RoleMetadataSet(roleId, entries), mapOf("role" to roleId))
+
+    override suspend fun publishRoleAssign(spaceId: SpaceId, account: AccountId, roleId: RoleId): MessageId =
+        publishEvent(
+            spaceId.roomId,
+            RoomEventPayload.RoleAssign(account, roleId),
+            mapOf("role" to roleId, "target" to account),
+        )
+
+    override suspend fun publishRoleUnassign(spaceId: SpaceId, account: AccountId, roleId: RoleId): MessageId =
+        publishEvent(
+            spaceId.roomId,
+            RoomEventPayload.RoleUnassign(account, roleId),
+            mapOf("role" to roleId, "target" to account),
+        )
+
+    override suspend fun publishRoleDeleted(spaceId: SpaceId, roleId: RoleId): MessageId =
+        publishEvent(spaceId.roomId, RoomEventPayload.RoleDeleted(roleId), mapOf("role" to roleId))
 
     override suspend fun publishSpaceRoomMetadata(
         spaceId: SpaceId,
@@ -540,19 +560,6 @@ internal class DefaultRoomEventProjector(
             message = "Room events broadcast to room members",
             fields = mapOf("roomId" to roomId, "nodeCount" to nodes.size, "memberCount" to members.size),
         )
-    }
-
-    /** The stored genesis node, for the MemberAdd courtesy leg (null pre-genesis). */
-    private suspend fun genesisPayloadOf(roomId: RoomId): DagPayload.RoomEvent? {
-        // The self-certifying derivation admits exactly one genesis per room; the
-        // engine rejects forged shapes, so this is a lookup, not a competition.
-        for (row in messageRepository.findFoldableInRoom(roomId)) {
-            val payload = row.payload as? DagPayload.RoomEvent ?: continue
-            if (payload.prevIds.isNotEmpty()) continue
-            val event = runCatching { payload.decodeEvent() }.getOrNull()
-            if (event is RoomEventPayload.RoomCreated) return payload
-        }
-        return null
     }
 
     private suspend fun mutexFor(roomId: RoomId): Mutex = mapMutex.withLock {
@@ -749,8 +756,8 @@ internal class DefaultRoomEventProjector(
     }
 
     /**
-     * A control room's derived state as a commit: the catalog, and the metadata of the space and of every room
-     * the catalog lists, each replaced whole per subject and scoped to the control room. A room that lost its
+     * A control room's derived state as a commit: the catalog, and the metadata of the space, of every room
+     * the catalog lists and of every role, each replaced whole per subject and scoped to the control room. A room that lost its
      * metadata (also one the previous commit [prev] had) is replaced with nothing.
      */
     private fun spaceCommit(roomId: RoomId, space: SpaceState, prev: SpaceState?): SpaceCommit {
@@ -763,8 +770,16 @@ internal class DefaultRoomEventProjector(
             rooms.addAll(prev.roomMetadata.keys)
             rooms.addAll(prev.roomMedia.keys)
         }
+        val roles = LinkedHashSet<RoleId>()
+        roles.addAll(space.roleMetadata.keys)
+        if (prev != null) roles.addAll(prev.roleMetadata.keys)
         val metadata = ArrayList<MetadataReplacement>()
         metadata.add(metadataReplacement(MetadataSubject.Space(spaceId), roomId, space.metadata, space.media))
+        for (role in roles) {
+            metadata.add(
+                metadataReplacement(MetadataSubject.Role(role), roomId, space.roleMetadata[role].orEmpty(), emptyMap()),
+            )
+        }
         for (linked in rooms) {
             metadata.add(
                 metadataReplacement(
@@ -777,7 +792,9 @@ internal class DefaultRoomEventProjector(
         }
         return SpaceCommit(
             spaceId,
-            SpaceCatalog(space.links, space.access, space.roomArchived, space.formerOwners),
+            SpaceCatalog(
+                space.links, space.access, space.roomArchived, space.formerOwners, space.roles, space.assignments,
+            ),
             metadata,
         )
     }

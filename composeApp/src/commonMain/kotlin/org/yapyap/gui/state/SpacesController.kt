@@ -21,6 +21,7 @@ import org.yapyap.gui.session.ToastKind
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.orchestrator.runtime.identity.AccountView
+import org.yapyap.orchestrator.runtime.space.CreateRoleResult
 import org.yapyap.orchestrator.runtime.space.CreateSpaceResult
 import org.yapyap.orchestrator.runtime.space.CreateSpaceRoomResult
 import org.yapyap.orchestrator.runtime.space.SpaceDetails
@@ -29,6 +30,7 @@ import org.yapyap.orchestrator.runtime.space.SpaceOfferView
 import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.JoinPolicy
+import org.yapyap.protocol.RoleId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
@@ -42,13 +44,11 @@ import yapyap.composeapp.generated.resources.space_invite_sent
 import yapyap.composeapp.generated.resources.space_offer_accept_failed
 import yapyap.composeapp.generated.resources.space_offer_accepted
 import yapyap.composeapp.generated.resources.space_offer_dismiss_failed
+import yapyap.composeapp.generated.resources.space_role_failed
 import yapyap.composeapp.generated.resources.space_room_create_failed
 import yapyap.composeapp.generated.resources.space_update_failed
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
-
-private const val NAME_KEY = "name"
-private const val DESCRIPTION_KEY = "description"
 
 /** A linked room of a space the local account is in, ready for the sidebar and the chat. */
 data class SpaceRoomItem(
@@ -110,10 +110,13 @@ class SpacesController(
     /** Invitations not yet answered, oldest first; the core drops them after their lifetime. */
     val offers: StateFlow<List<SpaceOfferView>> get() = runtime.spaces.offers
 
-    private val _working = MutableStateFlow(false)
+    private val _busy = MutableStateFlow(false)
 
-    /** True while a create or offer call is in flight; the dialogs disable their confirm on it. */
-    val working: StateFlow<Boolean> = _working.asStateFlow()
+    /**
+     * True while one of the space calls (create, offer, invite, save) runs; a second one is dropped, so the buttons that
+     * start them are disabled meanwhile.
+     */
+    val busy: StateFlow<Boolean> = _busy.asStateFlow()
 
     fun start() {
         scope.launch {
@@ -234,23 +237,6 @@ class SpacesController(
     }
 
     /**
-     * Sets the name and description of [spaceId]; a blank description removes the entry. [onUpdated] runs once the
-     * change is published.
-     */
-    fun updateSpace(spaceId: SpaceId, name: String, description: String, onUpdated: () -> Unit) = exclusive {
-        val fields = mapOf(NAME_KEY to name.trim(), DESCRIPTION_KEY to description.trim().ifEmpty { null })
-        val outcome = runGuarded { runtime.spaces.setSpaceMetadata(spaceId, fields) }.getOrElse {
-            notifyFailure(Res.string.space_update_failed)
-            return@exclusive
-        }
-        when (outcome) {
-            SpaceEventOutcome.Published -> onUpdated()
-
-            is SpaceEventOutcome.Refused -> notify(RefusalText.space(outcome.reason), ToastKind.Error)
-        }
-    }
-
-    /**
      * Invites [targets] to [space]: an admin's invite, else an offer shared in an open space. Each target is its own
      * call; the sent ones are counted in one toast and each refusal gets its own.
      */
@@ -277,6 +263,102 @@ class SpacesController(
         onDone()
     }
 
+    /**
+     * Writes what [draft] changed from its baseline, in this order: the space's name and description, the new roles
+     * (each with all its metadata in one call), the metadata of the changed roles, the changed access bits, the
+     * assignments and removals, the deleted roles. [onSaved] runs once everything is published. The first refusal or
+     * failure stops the save with a toast and hands [onStopped] the draft rebased on what was written
+     * ([SpaceDraft.rebased]), so saving it again writes only the rest. Nothing is written when nothing changed.
+     */
+    fun saveSpace(draft: SpaceDraft, onSaved: () -> Unit, onStopped: (SpaceDraft) -> Unit) = exclusive {
+        val progress = SaveProgress()
+        if (writeDiff(draft.baseline.spaceId, draft.diff(), progress)) {
+            onSaved()
+        } else {
+            onStopped(draft.rebased(progress.written(), progress.createdIds))
+        }
+    }
+
+    /** Writes [diff], recording each write that went through in [progress]; false when a write stopped it. */
+    private suspend fun writeDiff(spaceId: SpaceId, diff: SpaceDiff, progress: SaveProgress): Boolean {
+        val service = runtime.spaces
+        if (diff.space.isNotEmpty()) {
+            if (!publish(Res.string.space_update_failed) { service.setSpaceMetadata(spaceId, diff.space) }) return false
+            progress.space = diff.space
+        }
+        for (creation in diff.created) {
+            val result = runGuarded { service.createRole(spaceId, creation.fields) }.getOrElse {
+                notifyFailure(Res.string.space_role_failed)
+                return false
+            }
+            when (result) {
+                is CreateRoleResult.Created -> {
+                    progress.createdIds[creation.roleId] = result.roleId
+                    progress.created += creation
+                }
+
+                is CreateRoleResult.Refused -> {
+                    notify(RefusalText.space(result.reason), ToastKind.Error)
+                    return false
+                }
+            }
+        }
+        for (update in diff.updated) {
+            if (!publish(Res.string.space_role_failed) {
+                    service.setRoleMetadata(
+                        spaceId,
+                        update.roleId,
+                        update.fields
+                    )
+                }) {
+                return false
+            }
+            progress.updated += update
+        }
+        for (change in diff.access) {
+            if (!publish(Res.string.space_role_failed) {
+                    service.setRoleAccess(spaceId, change.roomId, progress.real(change.roleId), change.bits)
+                }
+            ) return false
+            progress.access += change
+        }
+        for (holding in diff.assigned) {
+            if (!publish(Res.string.space_role_failed) {
+                    service.assignRole(spaceId, holding.accountId, progress.real(holding.roleId))
+                }
+            ) return false
+            progress.assigned += holding
+        }
+        for (holding in diff.unassigned) {
+            if (!publish(Res.string.space_role_failed) {
+                    service.unassignRole(spaceId, holding.accountId, holding.roleId)
+                }
+            ) return false
+            progress.unassigned += holding
+        }
+        for (roleId in diff.deleted) {
+            if (!publish(Res.string.space_role_failed) { service.deleteRole(spaceId, roleId) }) return false
+            progress.deleted += roleId
+        }
+        return true
+    }
+
+    /** Runs a space mutation; a refusal ends in its toast and false, an infrastructure failure in [failure] and false. */
+    private suspend fun publish(failure: StringResource, call: suspend () -> SpaceEventOutcome): Boolean {
+        val outcome = runGuarded { call() }.getOrElse {
+            notifyFailure(failure)
+            return false
+        }
+        return when (outcome) {
+            SpaceEventOutcome.Published -> true
+
+            is SpaceEventOutcome.Refused -> {
+                notify(RefusalText.space(outcome.reason), ToastKind.Error)
+                false
+            }
+        }
+    }
+
     fun moveSpace(key: String, slot: RailSlot) = updateRail { it.moveSpace(key, slot) }
 
     fun moveFolder(id: String, index: Int) = updateRail { it.moveFolder(id, index) }
@@ -298,15 +380,32 @@ class SpacesController(
     private fun toggled(keys: List<String>, key: String): List<String> = if (key in keys) keys - key else keys + key
 
     private fun exclusive(block: suspend () -> Unit) {
-        if (!_working.compareAndSet(expect = false, update = true)) return
+        if (!_busy.compareAndSet(expect = false, update = true)) return
         scope.launch {
             try {
                 block()
             } finally {
-                _working.value = false
+                _busy.value = false
             }
         }
     }
 
     private suspend fun notifyFailure(message: StringResource) = notify(getString(message), ToastKind.Error)
+}
+
+/** The writes of one save that went through so far, with role ids as the draft has them. */
+private class SaveProgress {
+    var space: Map<String, String?> = emptyMap()
+    val created = mutableListOf<RoleCreation>()
+    val createdIds = mutableMapOf<RoleId, RoleId>()
+    val updated = mutableListOf<RoleUpdate>()
+    val access = mutableListOf<AccessChange>()
+    val assigned = mutableListOf<RoleHolding>()
+    val unassigned = mutableListOf<RoleHolding>()
+    val deleted = mutableListOf<RoleId>()
+
+    /** The id the space knows [roleId] by: the created id of a new role, else [roleId] itself. */
+    fun real(roleId: RoleId): RoleId = createdIds[roleId] ?: roleId
+
+    fun written(): SpaceDiff = SpaceDiff(space, created, updated, access, assigned, unassigned, deleted)
 }

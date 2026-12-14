@@ -57,6 +57,11 @@ class RoomEventPayloadCodecTest {
         RoomEventPayload.SpaceRoomAccessSet(roomId, RoleId(Uuid.random()), bits),
         RoomEventPayload.SpaceRoomSettingSet(roomId, "defaultBits", "03"),
         RoomEventPayload.SpaceRoomMetadataSet(roomId, entries, media),
+        RoomEventPayload.RoleCreated(RoleId(Uuid.random()), entries),
+        RoomEventPayload.RoleMetadataSet(RoleId(Uuid.random()), entries),
+        RoomEventPayload.RoleAssign(AccountId("a"), RoleId(Uuid.random())),
+        RoomEventPayload.RoleUnassign(AccountId("a"), RoleId(Uuid.random())),
+        RoomEventPayload.RoleDeleted(RoleId(Uuid.random())),
     )
 
     private val withCause: List<RoomEventPayload> = listOf(
@@ -94,6 +99,11 @@ class RoomEventPayloadCodecTest {
         is RoomEventPayload.SpaceRoomAccessSet -> unknownExtensions
         is RoomEventPayload.SpaceRoomSettingSet -> unknownExtensions
         is RoomEventPayload.SpaceRoomMetadataSet -> unknownExtensions
+        is RoomEventPayload.RoleCreated -> unknownExtensions
+        is RoomEventPayload.RoleMetadataSet -> unknownExtensions
+        is RoomEventPayload.RoleAssign -> unknownExtensions
+        is RoomEventPayload.RoleUnassign -> unknownExtensions
+        is RoomEventPayload.RoleDeleted -> unknownExtensions
         is RoomEventPayload.Unknown -> error("not a known kind")
     }
 
@@ -135,6 +145,20 @@ class RoomEventPayloadCodecTest {
             assertEquals(emptyList(), decoded.unknownExtensions(), event::class.simpleName)
             assertContentEquals(event.encode(), decoded.encode(), event::class.simpleName)
         }
+    }
+
+    @Test
+    fun encode_roleKinds_useWireValues17To21() {
+        val roleId = RoleId(Uuid.random())
+        val kinds = listOf(
+            RoomEventPayload.RoleCreated(roleId, entries),
+            RoomEventPayload.RoleMetadataSet(roleId, entries),
+            RoomEventPayload.RoleAssign(AccountId("a"), roleId),
+            RoomEventPayload.RoleUnassign(AccountId("a"), roleId),
+            RoomEventPayload.RoleDeleted(roleId),
+        ).map { it.encode()[0] }
+
+        assertEquals(listOf<Byte>(17, 18, 19, 20, 21), kinds)
     }
 
     @Test

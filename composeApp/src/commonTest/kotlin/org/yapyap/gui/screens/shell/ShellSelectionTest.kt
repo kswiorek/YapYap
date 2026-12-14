@@ -4,9 +4,11 @@ import org.yapyap.gui.state.RoomAccess
 import org.yapyap.gui.state.RoomListItem
 import org.yapyap.gui.state.SpaceListItem
 import org.yapyap.gui.state.SpaceRoomItem
+import org.yapyap.gui.state.SpaceRoles
 import org.yapyap.orchestrator.runtime.room.RoomDetails
 import org.yapyap.orchestrator.runtime.space.SpaceDetails
 import org.yapyap.orchestrator.runtime.space.SpaceMemberView
+import org.yapyap.orchestrator.runtime.space.SpaceRoleView
 import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.JoinPolicy
@@ -71,6 +73,7 @@ class ShellSelectionTest {
             JoinPolicy.OPEN,
             RoomMemberRole.MEMBER,
             RoleId(Uuid.random()),
+            emptyList(),
             emptyMap(),
             emptyList(),
             emptyList()
@@ -177,22 +180,68 @@ class ShellSelectionTest {
         assertEquals(RailBadge(unread = true, mentions = 2), railBadge(listOf(a, b)))
     }
 
+    private fun spaceRole(name: String, hoisted: Boolean) = SpaceRoleView(
+        RoleId(Uuid.random()),
+        buildMap {
+            put(SpaceRoles.NAME, name)
+            if (hoisted) put(SpaceRoles.HOIST, "true")
+        },
+        emptyMap(),
+    )
+
+    private fun active(id: AccountId, role: RoomMemberRole = RoomMemberRole.MEMBER, roles: Set<RoleId> = emptySet()) =
+        SpaceMemberView(id, role, RoomMemberStatus.ACTIVE, roles)
+
     @Test
-    fun spaceMemberGroups_activeOnly_groupsByRoleSortedByName() {
+    fun spaceMemberGroups_noRoles_isOneGroupOfActiveMembersSortedByName() {
         val owner = AccountId("o")
         val b = AccountId("b")
         val a = AccountId("a")
-        val gone = AccountId("g")
         val members = listOf(
-            SpaceMemberView(b, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),
-            SpaceMemberView(owner, RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE),
-            SpaceMemberView(a, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),
-            SpaceMemberView(gone, RoomMemberRole.ADMIN, RoomMemberStatus.REMOVED),
+            active(b),
+            active(owner, RoomMemberRole.OWNER),
+            active(a, RoomMemberRole.ADMIN),
+            SpaceMemberView(AccountId("g"), RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, emptySet()),
         )
 
-        val groups = spaceMemberGroups(members, mapOf(owner to "Zed", a to "Ann", b to "Bob"))
+        val groups = spaceMemberGroups(members, mapOf(owner to "Zed", a to "Ann", b to "Bob"), emptyList())
 
-        assertEquals(listOf(RoomMemberRole.OWNER, RoomMemberRole.MEMBER), groups.map { it.role })
-        assertEquals(listOf(a, b), groups.last().members.map { it.accountId })
+        assertEquals(1, groups.size)
+        assertNull(groups.single().role)
+        assertEquals(listOf(a, b, owner), groups.single().members.map { it.accountId })
+    }
+
+    @Test
+    fun spaceMemberGroups_hoistedRoles_groupInRoleOrderUnderTheHighestHeld() {
+        val mods = spaceRole("Mods", hoisted = true)
+        val vips = spaceRole("VIPs", hoisted = true)
+        val plain = spaceRole("Plain", hoisted = false)
+        val both = AccountId("both")
+        val vipOnly = AccountId("vip")
+        val plainOnly = AccountId("plain")
+        val nobody = AccountId("nobody")
+        val members = listOf(
+            active(vipOnly, roles = setOf(vips.roleId)),
+            active(both, roles = setOf(vips.roleId, mods.roleId)),
+            active(plainOnly, roles = setOf(plain.roleId)),
+            active(nobody),
+        )
+
+        val groups = spaceMemberGroups(members, emptyMap(), listOf(mods, plain, vips))
+
+        assertEquals(listOf(mods.roleId, vips.roleId, null), groups.map { it.role?.roleId })
+        assertEquals(listOf(both), groups[0].members.map { it.accountId })
+        assertEquals(listOf(vipOnly), groups[1].members.map { it.accountId })
+        assertEquals(setOf(plainOnly, nobody), groups[2].members.map { it.accountId }.toSet())
+    }
+
+    @Test
+    fun spaceMemberGroups_hoistedRoleWithoutActiveHolders_isOmitted() {
+        val mods = spaceRole("Mods", hoisted = true)
+        val banned = SpaceMemberView(AccountId("x"), RoomMemberRole.MEMBER, RoomMemberStatus.BANNED, setOf(mods.roleId))
+
+        val groups = spaceMemberGroups(listOf(banned, active(AccountId("y"))), emptyMap(), listOf(mods))
+
+        assertEquals(listOf<RoleId?>(null), groups.map { it.role?.roleId })
     }
 }

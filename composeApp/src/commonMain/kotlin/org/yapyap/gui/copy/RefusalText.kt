@@ -30,6 +30,7 @@ import yapyap.composeapp.generated.resources.refusal_profile_image_unreadable
 import yapyap.composeapp.generated.resources.refusal_profile_invalid_field_key
 import yapyap.composeapp.generated.resources.refusal_profile_invalid_name
 import yapyap.composeapp.generated.resources.refusal_profile_no_space
+import yapyap.composeapp.generated.resources.refusal_role_not_found
 import yapyap.composeapp.generated.resources.refusal_room_not_found
 import yapyap.composeapp.generated.resources.refusal_room_not_member
 import yapyap.composeapp.generated.resources.refusal_send_failed
@@ -88,6 +89,7 @@ object RefusalText {
         when (r) {
             SpaceEventRefusal.SpaceNotFound -> Res.string.refusal_space_not_found
             SpaceEventRefusal.RoomNotFound -> Res.string.refusal_room_not_found
+            SpaceEventRefusal.RoleNotFound -> Res.string.refusal_role_not_found
             SpaceEventRefusal.NotMember -> Res.string.refusal_space_not_member
             SpaceEventRefusal.Banned -> Res.string.refusal_space_banned
             SpaceEventRefusal.NotAdmin -> Res.string.refusal_not_admin

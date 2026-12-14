@@ -18,7 +18,7 @@ internal class FakeSpaceRepository : SpaceRepository {
     }
 
     override suspend fun catalogOf(spaceId: SpaceId): SpaceCatalog =
-        catalogs[spaceId] ?: SpaceCatalog(emptyMap(), emptyMap(), emptySet(), emptySet())
+        catalogs[spaceId] ?: SpaceCatalog(emptyMap(), emptyMap(), emptySet(), emptySet(), emptyList(), emptyMap())
 
     override suspend fun spacesLinking(roomId: RoomId): List<SpaceId> =
         catalogs.filterValues { roomId in it.links }.keys.toList()

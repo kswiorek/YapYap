@@ -23,7 +23,7 @@ import kotlin.uuid.Uuid
 
 /**
  * A space's catalog as the control room's fold derived it: the rooms it lists with their type, the per-role
- * access of each room, and the rooms whose archive the catalog intends (the desired state, before the link
+ * access of each room, the live custom roles with who holds them, and the rooms whose archive the catalog intends (the desired state, before the link
  * rule and the rooms' own folds are applied).
  */
 internal data class SpaceCatalog(
@@ -32,6 +32,10 @@ internal data class SpaceCatalog(
     val archivedRooms: Set<RoomId>,
     /** Accounts that handed the space over (the link rule's pending-handover case). */
     val formerOwners: Set<AccountId>,
+    /** The live custom roles in creation order; the default role is implicit and never listed. */
+    val roles: List<RoleId>,
+    /** The custom roles each member holds; an account with none has no entry. */
+    val assignments: Map<AccountId, Set<RoleId>>,
 )
 
 /**
@@ -78,7 +82,7 @@ internal class DefaultSpaceRepository(
     private val dbDispatcher: CoroutineDispatcher = databaseDispatcher,
 ) : SpaceRepository {
     /**
-     * Replaces [spaceId]'s catalog (links and per-role access) with [catalog], on the calling database thread and
+     * Replaces [spaceId]'s catalog (links, per-role access, custom roles and their assignments) with [catalog], on the calling database thread and
      * joining the caller's transaction. The writer is the room projector, in the commit of the space's control room.
      */
     fun replaceCatalogNow(spaceId: SpaceId, catalog: SpaceCatalog) {
@@ -87,6 +91,12 @@ internal class DefaultSpaceRepository(
             queries.deleteCatalogLinks(spaceId)
             queries.deleteCatalogAccess(spaceId)
             queries.deleteFormerOwners(spaceId)
+            queries.deleteCatalogRoles(spaceId)
+            queries.deleteCatalogAssignments(spaceId)
+            for (roleId in catalog.roles) queries.insertCatalogRole(spaceId, roleId)
+            for ((account, held) in catalog.assignments) {
+                for (roleId in held) queries.insertCatalogAssignment(spaceId, roleId, account)
+            }
             for (owner in catalog.formerOwners) queries.insertFormerOwner(spaceId, owner)
             for ((roomId, type) in catalog.links) {
                 queries.insertCatalogLink(spaceId, roomId, type, roomId in catalog.archivedRooms)
@@ -116,6 +126,10 @@ internal class DefaultSpaceRepository(
                     .associate { (it.room_id to it.role_id) to AccessBit.setOf(it.bits.toInt()) },
                 archivedRooms = links.filter { it.archived_intent }.mapTo(LinkedHashSet()) { it.room_id },
                 formerOwners = queries.selectFormerOwners(spaceId).executeAsList().toSet(),
+                roles = queries.selectCatalogRoles(spaceId).executeAsList(),
+                assignments = queries.selectCatalogAssignments(spaceId).executeAsList()
+                    .groupBy({ it.account_id }, { it.role_id })
+                    .mapValues { it.value.toSet() },
             )
         }
 

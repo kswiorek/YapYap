@@ -91,6 +91,24 @@ internal open class NoopRoomEventProjector : RoomEventProjector {
     override suspend fun publishSpaceRoomSetting(spaceId: SpaceId, roomId: RoomId, setting: SettingEntry): MessageId =
         error(UNUSED)
 
+    override suspend fun publishRoleCreated(spaceId: SpaceId, roleId: RoleId, entries: List<MetadataEntry>): MessageId =
+        error(UNUSED)
+
+    override suspend fun publishRoleMetadata(
+        spaceId: SpaceId,
+        roleId: RoleId,
+        entries: List<MetadataEntry>
+    ): MessageId =
+        error(UNUSED)
+
+    override suspend fun publishRoleAssign(spaceId: SpaceId, account: AccountId, roleId: RoleId): MessageId =
+        error(UNUSED)
+
+    override suspend fun publishRoleUnassign(spaceId: SpaceId, account: AccountId, roleId: RoleId): MessageId =
+        error(UNUSED)
+
+    override suspend fun publishRoleDeleted(spaceId: SpaceId, roleId: RoleId): MessageId = error(UNUSED)
+
     override suspend fun publishSpaceRoomMetadata(
         spaceId: SpaceId,
         roomId: RoomId,

@@ -1,5 +1,6 @@
 package org.yapyap.gui.state
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,6 +33,7 @@ import org.yapyap.orchestrator.runtime.room.CreateRoomResult
 import org.yapyap.orchestrator.runtime.room.RoomDetails
 import org.yapyap.orchestrator.runtime.room.RoomEventOutcome
 import org.yapyap.orchestrator.runtime.room.RoomService
+import org.yapyap.orchestrator.runtime.space.CreateRoleResult
 import org.yapyap.orchestrator.runtime.space.CreateSpaceResult
 import org.yapyap.orchestrator.runtime.space.CreateSpaceRoomResult
 import org.yapyap.orchestrator.runtime.space.SpaceDetails
@@ -39,6 +41,7 @@ import org.yapyap.orchestrator.runtime.space.SpaceEventOutcome
 import org.yapyap.orchestrator.runtime.space.SpaceEventRefusal
 import org.yapyap.orchestrator.runtime.space.SpaceMemberView
 import org.yapyap.orchestrator.runtime.space.SpaceOfferView
+import org.yapyap.orchestrator.runtime.space.SpaceRoleView
 import org.yapyap.orchestrator.runtime.space.SpaceRoomView
 import org.yapyap.orchestrator.runtime.space.SpaceService
 import org.yapyap.protocol.AccessBit
@@ -55,6 +58,7 @@ import org.yapyap.protocol.SpaceId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -89,6 +93,7 @@ class SpacesControllerTest {
         joinPolicy = joinPolicy,
         localRole = localRole,
         defaultRoleId = RoleId(Uuid.random()),
+        roles = emptyList(),
         metadata = emptyMap(),
         members = members,
         rooms = rooms,
@@ -138,13 +143,72 @@ class SpacesControllerTest {
             dismissed += spaceId to inviter
         }
 
-        override suspend fun setRoomAccess(spaceId: SpaceId, roomId: RoomId, defaultRoleBits: Set<AccessBit>) =
-            error(UNUSED)
+        var roleOutcome: SpaceEventOutcome = SpaceEventOutcome.Published
+        var createRoleResult: CreateRoleResult = CreateRoleResult.Created(RoleId(Uuid.random()))
+        val accessSets = mutableListOf<Triple<RoomId, RoleId, Set<AccessBit>>>()
+        val createdRoles = mutableListOf<Map<String, String>>()
+        val roleMetadataSets = mutableListOf<Pair<RoleId, Map<String, String?>>>()
+        val assigned = mutableListOf<Pair<AccountId, RoleId>>()
+        val unassigned = mutableListOf<Pair<AccountId, RoleId>>()
+        val deletedRoles = mutableListOf<RoleId>()
+
+        /** The names of the role and space writes in the order they arrived. */
+        val calls = mutableListOf<String>()
+
+        /** While set, [setSpaceMetadata] waits for it. */
+        var metadataGate: CompletableDeferred<Unit>? = null
+
+        override suspend fun setRoleAccess(
+            spaceId: SpaceId,
+            roomId: RoomId,
+            roleId: RoleId,
+            bits: Set<AccessBit>,
+        ): SpaceEventOutcome {
+            calls += "access"
+            accessSets += Triple(roomId, roleId, bits)
+            return roleOutcome
+        }
+
+        override suspend fun createRole(spaceId: SpaceId, fields: Map<String, String>): CreateRoleResult {
+            calls += "create"
+            createdRoles += fields
+            return createRoleResult
+        }
+
+        override suspend fun setRoleMetadata(
+            spaceId: SpaceId,
+            roleId: RoleId,
+            fields: Map<String, String?>,
+        ): SpaceEventOutcome {
+            calls += "metadata"
+            roleMetadataSets += roleId to fields
+            return roleOutcome
+        }
+
+        override suspend fun assignRole(spaceId: SpaceId, target: AccountId, roleId: RoleId): SpaceEventOutcome {
+            calls += "assign"
+            assigned += target to roleId
+            return roleOutcome
+        }
+
+        override suspend fun unassignRole(spaceId: SpaceId, target: AccountId, roleId: RoleId): SpaceEventOutcome {
+            calls += "unassign"
+            unassigned += target to roleId
+            return roleOutcome
+        }
+
+        override suspend fun deleteRole(spaceId: SpaceId, roleId: RoleId): SpaceEventOutcome {
+            calls += "delete"
+            deletedRoles += roleId
+            return roleOutcome
+        }
 
         override suspend fun setRoomArchived(spaceId: SpaceId, roomId: RoomId, archived: Boolean) = error(UNUSED)
         override suspend fun setJoinPolicy(spaceId: SpaceId, policy: JoinPolicy) = error(UNUSED)
         override suspend fun setSpaceMetadata(spaceId: SpaceId, fields: Map<String, String?>): SpaceEventOutcome {
+            calls += "space"
             metadataSets += fields
+            metadataGate?.await()
             return metadataOutcome
         }
 
@@ -256,7 +320,7 @@ class SpacesControllerTest {
     }
 
     private suspend fun awaitIdle(controller: SpacesController) {
-        withContext(Dispatchers.Default) { withTimeout(10.seconds) { controller.working.first { !it } } }
+        withContext(Dispatchers.Default) { withTimeout(10.seconds) { controller.busy.first { !it } } }
     }
 
     @Test
@@ -513,45 +577,286 @@ class SpacesControllerTest {
         assertTrue((h.prefs.prefs.value.spaceRail.entries.single() as SpaceRailEntry.Folder).expanded)
     }
 
+    private val defaultRole = RoleId(Uuid.random())
+
+    private fun customRole(
+        order: String?,
+        bits: Map<RoomId, Set<AccessBit>> = emptyMap(),
+        id: RoleId = RoleId(Uuid.random()),
+    ) = SpaceRoleView(id, if (order == null) emptyMap() else mapOf(SpaceRoles.ORDER to order), bits)
+
+    private val all = setOf(AccessBit.READ, AccessBit.WRITE, AccessBit.REACT, AccessBit.PIN)
+
+    /** A space with one text room, an `ACTIVE` member holding every custom role, and the given custom roles. */
+    private fun rolesDetails(vararg custom: SpaceRoleView) = spaceDetails(listOf(roomView(textRoom, "general"))).copy(
+        defaultRoleId = defaultRole,
+        roles = listOf(SpaceRoleView(defaultRole, emptyMap(), mapOf(textRoom to all))) + custom,
+        members = listOf(
+            SpaceMemberView(
+                bob,
+                RoomMemberRole.MEMBER,
+                RoomMemberStatus.ACTIVE,
+                custom.map { it.roleId }.toSet()
+            )
+        ),
+    )
+
+    private suspend fun save(h: Harness, draft: SpaceDraft): Boolean = saveOrStop(h, draft) == null
+
+    /** Saves [draft]; null when everything was written, else the rebased draft the stopped save handed back. */
+    private suspend fun saveOrStop(h: Harness, draft: SpaceDraft): SpaceDraft? {
+        var stopped: SpaceDraft? = null
+        h.controller.saveSpace(draft, onSaved = {}, onStopped = { stopped = it })
+        awaitIdle(h.controller)
+        return stopped
+    }
+
     @Test
-    fun updateSpace_published_sendsTrimmedNameAndDescription() = runTest {
+    fun saveSpace_nothingChanged_writesNothingAndReportsSaved() = runTest {
         val spaces = fakeSpaces(emptyList())
         val h = harness(spaces, emptyList())
-        var done = false
 
-        h.controller.updateSpace(spaceId, " Club ", " Chess night ") { done = true }
-        awaitIdle(h.controller)
+        val saved = save(h, SpaceDraft.of(rolesDetails(customRole("1"))))
 
-        assertEquals(
-            listOf(mapOf<String, String?>("name" to "Club", "description" to "Chess night")),
-            spaces.metadataSets
+        assertTrue(saved)
+        assertTrue(spaces.calls.isEmpty())
+    }
+
+    @Test
+    fun saveSpace_nameAndDescription_sendsOneTrimmedSpaceCall() = runTest {
+        val spaces = fakeSpaces(emptyList())
+        val h = harness(spaces, emptyList())
+        val draft = SpaceDraft.of(rolesDetails()).withName(" Chess ").withDescription(" Night ")
+
+        val saved = save(h, draft)
+
+        assertTrue(saved)
+        assertEquals(listOf(mapOf<String, String?>("name" to "Chess", "description" to "Night")), spaces.metadataSets)
+        assertEquals(listOf("space"), spaces.calls)
+    }
+
+    @Test
+    fun saveSpace_newRole_createsOnceThenUsesTheReturnedIdForAccessAndHolders() = runTest {
+        val spaces = fakeSpaces(emptyList())
+        val real = RoleId(Uuid.random())
+        spaces.createRoleResult = CreateRoleResult.Created(real)
+        val h = harness(spaces, emptyList())
+        val temporary = RoleId(Uuid.random())
+        val draft = SpaceDraft.of(rolesDetails(customRole("V"))).withNewRole(temporary, " Mods ")
+            .coloured(temporary, "#3498DB").withBit(temporary, textRoom, AccessBit.READ, true)
+            .withHolder(temporary, bob, true)
+
+        val saved = save(h, draft)
+
+        assertTrue(saved)
+        val fields = spaces.createdRoles.single()
+        assertEquals("Mods", fields[SpaceRoles.NAME])
+        assertEquals("#3498DB", fields[SpaceRoles.COLOUR])
+        assertTrue(fields.getValue(SpaceRoles.ORDER) < "V")
+        assertEquals(listOf(Triple(textRoom, real, setOf(AccessBit.READ))), spaces.accessSets)
+        assertEquals(listOf(bob to real), spaces.assigned)
+        assertTrue(spaces.roleMetadataSets.isEmpty())
+    }
+
+    @Test
+    fun saveSpace_changedRole_sendsOneMetadataCallWithOnlyTheChangedKeys() = runTest {
+        val spaces = fakeSpaces(emptyList())
+        val h = harness(spaces, emptyList())
+        val mods = customRole("1")
+        val draft = SpaceDraft.of(rolesDetails(mods)).renamed(mods.roleId, "Mods")
+            .coloured(mods.roleId, "#E74C3C").hoisted(mods.roleId, true)
+
+        save(h, draft)
+
+        val expected = mapOf<String, String?>(
+            SpaceRoles.NAME to "Mods",
+            SpaceRoles.COLOUR to "#E74C3C",
+            SpaceRoles.HOIST to "true",
         )
-        assertTrue(done)
+        assertEquals(listOf(mods.roleId to expected), spaces.roleMetadataSets)
     }
 
     @Test
-    fun updateSpace_blankDescription_removesTheEntry() = runTest {
+    fun saveSpace_movedRole_writesOnlyThatRolesOrderKey() = runTest {
         val spaces = fakeSpaces(emptyList())
         val h = harness(spaces, emptyList())
+        val top = customRole("1")
+        val middle = customRole("3")
+        val bottom = customRole("5")
+        val draft = SpaceDraft.of(rolesDetails(bottom, top, middle)).moved(top.roleId, up = false)
 
-        h.controller.updateSpace(spaceId, "Club", "  ") { }
-        awaitIdle(h.controller)
+        save(h, draft)
 
-        assertEquals(listOf(mapOf<String, String?>("name" to "Club", "description" to null)), spaces.metadataSets)
+        val (written, fields) = spaces.roleMetadataSets.single()
+        val key = fields.getValue(SpaceRoles.ORDER)!!
+        assertEquals(top.roleId, written)
+        assertTrue("3" < key && key < "5")
     }
 
     @Test
-    fun updateSpace_refused_toastsTheRefusalText() = runTest {
+    fun saveSpace_changedAccess_writesOnlyTheChangedPair() = runTest {
+        val spaces = fakeSpaces(emptyList())
+        val h = harness(spaces, emptyList())
+        val mods = customRole("1", mapOf(textRoom to setOf(AccessBit.READ)))
+        val draft = SpaceDraft.of(rolesDetails(mods)).withBit(mods.roleId, textRoom, AccessBit.PIN, true)
+
+        save(h, draft)
+
+        val bits = setOf(AccessBit.READ, AccessBit.PIN)
+        assertEquals(listOf(Triple(textRoom, mods.roleId, bits)), spaces.accessSets)
+        assertEquals(listOf("access"), spaces.calls)
+    }
+
+    @Test
+    fun saveSpace_changedHolders_assignsAndUnassignsOnlyTheDifference() = runTest {
+        val spaces = fakeSpaces(emptyList())
+        val h = harness(spaces, emptyList())
+        val mods = customRole("1")
+        val draft = SpaceDraft.of(rolesDetails(mods)).withHolder(mods.roleId, bob, false)
+            .withHolder(mods.roleId, carol, true)
+
+        save(h, draft)
+
+        assertEquals(listOf(bob to mods.roleId), spaces.unassigned)
+        assertEquals(listOf(carol to mods.roleId), spaces.assigned)
+    }
+
+    @Test
+    fun saveSpace_deletedRole_isDeletedWithoutItsOtherChanges() = runTest {
+        val spaces = fakeSpaces(emptyList())
+        val h = harness(spaces, emptyList())
+        val mods = customRole("1")
+        val draft = SpaceDraft.of(rolesDetails(mods)).renamed(mods.roleId, "x")
+            .withBit(mods.roleId, textRoom, AccessBit.READ, true).withoutRole(mods.roleId)
+
+        save(h, draft)
+
+        assertEquals(listOf(mods.roleId), spaces.deletedRoles)
+        assertEquals(listOf("delete"), spaces.calls)
+    }
+
+    @Test
+    fun saveSpace_everyKindOfChange_isWrittenInTheDocumentedOrder() = runTest {
+        val spaces = fakeSpaces(emptyList())
+        val h = harness(spaces, emptyList())
+        val kept = customRole("3")
+        val doomed = customRole("5")
+        val temporary = RoleId(Uuid.random())
+        val draft = SpaceDraft.of(rolesDetails(kept, doomed)).withName("Chess")
+            .withNewRole(temporary, "New").coloured(kept.roleId, "#E74C3C")
+            .withBit(kept.roleId, textRoom, AccessBit.READ, true)
+            .withHolder(kept.roleId, carol, true).withHolder(kept.roleId, bob, false)
+            .withoutRole(doomed.roleId)
+
+        save(h, draft)
+
+        assertEquals(listOf("space", "create", "metadata", "access", "assign", "unassign", "delete"), spaces.calls)
+    }
+
+    @Test
+    fun saveSpace_refusedWrite_stopsAndToastsTheRefusalText() = runTest {
+        val spaces = fakeSpaces(emptyList())
+        spaces.roleOutcome = SpaceEventOutcome.Refused(SpaceEventRefusal.NotAdmin)
+        val h = harness(spaces, emptyList())
+        val mods = customRole("1")
+        val draft = SpaceDraft.of(rolesDetails(mods)).coloured(mods.roleId, "#E74C3C")
+            .withBit(mods.roleId, textRoom, AccessBit.READ, true)
+
+        val saved = save(h, draft)
+
+        assertFalse(saved)
+        assertEquals(listOf("metadata"), spaces.calls)
+        assertEquals(RefusalText.space(SpaceEventRefusal.NotAdmin) to ToastKind.Error, h.toasts.value.single())
+    }
+
+    @Test
+    fun saveSpace_refusedSpaceUpdate_writesNothingElse() = runTest {
         val spaces = fakeSpaces(emptyList())
         spaces.metadataOutcome = SpaceEventOutcome.Refused(SpaceEventRefusal.InvalidName)
         val h = harness(spaces, emptyList())
-        var done = false
+        val mods = customRole("1")
+        val draft = SpaceDraft.of(rolesDetails(mods)).withName("x").coloured(mods.roleId, "#E74C3C")
 
-        h.controller.updateSpace(spaceId, "x", "") { done = true }
-        awaitToast(h)
+        val saved = save(h, draft)
 
-        assertFalse(done)
+        assertFalse(saved)
+        assertEquals(listOf("space"), spaces.calls)
         assertEquals(RefusalText.space(SpaceEventRefusal.InvalidName) to ToastKind.Error, h.toasts.value.single())
+    }
+
+    @Test
+    fun saveSpace_refusedCreate_stopsBeforeAnyOtherWrite() = runTest {
+        val spaces = fakeSpaces(emptyList())
+        spaces.createRoleResult = CreateRoleResult.Refused(SpaceEventRefusal.NotAdmin)
+        val h = harness(spaces, emptyList())
+        val mods = customRole("1")
+        val draft = SpaceDraft.of(rolesDetails(mods)).withNewRole(RoleId(Uuid.random()), "New")
+            .coloured(mods.roleId, "#E74C3C")
+
+        val saved = save(h, draft)
+
+        assertFalse(saved)
+        assertEquals(listOf("create"), spaces.calls)
+        assertEquals(RefusalText.space(SpaceEventRefusal.NotAdmin) to ToastKind.Error, h.toasts.value.single())
+    }
+
+    @Test
+    fun saveSpace_stoppedAfterCreatingARole_savingAgainWritesOnlyTheRestUnderTheCreatedId() = runTest {
+        val spaces = fakeSpaces(emptyList())
+        val real = RoleId(Uuid.random())
+        spaces.createRoleResult = CreateRoleResult.Created(real)
+        spaces.roleOutcome = SpaceEventOutcome.Refused(SpaceEventRefusal.NotAdmin)
+        val h = harness(spaces, emptyList())
+        val temporary = RoleId(Uuid.random())
+        val draft = SpaceDraft.of(rolesDetails()).withName("Chess").withNewRole(temporary, "Mods")
+            .withBit(temporary, textRoom, AccessBit.READ, true).withHolder(temporary, bob, true)
+
+        val rebased = assertNotNull(saveOrStop(h, draft))
+        spaces.roleOutcome = SpaceEventOutcome.Published
+        spaces.calls.clear()
+        val saved = save(h, rebased)
+
+        assertTrue(saved)
+        assertEquals(listOf("access", "assign"), spaces.calls)
+        assertEquals(1, spaces.createdRoles.size)
+        assertEquals(Triple(textRoom, real, setOf(AccessBit.READ)), spaces.accessSets.last())
+        assertEquals(listOf(bob to real), spaces.assigned)
+    }
+
+    @Test
+    fun saveSpace_stoppedPartWay_rebasedDraftStaysDirtyWithOnlyTheUnwrittenChanges() = runTest {
+        val spaces = fakeSpaces(emptyList())
+        spaces.roleOutcome = SpaceEventOutcome.Refused(SpaceEventRefusal.NotAdmin)
+        val h = harness(spaces, emptyList())
+        val mods = customRole("1")
+        val draft = SpaceDraft.of(rolesDetails(mods)).withName("Chess").coloured(mods.roleId, "#E74C3C")
+
+        val rebased = assertNotNull(saveOrStop(h, draft))
+
+        val diff = rebased.diff()
+        assertTrue(diff.space.isEmpty())
+        assertEquals(listOf(RoleUpdate(mods.roleId, mapOf(SpaceRoles.COLOUR to "#E74C3C"))), diff.updated)
+    }
+
+    @Test
+    fun saveSpace_whileRunning_busyIsTrueUntilTheCallsEnd() = runTest {
+        val spaces = fakeSpaces(emptyList())
+        val gate = CompletableDeferred<Unit>()
+        spaces.metadataGate = gate
+        val h = harness(spaces, emptyList())
+        var saved = false
+
+        h.controller.saveSpace(
+            SpaceDraft.of(rolesDetails()).withName("Chess"),
+            onSaved = { saved = true },
+            onStopped = {})
+
+        assertTrue(h.controller.busy.value)
+        assertFalse(saved)
+        gate.complete(Unit)
+        awaitIdle(h.controller)
+        assertTrue(saved)
+        assertFalse(h.controller.busy.value)
     }
 
     private val bob = AccountId("bob")
@@ -568,7 +873,8 @@ class SpacesControllerTest {
         devices = emptyList(),
     )
 
-    private fun member(id: AccountId, status: RoomMemberStatus) = SpaceMemberView(id, RoomMemberRole.MEMBER, status)
+    private fun member(id: AccountId, status: RoomMemberStatus) =
+        SpaceMemberView(id, RoomMemberRole.MEMBER, status, emptySet())
 
     private fun item(
         localRole: RoomMemberRole = RoomMemberRole.ADMIN,

@@ -51,8 +51,8 @@ private val roomRevocationRank = compareBy<RoomReplayResult>(
  * destruction), so the maximal fixpoint is kept. Pure function of the inputs — and non-suspend:
  * the room tier has no crypto oracles.
  *
- * [defaultRoleId] is the space's default role, needed only for `SPACE_CONTROL` rooms (the only
- * role whose access-map entries C1 accepts, I28).
+ * [defaultRoleId] is the space's default role, needed only for `SPACE_CONTROL` rooms: it always exists, and
+ * no event may create, assign or delete it.
  */
 internal fun roomFoldToFixpoint(
     order: List<MessageId>,
@@ -108,7 +108,8 @@ internal fun replayRoomFold(
  * [authorized]: effective admin at position, not sealed by a demotion.
  *
  * The concurrency rule (R3): each event's effect is classified per [AccessKey]. Membership events
- * have a fixed direction (remove and ban narrow, add, invite, join and unban widen). A value-set
+ * have a fixed direction (remove and ban narrow, add, invite, join and unban widen), as do role events
+ * (unassign narrows, assign widens). A value-set
  * (`SetAccess`, `SettingSet`, `SpaceRoomAccessSet`, `SpaceRoomSettingSet`) is a diff against what
  * its author saw — the last write on the key in its ancestry — so a key the author left as it saw
  * it is not touched, and a stale author cannot undo a concurrent change by restating an old value.
@@ -168,6 +169,11 @@ private class RoomFoldWalk(
                 is RoomEventPayload.SpaceRoomAccessSet -> onSpaceRoomAccessSet(node, event)
                 is RoomEventPayload.SpaceRoomSettingSet -> onSpaceRoomSettingSet(node, event)
                 is RoomEventPayload.SpaceRoomMetadataSet -> onSpaceRoomMetadataSet(node, event)
+                is RoomEventPayload.RoleCreated -> onRoleCreated(node, event)
+                is RoomEventPayload.RoleMetadataSet -> onRoleMetadataSet(node, event)
+                is RoomEventPayload.RoleAssign -> onRoleAssign(node, event)
+                is RoomEventPayload.RoleUnassign -> onRoleUnassign(node, event)
+                is RoomEventPayload.RoleDeleted -> onRoleDeleted(node, event)
                 is RoomEventPayload.Unknown ->
                     error("fold invariant violated: an unknown event is UNSUPPORTED, never in the fold set")
             }
@@ -480,8 +486,7 @@ private class RoomFoldWalk(
 
     private fun onSpaceRoomAccessSet(node: RoomFoldNode, event: RoomEventPayload.SpaceRoomAccessSet) {
         val builder = space ?: return
-        // C1 knows only the default role (I28).
-        if (!authorized(node, event) || event.roleId != defaultRoleId) return
+        if (!authorized(node, event) || !roleExists(builder, event.roleId)) return
         val entry = event.roomId to event.roleId
         val wanted = event.bits.known
         var bits = builder.access[entry].orEmpty()
@@ -513,6 +518,71 @@ private class RoomFoldWalk(
     }
 
     // ------------------------------------------------------------------
+    // Roles (control room only)
+    // ------------------------------------------------------------------
+
+    /** The default role, or a custom role created and not deleted. */
+    private fun roleExists(builder: SpaceBuilder, roleId: RoleId): Boolean =
+        roleId == defaultRoleId || roleId in builder.roles
+
+    private fun onRoleCreated(node: RoomFoldNode, event: RoomEventPayload.RoleCreated) {
+        val builder = space ?: return
+        val roleId = event.roleId
+        if (!authorized(node, event) || entriesHaveShapeProblems(event.entries)) return
+        if (roleId == defaultRoleId || roleId in builder.roles || roleId in builder.deletedRoles) return
+        builder.roles += roleId
+        applyEntryDiff(builder.roleMetadata.getOrPut(roleId) { LinkedHashMap() }, event.entries)
+    }
+
+    private fun onRoleMetadataSet(node: RoomFoldNode, event: RoomEventPayload.RoleMetadataSet) {
+        val builder = space ?: return
+        if (!authorized(node, event) || entriesHaveShapeProblems(event.entries) || !roleExists(
+                builder,
+                event.roleId
+            )
+        ) return
+        applyEntryDiff(builder.roleMetadata.getOrPut(event.roleId) { LinkedHashMap() }, event.entries)
+    }
+
+    private fun onRoleAssign(node: RoomFoldNode, event: RoomEventPayload.RoleAssign) {
+        val builder = space ?: return
+        if (!authorized(node, event) || event.roleId !in builder.roles) return
+        if (members[event.account]?.status != RoomMemberStatus.ACTIVE) return
+        if (voidedWidening(AccessKey.RoleAssignment(event.account, event.roleId), node.id)) return
+        builder.assignments.getOrPut(event.account) { LinkedHashSet() } += event.roleId
+    }
+
+    /** Narrows unconditionally, even when nothing is assigned yet, so a concurrent assign is void whatever the order. */
+    private fun onRoleUnassign(node: RoomFoldNode, event: RoomEventPayload.RoleUnassign) {
+        val builder = space ?: return
+        if (!authorized(node, event) || event.roleId !in builder.roles) return
+        recordNarrowing(AccessKey.RoleAssignment(event.account, event.roleId), node.id)
+        builder.assignments[event.account]?.remove(event.roleId)
+    }
+
+    private fun onRoleDeleted(node: RoomFoldNode, event: RoomEventPayload.RoleDeleted) {
+        val builder = space ?: return
+        val roleId = event.roleId
+        if (!authorized(node, event) || roleId !in builder.roles) return
+        builder.roles -= roleId
+        builder.deletedRoles += roleId
+        builder.roleMetadata.remove(roleId)
+        builder.assignments.values.forEach { it -= roleId }
+        builder.access.keys.removeAll { (_, accessRole) -> accessRole == roleId }
+    }
+
+    /**
+     * An account leaving `ACTIVE` in the control room (removal, ban, handover) loses its custom roles. The
+     * departure narrows every live role's assignment key, so an assign concurrent with it cannot land on the
+     * account once it rejoins: a rejoined member starts with none.
+     */
+    private fun dropAssignments(account: AccountId, id: MessageId) {
+        val builder = space ?: return
+        builder.assignments.remove(account)
+        for (roleId in builder.roles) recordNarrowing(AccessKey.RoleAssignment(account, roleId), id)
+    }
+
+    // ------------------------------------------------------------------
     // Pins
     // ------------------------------------------------------------------
 
@@ -540,6 +610,9 @@ private class RoomFoldWalk(
         cause: MessageId? = null,
     ) {
         val previous = members[account]
+        if (previous?.status == RoomMemberStatus.ACTIVE && status != RoomMemberStatus.ACTIVE && removalNodeId != null) {
+            dropAssignments(account, removalNodeId)
+        }
         val keepsExtra = status == RoomMemberStatus.ACTIVE && previous?.status == RoomMemberStatus.ACTIVE
         val extra = if (keepsExtra) previous.extraBits else emptySet()
         // Only a removal or ban of an ACTIVE member drops extra bits, and both carry their node as the boundary.
@@ -683,7 +756,17 @@ private class RoomFoldWalk(
     }
 
     private fun hasShapeProblems(entries: List<MetadataEntry>, media: List<MediaEntry>): Boolean =
-        entries.hasEntryShapeProblems(allowNullValues = true) || media.hasMediaShapeProblems(allowNullRefs = true)
+        entriesHaveShapeProblems(entries) || media.hasMediaShapeProblems(allowNullRefs = true)
+
+    private fun entriesHaveShapeProblems(entries: List<MetadataEntry>): Boolean =
+        entries.hasEntryShapeProblems(allowNullValues = true)
+
+    private fun applyEntryDiff(metadata: MutableMap<String, String>, entries: List<MetadataEntry>) {
+        for (entry in entries) {
+            val value = entry.value
+            if (value == null) metadata.remove(entry.key) else metadata[entry.key] = value
+        }
+    }
 
     private fun applyMetadataDiff(
         metadata: MutableMap<String, String>,
@@ -691,10 +774,7 @@ private class RoomFoldWalk(
         entries: List<MetadataEntry>,
         media: List<MediaEntry>,
     ) {
-        for (entry in entries) {
-            val value = entry.value
-            if (value == null) metadata.remove(entry.key) else metadata[entry.key] = value
-        }
+        applyEntryDiff(metadata, entries)
         for (entry in media) {
             val ref = entry.ref
             if (ref == null) mediaRefs.remove(entry.key) else mediaRefs[entry.key] = ref
@@ -712,6 +792,12 @@ private class SpaceBuilder {
     val roomMetadata = LinkedHashMap<RoomId, MutableMap<String, String>>()
     val roomMedia = LinkedHashMap<RoomId, MutableMap<String, MediaRef>>()
     val formerOwners = LinkedHashSet<AccountId>()
+    val roles = LinkedHashSet<RoleId>()
+
+    /** Deleted roles are final: their ids are never created or referenced again. Not part of the output. */
+    val deletedRoles = HashSet<RoleId>()
+    val assignments = LinkedHashMap<AccountId, MutableSet<RoleId>>()
+    val roleMetadata = LinkedHashMap<RoleId, MutableMap<String, String>>()
 
     fun build(): SpaceState = SpaceState(
         metadata = metadata,
@@ -722,6 +808,9 @@ private class SpaceBuilder {
         roomMetadata = roomMetadata.filterValues { it.isNotEmpty() },
         roomMedia = roomMedia.filterValues { it.isNotEmpty() },
         formerOwners = formerOwners,
+        roles = roles.toList(),
+        assignments = assignments.filterValues { it.isNotEmpty() },
+        roleMetadata = roleMetadata.filterValues { it.isNotEmpty() },
     )
 }
 

@@ -2,7 +2,6 @@ package org.yapyap.wiring
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.map
@@ -362,21 +361,7 @@ internal class NodeGraph(
         config = config.orchestratorConfig,
     )
 
-    // Room plane: sole writer of chain-derived room state (membership, access, space catalogs). Its change
-    // stream is built first because the sync coordinator it publishes through also consumes it.
-    private val roomStateChanges = MutableSharedFlow<RoomStateChange>(extraBufferCapacity = 64)
-
-    private val syncCoordinator = DefaultSyncCoordinator(
-        pipeline = pipeline,
-        roomRepository = roomRepository,
-        messageRepository = messageRepository,
-        pendingSyncRepository = pendingSyncRepository,
-        messageCarrier = router.messages,
-        roomChanges = roomStateChanges,
-        identityChanges = globalEventProjector.stateChanges,
-        orchestratorConfig = config.orchestratorConfig,
-    )
-
+    // Room plane: sole writer of chain-derived room state (membership, access, space catalogs).
     private val roomFoldStore = DefaultRoomFoldStore(
         database = database,
         rooms = roomRepository,
@@ -396,10 +381,19 @@ internal class NodeGraph(
         localIdentity = localIdentity,
         cryptoProvider = crypto,
         messageCarrier = router.messages,
-        syncCoordinator = syncCoordinator,
         mediaPush = mediaPush,
         config = config.orchestratorConfig,
-        changeStream = roomStateChanges,
+    )
+
+    private val syncCoordinator = DefaultSyncCoordinator(
+        pipeline = pipeline,
+        roomRepository = roomRepository,
+        messageRepository = messageRepository,
+        pendingSyncRepository = pendingSyncRepository,
+        messageCarrier = router.messages,
+        roomChanges = roomEventProjector.stateChanges,
+        identityChanges = globalEventProjector.stateChanges,
+        orchestratorConfig = config.orchestratorConfig,
     )
 
     // File pull trigger: when to ask for a file, through the router's file carrier.

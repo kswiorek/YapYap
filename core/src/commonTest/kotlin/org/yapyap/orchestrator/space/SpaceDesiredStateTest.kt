@@ -63,6 +63,8 @@ private fun control(
     archivedRooms: Set<RoomId> = emptySet(),
     formerOwners: Set<AccountId> = emptySet(),
     settings: RoomSettings = settings(),
+    roleAccess: Map<RoleId, Set<AccessBit>> = emptyMap(),
+    assignments: Map<AccountId, Set<RoleId>> = emptyMap(),
 ) = ControlView(
     spaceId = SPACE,
     defaultRoleId = ROLE,
@@ -70,9 +72,12 @@ private fun control(
     settings = settings,
     catalog = SpaceCatalog(
         links = links,
-        access = if (access == null) emptyMap() else mapOf((ROOM_ID to ROLE) to access),
+        access = (if (access == null) emptyMap() else mapOf((ROOM_ID to ROLE) to access)) +
+                roleAccess.mapKeys { (roleId, _) -> ROOM_ID to roleId },
         archivedRooms = archivedRooms,
         formerOwners = formerOwners,
+        roles = roleAccess.keys.toList(),
+        assignments = assignments,
     ),
 )
 
@@ -205,6 +210,90 @@ class SpaceDesiredStateTest {
                 SpaceDesiredState.desiredRoom(control(ownerRow(), case.controlRow, access = case.access), room())
             assertEquals(case.expected, result.members[ALICE], case.name)
         }
+    }
+
+    @Test
+    fun desiredRoom_roleReadingTheRoom_putsItsHoldersInWithTheRolesGrantableBits() {
+        val staff = RoleId(Uuid.random())
+        val view = control(
+            ownerRow(), row(ALICE), row(BOB),
+            access = null,
+            roleAccess = mapOf(staff to setOf(AccessBit.READ, AccessBit.WRITE, AccessBit.PIN)),
+            assignments = mapOf(ALICE to setOf(staff)),
+        )
+
+        val result = SpaceDesiredState.desiredRoom(view, room())
+
+        assertEquals(
+            want(RoomMemberStatus.ACTIVE, extraBits = setOf(AccessBit.WRITE, AccessBit.PIN)),
+            result.members[ALICE]
+        )
+        assertEquals(null, result.members[BOB])
+    }
+
+    @Test
+    fun desiredRoom_defaultReadsAndRoleAddsBits_unionOfHeldRolesWithoutRead() {
+        val writers = RoleId(Uuid.random())
+        val reactors = RoleId(Uuid.random())
+        val view = control(
+            ownerRow(), row(ALICE),
+            access = setOf(AccessBit.READ),
+            roleAccess = mapOf(writers to setOf(AccessBit.WRITE), reactors to setOf(AccessBit.REACT, AccessBit.READ)),
+            assignments = mapOf(ALICE to setOf(writers, reactors)),
+        )
+
+        assertEquals(
+            want(RoomMemberStatus.ACTIVE, extraBits = setOf(AccessBit.WRITE, AccessBit.REACT)),
+            SpaceDesiredState.desiredRoom(view, room()).members[ALICE],
+        )
+    }
+
+    @Test
+    fun desiredRoom_roleBitsWithoutRead_neverPutAnAccountInTheRoom() {
+        val writers = RoleId(Uuid.random())
+        val view = control(
+            ownerRow(), row(ALICE),
+            access = null,
+            roleAccess = mapOf(writers to setOf(AccessBit.WRITE)),
+            assignments = mapOf(ALICE to setOf(writers)),
+        )
+
+        assertEquals(null, SpaceDesiredState.desiredRoom(view, room()).members[ALICE])
+    }
+
+    @Test
+    fun desiredRoom_adminsAndInvitees_ignoreCustomRoles() {
+        val staff = RoleId(Uuid.random())
+        val view = control(
+            ownerRow(), adminRow(), row(ALICE, RoomMemberStatus.INVITED),
+            access = null,
+            roleAccess = mapOf(staff to setOf(AccessBit.READ, AccessBit.WRITE)),
+            assignments = mapOf(ADMIN to setOf(staff), ALICE to setOf(staff)),
+        )
+
+        val result = SpaceDesiredState.desiredRoom(view, room())
+
+        assertEquals(want(RoomMemberStatus.ACTIVE, admin = true), result.members[ADMIN])
+        assertEquals(null, result.members[ALICE])
+    }
+
+    @Test
+    fun desiredRoom_unassignedOrDeletedRole_narrowsTheMember() {
+        val staff = RoleId(Uuid.random())
+        val bits = setOf(AccessBit.READ, AccessBit.WRITE)
+        val assigned = control(
+            ownerRow(), row(ALICE), access = null,
+            roleAccess = mapOf(staff to bits), assignments = mapOf(ALICE to setOf(staff)),
+        )
+        val unassigned = control(ownerRow(), row(ALICE), access = null, roleAccess = mapOf(staff to bits))
+        val deleted = control(ownerRow(), row(ALICE), access = null)
+
+        assertEquals(
+            want(RoomMemberStatus.ACTIVE, extraBits = setOf(AccessBit.WRITE)),
+            SpaceDesiredState.desiredRoom(assigned, room()).members[ALICE],
+        )
+        assertEquals(null, SpaceDesiredState.desiredRoom(unassigned, room()).members[ALICE])
+        assertEquals(null, SpaceDesiredState.desiredRoom(deleted, room()).members[ALICE])
     }
 
     @Test

@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.JoinPolicy
+import org.yapyap.protocol.RoleId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
@@ -38,11 +39,39 @@ public interface SpaceService {
         defaultRoleBits: Set<AccessBit>,
     ): CreateSpaceRoomResult
 
-    public suspend fun setRoomAccess(
+    /**
+     * Sets the bits [roleId] holds on [roomId] (admin), the default role or a live custom role. A role reading the
+     * room (`READ`) puts its holders in it; the bits beyond `READ` become the holders' extra bits. A role without
+     * `READ` leaves the room to its other readers. Refuses with [SpaceEventRefusal.RoleNotFound] for an unknown role.
+     */
+    public suspend fun setRoleAccess(
         spaceId: SpaceId,
         roomId: RoomId,
-        defaultRoleBits: Set<AccessBit>
+        roleId: RoleId,
+        bits: Set<AccessBit>,
     ): SpaceEventOutcome
+
+    /** Creates a custom role (admin) with the text metadata [fields] (`name`, `colour`, `order`, `hoist`, ...); it holds no bits yet. */
+    public suspend fun createRole(spaceId: SpaceId, fields: Map<String, String>): CreateRoleResult
+
+    /** Sets or, with a null value, removes text metadata keys of [roleId] (admin), the default role included; other keys stay. */
+    public suspend fun setRoleMetadata(
+        spaceId: SpaceId,
+        roleId: RoleId,
+        fields: Map<String, String?>
+    ): SpaceEventOutcome
+
+    /**
+     * Gives [target] the custom role [roleId] (admin). The target must be an `ACTIVE` member not holding it; the
+     * default role is implicit and never assigned. The role's access to the rooms follows.
+     */
+    public suspend fun assignRole(spaceId: SpaceId, target: AccountId, roleId: RoleId): SpaceEventOutcome
+
+    /** Takes the custom role [roleId] from [target] (admin), who must hold it. */
+    public suspend fun unassignRole(spaceId: SpaceId, target: AccountId, roleId: RoleId): SpaceEventOutcome
+
+    /** Deletes the custom role [roleId] for good (admin): its holders and its access to every room go with it. The default role cannot be deleted. */
+    public suspend fun deleteRole(spaceId: SpaceId, roleId: RoleId): SpaceEventOutcome
 
     public suspend fun setRoomArchived(spaceId: SpaceId, roomId: RoomId, archived: Boolean): SpaceEventOutcome
     public suspend fun setJoinPolicy(spaceId: SpaceId, policy: JoinPolicy): SpaceEventOutcome

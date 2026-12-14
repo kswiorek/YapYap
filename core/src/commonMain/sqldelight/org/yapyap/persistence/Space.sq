@@ -31,6 +31,22 @@ CREATE TABLE space_room_access (
     PRIMARY KEY (space_id, room_id, role_id)
 );
 
+-- The catalog's live custom roles (the default role is implicit and never stored). Read back in insertion order,
+-- which is the fold's creation order.
+CREATE TABLE space_roles (
+    space_id TEXT AS SpaceId NOT NULL,
+    role_id TEXT AS RoleId NOT NULL,
+    PRIMARY KEY (space_id, role_id)
+);
+
+-- The custom roles each member holds.
+CREATE TABLE role_assignments (
+    space_id TEXT AS SpaceId NOT NULL,
+    role_id TEXT AS RoleId NOT NULL,
+    account_id TEXT AS AccountId NOT NULL,
+    PRIMARY KEY (space_id, role_id, account_id)
+);
+
 -- Accounts that handed the space over (the link rule's pending-handover case, spaces.md §C.6).
 CREATE TABLE space_former_owners (
     space_id TEXT AS SpaceId NOT NULL,
@@ -72,6 +88,24 @@ DELETE FROM space_room_access WHERE space_id = :spaceId;
 insertCatalogAccess:
 INSERT INTO space_room_access (space_id, room_id, role_id, bits)
 VALUES (:spaceId, :roomId, :roleId, :bits);
+
+deleteCatalogRoles:
+DELETE FROM space_roles WHERE space_id = :spaceId;
+
+insertCatalogRole:
+INSERT INTO space_roles (space_id, role_id) VALUES (:spaceId, :roleId);
+
+deleteCatalogAssignments:
+DELETE FROM role_assignments WHERE space_id = :spaceId;
+
+insertCatalogAssignment:
+INSERT INTO role_assignments (space_id, role_id, account_id) VALUES (:spaceId, :roleId, :accountId);
+
+selectCatalogRoles:
+SELECT role_id FROM space_roles WHERE space_id = :spaceId ORDER BY rowid;
+
+selectCatalogAssignments:
+SELECT role_id, account_id FROM role_assignments WHERE space_id = :spaceId ORDER BY rowid;
 
 selectCatalogLinks:
 SELECT room_id, room_type, archived_intent FROM space_rooms WHERE space_id = :spaceId;

@@ -49,6 +49,8 @@ internal class MessageContext(
     val timestamps24h: Boolean,
     val quoteOf: (MessageId) -> Quote,
     val surface: MessageSurface = MessageSurface.Chat,
+    /** The colour a space's roles give an author's name; authors without one keep the default. */
+    val nameColours: Map<AccountId, Color> = emptyMap(),
     /** The words of the search whose result is drawn; marked in the text and file names. */
     val highlight: SearchTerms? = null,
     /** The message a jump just landed on: its row is tinted until the owner clears it. */

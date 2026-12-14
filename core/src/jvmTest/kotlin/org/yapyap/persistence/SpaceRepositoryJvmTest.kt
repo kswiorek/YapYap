@@ -249,7 +249,7 @@ class SpaceRepositoryJvmTest {
     }
 
     @Test
-    fun replaceCatalog_secondReplace_swapsLinksAccessAndFormerOwners() = runTest {
+    fun replaceCatalog_secondReplace_swapsLinksAccessFormerOwnersRolesAndAssignments() = runTest {
         connection = openMemoryDatabase()
         val spaces = DefaultSpaceRepository(connection!!.database)
         val space = newSpace()
@@ -257,6 +257,8 @@ class SpaceRepositoryJvmTest {
         val roomA = newRoom()
         val roomB = newRoom()
         val role = RoleId(Uuid.random())
+        val staff = RoleId(Uuid.random())
+        val mods = RoleId(Uuid.random())
         val first = SpaceCatalog(
             links = mapOf(roomA to RoomType.TEXT_CHANNEL, roomB to RoomType.VOICE_CHANNEL),
             access = mapOf(
@@ -265,18 +267,37 @@ class SpaceRepositoryJvmTest {
             ),
             archivedRooms = setOf(roomB),
             formerOwners = setOf(AccountId("old-owner")),
+            roles = listOf(staff, mods),
+            assignments = mapOf(
+                AccountId("alice") to setOf(staff, mods),
+                AccountId("bob") to setOf(mods),
+            ),
         )
         spaces.replaceCatalogNow(space, first)
         spaces.replaceCatalogNow(
             other,
-            SpaceCatalog(mapOf(roomA to RoomType.TEXT_CHANNEL), emptyMap(), emptySet(), emptySet())
+            SpaceCatalog(
+                mapOf(roomA to RoomType.TEXT_CHANNEL),
+                emptyMap(),
+                emptySet(),
+                emptySet(),
+                emptyList(),
+                emptyMap()
+            )
         )
 
         assertEquals(first, spaces.catalogOf(space))
         assertEquals(setOf(space, other), spaces.spacesLinking(roomA).toSet())
         assertEquals(listOf(space), spaces.spacesLinking(roomB))
 
-        val second = SpaceCatalog(mapOf(roomA to RoomType.TEXT_CHANNEL), emptyMap(), emptySet(), emptySet())
+        val second = SpaceCatalog(
+            mapOf(roomA to RoomType.TEXT_CHANNEL),
+            emptyMap(),
+            emptySet(),
+            emptySet(),
+            emptyList(),
+            emptyMap()
+        )
         spaces.replaceCatalogNow(space, second)
 
         assertEquals(second, spaces.catalogOf(space))
@@ -289,7 +310,10 @@ class SpaceRepositoryJvmTest {
         connection = openMemoryDatabase()
         val spaces = DefaultSpaceRepository(connection!!.database)
 
-        assertEquals(SpaceCatalog(emptyMap(), emptyMap(), emptySet(), emptySet()), spaces.catalogOf(newSpace()))
+        assertEquals(
+            SpaceCatalog(emptyMap(), emptyMap(), emptySet(), emptySet(), emptyList(), emptyMap()),
+            spaces.catalogOf(newSpace())
+        )
     }
 
     private fun offer(space: SpaceId, inviter: String, at: Long) = StoredSpaceOffer(

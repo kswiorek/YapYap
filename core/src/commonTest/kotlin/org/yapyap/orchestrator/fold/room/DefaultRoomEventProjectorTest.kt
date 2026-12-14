@@ -26,7 +26,6 @@ import org.yapyap.orchestrator.store.Room
 import org.yapyap.orchestrator.store.RoomMember
 import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.orchestrator.store.RoomSettings
-import org.yapyap.orchestrator.sync.SyncCoordinator
 import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccessBits
 import org.yapyap.protocol.AccountId
@@ -35,6 +34,7 @@ import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.RoleId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
@@ -221,35 +221,6 @@ private class FakeRouter : NoopMessageCarrier() {
     }
 }
 
-/** Records the sync rows the projector asks for. */
-private class RecordingSyncCoordinator : SyncCoordinator {
-    data class Request(
-        val roomId: RoomId,
-        val tips: List<MessageId>,
-        val senderAccount: AccountId?,
-        val candidates: Set<AccountId>
-    )
-
-    val requests = mutableListOf<Request>()
-    val joinRequests = mutableListOf<Request>()
-
-    override fun start(scope: CoroutineScope) = Unit
-    override suspend fun stop() = Unit
-    override suspend fun refreshCandidatesFor(roomId: RoomId) = Unit
-    override suspend fun requestFrontierSync(
-        roomId: RoomId,
-        tips: List<MessageId>,
-        senderAccount: AccountId?,
-        candidates: Set<AccountId>,
-    ) {
-        requests += Request(roomId, tips, senderAccount, candidates)
-    }
-
-    override suspend fun requestJoinSync(roomId: RoomId, parents: List<MessageId>, candidates: Set<AccountId>) {
-        joinRequests += Request(roomId, parents, null, candidates)
-    }
-}
-
 /**
  * Engine double that stores what the projector appends into [messages], authored by [ROwner]: chained nodes
  * hang off the room frontier, a join keeps the parents it is given and is stored as an orphan.
@@ -320,7 +291,6 @@ private class Harness {
     val dagEngine = StoringDagEngine(messageRepo)
     val spaceRepo = FakeSpaceRepository()
     val metadataRepo = FakeMetadataRepository()
-    val sync = RecordingSyncCoordinator()
     val attachments = RecordingOutgoingAttachments()
     val localIdentity = FakeIdentityResolver(ROwner, RDevice)
     val globalProjector = FakeGlobalEventProjector()
@@ -337,7 +307,6 @@ private class Harness {
         localIdentity = localIdentity,
         cryptoProvider = DefaultCryptoProvider(),
         messageCarrier = router,
-        syncCoordinator = sync,
         mediaPush = MediaPush(attachments, roomRepo, localIdentity),
         config = MutableStateFlow(OrchestratorConfig()),
     )
@@ -845,7 +814,7 @@ class DefaultRoomEventProjectorTest {
     }
 
     @Test
-    fun publishMemberJoin_pushesToCandidatesAndAsksTheHistoryAtOnce() = runTest {
+    fun publishMemberJoin_pushesTheNodeToTheCandidatesAsAnOrphan() = runTest {
         val h = Harness()
         h.known(ROwner, RAdmin, RMember)
         val room = RoomId(Uuid.random())
@@ -861,17 +830,12 @@ class DefaultRoomEventProjectorTest {
             setOf(RAdmin, RMember),
             h.router.sent.filter { it.second.messageId == id }.map { it.first }.toSet()
         )
-        assertEquals(
-            listOf(RecordingSyncCoordinator.Request(room, parents, null, setOf(RAdmin, RMember))),
-            h.sync.joinRequests,
-        )
-        assertTrue(h.sync.requests.isEmpty())
         // The orphan has no genesis: nothing is committed.
         assertNull(h.roomRepo.rooms[room]?.takeIf { it.type != RoomType.UNKNOWN })
     }
 
     @Test
-    fun publishControlJoin_pushesToCandidatesAndLeavesTheSyncAsBackup() = runTest {
+    fun publishControlJoin_pushesTheNodeToTheCandidates() = runTest {
         val h = Harness()
         h.known(ROwner, RAdmin, RMember)
         val space = SpaceId(RoomId(Uuid.random()))
@@ -881,11 +845,6 @@ class DefaultRoomEventProjectorTest {
         val id = h.projector.publishControlJoin(space, parents, setOf(RAdmin))
 
         assertEquals(setOf(RAdmin), h.router.sent.filter { it.second.messageId == id }.map { it.first }.toSet())
-        assertEquals(
-            listOf(RecordingSyncCoordinator.Request(space.roomId, parents, null, setOf(RAdmin))),
-            h.sync.requests
-        )
-        assertTrue(h.sync.joinRequests.isEmpty())
     }
 
     private fun avatar(name: String) = MediaEntry(
@@ -954,6 +913,46 @@ class DefaultRoomEventProjectorTest {
         h.projector.publishSpaceMetadata(spaceId, listOf(MetadataEntry("topic", null)), emptyList())
         assertEquals(listOf("name"), h.metadataRepo.entriesOf(MetadataSubject.Space(spaceId)).map { it.key })
         assertTrue(h.seen.contains(RoomStateChange.SpaceChanged(spaceId)))
+    }
+
+    @Test
+    fun controlRoom_commitsRolesAssignmentsAndRoleMetadata_andDropsADeletedRolesMetadata() = runTest {
+        val h = Harness()
+        val space = RoomId(Uuid.random())
+        val role = RoleId(Uuid.random())
+        h.roomRepo.ensureRoomExists(space, RoomType.UNKNOWN, "")
+        h.known(ROwner)
+        val genesis = h.roomEvent(
+            space, ROwner, emptyList(),
+            RoomEventPayload.RoomCreated(emptyList(), "space", RoomType.SPACE_CONTROL, null),
+        )
+        h.store(genesis)
+        val created = h.roomEvent(
+            space, ROwner, listOf(genesis.messageId),
+            RoomEventPayload.RoleCreated(role, listOf(MetadataEntry(MetadataBounds.NAME_KEY, "Staff"))),
+        )
+        h.store(created)
+        h.store(
+            h.roomEvent(space, ROwner, listOf(created.messageId), RoomEventPayload.RoleAssign(ROwner, role)),
+        )
+        h.startIn(backgroundScope)
+        runCurrent()
+
+        val spaceId = SpaceId(space)
+        val catalog = h.spaceRepo.catalogs.getValue(spaceId)
+        assertEquals(listOf(role), catalog.roles)
+        assertEquals(mapOf(ROwner to setOf(role)), catalog.assignments)
+        assertEquals(
+            listOf(MetadataEntry(MetadataBounds.NAME_KEY, "Staff")),
+            h.metadataRepo.entriesOf(MetadataSubject.Role(role)),
+        )
+
+        h.projector.publishRoleDeleted(spaceId, role)
+
+        val after = h.spaceRepo.catalogs.getValue(spaceId)
+        assertEquals(emptyList(), after.roles)
+        assertEquals(emptyMap(), after.assignments)
+        assertEquals(emptyList(), h.metadataRepo.entriesOf(MetadataSubject.Role(role)))
     }
 
     @Test

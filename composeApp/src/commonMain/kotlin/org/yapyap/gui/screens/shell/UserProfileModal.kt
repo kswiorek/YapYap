@@ -22,21 +22,35 @@ import org.yapyap.gui.components.YapDialogCard
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.orchestrator.runtime.identity.AccountView
+import org.yapyap.orchestrator.runtime.space.SpaceRoleView
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.desc_close
 import yapyap.composeapp.generated.resources.profile_editor_title
 
 private val PROFILE_MAX_WIDTH = 440.dp
 
-/** [account]'s profile as a modal; the local account also gets a button that switches to the editor via [onEdit]. */
+/**
+ * [account]'s profile as a modal; the local account also gets a button that switches to the editor via [onEdit].
+ * [roles] are the custom roles the account holds in the space the profile was opened from, shown as chips.
+ */
 @Composable
-fun UserProfileModal(account: AccountView, isLocal: Boolean, onEdit: () -> Unit, onDismiss: () -> Unit) {
+fun UserProfileModal(
+    account: AccountView,
+    isLocal: Boolean,
+    onEdit: () -> Unit,
+    onDismiss: () -> Unit,
+    roles: List<SpaceRoleView> = emptyList(),
+) {
     ScrimOverlay(onDismiss = onDismiss, maxContentWidth = PROFILE_MAX_WIDTH) {
         YapDialogCard(Modifier.heightIn(max = 640.dp)) {
             Box {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     ProfileHeader(account, ringColor = yapColors.bgSurface)
                     ProfileDetails(account, Modifier.padding(top = 8.dp))
+                    if (roles.isNotEmpty()) SpaceRoleChips(
+                        roles,
+                        Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp)
+                    )
                     if (isLocal) {
                         YapButton(
                             stringResource(Res.string.profile_editor_title),

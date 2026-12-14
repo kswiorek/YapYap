@@ -81,6 +81,7 @@ class DatabaseInitializerJvmTest {
         assertFalse(tableExists("spaces"))
         for (table in listOf(
             "room_access_boundaries", "space_rooms", "space_room_access", "space_former_owners", "space_offers",
+            "space_roles", "role_assignments",
         )) {
             assertTrue(tableExists(table), table)
         }
@@ -107,10 +108,11 @@ class DatabaseInitializerJvmTest {
         assertEquals(YapYapDatabase.Schema.version, longPragma("user_version"))
     }
 
-    /** Undoes migration 4 on a current store: the space tables go, the legacy `spaces` table comes back. */
+    /** Undoes migrations 4 and 5 on a current store: the space tables go, the legacy `spaces` table comes back. */
     private fun revertSpaceSchema() {
         for (table in listOf(
             "room_access_boundaries", "space_rooms", "space_room_access", "space_former_owners", "space_offers",
+            "space_roles", "role_assignments",
         )) {
             exec("DROP TABLE $table")
         }

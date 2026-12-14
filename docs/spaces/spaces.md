@@ -422,7 +422,7 @@ each room's archive intent — so a stale admin cannot re-widen policy either.
 |------------------------|--------------------------------------------|-----------------------------------------------------------------------------|
 | `SpaceMetadataSet`     | text entries, media entries (diff)         | fold-opaque (name, avatar, …)                                               |
 | `SpaceRoomLink`        | roomId, room type                          | catalog entry; a link is permanent (archive is the strongest act on a room) |
-| `SpaceRoomAccessSet`   | roomId, roleId, bits                       | one access-map key; in C1 only the default role exists                      |
+| `SpaceRoomAccessSet`   | roomId, roleId, bits                       | one access-map key; the default role or a live custom role                  |
 | `SpaceRoomSettingSet`  | roomId, key (`archived`), value?           | the room's archive intent                                                   |
 | `SpaceRoomMetadataSet` | roomId, text entries, media entries (diff) | fold-opaque (name, category, ordering, tags, hidden-roles list, …)          |
 | role kinds (C2)        | §C.7                                       |                                                                             |
@@ -483,9 +483,10 @@ the space admins and invites for the `INVITED`. A room not yet linked is invisib
 The control-room write comes first in every case, so after a crash the reconciler knows from
 the directory what is left to do.
 
-**Discovery follows the existing room rules (R10).** An admin's `MemberAdd` already pushes the
-add node and the genesis head start to the target (`publishMemberAdd`), whose orphan gap rows
-name the author as candidate. A joiner's own `MemberJoin` is an orphan whose gap rows take the
+**Discovery follows the existing room rules (R10).** An admin's `MemberAdd` is broadcast, and the
+adder's devices push the target the room's history (`RoomHistoryPush`); the target's orphan gap
+rows, which name the author as candidate, are the backup. A joiner's own `MemberJoin` is an orphan whose gap rows take
+the
 offer's candidates. Once members have folded the add or join, their pings carry the room's
 frontier (the frontier filter reads `room_members`). No probe and no new sync verb.
 
@@ -602,12 +603,11 @@ confidentiality boundary.
   candidates, and the join nodes are pushed to them. The offer stays in `space_offers` until
   every join is written or it expires. Accepting again while the local join is outstanding (a `MemberJoin` newer than
   the account's last removal) writes nothing.
-- **The control history is pushed.** When a control fold makes an account `ACTIVE`, the devices of the account that
-  invited it (the space owner's, when no invite preceded the join) push it the control room's foldable nodes, oldest
-  first in canonical order and at most `OrchestratorConfig.spaceHistoryPushMax` of them. The control join's own gap
-  row keeps the usual sync grace and is only the backup. The room joins the joiner's reconciler writes once the
-  catalog arrives pull their history at once (`SyncCoordinator.requestJoinSync`, no grace): a room's history can be
-  long, and a join has nothing in flight to wait for.
+- **The history is pushed.** When a fold makes an account `ACTIVE` in the control room or in any room, the devices of
+  the account that authorised it (the inviter; the adder of a `MemberAdd`; the owner, when no invite preceded an open
+  join) push it the room's nodes in the activating node's ancestor closure, newest `OrchestratorConfig.historyPushMax`
+  of them, oldest first in canonical order (`RoomHistoryPush`, docs/room events.md §6). One path for every room and
+  trigger: the joins' own gap rows keep the usual sync grace and are only the backup.
 - **No invite key.** The invite names its target, so nobody else can use it; single use follows
   from the binding.
 - **Withdrawing:** the control `MemberRemove` on the `INVITED` account, then the room ones. A
@@ -951,8 +951,8 @@ Settled while mapping the design onto the code. The plan files reference these b
   takes a candidate set; the joiner's gap rows (the offer's candidates) and the reconciler's
   `cause` fetch (§C.5) use it.
 - **I27 — space-parent orphans:** *Superseded by the redesign (R1–R15).*
-- **I28 — role lifecycle kinds arrive in C2** (no wire stubs in C1); C1 derives the default
-  role id (`uuidFromHash("YapYapDefaultRoleV1" || spaceId)`) and supports only it.
+- **I28 — role lifecycle kinds arrive in C2** (no wire stubs in C1); C1 derived the default
+  role id (`uuidFromHash("YapYapDefaultRoleV1" || spaceId)`) and supported only it; C2 adds custom roles (kinds 17–21).
 - **I29 — authorization changes reach open windows:** the room fold's commit publishes the
   room ids whose pin `authorization` values or access boundaries changed; open message windows
   re-read the affected items in `displayItems`.
@@ -989,6 +989,23 @@ Settled while building C1; each is a plain rule of the code.
   shows the offer as joining instead of offering Join again.
 - **The speaker drop** for accounts without `WRITE` is done in `DefaultCallService` (it disables their incoming audio
   streams and mutes the local microphone when the local account lacks `WRITE`), not in routing's `CallMediaRouter`.
+
+### Decisions (C2 as built)
+
+- **Catalog tables.** `5.sqm` adds `space_roles(space_id, role_id)` (live custom roles only, read back in insertion
+  order = creation order) and `role_assignments(space_id, role_id, account_id)`, both replaced per space with the rest
+  of the catalog (`SpaceCatalog.roles` / `assignments`). Role metadata is stored under the new subject kind `ROLE`
+  (subject id = the role uuid hex, scoped to the control room) and rewritten per control commit; a deleted role's
+  metadata is replaced with nothing.
+- **Desired state.** An `ACTIVE` non-admin member is `ACTIVE` in a room when the default role or any custom role it
+  holds reads it; its `extraBits` are the union of its custom roles' bits on the room within `WRITE | REACT | PIN`.
+  Admins keep empty extra bits; invitees follow the default role only.
+- **Service.** `setRoomAccess` became `setRoleAccess(spaceId, roomId, roleId, bits)`. `createRole` mints a random
+  `RoleId`; role writes that change no room (`createRole`, `setRoleMetadata`) run no reconcile pass. The default role
+  is refused with `RoleNotFound` where a custom role is needed (assign, unassign, delete). `SpaceDetails.roles` lists
+  the
+  default role first, then custom roles in creation order (the GUI sorts by the `order` key); each lists its bits on
+  every linked room.
 
 ---
 

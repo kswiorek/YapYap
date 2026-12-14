@@ -63,7 +63,7 @@ internal data class SpaceState(
     val media: Map<String, MediaRef>,
     /** The catalog: each linked room with the type the link declared. A link is permanent. */
     val links: Map<RoomId, RoomType>,
-    /** The access map: the bits each role holds on each room (only the default role in C1). */
+    /** The access map: the bits each role (the default role or a live custom role) holds on each room. */
     val access: Map<Pair<RoomId, RoleId>, Set<AccessBit>>,
     /** The rooms whose archive intent is set. */
     val roomArchived: Set<RoomId>,
@@ -71,6 +71,12 @@ internal data class SpaceState(
     val roomMedia: Map<RoomId, Map<String, MediaRef>>,
     /** Accounts that handed the space over (§C.6): a room one of them still owns stays linked until its own handover. */
     val formerOwners: Set<AccountId>,
+    /** The live custom roles in creation order (canonical); the default role is implicit and never listed. A deleted role is gone for good. */
+    val roles: List<RoleId>,
+    /** The custom roles each `ACTIVE` member holds; an account with none has no entry. */
+    val assignments: Map<AccountId, Set<RoleId>>,
+    /** Per role, the merged metadata diffs (fold-opaque): the live custom roles and the default role; empty roles have no entry. */
+    val roleMetadata: Map<RoleId, Map<String, String>>,
 )
 
 /**
@@ -125,6 +131,14 @@ internal sealed interface AccessKey {
 
     /** One bit of one role's access on one room, in a control room's access map. */
     data class SpaceAccess(val roomId: RoomId, val roleId: RoleId, val bit: AccessBit) : AccessKey {
+        override val initialGrant: Boolean get() = false
+    }
+
+    /**
+     * One custom role held by one account in a control room. Its events have a fixed direction (unassign narrows,
+     * assign widens), so it holds no grant history; an unassign voids a concurrent assign.
+     */
+    data class RoleAssignment(val accountId: AccountId, val roleId: RoleId) : AccessKey {
         override val initialGrant: Boolean get() = false
     }
 

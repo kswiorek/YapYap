@@ -67,6 +67,9 @@ private class Simulation(private val seed: Int) {
     private val allRooms = listOf(controlId) + roomIds
     private val role = RoleId(Uuid.random())
 
+    /** Custom roles the actions create, assign and delete; an action on a role not live yet is ignored by the fold. */
+    private val customRoles = listOf(RoleId(Uuid.random()), RoleId(Uuid.random()))
+
     private val nodes = HashMap<MessageId, SimNode>()
     private val genesisOf = HashMap<RoomId, MessageId>()
     private val held: Map<AccountId, Map<RoomId, MutableSet<MessageId>>> =
@@ -160,6 +163,9 @@ private class Simulation(private val seed: Int) {
                 if (want.status == RoomMemberStatus.ACTIVE && (row.role != RoomMemberRole.MEMBER) != want.admin) {
                     return failure("admin flag differs: $label")
                 }
+                if (want.status == RoomMemberStatus.ACTIVE && !want.admin && row.extraBits != want.extraBits) {
+                    return failure("extra bits differ: $label")
+                }
                 if (controlStatus != RoomMemberStatus.ACTIVE && controlStatus != RoomMemberStatus.INVITED &&
                     row.status == RoomMemberStatus.ACTIVE
                 ) {
@@ -190,7 +196,7 @@ private class Simulation(private val seed: Int) {
         val target = ACCOUNTS[1 + random.nextInt(ACCOUNTS.size - 1)]
         val room = roomIds.random(random)
         val open = random.nextBoolean()
-        val (author, event) = when (random.nextInt(100)) {
+        val (author, event) = when (random.nextInt(125)) {
             in 0..24 -> adminActor() to RoomEventPayload.MemberInvite(target)
             in 25..29 -> adminActor() to RoomEventPayload.MemberAdd(target)
             in 30..44 -> joiner() to RoomEventPayload.MemberJoin()
@@ -202,7 +208,7 @@ private class Simulation(private val seed: Int) {
             in 83..86 -> adminActor() to RoomEventPayload.RemoveAdmin(target)
             in 87..92 -> adminActor() to RoomEventPayload.SpaceRoomAccessSet(
                 room,
-                role,
+                (listOf(role) + customRoles).random(random),
                 AccessBits.of(ACCESS_CHOICES.random(random)),
             )
 
@@ -217,10 +223,15 @@ private class Simulation(private val seed: Int) {
                 if (open) SettingKeys.ARCHIVED_TRUE else null,
             )
 
-            else -> adminActor() to RoomEventPayload.SettingSet(
+            in 99..99 -> adminActor() to RoomEventPayload.SettingSet(
                 SettingKeys.ARCHIVED,
                 if (open) SettingKeys.ARCHIVED_TRUE else null
             )
+
+            in 100..106 -> adminActor() to RoomEventPayload.RoleCreated(customRoles.random(random), emptyList())
+            in 107..115 -> adminActor() to RoomEventPayload.RoleAssign(target, customRoles.random(random))
+            in 116..120 -> adminActor() to RoomEventPayload.RoleUnassign(target, customRoles.random(random))
+            else -> adminActor() to RoomEventPayload.RoleDeleted(customRoles.random(random))
         }
         append(controlId, author, event)
         log += "${ACCOUNTS.indexOf(author)}: ${describe(event)}"
@@ -366,7 +377,9 @@ private class Simulation(private val seed: Int) {
             defaultRoleId = role,
             members = membersOf(output),
             settings = output.settings,
-            catalog = SpaceCatalog(space.links, space.access, space.roomArchived, space.formerOwners),
+            catalog = SpaceCatalog(
+                space.links, space.access, space.roomArchived, space.formerOwners, space.roles, space.assignments,
+            ),
         )
     }
 

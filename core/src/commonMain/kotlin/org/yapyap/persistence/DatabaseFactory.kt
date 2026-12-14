@@ -135,6 +135,15 @@ internal class DatabaseFactory(
                     room_idAdapter = RoomIdAdapter(),
                     role_idAdapter = RoleIdAdapter,
                 ),
+                space_rolesAdapter = Space_roles.Adapter(
+                    space_idAdapter = SpaceIdAdapter,
+                    role_idAdapter = RoleIdAdapter,
+                ),
+                role_assignmentsAdapter = Role_assignments.Adapter(
+                    space_idAdapter = SpaceIdAdapter,
+                    role_idAdapter = RoleIdAdapter,
+                    account_idAdapter = AccountIdAdapter(),
+                ),
                 space_former_ownersAdapter = Space_former_owners.Adapter(
                     space_idAdapter = SpaceIdAdapter,
                     account_idAdapter = AccountIdAdapter(),

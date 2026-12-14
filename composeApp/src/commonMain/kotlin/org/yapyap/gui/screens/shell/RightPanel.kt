@@ -22,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
@@ -226,6 +227,10 @@ fun MemberRow(
     role: RoomMemberRole?,
     isLocal: Boolean,
     onClick: (() -> Unit)?,
+    /** Tints the name, as a space role colours its holders. */
+    nameColour: Color? = null,
+    /** Drawn beside the name. */
+    nameBadge: @Composable () -> Unit = {},
 ) {
     val colors = yapColors
     val name = view?.displayName ?: stringResource(Res.string.room_unknown_user)
@@ -252,10 +257,16 @@ fun MemberRow(
         }
         Spacer(Modifier.width(8.dp))
         Column(Modifier.weight(1f)) {
-            BasicText(
-                if (isLocal) stringResource(Res.string.member_you_suffix, name) else name,
-                style = yapType.bodySmMedium.copy(color = colors.textDefault)
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                BasicText(
+                    if (isLocal) stringResource(Res.string.member_you_suffix, name) else name,
+                    style = yapType.bodySmMedium.copy(color = nameColour ?: colors.textDefault),
+                    modifier = Modifier.weight(1f, fill = false),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                nameBadge()
+            }
             view?.let {
                 BasicText(
                     availabilityText(it.availability.label),

@@ -38,6 +38,7 @@ import org.yapyap.protocol.JoinPolicy
 import org.yapyap.protocol.MAX_ROOM_CREATED_MEMBERS
 import org.yapyap.protocol.MAX_WIRE_ID_LIST
 import org.yapyap.protocol.MessageId
+import org.yapyap.protocol.RoleId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
@@ -48,6 +49,7 @@ import org.yapyap.protocol.envelopes.MetadataEntry
 import org.yapyap.protocol.envelopes.SpaceOfferPayload
 import org.yapyap.protocol.envelopes.hasEntryShapeProblems
 import org.yapyap.routing.router.MessageCarrier
+import kotlin.uuid.Uuid
 
 /**
  * Space management over the room projector's publish path. Every action checks the local projection, writes the
@@ -128,7 +130,8 @@ internal class DefaultSpaceService(
     private suspend fun detailsOf(spaceId: SpaceId, local: AccountId): SpaceDetails? {
         val control = views.control(spaceId) ?: return null
         val row = control.members[local]?.takeIf { it.status == RoomMemberStatus.ACTIVE } ?: return null
-        val rooms = views.linkedRooms(control).mapNotNull { view ->
+        val linked = views.linkedRooms(control)
+        val rooms = linked.mapNotNull { view ->
             val own = view.members[local]?.takeIf { it.status == RoomMemberStatus.ACTIVE } ?: return@mapNotNull null
             val roomMetadata = metadata.entriesOf(MetadataSubject.Room(view.roomId)).textFields()
             SpaceRoomView(
@@ -148,11 +151,21 @@ internal class DefaultSpaceService(
             joinPolicy = control.settings.joinPolicy,
             localRole = row.role,
             defaultRoleId = control.defaultRoleId,
+            roles = (listOf(control.defaultRoleId) + control.catalog.roles).map { roleViewOf(control, it, linked) },
             metadata = metadata.entriesOf(MetadataSubject.Space(spaceId)).textFields(),
-            members = control.members.values.map { SpaceMemberView(it.accountId, it.role, it.status) },
+            members = control.members.values.map {
+                SpaceMemberView(it.accountId, it.role, it.status, control.catalog.assignments[it.accountId].orEmpty())
+            },
             rooms = rooms,
         )
     }
+
+    private suspend fun roleViewOf(control: ControlView, roleId: RoleId, linked: List<RoomView>): SpaceRoleView =
+        SpaceRoleView(
+            roleId = roleId,
+            metadata = metadata.entriesOf(MetadataSubject.Role(roleId)).textFields(),
+            roomBits = linked.associate { it.roomId to control.catalog.access[it.roomId to roleId].orEmpty() },
+        )
 
     private suspend fun nameOf(control: ControlView): String =
         metadata.entriesOf(MetadataSubject.Space(control.spaceId)).textFields()[MetadataBounds.NAME_KEY]
@@ -258,13 +271,15 @@ internal class DefaultSpaceService(
     // Policy: access, settings, metadata
     // ------------------------------------------------------------------
 
-    override suspend fun setRoomAccess(
+    override suspend fun setRoleAccess(
         spaceId: SpaceId,
         roomId: RoomId,
-        defaultRoleBits: Set<AccessBit>,
+        roleId: RoleId,
+        bits: Set<AccessBit>,
     ): SpaceEventOutcome = actWriting(spaceId, Authority.ADMIN) { gate ->
         if (roomId !in gate.control.catalog.links) return@actWriting SpaceEventRefusal.RoomNotFound
-        projector.publishSpaceRoomAccess(spaceId, roomId, gate.control.defaultRoleId, defaultRoleBits)
+        if (!roleExists(gate.control, roleId)) return@actWriting SpaceEventRefusal.RoleNotFound
+        projector.publishSpaceRoomAccess(spaceId, roomId, roleId, bits)
         null
     }
 
@@ -310,6 +325,71 @@ internal class DefaultSpaceService(
         projector.publishSpaceRoomMetadata(spaceId, roomId, entries, emptyList())
         null
     }
+
+    // ------------------------------------------------------------------
+    // Custom roles
+    // ------------------------------------------------------------------
+
+    override suspend fun createRole(spaceId: SpaceId, fields: Map<String, String>): CreateRoleResult {
+        var created: RoleId? = null
+        val outcome = act(spaceId, Authority.ADMIN) {
+            val entries = fields.map { (key, value) -> MetadataEntry(key, value) }
+            metadataRefusal(entries)?.let { return@act it }
+            val roleId = RoleId(Uuid.random())
+            projector.publishRoleCreated(spaceId, roleId, entries)
+            created = roleId
+            null
+        }
+        return when (outcome) {
+            is SpaceEventOutcome.Refused -> CreateRoleResult.Refused(outcome.reason)
+            SpaceEventOutcome.Published -> CreateRoleResult.Created(checkNotNull(created))
+        }
+    }
+
+    override suspend fun setRoleMetadata(
+        spaceId: SpaceId,
+        roleId: RoleId,
+        fields: Map<String, String?>,
+    ): SpaceEventOutcome = act(spaceId, Authority.ADMIN) { gate ->
+        if (!roleExists(gate.control, roleId)) return@act SpaceEventRefusal.RoleNotFound
+        val entries = fields.map { (key, value) -> MetadataEntry(key, value) }
+        metadataRefusal(entries)?.let { return@act it }
+        projector.publishRoleMetadata(spaceId, roleId, entries)
+        null
+    }
+
+    override suspend fun assignRole(spaceId: SpaceId, target: AccountId, roleId: RoleId): SpaceEventOutcome =
+        actWriting(spaceId, Authority.ADMIN) { gate ->
+            if (roleId !in gate.control.catalog.roles) return@actWriting SpaceEventRefusal.RoleNotFound
+            if (gate.control.members[target]?.status != RoomMemberStatus.ACTIVE ||
+                roleId in gate.control.catalog.assignments[target].orEmpty()
+            ) {
+                return@actWriting SpaceEventRefusal.TargetNotEligible
+            }
+            projector.publishRoleAssign(spaceId, target, roleId)
+            null
+        }
+
+    override suspend fun unassignRole(spaceId: SpaceId, target: AccountId, roleId: RoleId): SpaceEventOutcome =
+        actWriting(spaceId, Authority.ADMIN) { gate ->
+            if (roleId !in gate.control.catalog.roles) return@actWriting SpaceEventRefusal.RoleNotFound
+            if (roleId !in gate.control.catalog.assignments[target].orEmpty()) {
+                return@actWriting SpaceEventRefusal.TargetNotEligible
+            }
+            projector.publishRoleUnassign(spaceId, target, roleId)
+            null
+        }
+
+    override suspend fun deleteRole(spaceId: SpaceId, roleId: RoleId): SpaceEventOutcome =
+        actWriting(spaceId, Authority.ADMIN) { gate ->
+            if (roleId !in gate.control.catalog.roles) return@actWriting SpaceEventRefusal.RoleNotFound
+            projector.publishRoleDeleted(spaceId, roleId)
+            null
+        }
+
+    /** The default role, or a live custom role. */
+    private fun roleExists(control: ControlView, roleId: RoleId): Boolean =
+        roleId == control.defaultRoleId || roleId in control.catalog.roles
 
     /** Mirrors what the fold would otherwise drop silently: shapes, the name, and the network's text budget. */
     private fun metadataRefusal(entries: List<MetadataEntry>): SpaceEventRefusal? {

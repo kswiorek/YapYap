@@ -4,9 +4,13 @@ import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccessBits
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
+import org.yapyap.protocol.RoleId
+import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.SpaceId
+import org.yapyap.protocol.envelopes.MetadataEntry
 import org.yapyap.protocol.envelopes.RoomEventPayload
 import org.yapyap.protocol.envelopes.SettingEntry
 import org.yapyap.protocol.envelopes.SettingKeys
@@ -370,6 +374,67 @@ class RoomFoldDynamicsFuzzTest {
         println("room-access-fuzz: $seeds seeds, finalUnbans=$finalUnbans oscillations=$oscillations")
         assertTrue(finalUnbans > 0, "expected some seeds with an honest descending unban")
     }
+
+    @Test
+    fun roles_assignmentsAndDeletions_convergeAndAreOrderIndependent() {
+        val seeds = 3000
+        var assignedSeeds = 0
+        var unassignWins = 0
+        repeat(seeds) { seed ->
+            val world = genRoleWorld(seed)
+            val result = roomFoldToFixpoint(
+                world.order, world.nodes, world.ancestors, world.genesis, world.defaultRoleId,
+            )
+            val space = checkNotNull(result.output.space) { "seed $seed: control room has no space state" }
+            val active = result.output.members.filterValues { it.status == RoomMemberStatus.ACTIVE }.keys
+
+            for ((account, roles) in space.assignments) {
+                assertTrue(account in active, "seed $seed: $account holds roles without being ACTIVE")
+                for (role in roles) {
+                    assertTrue(role in space.roles, "seed $seed: $account holds the dead role $role")
+                    val assigns = world.assignsOf(account, role)
+                    assertTrue(
+                        assigns.any { assign ->
+                            world.unassignsOf(account, role).all { it in world.ancestors.getValue(assign) }
+                        },
+                        "seed $seed: $account holds $role though every assign is concurrent with an unassign",
+                    )
+                }
+            }
+            for (deleted in world.deletedRoles) {
+                assertTrue(deleted !in space.roles, "seed $seed: deleted role $deleted is live")
+                assertTrue(
+                    space.assignments.values.none { deleted in it },
+                    "seed $seed: deleted role $deleted assigned"
+                )
+                assertTrue(deleted !in space.roleMetadata, "seed $seed: deleted role $deleted keeps metadata")
+                assertTrue(
+                    space.access.keys.none { it.second == deleted },
+                    "seed $seed: deleted role $deleted keeps access"
+                )
+            }
+            if (space.assignments.isNotEmpty()) assignedSeeds++
+            unassignWins += world.concurrentAssignUnassignPairs
+
+            val again = roomFoldToFixpoint(
+                world.order, world.nodes, world.ancestors, world.genesis, world.defaultRoleId,
+            )
+            assertEquals(result.output, again.output, "seed $seed: fold not deterministic")
+
+            val reordered = roomFoldToFixpoint(
+                world.randomTopologicalOrder(Random(seed)),
+                world.nodes,
+                world.ancestors,
+                world.genesis,
+                world.defaultRoleId,
+            ).output.space
+            assertEquals(space.assignments, reordered?.assignments, "seed $seed: assignments depend on the order")
+            assertEquals(space.roles.toSet(), reordered?.roles?.toSet(), "seed $seed: live roles depend on the order")
+        }
+        println("room-role-fuzz: $seeds seeds, assignedSeeds=$assignedSeeds concurrentAssignUnassignPairs=$unassignWins")
+        assertTrue(assignedSeeds > 0, "expected some seeds that end with assignments")
+        assertTrue(unassignWins > 0, "expected concurrent assign/unassign pairs")
+    }
 }
 
 private data class AccessFuzzWorld(
@@ -530,4 +595,135 @@ private fun genAccessWorld(seed: Int): AccessFuzzWorld {
         finalUnban = finalUnban,
         noOpIds = noOps,
     )
+}
+
+private data class RoleFuzzWorld(
+    val order: List<MessageId>,
+    val nodes: Map<MessageId, RoomFoldNode>,
+    val ancestors: Map<MessageId, Set<MessageId>>,
+    val genesis: RoomGenesisInfo,
+    val defaultRoleId: RoleId,
+    val deletedRoles: Set<RoleId>,
+    val concurrentAssignUnassignPairs: Int,
+) {
+    fun assignsOf(account: AccountId, role: RoleId): List<MessageId> = nodes.values
+        .filter { (it.event as? RoomEventPayload.RoleAssign)?.let { e -> e.account == account && e.roleId == role } == true }
+        .map { it.id }
+
+    fun unassignsOf(account: AccountId, role: RoleId): List<MessageId> = nodes.values
+        .filter { (it.event as? RoomEventPayload.RoleUnassign)?.let { e -> e.account == account && e.roleId == role } == true }
+        .map { it.id }
+
+    /** Another canonical order: a random linear extension of the ancestry. */
+    fun randomTopologicalOrder(random: Random): List<MessageId> {
+        val placed = LinkedHashSet<MessageId>()
+        val remaining = order.toMutableList()
+        while (remaining.isNotEmpty()) {
+            val ready = remaining.filter { ancestors.getValue(it).all { ancestor -> ancestor in placed } }
+            val next = ready.random(random)
+            placed.add(next)
+            remaining.remove(next)
+        }
+        return placed.toList()
+    }
+}
+
+/**
+ * A control room owned by account 0 with an admin and plain members, then role events by the owner and the
+ * admin with random ancestry. Every event on a role descends from that role's creation (the author saw it),
+ * so the outcome must not depend on how concurrent events are ordered; plain members are removed in noise.
+ */
+private fun genRoleWorld(seed: Int): RoleFuzzWorld {
+    val r = Random(seed * 104729 + 7)
+    val accounts = (0 until 5).map { roomFuzzAccount(it) }
+    val owner = accounts[0]
+    val admin = accounts[1]
+    val plain = accounts.drop(2)
+    val authors = listOf(owner, admin)
+    val spaceId = SpaceId(RoomId(Uuid.random()))
+    val defaultRole = RoleId(Uuid.random())
+
+    val order = ArrayList<MessageId>()
+    val nodes = HashMap<MessageId, RoomFoldNode>()
+    val ancestors = HashMap<MessageId, Set<MessageId>>()
+    fun emit(author: AccountId, event: RoomEventPayload, parents: Collection<MessageId>): MessageId {
+        val id = MessageId(Uuid.random())
+        val closure = HashSet<MessageId>()
+        for (parent in parents) {
+            closure.add(parent)
+            closure.addAll(ancestors.getValue(parent))
+        }
+        order.add(id)
+        nodes[id] = RoomFoldNode(id = id, authorAccountId = author, event = event, pin = false)
+        ancestors[id] = closure
+        return id
+    }
+
+    val genesisId = emit(
+        owner,
+        RoomEventPayload.RoomCreated(listOf(owner), "role-fuzz", RoomType.SPACE_CONTROL, spaceId),
+        emptyList(),
+    )
+    var setup = genesisId
+    for (account in accounts.drop(1)) {
+        setup = emit(owner, RoomEventPayload.MemberInvite(account), listOf(setup))
+        setup = emit(account, RoomEventPayload.MemberJoin(), listOf(setup))
+    }
+    setup = emit(owner, RoomEventPayload.AddAdmin(admin), listOf(setup))
+
+    fun randomParents(): List<MessageId> = listOf(setup) + order.shuffled(r).take(r.nextInt(6))
+
+    val roles = List(3) { RoleId(Uuid.random()) }
+    val created = HashMap<RoleId, MessageId>()
+    for (role in roles) {
+        created[role] = emit(
+            authors.random(r),
+            RoomEventPayload.RoleCreated(role, listOf(MetadataEntry("name", "role-$seed"))),
+            randomParents(),
+        )
+    }
+    val room = RoomId(Uuid.random())
+    val deleted = HashSet<RoleId>()
+    repeat(8 + r.nextInt(14)) {
+        val role = roles.random(r)
+        val parents = randomParents() + created.getValue(role)
+        val target = plain.random(r)
+        val author = authors.random(r)
+        when (r.nextInt(10)) {
+            0, 1, 2, 3 -> emit(author, RoomEventPayload.RoleAssign(target, role), parents)
+            4, 5 -> emit(author, RoomEventPayload.RoleUnassign(target, role), parents)
+            6 -> emit(
+                author,
+                RoomEventPayload.RoleMetadataSet(role, listOf(MetadataEntry("name", "n${r.nextInt(3)}"))),
+                parents
+            )
+
+            7 -> emit(
+                author,
+                RoomEventPayload.SpaceRoomAccessSet(room, role, AccessBits.of(setOf(AccessBit.READ, AccessBit.WRITE))),
+                parents,
+            )
+
+            8 -> if (r.nextInt(3) == 0) {
+                deleted.add(role)
+                emit(author, RoomEventPayload.RoleDeleted(role), parents)
+            }
+
+            else -> emit(owner, RoomEventPayload.MemberRemove(target, null), parents)
+        }
+    }
+
+    var pairs = 0
+    val assigns = nodes.values.filter { it.event is RoomEventPayload.RoleAssign }
+    val unassigns = nodes.values.filter { it.event is RoomEventPayload.RoleUnassign }
+    for (assign in assigns) {
+        val a = assign.event as RoomEventPayload.RoleAssign
+        for (unassign in unassigns) {
+            val u = unassign.event as RoomEventPayload.RoleUnassign
+            val concurrent =
+                assign.id !in ancestors.getValue(unassign.id) && unassign.id !in ancestors.getValue(assign.id)
+            if (concurrent && a.account == u.account && a.roleId == u.roleId) pairs++
+        }
+    }
+    return RoleFuzzWorld(order, nodes, ancestors, RoomGenesisInfo(genesisId), defaultRole, deleted, pairs)
 }
