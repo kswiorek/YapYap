@@ -16,6 +16,19 @@ plugins {
 
 val appVersion = "0.2.2"
 
+// TODO [Finishing Touches]: JVM module access for the JBR Wayland fractional-scaling workaround in
+//  composeApp/src/jvmMain/kotlin/org/yapyap/main.kt (JBR-9704/JBR-10596). It lets the startup recheck
+//  re-apply the entered output's GraphicsConfiguration. Check whether the JBR version in use still has
+//  the bug; if it is fixed, remove this flag block, the hot-run wiring below, and the main.kt workaround.
+val waylandScaleSyncJvmArgs = if (System.getProperty("os.name").startsWith("Linux")) {
+    listOf(
+        "--add-exports=java.desktop/sun.awt=ALL-UNNAMED",
+        "--add-opens=java.desktop/sun.awt.wl=ALL-UNNAMED",
+    )
+} else {
+    emptyList()
+}
+
 fun hasAndroidSdkConfigured(): Boolean {
     val localPropertiesFile = rootProject.file("local.properties")
 
@@ -167,9 +180,19 @@ if (enableAndroid) {
     }
 }
 
+// The IntelliJ hot-run configurations use Compose Hot Reload tasks such as `hotRunJvm` instead of `run`,
+// so they do not inherit compose.desktop.application.jvmArgs. These flags are part of the Wayland scale
+// workaround described above (TODO [Finishing Touches]).
+tasks.withType<JavaExec>().configureEach {
+    if (name.startsWith("hotRun") || name.startsWith("hotDev")) {
+        jvmArgs(*waylandScaleSyncJvmArgs.toTypedArray())
+    }
+}
+
 compose.desktop {
     application {
         mainClass = "org.yapyap.MainKt"
+        jvmArgs(*waylandScaleSyncJvmArgs.toTypedArray())
         // Run and package on the JetBrains Runtime: only it lets the custom title bar hand a drag to
         // the window manager (WindowMove in jbr-api). Found locally or provisioned by foojay.
         javaHome = javaToolchains.launcherFor {
