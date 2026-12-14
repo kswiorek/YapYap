@@ -27,7 +27,9 @@ end to end: the routing side in `docs/file/cleanup.md` and the orchestrator side
 The GUI file-transfer surface and link embeds are built on the desktop (`docs/gui/11-files-and-embeds.md`).
 WebRTC health (session repair, reachability probe, flap backoff) is described in `docs/webrtc-health.md`.
 The mobile version (Android first, iOS outlined) is planned phase by phase in `docs/mobile/plan.md`: its status
-table, owner decisions, current-state notes and per-phase briefs are the starting point for any mobile work.
+table, owner decisions, current-state notes and per-phase briefs are the starting point for any mobile work. What
+phases 1–9 left on Android (WebRTC recovery gaps, real-phone checks, battery, first release) is phased in
+`docs/mobile/android-finish.md` (phases A–K).
 
 ### Vision (`project/vision.md`)
 

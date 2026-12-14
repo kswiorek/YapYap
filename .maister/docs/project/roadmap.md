@@ -54,7 +54,9 @@
   tag's GitHub release. The release APK passed the onboarding, message, file and call checks against the desktop;
   the emulator soak (network switches, airplane mode, Doze, a killed process, a full disk) found WebRTC links that
   don't recover after a lost offer or a killed process (technical debt below); a CI run with the real key, the
-  soak on a real phone and the battery measurement are left for the owner
+  soak on a real phone and the battery measurement are left for the owner. What is left is planned in
+  `docs/mobile/android-finish.md` (2026-12-14, phases A–K: the WebRTC gaps, small fixes, QR invites, optional
+  Telecom, the real-phone session, the battery, the first release)
 
 ### Medium Priority (from project analysis; not yet owner-prioritized)
 

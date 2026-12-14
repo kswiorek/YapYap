@@ -31,6 +31,9 @@ Session-start prompt (paste it, with N filled in):
 | 9     | Android release hardening and docs                        | done    | 2026-12-14; soak found WebRTC links that don't recover (Outcome); CI run with the real key and real-phone soak left for the owner |
 | 10–13 | iOS (outline; needs a Mac with Xcode)                     | outline |                |
 
+What phases 1–9 left over (the two WebRTC recovery gaps, backlogged fixes, QR invites, the real-phone checks, the
+battery measurement and the first release) is planned in [`android-finish.md`](android-finish.md), phases A–K.
+
 Order: 1 → 1b → 2 → 3 → 4, then 7 → 8 → 9. Phase 1b moves the Android app into its own module, so it goes before
 the phases that add Android code. Phases 5 and 6 are GUI work in `commonMain`; they need only Phase 1 and can
 be built and checked on the desktop by narrowing the window below 600 dp, so they may be swapped earlier. Phase 7
