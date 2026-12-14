@@ -29,6 +29,18 @@ internal class WebRtcSignaler(
     fun runIn(scope: CoroutineScope): Job = scope.launch {
         ctx.webRtcTransport.outgoingSignals.collect { outgoing ->
             val signal = outgoing.signal
+            // Signals wait their turn here behind slower ones (a Tor dial runs up to its budget). One whose
+            // session has ended meanwhile would only disturb the peer's current session: a late first offer
+            // would even make a polite peer roll its own live offer back.
+            if (!ctx.webRtcTransport.isCurrent(signal)) {
+                AppLog.debug(
+                    component = LogComponent.ROUTER,
+                    event = LogEvent.OUTBOX_DISPATCH_FAILED,
+                    message = "WebRTC signal not sent: its session has ended",
+                    fields = mapOf("kind" to signal.kind, "target" to signal.target, "session" to signal.sourceSession),
+                )
+                return@collect
+            }
             try {
                 signal(signal, outgoing.overSession)
             } catch (e: CancellationException) {
@@ -49,7 +61,7 @@ internal class WebRtcSignaler(
         val envelope = ctx.envelope(
             packetType = PacketType.SIGNAL,
             target = signal.target,
-            routingHeader = SignalHeader(signal.kind).encode(),
+            routingHeader = SignalHeader.of(signal).encode(),
             content = ctx.envelopeProtections.signal.seal(signal),
             expiresAt = ctx.clock.now() + SIGNAL_LIFETIME,
             dispositionRequested = false,

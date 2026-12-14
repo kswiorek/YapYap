@@ -5,6 +5,7 @@ import org.yapyap.protocol.PacketType
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.MessageHeader
+import org.yapyap.protocol.envelopes.WebRtcSessionId
 import org.yapyap.protocol.envelopes.WebRtcSignal
 import org.yapyap.protocol.envelopes.WebRtcSignalKind
 import org.yapyap.testfixtures.epochSeconds
@@ -44,7 +45,7 @@ class WebRtcTransportAndBackendSmokeTest {
 
         val peer = PeerId("peerddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd")
         b.openSession(peer)
-        val sig = WebRtcSignal(WebRtcSignalKind.OFFER, peer, local, byteArrayOf(9))
+        val sig = WebRtcSignal(WebRtcSignalKind.OFFER, peer, local, WebRtcSessionId.next(), null, byteArrayOf(9))
         b.handleRemoteSignal(sig)
         assertEquals(listOf(sig), b.handleRemoteSignalCalls)
 

@@ -1,6 +1,7 @@
 # WebRTC health
 
-Status: steps 1 and 2 implemented (2026-12-03); statistics come with the AV work. Calls make WebRTC health
+Status: steps 1 and 2 implemented (2026-12-03); an unanswered offer fails its session, and signals name their
+session, since 2026-12-14 (android-finish Phases A and B); statistics come with the AV work. Calls make WebRTC health
 user-visible, but it is a transport and router concern of its own: it was moved out of the AV design ([
 `av/design.md`](av/design.md)), which relies on it.
 
@@ -25,51 +26,145 @@ In `DefaultWebRtcBackend`, the single writer of WebRTC session state:
 - An ICE restart is a renegotiation of the live session (new ICE credentials in the next offer, signaled over
   Tor, glare settled by perfect negotiation): the session stays `CONNECTED` and its envelope and file channels
   survive, so a file fetch running across a Wi-Fi change keeps going. If the restart does not recover the
-  connection, it fails and the first rule takes over.
+  connection, it fails and the first rule takes over; if its offer is never answered, the next rule fails it.
+- **An offer with no answer fails its session.** An offer goes over Tor once, with no retry (`WebRtcSignaler`: "the
+  session attempt fails and the opener retries"), and it or its answer can be lost: written into a Tor link that
+  died with the peer's network, or dropped when a dial runs out of its budget. Setting a local offer (a session's
+  first, or a renegotiation's such as an ICE restart) starts the session's answer watch, a child of the session's
+  scope. An applied answer or a rollback (the polite side of a glare) stops it; the session's end cancels it. After
+  `WebRtcBackendConfig.answerTimeout` (40 s) it fails the session, channels included, as the first rule does for
+  FAILED, so the keeper's next open builds a fresh session with a fresh offer. This also ends a glare stuck on a dead
+  offer, where the impolite side, waiting on its own lost offer, ignores every offer the peer sends. A file transfer
+  on the failed session fails over as on any dropped session: the pull goes back to PENDING and resumes from its
+  checkpoint (`docs/file/design.md` §6.6). `wiring/ConfigInvariants` keeps the timeout below the router's
+  `sessionAwaitTimeout` (45 s), so a keeper's open that times out finds its session already failed. Before this
+  (found in the mobile plan's Phase 9 soak, fixed in `docs/mobile/android-finish.md` Phase A, both 2026-12-14) such
+  a session stayed NEGOTIATING, every later `openSession` returned at once for it, and the link stayed down until a
+  node restarted: a message waited 22 minutes after a Wi-Fi → cellular switch, a 60 MB file 25 minutes after
+  airplane mode.
+  - *The value.* Offer → answer times from the logs of the mobile plan's Phase 7–9 runs: over a live Tor link
+    0.1–5 s (about 20 offers; an ICE restart's 0.3 s); with a Tor dial or a cold-starting peer first 9.4, 14.6, 17.4
+    and 22.8 s. Two outliers, 56 and 61 s, were each a node just started whose offer sat in its first Tor dial; such
+    an offer now fails and is retried over the Tor that is up by then. 40 s is about 1.7 times the slowest other
+    answer, under the 45 s cap.
+  - *Late signals.* A signal can wait in a Tor dial for the dial's whole budget (`TorBackendConfig.sessionDialBudget`,
+    60 s), longer than the timeout, so a failed session's signals may still arrive. Before android-finish Phase B a
+    late offer was answered by a session that failed by ICE (17 s in the soak below). Now every signal names its
+    session (next rule): a late answer or candidate for a failed session is dropped on arrival, a late renegotiation
+    offer is refused, and a late first offer from a session older than the paired one is ignored. Only a late first
+    offer that finds no session at all still gets an answerer, whose answer the offerer drops; the offerer's next
+    first offer, from a newer session, replaces it.
+  - *Soak* (android-finish Phase A, `yapyap_phone` against a desktop node over real Tor). *Wi-Fi → cellular:* the
+    phone restarted ICE; the desktop's answer, 5 s later, went into its Tor link to the phone, which had died with the
+    Wi-Fi. A message sent then was ACKed in 0.1 s over the direct link's old path. 40 s after its offer the phone's
+    session failed and both sides opened afresh at once (the link had been up past `stableLinkAfter`). Those offers
+    and the next ones were lost too: for 7.5 minutes the desktop's dials to the phone's onion each ran out their 60 s
+    budget, its Tor keeping the descriptor from before the switch (it fetched a new one only then), and the phone's
+    signals reached the desktop over streams the phone dialed, which carry no replies. Each unanswered session failed
+    after 40 s. The link came back 5 min 25 s after the switch, 10 s after a stream from the phone became the
+    desktop's Tor link. A message sent while no link of any kind was up took 59 s, over Tor. Back to Wi-Fi: the same,
+    1 min 55 s. So after a network switch the direct link now waits only for Tor to carry signals both ways again,
+    plus at most a timeout; the stale descriptor is Tor's own gap (on the roadmap's backlog). *Airplane mode, 40 s:*
+    both sessions failed by ICE while offline; Tor's return to `Ready` cleared the keeper's backoff, and the direct
+    link was back 25 s after the network. A 60 MB file sent then went over it in 12 s. *Desktop restart:* the phone's
+    session closed and the phone offered at once into the stopped desktop. The restarted desktop's first offer reached
+    the phone, which ignored it (the impolite side, waiting on its lost offer). Both sessions failed after 40 s, and
+    the phone's retry 29 s later connected: 63 s from the desktop's first offer to the link.
 - Tests (opt-in, two real peers): a network switch renegotiates with a fresh ufrag while the session stays
   `CONNECTED` and a file channel opened before carries frames after; a session the remote closed reopens as a
-  fresh connection.
+  fresh connection. With the answer watch: a first offer dropped fails its session after the timeout and the next
+  open connects; an ICE restart's offer dropped fails the session, and a fresh one carries an envelope; a glare
+  with both offers dropped recovers on both sides, and the sessions it then forms (one offer answered, the other
+  rolled back) stay up past the timeout. With session ids (the next rule; a second backend for the same device
+  stands in for a restarted process): a peer replaced mid-session refuses the old session's ICE restart, so the
+  offerer fails at once and its next open connects, envelopes going both ways; the replaced peer's first offer
+  replaces the old session, and the old side's ICE restart arriving after it changes nothing; an offer naming a
+  session the receiver no longer has is refused while the receiver has another; a late first offer, from an older
+  session or the paired one, leaves the live session up (the same connection); a glare whose impolite offer was
+  lost connects on the offer sent again, well before the answer timeout. Unit: the SIGNAL header's codec (every
+  kind, with and without a target session, truncated, trailing, an unknown kind, a session id that is not a
+  UUIDv7) and the ids' order.
 
-- **Open gap: a peer that restarts within the grace** (found 2026-12-14 in the mobile plan's Phase 7 checks, not
-  fixed). The Android app was reinstalled while its session with a desktop was up. Five seconds later the desktop,
-  still DISCONNECTED, restarted ICE and sent the renegotiation offer over Tor; the new process had come online
-  meanwhile and answered it as a fresh session. The desktop took that answer as its ICE restart's and kept the
+- **Signals name their session.** Each side gives each session a `WebRtcSessionId` when it creates it: a UUIDv7,
+  so one device's ids order by when it made them. Every signal carries its sender's session id and the id of the
+  peer's session it is meant for, or none while the sender's session has not heard from the peer (a session's first
+  offer, and the candidates sent with it). A session is *paired* with a session of the peer's the first time it
+  applies an SDP from it: the offer it answers, or the answer to its own. In `DefaultWebRtcBackend`:
+  - A signal naming one of our sessions belongs to it only if it comes from the peer's session paired with it (or
+    from any, before pairing). An ANSWER, ICE candidate or REFUSAL that belongs to no current session is dropped, so
+    a failed or replaced session's late signals find nothing.
+  - An OFFER naming a session we don't have gets a REFUSAL: a renegotiation (an ICE restart, say) of a session that
+    died with our process or that we already ended. So does an offer that fails to apply. A REFUSAL fails the
+    offerer's session at once, as the answer watch would after its timeout, and the link keeper opens afresh.
+  - An OFFER naming none while we have a session: if our session is not paired yet, the two sides' first offers
+    crossed (a glare), and perfect negotiation settles it. If our session is paired with an older session of the
+    peer's, the peer has started a new one (it restarted, or its old session ended without our noticing): our old
+    session ends, reported `Failed`, and a new one answers. A first offer from a session older than the paired one
+    is a dead session's late signal and is ignored, so it never tears a live link down.
+  - ICE candidates from a peer session that has not heard from us wait in the early-ICE buffer under that
+    session's id, for the session that pairs with it; no other session takes them.
+  - In a glare the impolite side, ignoring the peer's offer, sends its own pending offer again. The polite side
+    settles the glare on it, and a copy it has already applied is stale there and ignored. So a glare whose
+    impolite offer was lost (a fast restart: the side that stayed up offers into the stopped peer) no longer waits
+    out the answer watch.
+  - A signal is sent only while its session is live. Signals leave one at a time (`WebRtcSignaler`), so one can
+    wait behind another's Tor dial for that dial's whole budget (60 s). When its turn comes the router asks the
+    transport (`WebRtcTransport.isCurrent`), and one whose session has failed, closed or been replaced since is not
+    sent. A late *first* offer is the one the receiver cannot tell from a live one: it would even make a polite
+    receiver roll its own live offer back for it (seen in the soak below). A refusal is always sent.
+  - Both shapes of the restart gap (below) end in one exchange. A restarted peer refuses the old side's ICE restart,
+    and the old side's keeper opens afresh. Or its first offer, from a session newer than the one the old side is
+    paired with, replaces that session; the old side's ICE restart, if it was on its way, is refused, and the
+    refusal names a session that is gone.
+  - *Wire:* the SIGNAL routing header is the kind, the source session and the target session (optional).
+    `REFUSAL` is the fourth kind; its payload is empty. A plain pre-fleet change (no compatibility path).
+  - *The alternative weighed:* the offerer reads a changed DTLS fingerprint in an answer as a new peer. It needs no
+    wire change, but covers only the first shape: in the second the restarted side's offer is applied to the old
+    session and fails there, and the restarted side waits out its answer watch, longer still if it is the impolite
+    side of a glare. It also leaves a dead session's late signals to be applied. Session ids cover both shapes, drop
+    late signals on arrival, and make the refusal explicit, at the cost of 33 bytes per signal.
+  - *Soak* (android-finish Phase B, `yapyap_phone` against a desktop node over real Tor, the desktop's onion the
+    lower so its own Tor stream wins). *Desktop killed and restarted at once* (back in 2 s): its first offer
+    replaced the phone's old session in one exchange; the link was up 11 s after the kill, the desktop's message
+    reached the phone in 11 s and the phone's reply came back over WebRTC in 2 s. *Phone process killed in the
+    background* (`kill -9`; the service was back in 2 s): the desktop's message arrived over Tor in 8 s, and the
+    phone's first offer replaced the desktop's old session 7 s after the kill. The link took 72 s: the desktop's
+    answer waited behind a Tor dial to the phone's republished onion, which ran its 60 s budget though the phone's
+    new stream was already adopted, so the phone's answer watch failed its session. The desktop's ICE restart was
+    then refused and the next open connected. *App reinstalled during a live session*, three runs. 28 s to the
+    message: the desktop's ICE restart went down its own Tor stream to the dead process, which Tor had not closed,
+    so no refusal came; the session failed by ICE and the next open connected in 0.6 s. 66 s: the desktop replaced
+    its session on the phone's first offer, 7 s after the reinstall, but its answer went down that same dead stream
+    (closed 24 s later, after 20 s with no answer to a send), and so did the message's retry. 139 s (before the
+    send-time check above): the desktop's dials to the restarted phone's onion ran out their budget three times in
+    a row; when signals moved again, the first offers of two of the desktop's failed sessions, queued
+    behind those dials, reached the phone 151 s and 83 s late and made it roll its own live offer back; the link
+    formed on the next open, 35 s after that offer. No case needed a restart, and no half-open link stayed (before
+    Phase B the killed process held a message 11 minutes). What still slows the phone's restart is Tor's: a dial
+    that waits out its budget while the peer's new stream is up, our own stream to a dead process kept as the
+    session (the lower onion's stream wins), and Phase A's late descriptor fetch, all three on the roadmap's
+    backlog.
+
+- **The restart gap, fixed by the rule above** (found 2026-12-14 in the mobile plan's Phase 7 checks, fixed in
+  android-finish Phase B). The Android app was reinstalled while its session with a desktop was up. Five seconds later
+  the desktop, still DISCONNECTED, restarted ICE and sent the renegotiation offer over Tor; the new process had come
+  online meanwhile and answered it as a fresh session. The desktop took that answer as its ICE restart's and kept the
   session CONNECTED with its old channels, while the phone's side never opened (it gave up after 98 s). The desktop
-  then wrote envelopes into that link and nothing reached the phone: a message and a ping reply from the desktop
-  went nowhere, while the phone's own sends over Tor arrived. The link stayed so for seven minutes, until the phone's
+  then wrote envelopes into that link and nothing reached the phone: a message and a ping reply from the desktop went
+  nowhere, while the phone's own sends over Tor arrived. The link stayed so for seven minutes, until the phone's
   process was stopped; the desktop's session then failed and the next one worked. A desktop that restarts fast hits
-  the same. A fix needs the answerer to tell a renegotiation from a new session (an offer that names the
-  session it renegotiates, answered with a refusal by a peer that does not have it, so the offerer tears down and
-  opens afresh), or the offerer to treat an answer from a changed DTLS identity as a new peer. Either is a change
-  to the signal; the owner put the fix on the backlog (2026-12-14, the roadmap's technical debt).
-  A second shape of it (mobile plan Phase 8 checks, 2026-12-14): the reinstalled phone offered a fresh session
-  before the desktop's ICE restart, the desktop applied that offer to its old session and failed it ("the order of
-  m-lines in subsequent offer doesn't match"), so the phone's offer was never answered; the phone, the impolite side
-  of the glare, ignored the desktop's offers meanwhile, and after that neither backend sent another offer: both
-  routers' link opens failed on backoff (30 s up to 4.5 min) for the nine minutes watched. The fix above covers it
-  too, as long as a failed answer also tells the offerer to start afresh. Phase 9's soak hit the first shape when
-  Android killed the app's process (the service came back in 2 s): the desktop's message waited 11 minutes, until
-  the desktop restarted.
-- **Open gap: an offer that is lost is never answered, and nothing gives up on it** (found 2026-12-14 in the mobile
-  plan's Phase 9 soak, not fixed; no restart needed). An offer goes over Tor once, with no retry
-  (`WebRtcSignaler`), and its comment counts on "the session attempt fails and the opener retries". But no session
-  fails for want of an answer: it stays NEGOTIATING. The link keeper's open times out, the session stays in the
-  backend, and every later `openSession` returns at once because the peer already has a session. In a glare the
-  impolite side, waiting on its lost offer, also ignores every offer the peer sends. Seen three ways, each lasting
-  until a node restarted:
-  - *Network switch* (phone Wi-Fi → cellular): both sides restarted ICE. The desktop's offer went into a Tor link
-    that had died with the phone's old network. The desktop, impolite, ignored the phone's offer and went on
-    writing into its half-open link. A message from the desktop waited 22 minutes.
-  - *Airplane mode*: the desktop, its session failed, opened a fresh one while the phone was offline, and the
-    offer was lost. When the phone came back online the desktop ignored the phone's offer. The text still went
-    over Tor, but a 60 MB file waited 25 minutes for a direct link.
-  - *Start*: a restarted desktop sent its first offer three seconds before its Tor link to the phone was up, and
-    the offer was dropped.
-  A fix: the backend fails a session whose offer (first or renegotiation) has had no answer within a timeout, so
-  the keeper's next open builds a fresh session with a fresh offer, as the signaler's comment assumes. The
-  timeout also ends a glare stuck on a dead offer. A cellular switch and airplane mode can happen many times a
-  day on a phone, so this gap matters more there than the restart one. The owner put the fix on the backlog
-  (2026-12-14, the roadmap's technical debt).
+  the same. The answerer could not tell a renegotiation from a new session; now the offer names the session it
+  renegotiates, and a peer that does not have it refuses it.
+  A second shape of it (mobile plan Phase 8 checks, 2026-12-14): the reinstalled phone offered a fresh session before
+  the desktop's ICE restart, the desktop applied that offer to its old session and failed it ("the order of m-lines in
+  subsequent offer doesn't match"), so the phone's offer was never answered; the phone, the impolite side of the
+  glare, ignored the desktop's offers meanwhile, and after that neither backend sent another offer: both routers' link
+  opens failed on backoff (30 s up to 4.5 min) for the nine minutes watched. Now the phone's first offer, from a newer
+  session, replaces the desktop's old session instead of being applied to it, and an offer that fails to apply is
+  refused. Phase 9's soak hit the first shape when Android killed the
+  app's process (the service came back in 2 s): the desktop's message waited 11 minutes, until the desktop restarted.
+  The answer watch (above) ended the shapes whose offer goes unanswered after `answerTimeout`, but not the first,
+  whose offer *was* answered by the wrong session. Session ids end both.
 
 ## 2. Reachability (done)
 
@@ -98,7 +193,10 @@ impossible on their network.
   (60 s) is re-opened at once with its backoff cleared, as before; one that drops sooner counts as a failed
   open, so a flapping peer backs off instead of being re-opened every few seconds. Being connected clears
   failures only once the link has been up that long. Becoming ready and fresh evidence of the peer (a nudge
-  with reset) still clear backoff.
+  with reset) still clear backoff. A session failed by the answer watch (§1) counts the same way. A Wi-Fi ↔
+  cellular switch keeps Tor `Ready` and the probe's verdict, so it clears no backoff. In android-finish Phase A's
+  soak it had none to clear: the backoff never passed its first step (24–35 s), and recovery waited on Tor's signal
+  paths and on the WebRTC keeper's targets (peers heard from within `proactiveSessionFreshness`, 60 s), not on it.
 - STUN servers: the defaults are Google's STUN servers in `WebRtcBackendConfig.iceServers`. The WebRTC config is not
   wired to the user settings yet, so its defaults apply until it is. TURN on relay nodes is future work.
 - Tests: the candidate classifier and the reach fold (unit), the keeper's flap backoff, the status mapping,

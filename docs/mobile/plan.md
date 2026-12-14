@@ -4,7 +4,8 @@ Status: planned 2026-12-13; Phase 1 (build bring-up), Phase 1b (Gradle 9, AGP 9,
 Phase 2 (the core on Android), Phase 3 (background service and notifications), Phase 4 (background mode setting,
 periodic sync, relay opt-out; the battery measurement is still to do), Phase 5 (the Compact and Medium shell),
 Phase 6 (touch and the soft keyboard), Phase 7 (files and sharing; QR scanning deferred), Phase 8 (voice calls)
-and Phase 9 (the release build; its soak found WebRTC links that don't recover) done. This is how the codebase gets
+and Phase 9 (the release build; its soak found WebRTC links that don't recover, since fixed in android-finish
+Phases A and B) done. This is how the codebase gets
 from "the Android and iOS targets compile" to a usable Android app (messaging, files, voice calls), with iOS
 outlined for later. Each phase is its own change
 that leaves the app working, and is meant to be executed in a **fresh session** from this file alone.
@@ -28,7 +29,7 @@ Session-start prompt (paste it, with N filled in):
 | 6     | Compact shell: touch and input polish                     | done    | 2026-12-13     |
 | 7     | Android files, sharing and QR scanning                    | done    | 2026-12-14; QR scanning deferred (no invite QR to scan yet) |
 | 8     | Android voice calls                                       | done    | 2026-12-14; the real-phone call is left for the owner |
-| 9     | Android release hardening and docs                        | done    | 2026-12-14; soak found WebRTC links that don't recover (Outcome); CI run with the real key and real-phone soak left for the owner |
+| 9     | Android release hardening and docs                        | done    | 2026-12-14; soak found WebRTC links that don't recover (Outcome; fixed in android-finish Phases A and B); CI run with the real key and real-phone soak left for the owner |
 | 10–13 | iOS (outline; needs a Mac with Xcode)                     | outline |                |
 
 What phases 1–9 left over (the two WebRTC recovery gaps, backlogged fixes, QR invites, the real-phone checks, the
@@ -1004,9 +1005,10 @@ above the small-file limit transfers over the WebRTC pull path.
   lightbox, a photo shared from Photos, a text share and two files shared from the Files app, a cancelled pick, and a
   pick and a save across a recreated activity.
 - **Found, not fixed: a half-open WebRTC link** after a peer restarts within the disconnect grace
-  (`docs/webrtc-health.md` §1, "Open gap"). The phone's reinstall left the desktop writing into a link the phone did
-  not have, for seven minutes, until the phone's process stopped; the fix changes the signal, and the owner put it
-  on the backlog (the roadmap's technical debt).
+  (`docs/webrtc-health.md` §1, "The restart gap"). The phone's reinstall left the desktop writing into a link the
+  phone did not have, for seven minutes, until the phone's process stopped; the fix changes the signal, and the owner
+  put it on the backlog (the roadmap's technical debt). Fixed in [`android-finish.md`](android-finish.md) Phase B
+  (2026-12-14): every signal names its session.
 - **Tests.** `ChatControllerFilesTest`: a copy-only file keeps its copy above the limit. `check`: core
   `jvmTest` 1796, composeApp `jvmTest` 465. Android host tests: core 1353, composeApp 324. The emulator's YapYap was
   uninstalled and the pushed files removed; the desktop node's data and keyring entries were deleted.
@@ -1102,7 +1104,8 @@ enough for echo cancellation).
 - **Left for the owner: a call on a real phone.** The emulator cannot judge the echo canceller, the earpiece with
   the proximity lock, Bluetooth or wired headsets, or how a call sounds.
 - **Found, not fixed.** The half-open link after a restart (Phase 7) in a second shape: after the phone's
-  reinstall both sides stayed without a direct link for the nine minutes watched (`docs/webrtc-health.md` §1). A
+  reinstall both sides stayed without a direct link for the nine minutes watched (`docs/webrtc-health.md` §1; fixed
+  in android-finish Phase B). A
   `\'` in a Compose string value shows its backslash (the new toast did; 31 existing values do, such as
   "Couldn\'t …"), like `%%` in Phase 6; the new string writes a plain apostrophe. Our own speaking ring is lit
   whenever the microphone is on, as no detector reports speech; to judge on a phone. The owner put the apostrophes
@@ -1203,6 +1206,9 @@ ProGuard TODO and its notes on reflectively loaded classes), `.github/workflows/
     (`docs/webrtc-health.md` §1, with a proposed fix: fail a session whose offer has had no answer within a
     timeout). The other is the backlogged restart gap. The owner put both on the backlog (the roadmap's technical
     debt, 2026-12-14); the core is unchanged here.
+  - **Followed up** in [`android-finish.md`](android-finish.md) Phase A (2026-12-14): an offer with no answer
+    within 40 s now fails its session, and these cases recover without a restart. Phase B (2026-12-14): every
+    signal names its session, so the killed process's case recovers too (the message in 8 s, the link in 72 s).
   - **Left for the owner:** hours of Doze, real cellular networks and the battery, on a real phone.
 - **F-Droid readiness (step 6).** No proprietary dependencies: nothing from Google but Accompanist and Guava (both
   Apache 2.0), no Play Services or Firebase on the release runtime classpath. The default STUN servers are Google's

@@ -15,6 +15,7 @@ import org.yapyap.protocol.envelopes.MessageHeader
 import org.yapyap.protocol.envelopes.SignalHeader
 import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.protocol.envelopes.TransferShape
+import org.yapyap.protocol.envelopes.WebRtcSessionId
 import org.yapyap.protocol.envelopes.WebRtcSignalKind
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.Test
@@ -44,7 +45,11 @@ class BaseProtectionObservabilityTest {
 
     @Test
     fun signalHeader_observableValues_matchPolicy() = runTest {
-        val header = SignalHeader(kind = WebRtcSignalKind.ICE)
+        val header = SignalHeader(
+            kind = WebRtcSignalKind.ICE,
+            sourceSession = WebRtcSessionId.next(),
+            targetSession = null,
+        )
         assertEquals(
             EnvelopeObservability.signalHeader.fields.keys,
             header.observableValues().keys,

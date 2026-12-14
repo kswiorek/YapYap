@@ -9,6 +9,8 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.PacketType
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
+import org.yapyap.protocol.envelopes.SignalHeader
+import org.yapyap.protocol.envelopes.WebRtcSessionId
 import org.yapyap.protocol.envelopes.WebRtcSignal
 import org.yapyap.protocol.envelopes.WebRtcSignalKind
 import org.yapyap.protocol.identity.DeviceIdentity
@@ -78,6 +80,8 @@ class WebRtcSignalerTest {
         kind = WebRtcSignalKind.OFFER,
         source = localPeer,
         target = remotePeer,
+        sourceSession = WebRtcSessionId.next(),
+        targetSession = WebRtcSessionId.next(),
         payload = byteArrayOf(payload),
     )
 
@@ -94,6 +98,17 @@ class WebRtcSignalerTest {
         assertEquals(PacketType.SIGNAL, envelope.packetType)
         assertEquals(remotePeer, envelope.target)
         assertTrue(s.tor.sends.isEmpty())
+    }
+
+    @Test
+    fun signal_routingHeaderNamesTheKindAndBothSessions() = runBlocking {
+        val s = setup()
+        val signal = testSignal()
+
+        s.signaler.signal(signal, overSession = false)
+
+        val (_, envelope) = s.tor.sends.single()
+        assertEquals(SignalHeader.of(signal), SignalHeader.decode(envelope.routingHeader))
     }
 
     @Test
@@ -165,6 +180,31 @@ class WebRtcSignalerTest {
             val (_, torEnvelope) = s.tor.sends.single()
             assertEquals(PacketType.SIGNAL, torEnvelope.packetType)
             assertEquals(remotePeer, torEnvelope.target)
+        } finally {
+            job.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun runIn_signalWhoseSessionEndedWhileItWaited_isNotSent_andTheNextIs() = runBlocking {
+        val s = setup()
+        val ended = testSignal(payload = 11)
+        val live = testSignal(payload = 22)
+        s.webRtc.endedSessions += ended.sourceSession
+        val job = s.signaler.runIn(this)
+        try {
+            yield() // let the signaler subscribe before anything is emitted
+            s.webRtc.emitOutgoingSignal(OutgoingWebRtcSignal(ended, overSession = false))
+            s.webRtc.emitOutgoingSignal(OutgoingWebRtcSignal(live, overSession = false))
+
+            var waited = 0
+            while (s.tor.sends.isEmpty() && waited < 1_000) {
+                yield()
+                waited++
+            }
+
+            val (_, envelope) = s.tor.sends.single()
+            assertEquals(SignalHeader.of(live), SignalHeader.decode(envelope.routingHeader))
         } finally {
             job.cancelAndJoin()
         }

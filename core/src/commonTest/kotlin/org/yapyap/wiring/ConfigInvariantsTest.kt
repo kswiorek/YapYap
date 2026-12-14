@@ -102,6 +102,12 @@ class ConfigInvariantsTest {
     )
 
     @Test
+    fun answerTimeout_mustBeShorterThanTheSessionAwaitTimeout() = assertBreaksOne(
+        defaults.copy(webRtc = defaults.webRtc.copy(answerTimeout = defaults.router.sessionAwaitTimeout)),
+        "WebRTC answer timeout",
+    )
+
+    @Test
     fun transportTooSmallForChunks_isAViolationNotACrash() = assertBreaksOne(
         defaults.copy(webRtc = defaults.webRtc.copy(maxPayloadBytes = 1024)),
         "file chunk",

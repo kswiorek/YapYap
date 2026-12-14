@@ -82,6 +82,15 @@ internal object ConfigInvariants {
             )
         }
 
+        // A WebRTC link open waits sessionAwaitTimeout for its session; an offer left unanswered must
+        // fail the session before that, so the next open builds a fresh one (docs/webrtc-health.md §1).
+        if (config.webRtc.answerTimeout >= router.sessionAwaitTimeout) {
+            add(
+                "WebRTC answer timeout (${config.webRtc.answerTimeout}) must be shorter than the session await " +
+                        "timeout (${router.sessionAwaitTimeout})",
+            )
+        }
+
         // The newcomer's session covers the whole human and network round trip, while the
         // bootstrap envelope TTL only bounds replay; a session shorter than the envelope would
         // burn the secret while the intro can still arrive.

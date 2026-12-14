@@ -1,6 +1,7 @@
 # Android — finishing plan
 
-Status: planned 2026-12-14, after phases 1–9 of [`plan.md`](plan.md). This plan takes the Android app from
+Status: planned 2026-12-14, after phases 1–9 of [`plan.md`](plan.md); Phases A and B done 2026-12-14. This plan
+takes the Android app from
 "phases 1–9 done, with gaps" to a first tagged release. It covers what those phases left over: the two WebRTC
 recovery gaps their soak found, the small fixes they backlogged, QR invites, an optional call integration, the
 real-phone checks, and the release steps that only the owner can take. iOS (plan.md phases 10–13) is not covered
@@ -15,8 +16,8 @@ Session-start prompt (paste it, with X filled in):
 
 | Phase | Title                                                   | Who, where                             | Estimate                        | State   |
 |-------|---------------------------------------------------------|----------------------------------------|---------------------------------|---------|
-| A     | WebRTC: an unanswered offer fails its session           | Claude; emulator + desktop             | ½–1 day                         | planned |
-| B     | WebRTC: signals name their session (peer restarts)      | Claude; emulator + desktop             | 1–2 days                        | planned |
+| A     | WebRTC: an unanswered offer fails its session           | Claude; emulator + desktop             | ½–1 day                         | done 2026-12-14; `answerTimeout` 40 s; a network switch still waits on a Tor gap (Outcome) |
+| B     | WebRTC: signals name their session (peer restarts)      | Claude; emulator + desktop             | 1–2 days                        | done 2026-12-14; restarts recover in 11–72 s with no half-open link; two reinstall runs waited on Tor gaps (Outcome) |
 | C     | Small fixes: apostrophes, notification bursts, a race   | Claude; desktop + emulator             | ½ day                           | planned |
 | D     | Our own speaking ring from the microphone's level       | Claude; emulator (judged in I)         | 2–3 h                           | planned |
 | E     | The invite shown as a QR code                           | Claude; desktop + emulator             | ½–1 day                         | planned |
@@ -40,7 +41,8 @@ over 2–3 day-long or overnight runs.
 Open. Each one is asked at the start of the phase that needs it, unless it has been settled here first.
 
 1. **The two WebRTC gaps come off the backlog** (phases A, B). The owner backlogged them on 2026-12-14 (the roadmap's
-   technical debt) and asked for this plan to cover them the same day. Phase A starts by confirming this.
+   technical debt) and asked for this plan to cover them the same day. **Settled 2026-12-14**: the owner had Phase A
+   executed.
 2. **Telecom integration** (phase G): build it now or leave it deferred. What it buys: the system's incoming-call
    screen on a locked phone, headset and car buttons, and a cellular call putting ours on hold. The cost is a
    jetpack dependency and 1–2 days.
@@ -133,6 +135,88 @@ the three soak cases on `yapyap_phone` against a desktop node, with the times fr
 **Docs.** `docs/webrtc-health.md` §1 (the gap becomes a rule; numbers); the roadmap's technical-debt item closed;
 guide §8 if it lists the gap; plan.md Phase 9's Outcome gets a one-line pointer to this phase.
 
+**Outcome (2026-12-14).**
+
+- **Decision 1** confirmed: the owner asked for this phase to be executed, so both WebRTC gaps are off the backlog
+  (the restart gap is Phase B).
+- **Measurements (step 2).** Offer → answer times from the logs of plan.md's Phase 7–9 runs. Over a live Tor link:
+  0.1–5 s (about 20 offers; the one ICE restart, 0.3 s). With a Tor dial or a cold-starting peer first: 9.4, 14.6,
+  17.4 and 22.8 s (the last a 3.6 s dial, then a phone starting cold that took 19 s to answer). Two outliers, 55.8
+  and 60.6 s, were each a node just started whose offer waited in its first Tor dial (15.6 s for Tor, then 40 s to
+  the answer; the dial's whole 60 s budget). A 36 s "answer" to an ICE restart came from a new process, the restart
+  gap, and does not count. Several offers were never answered: the soak's lost ones. **`answerTimeout` = 40 s**:
+  under `sessionAwaitTimeout` (45 s) and about 1.7 times the slowest normal answer. The start-time outliers now fail
+  and are retried over the Tor that is up by then. A longer timeout would only slow the recovery from lost offers,
+  which a phone meets several times a day.
+- **Code (step 3).** `WebRtcBackendConfig.answerTimeout` (local mechanics, `require > 0`); `wiring/ConfigInvariants`
+  refuses one that is not shorter than `sessionAwaitTimeout`. In `DefaultWebRtcBackend`, setting a local offer
+  (`maybeRenegotiateLocked`, which makes a session's first offer and every renegotiation's) starts `watchForAnswer`:
+  a job in the session's scope, held in `Session.answerWatch` under `signalMutex`. An applied answer
+  (`handleRemoteAnswer`) and a polite rollback (`handleRemoteOffer`) stop it, and the session's end cancels its
+  scope. When it fires it takes the lock, makes sure it was not stopped while it waited, and calls
+  `failSession(session, "Offer unanswered for 40s")`.
+- **Renegotiations (step 4).** An unanswered renegotiation fails the whole session, channels included. File
+  transfers fail over as on any dropped session (`docs/file/design.md` §6.6: both ends forget the pull, the request
+  goes back to PENDING, and the next pull starts from the checkpointed offset; small files ride envelopes). No
+  rollback-and-retry path: no test or soak case needed one.
+- **Flap backoff (step 5).** A link up past `stableLinkAfter` that the watch fails reopens at once (both sides did,
+  in the network switch). A fresh session the watch fails backs off at the first step (24–35 s here). Airplane mode
+  clears the backoff through Tor's health (NoNetwork → Ready). A Wi-Fi ↔ cellular switch keeps Tor `Ready` and the
+  probe's verdict, so it clears nothing. In the soak there was nothing to clear: the backoff never passed its first
+  step, and recovery waited on Tor's signal paths and on the WebRTC keeper's targets (peers heard from within
+  `proactiveSessionFreshness`, 60 s). No `LinkKeeper` change. On a real phone, hours of flapping could grow the
+  backoff (up to 10 min) before a switch; Phase I's soak should watch for it.
+- **Tests (step 6).** Three opt-in integration tests in `WebRtcInMemorySignalingIntegrationTest`, with
+  `answerTimeout` 3 s:
+  - The first offer dropped: the session fails no earlier than the timeout, as "unanswered", and the next open
+    connects and delivers.
+  - An ICE restart's offer dropped: the offerer fails, the peer ends too, and a fresh session carries an envelope.
+  - A glare with both offers lost: the relay drops one side's offer and holds the other's until the impolite side
+    waits on its lost one. Both recover. The fresh glare is made deterministic by holding both new offers until both
+    are sent, and both sessions are still up past the timeout. That checks the answered and rolled-back paths on the
+    real natives; a logged run showed the rollback, the ignored offer and both watches firing.
+
+  The backend has no unit-test seam without the natives, so the cancel paths are covered there. One unit test:
+  `ConfigInvariantsTest.answerTimeout_mustBeShorterThanTheSessionAwaitTimeout`. `check`: core `jvmTest` 1798,
+  composeApp `jvmTest` 472. Android host tests: core 1355, composeApp 324. The WebRTC integration tests passed
+  11/11 with `-PintegrationTests`.
+- **Soak (exit).** The debug APK on `yapyap_phone` (always-on mode) against a desktop node (a temporary harness on
+  the GUI API, deleted after), over real Tor. Times are from both logs.
+  - *Wi-Fi → cellular:* the phone restarted ICE. The desktop answered in 5 s, into its Tor link to the phone, which
+    had died with the Wi-Fi. A message sent then was ACKed in 0.1 s over the direct link's old path. 40 s after its
+    offer the phone's session failed, and both sides opened afresh at once (the link had been stable). Those offers
+    were lost too, and so were the next ones: the desktop's dials to the phone's onion ran out their 60 s budget
+    for 7.5 minutes (16:00:53–16:08:00), and the phone's signals reached the desktop over streams the phone dialed,
+    which carry no replies. Each unanswered session failed after 40 s, and none held anything up. The link came
+    back 5 min 25 s after the switch, 10 s after a stream from the phone became the desktop's Tor link. A message
+    sent while no link of any kind was up took 59 s, over Tor. Back to Wi-Fi: the same, 1 min 55 s, and a message
+    took 0.1 s. Phase 9's run held a message 22 minutes, until a restart.
+  - *Airplane mode, 40 s:* both sessions failed by ICE while offline. The text sent meanwhile arrived over Tor 15 s
+    after the network came back, and the direct link was up at 25 s, Tor's return to `Ready` having cleared the
+    backoff. A 60 MB file sent then went over the file channel in 12 s, checksum identical. Phase 9's file waited 25
+    minutes, until a restart.
+  - *Desktop restart:* the phone's session closed, and the phone offered at once into the stopped desktop. The
+    restarted desktop's first offer, 20 ms after its Tor was ready, reached the phone. The phone ignored it: as the
+    impolite side it was waiting on its own lost offer (Phase 9's stuck glare). Both sessions failed after 40 s, and
+    the phone's retry 29 s later connected: 63 s from the desktop's first offer to the link, 69 s from the phone's
+    lost one. Messages then went both ways over WebRTC.
+  - *Late signals:* a signal can wait in a Tor dial for the dial's whole budget (60 s), so signals can arrive after
+    the watch has failed their session. The desktop's offer, answer and rollback offer from 16:07:11–13 reached the
+    phone at 16:08:02, when the desktop's dial finally got through. The stale answer was ignored (the phone was in
+    STABLE). The stale offer got an answerer session, which failed by ICE 17 s later, and the next fresh offer
+    connected. Harmless here; Phase B's session names would drop such signals on arrival.
+  - **So the exit is met for airplane mode and the desktop start, and in part for the network switch.** No message
+    waited on a WebRTC link, and nothing needed a restart. But the switch's direct link took 5 min 25 s, not a
+    timeout plus a backoff, because no Tor path carried the desktop's signals to the phone. That is a Tor gap,
+    found here and not fixed. After a peer's network change, the desktop's Tor kept the descriptor of the phone's
+    onion from before it: it fetched a new one only at 16:08:00, 5 minutes after the phone re-uploaded its own.
+    Until then every dial ran out its budget (`TorBackendConfig.sessionDialBudget`). The router's
+    `refreshOnionLookups` follows only a "not found" (SOCKS code 4), not a dial that runs out of budget.
+    plan.md's Phase 2 notes saw the same Tor re-publication on the phone's side. Seen once, on the emulator; a
+    possible fix is to refresh the lookups for an online peer whose dials run out of budget too. Backlogged by
+    the owner 2026-12-14, after Phase B (the roadmap's technical debt; `docs/webrtc-health.md` §1, Soak).
+- The emulator's YapYap was uninstalled, and the desktop node's data and keyring entries deleted.
+
 ## Phase B — WebRTC: signals name their session
 
 **Goal.** A peer that restarts within the disconnect grace, or answers an old session's offer as a new one, no
@@ -183,6 +267,83 @@ A message from the other side arrives within the grace plus one open, measured f
 
 **Docs.** `docs/webrtc-health.md` §1; `docs/envelope-redesign.md` if it describes the SIGNAL family's fields; the
 roadmap's technical-debt item closed; guide §8 if it lists the gap.
+
+**Outcome (2026-12-14).**
+
+- **Design (step 1)**, in `docs/webrtc-health.md` §1 ("Signals name their session"), written before the code. Each
+  side names each session with a `WebRtcSessionId`, a UUIDv7, so one device's ids order by time. A signal carries
+  its sender's session and the peer's session it is meant for (none on a session's first offer and its candidates).
+  A session pairs with the first peer session whose SDP it applies. An offer naming a session the receiver doesn't
+  have is refused, and so is one that fails to apply; the refusal fails the offerer's session at once. A first
+  offer from a session newer than the paired one replaces the old session (the peer restarted); one from an older
+  session is a dead session's late signal and is ignored. Other signals for a session the receiver doesn't have are
+  dropped, and early ICE waits under its sender's session id. The DTLS-fingerprint alternative was weighed and
+  dropped: it covers only the first shape and leaves late signals to be applied.
+- **Wire (step 2).** The SIGNAL routing header is the kind, the source session and the optional target session, 33
+  bytes per signal at most. The ids sit in the public header (like FILE's transfer ids), and protection opens the
+  content with the header, so the kind and sessions are hop-signed and the ratchet carries only the payload.
+  `REFUSAL` is the fourth kind, with an empty payload, still sealed. The observability profile lists both sessions
+  as routing-visible. A plain pre-fleet change, `docs/envelope-redesign.md` §4 updated. `SignalHeaderCodecTest`
+  (8): every kind, a first offer without a target, truncated and trailing bytes, an unknown kind, an id that is
+  not a UUIDv7, the ids' order.
+- **Backend (step 3).** `DefaultWebRtcBackend`: `Session.localId`/`remoteId`/`owns`, `sessionForOffer` (under
+  `sessionCreation`, before `signalMutex`, never the reverse), `refuse`, `handleRemoteRefusal`, `pair`; answers and
+  ICE that belong to no current session are dropped; the early-ICE buffer is keyed by the peer's session id. Two
+  more, found while testing: a polite rollback stops the rolled-back offer's answer watch, and the impolite side
+  in a glare sends its own pending offer again, so a glare whose impolite offer was lost (a fast restart) settles
+  without waiting out the watch.
+- **Found by the soak, fixed here: late first offers.** Signals leave the router one at a time, so one can wait
+  behind another's Tor dial for that dial's whole budget. In the first reinstall run, the first offers of two of
+  the desktop's sessions that had already failed reached the phone 151 s and 83 s late. The phone was the polite
+  side with its own offer out, so it rolled its live offer back for a dead one, and the link needed one more open.
+  A receiver cannot tell a late first offer from a live one, and the envelope's expiry is stamped when the router
+  seals it, so the check is on the sending side: `WebRtcTransport.isCurrent` (from `WebRtcBackend`) says whether a
+  signal's session is still the live one with its target, and `WebRtcSignaler` sends only those when their turn
+  comes (a refusal always).
+- **Tests (step 4).** Six new opt-in integration tests in `WebRtcInMemorySignalingIntegrationTest`, a second
+  backend for the same `PeerId` standing in for a restarted process: a peer replaced mid-session refuses the old
+  session's ICE restart and the next open connects, envelopes going both ways; the restarted side offers first,
+  the old session is replaced, and the late ICE restart changes nothing; an offer naming a session the receiver no
+  longer has is refused while it has another; a late first offer, from an older session or the paired one, leaves
+  the live session up; a glare with the impolite offer lost connects on the offer sent again; a session's signals
+  stop being current once it ends, and a refusal always is. Unit: the codec above,
+  `WebRtcSignalProtectionTest` (the kind and sessions come from the header, an empty refusal round-trips),
+  `WebRtcSignalerTest` (the header names both sessions; a signal whose session ended while it waited is not sent,
+  and the next one is). `check`: core `jvmTest` 1809, composeApp `jvmTest` 472. Android host tests: core 1366,
+  composeApp 324. The WebRTC integration tests passed 17/17 with `-PintegrationTests`.
+- **Soak (exit).** The debug APK on `yapyap_phone` (always-on mode) against a desktop node (a temporary harness on
+  the GUI API, run with plain `java` for the fast restart, deleted after), over real Tor. Times are from both logs.
+  The desktop's onion was the lower one, so its own Tor stream to the phone wins as the session link.
+  - *Desktop killed and restarted at once* (back in 2 s): once its Tor link to the phone was up, 8 s later, its
+    first offer replaced the phone's old session in one exchange. The link was up 11 s after the kill; the
+    desktop's message reached the phone in 11 s, and the phone's reply came back over WebRTC in 2 s.
+  - *Phone process killed in the background* (`kill -9` under `adb root`; the service was back in 2 s): the
+    desktop's message arrived over Tor in 8 s. The phone's first offer replaced the desktop's old session 7 s after
+    the kill, but the desktop's answer waited 53 s in the signal queue, behind a dial to the phone's republished
+    onion that ran its 60 s budget though the phone's new stream had been adopted at once. The phone's watch failed
+    its session, the phone refused the desktop's ICE restart, and its next open connected: the link in 72 s.
+    Phase 9's run held a message 11 minutes, until a restart.
+  - *App reinstalled during a live session* (`adb install -r`), three runs. 139 s to the message (before the
+    send-time check): the desktop's dials to the restarted phone's onion ran out their 60 s budget three times in a
+    row (the phone's own self-dial probe timed out after 2 minutes), and then the late first offers above cost one
+    more open; the link was up at 198 s. 66 s:
+    the desktop replaced its session on the phone's first offer 7 s after the reinstall, but its answer went down
+    its own Tor stream to the phone's dead process. Tor had not closed that stream, and it stayed the session link
+    until 20 s passed with no answer to a send; the message's retry went the same way. The phone's watch failed
+    its session, the desktop's ICE restart was refused, and the next open connected. 28 s: the desktop's ICE
+    restart went down that dead stream, so no refusal came, and the session failed by ICE; the next open connected
+    in 0.6 s.
+  - **So the exit is met for the desktop restart and the killed process, and in part for the reinstall.** No case
+    needed a restart and no half-open link stayed; a message from the other side arrived within the grace plus one
+    open in all but two reinstall runs. Those two waited on Tor, not WebRTC. Found here and not fixed, all in the
+    Tor transport, backlogged by the owner 2026-12-14 (the roadmap's technical debt; `docs/webrtc-health.md` §1,
+    the Phase B soak): a send waiting on
+    a dial does not move to a stream from the peer adopted meanwhile; after a peer's process dies, our own stream
+    to it can stay open and keeps winning `sessionLinkLocked` over the peer's new one (the lower onion's stream
+    wins) until a send goes 20 s unanswered; and Phase A's late descriptor fetch after a peer re-publishes.
+- guide §8 does not list the gap; nothing to change there.
+- The emulator's YapYap was uninstalled, and the desktop node's data, keyring entries and the harness copies
+  deleted.
 
 ## Phase C — Small fixes: apostrophes, notification bursts, a test-double race
 

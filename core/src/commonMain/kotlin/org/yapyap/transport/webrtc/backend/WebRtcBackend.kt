@@ -46,6 +46,12 @@ internal interface WebRtcBackend {
      */
     fun hasSession(target: PeerId): Boolean
 
+    /**
+     * Whether [signal] still speaks for the live session with its target: false once that session has failed,
+     * closed or been replaced. A refusal always does: it answers an offer, not a session of ours.
+     */
+    fun isCurrent(signal: WebRtcSignal): Boolean
+
     suspend fun closeSession(target: PeerId)
 
     suspend fun sendEnvelope(target: PeerId, payload: ByteArray)

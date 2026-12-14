@@ -13,6 +13,7 @@ import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.WebRtcSignal
+import org.yapyap.protocol.envelopes.WebRtcSessionId
 import org.yapyap.transport.webrtc.backend.WebRtcBackend
 import org.yapyap.transport.webrtc.transport.WebRtcIncomingEnvelope
 import org.yapyap.transport.webrtc.transport.WebRtcTransport
@@ -138,6 +139,11 @@ internal class RecordingWebRtcTransport : WebRtcTransport {
         handleSignalCalls.add(signal)
     }
 
+    /** Sessions a test has ended: their signals are no longer current. */
+    val endedSessions = mutableSetOf<WebRtcSessionId>()
+
+    override fun isCurrent(signal: WebRtcSignal): Boolean = signal.sourceSession !in endedSessions
+
     /** Emits [signal] as if the backend produced it. */
     suspend fun emitOutgoingSignal(signal: OutgoingWebRtcSignal) = outgoingSignalsMutable.emit(signal)
 
@@ -243,6 +249,8 @@ internal class RecordingWebRtcBackend : WebRtcBackend {
     override suspend fun handleRemoteSignal(signal: WebRtcSignal) {
         handleRemoteSignalCalls.add(signal)
     }
+
+    override fun isCurrent(signal: WebRtcSignal): Boolean = true
 
     override fun hasSession(target: PeerId): Boolean {
         hasSessionCalls.add(target)

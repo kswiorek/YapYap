@@ -31,6 +31,13 @@ internal data class WebRtcBackendConfig(
     val drainChannelTimeout: Duration = 5.seconds,
     /** How long a connection may stay DISCONNECTED before the backend restarts its ICE. */
     val disconnectedGrace: Duration = 5.seconds,
+    /**
+     * How long a local offer (a session's first, or a renegotiation's) waits for its answer before the session
+     * fails, so that the next open builds a fresh one: an offer lost on the way is never answered. Shorter than the
+     * router's `sessionAwaitTimeout` (checked in `wiring/ConfigInvariants`), so a link open that times out finds its
+     * session already failed. The measured answer times behind it are in docs/webrtc-health.md §1.
+     */
+    val answerTimeout: Duration = 40.seconds,
     /** How long ICE candidates that arrived before their offer are kept for the session it creates. */
     val earlyIceWindow: Duration = 30.seconds,
     /** At most this many early candidates are kept per peer (the newest). */
@@ -45,5 +52,6 @@ internal data class WebRtcBackendConfig(
         require(maxRetransmits == null || maxPacketLifeTimeMs == null) {
             "WebRTC data channel takes maxRetransmits or maxPacketLifeTimeMs, not both"
         }
+        require(answerTimeout > Duration.ZERO) { "answerTimeout must be > 0" }
     }
 }

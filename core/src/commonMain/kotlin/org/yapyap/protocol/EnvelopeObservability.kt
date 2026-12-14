@@ -54,7 +54,11 @@ internal object EnvelopeObservability {
 
     val signalHeader = ObservabilityProfile(
         schemaId = "signal-header-v1",
-        fields = mapOf(SignalHeader.Companion.Fields.KIND to FieldSensitivity.ROUTING_VISIBLE),
+        fields = mapOf(
+            SignalHeader.Companion.Fields.KIND to FieldSensitivity.ROUTING_VISIBLE,
+            SignalHeader.Companion.Fields.SOURCE_SESSION to FieldSensitivity.ROUTING_VISIBLE,
+            SignalHeader.Companion.Fields.TARGET_SESSION to FieldSensitivity.ROUTING_VISIBLE,
+        ),
     )
 
     /**

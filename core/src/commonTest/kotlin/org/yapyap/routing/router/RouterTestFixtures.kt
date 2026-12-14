@@ -55,11 +55,11 @@ import org.yapyap.protocol.envelopes.FileRequest
 import org.yapyap.protocol.envelopes.FileSeal
 import org.yapyap.protocol.envelopes.MessagePayload
 import org.yapyap.protocol.envelopes.PacketNackReason
+import org.yapyap.protocol.envelopes.SignalHeader
 import org.yapyap.protocol.envelopes.SyncPayload
 import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.protocol.envelopes.UnsignedEnvelope
 import org.yapyap.protocol.envelopes.WebRtcSignal
-import org.yapyap.protocol.envelopes.WebRtcSignalKind
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.SignedPreKeyId
@@ -150,10 +150,10 @@ internal class FakeWebRtcSignalProtection : WebRtcSignalProtection {
 
     override suspend fun open(
         content: ByteArray,
-        kind: WebRtcSignalKind,
+        header: SignalHeader,
         source: PeerId,
         target: PeerId,
-    ): WebRtcSignal = WebRtcSignal(kind = kind, source = source, target = target, payload = content)
+    ): WebRtcSignal = header.signal(source, target, payload = content)
 }
 
 /**

@@ -34,7 +34,7 @@ internal interface WebRtcTransport : SessionTransport<PeerId> {
      */
     val reachability: StateFlow<WebRtcReachability?>
 
-    /** Signaling plane (OFFER/ANSWER/ICE), each tagged with whether its own session may carry it. */
+    /** Signaling plane (OFFER/ANSWER/ICE/REFUSAL), each tagged with whether its own session may carry it. */
     val outgoingSignals: Flow<OutgoingWebRtcSignal>
 
     // Session lifecycle (peer connection), keyed by remote peer; the shared
@@ -60,6 +60,13 @@ internal interface WebRtcTransport : SessionTransport<PeerId> {
     suspend fun sendEnvelope(targetId: PeerId, envelope: BinaryEnvelope)
     override suspend fun closeSession(key: PeerId)
     suspend fun handleSignal(signal: WebRtcSignal)
+
+    /**
+     * Whether [signal] still speaks for the live session with its target. The router sends only those: a signal
+     * waits its turn behind slower ones, and one whose session has ended since would only disturb the peer's
+     * current session (docs/webrtc-health.md §1). A refusal always does.
+     */
+    fun isCurrent(signal: WebRtcSignal): Boolean
 
     /**
      * True iff the envelope data channel to [peerId] is open and can carry data immediately.

@@ -1,14 +1,14 @@
 package org.yapyap.protection.envelope
 
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.envelopes.SignalHeader
 import org.yapyap.protocol.envelopes.WebRtcSignal
-import org.yapyap.protocol.envelopes.WebRtcSignalKind
 
-/** SIGNAL content: a signal's payload ratchet-encrypted to the peer; the kind rides the header. */
+/** SIGNAL content: a signal's payload ratchet-encrypted to the peer; the kind and sessions ride the header. */
 internal interface WebRtcSignalProtection {
     suspend fun seal(signal: WebRtcSignal): ByteArray
 
-    suspend fun open(content: ByteArray, kind: WebRtcSignalKind, source: PeerId, target: PeerId): WebRtcSignal
+    suspend fun open(content: ByteArray, header: SignalHeader, source: PeerId, target: PeerId): WebRtcSignal
 }
 
 internal class RatchetWebRtcSignalProtection(private val ratchet: RatchetSealer) : WebRtcSignalProtection {
@@ -17,13 +17,8 @@ internal class RatchetWebRtcSignalProtection(private val ratchet: RatchetSealer)
 
     override suspend fun open(
         content: ByteArray,
-        kind: WebRtcSignalKind,
+        header: SignalHeader,
         source: PeerId,
         target: PeerId,
-    ): WebRtcSignal = WebRtcSignal(
-        kind = kind,
-        source = source,
-        target = target,
-        payload = ratchet.open(content, source, what = "WebRTC signal"),
-    )
+    ): WebRtcSignal = header.signal(source, target, payload = ratchet.open(content, source, what = "WebRTC signal"))
 }

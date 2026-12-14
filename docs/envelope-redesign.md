@@ -140,7 +140,7 @@ BinaryEnvelope v2
 | Family    | Kind                             | Routing header                                                                   | Content                                     |
 |-----------|----------------------------------|----------------------------------------------------------------------------------|---------------------------------------------|
 | MESSAGE   | DAG node, sync request           | `origin`, `finalTarget`                                                          | `RATCHET` (origin → final target)           |
-| SIGNAL    | WebRTC signaling                 | `kind`                                                                           | `RATCHET`                                   |
+| SIGNAL    | WebRTC signaling                 | `kind`, `sourceSession`, `targetSession` (optional)                              | `RATCHET`                                   |
 | SYSTEM    | ACK, NACK, typing, ping, log-off | `kind` and its fields (as today's payloads)                                      | empty                                       |
 | BOOTSTRAP | intro, recovery, …               | today's bootstrap header (scheme, id); bound as AAD as today                     | today's bootstrap payload                   |
 | FILE      | OFFER                            | `kind`, `transferId`, `origin`, `finalTarget`, `chunkSize`, `byteFrom`, `byteTo` | the seal: `RATCHET` (origin → final target) |
@@ -159,6 +159,10 @@ BinaryEnvelope v2
   carries a hop signature; it is verified when the source is known.
 - `fileId` stays off the wire everywhere except inside sealed content (the seal, REQUEST) and the
   large path's `PULL` frame.
+- SIGNAL names the sending side's WebRTC session and the receiver's it is meant for (none on a session's first
+  offer), so a receiver tells a renegotiation from a new session and refuses an offer for a session it doesn't
+  have (`REFUSAL`, the fourth kind, empty content): [`webrtc-health.md`](webrtc-health.md) §1. Added 2026-12-14
+  (android-finish Phase B) as a plain pre-fleet change.
 
 ## 5. Files: seals and hops
 

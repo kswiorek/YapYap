@@ -12,6 +12,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,6 +34,7 @@ import org.yapyap.logging.LogEvent
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RemoteStreamId
+import org.yapyap.protocol.envelopes.WebRtcSessionId
 import org.yapyap.protocol.envelopes.WebRtcSignal
 import org.yapyap.protocol.envelopes.WebRtcSignalKind
 import org.yapyap.transport.TransportException
@@ -73,10 +75,16 @@ import kotlin.uuid.Uuid
  * by id only ([remoteStreamEvents]), and ended there before its connection is freed.
  *
  * Session repair: a connection that fails or closes, or loses its envelope channel, is torn down and
- * forgotten, so the next [openSession] builds a fresh one. A connection that stays disconnected for
+ * forgotten, so the next [openSession] builds a fresh one; so is one whose offer has no answer within
+ * [WebRtcBackendConfig.answerTimeout]. A connection that stays disconnected for
  * [WebRtcBackendConfig.disconnectedGrace], and every live one when [networkMonitor] reports a new network
  * (online again, switched, woke from sleep), gets an ICE restart instead: the renegotiation keeps its
  * channels, so file fetches survive a network change.
+ *
+ * Session ids (docs/webrtc-health.md §1): every signal names the session it is from and the one it is meant for,
+ * so a peer that restarted cannot answer an old session's renegotiation as a new one. An offer for a session we
+ * don't have, or one we cannot apply, is refused, and a refusal fails the offerer's session; a first offer from a
+ * newer session of the peer's replaces ours; other signals for a session we don't have are dropped.
  *
  * Reachability: a probe ([probeReachability]) classifies the local network on start, on every network
  * change and every [WebRtcBackendConfig.reachabilityProbeInterval]; [reachability] holds the latest result.
@@ -130,12 +138,17 @@ internal class DefaultWebRtcBackend(
     // Session creation suspends (the engine builds the connection), so get-or-create is serialized.
     private val sessionCreation = Mutex()
 
-    // ICE candidates from a peer we have no session with: they overtook its offer (another Tor stream, a
-    // reordered delivery). Kept for earlyIceWindow, at most earlyIceMaxPerPeer each, for the session that
-    // offer creates; stale ones are harmless (the ICE stack never pairs them).
+    // ICE candidates sent with a peer session's first offer that no session of ours has paired with yet: they
+    // overtook the offer (another Tor stream, a reordered delivery), or came in a glare or from the peer's new
+    // session. Kept by that session's id for earlyIceWindow, at most earlyIceMaxPerPeer per peer, for the session
+    // that pairs with it; no other takes them.
     private val earlyIce = MutableStateFlow<Map<PeerId, List<EarlyIceCandidate>>>(emptyMap())
 
-    private class EarlyIceCandidate(val candidate: WebRtc.IceCandidate, val received: TimeMark)
+    private class EarlyIceCandidate(
+        val candidate: WebRtc.IceCandidate,
+        val session: WebRtcSessionId,
+        val received: TimeMark,
+    )
 
     // False from stop() on: no new session is created (guarded by sessionCreation).
     @Volatile
@@ -241,7 +254,7 @@ internal class DefaultWebRtcBackend(
         if (sessions.value.containsKey(target)) return
         val session = sessionCreation.withLock {
             if (sessions.value.containsKey(target)) return
-            createSession(target)
+            createSession(target, peerSession = null)
         }
 
         session.signalMutex.withLock {
@@ -271,12 +284,18 @@ internal class DefaultWebRtcBackend(
             component = LogComponent.WEBRTC_BACKEND,
             event = LogEvent.SIGNAL_INBOUND_HANDLED,
             message = "Applying inbound WebRTC signal",
-            fields = mapOf("kind" to signal.kind.name, "source" to signal.source),
+            fields = mapOf(
+                "kind" to signal.kind.name,
+                "source" to signal.source,
+                "sourceSession" to signal.sourceSession,
+                "targetSession" to signal.targetSession,
+            ),
         )
         when (signal.kind) {
             WebRtcSignalKind.OFFER -> handleRemoteOffer(local, signal)
             WebRtcSignalKind.ANSWER -> handleRemoteAnswer(signal)
             WebRtcSignalKind.ICE -> handleRemoteIce(signal)
+            WebRtcSignalKind.REFUSAL -> handleRemoteRefusal(signal)
         }
     }
 
@@ -315,6 +334,10 @@ internal class DefaultWebRtcBackend(
     }
 
     override fun hasSession(target: PeerId): Boolean = sessions.value[target]?.envelopeIsOpen() == true
+
+    override fun isCurrent(signal: WebRtcSignal): Boolean =
+        signal.kind == WebRtcSignalKind.REFUSAL ||
+            sessions.value[signal.target]?.let { it.localId == signal.sourceSession && !it.disposed.value } == true
 
     override suspend fun closeSession(target: PeerId) {
         check(localDevice != null) { "WebRTC backend must be started before closing session" }
@@ -546,21 +569,11 @@ internal class DefaultWebRtcBackend(
     private suspend fun handleRemoteOffer(local: PeerId, signal: WebRtcSignal) {
         val remote = signal.source
         val polite = isPolite(local, remote)
-        val session = sessionCreation.withLock {
-            sessions.value[remote] ?: createSession(remote).also {
-                AppLog.debug(
-                    component = LogComponent.WEBRTC_BACKEND,
-                    event = LogEvent.SESSION_STATE_CHANGED,
-                    message = "Accepting inbound offer as answerer",
-                    fields = mapOf("peer" to remote),
-                )
-            }
-        }
+        val session = sessionCreation.withLock { sessionForOffer(signal) } ?: return
 
-        session.signalMutex.withLock {
-            if (session.disposed.value) return@withLock
-            // Candidates that came before this offer wait with the rest until it is applied.
-            session.pendingIceCandidates += takeEarlyIce(remote)
+        val handled = session.signalMutex.withLock {
+            // Ended while this waited for its lock: the offer goes to whatever session the peer has now.
+            if (session.disposed.value) return@withLock false
             val pc = session.peerConnection
             val offerSdp = signal.payload.decodeToString()
             // Signals take two paths (Tor and the session's own channel), so they can arrive out of order: an
@@ -573,7 +586,7 @@ internal class DefaultWebRtcBackend(
                     message = "Ignoring a stale offer",
                     fields = mapOf("peer" to remote),
                 )
-                return@withLock
+                return@withLock true
             }
             val state = pc.signalingState.value
             val rolledBack = state == WebRtc.SignalingState.HAVE_LOCAL_OFFER
@@ -583,10 +596,13 @@ internal class DefaultWebRtcBackend(
                     AppLog.info(
                         component = LogComponent.WEBRTC_BACKEND,
                         event = LogEvent.SESSION_STATE_CHANGED,
-                        message = "Glare: impolite, ignoring inbound offer",
+                        message = "Glare: impolite, ignoring inbound offer and sending ours again",
                         fields = mapOf("peer" to remote, "local" to local, "state" to state.name),
                     )
-                    return@withLock
+                    // Ours may have been lost on the way: the polite side settles the glare on it, and ignores a
+                    // copy of one it has already applied as stale.
+                    pc.localDescription?.let { emitSignal(session, WebRtcSignalKind.OFFER, it.sdp.encodeToByteArray()) }
+                    return@withLock true
                 }
                 AppLog.info(
                     component = LogComponent.WEBRTC_BACKEND,
@@ -598,14 +614,18 @@ internal class DefaultWebRtcBackend(
                     pc.setLocalDescription(WebRtc.SessionDescription(WebRtc.SessionDescriptionType.ROLLBACK, ""))
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
+                    refuse(signal, session.localId, "the rollback failed")
                     failSession(session, "Rollback failed: ${e.message ?: e}")
-                    return@withLock
+                    return@withLock true
                 }
+                // The rolled-back offer will never be answered; the one sent after the answer gets its own watch.
+                session.stopAnswerWatch()
                 // An envelope channel still negotiating goes with the rolled-back offer: the
                 // remote's own channel arrives with its offer. An open one carries the session
                 // and survives renegotiation.
                 if (!session.envelopeIsOpen()) session.envelope?.let { session.retire(it) }
             }
+            pair(session, signal.sourceSession)
 
             // A renegotiation of a live session keeps it CONNECTED: only a session whose envelope
             // channel is not open yet is (still) connecting.
@@ -621,24 +641,133 @@ internal class DefaultWebRtcBackend(
                 pc.createAnswer().also { pc.setLocalDescription(it) }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
+                // The offerer starts afresh too, instead of waiting out its answer watch.
+                refuse(signal, session.localId, "it could not be applied")
                 failSession(session, "Failed to answer remote offer: ${e.message ?: e}")
-                return@withLock
+                return@withLock true
             }
 
-            emitSignal(
-                session,
-                WebRtcSignal(
-                    kind = WebRtcSignalKind.ANSWER,
-                    source = local,
-                    target = remote,
-                    payload = answer.sdp.encodeToByteArray(),
-                )
-            )
+            emitSignal(session, WebRtcSignalKind.ANSWER, answer.sdp.encodeToByteArray())
             // A rolled-back offer took what it negotiated with it (a track added meanwhile, say), and its
             // negotiation-needed was spent on it: offer again now that the session is stable.
             if (rolledBack) session.renegotiationPending.value = true
             maybeRenegotiateLocked(session)
+            true
         }
+        if (!handled) handleRemoteOffer(local, signal)
+    }
+
+    /**
+     * The session [offer] is for (docs/webrtc-health.md §1, signals name their session): ours it names; a new
+     * one for a first offer when we have none, or when ours is paired with an older session of the peer's (the
+     * peer restarted, or its old session ended unseen), which is ended for it; ours unpaired in a glare of first
+     * offers. Null when the offer is refused (it names a session we don't have) or ignored (a first offer from a
+     * session older than the paired one: a late signal). Under [sessionCreation].
+     */
+    private suspend fun sessionForOffer(offer: WebRtcSignal): Session? {
+        val remote = offer.source
+        val current = sessions.value[remote]
+        val named = offer.targetSession
+        if (named != null) {
+            if (current != null && current.owns(offer)) return current
+            refuse(offer, named, "it names a session we don't have")
+            return null
+        }
+        val paired = current?.remoteId
+        return when {
+            current == null -> createSession(remote, offer.sourceSession).also {
+                AppLog.debug(
+                    component = LogComponent.WEBRTC_BACKEND,
+                    event = LogEvent.SESSION_STATE_CHANGED,
+                    message = "Accepting inbound offer as answerer",
+                    fields = mapOf("peer" to remote, "session" to it.localId, "peerSession" to offer.sourceSession),
+                )
+            }
+
+            // Our first offer and theirs crossed (perfect negotiation settles it), or their first one came again.
+            paired == null || paired == offer.sourceSession -> current
+
+            offer.sourceSession < paired -> {
+                AppLog.info(
+                    component = LogComponent.WEBRTC_BACKEND,
+                    event = LogEvent.SESSION_STATE_CHANGED,
+                    message = "Ignoring a first offer from a session older than the paired one",
+                    fields = mapOf("peer" to remote, "peerSession" to offer.sourceSession, "paired" to paired),
+                )
+                null
+            }
+
+            else -> {
+                AppLog.info(
+                    component = LogComponent.WEBRTC_BACKEND,
+                    event = LogEvent.SESSION_STATE_CHANGED,
+                    message = "The peer started a new session; ending ours for it",
+                    fields = mapOf("peer" to remote, "peerSession" to offer.sourceSession, "paired" to paired),
+                )
+                current.signalMutex.withLock {
+                    if (!current.disposed.value) {
+                        endSession(current, WebRtcSessionEvent.Failed(remote, "The peer started a new session"))
+                    }
+                }
+                createSession(remote, offer.sourceSession)
+            }
+        }
+    }
+
+    /**
+     * Answers [offer] with a refusal from our session [ours] (the one it named, or the one that could not apply
+     * it), so that its sender fails the session and opens afresh. Over Tor: the session it concerns is gone or
+     * going.
+     */
+    private fun refuse(offer: WebRtcSignal, ours: WebRtcSessionId, why: String) {
+        val local = localDevice ?: return
+        AppLog.info(
+            component = LogComponent.WEBRTC_BACKEND,
+            event = LogEvent.SESSION_STATE_CHANGED,
+            message = "Refusing an offer",
+            fields = mapOf(
+                "peer" to offer.source,
+                "reason" to why,
+                "peerSession" to offer.sourceSession,
+                "named" to offer.targetSession,
+            ),
+        )
+        val refusal = WebRtcSignal(
+            kind = WebRtcSignalKind.REFUSAL,
+            source = local,
+            target = offer.source,
+            sourceSession = ours,
+            targetSession = offer.sourceSession,
+            payload = ByteArray(0),
+        )
+        signalQueue.trySend(OutgoingWebRtcSignal(refusal, overSession = false))
+    }
+
+    /** The peer refused our offer: the session it names is failed, so that the next open starts afresh. */
+    private suspend fun handleRemoteRefusal(signal: WebRtcSignal) {
+        val session = sessions.value[signal.source] ?: return
+        session.signalMutex.withLock {
+            if (session.disposed.value || !session.owns(signal)) {
+                AppLog.debug(
+                    component = LogComponent.WEBRTC_BACKEND,
+                    event = LogEvent.SIGNAL_INBOUND_HANDLED,
+                    message = "Ignoring a refusal for another session",
+                    fields = mapOf("peer" to signal.source, "targetSession" to signal.targetSession),
+                )
+                return@withLock
+            }
+            failSession(session, "Offer refused by the peer")
+        }
+    }
+
+    /**
+     * Pairs [session] with the peer's session [peerSession], the first time it applies an SDP from it, and takes
+     * the candidates that came ahead for that session. Under its lock (or before the session is shared).
+     */
+    private fun pair(session: Session, peerSession: WebRtcSessionId) {
+        if (session.remoteId != null) return
+        session.remoteId = peerSession
+        session.pendingIceCandidates += takeEarlyIce(session.remotePeer, peerSession)
     }
 
     private suspend fun handleRemoteAnswer(signal: WebRtcSignal) {
@@ -646,6 +775,15 @@ internal class DefaultWebRtcBackend(
         val session = sessions.value[remote] ?: return
         session.signalMutex.withLock {
             if (session.disposed.value) return@withLock
+            if (!session.owns(signal)) {
+                AppLog.debug(
+                    component = LogComponent.WEBRTC_BACKEND,
+                    event = LogEvent.SIGNAL_INBOUND_HANDLED,
+                    message = "Ignoring an answer for another session",
+                    fields = mapOf("peer" to remote, "targetSession" to signal.targetSession),
+                )
+                return@withLock
+            }
             val state = session.peerConnection.signalingState.value
             if (state != WebRtc.SignalingState.HAVE_LOCAL_OFFER) {
                 AppLog.warn(
@@ -666,57 +804,98 @@ internal class DefaultWebRtcBackend(
                 failSession(session, "Failed to set remote answer: ${e.message ?: e}")
                 return@withLock
             }
+            session.stopAnswerWatch()
+            pair(session, signal.sourceSession)
             session.remoteDescriptionApplied = true
             drainPendingIce(session)
             maybeRenegotiateLocked(session)
         }
     }
 
+    /**
+     * A candidate from a peer session that has not heard from us yet ([WebRtcSignal.targetSession] null) goes to
+     * the session paired with it, or waits in the early buffer for the one that pairs with it; any other goes to
+     * the session it names, or nowhere.
+     */
     private suspend fun handleRemoteIce(signal: WebRtcSignal) {
         val remote = signal.source
         val candidate = decodeIceCandidate(signal.payload) ?: return
-        val session = sessions.value[remote]
-        if (session == null) {
-            keepEarlyIce(remote, candidate)
-            return
-        }
-        session.signalMutex.withLock {
-            if (session.disposed.value) return@withLock
-            if (session.remoteDescriptionApplied) {
-                addIceQuietly(session, candidate)
-            } else {
-                session.pendingIceCandidates.add(candidate)
-                AppLog.debug(
-                    component = LogComponent.WEBRTC_BACKEND,
-                    event = LogEvent.SIGNAL_INBOUND_HANDLED,
-                    message = "Buffered ICE candidate (no remote description yet)",
-                    fields = mapOf("peer" to remote, "buffered" to session.pendingIceCandidates.size),
-                )
+        val fresh = signal.targetSession == null
+        // Under the creation lock: a session created for the candidate's offer takes the early ones as it is made.
+        val session = sessionCreation.withLock {
+            sessions.value[remote] ?: run {
+                if (fresh) keepEarlyIce(remote, signal.sourceSession, candidate) else dropIce(signal)
+                return
             }
+        }
+        val handled = session.signalMutex.withLock {
+            // Replaced or ended while this waited: whatever session the peer has now decides.
+            if (session.disposed.value) return@withLock false
+            val belongs = if (fresh) session.remoteId == signal.sourceSession else session.owns(signal)
+            when {
+                belongs -> applyIce(session, candidate)
+                fresh -> keepEarlyIce(remote, signal.sourceSession, candidate)
+                else -> dropIce(signal)
+            }
+            true
+        }
+        if (!handled) handleRemoteIce(signal)
+    }
+
+    /** Adds [candidate] to [session]'s connection, or buffers it until a remote description is applied. Under its lock. */
+    private suspend fun applyIce(session: Session, candidate: WebRtc.IceCandidate) {
+        if (session.remoteDescriptionApplied) {
+            addIceQuietly(session, candidate)
+        } else {
+            session.pendingIceCandidates.add(candidate)
+            AppLog.debug(
+                component = LogComponent.WEBRTC_BACKEND,
+                event = LogEvent.SIGNAL_INBOUND_HANDLED,
+                message = "Buffered ICE candidate (no remote description yet)",
+                fields = mapOf("peer" to session.remotePeer, "buffered" to session.pendingIceCandidates.size),
+            )
         }
     }
 
-    private fun keepEarlyIce(peer: PeerId, candidate: WebRtc.IceCandidate) {
+    private fun dropIce(signal: WebRtcSignal) {
+        AppLog.debug(
+            component = LogComponent.WEBRTC_BACKEND,
+            event = LogEvent.SIGNAL_INBOUND_HANDLED,
+            message = "Dropped an ICE candidate for another session",
+            fields = mapOf("peer" to signal.source, "targetSession" to signal.targetSession),
+        )
+    }
+
+    private fun keepEarlyIce(peer: PeerId, peerSession: WebRtcSessionId, candidate: WebRtc.IceCandidate) {
         val current = config.value
         val now = TimeSource.Monotonic.markNow()
         earlyIce.update { all ->
             val kept = all[peer].orEmpty().filter { it.received.elapsedNow() < current.earlyIceWindow }
-            all + (peer to (kept + EarlyIceCandidate(candidate, now)).takeLast(current.earlyIceMaxPerPeer))
+            all + (peer to (kept + EarlyIceCandidate(candidate, peerSession, now)).takeLast(current.earlyIceMaxPerPeer))
         }
         AppLog.debug(
             component = LogComponent.WEBRTC_BACKEND,
             event = LogEvent.SIGNAL_INBOUND_HANDLED,
             message = "Kept an ICE candidate that arrived before its offer",
-            fields = mapOf("peer" to peer),
+            fields = mapOf("peer" to peer, "peerSession" to peerSession),
         )
     }
 
-    /** [peer]'s early candidates still within the window; the rest are dropped with them. */
-    private fun takeEarlyIce(peer: PeerId): List<WebRtc.IceCandidate> {
+    /**
+     * [peer]'s early candidates from its session [peerSession] still within the window. Those of its other
+     * sessions stay, for the session that pairs with them, until the window drops them.
+     */
+    private fun takeEarlyIce(peer: PeerId, peerSession: WebRtcSessionId): List<WebRtc.IceCandidate> {
         val window = config.value.earlyIceWindow
-        return earlyIce.getAndUpdate { it - peer }[peer].orEmpty()
-            .filter { it.received.elapsedNow() < window }
-            .map { it.candidate }
+        var taken = emptyList<EarlyIceCandidate>()
+        earlyIce.update { all ->
+            val (mine, others) = all[peer].orEmpty()
+                .filter { it.received.elapsedNow() < window }
+                .partition { it.session == peerSession }
+            taken = mine
+            if (others.isEmpty()) all - peer else all + (peer to others)
+        }
+        return taken.map { it.candidate }
     }
 
     private suspend fun drainPendingIce(session: Session) {
@@ -754,7 +933,6 @@ internal class DefaultWebRtcBackend(
             session.renegotiationPending.value = true
             return
         }
-        val local = requireNotNull(localDevice)
         val offer = try {
             pc.createOffer().also { pc.setLocalDescription(it) }
         } catch (e: Exception) {
@@ -762,22 +940,35 @@ internal class DefaultWebRtcBackend(
             failSession(session, "Renegotiation offer failed: ${e.message ?: e}")
             return
         }
+        watchForAnswer(session)
 
-        emitSignal(
-            session,
-            WebRtcSignal(
-                kind = WebRtcSignalKind.OFFER,
-                source = local,
-                target = session.remotePeer,
-                payload = offer.sdp.encodeToByteArray(),
-            )
-        )
+        emitSignal(session, WebRtcSignalKind.OFFER, offer.sdp.encodeToByteArray())
         AppLog.debug(
             component = LogComponent.WEBRTC_BACKEND,
             event = LogEvent.SIGNAL_OUTBOUND_EMITTED,
             message = "Emitted renegotiation offer",
             fields = mapOf("peer" to session.remotePeer),
         )
+    }
+
+    /**
+     * Fails [session] if the offer it just set has no answer within [WebRtcBackendConfig.answerTimeout]: the offer
+     * (or the answer) was lost, and nothing else would ever give up on it. A renegotiation's offer fails the live
+     * session with its channels, as an ICE restart that does not recover must. An applied answer or a rollback
+     * stops the watch ([Session.stopAnswerWatch], under the lock); the session's end cancels its scope. Under the
+     * session's lock.
+     */
+    private fun watchForAnswer(session: Session) {
+        val timeout = config.value.answerTimeout
+        session.stopAnswerWatch()
+        session.answerWatch = session.scope.launch {
+            delay(timeout)
+            session.signalMutex.withLock {
+                // Stopped while this waited for the lock: the answer or a rollback came first.
+                ensureActive()
+                failSession(session, "Offer unanswered for $timeout")
+            }
+        }
     }
 
     /**
@@ -830,8 +1021,11 @@ internal class DefaultWebRtcBackend(
 
     private fun isPolite(local: PeerId, remote: PeerId): Boolean = local.id > remote.id
 
-    /** Builds [peer]'s connection and subscribes to its events; the caller holds [sessionCreation]. */
-    private suspend fun createSession(peer: PeerId): Session {
+    /**
+     * Builds [peer]'s connection and subscribes to its events; the caller holds [sessionCreation]. Created for a
+     * first offer from the peer's session [peerSession], it is paired with that session from the start.
+     */
+    private suspend fun createSession(peer: PeerId, peerSession: WebRtcSessionId?): Session {
         check(accepting) { "WebRTC backend is stopping" }
         val local = requireNotNull(localDevice) { "WebRTC backend is not started" }
         val backendScope = requireNotNull(scope) { "WebRTC backend is not started" }
@@ -845,32 +1039,25 @@ internal class DefaultWebRtcBackend(
         val sessionScope = CoroutineScope(
             backendScope.coroutineContext + SupervisorJob(backendScope.coroutineContext[Job])
         )
-        val session = Session(peer, pc, sessionScope, onStreamsEnded = { streams ->
+        val session = Session(local, peer, WebRtcSessionId.next(), pc, sessionScope, onStreamsEnded = { streams ->
             streams.forEach { stream ->
                 mediaTracks.remoteEnded(stream)
                 remoteStreamQueue.trySend(WebRtcRemoteStreamEvent.Ended(peer, stream))
             }
         })
-        subscribe(local, session)
+        if (peerSession != null) pair(session, peerSession)
+        subscribe(session)
         sessions.update { it + (peer to session) }
         return session
     }
 
     /** Collectors for [session]'s connection, subscribed before this returns, so no event is missed. */
-    private fun subscribe(local: PeerId, session: Session) {
+    private fun subscribe(session: Session) {
         val pc = session.peerConnection
         val peer = session.remotePeer
         session.scope.launch(start = CoroutineStart.UNDISPATCHED) {
             pc.iceCandidates.collect { candidate ->
-                emitSignal(
-                    session,
-                    WebRtcSignal(
-                        kind = WebRtcSignalKind.ICE,
-                        source = local,
-                        target = peer,
-                        payload = encodeIceCandidate(candidate),
-                    )
-                )
+                emitSignal(session, WebRtcSignalKind.ICE, encodeIceCandidate(candidate))
             }
         }
         session.scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -1153,14 +1340,31 @@ internal class DefaultWebRtcBackend(
         }
     }
 
-    /** Queues [signal], judging at emit time whether [session]'s own envelope channel may carry it. */
-    private fun emitSignal(session: Session, signal: WebRtcSignal) {
+    /**
+     * Queues a signal from [session] to its peer, naming the peer's session it is paired with (none before), and
+     * judging at emit time whether [session]'s own envelope channel may carry it.
+     */
+    private fun emitSignal(session: Session, kind: WebRtcSignalKind, payload: ByteArray) {
+        val signal = WebRtcSignal(
+            kind = kind,
+            source = session.localPeer,
+            target = session.remotePeer,
+            sourceSession = session.localId,
+            targetSession = session.remoteId,
+            payload = payload,
+        )
         val overSession = session.canCarrySignals()
         AppLog.debug(
             component = LogComponent.WEBRTC_BACKEND,
             event = LogEvent.SIGNAL_OUTBOUND_EMITTED,
             message = "Emitting outbound WebRTC signal",
-            fields = mapOf("kind" to signal.kind.name, "target" to signal.target, "overSession" to overSession),
+            fields = mapOf(
+                "kind" to kind.name,
+                "target" to signal.target,
+                "overSession" to overSession,
+                "session" to signal.sourceSession,
+                "peerSession" to signal.targetSession,
+            ),
         )
         signalQueue.trySend(OutgoingWebRtcSignal(signal, overSession))
     }
@@ -1194,13 +1398,29 @@ internal class DefaultWebRtcBackend(
      * collector touches a freed object.
      */
     private class Session(
+        val localPeer: PeerId,
         val remotePeer: PeerId,
+        /** Named in every signal this session sends, and in those meant for it. */
+        val localId: WebRtcSessionId,
         val peerConnection: WebRtcPeerConnection,
         val scope: CoroutineScope,
         private val onStreamsEnded: (List<RemoteStreamId>) -> Unit,
     ) {
         val signalMutex = Mutex()
         val disposed = MutableStateFlow(false)
+
+        /**
+         * The peer's session this one is paired with: the first whose SDP it applied (an offer it answered, or
+         * the answer to its own). Null until then. Written under [signalMutex].
+         */
+        @Volatile
+        var remoteId: WebRtcSessionId? = null
+
+        /** Whether [signal] is meant for this session: it names it, from the paired session (any, before pairing). */
+        fun owns(signal: WebRtcSignal): Boolean {
+            val paired = remoteId
+            return signal.targetSession == localId && (paired == null || paired == signal.sourceSession)
+        }
 
         /** One data channel we hold: its label, read once while alive, and our own view of whether it is open. */
         class Tracked(val rtc: WebRtcDataChannel, val label: String) {
@@ -1261,6 +1481,14 @@ internal class DefaultWebRtcBackend(
         /** The pending ICE restart of a connection that went DISCONNECTED; cancelled when it reconnects. */
         @Volatile
         var disconnectGrace: Job? = null
+
+        /** Fails the session if our pending offer stays unanswered ([watchForAnswer]). Guarded by signalMutex. */
+        var answerWatch: Job? = null
+
+        fun stopAnswerWatch() {
+            answerWatch?.cancel()
+            answerWatch = null
+        }
 
         /**
          * An ICE restart, ours or the remote's, that this session's envelope channel has not yet proven over:

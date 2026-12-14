@@ -35,7 +35,9 @@ import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.FileRequest
 import org.yapyap.protocol.envelopes.FileSeal
 import org.yapyap.protocol.envelopes.PacketNackReason
+import org.yapyap.protocol.envelopes.SignalHeader
 import org.yapyap.protocol.envelopes.SystemPayload
+import org.yapyap.protocol.envelopes.WebRtcSessionId
 import org.yapyap.protocol.envelopes.WebRtcSignal
 import org.yapyap.protocol.envelopes.WebRtcSignalKind
 import org.yapyap.protocol.identity.AccountIdentity
@@ -68,6 +70,8 @@ internal fun sampleWebRtcSignal(source: PeerId, target: PeerId): WebRtcSignal =
         kind = WebRtcSignalKind.OFFER,
         source = source,
         target = target,
+        sourceSession = WebRtcSessionId.next(),
+        targetSession = WebRtcSessionId.next(),
         payload = byteArrayOf(0x01, 0x02, 0x03),
     )
 
@@ -311,8 +315,8 @@ internal class PassthroughSignalProtection : WebRtcSignalProtection {
 
     override suspend fun open(
         content: ByteArray,
-        kind: WebRtcSignalKind,
+        header: SignalHeader,
         source: PeerId,
         target: PeerId,
-    ): WebRtcSignal = WebRtcSignal(kind = kind, source = source, target = target, payload = content)
+    ): WebRtcSignal = header.signal(source, target, payload = content)
 }

@@ -48,8 +48,9 @@ Where the project stands and what's next: working features (Tor/WebRTC transport
 1:1 and group E2EE, DAG-based history, sponsor-QR onboarding, SQLCipher persistence, Compose GUI); owner-selected high
 priorities (file-transfer review done on both sides — see the roadmap; wire the GUI file-transfer surface; the mobile
 version, phased in `docs/mobile/plan.md` with Phases 1–9 done); medium priorities (desktop ProGuard, E2EE backlog,
-docs drift fixes); technical debt (including the WebRTC restart and lost-offer gaps); future considerations
-(AV/media, hardening).
+docs drift fixes); technical debt (the WebRTC lost-offer and restart gaps fixed in android-finish Phases A and B;
+three Tor gaps after a peer restarts or re-publishes, found in their soaks); future considerations (AV/media,
+hardening).
 
 ### Tech Stack (`project/tech-stack.md`)
 
@@ -430,7 +431,13 @@ overrides them.**
 **Last Generated**: 2026-11-25 — standards-discover Phase 8 (153 standards applied from discovery findings in
 config/code/docs/external analysis; three new categories added — architecture/, protocol/, build/; web-only baseline
 files backend/api.md and frontend/css.md pruned; INDEX regenerated)
-**Last Updated**: 2026-12-14 — standard from mobile plan phase 9: release builds (keep rules for classes loaded by
+**Last Updated**: 2026-12-14 — the Tor gaps found in android-finish Phases A and B backlogged (roadmap technical
+debt: a send waiting on a dial, a dead stream kept as the session link, a stale onion descriptor).
+2026-12-14 — android-finish Phase B: WebRTC signals name their session, so a peer's restart no
+longer leaves a half-open link (roadmap debt item closed; webrtc-health §1, transport, envelope-redesign).
+2026-12-14 — android-finish Phase A: an unanswered WebRTC offer fails its session (roadmap debt
+item closed).
+2026-12-14 — standard from mobile plan phase 9: release builds (keep rules for classes loaded by
 name, checked on a release build).
 2026-12-14 — mobile plan phase 9: the Android release build (tech-stack, roadmap, vision).
 2026-12-14 — standards from mobile plan phase 8: apostrophes in Compose strings (resources),

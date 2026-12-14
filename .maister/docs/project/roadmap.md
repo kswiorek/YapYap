@@ -53,7 +53,8 @@
   `versionCode` derived from `appVersion`, and builds reproducibly; `android-release.yml` attaches the signed APKs to a
   tag's GitHub release. The release APK passed the onboarding, message, file and call checks against the desktop;
   the emulator soak (network switches, airplane mode, Doze, a killed process, a full disk) found WebRTC links that
-  don't recover after a lost offer or a killed process (technical debt below); a CI run with the real key, the
+  don't recover after a lost offer or a killed process (technical debt below; the lost offer fixed in
+  android-finish Phase A, the killed process in Phase B, 2026-12-14); a CI run with the real key, the
   soak on a real phone and the battery measurement are left for the owner. What is left is planned in
   `docs/mobile/android-finish.md` (2026-12-14, phases A–K: the WebRTC gaps, small fixes, QR invites, optional
   Telecom, the real-phone session, the battery, the first release)
@@ -87,22 +88,39 @@
   detector (`MediaNative.voiceActivity` is null), so the ring stays lit while unmuted. Light it from the microphone's
   level instead where there is no detector, after judging it on a real phone (mobile plan Phase 8). Backlogged by the
   owner 2026-12-14
-- [ ] **Half-open WebRTC link after a peer restarts within the grace** — the restarted peer answers the other
-  side's ICE-restart offer as a new session, so the other side keeps writing into a link that is not there (seven
-  minutes in the mobile plan's Phase 7 checks; in Phase 8's, a second shape left both sides without a link for the
-  nine minutes watched). The fix changes the signal: an offer names the session it
-  renegotiates, or an answer from a changed DTLS identity counts as a new peer (`docs/webrtc-health.md` §1, "Open
-  gap"). Backlogged by the owner 2026-12-14. The mobile plan's Phase 9 soak hit it again when Android killed the
-  app's process
-- [ ] **A lost WebRTC offer is never answered, and nothing gives up on it** — a signal goes over Tor once, and a
-  session whose offer was lost stays NEGOTIATING: the keeper's later opens do nothing, and in a glare the side
-  waiting on it ignores the peer's offers. In the mobile plan's Phase 9 soak a Wi-Fi → cellular switch held a
-  message for 22 minutes, airplane mode held a large file for 25, and a desktop start lost its first offer; each
-  lasted until a node restarted. Proposed fix: the backend fails a session whose offer has no answer within a
-  timeout, so the next open starts afresh (`docs/webrtc-health.md` §1). Backlogged by the owner 2026-12-14
+- [x] **Half-open WebRTC link after a peer restarts within the grace** — fixed 2026-12-14
+  (`docs/mobile/android-finish.md` Phase B): every signal names its sender's session and the peer session it is
+  meant for. An offer for a session the receiver doesn't have, or one it cannot apply, is refused, and the refusal
+  fails the offerer's session at once; a first offer from a newer session of the peer's replaces the old session;
+  a signal whose session has ended is neither sent nor applied. The restart cases on `yapyap_phone` (app
+  reinstalled, process killed, desktop restarted) recover without a restart, in 11 s to 72 s; the slower ones wait
+  on Tor, not WebRTC (`docs/webrtc-health.md` §1)
+- [x] **A lost WebRTC offer is never answered, and nothing gives up on it** — fixed 2026-12-14
+  (`docs/mobile/android-finish.md` Phase A): a session whose offer has no answer within
+  `WebRtcBackendConfig.answerTimeout` (40 s, from measured answer times) fails, so the next open starts afresh. The
+  mobile plan's Phase 9 soak cases now recover without a restart: airplane mode in 25 s, a desktop start in 63 s,
+  a Wi-Fi → cellular switch once Tor carries signals both ways again (`docs/webrtc-health.md` §1)
+- [ ] **A Tor send waiting on a dial ignores the peer's new stream** — a send to a peer with no Tor link dials it
+  and waits out `TorBackendConfig.sessionDialBudget` (60 s), even after a stream the peer dialed has been adopted
+  as the link meanwhile. WebRTC signals leave one at a time (`WebRtcSignaler`), so the rest queue behind it: after
+  the phone's process was killed, the desktop's answer waited 53 s and the direct link took 72 s. A waiting send
+  should take a session link that appears while it waits (`docs/mobile/android-finish.md` Phase B soak).
+  Backlogged by the owner 2026-12-14
+- [ ] **Our Tor stream to a peer whose process died stays its session link** — Tor does not always close our stream
+  to a peer that restarted, and `DefaultTorTransport.sessionLinkLocked` prefers the stream dialed by the lower
+  onion over the peer's new one, so sends go into the dead stream until `TorBackendConfig.sessionResponseTimeout`
+  (20 s) passes with no answer. After an app reinstall the desktop's WebRTC answer and a message's retry were lost
+  there, 66 s to the message (`docs/mobile/android-finish.md` Phase B soak). Backlogged by the owner 2026-12-14
+- [ ] **A stale onion descriptor after a peer re-publishes** — after a peer's network switch our Tor kept its old
+  descriptor, and every dial ran out its 60 s budget until it fetched a new one, 5 minutes later
+  (`docs/mobile/android-finish.md` Phase A soak). After a reinstall, the desktop's dials to the phone ran out three
+  times in a row (Phase B soak; the phone's own self-dial probe timed out too, so its re-publication may be part of
+  it). The router's `refreshOnionLookups` follows only a "not found" (SOCKS code 4), not a dial that runs out its
+  budget; one fix is to refresh the lookups for an online peer whose dials run out too. Backlogged by the owner
+  2026-12-14
 - [ ] **ArchitectureTest `knownDebt` list** — only-shrinks by design; keep shrinking it
 - [ ] **Dangling items** — unused `spaces` table; WebRTC health is done (session repair and reachability,
-  `docs/webrtc-health.md`) but for the restart and lost-offer gaps above
+  `docs/webrtc-health.md`)
 
 ## Future Considerations
 

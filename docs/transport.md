@@ -116,9 +116,18 @@ kept open in the background, and sends only use connections that are already ope
   video device yet), which lives as long as the node and is closed after the router stops. `stop` closes only the
   backend's own connections.
 - One peer connection per device carries the envelope channel and the per-fetch file channels. Perfect
-  negotiation: the device with the larger id is polite and rolls back its own offer on glare. A remote offer on
-  a live session renegotiates it: an open envelope channel survives the rollback, the session stays `CONNECTED`,
-  and its file channels are untouched.
+  negotiation: the device with the larger id is polite and rolls back its own offer on glare; the impolite one,
+  ignoring the polite one's offer, sends its own again, so a glare whose impolite offer was lost still settles.
+  A remote offer on a live session renegotiates it: an open envelope channel survives the rollback, the session
+  stays `CONNECTED`, and its file channels are untouched.
+- Each side names each of its sessions with a `WebRtcSessionId` (a UUIDv7, so a device's ids order by time), and
+  every signal carries its sender's session id and the peer session it is meant for (none on a session's first
+  offer and its candidates). A session pairs with the first peer session whose SDP it applies. An offer for a
+  session the receiver doesn't have, or one it cannot apply, gets a `REFUSAL`, which fails the offerer's session
+  at once; a first offer from a newer peer session replaces the session paired with an older one (the peer
+  restarted); other signals for a session the receiver doesn't have are dropped. The sender drops them too: the
+  router sends a signal only if `WebRtcTransport.isCurrent` still holds when its turn comes, since signals leave
+  one at a time and one can wait behind another's Tor dial ([`webrtc-health.md`](webrtc-health.md) §1).
 - Ktor reports a channel the remote opened only by its `Open` event, so an `Open` for a channel the backend
   does not hold is an inbound one. Each channel's messages wait in Ktor's unbounded receive buffer (never
   dropped) and one reader per channel takes them in order; file channels feed `FileChannelInbox`, which emits
@@ -129,8 +138,9 @@ kept open in the background, and sends only use connections that are already ope
   once its `Closed` event arrived; the event handler reads only the label and open state the session cached;
   and a session is freed only after its collectors stopped. A channel created on a connection whose transport
   is up is open inside the create call (no `Open` event follows), so the backend reads its state once there.
-- ICE candidates that overtake their offer (another Tor stream, a reordered delivery) are kept per peer for
-  `earlyIceWindow` (30 s, at most `earlyIceMaxPerPeer` = 32) and applied with the session that offer creates.
+- ICE candidates sent with a peer session's first offer that no session has paired with yet (they overtook the
+  offer, or came in a glare) are kept by that peer session's id for `earlyIceWindow` (30 s, at most
+  `earlyIceMaxPerPeer` = 32 per peer) and applied by the session that pairs with it, never by another.
 - Engine limits to keep in mind: the JVM engine has no `DataChannelEvent.Error` (a failed send throws) and no
   ICE candidate pool; a channel takes `maxRetransmits` or a packet lifetime, never both (the config rejects both).
 - Signaling: the transport emits outgoing signals and accepts incoming ones; the router protects them and
@@ -144,11 +154,13 @@ kept open in the background, and sends only use connections that are already ope
   open); the backend is the single writer of state, so subscribers may treat replayed states as ground truth.
   `LinkKeeper.await` is event-driven on this stream (with a slow re-open safety net for
   silently lost signaling).
-- Health: a broken session is forgotten so it reopens fresh; a lasting disconnect or a network change (`NetworkMonitor`)
-  restarts ICE on live sessions, keeping their channels. A reachability probe (a throwaway connection that only
-  gathers candidates) reports which candidate kinds this network yields (`WebRtcTransport.reachability`), on
-  start, on network changes and every 10 min; the router folds it into `DirectReach`. `WebRtcStatsParser` reads the
-  engine's statistics; nothing polls them yet. See [`webrtc-health.md`](webrtc-health.md).
+- Health: a broken session is forgotten so it reopens fresh; a lasting disconnect or a network change
+  (`NetworkMonitor`) restarts ICE on live sessions, keeping their channels; a session whose offer has no answer within
+  `answerTimeout` (40 s), or is refused, fails, so the next open sends a fresh one. A reachability probe (a throwaway
+  connection that only gathers candidates) reports which candidate kinds this network yields
+  (`WebRtcTransport.reachability`), on start, on network changes and every 10 min; the router folds it into
+  `DirectReach`. `WebRtcStatsParser` reads the engine's statistics; nothing polls them yet. See
+  [`webrtc-health.md`](webrtc-health.md).
 - Media ([`av/design.md`](av/design.md) §7.3, §8.1) rides the same connection. The backend never holds a track
   itself: it asks its `MediaTracks` port (implemented by the media service) for a local track by `LocalSourceId`
   and sends it with `attachTrack` (the first attach adds a sender and renegotiates; `detachTrack` pauses the

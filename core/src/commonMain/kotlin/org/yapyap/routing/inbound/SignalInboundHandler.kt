@@ -29,7 +29,7 @@ internal class SignalInboundHandler(
             return InboundHandleResult.Rejected(PacketNackReason.DECODE_FAILED)
         }
         val signal = try {
-            ctx.envelopeProtections.signal.open(env.content, header.kind, source = env.source, target = env.target)
+            ctx.envelopeProtections.signal.open(env.content, header, source = env.source, target = env.target)
         } catch (e: CancellationException) {
             throw e
         } catch (e: ProtectionException) {
