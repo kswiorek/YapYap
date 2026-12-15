@@ -21,6 +21,7 @@ import org.yapyap.orchestrator.runtime.message.MediaSize
 import org.yapyap.orchestrator.store.MetadataReader
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.IdentityStatus
+import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.MetadataBounds
 import org.yapyap.routing.router.AccountReach
 import org.yapyap.routing.router.Presence
@@ -96,11 +97,11 @@ internal class DefaultIdentityService(
     override suspend fun profile(accountId: AccountId): AccountProfile? {
         val identity = identityReader.getAccountIdentity(accountId) ?: return null
         val subject = MetadataSubject.Account(accountId)
-        val media = metadata.mediaOf(subject).associateBy { it.key }
+        val media = metadata.mediaOf(subject, RoomId.GLOBAL).associateBy { it.key }
         return AccountProfile(
             accountId = accountId,
             displayName = identity.displayName,
-            fields = metadata.entriesOf(subject).associate { it.key to checkNotNull(it.value) },
+            fields = metadata.entriesOf(subject, RoomId.GLOBAL).associate { it.key to checkNotNull(it.value) },
             avatar = media[MetadataBounds.AVATAR_KEY]?.toProfileImage(),
             background = media[MetadataBounds.BACKGROUND_KEY]?.toProfileImage(),
         )

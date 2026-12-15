@@ -6,6 +6,7 @@ import org.yapyap.orchestrator.metadata.StoredMediaRef
 import org.yapyap.orchestrator.store.DefaultMetadataRepository
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
+import org.yapyap.protocol.RoleId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MediaRef
@@ -69,11 +70,43 @@ class MetadataRepositoryJvmTest {
             listOf(media(alice, "bg", fileId('c'))),
         )
 
-        assertEquals(listOf(MetadataEntry("name", "Alice Two")), repo.entriesOf(alice))
-        assertEquals(listOf("bg"), repo.mediaOf(alice).map { it.key })
-        assertEquals(listOf(fileId('c')), repo.mediaOf(alice).map { it.ref.fileId })
-        assertEquals(listOf(MetadataEntry("name", "Bob")), repo.entriesOf(bob))
-        assertEquals(listOf(media(bob, "bg", fileId('b'))), repo.mediaOf(bob))
+        assertEquals(listOf(MetadataEntry("name", "Alice Two")), repo.entriesOf(alice, RoomId.GLOBAL))
+        assertEquals(listOf("bg"), repo.mediaOf(alice, RoomId.GLOBAL).map { it.key })
+        assertEquals(listOf(fileId('c')), repo.mediaOf(alice, RoomId.GLOBAL).map { it.ref.fileId })
+        assertEquals(listOf(MetadataEntry("name", "Bob")), repo.entriesOf(bob, RoomId.GLOBAL))
+        assertEquals(listOf(media(bob, "bg", fileId('b'))), repo.mediaOf(bob, RoomId.GLOBAL))
+    }
+
+    @Test
+    fun replace_sameSubjectUnderTwoScopes_keepsBothAndReadsEachByScope() = runTest {
+        connection = openMemoryDatabase()
+        val repo = DefaultMetadataRepository(connection!!.database)
+        val controlOne = RoomId(Uuid.random())
+        val controlTwo = RoomId(Uuid.random())
+        val room = MetadataSubject.Room(RoomId(Uuid.random()))
+        val role = MetadataSubject.Role(RoleId(Uuid.random()))
+        for (subject in listOf(room, role)) {
+            repo.replace(
+                subject, controlOne, listOf(MetadataEntry("name", "one")),
+                listOf(media(subject, "avatar", fileId('1'), scope = controlOne)),
+            )
+            repo.replace(
+                subject, controlTwo, listOf(MetadataEntry("name", "two")),
+                listOf(media(subject, "avatar", fileId('2'), scope = controlTwo)),
+            )
+        }
+
+        repo.replace(room, controlTwo, emptyList(), emptyList())
+
+        for (subject in listOf(room, role)) {
+            assertEquals(listOf(MetadataEntry("name", "one")), repo.entriesOf(subject, controlOne))
+            assertEquals(listOf(fileId('1')), repo.mediaOf(subject, controlOne).map { it.ref.fileId })
+        }
+        assertEquals(emptyList(), repo.entriesOf(room, controlTwo))
+        assertEquals(emptyList(), repo.mediaOf(room, controlTwo))
+        assertEquals(listOf(MetadataEntry("name", "two")), repo.entriesOf(role, controlTwo))
+        assertEquals(listOf(fileId('2')), repo.mediaOf(role, controlTwo).map { it.ref.fileId })
+        assertEquals(emptyList(), repo.entriesOf(role, RoomId.GLOBAL))
     }
 
     @Test
@@ -129,7 +162,7 @@ class MetadataRepositoryJvmTest {
             listOf(media(alice, "avatar", fileId('a'), pixelSize = sized), media(alice, "bg", fileId('b'))),
         )
 
-        val byKey = repo.mediaOf(alice).associateBy { it.key }
+        val byKey = repo.mediaOf(alice, RoomId.GLOBAL).associateBy { it.key }
 
         assertEquals(sized, byKey.getValue("avatar").ref.pixelSize)
         assertNull(byKey.getValue("bg").ref.pixelSize)
@@ -143,6 +176,6 @@ class MetadataRepositoryJvmTest {
         assertFails {
             repo.replace(alice, RoomId.GLOBAL, listOf(MetadataEntry("bio", null)), emptyList())
         }
-        assertEquals(emptyList(), repo.entriesOf(alice))
+        assertEquals(emptyList(), repo.entriesOf(alice, RoomId.GLOBAL))
     }
 }

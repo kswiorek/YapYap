@@ -50,8 +50,8 @@ import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.ContextMenuItem
 import org.yapyap.gui.components.YapContextMenu
 import org.yapyap.gui.components.YapIconButton
+import org.yapyap.gui.state.RoomListItem
 import org.yapyap.gui.state.SpaceListItem
-import org.yapyap.gui.state.SpaceRoomItem
 import org.yapyap.gui.state.roomKey
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
@@ -132,11 +132,11 @@ fun SpacePane(
                 }
                 if (!folded) {
                     rooms.forEach { room ->
-                        item(key = "space-room:${roomKey(room.item.details.roomId)}") {
+                        item(key = "space-room:${roomKey(room.details.roomId)}") {
                             SpaceRoomRow(
-                                room = room,
-                                selected = room.item.details.roomId == selectedId,
-                                liveCall = room.item.details.roomId in liveCallRooms,
+                                item = room,
+                                selected = room.details.roomId == selectedId,
+                                liveCall = room.details.roomId in liveCallRooms,
                                 actions = actions,
                             )
                         }
@@ -247,9 +247,8 @@ private fun SectionHeader(section: RoomSection, folded: Boolean, onToggle: () ->
 
 /** A linked room: a voice room shows the call icon while it is live, a text room never does. */
 @Composable
-private fun SpaceRoomRow(room: SpaceRoomItem, selected: Boolean, liveCall: Boolean, actions: SpacePaneActions) {
+private fun SpaceRoomRow(item: RoomListItem, selected: Boolean, liveCall: Boolean, actions: SpacePaneActions) {
     val colors = yapColors
-    val item = room.item
     val roomId = item.details.roomId
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
@@ -302,7 +301,7 @@ private fun SpaceRoomRow(room: SpaceRoomItem, selected: Boolean, liveCall: Boole
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            if (room.access.archived) {
+            if (item.details.archived) {
                 Icon(
                     FontAwesomeIcons.Solid.Lock,
                     stringResource(Res.string.space_archived),
@@ -355,8 +354,8 @@ private fun SpaceRoomRow(room: SpaceRoomItem, selected: Boolean, liveCall: Boole
                         onClick = { actions.onToggleMuted(roomId) },
                     ),
                     ContextMenuItem(
-                        if (room.hidden) FontAwesomeIcons.Solid.Eye else FontAwesomeIcons.Solid.EyeSlash,
-                        stringResource(if (room.hidden) Res.string.space_room_unhide else Res.string.space_room_hide),
+                        if (item.hidden) FontAwesomeIcons.Solid.Eye else FontAwesomeIcons.Solid.EyeSlash,
+                        stringResource(if (item.hidden) Res.string.space_room_unhide else Res.string.space_room_hide),
                         onClick = { actions.onToggleHidden(roomId) },
                     ),
                 ),

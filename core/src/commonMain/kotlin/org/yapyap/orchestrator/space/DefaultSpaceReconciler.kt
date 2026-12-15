@@ -20,6 +20,7 @@ import org.yapyap.orchestrator.fold.room.RoomStateChange
 import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.orchestrator.store.SpaceRepository
+import org.yapyap.orchestrator.store.StoredSpaceOffer
 import org.yapyap.orchestrator.sync.SyncCoordinator
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
@@ -291,11 +292,15 @@ internal class DefaultSpaceReconciler(
         val parents = offer?.roomParents?.get(view.roomId)
             ?: messageRepository.findRoomFrontier(view.roomId).map { it.payload.messageId }
         if (parents.isEmpty()) return
-        val candidates = offer?.candidates?.toSet().orEmpty() + view.members.values
-            .filter { it.status == RoomMemberStatus.ACTIVE }
-            .map { it.accountId }
-        roomEventProjector.publishMemberJoin(view.roomId, parents, candidates - local)
+        joinRoom(roomEventProjector, syncCoordinator, view.roomId, parents, joinCandidates(view.roomId, offer, local))
     }
+
+    /**
+     * Who to push a join to and ask for its parents: the offer's candidates and the room's ACTIVE members known
+     * here, without the local account. The inviter may be offline, so any of them may serve the history.
+     */
+    private suspend fun joinCandidates(roomId: RoomId, offer: StoredSpaceOffer?, local: AccountId): Set<AccountId> =
+        (offer?.candidates.orEmpty() + roomRepository.membersOfRoom(roomId)).toSet() - local
 
     /**
      * Joins from the offers of [spaceId] (§C.8): once the local account has joined the control room
@@ -326,7 +331,7 @@ internal class DefaultSpaceReconciler(
                     complete = false
                     continue
                 }
-                roomEventProjector.publishMemberJoin(roomId, parents, offer.candidates.toSet() - local)
+                joinRoom(roomEventProjector, syncCoordinator, roomId, parents, joinCandidates(roomId, offer, local))
                 complete = complete && hasOutstandingJoin(roomId, local)
             }
             if (complete) offerInbox.dismiss(offer.spaceId, offer.inviter)

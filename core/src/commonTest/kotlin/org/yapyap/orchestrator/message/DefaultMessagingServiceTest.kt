@@ -2105,42 +2105,87 @@ class DefaultMessagingServiceTest {
         assertTrue(messageRepo.byId.isEmpty())
     }
 
-    private suspend fun commitControlRoomWithLocalBits() = roomMembershipRepo.commitFold(
+    /** Commits the test room as a control room where [localRole] and a plain remote member hold what the fold gives: READ. */
+    private suspend fun commitControlRoom(localRole: RoomMemberRole) = roomMembershipRepo.commitFold(
         roomId, "space", RoomType.SPACE_CONTROL, null, RoomSettings.STANDALONE,
         listOf(
+            RoomMember(localAccount, localRole, RoomMemberStatus.ACTIVE, accessBits = setOf(AccessBit.READ)),
             RoomMember(
-                localAccount,
-                RoomMemberRole.OWNER,
+                remoteAccount,
+                RoomMemberRole.MEMBER,
                 RoomMemberStatus.ACTIVE,
-                accessBits = AccessBit.entries.toSet()
-            )
+                accessBits = setOf(AccessBit.READ)
+            ),
         ),
         emptyMap(),
     )
 
+    private val controlRoomRoles = listOf(RoomMemberRole.OWNER, RoomMemberRole.ADMIN, RoomMemberRole.MEMBER)
+
     @Test
-    fun sendMessage_controlRoom_isRefusedNotPermitted() = runTest(UnconfinedTestDispatcher()) {
-        commitControlRoomWithLocalBits()
-        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
-        val service = newService(pipeline)
-        startStack(this, pipeline, service)
+    fun sendMessage_controlRoom_isRefusedNotPermittedForEveryRole() = runTest(UnconfinedTestDispatcher()) {
+        for (role in controlRoomRoles) {
+            commitControlRoom(role)
+            val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+            val service = newService(pipeline)
+            startStack(this, pipeline, service)
 
-        val result = service.sendMessage(roomId, Message("no content here"))
+            val result = service.sendMessage(roomId, Message("no content here"))
 
-        assertEquals(SendMessageResult.Refused(SendRefusal.NotPermitted), result)
-        assertTrue(messageRepo.byId.isEmpty())
+            assertEquals(SendMessageResult.Refused(SendRefusal.NotPermitted), result, "role $role")
+            assertTrue(messageRepo.byId.isEmpty())
+        }
     }
 
     @Test
-    fun reactAndPin_controlRoom_areRefusedNotPermitted() = runTest(UnconfinedTestDispatcher()) {
-        commitControlRoomWithLocalBits()
+    fun reactAndPin_controlRoom_areRefusedNotPermittedForEveryRole() = runTest(UnconfinedTestDispatcher()) {
         val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
         val service = newService(pipeline)
         startStack(this, pipeline, service)
         val target = MessageId(Uuid.random())
+        for (role in controlRoomRoles) {
+            commitControlRoom(role)
 
-        assertEquals(MarkResult.Refused(SendRefusal.NotPermitted), service.react(roomId, target, "+1", add = true))
-        assertEquals(MarkResult.Refused(SendRefusal.NotPermitted), service.pin(roomId, target, add = true))
+            assertEquals(
+                MarkResult.Refused(SendRefusal.NotPermitted),
+                service.react(roomId, target, "+1", add = true),
+                "react as $role",
+            )
+            assertEquals(
+                MarkResult.Refused(SendRefusal.NotPermitted),
+                service.pin(roomId, target, add = true),
+                "pin as $role",
+            )
+        }
+        assertTrue(roomEvents.pins.isEmpty())
+    }
+
+    @Test
+    fun setTyping_controlRoom_announcesNothingForEveryRole() = runTest(UnconfinedTestDispatcher()) {
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+        for (role in controlRoomRoles) {
+            commitControlRoom(role)
+
+            service.setTyping(roomId, true)
+            advanceUntilIdle()
+
+            assertTrue(router.typingRooms.isEmpty(), "role $role")
+        }
+    }
+
+    @Test
+    fun typingIndicator_inControlRoom_isDropped() = runTest(UnconfinedTestDispatcher()) {
+        commitControlRoom(RoomMemberRole.OWNER)
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+
+        router.emitTyping(TypingIndicatorEvent(remoteAccount, roomId, 3600.seconds, clock.now()))
+        advanceTimeBy(1.seconds)
+
+        assertTrue(service.typingState.value[roomId].isNullOrEmpty())
     }
 
     @Test

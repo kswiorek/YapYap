@@ -59,10 +59,20 @@ public enum class AccessBit(public val index: Int) {
 
     internal val mask: Int get() = 1 shl index
 
-    internal companion object {
-        fun maskOf(bits: Set<AccessBit>): Int = bits.fold(0) { acc, bit -> acc or bit.mask }
+    public companion object {
+        /**
+         * The bits granted beyond [READ]: what default bits, extra bits, role access and the archive act on. They only
+         * mean something where the member sees the room; the core has no See gate, membership is the gate.
+         */
+        public val GRANTABLE: Set<AccessBit> = setOf(WRITE, REACT, PIN)
 
-        fun setOf(mask: Int): Set<AccessBit> = entries.filterTo(LinkedHashSet()) { mask and it.mask != 0 }
+        /**
+         * The storage mask of [bits]. Storage columns are `Int`, so every index stays below 31; storage only holds
+         * known [AccessBit] values, unknown wire bits never reach it.
+         */
+        internal fun maskOf(bits: Set<AccessBit>): Int = bits.fold(0) { acc, bit -> acc or bit.mask }
+
+        internal fun setOf(mask: Int): Set<AccessBit> = entries.filterTo(LinkedHashSet()) { mask and it.mask != 0 }
     }
 }
 

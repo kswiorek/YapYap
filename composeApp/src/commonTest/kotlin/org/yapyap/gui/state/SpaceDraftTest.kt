@@ -11,7 +11,6 @@ import org.yapyap.protocol.RoleId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
-import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -52,8 +51,8 @@ class SpaceDraftTest {
         metadata = metadata,
         members = members,
         rooms = listOf(
-            SpaceRoomView(general, "general", RoomType.TEXT_CHANNEL, all, all, false, emptyMap()),
-            SpaceRoomView(lounge, "lounge", RoomType.VOICE_CHANNEL, all, all, false, emptyMap()),
+            SpaceRoomView(general, emptyMap()),
+            SpaceRoomView(lounge, emptyMap()),
         ),
     )
 

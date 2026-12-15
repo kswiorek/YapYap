@@ -14,6 +14,7 @@ import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.RoomCreatedDraft
 import org.yapyap.orchestrator.dag.SpaceIds
+import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.metadata.MetadataSubject
 import org.yapyap.orchestrator.space.DefaultSpaceOfferInbox
 import org.yapyap.orchestrator.space.RoomSettingEntries
@@ -29,13 +30,16 @@ import org.yapyap.protocol.JoinPolicy
 import org.yapyap.protocol.MAX_ROOM_CREATED_MEMBERS
 import org.yapyap.protocol.MAX_WIRE_ID_LIST
 import org.yapyap.protocol.MessageId
+import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoleId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
+import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MetadataEntry
+import org.yapyap.protocol.envelopes.RoomEventPayload
 import org.yapyap.protocol.envelopes.SettingEntry
 import org.yapyap.protocol.envelopes.SpaceOfferPayload
 import org.yapyap.protocol.identity.AccountIdentity
@@ -46,6 +50,9 @@ import org.yapyap.testfixtures.FakeMetadataRepository
 import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.FakeSpaceRepository
 import org.yapyap.testfixtures.InMemoryIdentityStore
+import org.yapyap.testfixtures.RecordingSyncCoordinator
+import org.yapyap.testfixtures.SyncRequest
+import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -90,6 +97,7 @@ class DefaultSpaceServiceTest {
     private val identities = InMemoryIdentityStore()
     private val journal = mutableListOf<Any>()
     private val projector = RecordingSpaceProjector(messages, local, journal)
+    private val sync = RecordingSyncCoordinator()
     private val config = MutableStateFlow(OrchestratorConfig())
     private val inbox = DefaultSpaceOfferInbox(
         spaceRepository,
@@ -107,6 +115,7 @@ class DefaultSpaceServiceTest {
 
     private val service = DefaultSpaceService(
         projector = projector,
+        syncCoordinator = sync,
         views = SpaceViewReader(rooms, spaceRepository, crypto),
         roomRepository = rooms,
         messageRepository = messages,
@@ -765,6 +774,31 @@ class DefaultSpaceServiceTest {
     }
 
     @Test
+    fun start_otherScopeWritesSameRoomAndRoleIds_detailsReadOnlyTheSpacesOwnRows() =
+        runTest(UnconfinedTestDispatcher()) {
+            seed(localRole = RoomMemberRole.MEMBER)
+            withCustomRole(member)
+            val otherControl = RoomId(Uuid.parse("6f1c2a3e-0000-4000-8000-0000000000d0"))
+            metadata.replace(
+                MetadataSubject.Room(chat), spaceId.roomId, listOf(MetadataEntry("name", "Own chat")), emptyList(),
+            )
+            metadata.replace(
+                MetadataSubject.Room(chat), otherControl, listOf(MetadataEntry("name", "Hijacked")), emptyList(),
+            )
+            metadata.replace(
+                MetadataSubject.Role(customRole), spaceId.roomId, listOf(MetadataEntry("name", "Staff")), emptyList(),
+            )
+            metadata.replace(
+                MetadataSubject.Role(customRole), otherControl, listOf(MetadataEntry("name", "Hijacked")), emptyList(),
+            )
+
+            val details = started().single()
+
+            assertEquals(mapOf("name" to "Own chat"), details.rooms.single { it.roomId == chat }.metadata)
+            assertEquals(mapOf("name" to "Staff"), details.roles.single { it.roleId == customRole }.metadata)
+        }
+
+    @Test
     fun setSpaceMetadata_diff_isWrittenAsGiven() = runTest {
         seed()
 
@@ -948,9 +982,61 @@ class DefaultSpaceServiceTest {
 
         assertEquals(SpaceEventOutcome.Published, outcome)
         val join = writes.single()
-        assertEquals(Write.CONTROL_JOIN, join.kind)
+        assertEquals(Write.MEMBER_JOIN, join.kind)
         assertEquals(spaceId.roomId, join.roomId)
         assertEquals(offer.controlParents to setOf(admin), join.detail)
+    }
+
+    @Test
+    fun acceptOffer_storedOffer_asksTheOffersCandidatesForTheMissingControlParents() = runTest {
+        seed(localRole = RoomMemberRole.MEMBER, localStatus = RoomMemberStatus.INVITED)
+        val offer = storeOffer()
+
+        service.acceptOffer(spaceId, admin)
+
+        assertEquals(
+            listOf(SyncRequest(spaceId.roomId, offer.controlParents, null, setOf(admin))),
+            sync.requests,
+        )
+    }
+
+    @Test
+    fun acceptOffer_joinFoldedAndIgnoredWithOnlyOwnNodesOnTheFrontier_joinsNothingAgain() = runTest {
+        seed(localRole = RoomMemberRole.MEMBER, localStatus = RoomMemberStatus.INVITED)
+        storeOffer()
+        service.acceptOffer(spaceId, admin)
+        messages.updateOrphanedFlag(writes.single().id, false)
+
+        service.acceptOffer(spaceId, admin)
+
+        assertEquals(1, writes.count { it.kind == Write.MEMBER_JOIN })
+    }
+
+    @Test
+    fun acceptOffer_ignoredJoinAndASinceArrivedForeignNode_joinsAgain() = runTest {
+        seed(localRole = RoomMemberRole.MEMBER, localStatus = RoomMemberStatus.INVITED)
+        storeOffer()
+        service.acceptOffer(spaceId, admin)
+        val join = writes.single()
+        messages.updateOrphanedFlag(join.id, false)
+        messages.insert(
+            DagPayload.RoomEvent(
+                messageId = MessageId(Uuid.random()),
+                roomId = spaceId.roomId,
+                senderAccountId = admin,
+                authorDeviceId = PeerId("admin-device"),
+                prevIds = listOf(join.id),
+                createdAt = epochSeconds(50),
+                eventBytes = RoomEventPayload.MemberInvite(local, null).encode(),
+            ),
+            isOrphaned = false,
+            ancestryComplete = true,
+            verificationState = VerificationState.VERIFIED,
+        )
+
+        service.acceptOffer(spaceId, admin)
+
+        assertEquals(2, writes.count { it.kind == Write.MEMBER_JOIN })
     }
 
     @Test
@@ -962,7 +1048,7 @@ class DefaultSpaceServiceTest {
         val outcome = service.acceptOffer(spaceId, admin)
 
         assertEquals(SpaceEventOutcome.Published, outcome)
-        assertEquals(1, writes.count { it.kind == Write.CONTROL_JOIN })
+        assertEquals(1, writes.count { it.kind == Write.MEMBER_JOIN })
     }
 
     @Test
@@ -1254,9 +1340,7 @@ class DefaultSpaceServiceTest {
         )
         val room = details.rooms.single()
         assertEquals(chat, room.roomId)
-        assertEquals(RoomType.TEXT_CHANNEL, room.type)
-        assertEquals(everyone, room.accessBits)
-        assertEquals(everyone, room.defaultRoleBits)
+        assertEquals(everyone, details.roles.single { it.roleId == details.defaultRoleId }.roomBits[chat])
     }
 
     @Test
@@ -1271,7 +1355,7 @@ class DefaultSpaceServiceTest {
     }
 
     @Test
-    fun start_roomMetadataName_overridesTheGenesisName() = runTest(UnconfinedTestDispatcher()) {
+    fun start_roomMetadataName_isInTheRoomsMetadata() = runTest(UnconfinedTestDispatcher()) {
         seed()
         metadata.replace(
             MetadataSubject.Room(chat),
@@ -1280,7 +1364,7 @@ class DefaultSpaceServiceTest {
             emptyList()
         )
 
-        assertEquals("lobby", started().single().rooms.first { it.roomId == chat }.name)
+        assertEquals("lobby", started().single().rooms.first { it.roomId == chat }.metadata["name"])
     }
 
     @Test

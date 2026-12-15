@@ -149,7 +149,8 @@ Show up to 4 recent rooms as 240 × 88 cards (`mod-subtle`, 12 radius, hover →
 **Rail destinations:** Home (this view) · Friends *(stub, W24)* · Inbox *(stub, W28)* · pins ·
 invite · settings. See `06-yapyap-mapping.md` §2.
 
-**Data:** `rooms.rooms`, `messaging.roomPreview` per room, local `lastOpenedAt`.
+**Data:** `rooms.rooms` (space rooms included; Home lists the ones with no `spaceId`), `messaging.roomPreview` per room,
+local `lastOpenedAt`.
 
 **States:** empty → no cards, single primary "Start a conversation"; loading → skeleton cards.
 
@@ -228,7 +229,14 @@ Modal (medium 602) / full-screen sheet on Compact.
 
 ## S7b — Spaces (sidebar, create space, create space room)
 
-Source: `SpacesController` over `OrchestratorRuntime.spaces` (docs/spaces/spaces.md, plan C1.14).
+Source: `SpacesController` over `OrchestratorRuntime.spaces` (docs/spaces/spaces.md, plan C1.14). The rooms come from
+the one room list: `RoomsController.items` holds a `RoomListItem` for every room the core lists, space rooms included
+(`details.spaceId`, effective `details.archived`, `hidden` from the local prefs); `MainShell`, `MessageNotifier`,
+`TaskbarBadgeController`, `ShellSelection` and `SpacePane` read it and no other room source, and
+`SpacesController.spaces`
+only groups its rows under each `SpaceDetails` in the space's room order (no reads, so an incoming message re-reads
+previews in `RoomsController` alone). A room the core does not list (control room, broken link) is in no surface and
+never notifies.
 
 - **Rail.** Home, Friends and Inbox stay fixed on top, then a short divider, then the spaces in a region of their own
   that scrolls (wheel and drag, no visible scrollbar), then the add-space and sponsor buttons fixed at the bottom.
@@ -244,7 +252,8 @@ Source: `SpacesController` over `OrchestratorRuntime.spaces` (docs/spaces/spaces
   drag selects. The target is resolved by the plain function `resolveRailDrop` over the icons' extents.
 - **Space pane.** Opening a space replaces the Home room list with `SpacePane` (same width, call bar and user panel
   below): a 48 dp header with the space name (opens the space profile), an invite button for whoever may invite, and
-  "+" creating a room for owner/admin of a space not archived, then the "Text rooms" and "Voice rooms" sections
+  "+" creating a room for owner/admin of a space not archived (new rooms would be born archived), then the "Text rooms"
+  and "Voice rooms" sections
   (collapsible, default sections until C3's
   metadata categories) with rooms as rows: `#` or speaker icon, the live-call icon on voice rooms only, mute/hide
   menu, lock when archived. Hidden rooms sit behind a `Show N hidden` toggle. Folded sections and revealed hidden
@@ -269,8 +278,10 @@ Source: `SpacesController` over `OrchestratorRuntime.spaces` (docs/spaces/spaces
   the space, so there is no add or manage here.
 - **Space profile.** Clicking the space name opens `SpaceProfileModal`, a modal like a user's profile: a placeholder
   banner, the icon, name, member and room counts, the description (the `description` text entry; "No description"
-  when absent), an archived notice, then "Invite people" for whoever may invite and, for owner/admin of a space not
-  archived, "Manage space" opening `ManageSpaceDialog`, which has the size and shape of the settings window (both sit on
+  when absent), an archived notice, then "Invite people" for whoever may invite and, for owner/admin (also in an
+  archived
+  space: structural management stays live, spaces.md §C.6), "Manage space" opening `ManageSpaceDialog`, which has the
+  size and shape of the settings window (both sit on
   the shared
   `NavPanel`: header with close, 253 dp nav column, pane, optional footer; below 600 dp wide the nav comes first and a
   selection pushes the pane with a back button). The nav has a "Space" group with Overview (name and description; a
@@ -324,11 +335,15 @@ Source: `SpacesController` over `OrchestratorRuntime.spaces` (docs/spaces/spaces
   reaching it.
 - **Access.** The chat follows the room's effective bits: no `WRITE` replaces the composer (and thread composer, file
   drop, reply, thread creation, edit, delete) with a read-only notice; no `REACT` removes the add-reaction
-  affordances and makes the chips inert; no `PIN` removes pin/unpin. An archived room or space is read-only
-  whatever its bits. Standalone rooms use the same rule with their own bits.
+  affordances and makes the chips inert; no `PIN` removes pin/unpin. An archived room is read-only
+  whatever its bits; `RoomDetails.archived` is the core's effective value (the room's own archive or its space's)
+  and `RoomListItem.access` (`roomAccess`) masks the bits by it once, for standalone and space rooms alike. An archived
+  space still shows Invite and Manage.
 - **Create space.** Dialog with a name; refusals and failures end in a toast (`RefusalText.space`).
 - **Create room in a space.** Dialog with name, type (text/voice) and the default access every member holds as
-  switches: sees the room (`READ`), can write/speak, can react, can pin (the last two for text rooms only).
+  switches: sees the room (`READ`), can write/speak, can react, can pin (the last two for text rooms only). The switches
+  are the role editor's columns (`TEXT_COLUMNS` / `VOICE_COLUMNS`); turning See off clears Write, React and Pin
+  (`AccessBit.GRANTABLE`) and greys their switches while See is off.
 
 ## S8 — Settings
 

@@ -60,7 +60,7 @@ internal class MessageContext(
     /** Publishes the user's reactions and pins; null where a surface offers neither. */
     val marks: MarkController? = null,
     /** What the local account may do in this room; the actions a surface offers follow it. */
-    val access: RoomAccess = RoomAccess.READ_ONLY,
+    val access: RoomAccess = RoomAccess.NONE_SELECTED,
 )
 
 /** What a message can ask of the view around it; the callbacks a surface does not offer an action for keep their no-op defaults. */

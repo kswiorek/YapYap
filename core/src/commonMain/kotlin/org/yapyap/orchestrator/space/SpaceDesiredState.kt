@@ -14,8 +14,6 @@ import org.yapyap.protocol.RoomMemberStatus
  */
 internal object SpaceDesiredState {
 
-    private val GRANTABLE_BITS: Set<AccessBit> = setOf(AccessBit.WRITE, AccessBit.REACT, AccessBit.PIN)
-
     /**
      * The rooms of [rooms] that belong to the space: the genesis names it, its catalog lists the room
      * with the genesis type, and the room's owner is the space owner — or an account that handed the
@@ -61,7 +59,7 @@ internal object SpaceDesiredState {
                             DesiredMember(
                                 RoomMemberStatus.ACTIVE,
                                 admin = false,
-                                extraBits = roleBits intersect GRANTABLE_BITS
+                                extraBits = roleBits intersect AccessBit.GRANTABLE
                             )
                         } else {
                             null
@@ -84,7 +82,7 @@ internal object SpaceDesiredState {
         return DesiredRoom(
             roomId = roomId,
             members = members,
-            defaultBits = defaultAccess intersect GRANTABLE_BITS,
+            defaultBits = defaultAccess intersect AccessBit.GRANTABLE,
             joinPolicy = if (spaceOpen && defaultReads) JoinPolicy.OPEN else JoinPolicy.CLOSED,
             archived = roomId in control.catalog.archivedRooms || control.settings.archived,
         )

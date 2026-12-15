@@ -1035,6 +1035,9 @@ references the `fileId`.
   (`room_members`, GLOBAL included). The descriptor must be HELD on both legs. Candidates for such a file are the
   subject account first (for account media), then the message senders, then the scope room's ACTIVE members, with this
   device last; `requestTotalBytes` falls back to the ref's `totalBytes`.
+  The pull side applies the same entitlement: `pullHotMedia` skips a hot ref whose scope room is neither GLOBAL nor one
+  where the local account is ACTIVE, so a control room cannot make a non-member fetch its media. The serve gate already
+  checked the scope room's ACTIVE membership per row.
 - **The media scope rule for spaces.** A space's metadata media and the metadata media of its linked rooms are scoped to
   the space's control room, not to the room they decorate: the room projector writes them to `media_refs` with the
   subjects `SPACE` and `ROOM` and the control room as scope. So the serve gate admits ACTIVE members of the control room

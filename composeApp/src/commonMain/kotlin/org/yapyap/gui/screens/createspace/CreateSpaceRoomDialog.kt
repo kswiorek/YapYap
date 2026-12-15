@@ -29,6 +29,8 @@ import org.yapyap.gui.components.YapDialogCard
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.components.YapSwitch
 import org.yapyap.gui.components.YapTextField
+import org.yapyap.gui.screens.managespace.TEXT_COLUMNS
+import org.yapyap.gui.screens.managespace.VOICE_COLUMNS
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.protocol.AccessBit
@@ -38,14 +40,9 @@ import yapyap.composeapp.generated.resources.common_cancel
 import yapyap.composeapp.generated.resources.common_create
 import yapyap.composeapp.generated.resources.create_space_room_access
 import yapyap.composeapp.generated.resources.create_space_room_name_hint
-import yapyap.composeapp.generated.resources.create_space_room_pin
-import yapyap.composeapp.generated.resources.create_space_room_react
-import yapyap.composeapp.generated.resources.create_space_room_speak
 import yapyap.composeapp.generated.resources.create_space_room_text
 import yapyap.composeapp.generated.resources.create_space_room_title
-import yapyap.composeapp.generated.resources.create_space_room_visible
 import yapyap.composeapp.generated.resources.create_space_room_voice
-import yapyap.composeapp.generated.resources.create_space_room_write
 import yapyap.composeapp.generated.resources.desc_close
 
 private val DIALOG_MAX_WIDTH = 420.dp
@@ -64,11 +61,13 @@ fun CreateSpaceRoomDialog(
     var name by remember { mutableStateOf("") }
     var type by remember { mutableStateOf(RoomType.TEXT_CHANNEL) }
     var bits by remember { mutableStateOf(setOf(AccessBit.READ, AccessBit.WRITE, AccessBit.REACT)) }
-    val voice = type == RoomType.VOICE_CHANNEL
+    // A voice room holds READ and WRITE (listen and speak) only, which its columns reflect.
+    val columns = if (type == RoomType.VOICE_CHANNEL) VOICE_COLUMNS else TEXT_COLUMNS
     val canCreate = name.isNotBlank() && !creating
     fun create() {
-        // A voice room holds READ and WRITE (listen and speak) only.
-        if (canCreate) onCreate(name.trim(), type, if (voice) bits - AccessBit.REACT - AccessBit.PIN else bits)
+        if (canCreate) {
+            onCreate(name.trim(), type, bits.filterTo(LinkedHashSet()) { bit -> columns.any { it.bit == bit } })
+        }
     }
     ScrimOverlay(
         onDismiss = onDismiss,
@@ -108,20 +107,12 @@ fun CreateSpaceRoomDialog(
                 style = yapType.headingXs.copy(color = colors.textMuted),
                 modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
             )
-            BitRow(stringResource(Res.string.create_space_room_visible), AccessBit.READ in bits) {
-                bits = toggled(bits, AccessBit.READ, it)
-            }
-            BitRow(
-                stringResource(if (voice) Res.string.create_space_room_speak else Res.string.create_space_room_write),
-                AccessBit.WRITE in bits,
-            ) { bits = toggled(bits, AccessBit.WRITE, it) }
-            if (!voice) {
-                BitRow(stringResource(Res.string.create_space_room_react), AccessBit.REACT in bits) {
-                    bits = toggled(bits, AccessBit.REACT, it)
-                }
-                BitRow(stringResource(Res.string.create_space_room_pin), AccessBit.PIN in bits) {
-                    bits = toggled(bits, AccessBit.PIN, it)
-                }
+            columns.forEach { column ->
+                BitRow(
+                    stringResource(column.tooltip),
+                    column.bit in bits,
+                    enabled = column.bit == AccessBit.READ || AccessBit.READ in bits,
+                ) { bits = toggled(bits, column.bit, it) }
             }
             Spacer(Modifier.height(12.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -143,13 +134,17 @@ fun CreateSpaceRoomDialog(
     }
 }
 
-private fun toggled(bits: Set<AccessBit>, bit: AccessBit, on: Boolean): Set<AccessBit> =
-    if (on) bits + bit else bits - bit
+/** [bit] switched [on] or off; switching See off also clears the bits that need it. */
+private fun toggled(bits: Set<AccessBit>, bit: AccessBit, on: Boolean): Set<AccessBit> = when {
+    on -> bits + bit
+    bit == AccessBit.READ -> bits - bit - AccessBit.GRANTABLE
+    else -> bits - bit
+}
 
 @Composable
-private fun BitRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun BitRow(label: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         BasicText(label, style = yapType.bodyMd.copy(color = yapColors.textDefault), modifier = Modifier.weight(1f))
-        YapSwitch(checked, onChange)
+        YapSwitch(checked, onChange, enabled = enabled)
     }
 }

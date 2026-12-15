@@ -66,4 +66,36 @@ class AccessBitsTest {
         assertEquals(10, AccessBit.maskOf(bits))
         assertEquals(bits, AccessBit.setOf(10))
     }
+
+    @Test
+    fun of_everyEnumBit_setsItsIndexBasedBitAndSurvivesEncodeDecode() {
+        for (bit in AccessBit.entries) {
+            val bits = AccessBits.of(setOf(bit))
+
+            assertContentEquals(byteArrayOf(1, (1 shl bit.index).toByte()), encoded(bits), bit.name)
+            assertEquals(setOf(bit), AccessBits.decode(ByteReader(encoded(bits))).known, bit.name)
+        }
+        assertEquals(AccessBit.entries.toSet(), AccessBits.of(AccessBit.entries.toSet()).known)
+    }
+
+    @Test
+    fun decode_bitBeyondFirstByte_isKeptAndReEncodesAndHexesUnchanged() {
+        for (index in listOf(8, 200)) {
+            val payload = ByteArray(index / 8 + 1)
+            payload[index / 8] = (1 shl (index % 8)).toByte()
+            val bytes = byteArrayOf(payload.size.toByte()) + payload
+
+            val decoded = AccessBits.decode(ByteReader(bytes))
+
+            assertTrue(decoded.known.isEmpty(), "index=$index")
+            assertContentEquals(bytes, encoded(decoded), "index=$index")
+            assertEquals(decoded, AccessBits.fromHex(decoded.toHex()), "index=$index")
+            assertEquals("00".repeat(index / 8) + (1 shl (index % 8)).toString(16).padStart(2, '0'), decoded.toHex())
+        }
+    }
+
+    @Test
+    fun grantable_isEveryBitBeyondRead() {
+        assertEquals(AccessBit.entries.toSet() - AccessBit.READ, AccessBit.GRANTABLE)
+    }
 }

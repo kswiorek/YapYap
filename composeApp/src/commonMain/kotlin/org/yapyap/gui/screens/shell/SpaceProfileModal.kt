@@ -151,7 +151,7 @@ fun SpaceProfileModal(space: SpaceListItem, onInvite: () -> Unit, onManage: () -
                                 )
                                 Spacer(Modifier.width(8.dp))
                             }
-                            if (space.canCreateRooms && !space.details.archived) {
+                            if (space.canCreateRooms) {
                                 YapButton(
                                     stringResource(Res.string.space_manage),
                                     onClick = onManage,

@@ -11,9 +11,6 @@ import org.yapyap.protocol.RoomMemberStatus
 private const val NAME_KEY = "name"
 private const val DESCRIPTION_KEY = "description"
 
-/** The bits that only make sense in a room the role (or the default role) can see. */
-private val SEE_DEPENDENT = setOf(AccessBit.WRITE, AccessBit.REACT, AccessBit.PIN)
-
 /**
  * The edits of the manage dialog, held locally until saved. It starts as a copy of the space ([baseline]); every
  * change returns a new draft, and [diff] is what differs from the baseline, so a save writes only the user's own
@@ -87,7 +84,7 @@ data class SpaceDraft(
     private fun clearedWhereUnseen(roomId: RoomId): SpaceDraft {
         fun cleared(role: RoleDraft): RoleDraft =
             if (role.sees(roomId) || defaultRole.sees(roomId)) role
-            else role.copy(access = role.access + (roomId to role.bits(roomId) - SEE_DEPENDENT))
+            else role.copy(access = role.access + (roomId to role.bits(roomId) - AccessBit.GRANTABLE))
         return copy(defaultRole = cleared(defaultRole), roles = roles.map(::cleared))
     }
 

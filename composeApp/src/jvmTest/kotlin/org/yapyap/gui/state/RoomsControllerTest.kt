@@ -31,12 +31,14 @@ import org.yapyap.orchestrator.runtime.room.RoomDetails
 import org.yapyap.orchestrator.runtime.room.RoomEventOutcome
 import org.yapyap.orchestrator.runtime.room.RoomService
 import org.yapyap.orchestrator.runtime.space.SpaceService
+import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.AccountRole
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.SpaceId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -56,8 +58,15 @@ class RoomsControllerTest {
     private val roomB = details("Beta")
     private val roomC = details("Gamma")
 
-    private fun details(name: String, type: RoomType = RoomType.TEXT_CHANNEL) =
-        RoomDetails(RoomId(Uuid.random()), name, type, emptyList(), accessBits = emptySet(), hasNewerContent = false)
+    private fun details(
+        name: String,
+        type: RoomType = RoomType.TEXT_CHANNEL,
+        spaceId: SpaceId? = null,
+        archived: Boolean = false,
+    ) = RoomDetails(
+        RoomId(Uuid.random()), name, type, spaceId, archived, emptyList(),
+        accessBits = setOf(AccessBit.READ, AccessBit.WRITE), hasNewerContent = false,
+    )
 
     private fun account(id: AccountId, name: String, local: Boolean) = AccountView(
         accountId = id,
@@ -207,5 +216,43 @@ class RoomsControllerTest {
         assertNull(byTitle.getValue("Future").preview)
         assertFalse(byTitle.getValue("Future").unread)
         assertTrue(byTitle.getValue("Alpha").openable)
+    }
+
+    @Test
+    fun items_roomOfASpace_isListedWithTheStandaloneRoomsAndKeepsItsSpace() = runTest {
+        val space = SpaceId(RoomId(Uuid.random()))
+        val inSpace = details("Lobby", spaceId = space)
+        val controller = items(listOf(roomA, inSpace), PreviewMessaging(emptyMap()))
+        awaitItems(controller)
+
+        assertEquals(
+            mapOf("Alpha" to null, "Lobby" to space),
+            controller.items.value.associate { it.title to it.details.spaceId },
+        )
+    }
+
+    @Test
+    fun items_archivedRoom_readsOnlyWhateverItsBits() = runTest {
+        val old = details("Old", spaceId = SpaceId(RoomId(Uuid.random())), archived = true)
+        val controller = items(listOf(old), PreviewMessaging(emptyMap()))
+        awaitItems(controller)
+
+        assertEquals(
+            RoomAccess(canWrite = false, canReact = false, canPin = false, archived = true),
+            controller.items.value.single().access,
+        )
+    }
+
+    @Test
+    fun items_roomInTheHiddenPrefs_isMarkedHidden() = runTest {
+        val controller = items(listOf(roomA, roomB), PreviewMessaging(emptyMap())) { prefs ->
+            prefs.update { it.copy(hiddenRooms = listOf(roomKey(roomB.roomId))) }
+        }
+        awaitItems(controller)
+
+        assertEquals(
+            mapOf("Alpha" to false, "Beta" to true),
+            controller.items.value.associate { it.title to it.hidden },
+        )
     }
 }

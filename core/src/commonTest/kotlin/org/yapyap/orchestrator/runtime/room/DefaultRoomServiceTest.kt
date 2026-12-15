@@ -1,6 +1,8 @@
 package org.yapyap.orchestrator.runtime.room
 
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -8,10 +10,13 @@ import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.orchestrator.dag.IngestResult
 import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.dag.VerificationStateChange
+import org.yapyap.orchestrator.fold.room.RoomStateChange
+import org.yapyap.orchestrator.metadata.MetadataSubject
 import org.yapyap.orchestrator.space.SpaceViewReader
 import org.yapyap.orchestrator.store.RoomMember
 import org.yapyap.orchestrator.store.RoomSettings
 import org.yapyap.orchestrator.store.SpaceCatalog
+import org.yapyap.orchestrator.store.SpaceRepository
 import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
@@ -22,10 +27,12 @@ import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.MetadataEntry
 import org.yapyap.routing.message.FakeInboundMessagePipeline
 import org.yapyap.testfixtures.FakeDagEngine
 import org.yapyap.testfixtures.FakeIdentityResolver
 import org.yapyap.testfixtures.FakeMessageRepository
+import org.yapyap.testfixtures.FakeMetadataRepository
 import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.FakeSpaceRepository
 import org.yapyap.testfixtures.InMemoryIdentityStore
@@ -51,9 +58,15 @@ class DefaultRoomServiceTest {
     private val pipeline = FakeInboundMessagePipeline()
     private val dagEngine = FakeDagEngine()
     private val spaceRepository = FakeSpaceRepository()
+    private val countingSpaces = CatalogReadCounter(spaceRepository)
+    private val metadata = FakeMetadataRepository()
+    private val changes = MutableSharedFlow<RoomStateChange>(extraBufferCapacity = 8)
+    private val projector = object : NoopRoomEventProjector() {
+        override val stateChanges: Flow<RoomStateChange> = changes
+    }
     private val service = DefaultRoomService(
-        NoopRoomEventProjector(), rooms, messages, pipeline, dagEngine, InMemoryIdentityStore(), resolver,
-        SpaceViewReader(rooms, spaceRepository, DefaultCryptoProvider()),
+        projector, rooms, messages, pipeline, dagEngine, InMemoryIdentityStore(), resolver,
+        SpaceViewReader(rooms, countingSpaces, DefaultCryptoProvider()), metadata,
     )
 
     private suspend fun seed(state: VerificationState): DagPayload {
@@ -199,18 +212,23 @@ class DefaultRoomServiceTest {
     private val spaceOwner = AccountId("space-owner")
 
     /** A room that belongs to [spaceId] by the link rule: committed control room, catalog entry, owner of the space. */
-    private suspend fun commitLinked(room: RoomId, type: RoomType) {
+    private suspend fun commitLinked(
+        room: RoomId,
+        type: RoomType,
+        spaceSettings: RoomSettings = RoomSettings.STANDALONE,
+        localStatus: RoomMemberStatus = RoomMemberStatus.ACTIVE,
+    ) {
         rooms.commitFold(
             roomId = spaceId.roomId,
             name = "space",
             type = RoomType.SPACE_CONTROL,
             spaceId = null,
-            settings = RoomSettings.STANDALONE,
+            settings = spaceSettings,
             members = listOf(RoomMember(spaceOwner, RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE)),
             boundaries = emptyMap(),
         )
         spaceRepository.catalogs[spaceId] = SpaceCatalog(
-            links = mapOf(room to type),
+            links = spaceRepository.catalogs[spaceId]?.links.orEmpty() + (room to type),
             access = emptyMap(),
             archivedRooms = emptySet(),
             formerOwners = emptySet(),
@@ -225,19 +243,14 @@ class DefaultRoomServiceTest {
             settings = RoomSettings.STANDALONE,
             members = listOf(
                 RoomMember(spaceOwner, RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE),
-                RoomMember(
-                    localAccount,
-                    RoomMemberRole.MEMBER,
-                    RoomMemberStatus.ACTIVE,
-                    accessBits = setOf(AccessBit.READ)
-                ),
+                RoomMember(localAccount, RoomMemberRole.MEMBER, localStatus, accessBits = setOf(AccessBit.READ)),
             ),
             boundaries = emptyMap(),
         )
     }
 
     @Test
-    fun start_linkedSpaceRoomAndControlRoom_areNotListed() = runTest {
+    fun start_linkedRoomTheLocalAccountIsActiveIn_isListedWithItsSpaceId() = runTest {
         val standalone = RoomId(Uuid.random())
         val linked = RoomId(Uuid.random())
         commit(standalone, RoomType.TEXT_CHANNEL, null)
@@ -245,7 +258,129 @@ class DefaultRoomServiceTest {
 
         startService()
 
-        assertEquals(listOf(standalone), service.rooms.value.map { it.roomId })
+        assertEquals(
+            mapOf(standalone to null, linked to spaceId),
+            service.rooms.value.associate { it.roomId to it.spaceId },
+        )
+    }
+
+    @Test
+    fun start_controlRoom_isNotListed() = runTest {
+        commitLinked(RoomId(Uuid.random()), RoomType.TEXT_CHANNEL)
+
+        startService()
+
+        assertFalse(service.rooms.value.any { it.roomId == spaceId.roomId })
+    }
+
+    @Test
+    fun start_linkedRoomTheLocalAccountIsInvitedTo_isNotListed() = runTest {
+        commitLinked(RoomId(Uuid.random()), RoomType.TEXT_CHANNEL, localStatus = RoomMemberStatus.INVITED)
+
+        startService()
+
+        assertTrue(service.rooms.value.isEmpty())
+    }
+
+    @Test
+    fun start_linkedRoomNamedInTheControlScope_usesThatName() = runTest {
+        val linked = RoomId(Uuid.random())
+        commitLinked(linked, RoomType.TEXT_CHANNEL)
+        metadata.replace(
+            MetadataSubject.Room(linked),
+            spaceId.roomId,
+            listOf(MetadataEntry("name", "lobby")),
+            emptyList()
+        )
+        metadata.replace(
+            MetadataSubject.Room(linked),
+            RoomId(Uuid.random()),
+            listOf(MetadataEntry("name", "other")),
+            emptyList()
+        )
+
+        startService()
+
+        assertEquals("lobby", service.rooms.value.single { it.roomId == linked }.name)
+    }
+
+    @Test
+    fun start_linkedRoomWithoutControlName_usesTheGenesisName() = runTest {
+        val linked = RoomId(Uuid.random())
+        commitLinked(linked, RoomType.TEXT_CHANNEL)
+
+        startService()
+
+        assertEquals("linked", service.rooms.value.single { it.roomId == linked }.name)
+    }
+
+    @Test
+    fun start_spaceArchived_listsItsRoomsArchivedAndStandaloneRoomsNot() = runTest {
+        val standalone = RoomId(Uuid.random())
+        val linked = RoomId(Uuid.random())
+        commit(standalone, RoomType.TEXT_CHANNEL, null)
+        commitLinked(linked, RoomType.TEXT_CHANNEL, spaceSettings = RoomSettings.STANDALONE.copy(archived = true))
+
+        startService()
+
+        assertEquals(
+            mapOf(standalone to false, linked to true),
+            service.rooms.value.associate { it.roomId to it.archived },
+        )
+    }
+
+    @Test
+    fun start_roomArchivedByItself_isListedArchived() = runTest {
+        val own = RoomId(Uuid.random())
+        rooms.commitFold(
+            roomId = own,
+            name = "own",
+            type = RoomType.TEXT_CHANNEL,
+            spaceId = null,
+            settings = RoomSettings.STANDALONE.copy(archived = true),
+            members = listOf(RoomMember(localAccount, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE)),
+            boundaries = emptyMap(),
+        )
+
+        startService()
+
+        assertTrue(service.rooms.value.single().archived)
+    }
+
+    @Test
+    fun start_controlCommit_refreshesTheListedNameAndArchive() = runTest {
+        val linked = RoomId(Uuid.random())
+        commitLinked(linked, RoomType.TEXT_CHANNEL)
+        startService()
+        assertEquals("linked", service.rooms.value.single { it.roomId == linked }.name)
+
+        metadata.replace(
+            MetadataSubject.Room(linked),
+            spaceId.roomId,
+            listOf(MetadataEntry("name", "lobby")),
+            emptyList()
+        )
+        commitLinked(linked, RoomType.TEXT_CHANNEL, spaceSettings = RoomSettings.STANDALONE.copy(archived = true))
+        changes.emit(RoomStateChange.SpaceChanged(spaceId))
+        runCurrent()
+
+        val room = service.rooms.value.single { it.roomId == linked }
+        assertEquals("lobby", room.name)
+        assertTrue(room.archived)
+    }
+
+    @Test
+    fun start_severalRoomsOfOneSpace_readTheControlViewOncePerRefresh() = runTest {
+        commitLinked(RoomId(Uuid.random()), RoomType.TEXT_CHANNEL)
+        commitLinked(RoomId(Uuid.random()), RoomType.TEXT_CHANNEL)
+        commitLinked(RoomId(Uuid.random()), RoomType.VOICE_CHANNEL)
+        startService()
+        countingSpaces.catalogReads = 0
+
+        changes.emit(RoomStateChange.SpaceChanged(spaceId))
+        runCurrent()
+
+        assertEquals(1, countingSpaces.catalogReads)
     }
 
     @Test
@@ -257,7 +392,7 @@ class DefaultRoomServiceTest {
 
         startService()
 
-        assertEquals(listOf(claiming), service.rooms.value.map { it.roomId })
+        assertNull(service.rooms.value.single { it.roomId == claiming }.spaceId)
     }
 
     @Test
@@ -303,11 +438,44 @@ class DefaultRoomServiceTest {
     }
 
     @Test
+    fun membershipMutators_linkedSpaceRoom_areRefusedSpaceRoom() = runTest {
+        val spaceRoom = RoomId(Uuid.random())
+        commitLinked(spaceRoom, RoomType.TEXT_CHANNEL)
+        val refused = RoomEventOutcome.Refused(RoomEventRefusal.SpaceRoom)
+
+        assertEquals(refused, service.addMember(spaceRoom, spaceOwner))
+        assertEquals(refused, service.removeMember(spaceRoom, spaceOwner))
+        assertEquals(refused, service.grantAdmin(spaceRoom, spaceOwner))
+        assertEquals(refused, service.revokeAdmin(spaceRoom, spaceOwner))
+    }
+
+    @Test
+    fun membershipMutators_controlRoom_areRefusedSpaceRoom() = runTest {
+        commitLinked(RoomId(Uuid.random()), RoomType.TEXT_CHANNEL)
+        val refused = RoomEventOutcome.Refused(RoomEventRefusal.SpaceRoom)
+
+        assertEquals(refused, service.addMember(spaceId.roomId, spaceOwner))
+        assertEquals(refused, service.removeMember(spaceId.roomId, spaceOwner))
+        assertEquals(refused, service.grantAdmin(spaceId.roomId, spaceOwner))
+        assertEquals(refused, service.revokeAdmin(spaceId.roomId, spaceOwner))
+    }
+
+    @Test
     fun leaveRoom_roomClaimingASpaceWithoutTheLink_reachesThePublish() = runTest {
         val claiming = RoomId(Uuid.random())
         commit(claiming, RoomType.TEXT_CHANNEL, spaceId, setOf(AccessBit.READ))
 
         // The projector double refuses every publish: reaching it means the link rule let the leave through.
         assertFailsWith<IllegalStateException> { service.leaveRoom(claiming) }
+    }
+}
+
+/** A [SpaceRepository] that counts catalog reads, one per control view loaded. */
+private class CatalogReadCounter(private val delegate: FakeSpaceRepository) : SpaceRepository by delegate {
+    var catalogReads = 0
+
+    override suspend fun catalogOf(spaceId: SpaceId): SpaceCatalog {
+        catalogReads++
+        return delegate.catalogOf(spaceId)
     }
 }

@@ -176,18 +176,12 @@ internal interface RoomEventProjector {
     suspend fun publishSetting(roomId: RoomId, setting: SettingEntry, cause: MessageId? = null): MessageId
 
     /**
-     * The local account joins the space room [roomId] having seen [parents], which this device need not hold. The
-     * node is pushed to every device of each of [candidates] (the joiner has no member list yet) as well as the folded
-     * members. Nobody pushes a room's history to its joiner, so the missing parents are asked of [candidates] at once.
+     * The local account joins the space room [roomId] (a linked room or a control room) having seen [parents], which
+     * this device need not hold. The node is pushed to every device of each of [candidates] (the joiner has no member
+     * list yet) as well as the folded members. The node is stored without passing the inbound pipeline, so its
+     * missing parents file no sync rows here: callers go through [org.yapyap.orchestrator.space.joinRoom].
      */
     suspend fun publishMemberJoin(roomId: RoomId, parents: List<MessageId>, candidates: Set<AccountId>): MessageId
-
-    /**
-     * The local account joins [spaceId]'s control room on an offer's [parents], pushed like [publishMemberJoin]. The
-     * inviter's device pushes the control history back when the join reaches it (docs/spaces/spaces.md §C.8), so the
-     * missing parents' sync rows are the backup and wait the usual grace.
-     */
-    suspend fun publishControlJoin(spaceId: SpaceId, parents: List<MessageId>, candidates: Set<AccountId>): MessageId
 
     /** The control-room events of a space. The metadata ones push changed hot media to the control room's members. */
     suspend fun publishSpaceMetadata(spaceId: SpaceId, entries: List<MetadataEntry>, media: List<MediaEntry>): MessageId
@@ -389,37 +383,17 @@ internal class DefaultRoomEventProjector(
         parents: List<MessageId>,
         candidates: Set<AccountId>,
     ): MessageId {
-        val node = appendJoin(roomId, parents, candidates)
-        logJoin(roomId, parents, candidates)
-        return node.messageId
-    }
-
-    override suspend fun publishControlJoin(
-        spaceId: SpaceId,
-        parents: List<MessageId>,
-        candidates: Set<AccountId>,
-    ): MessageId {
-        val roomId = spaceId.roomId
-        val node = appendJoin(roomId, parents, candidates)
-        logJoin(roomId, parents, candidates)
-        return node.messageId
-    }
-
-    private suspend fun appendJoin(roomId: RoomId, parents: List<MessageId>, candidates: Set<AccountId>): DagPayload {
         val node = dagEngine.appendJoin(roomId, parents)
         // An orphan joiner has no genesis to fold yet: the commit is a no-op until the history arrives.
         foldAndCommit(roomId, "publish")
         broadcast(roomId, listOf(node), courtesies = candidates.map { it to node })
-        return node
-    }
-
-    private fun logJoin(roomId: RoomId, parents: List<MessageId>, candidates: Set<AccountId>) {
         AppLog.info(
             component = LogComponent.ORCHESTRATOR,
             event = LogEvent.MESSAGE_APPENDED,
             message = "Room MemberJoin published",
             fields = mapOf("roomId" to roomId, "candidates" to candidates.size, "parents" to parents.size),
         )
+        return node.messageId
     }
 
     override suspend fun publishSpaceMetadata(

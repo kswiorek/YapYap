@@ -102,6 +102,31 @@ class DatabaseInitializerJvmTest {
     }
 
     @Test
+    fun initialize_storeBeforeScopedMetadata_keepsRowsAndAllowsOneSubjectPerScope() {
+        initializer.initialize(driver)
+        revertScopedMetadata()
+        exec("INSERT INTO metadata_entries VALUES ('ROOM', 'r1', 'c1', 'name', 'one')")
+        exec("INSERT INTO media_refs VALUES ('ROOM', 'r1', 'c1', 'avatar', 'f1', 'image/png', 10, NULL, NULL)")
+        exec("PRAGMA user_version = 6")
+
+        assertFalse(initializer.initialize(driver))
+
+        assertEquals(YapYapDatabase.Schema.version, longPragma("user_version"))
+        assertEquals(1L, longPragma("foreign_keys"))
+        assertEquals(
+            1L,
+            count("SELECT count(*) FROM metadata_entries WHERE scope_room_id = 'c1' AND entry_value = 'one'")
+        )
+        assertEquals(1L, count("SELECT count(*) FROM media_refs WHERE scope_room_id = 'c1' AND file_id = 'f1'"))
+        exec("INSERT INTO metadata_entries VALUES ('ROOM', 'r1', 'c2', 'name', 'two')")
+        exec("INSERT INTO media_refs VALUES ('ROOM', 'r1', 'c2', 'avatar', 'f2', 'image/png', 10, NULL, NULL)")
+        assertEquals(
+            1L,
+            count("SELECT count(*) FROM pragma_index_list('media_refs') WHERE name = 'media_refs_file_idx'")
+        )
+    }
+
+    @Test
     fun initialize_currentStore_leavesItAsIs() {
         initializer.initialize(driver)
         assertFalse(initializer.initialize(driver))
@@ -122,6 +147,29 @@ class DatabaseInitializerJvmTest {
         exec("CREATE TABLE spaces (space_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, avatar_url TEXT)")
     }
 
+    /** Undoes migration 6 on a current store: both metadata tables go back to the pre-scope primary key. */
+    private fun revertScopedMetadata() {
+        exec("DROP TABLE metadata_entries")
+        exec("DROP TABLE media_refs")
+        createUnscopedMetadataTables()
+    }
+
+    /** The metadata tables as migration 2 created them, before migration 6 put the scope into the key. */
+    private fun createUnscopedMetadataTables() {
+        exec(
+            "CREATE TABLE metadata_entries (subject_kind TEXT NOT NULL, subject_id TEXT NOT NULL, " +
+                    "scope_room_id TEXT NOT NULL, entry_key TEXT NOT NULL, entry_value TEXT NOT NULL, " +
+                    "PRIMARY KEY (subject_kind, subject_id, entry_key))",
+        )
+        exec(
+            "CREATE TABLE media_refs (subject_kind TEXT NOT NULL, subject_id TEXT NOT NULL, " +
+                    "scope_room_id TEXT NOT NULL, media_key TEXT NOT NULL, file_id TEXT NOT NULL, " +
+                    "mime_type TEXT NOT NULL, total_bytes INTEGER NOT NULL, pixel_width INTEGER, " +
+                    "pixel_height INTEGER, PRIMARY KEY (subject_kind, subject_id, media_key))",
+        )
+        exec("CREATE INDEX media_refs_file_idx ON media_refs(file_id)")
+    }
+
     private fun dropMarkSchema() {
         exec("DROP TABLE message_reactions")
         exec("DROP INDEX messages_room_mark_idx")
@@ -132,6 +180,7 @@ class DatabaseInitializerJvmTest {
 
     /** The pre-spaces shape of the tables migration 4 rebuilds, with the foreign keys it must not leave dangling. */
     private fun createVersion3RoomTables() {
+        createUnscopedMetadataTables()
         exec("CREATE TABLE accounts (account_id TEXT NOT NULL PRIMARY KEY)")
         exec("CREATE TABLE spaces (space_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, avatar_url TEXT)")
         exec(

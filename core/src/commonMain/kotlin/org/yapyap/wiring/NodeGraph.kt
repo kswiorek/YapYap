@@ -408,6 +408,8 @@ internal class NodeGraph(
         receiveEvents = fileReceiveEngine.receiveEvents,
         config = config.orchestratorConfig,
         media = metadataRepository,
+        rooms = roomRepository,
+        localIdentity = localIdentity,
         mediaChanges = merge(
             globalEventProjector.stateChanges
                 .filterIsInstance<IdentityStateChange.AccountMetadataChanged>()

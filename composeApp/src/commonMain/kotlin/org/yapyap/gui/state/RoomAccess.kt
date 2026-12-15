@@ -4,7 +4,9 @@ import org.yapyap.protocol.AccessBit
 
 /**
  * What the local account may do in the open room: the composer, reactions and pins follow the room's effective
- * access bits, and an [archived] room (its own archive or its space's) reads only.
+ * access bits, and an [archived] room reads only. [archived] is the core's effective value (the room's own archive or
+ * its space's); [roomAccess] masks the bits by it once, so a space archive bites here before the core's reconciler
+ * has written it to each room.
  */
 data class RoomAccess(
     val canWrite: Boolean,
@@ -13,7 +15,7 @@ data class RoomAccess(
     val archived: Boolean,
 ) {
     companion object {
-        val READ_ONLY = RoomAccess(canWrite = false, canReact = false, canPin = false, archived = false)
+        val NONE_SELECTED = RoomAccess(canWrite = false, canReact = false, canPin = false, archived = false)
     }
 }
 

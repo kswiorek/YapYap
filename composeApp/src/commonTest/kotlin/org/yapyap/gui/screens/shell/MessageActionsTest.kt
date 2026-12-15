@@ -133,11 +133,11 @@ class MessageActionsTest {
     fun toolbarActions_withoutWriteAndReact_areMoreOnly() {
         assertEquals(
             listOf(MessageAction.More),
-            messageToolbarActions(MessageSurface.Chat, RoomAccess.READ_ONLY),
+            messageToolbarActions(MessageSurface.Chat, RoomAccess.NONE_SELECTED),
         )
         assertEquals(
             listOf(MessageAction.More),
-            messageToolbarActions(MessageSurface.Thread, RoomAccess.READ_ONLY),
+            messageToolbarActions(MessageSurface.Thread, RoomAccess.NONE_SELECTED),
         )
     }
 
@@ -145,7 +145,7 @@ class MessageActionsTest {
     fun toolbarActions_withReactOnly_haveNoReplyOrThread() {
         assertEquals(
             listOf(MessageAction.AddReaction, MessageAction.More),
-            messageToolbarActions(MessageSurface.Chat, RoomAccess.READ_ONLY.copy(canReact = true)),
+            messageToolbarActions(MessageSurface.Chat, RoomAccess.NONE_SELECTED.copy(canReact = true)),
         )
     }
 

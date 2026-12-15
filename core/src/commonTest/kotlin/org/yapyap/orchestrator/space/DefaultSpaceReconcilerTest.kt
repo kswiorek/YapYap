@@ -1,6 +1,5 @@
 package org.yapyap.orchestrator.space
 
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -17,7 +16,6 @@ import org.yapyap.orchestrator.store.RoomMember
 import org.yapyap.orchestrator.store.RoomSettings
 import org.yapyap.orchestrator.store.SpaceCatalog
 import org.yapyap.orchestrator.store.StoredSpaceOffer
-import org.yapyap.orchestrator.sync.SyncCoordinator
 import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.JoinPolicy
@@ -39,6 +37,8 @@ import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.FakeSpaceRepository
 import org.yapyap.testfixtures.InMemoryIdentityStore
 import org.yapyap.testfixtures.NoopRoomEventProjector
+import org.yapyap.testfixtures.RecordingSyncCoordinator
+import org.yapyap.testfixtures.SyncRequest
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -58,30 +58,6 @@ private class FakeLocalIdentity(private val account: AccountId) : LocalIdentity 
     override suspend fun getLocalAccountIdentity(): AccountIdentity = error("not used")
     override suspend fun getLocalDeviceId(): PeerId = PeerId("device-of-${account.id}")
     override suspend fun getLocalAccountId(): AccountId = account
-}
-
-private data class SyncRequest(
-    val roomId: RoomId,
-    val tips: List<MessageId>,
-    val senderAccount: AccountId?,
-    val candidates: Set<AccountId>,
-)
-
-private class RecordingSyncCoordinator : SyncCoordinator {
-    val requests = mutableListOf<SyncRequest>()
-
-    override fun start(scope: CoroutineScope) = Unit
-    override suspend fun stop() = Unit
-    override suspend fun requestFrontierSync(
-        roomId: RoomId,
-        tips: List<MessageId>,
-        senderAccount: AccountId?,
-        candidates: Set<AccountId>,
-    ) {
-        requests += SyncRequest(roomId, tips, senderAccount, candidates)
-    }
-
-    override suspend fun refreshCandidatesFor(roomId: RoomId) = Unit
 }
 
 /** One publish call the reconciler made: [detail] holds what the kind adds (successor, setting, parents and candidates). */
@@ -235,6 +211,7 @@ private class Harness(val local: AccountId) {
         event: RoomEventPayload = RoomEventPayload.MemberJoin(),
         prevIds: List<MessageId> = emptyList(),
         id: MessageId = MessageId(Uuid.random()),
+        orphaned: Boolean = false,
     ): MessageId {
         messages.insert(
             DagPayload.RoomEvent(
@@ -246,7 +223,7 @@ private class Harness(val local: AccountId) {
                 createdAt = epochSeconds(++nodeCount),
                 eventBytes = event.encode(),
             ),
-            isOrphaned = false,
+            isOrphaned = orphaned,
             ancestryComplete = true,
             verificationState = VerificationState.VERIFIED,
         )
@@ -499,6 +476,66 @@ class DefaultSpaceReconcilerTest {
         h.reconcile()
 
         assertEquals(emptyList(), h.projector.calls)
+    }
+
+    @Test
+    fun reconcile_orphanJoinOfAHeldRoom_isOutstandingEvenWithAForeignFrontier() = runTest {
+        val h = Harness(BOB)
+        h.space(listOf(row(OWNER, role = RoomMemberRole.OWNER), row(BOB)), mapOf(roomId to READ_WRITE))
+        h.room(roomId, listOf(row(OWNER, role = RoomMemberRole.OWNER), row(BOB, RoomMemberStatus.INVITED)))
+        val genesis = h.node(roomId, OWNER)
+        h.node(roomId, BOB, RoomEventPayload.MemberJoin(), listOf(MessageId(Uuid.random())), orphaned = true)
+        h.node(roomId, OWNER, RoomEventPayload.MemberInvite(BOB), listOf(genesis))
+        h.controlHead(OWNER)
+
+        h.reconcile()
+
+        assertEquals(emptyList(), h.projector.calls)
+    }
+
+    @Test
+    fun reconcile_foldedJoinIgnoredAndThenAForeignNodeArrives_joinsAgainOnTheNewFrontier() = runTest {
+        val h = Harness(BOB)
+        h.space(listOf(row(OWNER, role = RoomMemberRole.OWNER), row(BOB)), mapOf(roomId to READ_WRITE))
+        h.room(roomId, listOf(row(OWNER, role = RoomMemberRole.OWNER), row(BOB, RoomMemberStatus.INVITED)))
+        val genesis = h.node(roomId, OWNER)
+        val ignoredJoin = h.node(roomId, BOB, RoomEventPayload.MemberJoin(), listOf(genesis))
+        h.controlHead(OWNER)
+        h.reconcile()
+        assertEquals(emptyList(), h.projector.calls)
+
+        val reopened = h.node(roomId, OWNER, RoomEventPayload.MemberInvite(BOB), listOf(ignoredJoin))
+        h.reconcile()
+
+        assertEquals(listOf(Published("join", roomId, BOB, null, listOf(reopened) to setOf(OWNER))), h.projector.calls)
+    }
+
+    @Test
+    fun reconcile_offeredRoomNotHeld_asksTheOffersCandidatesForTheMissingParentsAfterTheNormalGrace() = runTest {
+        val h = Harness(BOB)
+        val p1 = MessageId(Uuid.random())
+        h.space(listOf(row(OWNER, role = RoomMemberRole.OWNER), row(BOB)), mapOf(roomId to READ_WRITE))
+        h.offer(OWNER, mapOf(roomId to listOf(p1)), candidates = listOf(OWNER, ALICE, BOB))
+
+        h.reconcile()
+
+        assertEquals(
+            listOf(SyncRequest(roomId, listOf(p1), null, setOf(OWNER, ALICE))),
+            h.sync.requests,
+        )
+    }
+
+    @Test
+    fun reconcile_joinHeldRoomOnTheFrontier_asksTheOfferlessJoinsParentsOfTheActiveMembers() = runTest {
+        val h = Harness(BOB)
+        h.space(listOf(row(OWNER, role = RoomMemberRole.OWNER), row(BOB)), mapOf(roomId to READ_WRITE))
+        h.room(roomId, listOf(row(OWNER, role = RoomMemberRole.OWNER), row(ALICE), row(BOB, RoomMemberStatus.INVITED)))
+        val genesis = h.node(roomId, OWNER)
+        h.controlHead(OWNER)
+
+        h.reconcile()
+
+        assertEquals(listOf(SyncRequest(roomId, listOf(genesis), null, setOf(OWNER, ALICE))), h.sync.requests)
     }
 
     @Test

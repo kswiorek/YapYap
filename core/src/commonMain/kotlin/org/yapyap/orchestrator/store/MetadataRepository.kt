@@ -21,13 +21,15 @@ import kotlin.uuid.Uuid
 
 /** Read view of `metadata_entries` and `media_refs`, for the file layer and the identity service. */
 internal interface MetadataReader {
-    suspend fun entriesOf(subject: MetadataSubject): List<MetadataEntry>
-    suspend fun mediaOf(subject: MetadataSubject): List<StoredMediaRef>
+    /** The entries [subject] has under [scopeRoom]: the same subject id under another scope is another set of rows. */
+    suspend fun entriesOf(subject: MetadataSubject, scopeRoom: RoomId): List<MetadataEntry>
+
+    suspend fun mediaOf(subject: MetadataSubject, scopeRoom: RoomId): List<StoredMediaRef>
 
     /** Every subject, and its scope room, that names [fileId] as one of its media. */
     suspend fun mediaByFile(fileId: FileId): List<StoredMediaRef>
 
-    /** The media under [MetadataBounds.HOT_MEDIA_KEYS], across all subjects. */
+    /** The media under [MetadataBounds.HOT_MEDIA_KEYS], across all subjects and scopes; the caller checks entitlement. */
     suspend fun hotMedia(): List<StoredMediaRef>
 }
 
@@ -36,7 +38,7 @@ internal interface MetadataReader {
  */
 internal interface MetadataRepository : MetadataReader {
     /**
-     * Replaces both row sets of [subject] in one transaction. The entries must be unique by key and carry
+     * Replaces both row sets of [subject] under [scopeRoom] in one transaction. The entries must be unique by key and carry
      * non-null values; [media] must belong to [subject] and [scopeRoom]. This is account metadata's whole
      * replace. Room diffs merge in the caller first, then call this.
      */
@@ -72,8 +74,8 @@ internal class DefaultMetadataRepository(
             "media must belong to the replaced subject and scope room"
         }
         queries.transaction {
-            queries.deleteEntriesOf(subject.kind, subject.idString)
-            queries.deleteMediaOf(subject.kind, subject.idString)
+            queries.deleteEntriesOf(subject.kind, subject.idString, scopeRoom)
+            queries.deleteMediaOf(subject.kind, subject.idString, scopeRoom)
             entries.forEach { entry ->
                 queries.insertEntry(
                     subject_kind = subject.kind,
@@ -99,14 +101,16 @@ internal class DefaultMetadataRepository(
         }
     }
 
-    override suspend fun entriesOf(subject: MetadataSubject): List<MetadataEntry> = withContext(dbDispatcher) {
-        queries.selectEntriesOf(subject.kind, subject.idString).executeAsList()
-            .map { MetadataEntry(it.entry_key, it.entry_value) }
-    }
+    override suspend fun entriesOf(subject: MetadataSubject, scopeRoom: RoomId): List<MetadataEntry> =
+        withContext(dbDispatcher) {
+            queries.selectEntriesOf(subject.kind, subject.idString, scopeRoom).executeAsList()
+                .map { MetadataEntry(it.entry_key, it.entry_value) }
+        }
 
-    override suspend fun mediaOf(subject: MetadataSubject): List<StoredMediaRef> = withContext(dbDispatcher) {
-        queries.selectMediaOf(subject.kind, subject.idString).executeAsList().map { it.toStored() }
-    }
+    override suspend fun mediaOf(subject: MetadataSubject, scopeRoom: RoomId): List<StoredMediaRef> =
+        withContext(dbDispatcher) {
+            queries.selectMediaOf(subject.kind, subject.idString, scopeRoom).executeAsList().map { it.toStored() }
+        }
 
     override suspend fun mediaByFile(fileId: FileId): List<StoredMediaRef> = withContext(dbDispatcher) {
         queries.selectMediaByFile(fileId).executeAsList().map { it.toStored() }

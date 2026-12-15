@@ -5,7 +5,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -15,7 +14,6 @@ import org.jetbrains.compose.resources.getString
 import org.yapyap.gui.copy.RefusalText
 import org.yapyap.gui.prefs.RailSlot
 import org.yapyap.gui.prefs.SpaceRail
-import org.yapyap.gui.prefs.UiPreferences
 import org.yapyap.gui.prefs.UiPreferencesController
 import org.yapyap.gui.session.ToastKind
 import org.yapyap.gui.session.runGuarded
@@ -37,7 +35,6 @@ import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
 import yapyap.composeapp.generated.resources.Res
-import yapyap.composeapp.generated.resources.room_empty_title
 import yapyap.composeapp.generated.resources.space_create_failed
 import yapyap.composeapp.generated.resources.space_invite_failed
 import yapyap.composeapp.generated.resources.space_invite_sent
@@ -47,29 +44,20 @@ import yapyap.composeapp.generated.resources.space_offer_dismiss_failed
 import yapyap.composeapp.generated.resources.space_role_failed
 import yapyap.composeapp.generated.resources.space_room_create_failed
 import yapyap.composeapp.generated.resources.space_update_failed
-import kotlin.time.Clock
 import kotlin.uuid.Uuid
 
-/** A linked room of a space the local account is in, ready for the sidebar and the chat. */
-data class SpaceRoomItem(
-    val spaceId: SpaceId,
-    val item: RoomListItem,
-    val access: RoomAccess,
-    /** Kept out of the sidebar by the local account; the room is never left (R9). */
-    val hidden: Boolean,
-)
-
+/** A space and the rooms of it the local account is in, in the space's order, as rows of the unified room list. */
 data class SpaceListItem(
     val details: SpaceDetails,
-    val rooms: List<SpaceRoomItem>,
+    val rooms: List<RoomListItem>,
 ) {
     /** Whether the local account may create rooms here. */
     val canCreateRooms: Boolean
         get() = details.localRole == RoomMemberRole.OWNER || details.localRole == RoomMemberRole.ADMIN
 
-    /** Admins invite; any member of an open space shares an offer. Nobody invites into an archived space. */
+    /** Admins invite; any member of an open space shares an offer. An archived space still invites (spaces.md §C.6). */
     val canInvite: Boolean
-        get() = !details.archived && (canCreateRooms || details.joinPolicy == JoinPolicy.OPEN)
+        get() = canCreateRooms || details.joinPolicy == JoinPolicy.OPEN
 
     /**
      * Who the local account may invite, from [accounts]: never itself, a member or a banned account. An admin may
@@ -88,19 +76,25 @@ data class SpaceListItem(
 }
 
 /**
- * The spaces of the sidebar: each with the linked rooms the local account is in, the pending offers, and the
- * create flows. Space rooms are muted or hidden locally, never left. Every outcome that fails ends in a toast
- * through [notify]; refusals show their [RefusalText], infrastructure failures a fixed message.
+ * The spaces of the sidebar: each with the rows of [rooms] (the unified room list) that belong to it, the pending
+ * offers, and the create flows. Space rooms are muted or hidden locally, never left. Every outcome that fails ends
+ * in a toast through [notify]; refusals show their [RefusalText], infrastructure failures a fixed message.
  */
 class SpacesController(
     private val scope: CoroutineScope,
     private val runtime: OrchestratorRuntime,
     private val prefs: UiPreferencesController,
+    rooms: StateFlow<List<RoomListItem>>,
     private val notify: (String, ToastKind) -> Unit,
 ) {
-    private val previewTick = MutableStateFlow(0L)
-    private val _spaces = MutableStateFlow<List<SpaceListItem>>(emptyList())
-    val spaces: StateFlow<List<SpaceListItem>> = _spaces.asStateFlow()
+    /** The spaces in core order; a change in the rooms re-groups the rows already built, it reads nothing. */
+    val spaces: StateFlow<List<SpaceListItem>> = combine(runtime.spaces.spaces, rooms) { details, items ->
+        val bySpace = items.filter { it.details.spaceId != null }.groupBy { it.details.spaceId }
+        details.map { space ->
+            val listed = bySpace[space.spaceId].orEmpty().associateBy { it.details.roomId }
+            SpaceListItem(space, space.rooms.mapNotNull { listed[it.roomId] })
+        }
+    }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     /** The rail's order and folders: the saved arrangement reconciled with the spaces that exist now, in core order. */
     val rail: StateFlow<SpaceRail> = combine(spaces, prefs.prefs) { items, p ->
@@ -117,69 +111,6 @@ class SpacesController(
      * start them are disabled meanwhile.
      */
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
-
-    fun start() {
-        scope.launch {
-            // Room details and previews have no flow of their own: the rooms stream and incoming messages re-read them.
-            combine(
-                runtime.spaces.spaces,
-                runtime.rooms.rooms,
-                runtime.identity.localAccount,
-                prefs.prefs,
-                previewTick,
-            ) { spaces, _, local, p, _ -> SpaceInputs(spaces, local?.accountId, p) }
-                // A burst of changes restarts the rebuild instead of queueing one full rebuild per change.
-                .collectLatest { input ->
-                    _spaces.value = buildItems(
-                        input.spaces,
-                        input.localId,
-                        input.prefs.lastReadAt,
-                        input.prefs.pinnedRooms,
-                        input.prefs.mutedRooms,
-                        input.prefs.hiddenRooms,
-                    )
-                }
-        }
-        scope.launch {
-            runtime.messaging.incomingMessageEvents.collect {
-                previewTick.value = Clock.System.now().toEpochMilliseconds()
-            }
-        }
-    }
-
-    private class SpaceInputs(val spaces: List<SpaceDetails>, val localId: AccountId?, val prefs: UiPreferences)
-
-    private suspend fun buildItems(
-        spaces: List<SpaceDetails>,
-        localId: AccountId?,
-        lastReadAt: Map<String, Long>,
-        pinned: List<String>,
-        muted: List<String>,
-        hidden: List<String>,
-    ): List<SpaceListItem> {
-        val emptyTitle = getString(Res.string.room_empty_title)
-        return spaces.map { details ->
-            val rooms = details.rooms.mapNotNull { view ->
-                val room = runGuarded { runtime.rooms.room(view.roomId) }.getOrNull() ?: return@mapNotNull null
-                val item = roomListItem(
-                    details = room,
-                    preview = readPreview(runtime.messaging, room),
-                    title = view.name.ifBlank { emptyTitle },
-                    localId = localId,
-                    lastReadAt = lastReadAt,
-                    pinned = pinned,
-                    muted = muted,
-                )
-                SpaceRoomItem(
-                    spaceId = details.spaceId,
-                    item = item,
-                    access = roomAccess(view.accessBits, archived = view.archived || details.archived),
-                    hidden = roomKey(view.roomId) in hidden,
-                )
-            }
-            SpaceListItem(details, rooms)
-        }
-    }
 
     /** Creates a space named [name]; [onCreated] gets its id. */
     fun createSpace(name: String, onCreated: (SpaceId) -> Unit) = exclusive {
@@ -369,7 +300,7 @@ class SpacesController(
     fun toggleFolder(id: String) = updateRail { it.toggleFolder(id) }
 
     private fun updateRail(operation: (SpaceRail) -> SpaceRail) =
-        prefs.update { it.copy(spaceRail = operation(it.spaceRail.reconcile(railKeys(_spaces.value)))) }
+        prefs.update { it.copy(spaceRail = operation(it.spaceRail.reconcile(railKeys(spaces.value)))) }
 
     private fun railKeys(items: List<SpaceListItem>): List<String> = items.map { roomKey(it.details.spaceId.roomId) }
 

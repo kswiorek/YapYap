@@ -839,8 +839,7 @@ internal class DefaultCallService(
      * A linked space's text channels hold no calls; its voice channels do, and so do standalone rooms of either
      * type (a room that only claims a space without the link is standalone).
      */
-    private suspend fun holdsCalls(room: Room): Boolean =
-        room.type in CALL_ROOM_TYPES && !(room.type == RoomType.TEXT_CHANNEL && spaceViews.isLinked(room))
+    private suspend fun holdsCalls(room: Room): Boolean = spaceViews.policyOf(room).holdsCalls
 
     private fun watchersOf(account: AccountId, devices: List<Device>): Map<SourceKind, Set<AccountId>> =
         WatchedSource.entries.associate { source ->
@@ -851,7 +850,6 @@ internal class DefaultCallService(
 
     private companion object {
         const val EXPIRY_FACTOR = 2.5
-        val CALL_ROOM_TYPES = setOf(RoomType.TEXT_CHANNEL, RoomType.VOICE_CHANNEL)
 
         fun CallConnection.toPublic(): PeerConnectionState = when (this) {
             CallConnection.CONNECTING -> PeerConnectionState.CONNECTING

@@ -669,7 +669,10 @@ class RoomFoldTest {
         assertEquals(setOf(TAdmin), result.output.members.keys)
         assertEquals(TAdmin, result.output.ownerAccountId)
         assertEquals(RoomType.SPACE_CONTROL, result.output.roomType)
-        assertEquals(row(TAdmin, RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE), memberOf(result, TAdmin))
+        assertEquals(
+            row(TAdmin, RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE, accessBits = setOf(AccessBit.READ)),
+            memberOf(result, TAdmin),
+        )
     }
 
     @Test
@@ -1150,9 +1153,10 @@ class RoomFoldTest {
         c.w.emit(TOwner, RoomEventPayload.SettingSet(SettingKeys.ARCHIVED, "true"))
         val result = c.fold()
         assertTrue(result.output.settings.archived)
-        assertEquals(ALL_BITS, memberOf(result, TOwner)?.accessBits)
-        assertEquals(ALL_BITS, memberOf(result, TAdmin)?.accessBits)
-        assertEquals(MEMBER_BITS, memberOf(result, TMember)?.accessBits)
+        // The archive masks nothing: everyone keeps the control room's only bit, so no boundary is recorded.
+        assertEquals(setOf(AccessBit.READ), memberOf(result, TOwner)?.accessBits)
+        assertEquals(setOf(AccessBit.READ), memberOf(result, TAdmin)?.accessBits)
+        assertEquals(setOf(AccessBit.READ), memberOf(result, TMember)?.accessBits)
         assertEquals(emptyMap(), result.output.boundaries)
     }
 
@@ -1515,6 +1519,15 @@ class RoomFoldTest {
         assertEquals(emptyMap(), space.access)
         assertEquals(emptySet(), space.roomArchived)
         assertEquals(emptySet(), space.formerOwners)
+    }
+
+    @Test
+    fun effectiveBits_controlRoom_giveOwnerAdminAndMemberOnlyRead() {
+        val result = controlFixture().fold()
+
+        assertEquals(setOf(AccessBit.READ), memberOf(result, TOwner)?.accessBits)
+        assertEquals(setOf(AccessBit.READ), memberOf(result, TAdmin)?.accessBits)
+        assertEquals(setOf(AccessBit.READ), memberOf(result, TMember)?.accessBits)
     }
 
     @Test

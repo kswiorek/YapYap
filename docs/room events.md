@@ -638,7 +638,9 @@ dead zone, found while designing the courtesy push).
   stays last, as planned.
 - **Courtesy pushes (removal notice) and the history push.** `MemberRemove` and `MemberBan` push the removal node to
   the target, unconditionally and dedup-safe (the fold just excluded them from the ACTIVE fan-out, so without this they
-  would never hear at all); a `MemberJoin` also goes to its candidates. `createRoom` needs no courtesy leg — the common
+  would never hear at all); a `MemberJoin` also goes to its candidates, and the joiner files gap rows for its parents
+  through `requestFrontierSync` (the join bypasses the inbound pipeline; the rows keep the normal grace). `createRoom`
+  needs no courtesy leg — the common
   broadcast to the genesis member list covers it. A member that joins or is added holds nothing of the room (or only
   what it held before a removal), and its membership node is an orphan that folds nothing until every ancestor has
   arrived, so pulling alone would make a (re-)grant wait out `syncGracePeriod`. Pushes are primary and the gap pull is
@@ -1024,7 +1026,9 @@ ping-contradiction re-push); a `BANNED` or `INVITED` row without one is never-me
   unchanged; the fold reads the known bits only. Equality ignores zero padding; encoding writes the shortest form.
 - **Effective bits** of an `ACTIVE` member are `READ` plus the room's `defaultBits` plus its own `extraBits`; admins and
   the owner hold every bit; an ordinary room's `archived` setting masks `WRITE | REACT | PIN` for everyone, admins and
-  the owner included. A control room's archive masks nothing. Every other status holds no bits. The projection stores
+  the owner included. In a control room everyone, admins and the owner included, holds only `READ` (it carries no
+  content; its structure is governed by `effectiveAdmin`), and its archive masks nothing. Every other status holds no
+  bits. The projection stores
   them in `room_members.access_bits` and the member's own grant in `extra_bits`, which the reconciler compares;
   `extra_bits` is cleared when the member stops being `ACTIVE`.
 - **Boundaries.** The `READ` boundary is the row's `removal_node_id`. For each other bit the event after which an
@@ -1137,7 +1141,9 @@ The room projector's commit writes `space_rooms`, `space_room_access`, `space_fo
 `role_assignments` (replaced per
 space in one pass) and the space, room and role metadata into `metadata_entries` / `media_refs` with the subjects
 `SPACE`, `ROOM` and `ROLE` (a deleted role's metadata is replaced with nothing),
-both scoped to the control room ([`file/design.md`](file/design.md) §9, the owner-scoped leg). Changed hot media is
+both scoped to the control room (the scope room is part of the table's primary key, so another space's control
+room cannot overwrite these rows, and the reads name it; [`file/design.md`](file/design.md) §9, the owner-scoped leg).
+Changed hot media is
 pushed to the control room's `ACTIVE`
 members. `RoomStateChange` gains `AccessChanged(roomId)` (bits, boundaries or settings changed; it also refreshes the
 open message windows' marks) and `SpaceChanged(spaceId)` (control-room state changed).

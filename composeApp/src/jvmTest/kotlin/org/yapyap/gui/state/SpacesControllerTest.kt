@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -28,10 +29,9 @@ import org.yapyap.orchestrator.runtime.identity.AccountProfile
 import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.orchestrator.runtime.identity.IdentityService
+import org.yapyap.orchestrator.runtime.message.MessagingService
 import org.yapyap.orchestrator.runtime.onboarding.OnboardingService
-import org.yapyap.orchestrator.runtime.room.CreateRoomResult
 import org.yapyap.orchestrator.runtime.room.RoomDetails
-import org.yapyap.orchestrator.runtime.room.RoomEventOutcome
 import org.yapyap.orchestrator.runtime.room.RoomService
 import org.yapyap.orchestrator.runtime.space.CreateRoleResult
 import org.yapyap.orchestrator.runtime.space.CreateSpaceResult
@@ -72,13 +72,21 @@ class SpacesControllerTest {
     private val textRoom = RoomId(Uuid.random())
     private val voiceRoom = RoomId(Uuid.random())
 
-    private fun roomView(
+    private class RoomSpec(
+        val id: RoomId,
+        val name: String,
+        val type: RoomType,
+        val bits: Set<AccessBit>,
+        val archived: Boolean,
+    )
+
+    private fun roomSpec(
         id: RoomId,
         name: String,
         type: RoomType = RoomType.TEXT_CHANNEL,
         bits: Set<AccessBit> = setOf(AccessBit.READ, AccessBit.WRITE, AccessBit.REACT),
         archived: Boolean = false,
-    ) = SpaceRoomView(id, name, type, bits, bits, archived, emptyMap())
+    ) = RoomSpec(id, name, type, bits, archived)
 
     private fun spaceDetails(
         rooms: List<SpaceRoomView>,
@@ -240,17 +248,6 @@ class SpacesControllerTest {
         override suspend fun revokeAdmin(spaceId: SpaceId, target: AccountId) = error(UNUSED)
     }
 
-    private class SpaceRooms(private val byId: Map<RoomId, RoomDetails>) : RoomService {
-        override val rooms = MutableStateFlow<List<RoomDetails>>(emptyList())
-        override suspend fun room(roomId: RoomId): RoomDetails? = byId[roomId]
-        override suspend fun createRoom(name: String?, members: Set<AccountId>): CreateRoomResult = error(UNUSED)
-        override suspend fun addMember(roomId: RoomId, target: AccountId): RoomEventOutcome = error(UNUSED)
-        override suspend fun removeMember(roomId: RoomId, target: AccountId): RoomEventOutcome = error(UNUSED)
-        override suspend fun grantAdmin(roomId: RoomId, target: AccountId): RoomEventOutcome = error(UNUSED)
-        override suspend fun revokeAdmin(roomId: RoomId, target: AccountId): RoomEventOutcome = error(UNUSED)
-        override suspend fun leaveRoom(roomId: RoomId, successorAccountId: AccountId?): RoomEventOutcome = error(UNUSED)
-    }
-
     private class NoIdentity : IdentityService {
         override val accounts = MutableStateFlow<List<AccountView>>(emptyList())
         override val localAccount = MutableStateFlow<AccountView?>(null)
@@ -263,17 +260,17 @@ class SpacesControllerTest {
         val spaces: FakeSpaces,
         val controller: SpacesController,
         val prefs: UiPreferencesController,
+        val items: MutableStateFlow<List<RoomListItem>>,
         val toasts: MutableStateFlow<List<Pair<String, ToastKind>>>,
     )
 
     private fun TestScope.harness(spaces: FakeSpaces, rooms: List<RoomView>): Harness {
         val prefs = UiPreferencesController(backgroundScope, { null }, { }, { })
         val toasts = MutableStateFlow<List<Pair<String, ToastKind>>>(emptyList())
-        val roomService = SpaceRooms(rooms.associate { it.view.roomId to it.details })
         val runtime = object : OrchestratorRuntime {
-            override val messaging = FakeMessagingService()
+            override val messaging: MessagingService get() = error(UNUSED)
             override val identity = NoIdentity()
-            override val rooms = roomService
+            override val rooms: RoomService get() = error(UNUSED)
             override val spaces = spaces
             override val config: ConfigService get() = error(UNUSED)
             override val onboarding: OnboardingService get() = error(UNUSED)
@@ -283,23 +280,34 @@ class SpacesControllerTest {
             override val calls: CallService get() = error(UNUSED)
             override val media: Media get() = error(UNUSED)
         }
+        val items = MutableStateFlow(rooms.map { it.item })
         val controller =
-            SpacesController(backgroundScope, runtime, prefs) { text, kind -> toasts.value += text to kind }
-        controller.start()
-        return Harness(spaces, controller, prefs, toasts)
+            SpacesController(backgroundScope, runtime, prefs, items) { text, kind -> toasts.value += text to kind }
+        return Harness(spaces, controller, prefs, items, toasts)
     }
 
-    private class RoomView(val view: SpaceRoomView, val details: RoomDetails)
+    private class RoomView(val view: SpaceRoomView, val item: RoomListItem)
 
-    private fun linked(view: SpaceRoomView) = RoomView(
-        view,
-        RoomDetails(
-            view.roomId,
-            view.name,
-            view.type,
-            emptyList(),
-            accessBits = view.accessBits,
-            hasNewerContent = false
+    private fun linked(spec: RoomSpec) = RoomView(
+        SpaceRoomView(spec.id, emptyMap()),
+        RoomListItem(
+            details = RoomDetails(
+                spec.id,
+                spec.name,
+                spec.type,
+                spaceId = spaceId,
+                archived = spec.archived,
+                members = emptyList(),
+                accessBits = spec.bits,
+                hasNewerContent = false,
+            ),
+            preview = null,
+            pinned = false,
+            muted = false,
+            hidden = false,
+            unread = false,
+            mentionDot = false,
+            title = spec.name,
         ),
     )
 
@@ -326,25 +334,25 @@ class SpacesControllerTest {
     @Test
     fun spaces_linkedRooms_areListedUnderTheirSpaceWithTheirType() = runTest {
         val rooms = listOf(
-            linked(roomView(textRoom, "general")),
-            linked(roomView(voiceRoom, "lounge", RoomType.VOICE_CHANNEL)),
+            linked(roomSpec(textRoom, "general")),
+            linked(roomSpec(voiceRoom, "lounge", RoomType.VOICE_CHANNEL)),
         )
         val h = harness(fakeSpaces(rooms), rooms)
         awaitSpaces(h.controller)
 
         val space = h.controller.spaces.value.single()
         assertEquals("Club", space.details.name)
-        assertEquals(listOf("general", "lounge"), space.rooms.map { it.item.title })
+        assertEquals(listOf("general", "lounge"), space.rooms.map { it.title })
         assertEquals(
             listOf(RoomType.TEXT_CHANNEL, RoomType.VOICE_CHANNEL),
-            space.rooms.map { it.item.details.type },
+            space.rooms.map { it.details.type },
         )
         assertTrue(space.canCreateRooms)
     }
 
     @Test
     fun spaces_roomBits_decideTheAccess() = runTest {
-        val rooms = listOf(linked(roomView(textRoom, "general", bits = setOf(AccessBit.READ, AccessBit.REACT))))
+        val rooms = listOf(linked(roomSpec(textRoom, "general", bits = setOf(AccessBit.READ, AccessBit.REACT))))
         val h = harness(fakeSpaces(rooms), rooms)
         awaitSpaces(h.controller)
 
@@ -358,7 +366,7 @@ class SpacesControllerTest {
     @Test
     fun spaces_archivedRoom_readsOnlyWhateverItsBits() = runTest {
         val rooms = listOf(
-            linked(roomView(textRoom, "old", bits = AccessBit.entries.toSet(), archived = true)),
+            linked(roomSpec(textRoom, "old", bits = AccessBit.entries.toSet(), archived = true)),
         )
         val h = harness(fakeSpaces(rooms), rooms)
         awaitSpaces(h.controller)
@@ -370,8 +378,8 @@ class SpacesControllerTest {
     }
 
     @Test
-    fun spaces_archivedSpace_makesItsRoomsReadOnly() = runTest {
-        val rooms = listOf(linked(roomView(textRoom, "general")))
+    fun spaces_roomArchivedByItsSpace_readsOnlyAndIsNotMaskedAgainByTheSpace() = runTest {
+        val rooms = listOf(linked(roomSpec(textRoom, "general", archived = true)))
         val spaces = FakeSpaces(
             listOf(spaceDetails(rooms.map { it.view }, archived = true)),
         )
@@ -384,8 +392,18 @@ class SpacesControllerTest {
     }
 
     @Test
+    fun spaces_archivedSpaceWithUnarchivedRoomView_leavesTheRoomAccessToTheCore() = runTest {
+        val rooms = listOf(linked(roomSpec(textRoom, "general")))
+        val spaces = FakeSpaces(listOf(spaceDetails(rooms.map { it.view }, archived = true)))
+        val h = harness(spaces, rooms)
+        awaitSpaces(h.controller)
+
+        assertFalse(h.controller.spaces.value.single().rooms.single().access.archived)
+    }
+
+    @Test
     fun spaces_memberRole_cannotCreateRooms() = runTest {
-        val rooms = listOf(linked(roomView(textRoom, "general")))
+        val rooms = listOf(linked(roomSpec(textRoom, "general")))
         val spaces = FakeSpaces(
             listOf(spaceDetails(rooms.map { it.view }, localRole = RoomMemberRole.MEMBER)),
         )
@@ -396,33 +414,56 @@ class SpacesControllerTest {
     }
 
     @Test
-    fun toggleHidden_marksTheRoomHiddenAndAgainShowsIt() = runTest {
-        val rooms = listOf(linked(roomView(textRoom, "general")))
+    fun toggleHidden_writesTheRoomIntoTheHiddenPrefsAndAgainRemovesIt() = runTest {
+        val rooms = listOf(linked(roomSpec(textRoom, "general")))
         val h = harness(fakeSpaces(rooms), rooms)
-        awaitSpaces(h.controller)
 
         h.controller.toggleHidden(textRoom)
-        withContext(Dispatchers.Default) {
-            withTimeout(10.seconds) { h.controller.spaces.first { it.single().rooms.single().hidden } }
-        }
+        assertEquals(listOf(roomKey(textRoom)), h.prefs.prefs.value.hiddenRooms)
         h.controller.toggleHidden(textRoom)
-        withContext(Dispatchers.Default) {
-            withTimeout(10.seconds) { h.controller.spaces.first { !it.single().rooms.single().hidden } }
-        }
         assertTrue(h.prefs.prefs.value.hiddenRooms.isEmpty())
     }
 
     @Test
     fun toggleMuted_writesTheRoomIntoTheMutedPrefs() = runTest {
-        val rooms = listOf(linked(roomView(textRoom, "general")))
+        val rooms = listOf(linked(roomSpec(textRoom, "general")))
+        val h = harness(fakeSpaces(rooms), rooms)
+
+        h.controller.toggleMuted(textRoom)
+
+        assertEquals(listOf(roomKey(textRoom)), h.prefs.prefs.value.mutedRooms)
+    }
+
+    @Test
+    fun spaces_roomListChanges_regroupsTheRowsWithoutReadingTheCore() = runTest {
+        val rooms = listOf(linked(roomSpec(textRoom, "general")))
         val h = harness(fakeSpaces(rooms), rooms)
         awaitSpaces(h.controller)
 
-        h.controller.toggleMuted(textRoom)
-        withContext(Dispatchers.Default) {
-            withTimeout(10.seconds) { h.controller.spaces.first { it.single().rooms.single().item.muted } }
-        }
-        assertEquals(listOf(roomKey(textRoom)), h.prefs.prefs.value.mutedRooms)
+        h.items.value = h.items.value.map { it.copy(title = "renamed") }
+        runCurrent()
+
+        assertEquals(listOf("renamed"), h.controller.spaces.value.single().rooms.map { it.title })
+    }
+
+    @Test
+    fun spaces_roomNotInTheRoomList_isNotShownInItsSpace() = runTest {
+        val rooms = listOf(linked(roomSpec(textRoom, "general")), linked(roomSpec(voiceRoom, "lounge")))
+        val h = harness(fakeSpaces(rooms), rooms)
+        h.items.value = h.items.value.filter { it.details.roomId == textRoom }
+        runCurrent()
+
+        assertEquals(listOf(textRoom), h.controller.spaces.value.single().rooms.map { it.details.roomId })
+    }
+
+    @Test
+    fun spaces_rowsOfTheSpaceFollowTheSpacesRoomOrder() = runTest {
+        val rooms = listOf(linked(roomSpec(voiceRoom, "lounge")), linked(roomSpec(textRoom, "general")))
+        val h = harness(fakeSpaces(rooms), rooms)
+        h.items.value = h.items.value.reversed()
+        runCurrent()
+
+        assertEquals(listOf(voiceRoom, textRoom), h.controller.spaces.value.single().rooms.map { it.details.roomId })
     }
 
     @Test
@@ -588,7 +629,8 @@ class SpacesControllerTest {
     private val all = setOf(AccessBit.READ, AccessBit.WRITE, AccessBit.REACT, AccessBit.PIN)
 
     /** A space with one text room, an `ACTIVE` member holding every custom role, and the given custom roles. */
-    private fun rolesDetails(vararg custom: SpaceRoleView) = spaceDetails(listOf(roomView(textRoom, "general"))).copy(
+    private fun rolesDetails(vararg custom: SpaceRoleView) =
+        spaceDetails(listOf(SpaceRoomView(textRoom, emptyMap()))).copy(
         defaultRoleId = defaultRole,
         roles = listOf(SpaceRoleView(defaultRole, emptyMap(), mapOf(textRoom to all))) + custom,
         members = listOf(
@@ -899,8 +941,13 @@ class SpacesControllerTest {
     }
 
     @Test
-    fun canInvite_archivedSpace_isFalse() {
-        assertFalse(item(localRole = RoomMemberRole.OWNER, archived = true).canInvite)
+    fun canInvite_archivedSpaceAdmin_isTrue() {
+        assertTrue(item(localRole = RoomMemberRole.ADMIN, joinPolicy = JoinPolicy.CLOSED, archived = true).canInvite)
+    }
+
+    @Test
+    fun canInvite_archivedSpaceMemberOfClosedSpace_isFalse() {
+        assertFalse(item(localRole = RoomMemberRole.MEMBER, joinPolicy = JoinPolicy.CLOSED, archived = true).canInvite)
     }
 
     @Test

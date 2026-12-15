@@ -26,7 +26,9 @@ class TaskbarBadgeControllerTest {
             RoomId(Uuid.random()),
             "General",
             RoomType.TEXT_CHANNEL,
-            emptyList(),
+            spaceId = null,
+            archived = false,
+            members = emptyList(),
             accessBits = emptySet(),
             hasNewerContent = false
         )
@@ -39,8 +41,14 @@ class TaskbarBadgeControllerTest {
         }
     }
 
-    private fun item(unread: Boolean = false, mention: Boolean = false, muted: Boolean = false) = RoomListItem(
-        details = room,
+    private fun item(
+        unread: Boolean = false,
+        mention: Boolean = false,
+        muted: Boolean = false,
+        hidden: Boolean = false,
+        details: RoomDetails = room,
+    ) = RoomListItem(
+        details = details,
         preview = RoomPreview(
             messageId = MessageId(Uuid.random()),
             senderAccountId = someone,
@@ -55,6 +63,7 @@ class TaskbarBadgeControllerTest {
         ),
         pinned = false,
         muted = muted,
+        hidden = hidden,
         unread = unread,
         mentionDot = mention,
         title = "General",
@@ -62,28 +71,28 @@ class TaskbarBadgeControllerTest {
 
     @Test
     fun taskbarBadgeFor_noRooms_isNone() {
-        assertEquals(TaskbarBadgeState.None, taskbarBadgeFor(emptyList(), emptyList()))
+        assertEquals(TaskbarBadgeState.None, taskbarBadgeFor(emptyList()))
     }
 
     @Test
     fun taskbarBadgeFor_unreadOnly_isDot() {
-        assertEquals(TaskbarBadgeState.Dot, taskbarBadgeFor(listOf(item(unread = true)), emptyList()))
+        assertEquals(TaskbarBadgeState.Dot, taskbarBadgeFor(listOf(item(unread = true))))
     }
 
     @Test
     fun taskbarBadgeFor_mentionsInTwoRooms_countsBoth() {
         val items = listOf(item(unread = true, mention = true), item(mention = true), item())
-        assertEquals(TaskbarBadgeState.Count(2), taskbarBadgeFor(items, emptyList()))
+        assertEquals(TaskbarBadgeState.Count(2), taskbarBadgeFor(items))
     }
 
     @Test
     fun taskbarBadgeFor_mentionInMutedRoom_isIgnored() {
-        assertEquals(TaskbarBadgeState.None, taskbarBadgeFor(listOf(item(mention = true, muted = true)), emptyList()))
+        assertEquals(TaskbarBadgeState.None, taskbarBadgeFor(listOf(item(mention = true, muted = true))))
     }
 
     @Test
     fun taskbarBadgeFor_unreadInMutedRoom_isIgnored() {
-        assertEquals(TaskbarBadgeState.None, taskbarBadgeFor(listOf(item(unread = true, muted = true)), emptyList()))
+        assertEquals(TaskbarBadgeState.None, taskbarBadgeFor(listOf(item(unread = true, muted = true))))
     }
 
     private fun spaceRoom(
@@ -91,48 +100,36 @@ class TaskbarBadgeControllerTest {
         mention: Boolean = false,
         muted: Boolean = false,
         hidden: Boolean = false
-    ) =
-        SpaceRoomItem(
-            SpaceId(RoomId(Uuid.random())),
-            item(unread, mention, muted),
-            roomAccess(emptySet(), archived = false),
-            hidden
-        )
+    ) = item(unread, mention, muted, hidden, room.copy(spaceId = SpaceId(RoomId(Uuid.random()))))
 
     @Test
     fun taskbarBadgeFor_unreadSpaceRoom_isDot() {
-        assertEquals(TaskbarBadgeState.Dot, taskbarBadgeFor(emptyList(), listOf(spaceRoom(unread = true))))
+        assertEquals(TaskbarBadgeState.Dot, taskbarBadgeFor(listOf(spaceRoom(unread = true))))
     }
 
     @Test
     fun taskbarBadgeFor_mentionInSpaceRoomAndStandaloneRoom_countsBoth() {
         assertEquals(
             TaskbarBadgeState.Count(2),
-            taskbarBadgeFor(listOf(item(mention = true)), listOf(spaceRoom(mention = true)))
+            taskbarBadgeFor(listOf(item(mention = true), spaceRoom(mention = true)))
         )
     }
 
     @Test
     fun taskbarBadgeFor_unreadInMutedSpaceRoom_isIgnored() {
-        assertEquals(
-            TaskbarBadgeState.None,
-            taskbarBadgeFor(emptyList(), listOf(spaceRoom(unread = true, muted = true)))
-        )
+        assertEquals(TaskbarBadgeState.None, taskbarBadgeFor(listOf(spaceRoom(unread = true, muted = true))))
     }
 
     @Test
     fun taskbarBadgeFor_mentionInHiddenSpaceRoom_isIgnored() {
-        assertEquals(
-            TaskbarBadgeState.None,
-            taskbarBadgeFor(emptyList(), listOf(spaceRoom(mention = true, hidden = true)))
-        )
+        assertEquals(TaskbarBadgeState.None, taskbarBadgeFor(listOf(spaceRoom(mention = true, hidden = true))))
     }
 
     @Test
     fun start_showsEachDistinctStateAndClearsWhenCancelled() = runTest {
         val items = MutableStateFlow<List<RoomListItem>>(emptyList())
         val badge = RecordingTaskbarBadge()
-        TaskbarBadgeController(backgroundScope, items, MutableStateFlow(emptyList()), badge).start()
+        TaskbarBadgeController(backgroundScope, items, badge).start()
         runCurrent()
         items.value = listOf(item(unread = true))
         runCurrent()

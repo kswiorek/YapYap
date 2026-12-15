@@ -26,11 +26,17 @@ import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.room_empty_title
 import kotlin.time.Clock
 
+/**
+ * One room of the unified list, standalone or in a space ([RoomDetails.spaceId]). Every shell surface (sidebars,
+ * notifications, the taskbar badge, the space panes) reads these rows and no other room source.
+ */
 data class RoomListItem(
     val details: RoomDetails,
     val preview: RoomPreview?,
     val pinned: Boolean,
     val muted: Boolean,
+    /** Kept out of the sidebar by the local account; a space room is never left (R9). */
+    val hidden: Boolean,
     val unread: Boolean,
     /** Honest mention signal: true = latest preview mentions me (count unknown). */
     val mentionDot: Boolean,
@@ -38,6 +44,9 @@ data class RoomListItem(
 ) {
     /** False for a room of a type this version does not know: it is listed but never opened. */
     val openable: Boolean get() = details.type != RoomType.UNSUPPORTED
+
+    /** What the local account may do here; the core's effective archive (own or space) makes it read only. */
+    val access: RoomAccess get() = roomAccess(details.accessBits, details.archived)
 }
 
 fun roomKey(id: RoomId): String = id.value.toString()
@@ -64,6 +73,7 @@ fun roomListItem(
     lastReadAt: Map<String, Long>,
     pinned: List<String>,
     muted: List<String>,
+    hidden: List<String>,
 ): RoomListItem {
     val key = roomKey(details.roomId)
     val lastRead = lastReadAt[key] ?: 0L
@@ -78,6 +88,7 @@ fun roomListItem(
         preview = preview,
         pinned = key in pinned,
         muted = key in muted,
+        hidden = key in hidden,
         unread = unread,
         mentionDot = mentionDot,
         title = title,
@@ -85,7 +96,7 @@ fun roomListItem(
 }
 
 /**
- * Composes the room list: projection order from `rooms.rooms`, sorted by
+ * Composes the one room list, space rooms included: projection order from `rooms.rooms`, sorted by
  * local pins → preview timestamp desc → name (docs/gui/03-ux-patterns.md §2.1).
  */
 class RoomsController(
@@ -106,7 +117,7 @@ class RoomsController(
                 prefs.prefs,
                 previewTick,
             ) { rooms, accounts, local, p, _ ->
-                buildItems(rooms, accounts, local?.accountId, p.lastReadAt, p.pinnedRooms, p.mutedRooms)
+                buildItems(rooms, accounts, local?.accountId, p.lastReadAt, p.pinnedRooms, p.mutedRooms, p.hiddenRooms)
             }.collect { _items.value = it }
         }
         scope.launch {
@@ -125,6 +136,7 @@ class RoomsController(
         lastReadAt: Map<String, Long>,
         pinned: List<String>,
         muted: List<String>,
+        hidden: List<String>,
     ): List<RoomListItem> {
         val names = accounts.associate { it.accountId to it.displayName }
         val emptyTitle = getString(Res.string.room_empty_title)
@@ -135,7 +147,7 @@ class RoomsController(
         }
         return rooms.zip(previews) { details, preview ->
             val title = roomTitle(details, names, localId).ifBlank { emptyTitle }
-            roomListItem(details, preview, title, localId, lastReadAt, pinned, muted)
+            roomListItem(details, preview, title, localId, lastReadAt, pinned, muted, hidden)
         }.sortedWith(
             compareByDescending<RoomListItem> { it.pinned }
                 .thenByDescending { it.preview?.timestamp?.toEpochMilliseconds() ?: Long.MIN_VALUE }

@@ -42,7 +42,12 @@ internal class AccessBits private constructor(private val bytes: ByteArray) {
         private const val HEX_DIGITS = "0123456789abcdef"
 
         fun of(bits: Set<AccessBit>): AccessBits {
-            return normalized(byteArrayOf(AccessBit.maskOf(bits).toByte()))
+            val raw = ByteArray((bits.maxOfOrNull { it.index } ?: 0) / BITS_PER_BYTE + 1)
+            for (bit in bits) {
+                val byteIndex = bit.index / BITS_PER_BYTE
+                raw[byteIndex] = (raw[byteIndex].toInt() or (1 shl (bit.index % BITS_PER_BYTE))).toByte()
+            }
+            return normalized(raw)
         }
 
         fun decode(reader: ByteReader): AccessBits {

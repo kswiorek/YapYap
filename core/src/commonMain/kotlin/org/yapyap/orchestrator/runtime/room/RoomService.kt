@@ -12,8 +12,10 @@ import org.yapyap.protocol.RoomId
  */
 public interface RoomService {
     /**
-     * Standalone rooms (GLOBAL, space rooms and control rooms excluded; provisional UNKNOWN
-     * rooms excluded until their genesis folds). A space's rooms come with its `SpaceService` details. Projection order —
+     * Every room the local account sees: the standalone rooms and the rooms of spaces it is `ACTIVE` in, each row
+     * carrying its `spaceId`, its effective `archived` and its display name. Never GLOBAL, a control room, a room
+     * claiming a space without a valid link, or a provisional UNKNOWN room (until its genesis folds). A space's
+     * members, roles and room order come from `SpaceService`. Projection order —
      * message-derived ordering (e.g. by last activity) is composed by the GUI
      * from `MessagingService.roomPreview`, which owns all message reads.
      */
@@ -48,7 +50,8 @@ public interface RoomService {
      * Own-account leave (always allowed for non-owners). The owner's own leave
      * is the handover: it requires [successorAccountId] (an ACTIVE member that
      * is not the leaver) and atomically transfers OWNER + admin to them. A room of a space is left
-     * only by leaving the space (`SpaceService.leave`): this refuses with `RoomEventRefusal.SpaceRoom`.
+     * only by leaving the space (`SpaceService.leave`): this refuses with `RoomEventRefusal.SpaceRoom`, as do
+     * [addMember], [removeMember], [grantAdmin] and [revokeAdmin] on a room of a space.
      */
     public suspend fun leaveRoom(roomId: RoomId, successorAccountId: AccountId? = null): RoomEventOutcome
 }

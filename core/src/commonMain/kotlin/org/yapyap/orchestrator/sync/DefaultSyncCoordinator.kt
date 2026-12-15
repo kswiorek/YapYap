@@ -137,10 +137,9 @@ internal class DefaultSyncCoordinator(
         candidates: Set<AccountId>,
     ) {
         syncMutex.withLock {
-            val firstAttemptAt = clock.now() + orchestratorConfig.value.syncGracePeriod
             for (tip in tips) {
                 if (messageRepository.findById(tip) == null) {
-                    insertSyncForTarget(roomId, tip, listOfNotNull(senderAccount) + candidates, firstAttemptAt)
+                    insertSyncForTarget(roomId, tip, listOfNotNull(senderAccount) + candidates)
                 }
                 // Known tip: chainable (nothing to do), orphan (holds chase parents),
                 // or quarantined (complete holds but non-VERIFIED ancestry; nothing to do).
@@ -236,9 +235,8 @@ internal class DefaultSyncCoordinator(
             // Inserteds target other IDs, gap closure re-emits nothing for it, and
             // duplicate re-ingests return null.
             pendingSyncRepository.deleteSyncsByTarget(roomId, result.payload.messageId)
-            val firstAttemptAt = clock.now() + orchestratorConfig.value.syncGracePeriod
             for (missing in result.missingPrevIds) {
-                insertSyncForTarget(roomId, missing, listOf(authorAccount), firstAttemptAt)
+                insertSyncForTarget(roomId, missing, listOf(authorAccount))
             }
         }
     }
@@ -264,14 +262,13 @@ internal class DefaultSyncCoordinator(
     /**
      * [revealers] are the accounts that revealed this target or are known to hold it: the ping sender
      * and the caller's candidates for frontier tips, the orphan's author for gap parents, empty when
-     * unknown (onboarding, unresolvable ping senders). A new row is first asked at [firstAttemptAt]: after the
-     * grace for gaps a push may still fill, at once for a join's history nobody pushes.
+     * unknown (onboarding, unresolvable ping senders). A new row is first asked after the sync grace, which a push may
+     * still fill.
      */
     private suspend fun insertSyncForTarget(
         roomId: RoomId,
         targetMessageId: MessageId,
         revealers: List<AccountId>,
-        firstAttemptAt: Instant,
     ) {
         val existing = pendingSyncRepository.findSyncByTarget(roomId, targetMessageId)
         if (existing != null) {
@@ -314,6 +311,6 @@ internal class DefaultSyncCoordinator(
             targetMessageId = targetMessageId,
             candidateAccounts = candidates,
         )
-        messageCarrier.startSync(syncId, firstAttemptAt = firstAttemptAt)
+        messageCarrier.startSync(syncId, firstAttemptAt = clock.now() + orchestratorConfig.value.syncGracePeriod)
     }
 }

@@ -100,7 +100,9 @@ Commit: `accounts.display_name` remains the structured, `NOT NULL`, hot read (ro
 lists); the budgeted text entries go to a `metadata_entries` table and the resource refs to a
 `media_refs` table — both shared with spaces and rooms, keyed by a typed subject (account,
 space, room) and a **scope room** (GLOBAL for accounts, the space's control room for spaces
-and their rooms) (I2). One row per subject × key. All three are
+and their rooms) (I2). One row per (subject, scope room) × key: the scope room is part of the primary key, so
+another space's control room writing the same room or role id fills its own rows and never touches this space's. All
+three are
 chain-derived fields on the same fold commit path (local-only columns keep being preserved by
 the merge). `IdentityStateChange` gains `AccountMetadataChanged(accountId)` so the GUI can
 refresh open profiles; the fold's shadow state carries the defining metadata node per account (like
@@ -430,8 +432,11 @@ each room's archive intent — so a stale admin cannot re-widen policy either.
 The space's own settings are the control room's `SettingSet` keys: `joinPolicy` (open / closed,
 closed by default) and `archived` (owner-only). The **default role**'s id is derived,
 `uuidFromHash("YapYapDefaultRoleV1" || spaceId)` (I28); every `ACTIVE` member holds it
-implicitly. The control room carries no content: it is created with no default bits, and send, react and pin are refused
-there with `NotPermitted`; the GUI never lists it. `SpaceService` writes only control-room events and then runs a
+implicitly. The control room carries no content: the fold gives everyone in it, members, admins and the owner, `READ`
+only, so
+send, react, pin and typing are refused there as lacking the bit (`NotPermitted`) like in any room; structural
+authority comes from `effectiveAdmin` and the owner, not from bits. The GUI never lists it. `SpaceService` writes only
+control-room events and then runs a
 reconcile pass; the room events they imply are the reconciler's.
 
 The catalog lives in the control room because discovery needs it: a device must learn which
@@ -485,9 +490,11 @@ the directory what is left to do.
 
 **Discovery follows the existing room rules (R10).** An admin's `MemberAdd` is broadcast, and the
 adder's devices push the target the room's history (`RoomHistoryPush`); the target's orphan gap
-rows, which name the author as candidate, are the backup. A joiner's own `MemberJoin` is an orphan whose gap rows take
-the
-offer's candidates. Once members have folded the add or join, their pings carry the room's
+rows, which name the author as candidate, are the backup. A joiner's own `MemberJoin` is an orphan stored without the
+inbound pipeline, so the joiner asks for its
+missing parents through the ordinary frontier sync (`joinRoom`: publish, then `requestFrontierSync` with the offer's
+candidates and the room's `ACTIVE` members, minus the local account): rows with the normal sync grace, the backup to the
+history push. Once members have folded the add or join, their pings carry the room's
 frontier (the frontier filter reads `room_members`). No probe and no new sync verb.
 
 ### C.5 The reconciler
@@ -497,9 +504,11 @@ commit, compares the desired state with the room folds, and writes only what its
 may author:
 
 - **as a member:** joins where it should be a member (or holds a room invite) and is not, using
-  the parents from the stored offer — at most one outstanding `MemberJoin` per room (none while
-  one of its joins newer than its last removal exists), so a refused join is never retried in a
-  loop; leaves every space room once it is no longer `ACTIVE` in the space (as a room owner,
+  the parents from the stored offer — at most one outstanding `MemberJoin` per room, so a refused join is never
+  retried in a loop. A join is outstanding while it is newer than the account's last removal and either still an
+  orphan or the room's chainable frontier holds only the account's own nodes; a join the fold ignored (closed policy,
+  withdrawn invite) stops blocking once a node from anyone else arrives, so a fresh offer or invite is joined; leaves
+  every space room once it is no longer `ACTIVE` in the space (as a room owner,
   the leave is a handover naming the space owner, §C.6, planned once the space owner is `ACTIVE` in the room;
   until then an admin's add of the space owner comes first). Anything else waits for an admin.
 - **as an admin:** every correction — adds, removes, invites, withdrawals, bans, unbans,
@@ -540,7 +549,9 @@ reconcilers strip their room admin rights.
   whose owner is the predecessor who handed the space over still counts as linked (pending
   handover).
 - **Space archive — owner only, reversible.** The control room's `archived` setting. The
-  reconcilers set `archived` on every room; unarchiving restores each room's own intent.
+  reconcilers set `archived` on every room; unarchiving restores each room's own intent. Until a reconciler
+  pass has written it, a room's access bits (and so core send, react and pin) are unmasked, while
+  `RoomDetails.archived` is already true (own or space) for the GUI: a short window, accepted.
   Structural management stays live (the control room's archive masks nothing): admins can still
   invite readers, kick, ban and edit, the owner can still hand over, and members can always
   leave.
@@ -584,6 +595,13 @@ Each (account, role) assignment is an access key under the concurrency rule: an 
 concurrent with an assign wins. `MemberRemove` / `MemberBan` clear assignments; a re-joined
 member starts with the default role only.
 
+**No See gate in the core.** Membership is the gate: a member whose roles give no `READ` on a room is not `ACTIVE` in
+it, so any other bit it holds there does nothing. A held role's `WRITE` without `READ` counts only when another held
+role (or the default role) reads the room, which the union model allows. The bits beyond `READ` (`WRITE`, `REACT`,
+`PIN`) are the public set `AccessBit.GRANTABLE`; the fold's default and extra bits, the desired state and the GUI all
+use it. The GUI greys those toggles while See is off and clears them when See is turned off (role editor and create-room
+dialog) as a UX rule, not a core rule.
+
 **Visibility is not a wire bit.** A hidden-roles list lives in the room's fold-opaque metadata;
 the catalog syncs to every space member, so hiding is GUI politeness and `READ` is the real
 confidentiality boundary.
@@ -599,15 +617,16 @@ confidentiality boundary.
   and the space name as an unverified hint.
 - **Open spaces:** any member sends the offer — the control frontier and the frontiers of the
   rooms the default role can read (every member reads all of them), plus candidates.
-- **Accepting** is §C.4's user action. The joins are orphans whose gap rows take the offer's
-  candidates, and the join nodes are pushed to them. The offer stays in `space_offers` until
+- **Accepting** is §C.4's user action. The joins are orphans pushed to the offer's candidates; their missing parents are
+  asked of the same candidates through the generic frontier sync (normal grace, no join-specific verb). The offer stays
+  in `space_offers` until
   every join is written or it expires. Accepting again while the local join is outstanding (a `MemberJoin` newer than
-  the account's last removal) writes nothing.
+  the account's last removal and still outstanding, see §C.5) writes nothing.
 - **The history is pushed.** When a fold makes an account `ACTIVE` in the control room or in any room, the devices of
   the account that authorised it (the inviter; the adder of a `MemberAdd`; the owner, when no invite preceded an open
   join) push it the room's nodes in the activating node's ancestor closure, newest `OrchestratorConfig.historyPushMax`
   of them, oldest first in canonical order (`RoomHistoryPush`, docs/room events.md §6). One path for every room and
-  trigger: the joins' own gap rows keep the usual sync grace and are only the backup.
+  trigger: the joins' own frontier-sync rows keep the usual sync grace and are only the backup.
 - **No invite key.** The invite names its target, so nobody else can use it; single use follows
   from the binding.
 - **Withdrawing:** the control `MemberRemove` on the `INVITED` account, then the room ones. A
@@ -876,10 +895,14 @@ Settled while mapping the design onto the code. The plan files reference these b
   budget (I3) — so no limit on *how much* metadata exists is buried in the code.
 - **I2 — one `metadata_entries` and one `media_refs` table** for accounts, spaces and rooms:
   typed subject (`ACCOUNT` / `SPACE` / `ROOM` + id) and a scope room (GLOBAL for accounts, the
-  control room for a space and its rooms). The serve-gate leg is one rule: serve a file in
+  control room for a space, its rooms and its roles). The scope room is part of the row identity (primary key
+  `(subject_kind, subject_id, scope_room_id, key)`), and every read and whole-replace names the scope, so one
+  scope's writers cannot overwrite or shadow another's rows for the same subject id. The serve-gate leg is one rule:
+  serve a file in
   `media_refs` with scope R to an ACTIVE member of R. Push targets are R's ACTIVE members.
   Request candidates: the subject account first for account media, then every ACTIVE member
-  of R — in a healthy network every member holds hot media.
+  of R — in a healthy network every member holds hot media. The pull leg applies the same rule from the
+  other side: a device pulls a hot ref only when R is GLOBAL or the local account is ACTIVE in R.
 - **I3 — the text budget** (2 KiB default) is `OrchestratorConfig.metadataBudgetBytes`, exposed
   as a `FieldSource.NETWORK` setting.
 - **I4 — media transfers reuse the file coordinator:** the pull leg is a new input of
@@ -925,8 +948,11 @@ Settled while mapping the design onto the code. The plan files reference these b
   checked by receivers.
 - **I16 — `SpaceId` value class** over the control room's `RoomId`.
 - **I17 — GUI API:** a new `SpaceService` in `OrchestratorRuntime` (spaces, room tree,
-  members, roles, offers, mutators); `RoomService.rooms` keeps standalone rooms only; a space
-  room is listed only where the member is `ACTIVE` in it; room details carry the effective bits.
+  members, roles, offers, mutators); `RoomService.rooms` lists every room the local account sees, space rooms included
+  (where the member is `ACTIVE` in them; never a control room or a room whose link is broken), each row with its
+  `spaceId`, its effective `archived` and its display name from the right metadata scope; `SpaceService` keeps
+  only space data (members, roles, room order and metadata, per-role access, offers), so the GUI reads one room
+  list and groups it by `spaceId` (reverses the earlier "standalone rooms only" decision).
 - **I18 — persisted eras and incremental judging:** *Superseded by the redesign (R1–R15).*
 - **I19 — claim consistency, each `INVALID`:** *Superseded by the redesign (R1–R15).*
 - **I20 — missing named tips:** *Superseded by the redesign (R1–R15).*
@@ -978,8 +1004,8 @@ Settled while building C1; each is a plain rule of the code.
 - **Stored extra bits and former owners.** `room_members.extra_bits` is stored (the reconciler compares it with the
   desired `extraBits`), and `space_former_owners` records the owners who handed the space over (the link rule's
   pending-handover case).
-- **`AccessBit` is a public enum**; the GUI gets effective bits as `Set<AccessBit>` (`RoomDetails.accessBits`,
-  `SpaceRoomView.accessBits`). The wire `AccessBits` stays core-internal.
+- **`AccessBit` is a public enum**; the GUI gets effective bits as `Set<AccessBit>` (`RoomDetails.accessBits`). The wire
+  `AccessBits` stays core-internal.
 - **Control-room genesis** seats only its author, who is the owner; a control room ignores `MemberAdd`. Joining a space
   is voluntary: an invite and a join, or an open policy.
 - **A room of a space whose control room is not held is listed nowhere.** It is neither standalone nor linked until the
@@ -998,7 +1024,10 @@ Settled while building C1; each is a plain rule of the code.
   (subject id = the role uuid hex, scoped to the control room) and rewritten per control commit; a deleted role's
   metadata is replaced with nothing.
 - **Desired state.** An `ACTIVE` non-admin member is `ACTIVE` in a room when the default role or any custom role it
-  holds reads it; its `extraBits` are the union of its custom roles' bits on the room within `WRITE | REACT | PIN`.
+  holds reads it; its `extraBits` are the union of its custom roles' bits on the room within `AccessBit.GRANTABLE`
+  (`WRITE | REACT | PIN`). `AccessBits.of` writes a byte per eight bit indices; storage keeps `Int` masks, so storage
+  indices stay below 31 and only known `AccessBit` values reach it (unknown wire bits are kept in the event, never
+  stored).
   Admins keep empty extra bits; invitees follow the default role only.
 - **Service.** `setRoomAccess` became `setRoleAccess(spaceId, roomId, roleId, bits)`. `createRole` mints a random
   `RoleId`; role writes that change no room (`createRole`, `setRoleMetadata`) run no reconcile pass. The default role

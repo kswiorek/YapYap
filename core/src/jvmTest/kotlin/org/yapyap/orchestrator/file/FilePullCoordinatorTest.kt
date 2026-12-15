@@ -141,6 +141,8 @@ class FilePullCoordinatorTest {
             receiveEvents = receiveEvents,
             config = config,
             media = media,
+            rooms = rooms,
+            localIdentity = FakeLocalIdentity(ownAccount),
             mediaChanges = mediaChanges,
             mediaMaxBytes = MutableStateFlow(mediaMaxBytes),
             clock = clock,
@@ -626,10 +628,11 @@ class FilePullCoordinatorTest {
 
     /** Returns [rows] verbatim from [hotMedia], so the coordinator's own filters are what the tests exercise. */
     private class FixedHotMedia(private val rows: List<StoredMediaRef>) : MetadataReader {
-        override suspend fun entriesOf(subject: MetadataSubject) =
+        override suspend fun entriesOf(subject: MetadataSubject, scopeRoom: RoomId) =
             emptyList<org.yapyap.protocol.envelopes.MetadataEntry>()
 
-        override suspend fun mediaOf(subject: MetadataSubject) = rows.filter { it.subject == subject }
+        override suspend fun mediaOf(subject: MetadataSubject, scopeRoom: RoomId) =
+            rows.filter { it.subject == subject && it.scopeRoom == scopeRoom }
         override suspend fun mediaByFile(fileId: FileId) = rows.filter { it.ref.fileId == fileId }
         override suspend fun hotMedia() = rows
     }
@@ -667,6 +670,29 @@ class FilePullCoordinatorTest {
         runCurrent()
 
         assertTrue(h.router.startedFiles.isEmpty())
+        h.coordinator.stop()
+    }
+
+    @Test
+    fun start_hotRefInScopeTheLocalAccountIsNotActiveIn_isNotPulled() = runTest {
+        val foreign = RoomId(Uuid.random())
+        val own = RoomId(Uuid.random())
+        val left = RoomId(Uuid.random())
+        val rows = listOf(
+            hotMedia(hugeImage, scope = foreign),
+            hotMedia(smallImage, scope = own),
+            hotMedia(svgImage, scope = left),
+        )
+        val memberships = mapOf(
+            (own to ownAccount) to FakeRoomRepository.Member(RoomMemberStatus.ACTIVE, null),
+            (left to ownAccount) to FakeRoomRepository.Member(RoomMemberStatus.REMOVED, null),
+        )
+        val h = harness(memberships = memberships, media = FixedHotMedia(rows), mediaMaxBytes = 1_000L)
+
+        h.coordinator.start(this)
+        runCurrent()
+
+        assertEquals(setOf(smallImage), h.router.startedFiles.map { it.first }.toSet())
         h.coordinator.stop()
     }
 

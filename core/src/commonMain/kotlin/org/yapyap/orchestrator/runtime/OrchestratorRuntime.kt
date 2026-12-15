@@ -203,6 +203,7 @@ internal class DefaultOrchestratorRuntime(
         identityReader = identityReader,
         localIdentity = localIdentity,
         spaceViews = spaceViews,
+        metadata = metadata,
     )
 
     // Started after the room projector, whose boot sweep (control rooms first) runs asynchronously: the boot pass may
@@ -232,6 +233,7 @@ internal class DefaultOrchestratorRuntime(
 
     override val spaces = DefaultSpaceService(
         projector = roomEventProjector,
+        syncCoordinator = syncCoordinator,
         views = spaceViews,
         roomRepository = roomRepository,
         messageRepository = messageRepository,

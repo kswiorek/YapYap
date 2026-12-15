@@ -1,9 +1,7 @@
 package org.yapyap.gui.screens.shell
 
-import org.yapyap.gui.state.RoomAccess
 import org.yapyap.gui.state.RoomListItem
 import org.yapyap.gui.state.SpaceListItem
-import org.yapyap.gui.state.SpaceRoomItem
 import org.yapyap.gui.state.SpaceRoles
 import org.yapyap.orchestrator.runtime.room.RoomDetails
 import org.yapyap.orchestrator.runtime.space.SpaceDetails
@@ -29,6 +27,8 @@ class ShellSelectionTest {
     private fun listItem(
         id: RoomId,
         type: RoomType = RoomType.TEXT_CHANNEL,
+        space: SpaceId? = null,
+        hidden: Boolean = false,
         muted: Boolean = false,
         unread: Boolean = false,
         mention: Boolean = false
@@ -38,13 +38,16 @@ class ShellSelectionTest {
                 id,
                 "r",
                 type,
-                emptyList(),
+                space,
+                archived = false,
+                members = emptyList(),
                 accessBits = setOf(AccessBit.READ),
                 hasNewerContent = false
             ),
             preview = null,
             pinned = false,
             muted = muted,
+            hidden = hidden,
             unread = unread,
             mentionDot = mention,
             title = "r",
@@ -58,14 +61,9 @@ class ShellSelectionTest {
         muted: Boolean = false,
         unread: Boolean = false,
         mention: Boolean = false,
-    ) = SpaceRoomItem(
-        space,
-        listItem(id, type, muted, unread, mention),
-        RoomAccess(canWrite = true, canReact = true, canPin = true, archived = false),
-        hidden
-    )
+    ) = listItem(id, type, space, hidden, muted, unread, mention)
 
-    private fun space(id: SpaceId, vararg rooms: SpaceRoomItem) = SpaceListItem(
+    private fun space(id: SpaceId, vararg rooms: RoomListItem) = SpaceListItem(
         SpaceDetails(
             id,
             "Club",
@@ -104,14 +102,14 @@ class ShellSelectionTest {
 
     @Test
     fun visibleSpaceRooms_hiddenNotRevealed_listsTextBeforeVoiceWithoutHidden() {
-        assertEquals(listOf(text, voice), visibleSpaceRooms(club, revealed = false).map { it.item.details.roomId })
+        assertEquals(listOf(text, voice), visibleSpaceRooms(club, revealed = false).map { it.details.roomId })
     }
 
     @Test
     fun visibleSpaceRooms_revealed_includesHiddenInPaneOrder() {
         assertEquals(
             listOf(hiddenText, text, voice),
-            visibleSpaceRooms(club, revealed = true).map { it.item.details.roomId })
+            visibleSpaceRooms(club, revealed = true).map { it.details.roomId })
     }
 
     @Test

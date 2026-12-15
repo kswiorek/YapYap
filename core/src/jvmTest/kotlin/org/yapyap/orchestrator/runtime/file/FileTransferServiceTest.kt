@@ -47,6 +47,7 @@ import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.routing.file.port.FileCarrier
 import org.yapyap.testfixtures.FakeClock
+import org.yapyap.testfixtures.FakeLocalIdentity
 import org.yapyap.testfixtures.FakeMetadataRepository
 import org.yapyap.testfixtures.NoopFileCarrier
 import org.yapyap.testfixtures.epochSeconds
@@ -129,6 +130,8 @@ class FileTransferServiceTest {
             receiveEvents = emptyFlow(),
             config = config,
             media = FakeMetadataRepository(),
+            rooms = DefaultRoomRepository(db),
+            localIdentity = FakeLocalIdentity(AccountId("local")),
             mediaChanges = emptyFlow(),
             mediaMaxBytes = MutableStateFlow(Long.MAX_VALUE),
             clock = clock,

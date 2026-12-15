@@ -34,6 +34,7 @@ import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapSwitch
 import org.yapyap.gui.components.YapTextField
 import org.yapyap.gui.state.RoleDraft
+import org.yapyap.gui.state.RoomListItem
 import org.yapyap.gui.state.SpaceDraft
 import org.yapyap.gui.state.SpaceRoles
 import org.yapyap.gui.theme.yapColors
@@ -66,6 +67,7 @@ internal fun RolePane(
     role: RoleDraft,
     draft: SpaceDraft,
     onDraft: (SpaceDraft) -> Unit,
+    rooms: List<RoomListItem>,
     accountNames: Map<AccountId, String>,
     enabled: Boolean,
     onDeleteRequest: (RoleId) -> Unit,
@@ -81,7 +83,7 @@ internal fun RolePane(
         )
     }
     Spacer(Modifier.height(SECTION_GAP))
-    RoleAccessMatrix(role, draft, onDraft, enabled)
+    RoleAccessMatrix(role, draft, onDraft, rooms, enabled)
     if (custom) {
         Spacer(Modifier.height(SECTION_GAP))
         RoleMembers(role, draft, accountNames, onDraft, enabled)

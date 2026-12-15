@@ -66,12 +66,6 @@ internal open class NoopRoomEventProjector : RoomEventProjector {
         candidates: Set<AccountId>,
     ): MessageId = error(UNUSED)
 
-    override suspend fun publishControlJoin(
-        spaceId: SpaceId,
-        parents: List<MessageId>,
-        candidates: Set<AccountId>,
-    ): MessageId = error(UNUSED)
-
     override suspend fun publishSpaceMetadata(
         spaceId: SpaceId,
         entries: List<MetadataEntry>,

@@ -25,13 +25,16 @@ import org.yapyap.orchestrator.space.RoomSettingEntries
 import org.yapyap.orchestrator.space.RoomView
 import org.yapyap.orchestrator.space.SpaceOfferInbox
 import org.yapyap.orchestrator.space.SpaceReconciler
+import org.yapyap.orchestrator.space.SpaceRoomMetadata
 import org.yapyap.orchestrator.space.SpaceViewReader
 import org.yapyap.orchestrator.space.hasOutstandingJoin
+import org.yapyap.orchestrator.space.joinRoom
 import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.orchestrator.store.MetadataReader
 import org.yapyap.orchestrator.store.RoomMember
 import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.orchestrator.store.SpaceRepository
+import org.yapyap.orchestrator.sync.SyncCoordinator
 import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.JoinPolicy
@@ -59,6 +62,7 @@ import kotlin.uuid.Uuid
  */
 internal class DefaultSpaceService(
     private val projector: RoomEventProjector,
+    private val syncCoordinator: SyncCoordinator,
     private val views: SpaceViewReader,
     private val roomRepository: RoomRepository,
     private val messageRepository: MessageRepository,
@@ -132,17 +136,8 @@ internal class DefaultSpaceService(
         val row = control.members[local]?.takeIf { it.status == RoomMemberStatus.ACTIVE } ?: return null
         val linked = views.linkedRooms(control)
         val rooms = linked.mapNotNull { view ->
-            val own = view.members[local]?.takeIf { it.status == RoomMemberStatus.ACTIVE } ?: return@mapNotNull null
-            val roomMetadata = metadata.entriesOf(MetadataSubject.Room(view.roomId)).textFields()
-            SpaceRoomView(
-                roomId = view.roomId,
-                name = roomMetadata[MetadataBounds.NAME_KEY] ?: view.room.name,
-                type = view.room.type,
-                accessBits = own.accessBits,
-                defaultRoleBits = control.catalog.access[view.roomId to control.defaultRoleId].orEmpty(),
-                archived = view.room.settings.archived,
-                metadata = roomMetadata,
-            )
+            view.members[local]?.takeIf { it.status == RoomMemberStatus.ACTIVE } ?: return@mapNotNull null
+            SpaceRoomView(view.roomId, SpaceRoomMetadata.of(metadata, control.spaceId, view.room))
         }
         return SpaceDetails(
             spaceId = spaceId,
@@ -152,7 +147,7 @@ internal class DefaultSpaceService(
             localRole = row.role,
             defaultRoleId = control.defaultRoleId,
             roles = (listOf(control.defaultRoleId) + control.catalog.roles).map { roleViewOf(control, it, linked) },
-            metadata = metadata.entriesOf(MetadataSubject.Space(spaceId)).textFields(),
+            metadata = SpaceRoomMetadata.textFields(metadata.entriesOf(MetadataSubject.Space(spaceId), spaceId.roomId)),
             members = control.members.values.map {
                 SpaceMemberView(it.accountId, it.role, it.status, control.catalog.assignments[it.accountId].orEmpty())
             },
@@ -163,16 +158,19 @@ internal class DefaultSpaceService(
     private suspend fun roleViewOf(control: ControlView, roleId: RoleId, linked: List<RoomView>): SpaceRoleView =
         SpaceRoleView(
             roleId = roleId,
-            metadata = metadata.entriesOf(MetadataSubject.Role(roleId)).textFields(),
+            metadata = SpaceRoomMetadata.textFields(
+                metadata.entriesOf(
+                    MetadataSubject.Role(roleId),
+                    control.spaceId.roomId
+                )
+            ),
             roomBits = linked.associate { it.roomId to control.catalog.access[it.roomId to roleId].orEmpty() },
         )
 
     private suspend fun nameOf(control: ControlView): String =
-        metadata.entriesOf(MetadataSubject.Space(control.spaceId)).textFields()[MetadataBounds.NAME_KEY]
+        SpaceRoomMetadata.textFields(metadata.entriesOf(MetadataSubject.Space(control.spaceId), control.spaceId.roomId))
+            .get(MetadataBounds.NAME_KEY)
             ?: roomRepository.roomOf(control.spaceId.roomId)?.name.orEmpty()
-
-    private fun List<MetadataEntry>.textFields(): Map<String, String> =
-        mapNotNull { entry -> entry.value?.let { entry.key to it } }.toMap()
 
     // ------------------------------------------------------------------
     // Creation
@@ -484,7 +482,7 @@ internal class DefaultSpaceService(
                 local
             )
         ) return SpaceEventOutcome.Published
-        projector.publishControlJoin(spaceId, offer.controlParents, offer.candidates.toSet() - local)
+        joinRoom(projector, syncCoordinator, spaceId.roomId, offer.controlParents, offer.candidates.toSet() - local)
         requestRefresh()
         return SpaceEventOutcome.Published
     }

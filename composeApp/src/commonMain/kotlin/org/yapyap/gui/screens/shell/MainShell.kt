@@ -74,14 +74,13 @@ import org.yapyap.gui.state.ProfileCache
 import org.yapyap.gui.state.QuoteCache
 import org.yapyap.gui.state.ReadStateStore
 import org.yapyap.gui.state.RoomAccess
-import org.yapyap.gui.state.SpaceRoles
 import org.yapyap.gui.state.RoomMembersController
 import org.yapyap.gui.state.RoomsController
 import org.yapyap.gui.state.SearchController
+import org.yapyap.gui.state.SpaceRoles
 import org.yapyap.gui.state.SpacesController
 import org.yapyap.gui.state.TaskbarBadgeController
 import org.yapyap.gui.state.ThreadsController
-import org.yapyap.gui.state.roomAccess
 import org.yapyap.gui.state.roomKey
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.orchestrator.DirectLinkStatus
@@ -181,18 +180,14 @@ private fun ShellContent(
     val roomsController = remember(runtime) { RoomsController(scope, runtime, session.prefsController) }
     LaunchedEffect(roomsController) { roomsController.start() }
     val spacesController = remember(runtime) {
-        SpacesController(scope, runtime, session.prefsController) { text, kind -> session.showToast(text, kind) }
+        SpacesController(scope, runtime, session.prefsController, roomsController.items) { text, kind ->
+            session.showToast(text, kind)
+        }
     }
-    LaunchedEffect(spacesController) { spacesController.start() }
-    val notifier = remember(runtime) { MessageNotifier(scope, runtime, session) }
+    val notifier = remember(runtime) { MessageNotifier(scope, runtime, session, roomsController.items) }
     LaunchedEffect(notifier) { notifier.start() }
     val taskbarBadge = remember(runtime) {
-        TaskbarBadgeController(
-            scope,
-            roomsController.items,
-            spacesController.spaces,
-            session.taskbarBadge
-        )
+        TaskbarBadgeController(scope, roomsController.items, session.taskbarBadge)
     }
     LaunchedEffect(taskbarBadge) { taskbarBadge.start() }
     val members = remember(runtime) {
@@ -256,14 +251,13 @@ private fun ShellContent(
     val mediaStalled by calls.mediaStalled.collectAsState()
     val windows = LocalStreamWindows.current
     val ringing by calls.ringing.collectAsState()
-    val items by roomsController.items.collectAsState()
+    // The one room list: every room the shell can open, the rooms of spaces (hidden ones included) among them.
+    val allItems by roomsController.items.collectAsState()
+    val items = remember(allItems) { allItems.filter { it.details.spaceId == null } }
     val spaces by spacesController.spaces.collectAsState()
     val rail by spacesController.rail.collectAsState()
     val offers by spacesController.offers.collectAsState()
     val spacesBusy by spacesController.busy.collectAsState()
-    val spaceRooms = remember(spaces) { spaces.flatMap { it.rooms } }
-    // Every room the shell can open: the standalone ones and the linked rooms of the spaces, hidden ones included.
-    val allItems = remember(items, spaceRooms) { items + spaceRooms.map { it.item } }
     val accounts by runtime.identity.accounts.collectAsState(initial = emptyList())
     val local by runtime.identity.localAccount.collectAsState(initial = null)
     val localId = local?.accountId
@@ -279,19 +273,13 @@ private fun ShellContent(
         remember(allItems, selectedId) { allItems.firstOrNull { it.openable && it.details.roomId == selectedId } }
     val selected = selectedItem?.details?.roomId
     // A room of a space is muted or hidden, never left, and holds no calls but its own voice room's.
-    val selectedSpaceRoom =
-        remember(spaceRooms, selected) { spaceRooms.firstOrNull { it.item.details.roomId == selected } }
-    val selectedSpace = remember(spaces, selectedSpaceRoom) {
-        selectedSpaceRoom?.let { room -> spaces.firstOrNull { it.details.spaceId == room.spaceId } }
-    }
+    val selectedSpaceId = selectedItem?.details?.spaceId
+    val selectedSpace =
+        remember(spaces, selectedSpaceId) { spaces.firstOrNull { it.details.spaceId == selectedSpaceId } }
+    val inSpace = selectedSpaceId != null
     val spaceRoles = remember(selectedSpace) { selectedSpace?.let { SpaceRoles.custom(it.details) }.orEmpty() }
     val nameColours = remember(selectedSpace) { selectedSpace?.let { SpaceRoles.nameColours(it.details) }.orEmpty() }
-    val selectedSpaceId = selectedSpace?.details?.spaceId
-    val access = remember(selectedItem, selectedSpaceRoom) {
-        selectedSpaceRoom?.access
-            ?: selectedItem?.let { roomAccess(it.details.accessBits, archived = false) }
-            ?: RoomAccess.READ_ONLY
-    }
+    val access = selectedItem?.access ?: RoomAccess.NONE_SELECTED
     val mentionMembers = remember(selectedItem, names, unknownUser) {
         selectedItem?.details?.members.orEmpty().filter { it.status == RoomMemberStatus.ACTIVE }
             .map { MentionCandidate(it.accountId, names[it.accountId] ?: unknownUser) }
@@ -702,7 +690,7 @@ private fun ShellContent(
                                         onOpenPinned = { togglePanel(SidePanelKind.Pinned) },
                                         onOpenMembers = { togglePanel(SidePanelKind.Members) },
                                         onOpenSearch = { togglePanel(SidePanelKind.Search) },
-                                        onLeave = if (selectedSpaceRoom == null) {
+                                        onLeave = if (!inSpace) {
                                             { dialog = ShellDialog.LeaveRoom(roomId) }
                                         } else {
                                             null
@@ -774,12 +762,12 @@ private fun ShellContent(
                                         } else {
                                             null
                                         },
-                                        onStartCall = if (voice && selectedSpaceRoom == null && roomType == RoomType.TEXT_CHANNEL && currentCall?.roomId != roomId) {
+                                        onStartCall = if (voice && !inSpace && roomType == RoomType.TEXT_CHANNEL && currentCall?.roomId != roomId) {
                                             { calls.join(roomId) }
                                         } else {
                                             null
                                         },
-                                        callLines = voice && selectedSpaceRoom == null && roomType == RoomType.TEXT_CHANNEL,
+                                        callLines = voice && !inSpace && roomType == RoomType.TEXT_CHANNEL,
                                         callLive = roomId in liveCalls,
                                         initialDraft = prefs.drafts[roomKey(roomId)] ?: "",
                                         modifier = Modifier.fillMaxSize(),

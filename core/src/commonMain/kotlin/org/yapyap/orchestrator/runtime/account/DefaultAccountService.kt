@@ -25,6 +25,7 @@ import org.yapyap.orchestrator.store.MetadataReader
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MediaEntry
 import org.yapyap.protocol.envelopes.MediaRef
@@ -162,7 +163,7 @@ internal class DefaultAccountService(
             releasePrepared(prepared)
             return refused(imported.refusal)
         }
-        val kept = metadata.mediaOf(MetadataSubject.Account(localIdentity.getLocalAccountId()))
+        val kept = metadata.mediaOf(MetadataSubject.Account(localIdentity.getLocalAccountId()), RoomId.GLOBAL)
             .filter { changes[it.key] == null || changes[it.key] == ProfileImageChange.Keep }
             .map { MediaEntry(it.key, it.ref) }
         val media = kept + (imported as ImageImport.Done).entries

@@ -139,6 +139,7 @@ fun ShellOverlays(
                 val accountNames = remember(accounts) { accounts.associate { it.accountId to it.displayName } }
                 ManageSpaceDialog(
                     details = space.details,
+                    rooms = space.rooms,
                     accountNames = accountNames,
                     saving = busy,
                     onDismiss = close,

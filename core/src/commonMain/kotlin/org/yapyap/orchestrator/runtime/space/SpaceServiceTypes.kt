@@ -7,7 +7,6 @@ import org.yapyap.protocol.RoleId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
-import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
 import kotlin.time.Instant
 
@@ -28,7 +27,7 @@ public data class SpaceDetails(
     /** The space's text metadata; `name` is among the keys. */
     val metadata: Map<String, String>,
     val members: List<SpaceMemberView>,
-    /** Linked rooms only: a broken link is not listed. */
+    /** The linked rooms in space order; a broken link is not listed. */
     val rooms: List<SpaceRoomView>,
 )
 
@@ -50,17 +49,12 @@ public data class SpaceRoleView(
     val roomBits: Map<RoomId, Set<AccessBit>>,
 )
 
-/** A linked room the local account is `ACTIVE` in. */
+/**
+ * A linked room the local account is `ACTIVE` in, as the space orders it. The room itself (name, type, access,
+ * archive) is a `RoomDetails` row of `RoomService.rooms`; this is only what the control room says about its place.
+ */
 public data class SpaceRoomView(
     val roomId: RoomId,
-    val name: String,
-    val type: RoomType,
-    /** The local account's effective bits in the room; the composer, reactions and pins follow them. */
-    val accessBits: Set<AccessBit>,
-    /** The bits the default role holds on the room, `READ` included when every member reads it. */
-    val defaultRoleBits: Set<AccessBit>,
-    /** True while the room is read-only for everyone: its own archive or the space's. */
-    val archived: Boolean,
     /** The room's text metadata (category, ordering, ...) as the control room set it. */
     val metadata: Map<String, String>,
 )

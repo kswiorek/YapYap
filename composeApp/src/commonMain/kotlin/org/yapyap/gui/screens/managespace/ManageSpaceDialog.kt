@@ -32,6 +32,7 @@ import org.yapyap.gui.components.ScrimOverlay
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapTextField
+import org.yapyap.gui.state.RoomListItem
 import org.yapyap.gui.state.SpaceDraft
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -57,7 +58,7 @@ import yapyap.composeapp.generated.resources.space_role_delete_title
 private val DESCRIPTION_HEIGHT = 96.dp
 
 /**
- * Manages a space on a local draft of [details], in the layout of the settings window: a nav of the overview and the
+ * Manages a space on a local draft of [details] (its [rooms] give the permission rows their names), in the layout of the settings window: a nav of the overview and the
  * roles ([ManageSpaceNav]) beside the pane of the selection (the overview's name and description, or a role's
  * settings, [RolePane]). Nothing is written until Save, which hands the draft to [onSave]; the unsaved-changes bar
  * under the panel appears while the draft differs from [details] as the dialog opened, with Reset (back to that
@@ -68,6 +69,7 @@ private val DESCRIPTION_HEIGHT = 96.dp
 @Composable
 fun ManageSpaceDialog(
     details: SpaceDetails,
+    rooms: List<RoomListItem>,
     accountNames: Map<AccountId, String>,
     saving: Boolean,
     onDismiss: () -> Unit,
@@ -124,7 +126,7 @@ fun ManageSpaceDialog(
                             ManageSelection.Overview -> OverviewPane(draft, { draft = it }, enabled = !saving)
 
                             is ManageSelection.Role -> draft.role(current.roleId)?.let { role ->
-                                RolePane(role, draft, { draft = it }, accountNames, !saving) { deleting = it }
+                                RolePane(role, draft, { draft = it }, rooms, accountNames, !saving) { deleting = it }
                             }
                         }
                     }

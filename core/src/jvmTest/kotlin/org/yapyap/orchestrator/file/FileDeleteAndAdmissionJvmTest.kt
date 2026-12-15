@@ -43,6 +43,7 @@ import org.yapyap.routing.file.port.FileOfferVerdict
 import org.yapyap.routing.file.port.FileReceiveEnd
 import org.yapyap.routing.file.port.FileRefusalReason
 import org.yapyap.testfixtures.FakeClock
+import org.yapyap.testfixtures.FakeLocalIdentity
 import org.yapyap.testfixtures.FakeMetadataRepository
 import org.yapyap.testfixtures.NoopFileCarrier
 import org.yapyap.testfixtures.TestFileIds
@@ -138,6 +139,8 @@ class FileDeleteAndAdmissionJvmTest {
             receiveEvents = engine.receiveEvents,
             config = configFlow,
             media = media,
+            rooms = FakeRoomRepository(),
+            localIdentity = FakeLocalIdentity(AccountId("local")),
             mediaChanges = emptyFlow(),
             mediaMaxBytes = MutableStateFlow(Long.MAX_VALUE),
             clock = clock,

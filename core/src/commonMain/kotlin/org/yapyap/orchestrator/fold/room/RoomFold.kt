@@ -26,9 +26,6 @@ import org.yapyap.protocol.envelopes.hasMediaShapeProblems
  * adapter feeds the filtered order only. Same stored set folds identically everywhere.
  */
 
-/** The bits beyond `READ`: what default bits, extra bits and the archive act on. */
-private val GRANTABLE_BITS: Set<AccessBit> = setOf(AccessBit.WRITE, AccessBit.REACT, AccessBit.PIN)
-
 /** Room types a catalog link may declare (an unknown type decodes to `UNSUPPORTED` and is kept, R19). */
 private val LINKABLE_TYPES: Set<RoomType> = setOf(RoomType.TEXT_CHANNEL, RoomType.VOICE_CHANNEL, RoomType.UNSUPPORTED)
 
@@ -233,7 +230,7 @@ private class RoomFoldWalk(
                 SettingKeys.ARCHIVED -> archived = parseArchived(entry.value)
             }
         }
-        for (bit in GRANTABLE_BITS) recordWrite(AccessKey.DefaultBit(bit), id, bit in defaultBits)
+        for (bit in AccessBit.GRANTABLE) recordWrite(AccessKey.DefaultBit(bit), id, bit in defaultBits)
         recordWrite(AccessKey.JoinPolicyOpen, id, joinPolicy == JoinPolicy.OPEN)
         recordWrite(AccessKey.NotArchived, id, !archived)
     }
@@ -421,7 +418,7 @@ private class RoomFoldWalk(
         val wanted = event.extraBits.known
         var extra = current.extraBits
         var touched = false
-        for (bit in GRANTABLE_BITS) {
+        for (bit in AccessBit.GRANTABLE) {
             val grant = applyValue(AccessKey.ExtraBit(target, bit), node.id, bit in wanted) ?: continue
             extra = if (grant) extra + bit else extra - bit
             touched = true
@@ -439,7 +436,7 @@ private class RoomFoldWalk(
                 val wanted = parseDefaultBits(event.value)
                 var bits = defaultBits
                 var touched = false
-                for (bit in GRANTABLE_BITS) {
+                for (bit in AccessBit.GRANTABLE) {
                     val grant = applyValue(AccessKey.DefaultBit(bit), id, bit in wanted) ?: continue
                     bits = if (grant) bits + bit else bits - bit
                     touched = true
@@ -643,7 +640,7 @@ private class RoomFoldWalk(
             val member = members[account] ?: continue
             val bits = effectiveBits(member)
             if (bits == member.accessBits) continue
-            for (bit in GRANTABLE_BITS) {
+            for (bit in AccessBit.GRANTABLE) {
                 val had = bit in member.accessBits
                 val has = bit in bits
                 if (had && !has) boundaries[account to bit] = id
@@ -655,9 +652,12 @@ private class RoomFoldWalk(
 
     private fun effectiveBits(member: FoldRoomMember): Set<AccessBit> {
         if (member.status != RoomMemberStatus.ACTIVE) return emptySet()
-        val granted = if (member.role == RoomMemberRole.MEMBER) defaultBits + member.extraBits else GRANTABLE_BITS
-        // An archived ordinary room is read-only for everyone; a control room's archive masks nothing (§C.6).
-        val masked = if (archived && !isControlRoom) emptySet() else granted
+        // A control room carries no content (§C.3): everyone, admins and the owner included, only reads it; its
+        // structure is governed by effectiveAdmin and the owner, not by bits. Its archive masks nothing (§C.6).
+        if (isControlRoom) return setOf(AccessBit.READ)
+        val granted = if (member.role == RoomMemberRole.MEMBER) defaultBits + member.extraBits else AccessBit.GRANTABLE
+        // An archived ordinary room is read-only for everyone.
+        val masked = if (archived) emptySet() else granted
         return setOf(AccessBit.READ) + masked
     }
 
@@ -816,7 +816,7 @@ private class SpaceBuilder {
 
 /** `defaultBits`: the hex bit string; a missing or unparseable value grants nothing (R19). `READ` is membership, never a default bit. */
 private fun parseDefaultBits(value: String?): Set<AccessBit> =
-    value?.let(AccessBits::fromHex)?.known.orEmpty() intersect GRANTABLE_BITS
+    value?.let(AccessBits::fromHex)?.known.orEmpty() intersect AccessBit.GRANTABLE
 
 /** `joinPolicy`: only `"open"` opens; anything else is closed (R19). */
 private fun parseJoinPolicy(value: String?): JoinPolicy =

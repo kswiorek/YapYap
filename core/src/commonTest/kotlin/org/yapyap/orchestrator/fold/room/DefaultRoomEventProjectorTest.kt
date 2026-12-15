@@ -834,19 +834,6 @@ class DefaultRoomEventProjectorTest {
         assertNull(h.roomRepo.rooms[room]?.takeIf { it.type != RoomType.UNKNOWN })
     }
 
-    @Test
-    fun publishControlJoin_pushesTheNodeToTheCandidates() = runTest {
-        val h = Harness()
-        h.known(ROwner, RAdmin, RMember)
-        val space = SpaceId(RoomId(Uuid.random()))
-        h.roomRepo.ensureRoomExists(space.roomId, RoomType.UNKNOWN, "")
-        val parents = listOf(MessageId(Uuid.random()))
-
-        val id = h.projector.publishControlJoin(space, parents, setOf(RAdmin))
-
-        assertEquals(setOf(RAdmin), h.router.sent.filter { it.second.messageId == id }.map { it.first }.toSet())
-    }
-
     private fun avatar(name: String) = MediaEntry(
         MetadataBounds.AVATAR_KEY,
         MediaRef(fileIdOfName(name), "image/png", 10, null),
@@ -893,15 +880,15 @@ class DefaultRoomEventProjectorTest {
         assertEquals(mapOf(linked to RoomType.TEXT_CHANNEL), h.spaceRepo.catalogs.getValue(spaceId).links)
         assertEquals(
             setOf("name", "topic"),
-            h.metadataRepo.entriesOf(MetadataSubject.Space(spaceId)).map { it.key }.toSet(),
+            h.metadataRepo.entriesOf(MetadataSubject.Space(spaceId), space).map { it.key }.toSet(),
         )
-        val spaceMedia = h.metadataRepo.mediaOf(MetadataSubject.Space(spaceId)).single()
+        val spaceMedia = h.metadataRepo.mediaOf(MetadataSubject.Space(spaceId), space).single()
         assertEquals(space, spaceMedia.scopeRoom)
         assertEquals(
             listOf(MetadataEntry("name", "general")),
-            h.metadataRepo.entriesOf(MetadataSubject.Room(linked)),
+            h.metadataRepo.entriesOf(MetadataSubject.Room(linked), space),
         )
-        assertEquals(space, h.metadataRepo.mediaOf(MetadataSubject.Room(linked)).single().scopeRoom)
+        assertEquals(space, h.metadataRepo.mediaOf(MetadataSubject.Room(linked), space).single().scopeRoom)
         // The boot baseline is silent.
         assertEquals(
             listOf<RoomStateChange>(RoomStateChange.RoomCommitted(space, "space", RoomType.SPACE_CONTROL)),
@@ -911,7 +898,7 @@ class DefaultRoomEventProjectorTest {
         // A later metadata publish changes the space.
         h.seen.clear()
         h.projector.publishSpaceMetadata(spaceId, listOf(MetadataEntry("topic", null)), emptyList())
-        assertEquals(listOf("name"), h.metadataRepo.entriesOf(MetadataSubject.Space(spaceId)).map { it.key })
+        assertEquals(listOf("name"), h.metadataRepo.entriesOf(MetadataSubject.Space(spaceId), space).map { it.key })
         assertTrue(h.seen.contains(RoomStateChange.SpaceChanged(spaceId)))
     }
 
@@ -944,7 +931,7 @@ class DefaultRoomEventProjectorTest {
         assertEquals(mapOf(ROwner to setOf(role)), catalog.assignments)
         assertEquals(
             listOf(MetadataEntry(MetadataBounds.NAME_KEY, "Staff")),
-            h.metadataRepo.entriesOf(MetadataSubject.Role(role)),
+            h.metadataRepo.entriesOf(MetadataSubject.Role(role), space),
         )
 
         h.projector.publishRoleDeleted(spaceId, role)
@@ -952,7 +939,7 @@ class DefaultRoomEventProjectorTest {
         val after = h.spaceRepo.catalogs.getValue(spaceId)
         assertEquals(emptyList(), after.roles)
         assertEquals(emptyMap(), after.assignments)
-        assertEquals(emptyList(), h.metadataRepo.entriesOf(MetadataSubject.Role(role)))
+        assertEquals(emptyList(), h.metadataRepo.entriesOf(MetadataSubject.Role(role), space))
     }
 
     @Test

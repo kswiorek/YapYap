@@ -36,15 +36,33 @@ internal class SpaceViewReader(
         )
 
     /**
-     * True when [room] belongs to a space by the link rule. A room that only claims a space in its genesis, with no
-     * committed control room, catalog entry or matching owner, is standalone.
+     * The [RoomPolicy] of [room]. A room that only claims a space in its genesis, with no committed control room,
+     * catalog entry or matching owner, is not linked; the control view is loaded once for the whole answer.
      */
-    suspend fun isLinked(room: Room): Boolean {
-        val spaceId = room.spaceId ?: return false
-        val control = control(spaceId) ?: return false
-        return SpaceDesiredState.linkedRooms(control, listOf(RoomView(room, membersOf(room.roomId)))).isNotEmpty()
+    suspend fun policyOf(room: Room): RoomPolicy =
+        policyOf(room, room.spaceId?.takeIf { room.type != RoomType.SPACE_CONTROL }?.let { control(it) })
+
+    /**
+     * The [RoomPolicy] of [room] against the already loaded [control] of the space it claims (null when it claims
+     * none or the control room is not committed here): a caller answering for many rooms loads each control view once.
+     */
+    suspend fun policyOf(room: Room, control: ControlView?): RoomPolicy {
+        val isControlRoom = room.type == RoomType.SPACE_CONTROL
+        val claimed = control?.takeIf { !isControlRoom && it.spaceId == room.spaceId }
+        val isLinked = claimed != null &&
+                SpaceDesiredState.linkedRooms(claimed, listOf(RoomView(room, membersOf(room.roomId)))).isNotEmpty()
+        return RoomPolicy(
+            isControlRoom = isControlRoom,
+            isLinked = isLinked,
+            isStandalone = !isControlRoom && !isLinked && (room.spaceId == null || claimed != null),
+            holdsCalls = room.type in CALL_ROOM_TYPES && !(room.type == RoomType.TEXT_CHANNEL && isLinked),
+        )
     }
 
     private suspend fun membersOf(roomId: RoomId) =
         roomRepository.memberStatusesOfRoom(roomId).associateBy { it.accountId }
+
+    private companion object {
+        val CALL_ROOM_TYPES = setOf(RoomType.TEXT_CHANNEL, RoomType.VOICE_CHANNEL)
+    }
 }

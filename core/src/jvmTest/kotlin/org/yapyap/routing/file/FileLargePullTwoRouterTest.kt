@@ -92,6 +92,7 @@ import org.yapyap.routing.store.DefaultFileSealStore
 import org.yapyap.routing.store.DefaultFileTransferStore
 import org.yapyap.routing.store.OutboxTag
 import org.yapyap.testfixtures.FakeClock
+import org.yapyap.testfixtures.FakeLocalIdentity
 import org.yapyap.testfixtures.FakeMetadataRepository
 import org.yapyap.testfixtures.InMemoryOneTimePreKeyStore
 import org.yapyap.testfixtures.InMemoryPeerOneTimePreKeyStore
@@ -297,6 +298,8 @@ class FileLargePullTwoRouterTest {
             receiveEvents = engine.receiveEvents,
             config = config,
             media = FakeMetadataRepository(),
+            rooms = rooms,
+            localIdentity = FakeLocalIdentity(AccountId("local")),
             mediaChanges = emptyFlow(),
             mediaMaxBytes = MutableStateFlow(Long.MAX_VALUE),
             clock = clock,

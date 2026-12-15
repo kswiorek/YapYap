@@ -2726,10 +2726,10 @@ class DefaultGlobalEventProjectorTest {
 
         val subject = MetadataSubject.Account(h.account.accountId)
         assertEquals("Ada L.", h.identityRepo.getAccountIdentity(h.account.accountId)?.displayName)
-        assertEquals(listOf(MetadataEntry("bio", "hello")), h.metadata.entriesOf(subject))
+        assertEquals(listOf(MetadataEntry("bio", "hello")), h.metadata.entriesOf(subject, RoomId.GLOBAL))
         assertEquals(
             listOf(StoredMediaRef(subject, RoomId.GLOBAL, "avatar", avatarRef())),
-            h.metadata.mediaOf(subject),
+            h.metadata.mediaOf(subject, RoomId.GLOBAL),
         )
     }
 
@@ -2752,7 +2752,7 @@ class DefaultGlobalEventProjectorTest {
 
         assertEquals(
             listOf(MetadataEntry("b", "short")),
-            h.metadata.entriesOf(MetadataSubject.Account(h.account.accountId)),
+            h.metadata.entriesOf(MetadataSubject.Account(h.account.accountId), RoomId.GLOBAL),
         )
     }
 
@@ -2765,8 +2765,8 @@ class DefaultGlobalEventProjectorTest {
 
         val subject = MetadataSubject.Account(h.account.accountId)
         assertEquals(h.account.displayName, h.identityRepo.getAccountIdentity(h.account.accountId)?.displayName)
-        assertTrue(h.metadata.entriesOf(subject).isEmpty())
-        assertTrue(h.metadata.mediaOf(subject).isEmpty())
+        assertTrue(h.metadata.entriesOf(subject, RoomId.GLOBAL).isEmpty())
+        assertTrue(h.metadata.mediaOf(subject, RoomId.GLOBAL).isEmpty())
         assertTrue(h.seen.none { it is IdentityStateChange.AccountMetadataChanged })
     }
 
@@ -2834,7 +2834,7 @@ class DefaultGlobalEventProjectorTest {
         h.publishMetadata(listOf(MetadataEntry("name", "Ada"), MetadataEntry("a", "x".repeat(40))))
         runCurrent()
         val subject = MetadataSubject.Account(h.account.accountId)
-        assertTrue(h.metadata.entriesOf(subject).isEmpty())
+        assertTrue(h.metadata.entriesOf(subject, RoomId.GLOBAL).isEmpty())
         h.seen.clear()
 
         h.config.value = OrchestratorConfig(metadataBudgetBytes = 100)
@@ -2844,7 +2844,7 @@ class DefaultGlobalEventProjectorTest {
         h.projector.publishSetSignedPreKey(rotated)
         runCurrent()
 
-        assertEquals(listOf(MetadataEntry("a", "x".repeat(40))), h.metadata.entriesOf(subject))
+        assertEquals(listOf(MetadataEntry("a", "x".repeat(40))), h.metadata.entriesOf(subject, RoomId.GLOBAL))
         assertEquals(
             listOf(IdentityStateChange.AccountMetadataChanged(h.account.accountId)),
             h.seen.filterIsInstance<IdentityStateChange.AccountMetadataChanged>(),

@@ -29,8 +29,8 @@ import kotlin.uuid.Uuid
 
 internal enum class Write {
     SPACE_CREATED, ROOM_CREATED, MEMBER_ADD, MEMBER_REMOVE, ADD_ADMIN, REMOVE_ADMIN, MEMBER_INVITE, MEMBER_BAN,
-    MEMBER_UNBAN, SETTING, MEMBER_JOIN, CONTROL_JOIN, SPACE_METADATA, SPACE_ROOM_LINK, SPACE_ROOM_ACCESS, SPACE_ROOM_SETTING,
-    SPACE_ROOM_METADATA, ROLE_CREATED, ROLE_METADATA, ROLE_ASSIGN, ROLE_UNASSIGN, ROLE_DELETED,
+    MEMBER_UNBAN, SETTING, MEMBER_JOIN, SPACE_METADATA, SPACE_ROOM_LINK, SPACE_ROOM_ACCESS, SPACE_ROOM_SETTING, SPACE_ROOM_METADATA,
+    ROLE_CREATED, ROLE_METADATA, ROLE_ASSIGN, ROLE_UNASSIGN, ROLE_DELETED,
 }
 
 /** One publish the service made: what, where, to whom, citing which control node, and the id it got back. */
@@ -134,21 +134,18 @@ internal class RecordingSpaceProjector(
     override suspend fun publishSetting(roomId: RoomId, setting: SettingEntry, cause: MessageId?) =
         record(Write.SETTING, roomId, cause = cause, detail = setting)
 
-    override suspend fun publishMemberJoin(roomId: RoomId, parents: List<MessageId>, candidates: Set<AccountId>) =
-        record(Write.MEMBER_JOIN, roomId, detail = parents to candidates)
-
-    /** Recorded like every write, and stored as the real `MemberJoin` the service reads back as outstanding. */
-    override suspend fun publishControlJoin(
-        spaceId: SpaceId,
+    /** Recorded like every write, and stored as the real orphan `MemberJoin` the service reads back as outstanding. */
+    override suspend fun publishMemberJoin(
+        roomId: RoomId,
         parents: List<MessageId>,
-        candidates: Set<AccountId>
+        candidates: Set<AccountId>,
     ): MessageId {
-        if (failOn == Write.CONTROL_JOIN) throw DagException.FrontierUnavailable(spaceId.roomId)
+        if (failOn == Write.MEMBER_JOIN) throw DagException.FrontierUnavailable(roomId)
         val id = MessageId(Uuid.random())
         messages.insert(
             DagPayload.RoomEvent(
                 messageId = id,
-                roomId = spaceId.roomId,
+                roomId = roomId,
                 senderAccountId = author,
                 authorDeviceId = PeerId("space-device"),
                 prevIds = parents,
@@ -159,7 +156,7 @@ internal class RecordingSpaceProjector(
             ancestryComplete = false,
             verificationState = VerificationState.VERIFIED,
         )
-        val written = Written(Write.CONTROL_JOIN, spaceId.roomId, null, null, id, parents to candidates)
+        val written = Written(Write.MEMBER_JOIN, roomId, null, null, id, parents to candidates)
         journal += written
         afterWrite(written)
         return id

@@ -3,7 +3,9 @@ import org.yapyap.protocol.FileId;
 import org.yapyap.protocol.RoomId;
 
 -- Account and space metadata (docs/spaces/spaces.md module A): free-text entries and the media
--- they point at, owned by the orchestrator. Rows are written as a whole replace per subject.
+-- they point at, owned by the orchestrator. Rows are written as a whole replace per (subject, scope room); the
+-- scope room (GLOBAL, a standalone room, or a space's control room) is part of the identity, so one scope's
+-- writers can never overwrite another's rows for the same subject id.
 -- Entry rows never store a null value: the caller merges diffs and drops removals first.
 CREATE TABLE metadata_entries (
     subject_kind TEXT AS MetadataSubjectKind NOT NULL,
@@ -11,7 +13,7 @@ CREATE TABLE metadata_entries (
     scope_room_id TEXT AS RoomId NOT NULL,
     entry_key TEXT NOT NULL,
     entry_value TEXT NOT NULL,
-    PRIMARY KEY (subject_kind, subject_id, entry_key)
+    PRIMARY KEY (subject_kind, subject_id, scope_room_id, entry_key)
 );
 
 CREATE TABLE media_refs (
@@ -24,13 +26,13 @@ CREATE TABLE media_refs (
     total_bytes INTEGER NOT NULL,
     pixel_width INTEGER,
     pixel_height INTEGER,
-    PRIMARY KEY (subject_kind, subject_id, media_key)
+    PRIMARY KEY (subject_kind, subject_id, scope_room_id, media_key)
 );
 
 CREATE INDEX media_refs_file_idx ON media_refs(file_id);
 
 deleteEntriesOf:
-DELETE FROM metadata_entries WHERE subject_kind = ? AND subject_id = ?;
+DELETE FROM metadata_entries WHERE subject_kind = ? AND subject_id = ? AND scope_room_id = ?;
 
 insertEntry:
 INSERT INTO metadata_entries (subject_kind, subject_id, scope_room_id, entry_key, entry_value)
@@ -38,11 +40,11 @@ VALUES (?, ?, ?, ?, ?);
 
 selectEntriesOf:
 SELECT entry_key, entry_value FROM metadata_entries
-WHERE subject_kind = ? AND subject_id = ?
+WHERE subject_kind = ? AND subject_id = ? AND scope_room_id = ?
 ORDER BY entry_key;
 
 deleteMediaOf:
-DELETE FROM media_refs WHERE subject_kind = ? AND subject_id = ?;
+DELETE FROM media_refs WHERE subject_kind = ? AND subject_id = ? AND scope_room_id = ?;
 
 insertMedia:
 INSERT INTO media_refs (
@@ -50,12 +52,12 @@ INSERT INTO media_refs (
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 selectMediaOf:
-SELECT * FROM media_refs WHERE subject_kind = ? AND subject_id = ? ORDER BY media_key;
+SELECT * FROM media_refs WHERE subject_kind = ? AND subject_id = ? AND scope_room_id = ? ORDER BY media_key;
 
 -- Every subject (and its scope room) that names the file.
 selectMediaByFile:
 SELECT * FROM media_refs WHERE file_id = ?;
 
--- The media every device pushes eagerly (the hot keys), across all subjects.
+-- The media every device pushes eagerly (the hot keys), across all subjects and scopes (the caller filters by entitlement).
 selectHotMedia:
 SELECT * FROM media_refs WHERE media_key IN ?;

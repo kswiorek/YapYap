@@ -17,10 +17,10 @@ import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.PaneTitle
 import org.yapyap.gui.components.YapSwitch
 import org.yapyap.gui.state.RoleDraft
+import org.yapyap.gui.state.RoomListItem
 import org.yapyap.gui.state.SpaceDraft
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
-import org.yapyap.orchestrator.runtime.space.SpaceRoomView
 import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.RoomType
 import yapyap.composeapp.generated.resources.Res
@@ -41,16 +41,16 @@ import yapyap.composeapp.generated.resources.space_role_no_rooms
 private val COLUMN_WIDTH = 72.dp
 
 /** A switch column: the [bit] it sets, its always-visible [header] and the longer [tooltip] of its switches. */
-private class AccessColumn(val bit: AccessBit, val header: StringResource, val tooltip: StringResource)
+internal class AccessColumn(val bit: AccessBit, val header: StringResource, val tooltip: StringResource)
 
-private val TEXT_COLUMNS = listOf(
+internal val TEXT_COLUMNS = listOf(
     AccessColumn(AccessBit.READ, Res.string.space_access_see, Res.string.create_space_room_visible),
     AccessColumn(AccessBit.WRITE, Res.string.space_access_write, Res.string.create_space_room_write),
     AccessColumn(AccessBit.REACT, Res.string.space_access_react, Res.string.create_space_room_react),
     AccessColumn(AccessBit.PIN, Res.string.space_access_pin, Res.string.create_space_room_pin),
 )
 
-private val VOICE_COLUMNS = listOf(
+internal val VOICE_COLUMNS = listOf(
     AccessColumn(AccessBit.READ, Res.string.space_access_listen, Res.string.create_space_room_visible),
     AccessColumn(AccessBit.WRITE, Res.string.space_access_speak, Res.string.create_space_room_speak),
 )
@@ -61,21 +61,26 @@ private val VOICE_COLUMNS = listOf(
  * The switches follow the See rule of [draft]: Write, React and Pin are off and disabled in a room nobody sees.
  */
 @Composable
-internal fun RoleAccessMatrix(role: RoleDraft, draft: SpaceDraft, onDraft: (SpaceDraft) -> Unit, enabled: Boolean) {
+internal fun RoleAccessMatrix(
+    role: RoleDraft,
+    draft: SpaceDraft,
+    onDraft: (SpaceDraft) -> Unit,
+    rooms: List<RoomListItem>,
+    enabled: Boolean,
+) {
     val colors = yapColors
-    val rooms = draft.baseline.rooms
     PaneTitle(stringResource(Res.string.manage_space_permissions))
     if (rooms.isEmpty()) {
         BasicText(stringResource(Res.string.space_role_no_rooms), style = yapType.bodySm.copy(color = colors.textMuted))
     }
-    val (voice, text) = rooms.partition { it.type == RoomType.VOICE_CHANNEL }
+    val (voice, text) = rooms.partition { it.details.type == RoomType.VOICE_CHANNEL }
     AccessGroup(text, TEXT_COLUMNS, role, draft, onDraft, enabled)
     AccessGroup(voice, VOICE_COLUMNS, role, draft, onDraft, enabled)
 }
 
 @Composable
 private fun AccessGroup(
-    rooms: List<SpaceRoomView>,
+    rooms: List<RoomListItem>,
     columns: List<AccessColumn>,
     role: RoleDraft,
     draft: SpaceDraft,
@@ -100,7 +105,7 @@ private fun AccessGroup(
         rooms.forEach { room ->
             Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                 BasicText(
-                    room.name,
+                    room.title,
                     style = yapType.bodyMdMedium.copy(color = colors.textDefault),
                     modifier = Modifier.weight(1f).padding(end = 8.dp),
                     maxLines = 1,
@@ -109,18 +114,18 @@ private fun AccessGroup(
                 columns.forEach { column ->
                     Box(Modifier.width(COLUMN_WIDTH), contentAlignment = Alignment.Center) {
                         YapSwitch(
-                            checked = column.bit in role.bits(room.roomId),
+                            checked = column.bit in role.bits(room.details.roomId),
                             onCheckedChange = { on ->
                                 onDraft(
                                     draft.withBit(
                                         role.roleId,
-                                        room.roomId,
+                                        room.details.roomId,
                                         column.bit,
                                         on
                                     )
                                 )
                             },
-                            enabled = enabled && draft.bitEnabled(role.roleId, room.roomId, column.bit),
+                            enabled = enabled && draft.bitEnabled(role.roleId, room.details.roomId, column.bit),
                             label = stringResource(column.tooltip),
                         )
                     }
