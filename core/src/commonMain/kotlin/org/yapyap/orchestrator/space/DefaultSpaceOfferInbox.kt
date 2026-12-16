@@ -20,6 +20,7 @@ import org.yapyap.orchestrator.store.SpaceRepository
 import org.yapyap.orchestrator.store.StoredSpaceOffer
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.IdentityStatus
+import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.SpaceId
 import org.yapyap.protocol.envelopes.SpaceOfferPayload
@@ -68,6 +69,10 @@ internal class DefaultSpaceOfferInbox(
         if (job == null) return SpaceOfferVerdict.NotReady
         if (identity.getAccountStatus(fromAccount) != IdentityStatus.ACTIVE) {
             ignore(offer, fromAccount, "Dropped a space offer from an unknown or banned account")
+            return SpaceOfferVerdict.Processed
+        }
+        if (offer.spaceId.roomId == RoomId.GLOBAL) {
+            ignore(offer, fromAccount, "Dropped a space offer naming GLOBAL as the space")
             return SpaceOfferVerdict.Processed
         }
         val local = localIdentity.getLocalAccountId()

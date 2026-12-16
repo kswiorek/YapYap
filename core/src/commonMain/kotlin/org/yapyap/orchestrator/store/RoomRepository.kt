@@ -128,9 +128,6 @@ internal interface RoomRepository {
     /** The `rooms` row, or null when the room is unknown locally. */
     suspend fun roomOf(roomId: RoomId): Room?
 
-    /** The room's non-`READ` access boundaries: the node that revoked each (account, bit). */
-    suspend fun boundariesOf(roomId: RoomId): Map<Pair<AccountId, AccessBit>, MessageId>
-
     /** Rooms whose genesis names [spaceId] (the claim, before the link rule). */
     suspend fun roomsOfSpace(spaceId: SpaceId): List<Room>
 
@@ -300,13 +297,6 @@ internal class DefaultRoomRepository(
         }
     }
 
-    override suspend fun boundariesOf(roomId: RoomId): Map<Pair<AccountId, AccessBit>, MessageId> =
-        withContext(dbDispatcher) {
-            database.roomQueries.selectBoundariesOfRoom(roomId).executeAsList().associate {
-                (it.account_id to accessBitOf(it.bit.toInt())) to it.boundary_node_id
-            }
-        }
-
     override suspend fun roomsOfSpace(spaceId: SpaceId): List<Room> =
         withContext(dbDispatcher) {
             database.roomQueries.selectRoomsOfSpace(spaceId).executeAsList().map(::roomFrom)
@@ -342,8 +332,4 @@ internal class DefaultRoomRepository(
             cause = row.settings_cause_node_id,
         ),
     )
-
-    private fun accessBitOf(index: Int): AccessBit =
-        AccessBit.entries.singleOrNull { it.index == index }
-            ?: error("room_access_boundaries row has unknown bit $index")
 }

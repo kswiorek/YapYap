@@ -53,7 +53,10 @@ import org.yapyap.gui.media.LightboxMedia
 import org.yapyap.gui.media.LocalOpenLightbox
 import org.yapyap.gui.media.LocalStreamWindows
 import org.yapyap.gui.media.LocalYapImageLoader
+import org.yapyap.gui.media.discardPreparedProfileImage
+import org.yapyap.gui.media.prepareProfileImage
 import org.yapyap.gui.media.yapImageLoader
+import org.yapyap.gui.platform.pickImage
 import org.yapyap.gui.mentions.LocalReferenceNames
 import org.yapyap.gui.mentions.ReferenceNames
 import org.yapyap.gui.platform.LocalPushToTalkHook
@@ -66,6 +69,8 @@ import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.gui.state.CallController
 import org.yapyap.gui.state.CallVideoKey
+import org.yapyap.gui.state.ImageSourceCache
+import org.yapyap.gui.state.LocalImageSources
 import org.yapyap.gui.state.LocalProfileImages
 import org.yapyap.gui.state.MarkController
 import org.yapyap.gui.state.MessageNotifier
@@ -142,6 +147,8 @@ fun MainShell(
     DisposableEffect(imageLoader) { onDispose { imageLoader.shutdown() } }
     val profileImages = remember(runtime) { ProfileCache(scope, runtime.identity, runtime.files) }
     LaunchedEffect(profileImages) { profileImages.start() }
+    val imageSources = remember(runtime) { ImageSourceCache(scope, runtime.files) }
+    LaunchedEffect(imageSources) { imageSources.start() }
     val embedPreviews = remember(http) { EmbedPreviews(http, Path(session.dataDirectory, "gui-cache")) }
     LaunchedEffect(embedPreviews) {
         val retention = session.prefsController.prefs.value.embeds.cacheRetentionDays.days
@@ -155,6 +162,7 @@ fun MainShell(
         LocalFilesController provides filesController,
         LocalYapImageLoader provides imageLoader,
         LocalProfileImages provides profileImages,
+        LocalImageSources provides imageSources,
         LocalEmbedPreviews provides embedPreviews,
         LocalUiPreferences provides session.prefsController,
         LocalOpenLightbox provides openLightbox,
@@ -180,9 +188,10 @@ private fun ShellContent(
     val roomsController = remember(runtime) { RoomsController(scope, runtime, session.prefsController) }
     LaunchedEffect(roomsController) { roomsController.start() }
     val spacesController = remember(runtime) {
-        SpacesController(scope, runtime, session.prefsController, roomsController.items) { text, kind ->
-            session.showToast(text, kind)
-        }
+        SpacesController(
+            scope, runtime, session.prefsController, roomsController.items,
+            ::pickImage, ::prepareProfileImage, ::discardPreparedProfileImage,
+        ) { text, kind -> session.showToast(text, kind) }
     }
     val notifier = remember(runtime) { MessageNotifier(scope, runtime, session, roomsController.items) }
     LaunchedEffect(notifier) { notifier.start() }
@@ -258,6 +267,7 @@ private fun ShellContent(
     val rail by spacesController.rail.collectAsState()
     val offers by spacesController.offers.collectAsState()
     val spacesBusy by spacesController.busy.collectAsState()
+    val handingOver by spacesController.handingOver.collectAsState()
     val accounts by runtime.identity.accounts.collectAsState(initial = emptyList())
     val local by runtime.identity.localAccount.collectAsState(initial = null)
     val localId = local?.accountId
@@ -573,6 +583,7 @@ private fun ShellContent(
             }
             Column(Modifier.fillMaxSize()) {
                 TransportBanner(transportStatus, directLinkStatus)
+                if (handingOver) HandoverBanner()
                 NewcomerStatusBanner(
                     state = newcomerState,
                     onShowCode = pendingInvite?.let { { showInvite = true } },
@@ -589,6 +600,7 @@ private fun ShellContent(
                             onMoveFolder = spacesController::moveFolder,
                             onStack = spacesController::stack,
                             onToggleFolder = spacesController::toggleFolder,
+                            onStyleFolder = spacesController::styleFolder,
                         ),
                         onHome = { openDestination(RailDestination.Home) },
                         inboxOpen = inboxOpen,
@@ -631,14 +643,32 @@ private fun ShellContent(
                                         space = openSpace,
                                         selectedId = selected,
                                         liveCallRooms = if (voice) liveCalls.keys else emptySet(),
+                                        busy = spacesBusy,
                                         state = spacesView,
                                         actions = SpacePaneActions(
                                             onSelect = ::select,
                                             onOpenProfile = { dialog = ShellDialog.SpaceProfile(it) },
                                             onInvite = { dialog = ShellDialog.InviteToSpace(it) },
+                                            onLeave = { dialog = ShellDialog.LeaveSpace(it) },
                                             onNewRoom = { dialog = ShellDialog.CreateSpaceRoom(it) },
                                             onToggleMuted = spacesController::toggleMuted,
                                             onToggleHidden = spacesController::toggleHidden,
+                                            onPlaceRoom = { roomId, slot, onSettled ->
+                                                spacesController.placeRoom(openSpace, roomId, slot, onSettled)
+                                            },
+                                            onMoveToCategory = { roomId, category, onDone ->
+                                                spacesController.moveRoomToCategory(openSpace, roomId, category, onDone)
+                                            },
+                                            onRenameCategory = { from, to, onDone ->
+                                                spacesController.renameCategory(openSpace, from, to, onDone)
+                                            },
+                                            onSetArchived = { roomId, archived ->
+                                                spacesController.setRoomArchived(
+                                                    openSpace.details.spaceId,
+                                                    roomId,
+                                                    archived,
+                                                )
+                                            },
                                         ),
                                     )
                                 } else {

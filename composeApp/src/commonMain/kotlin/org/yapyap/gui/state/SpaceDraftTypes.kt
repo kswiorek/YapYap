@@ -1,7 +1,9 @@
 package org.yapyap.gui.state
 
+import org.yapyap.orchestrator.runtime.account.ProfileImageChange
 import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.JoinPolicy
 import org.yapyap.protocol.RoleId
 import org.yapyap.protocol.RoomId
 
@@ -35,11 +37,15 @@ data class AccessChange(val roleId: RoleId, val roomId: RoomId, val bits: Set<Ac
 data class RoleHolding(val roleId: RoleId, val accountId: AccountId)
 
 /**
- * What saving a [SpaceDraft] writes, each list in the order of the calls: the space's own metadata, then the roles to
+ * What saving a [SpaceDraft] writes, each list in the order of the calls: the space's own metadata, its join policy, its pictures, then the roles to
  * create, their metadata updates, access changes, assignments and removals, and the roles to delete.
  */
 data class SpaceDiff(
     val space: Map<String, String?>,
+    /** The join policy to set; null when it stays. */
+    val joinPolicy: JoinPolicy?,
+    /** The pictures to replace or remove, by media key; a picture to keep is not listed. */
+    val media: Map<String, ProfileImageChange>,
     val created: List<RoleCreation>,
     val updated: List<RoleUpdate>,
     val access: List<AccessChange>,
@@ -48,6 +54,6 @@ data class SpaceDiff(
     val deleted: List<RoleId>,
 ) {
     val isEmpty: Boolean
-        get() = space.isEmpty() && created.isEmpty() && updated.isEmpty() && access.isEmpty() &&
+        get() = space.isEmpty() && joinPolicy == null && media.isEmpty() && created.isEmpty() && updated.isEmpty() && access.isEmpty() &&
                 assigned.isEmpty() && unassigned.isEmpty() && deleted.isEmpty()
 }

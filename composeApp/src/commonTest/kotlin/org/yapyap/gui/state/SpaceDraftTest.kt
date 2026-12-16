@@ -1,11 +1,18 @@
 package org.yapyap.gui.state
 
+import kotlinx.io.files.Path
+import org.yapyap.orchestrator.file.FileSource
+import org.yapyap.orchestrator.runtime.account.ProfileImageChange
+import org.yapyap.orchestrator.runtime.identity.ProfileImage
+import org.yapyap.orchestrator.runtime.message.PickedFile
 import org.yapyap.orchestrator.runtime.space.SpaceDetails
+import org.yapyap.orchestrator.runtime.space.SpaceMediaKeys
 import org.yapyap.orchestrator.runtime.space.SpaceMemberView
 import org.yapyap.orchestrator.runtime.space.SpaceRoleView
 import org.yapyap.orchestrator.runtime.space.SpaceRoomView
 import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.FileId
 import org.yapyap.protocol.JoinPolicy
 import org.yapyap.protocol.RoleId
 import org.yapyap.protocol.RoomId
@@ -40,6 +47,7 @@ class SpaceDraftTest {
         vararg custom: SpaceRoleView,
         members: List<SpaceMemberView> = emptyList(),
         metadata: Map<String, String> = emptyMap(),
+        media: Map<String, ProfileImage> = emptyMap(),
     ) = SpaceDetails(
         spaceId = SpaceId(RoomId(Uuid.random())),
         name = "Club",
@@ -49,6 +57,7 @@ class SpaceDraftTest {
         defaultRoleId = defaultId,
         roles = listOf(SpaceRoleView(defaultId, emptyMap(), defaultBits)) + custom,
         metadata = metadata,
+        media = media,
         members = members,
         rooms = listOf(
             SpaceRoomView(general, emptyMap()),
@@ -61,7 +70,7 @@ class SpaceDraftTest {
 
     @Test
     fun of_openedDraft_hasNoChanges() {
-        val mods = role("1", mapOf(general to see), mapOf(SpaceRoles.NAME to "Mods"))
+        val mods = role("1", mapOf(general to see), mapOf(SpaceMetadataKeys.NAME to "Mods"))
         val draft = SpaceDraft.of(details(custom = arrayOf(mods), members = listOf(member(bob, setOf(mods.roleId)))))
 
         assertFalse(draft.dirty)
@@ -98,7 +107,7 @@ class SpaceDraftTest {
 
     @Test
     fun diff_roleMetadata_listsOnlyChangedKeys() {
-        val mods = role("1", extra = mapOf(SpaceRoles.NAME to "Mods", SpaceRoles.COLOUR to "#E74C3C"))
+        val mods = role("1", extra = mapOf(SpaceMetadataKeys.NAME to "Mods", SpaceRoles.COLOUR to "#E74C3C"))
         val draft = SpaceDraft.of(details(custom = arrayOf(mods)))
 
         val update = draft.coloured(mods.roleId, null).hoisted(mods.roleId, true).diff().updated.single()
@@ -109,12 +118,12 @@ class SpaceDraftTest {
 
     @Test
     fun diff_blankRoleName_removesTheKey() {
-        val mods = role("1", extra = mapOf(SpaceRoles.NAME to "Mods"))
+        val mods = role("1", extra = mapOf(SpaceMetadataKeys.NAME to "Mods"))
         val draft = SpaceDraft.of(details(custom = arrayOf(mods)))
 
         val update = draft.renamed(mods.roleId, "  ").diff().updated.single()
 
-        assertEquals(mapOf<String, String?>(SpaceRoles.NAME to null), update.fields)
+        assertEquals(mapOf<String, String?>(SpaceMetadataKeys.NAME to null), update.fields)
     }
 
     @Test
@@ -122,7 +131,7 @@ class SpaceDraftTest {
         val update = SpaceDraft.of(details()).renamed(defaultId, "Everyone").diff().updated.single()
 
         assertEquals(defaultId, update.roleId)
-        assertEquals(mapOf<String, String?>(SpaceRoles.NAME to "Everyone"), update.fields)
+        assertEquals(mapOf<String, String?>(SpaceMetadataKeys.NAME to "Everyone"), update.fields)
     }
 
     @Test
@@ -170,7 +179,7 @@ class SpaceDraftTest {
 
         val creation = diff.created.single()
         assertEquals(created, creation.roleId)
-        assertEquals("Mods", creation.fields[SpaceRoles.NAME])
+        assertEquals("Mods", creation.fields[SpaceMetadataKeys.NAME])
         assertEquals("#3498DB", creation.fields[SpaceRoles.COLOUR])
         assertEquals("true", creation.fields[SpaceRoles.HOIST])
         assertTrue(creation.fields.getValue(SpaceRoles.ORDER) < "V")
@@ -306,10 +315,95 @@ class SpaceDraftTest {
         assertEquals(emptySet(), next.role(mods.roleId)!!.bits(general))
     }
 
+    private val oldIcon = ProfileImage(FileId("a".repeat(64)), "image/png", 10L, null)
+
+    private fun newPicture() = ProfileImageChange.Replace(
+        PickedFile("p.jpg", "image/jpeg", FileSource.LocalPath(Path("/tmp/p.jpg")), keepCopy = true),
+    )
+
+    @Test
+    fun diff_replacedPicture_isListedUnderItsKey() {
+        val change = newPicture()
+
+        val diff = SpaceDraft.of(details()).withMedia(SpaceMediaKeys.ICON, change).diff()
+
+        assertEquals(mapOf(SpaceMediaKeys.ICON to change), diff.media)
+        assertTrue(SpaceDraft.of(details()).withMedia(SpaceMediaKeys.ICON, change).dirty)
+    }
+
+    @Test
+    fun diff_removedPicture_isListedOnlyWhenTheSpaceHasIt() {
+        val has = SpaceDraft.of(details(media = mapOf(SpaceMediaKeys.ICON to oldIcon)))
+            .withMedia(SpaceMediaKeys.ICON, ProfileImageChange.Remove)
+        val hasNot = SpaceDraft.of(details()).withMedia(SpaceMediaKeys.ICON, ProfileImageChange.Remove)
+
+        assertEquals(mapOf(SpaceMediaKeys.ICON to ProfileImageChange.Remove), has.diff().media)
+        assertTrue(hasNot.diff().isEmpty)
+    }
+
+    @Test
+    fun diff_pictureKeptAgain_isNotDirty() {
+        val draft = SpaceDraft.of(details()).withMedia(SpaceMediaKeys.ICON, newPicture())
+            .withMedia(SpaceMediaKeys.ICON, ProfileImageChange.Keep)
+
+        assertFalse(draft.dirty)
+    }
+
+    @Test
+    fun rebased_picturesWritten_dropThemFromTheDraftAndTheRemovedOnesFromTheBaseline() {
+        val draft = SpaceDraft.of(details(media = mapOf(SpaceMediaKeys.BANNER to oldIcon)))
+            .withMedia(SpaceMediaKeys.ICON, newPicture())
+            .withMedia(SpaceMediaKeys.BANNER, ProfileImageChange.Remove)
+
+        val rebased = draft.rebased(draft.diff(), emptyMap())
+
+        assertTrue(rebased.diff().isEmpty)
+        assertEquals(emptyMap(), rebased.baseline.media)
+    }
+
+    @Test
+    fun rebased_iconWritten_keepsShowingTheWrittenFileWithoutBeingDirty() {
+        val change = newPicture()
+        val draft = SpaceDraft.of(details(media = mapOf(SpaceMediaKeys.ICON to oldIcon)))
+            .withMedia(SpaceMediaKeys.ICON, change)
+
+        val rebased = draft.rebased(draft.diff(), emptyMap())
+
+        assertEquals(mapOf(SpaceMediaKeys.ICON to change.file.source), rebased.writtenMedia)
+        assertFalse(rebased.dirty)
+        assertTrue(rebased.diff().media.isEmpty())
+    }
+
+    @Test
+    fun rebased_iconWrittenThenSavedAgain_writesNothingForIt() {
+        val draft = SpaceDraft.of(details()).withMedia(SpaceMediaKeys.ICON, newPicture())
+        val rebased = draft.rebased(draft.diff(), emptyMap()).withName("Renamed")
+
+        assertTrue(rebased.diff().media.isEmpty())
+        assertEquals(setOf(SpaceMetadataKeys.NAME), rebased.diff().space.keys)
+    }
+
+    @Test
+    fun rebased_writtenIconThenRemoved_isListedAsRemoval() {
+        val draft = SpaceDraft.of(details()).withMedia(SpaceMediaKeys.ICON, newPicture())
+        val rebased = draft.rebased(draft.diff(), emptyMap()).withMedia(SpaceMediaKeys.ICON, ProfileImageChange.Remove)
+
+        assertEquals(mapOf(SpaceMediaKeys.ICON to ProfileImageChange.Remove), rebased.diff().media)
+    }
+
+    @Test
+    fun reset_afterWrittenIcon_keepsTheWrittenFile() {
+        val draft = SpaceDraft.of(details()).withMedia(SpaceMediaKeys.ICON, newPicture())
+        val rebased = draft.rebased(draft.diff(), emptyMap()).withName("Renamed")
+
+        assertEquals(rebased.writtenMedia, rebased.reset().writtenMedia)
+        assertFalse(rebased.reset().dirty)
+    }
+
     @Test
     fun rebased_everythingWritten_leavesNothingToWrite() {
-        val mods = role("5", mapOf(general to see), mapOf(SpaceRoles.NAME to "Mods"))
-        val old = role("9", extra = mapOf(SpaceRoles.NAME to "Old"))
+        val mods = role("5", mapOf(general to see), mapOf(SpaceMetadataKeys.NAME to "Mods"))
+        val old = role("9", extra = mapOf(SpaceMetadataKeys.NAME to "Old"))
         val fresh = RoleId(Uuid.random())
         val members = listOf(member(bob, setOf(mods.roleId)), member(carol))
         val draft = SpaceDraft.of(details(custom = arrayOf(mods, old), members = members))
@@ -342,5 +436,32 @@ class SpaceDraftTest {
         assertTrue(rest.updated.isEmpty())
         assertEquals(listOf(AccessChange(real, general, see)), rest.access)
         assertEquals(listOf(RoleHolding(real, carol)), rest.assigned)
+    }
+
+    @Test
+    fun withJoinPolicy_changed_isTheOnlyDiffEntry() {
+        val draft = SpaceDraft.of(details()).withJoinPolicy(JoinPolicy.CLOSED)
+
+        assertTrue(draft.dirty)
+        assertEquals(JoinPolicy.CLOSED, draft.diff().joinPolicy)
+        assertTrue(draft.diff().space.isEmpty())
+    }
+
+    @Test
+    fun withJoinPolicy_backToTheBaseline_isNoChange() {
+        val draft = SpaceDraft.of(details()).withJoinPolicy(JoinPolicy.CLOSED).withJoinPolicy(JoinPolicy.OPEN)
+
+        assertFalse(draft.dirty)
+        assertEquals(null, draft.diff().joinPolicy)
+    }
+
+    @Test
+    fun rebased_joinPolicyWritten_movesTheBaselineAndLeavesNothingToWrite() {
+        val draft = SpaceDraft.of(details()).withJoinPolicy(JoinPolicy.CLOSED)
+
+        val rebased = draft.rebased(draft.diff(), emptyMap())
+
+        assertEquals(JoinPolicy.CLOSED, rebased.baseline.joinPolicy)
+        assertFalse(rebased.dirty)
     }
 }

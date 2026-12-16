@@ -57,9 +57,6 @@ internal interface SpaceRepository {
     /** The stored catalog of [spaceId]; an empty catalog when nothing is stored. */
     suspend fun catalogOf(spaceId: SpaceId): SpaceCatalog
 
-    /** The spaces whose catalog lists [roomId]. */
-    suspend fun spacesLinking(roomId: RoomId): List<SpaceId>
-
     /** Stores [offer], replacing an earlier offer of the same inviter for the same space. The writer is the space offer inbox. */
     suspend fun upsertOffer(offer: StoredSpaceOffer)
 
@@ -69,9 +66,6 @@ internal interface SpaceRepository {
     suspend fun offer(spaceId: SpaceId, inviter: AccountId): StoredSpaceOffer?
 
     suspend fun deleteOffer(spaceId: SpaceId, inviter: AccountId)
-
-    /** Drops every inviter's offer for [spaceId]. */
-    suspend fun deleteOffersOf(spaceId: SpaceId)
 
     /** Drops the offers received before [instant]; returns how many went. */
     suspend fun deleteOffersReceivedBefore(instant: Instant): Int
@@ -133,11 +127,6 @@ internal class DefaultSpaceRepository(
             )
         }
 
-    override suspend fun spacesLinking(roomId: RoomId): List<SpaceId> =
-        withContext(dbDispatcher) {
-            database.spaceQueries.selectSpacesLinking(roomId).executeAsList()
-        }
-
     override suspend fun upsertOffer(offer: StoredSpaceOffer) {
         withContext(dbDispatcher) {
             database.spaceQueries.upsertOffer(
@@ -164,10 +153,6 @@ internal class DefaultSpaceRepository(
 
     override suspend fun deleteOffer(spaceId: SpaceId, inviter: AccountId) {
         withContext(dbDispatcher) { database.spaceQueries.deleteOffer(spaceId, inviter) }
-    }
-
-    override suspend fun deleteOffersOf(spaceId: SpaceId) {
-        withContext(dbDispatcher) { database.spaceQueries.deleteOffersOfSpace(spaceId) }
     }
 
     override suspend fun deleteOffersReceivedBefore(instant: Instant): Int =

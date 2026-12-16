@@ -4,6 +4,7 @@ import org.yapyap.orchestrator.store.Room
 import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.JoinPolicy
+import org.yapyap.protocol.RoleId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 
@@ -42,7 +43,30 @@ internal object SpaceDesiredState {
      */
     fun desiredRoom(control: ControlView, room: Room): DesiredRoom {
         val roomId = room.roomId
-        val defaultAccess = control.catalog.access[roomId to control.defaultRoleId].orEmpty()
+        return desiredRoom(
+            control,
+            accessOf = { role -> control.catalog.access[roomId to role].orEmpty() },
+            archivedIntent = roomId in control.catalog.archivedRooms,
+        )
+    }
+
+    /**
+     * The desired state of a room about to be created: only the default role has access to it, [defaultRoleBits],
+     * and no archive intent exists yet. The room's genesis is this state's `ACTIVE` members, bans and settings.
+     */
+    fun desiredNewRoom(control: ControlView, defaultRoleBits: Set<AccessBit>): DesiredRoom =
+        desiredRoom(
+            control,
+            accessOf = { role -> if (role == control.defaultRoleId) defaultRoleBits else emptySet() },
+            archivedIntent = false,
+        )
+
+    private fun desiredRoom(
+        control: ControlView,
+        accessOf: (RoleId) -> Set<AccessBit>,
+        archivedIntent: Boolean,
+    ): DesiredRoom {
+        val defaultAccess = accessOf(control.defaultRoleId)
         val defaultReads = AccessBit.READ in defaultAccess
         val members = LinkedHashMap<AccountId, DesiredMember>()
         for ((account, row) in control.members) {
@@ -54,7 +78,7 @@ internal object SpaceDesiredState {
 
                     else -> {
                         val held = control.catalog.assignments[account].orEmpty()
-                        val roleBits = held.flatMapTo(HashSet()) { control.catalog.access[roomId to it].orEmpty() }
+                        val roleBits = held.flatMapTo(HashSet()) { accessOf(it) }
                         if (defaultReads || AccessBit.READ in roleBits) {
                             DesiredMember(
                                 RoomMemberStatus.ACTIVE,
@@ -80,11 +104,10 @@ internal object SpaceDesiredState {
         }
         val spaceOpen = control.settings.joinPolicy == JoinPolicy.OPEN
         return DesiredRoom(
-            roomId = roomId,
             members = members,
             defaultBits = defaultAccess intersect AccessBit.GRANTABLE,
             joinPolicy = if (spaceOpen && defaultReads) JoinPolicy.OPEN else JoinPolicy.CLOSED,
-            archived = roomId in control.catalog.archivedRooms || control.settings.archived,
+            archived = archivedIntent || control.settings.archived,
         )
     }
 
@@ -93,8 +116,8 @@ internal object SpaceDesiredState {
      * admin gets every correction; anyone else only its own join (pre-authorized by an invite or an
      * open policy in the room) and its own leave once it is out of the space ([localInSpace] false).
      * Narrowings come first. The room's owner is never removed or banned here: as a former space
-     * owner it hands the room over through its own leave, planned once the space owner is `ACTIVE` in the room
-     * (a handover to anyone else is ignored by the fold); until then an admin's `Add` of the space owner comes first.
+     * owner it hands the room over through its own leave to the space owner, who need not be in the room (only
+     * not banned there); the new owner's reconciler then re-adds it if it is still a space member.
      */
     fun corrections(
         desired: DesiredRoom,
@@ -180,14 +203,16 @@ internal object SpaceDesiredState {
         result: MutableList<RoomCorrection>,
     ) {
         val row = actual.members[local]
-        if (!localInSpace) {
-            if (row?.status == RoomMemberStatus.ACTIVE) {
-                if (row.role != RoomMemberRole.OWNER) {
-                    result += RoomCorrection.Leave(null)
-                } else if (actual.members[spaceOwner]?.status == RoomMemberStatus.ACTIVE) {
-                    result += RoomCorrection.Leave(spaceOwner)
-                }
+        if (row?.status == RoomMemberStatus.ACTIVE && row.role == RoomMemberRole.OWNER && local != spaceOwner) {
+            // The room belongs to the space owner: the handover backs up the one the leave wrote, whether or not the
+            // local account is still a space member (an admin of the new owner re-adds it as an ordinary member).
+            if (actual.members[spaceOwner]?.status != RoomMemberStatus.BANNED) {
+                result += RoomCorrection.Leave(spaceOwner)
             }
+            return
+        }
+        if (!localInSpace) {
+            if (row?.status == RoomMemberStatus.ACTIVE) result += RoomCorrection.Leave(null)
             return
         }
         if (desired.members[local]?.status != RoomMemberStatus.ACTIVE) return

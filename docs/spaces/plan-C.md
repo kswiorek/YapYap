@@ -475,13 +475,44 @@ GUI docs as in A8, plus `docs/gui/04-screens.md`.
 
 # C3 — the rest of the GUI
 
-- Member management: kick, ban/unban, admin grant/revoke, offer status of invites, withdraw.
-- Join policy toggle; room and space archive/unarchive (owner-only for the space); the archived tab.
-- The room tree from metadata (category, ordering keys) replaces C1's default text/voice sections in the space pane;
-  space and room avatars and backgrounds (hot media, I4) fill the rail icon, the folder grid and the space profile.
+- Member management: kick, ban/unban, admin grant/revoke, offer status of invites, withdraw (**built:** the manage
+  dialog's Members section, `SpaceMemberRules`, immediate actions with confirmation for kick and ban; resend is
+  `invite`, no delivery status).
+- Join policy toggle; room and space archive/unarchive (owner-only for the space); the archived tab (**built:** the
+  join policy switch is a draft edit, `SpaceDiff.joinPolicy`; space archive is an immediate owner action on the
+  overview page).
+- The room tree from metadata (category, ordering keys) replaces C1's default text/voice sections in the space pane
+  (**built:** `SpaceRoomTree`, drag, "Move to category…", "Rename category", room archive and the Archived section);
+  space and room avatars and backgrounds (hot media, I4) fill the rail icon, the folder grid and the space profile
+  (**built:** pictures: `SpaceService.setSpaceMedia`, keyed by media key, sharing `ProfileImageImporter` with the
+  account
+  profile; icon and banner pickers on the manage dialog's overview, shown on the rail, the folder grid and the space
+  profile).
 - The manage dialog grows the member management, join policy and archive above; leave the space (with the owner's
-  successor) from the space name menu.
-- Folder name and colour in the rail.
-- Hidden-roles list honoured in member display (a GUI politeness, §C.7).
+  successor) from the space name menu. (**built:** `LeaveSpaceDialog`, from a "..." menu in the
+  space pane header.)
+- Folder name and colour in the rail (**built:** right-click a folder, `FolderMenuHost`; `SpaceRailEntry.Folder.name` /
+  `colour`).
+
+**Decisions (agreed 2026-12-16):**
+
+- **Members** is a section of the manage dialog's nav, below the roles: each member row offers kick, ban and admin
+  grant/revoke as the core's authority allows; a Banned list with unban; invited accounts listed as "Invited" with
+  Resend offer (`shareOffer`) and Withdraw. No offer delivery status (TODO [Finishing touches]: it would need a
+  persisted push ACK, like the pending handover).
+- **Room tree:** room metadata `category` (a name; blank = above every category) and `order` (one fractional base-62
+  key across the space, as role `order`), both through `setRoomMetadata`. Categories follow the order of their first
+  room; there is no category list. Renaming a category rewrites `category` on each of its rooms. Admins drag rooms in
+  the space pane (within and between categories) and get "Move to category…" in a room's menu.
+- **Pictures:** space media (icon, banner) only, no room avatars. The core's space media API is keyed by media key,
+  not one parameter per picture, so further media can be added without an API change. The editor reuses the account
+  profile's image pipeline; the rail icon, the folder grid and the space profile show them.
+- **Hidden-roles list dropped** (no use once unreadable rooms never reach the GUI).
+- **Join policy:** an "Open" toggle on the manage dialog's general page. **Space archive** (owner, with confirmation)
+  on the same page; **room archive** in the room's menu for admins; archived rooms in a collapsed "Archived" section at
+  the bottom of the space pane. Creating a room stays hidden in an archived space.
+- **Leave** from the space name menu; the owner must pick an `ACTIVE` member as successor (the member picker), then
+  confirm; the handover banner follows.
+- **Folders:** right-click a rail folder → Rename and a colour from the role palette; local preferences.
 
 **Verify:** `./gradlew :composeApp:jvmTest`, then owner checkpoint 5.

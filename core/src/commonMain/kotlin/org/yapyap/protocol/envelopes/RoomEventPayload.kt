@@ -5,6 +5,7 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.ByteReader
 import org.yapyap.protocol.ByteWriter
 import org.yapyap.protocol.DagPayloadType
+import org.yapyap.protocol.MAX_ACCESS_BIT_BYTES
 import org.yapyap.protocol.MAX_ROOM_CREATED_MEMBERS
 import org.yapyap.protocol.MAX_WIRE_ID_LIST
 import org.yapyap.protocol.MessageId
@@ -504,7 +505,7 @@ internal sealed interface RoomEventPayload {
                 val reader = ByteReader(bytes)
                 requireKind(reader, RoomEventKind.SETTING_SET)
                 val key = reader.readBoundedString(MetadataBounds.MAX_KEY_BYTES)
-                val value = reader.readNullableString()
+                val value = reader.readBoundedNullableString(SettingKeys.MAX_VALUE_BYTES)
                 val extensions = WireExtensions.readTrailing(reader)
                 reader.requireFullyRead()
                 return SettingSet(key, value, readCause(extensions), withoutCause(extensions))
@@ -646,7 +647,7 @@ internal sealed interface RoomEventPayload {
                 requireKind(reader, RoomEventKind.SPACE_ROOM_SETTING_SET)
                 val roomId = RoomId(reader.readUuid())
                 val key = reader.readBoundedString(MetadataBounds.MAX_KEY_BYTES)
-                val value = reader.readNullableString()
+                val value = reader.readBoundedNullableString(SettingKeys.MAX_VALUE_BYTES)
                 val extensions = WireExtensions.readTrailing(reader)
                 reader.requireFullyRead()
                 return SpaceRoomSettingSet(roomId, key, value, extensions)
@@ -942,6 +943,9 @@ internal data class SettingEntry(val key: String, val value: String?)
 
 /** The setting keys the fold registers, with their registered values. The codec carries any key. */
 internal object SettingKeys {
+    /** The most bytes a setting value may carry on the wire: the longest registered one, [DEFAULT_BITS] as hex of [MAX_ACCESS_BIT_BYTES] bytes. */
+    const val MAX_VALUE_BYTES: Int = 2 * MAX_ACCESS_BIT_BYTES
+
     /** The default access bits of a room: the bytes of an `AccessBits` in lowercase hex ([AccessBits.toHex]). */
     const val DEFAULT_BITS: String = "defaultBits"
 

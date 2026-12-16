@@ -99,7 +99,7 @@ class SpaceRepositoryJvmTest {
         assertEquals(emptySet(), byAccount.getValue(bob).extraBits)
         assertEquals(removal, byAccount.getValue(bob).removalNodeId)
         assertEquals(emptySet(), byAccount.getValue(bob).accessBits)
-        assertEquals(mapOf((bob to AccessBit.WRITE) to boundary), rooms.boundariesOf(room))
+        assertEquals(mapOf((bob to AccessBit.WRITE) to boundary), boundariesOf(connection!!.driver, room))
         assertEquals(alice, rooms.membersOfRoom(room).single())
     }
 
@@ -140,7 +140,7 @@ class SpaceRepositoryJvmTest {
         val members = rooms.memberStatusesOfRoom(room)
         assertEquals(listOf(alice), members.map { it.accountId })
         assertEquals(RoomMemberRole.ADMIN, members.single().role)
-        assertEquals(mapOf((alice to AccessBit.PIN) to keptBoundary), rooms.boundariesOf(room))
+        assertEquals(mapOf((alice to AccessBit.PIN) to keptBoundary), boundariesOf(connection!!.driver, room))
     }
 
     @Test
@@ -287,8 +287,6 @@ class SpaceRepositoryJvmTest {
         )
 
         assertEquals(first, spaces.catalogOf(space))
-        assertEquals(setOf(space, other), spaces.spacesLinking(roomA).toSet())
-        assertEquals(listOf(space), spaces.spacesLinking(roomB))
 
         val second = SpaceCatalog(
             mapOf(roomA to RoomType.TEXT_CHANNEL),
@@ -301,8 +299,6 @@ class SpaceRepositoryJvmTest {
         spaces.replaceCatalogNow(space, second)
 
         assertEquals(second, spaces.catalogOf(space))
-        assertEquals(setOf(space, other), spaces.spacesLinking(roomA).toSet())
-        assertTrue(spaces.spacesLinking(roomB).isEmpty())
     }
 
     @Test
@@ -343,7 +339,7 @@ class SpaceRepositoryJvmTest {
     }
 
     @Test
-    fun deleteOffers_byInviterBySpaceAndByAge_removeExactlyThose() = runTest {
+    fun deleteOffers_byInviterAndByAge_removeExactlyThose() = runTest {
         connection = openMemoryDatabase()
         val spaces = DefaultSpaceRepository(connection!!.database)
         val s1 = newSpace()
@@ -357,8 +353,5 @@ class SpaceRepositoryJvmTest {
 
         assertEquals(1, spaces.deleteOffersReceivedBefore(epochSeconds(25)))
         assertEquals(listOf(s2), spaces.offers().map { it.spaceId })
-
-        spaces.deleteOffersOf(s2)
-        assertTrue(spaces.offers().isEmpty())
     }
 }

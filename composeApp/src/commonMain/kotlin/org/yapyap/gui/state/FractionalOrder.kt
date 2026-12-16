@@ -1,21 +1,14 @@
 package org.yapyap.gui.state
 
-import org.yapyap.orchestrator.runtime.space.SpaceRoleView
-import org.yapyap.protocol.RoleId
-
 /**
- * The order of a space's custom roles, kept in each role's `order` metadata key as a fractional index: a string of
- * base-62 digits read as a fraction, compared lexicographically. A reordering writes fresh keys only to the roles that
- * left the longest run already in order, each strictly between its neighbours'. Roles sort by key, ties and missing
- * keys by role id; the first role is the highest. Keys never end in the zero digit, so a key always exists before and after any other.
+ * The order of a space's custom roles and of its rooms, kept in each one's `order` metadata key as a fractional index:
+ * a string of base-62 digits read as a fraction, compared lexicographically. A reordering writes fresh keys only to the
+ * items that left the longest run already in order, each strictly between its neighbours'. Keys never end in the zero
+ * digit, so a key always exists before and after any other.
  */
-object RoleOrder {
+object FractionalOrder {
     private const val DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
     private const val BASE = 62
-
-    /** Custom roles first to last: by key (a missing key sorts first), then by role id. */
-    val comparator: Comparator<SpaceRoleView> =
-        compareBy<SpaceRoleView> { it.metadata[SpaceRoles.ORDER].orEmpty() }.thenBy { it.roleId.value.toString() }
 
     /** Whether [key] can take part in ordering: non-empty digits not ending in the zero digit. */
     fun isValid(key: String): Boolean = key.isNotEmpty() && key.all { it in DIGITS } && key.last() != DIGITS[0]
@@ -29,25 +22,24 @@ object RoleOrder {
     }
 
     /**
-     * The `order` keys to write so the roles of [target] (highest first) sort in that order, as few as possible. [baseline]
-     * holds the existing roles with the keys they have now; a role of [target] not in it is new and always gets a key,
-     * and a role of [baseline] missing from [target] is ignored. The existing roles on a longest run whose keys are
-     * valid and strictly increasing in the target order keep their keys; every other role gets a fresh key between the
-     * kept neighbours' (and between each other's, in order).
+     * The keys to write so the items of [target] (first to last) sort in that order, as few as possible. [current]
+     * holds the existing items with the keys they have now (null or invalid: none); an item of [target] not in it is
+     * new and always gets a key, and an item of [current] missing from [target] is ignored. The existing items on a
+     * longest run whose keys are valid and strictly increasing in the target order keep their keys; every other item
+     * gets a fresh key between the kept neighbours' (and between each other's, in order).
      */
-    fun reorder(baseline: List<SpaceRoleView>, target: List<RoleId>): Map<RoleId, String> {
-        val existing = baseline.associate { it.roleId to key(it)?.takeIf { key -> isValid(key) } }
-        val keys = target.map { existing[it] }
+    fun <K> reorder(current: Map<K, String?>, target: List<K>): Map<K, String> {
+        val keys = target.map { current[it]?.takeIf { key -> isValid(key) } }
         val kept = longestIncreasing(keys)
-        val written = LinkedHashMap<RoleId, String>()
+        val written = LinkedHashMap<K, String>()
         var previous: String? = null
-        target.forEachIndexed { index, roleId ->
+        target.forEachIndexed { index, item ->
             if (index in kept) {
                 previous = keys[index]
             } else {
                 val next = (index + 1 until target.size).firstOrNull { it in kept }?.let { keys[it] }
                 val fresh = between(previous, next)
-                written[roleId] = fresh
+                written[item] = fresh
                 previous = fresh
             }
         }
@@ -78,9 +70,6 @@ object RoleOrder {
         }
         return run
     }
-
-    /** A role's raw key, or null when it has none or it is blank. */
-    private fun key(role: SpaceRoleView): String? = role.metadata[SpaceRoles.ORDER]?.takeIf { it.isNotEmpty() }
 
     private fun midpoint(a: String, b: String?): String {
         if (b != null) {

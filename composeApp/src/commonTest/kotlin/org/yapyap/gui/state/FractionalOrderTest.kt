@@ -9,7 +9,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.uuid.Uuid
 
-class RoleOrderTest {
+class FractionalOrderTest {
     private fun role(key: String?, id: Uuid = Uuid.random()) = SpaceRoleView(
         RoleId(id),
         if (key == null) emptyMap() else mapOf(SpaceRoles.ORDER to key),
@@ -19,11 +19,11 @@ class RoleOrderTest {
     /** Applies [keys] to [roles] and returns them in the order the keys give. */
     private fun reordered(roles: List<SpaceRoleView>, keys: Map<RoleId, String>): List<SpaceRoleView> =
         roles.map { r -> keys[r.roleId]?.let { r.copy(metadata = r.metadata + (SpaceRoles.ORDER to it)) } ?: r }
-            .sortedWith(RoleOrder.comparator)
+            .sortedWith(SpaceRoles.comparator)
 
     @Test
     fun between_noNeighbours_givesAValidKey() {
-        assertTrue(RoleOrder.isValid(RoleOrder.between(null, null)))
+        assertTrue(FractionalOrder.isValid(FractionalOrder.between(null, null)))
     }
 
     @Test
@@ -31,30 +31,30 @@ class RoleOrderTest {
         val pairs = listOf("1" to "2", "1" to "11", "V" to "W", "0V" to "1", "z" to "zz1", "Vz" to "W")
 
         pairs.forEach { (a, b) ->
-            val key = RoleOrder.between(a, b)
+            val key = FractionalOrder.between(a, b)
             assertTrue(a < key && key < b, "$key not between $a and $b")
-            assertTrue(RoleOrder.isValid(key))
+            assertTrue(FractionalOrder.isValid(key))
         }
     }
 
     @Test
     fun between_repeatedlyBeforeTheFirst_staysStrictlyDescending() {
-        var first = RoleOrder.between(null, null)
+        var first = FractionalOrder.between(null, null)
         repeat(200) {
-            val next = RoleOrder.between(null, first)
+            val next = FractionalOrder.between(null, first)
             assertTrue(next < first, "$next not before $first")
-            assertTrue(RoleOrder.isValid(next))
+            assertTrue(FractionalOrder.isValid(next))
             first = next
         }
     }
 
     @Test
     fun between_repeatedlyAfterTheLast_staysStrictlyAscending() {
-        var last = RoleOrder.between(null, null)
+        var last = FractionalOrder.between(null, null)
         repeat(200) {
-            val next = RoleOrder.between(last, null)
+            val next = FractionalOrder.between(last, null)
             assertTrue(next > last, "$next not after $last")
-            assertTrue(RoleOrder.isValid(next))
+            assertTrue(FractionalOrder.isValid(next))
             last = next
         }
     }
@@ -64,7 +64,7 @@ class RoleOrderTest {
         val low = "V"
         var high = "W"
         repeat(200) {
-            val mid = RoleOrder.between(low, high)
+            val mid = FractionalOrder.between(low, high)
             assertTrue(low < mid && mid < high)
             high = mid
         }
@@ -72,21 +72,21 @@ class RoleOrderTest {
 
     @Test
     fun between_keysOutOfOrder_isRefused() {
-        assertFailsWith<IllegalArgumentException> { RoleOrder.between("2", "1") }
-        assertFailsWith<IllegalArgumentException> { RoleOrder.between("1", "1") }
+        assertFailsWith<IllegalArgumentException> { FractionalOrder.between("2", "1") }
+        assertFailsWith<IllegalArgumentException> { FractionalOrder.between("1", "1") }
     }
 
     @Test
     fun between_malformedKey_isRefused() {
-        assertFailsWith<IllegalArgumentException> { RoleOrder.between("10", null) }
-        assertFailsWith<IllegalArgumentException> { RoleOrder.between(null, "a-b") }
+        assertFailsWith<IllegalArgumentException> { FractionalOrder.between("10", null) }
+        assertFailsWith<IllegalArgumentException> { FractionalOrder.between(null, "a-b") }
     }
 
     @Test
     fun isValid_emptyAndTrailingZero_areNotKeys() {
-        assertFalse(RoleOrder.isValid(""))
-        assertFalse(RoleOrder.isValid("10"))
-        assertTrue(RoleOrder.isValid("01"))
+        assertFalse(FractionalOrder.isValid(""))
+        assertFalse(FractionalOrder.isValid("10"))
+        assertTrue(FractionalOrder.isValid("01"))
     }
 
     @Test
@@ -98,7 +98,7 @@ class RoleOrderTest {
         val c = role("1")
         val missing = role(null)
 
-        val sorted = listOf(a, b, c, missing).sortedWith(RoleOrder.comparator)
+        val sorted = listOf(a, b, c, missing).sortedWith(SpaceRoles.comparator)
 
         assertEquals(listOf(missing, c, b, a), sorted)
     }
@@ -109,7 +109,7 @@ class RoleOrderTest {
     fun reorder_unchangedOrder_writesNothing() {
         val roles = listOf(role("1"), role("3"), role("5"))
 
-        assertTrue(RoleOrder.reorder(roles, ids(roles)).isEmpty())
+        assertTrue(FractionalOrder.reorder(SpaceRoles.orderKeys(roles), ids(roles)).isEmpty())
     }
 
     @Test
@@ -117,7 +117,7 @@ class RoleOrderTest {
         val roles = listOf(role("1"), role("3"), role("5"), role("7"))
         val target = listOf(roles[1], roles[2], roles[0], roles[3])
 
-        val keys = RoleOrder.reorder(roles, ids(target))
+        val keys = FractionalOrder.reorder(SpaceRoles.orderKeys(roles), ids(target))
 
         assertEquals(setOf(roles[0].roleId), keys.keys)
         assertEquals(ids(target), ids(reordered(roles, keys)))
@@ -128,7 +128,7 @@ class RoleOrderTest {
         val roles = listOf(role("1"), role("3"), role("5"))
         val target = listOf(roles[1], roles[0], roles[2])
 
-        val keys = RoleOrder.reorder(roles, ids(target))
+        val keys = FractionalOrder.reorder(SpaceRoles.orderKeys(roles), ids(target))
 
         assertEquals(1, keys.size)
         assertEquals(ids(target), ids(reordered(roles, keys)))
@@ -139,7 +139,7 @@ class RoleOrderTest {
         val roles = listOf(role("1"), role("3"))
         val target = listOf(roles[1], roles[0])
 
-        val keys = RoleOrder.reorder(roles, ids(target))
+        val keys = FractionalOrder.reorder(SpaceRoles.orderKeys(roles), ids(target))
 
         assertEquals(1, keys.size)
         assertEquals(ids(target), ids(reordered(roles, keys)))
@@ -150,11 +150,11 @@ class RoleOrderTest {
         val roles = listOf(role("V"), role("W"))
         val created = RoleId(Uuid.random())
 
-        val keys = RoleOrder.reorder(roles, listOf(created) + ids(roles))
+        val keys = FractionalOrder.reorder(SpaceRoles.orderKeys(roles), listOf(created) + ids(roles))
 
         assertEquals(setOf(created), keys.keys)
         assertTrue(keys.getValue(created) < "V")
-        assertTrue(RoleOrder.isValid(keys.getValue(created)))
+        assertTrue(FractionalOrder.isValid(keys.getValue(created)))
     }
 
     @Test
@@ -163,7 +163,10 @@ class RoleOrderTest {
         val first = RoleId(Uuid.random())
         val second = RoleId(Uuid.random())
 
-        val keys = RoleOrder.reorder(roles, listOf(roles[0].roleId, first, second, roles[1].roleId))
+        val keys = FractionalOrder.reorder(
+            SpaceRoles.orderKeys(roles),
+            listOf(roles[0].roleId, first, second, roles[1].roleId)
+        )
 
         assertEquals(setOf(first, second), keys.keys)
         assertTrue("1" < keys.getValue(first) && keys.getValue(first) < keys.getValue(second) && keys.getValue(second) < "5")
@@ -173,7 +176,7 @@ class RoleOrderTest {
     fun reorder_deletedRole_isIgnored() {
         val roles = listOf(role("1"), role("3"), role("5"))
 
-        val keys = RoleOrder.reorder(roles, listOf(roles[0].roleId, roles[2].roleId))
+        val keys = FractionalOrder.reorder(SpaceRoles.orderKeys(roles), listOf(roles[0].roleId, roles[2].roleId))
 
         assertTrue(keys.isEmpty())
     }
@@ -182,7 +185,7 @@ class RoleOrderTest {
     fun reorder_equalKeys_keepsOneAndRekeysTheOther() {
         val roles = listOf(role("5"), role("5"))
 
-        val keys = RoleOrder.reorder(roles, ids(roles))
+        val keys = FractionalOrder.reorder(SpaceRoles.orderKeys(roles), ids(roles))
 
         assertEquals(1, keys.size)
         assertEquals(ids(roles), ids(reordered(roles, keys)))
@@ -193,7 +196,7 @@ class RoleOrderTest {
         val roles = listOf(role(null), role("10"), role(""))
         val target = listOf(roles[2], roles[0], roles[1])
 
-        val keys = RoleOrder.reorder(roles, ids(target))
+        val keys = FractionalOrder.reorder(SpaceRoles.orderKeys(roles), ids(target))
 
         assertEquals(ids(roles).toSet(), keys.keys)
         assertEquals(3, keys.values.toSet().size)

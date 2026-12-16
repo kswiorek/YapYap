@@ -129,6 +129,9 @@ private class RoomFoldWalk(
     private var archived: Boolean = RoomSettings.STANDALONE.archived
     private var settingsCause: MessageId? = null
     private val boundaries = LinkedHashMap<Pair<AccountId, AccessBit>, MessageId>()
+
+    /** The accounts whose valid invites an `INVITED` member holds; gone as soon as it leaves `INVITED`. */
+    private val inviters = LinkedHashMap<AccountId, LinkedHashSet<AccountId>>()
     private var space: SpaceBuilder? = null
 
     private val walkSeals = LinkedHashMap<AccountId, MessageId>()
@@ -205,12 +208,15 @@ private class RoomFoldWalk(
         val claimedOwner = event.owner?.takeIf { event.spaceId != null && it in event.initialMemberIds }
         val ownerId = if (isControlRoom) author else claimedOwner ?: author
         owner = ownerId
-        put(ownerId, RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE)
+        val admission = MemberAdmission(id, setOf(author))
+        put(ownerId, RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE, admission = admission)
         // An author creating a room for another owner (a space admin creating a space room) administers it.
-        if (author != ownerId) put(author, RoomMemberRole.ADMIN, RoomMemberStatus.ACTIVE)
+        if (author != ownerId) put(author, RoomMemberRole.ADMIN, RoomMemberStatus.ACTIVE, admission = admission)
         if (!isControlRoom) {
             for (memberId in event.initialMemberIds) {
-                if (memberId !in members) put(memberId, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE)
+                if (memberId !in members) {
+                    put(memberId, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE, admission = admission)
+                }
             }
         }
         // Genesis bans (R8): never held READ here, so no boundary. The owner is unbannable.
@@ -245,7 +251,8 @@ private class RoomFoldWalk(
             return
         }
         if (voidedWidening(AccessKey.Membership(target), node.id)) return
-        put(target, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE, cause = event.cause)
+        val admission = MemberAdmission(node.id, setOf(node.authorAccountId))
+        put(target, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE, cause = event.cause, admission = admission)
         refresh(target, node.id)
     }
 
@@ -260,8 +267,13 @@ private class RoomFoldWalk(
         // The successor field is owner-only: any other `MemberRemove` carrying one is ignored whole (no smuggling).
         if (event.successorAccountId != null) return
         if (author != target) {
-            // Admin-gated removal of another account; the owner is irrevocable.
-            if (target == owner || !authorized(node, event)) return
+            // Admin-gated removal of another account; the owner is irrevocable, but the attempt still narrows the
+            // target's membership, so a handover to it that is concurrent with the attempt is void.
+            if (!authorized(node, event)) return
+            if (target == owner) {
+                recordNarrowing(AccessKey.Membership(target), id)
+                return
+            }
         }
         recordNarrowing(AccessKey.Membership(target), id)
         val current = members[target] ?: return
@@ -280,18 +292,33 @@ private class RoomFoldWalk(
 
     /**
      * Owner handover: the owner's own leave carrying a successor. Honored only in that shape —
-     * one atomic transition, no zero-owner window.
+     * one atomic transition, no zero-owner window. A control room needs the successor `ACTIVE` in it; an ordinary
+     * room only needs it not banned, and the handover makes it the `ACTIVE` owner. That activation widens the
+     * successor's membership, so a concurrent narrowing voids it and the whole handover is ignored.
      */
     private fun onHandover(node: RoomFoldNode, event: RoomEventPayload.MemberRemove) {
         val id = node.id
         val author = node.authorAccountId
         val successor = event.successorAccountId ?: return
+        if (successor == author) return
         val successorMember = members[successor]
-        if (successor == author || successorMember == null || successorMember.status != RoomMemberStatus.ACTIVE) return
+        val successorStatus = successorMember?.status
+        if (successorStatus == RoomMemberStatus.BANNED) return
+        if (isControlRoom && successorStatus != RoomMemberStatus.ACTIVE) return
+        if (voidedWidening(AccessKey.Membership(successor), id)) return
         recordNarrowing(AccessKey.Membership(author), id)
         put(author, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, removalNodeId = id, cause = event.cause)
         mintSeal(author, id)
-        members[successor] = successorMember.copy(role = RoomMemberRole.OWNER)
+        if (successorMember != null && successorStatus == RoomMemberStatus.ACTIVE) {
+            members[successor] = successorMember.copy(role = RoomMemberRole.OWNER)
+        } else {
+            put(
+                successor,
+                RoomMemberRole.OWNER,
+                RoomMemberStatus.ACTIVE,
+                admission = MemberAdmission(id, setOf(author)),
+            )
+        }
         owner = successor
         space?.run { formerOwners += author }
         refresh(listOf(author, successor), id)
@@ -322,8 +349,15 @@ private class RoomFoldWalk(
         if (!authorized(node, event)) return
         val target = event.targetAccountId
         val current = members[target]
-        if (current != null && current.status != RoomMemberStatus.REMOVED) return
+        if (current != null && current.status != RoomMemberStatus.REMOVED && current.status != RoomMemberStatus.INVITED) {
+            return
+        }
         if (voidedWidening(AccessKey.Membership(target), node.id)) return
+        // A further invite of an invitee changes nothing but who authorised the join.
+        if (current?.status == RoomMemberStatus.INVITED) {
+            inviters.getValue(target).add(node.authorAccountId)
+            return
+        }
         // A former member keeps its READ boundary while invited: its earlier messages still render.
         put(
             target,
@@ -332,6 +366,7 @@ private class RoomFoldWalk(
             removalNodeId = current?.removalNodeId,
             cause = event.cause
         )
+        inviters[target] = linkedSetOf(node.authorAccountId)
     }
 
     /**
@@ -349,15 +384,18 @@ private class RoomFoldWalk(
         if (!invited && joinPolicy != JoinPolicy.OPEN) return
         if (voidedWidening(AccessKey.Membership(author), id)) return
         if (!invited && voidedWidening(AccessKey.JoinPolicyOpen, id)) return
-        put(author, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE)
+        val authorisers = if (invited) inviters.getValue(author).toSet() else setOfNotNull(owner)
+        put(author, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE, admission = MemberAdmission(id, authorisers))
         refresh(author, id)
     }
 
     private fun onMemberBan(node: RoomFoldNode, event: RoomEventPayload.MemberBan) {
         val id = node.id
         val target = event.targetAccountId
-        if (target == owner || !authorized(node, event)) return
+        if (!authorized(node, event)) return
         recordNarrowing(AccessKey.Membership(target), id)
+        // The owner is irrevocable; the attempt still voids a concurrent handover to the target.
+        if (target == owner) return
         val current = members[target]
         when (current?.status) {
             RoomMemberStatus.ACTIVE -> {
@@ -395,6 +433,7 @@ private class RoomFoldWalk(
         val boundary = current.removalNodeId
         if (boundary == null) {
             members.remove(current.accountId)
+            inviters.remove(current.accountId)
         } else {
             put(
                 current.accountId,
@@ -605,8 +644,10 @@ private class RoomFoldWalk(
         status: RoomMemberStatus,
         removalNodeId: MessageId? = null,
         cause: MessageId? = null,
+        admission: MemberAdmission? = null,
     ) {
         val previous = members[account]
+        if (status != RoomMemberStatus.INVITED) inviters.remove(account)
         if (previous?.status == RoomMemberStatus.ACTIVE && status != RoomMemberStatus.ACTIVE && removalNodeId != null) {
             dropAssignments(account, removalNodeId)
         }
@@ -624,6 +665,7 @@ private class RoomFoldWalk(
             extraBits = extra,
             accessBits = previous?.accessBits.orEmpty(),
             cause = cause,
+            admission = admission,
         )
     }
 

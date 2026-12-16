@@ -150,6 +150,17 @@ class DefaultSpaceOfferInboxTest {
     }
 
     @Test
+    fun receive_globalSpaceId_isIgnored() = runTest {
+        val f = fixture().also { it.inbox.start(backgroundScope) }
+
+        val verdict = f.inbox.receive(offer(spaceId = SpaceId(RoomId.GLOBAL)), f.account("alice"))
+
+        assertEquals(SpaceOfferVerdict.Processed, verdict)
+        assertTrue(f.repository.offers().isEmpty())
+        assertTrue(f.inbox.offers.value.isEmpty())
+    }
+
+    @Test
     fun receive_unknownSender_isIgnored() = runTest {
         val f = fixture().also { it.inbox.start(backgroundScope) }
 

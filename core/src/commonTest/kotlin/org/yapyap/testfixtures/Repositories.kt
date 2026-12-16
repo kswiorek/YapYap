@@ -174,6 +174,24 @@ internal class FakeMessageRepository : MessageRepository {
         return false
     }
 
+    /** Ancestor closures over the stored parent edges and the payloads' `prevIds`, as the SQL walks them. */
+    private fun closureOf(node: MessageId): Set<MessageId> {
+        val seen = HashSet<MessageId>()
+        val pending = ArrayDeque<MessageId>()
+        if (node in byId) pending.add(node)
+        while (pending.isNotEmpty()) {
+            val id = pending.removeLast()
+            if (!seen.add(id)) continue
+            pending.addAll(parentIds[id].orEmpty() + byId[id]?.payload?.prevIds.orEmpty())
+        }
+        return seen
+    }
+
+    override suspend fun findAncestorClosure(messageId: MessageId, excluding: MessageId?): List<StoredMessage> {
+        val held = excluding?.let { closureOf(it) }.orEmpty()
+        return (closureOf(messageId) - held).mapNotNull { byId[it] }
+    }
+
     override suspend fun findChildrenInRoom(parentId: MessageId, roomId: RoomId): List<StoredMessage> =
         byId.values.filter { row ->
             row.payload.roomId == roomId && parentId in parentIds[row.payload.messageId].orEmpty()
@@ -485,7 +503,6 @@ internal class FakeRoomRepository(
         }.toMap().toMutableMap()
     private val roomsFound = mutableSetOf<RoomId>()
     private val roomCells = mutableMapOf<RoomId, Room>()
-    private val boundaryCells = mutableMapOf<RoomId, Map<Pair<AccountId, AccessBit>, MessageId>>()
 
     /** What the fold commits for an `ACTIVE` row of a standalone room: members hold the default bits, admins all. */
     private fun effectiveBits(role: RoomMemberRole): Set<AccessBit> =
@@ -562,11 +579,7 @@ internal class FakeRoomRepository(
         roomCells[roomId] = Room(roomId, spaceId, type, name, settings)
         cells.keys.removeAll { (room, _) -> room == roomId }
         for (member in members) cells[roomId to member.accountId] = member
-        boundaryCells[roomId] = boundaries
     }
-
-    override suspend fun boundariesOf(roomId: RoomId): Map<Pair<AccountId, AccessBit>, MessageId> =
-        boundaryCells[roomId].orEmpty()
 
     override suspend fun roomsOfSpace(spaceId: SpaceId): List<Room> =
         roomCells.values.filter { it.spaceId == spaceId }

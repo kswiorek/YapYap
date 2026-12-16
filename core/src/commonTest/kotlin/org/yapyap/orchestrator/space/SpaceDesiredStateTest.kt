@@ -90,7 +90,7 @@ private fun desired(
     defaultBits: Set<AccessBit> = setOf(AccessBit.WRITE),
     joinPolicy: JoinPolicy = JoinPolicy.CLOSED,
     archived: Boolean = false,
-) = DesiredRoom(ROOM_ID, members.toMap(), defaultBits, joinPolicy, archived)
+) = DesiredRoom(members.toMap(), defaultBits, joinPolicy, archived)
 
 private fun want(
     status: RoomMemberStatus,
@@ -508,7 +508,7 @@ class SpaceDesiredStateTest {
     }
 
     @Test
-    fun corrections_leave_roomOwnerWhileSpaceOwnerNotActiveInTheRoom_plansNoLeaveYet() {
+    fun corrections_leave_roomOwnerWhileSpaceOwnerNotInTheRoom_handsOverAnyway() {
         val actual = roomView(row(BOB, role = RoomMemberRole.OWNER), row(OWNER, RoomMemberStatus.INVITED))
         val result = SpaceDesiredState.corrections(
             desired(OWNER to want(RoomMemberStatus.INVITED)),
@@ -518,7 +518,35 @@ class SpaceDesiredStateTest {
             spaceOwner = OWNER,
         )
 
-        assertEquals(emptyList(), result)
+        assertEquals(listOf(RoomCorrection.Leave(OWNER)), result)
+    }
+
+    @Test
+    fun corrections_leave_roomOwnerStillInTheSpace_handsOverToTheSpaceOwner() {
+        val actual = roomView(row(OWNER, role = RoomMemberRole.ADMIN), row(BOB, role = RoomMemberRole.OWNER))
+        val result = SpaceDesiredState.corrections(
+            desired(OWNER to want(RoomMemberStatus.ACTIVE, admin = true), BOB to want(RoomMemberStatus.ACTIVE)),
+            actual,
+            BOB,
+            localInSpace = true,
+            spaceOwner = OWNER,
+        )
+
+        assertEquals(listOf(RoomCorrection.Leave(OWNER)), result)
+    }
+
+    @Test
+    fun corrections_leave_roomOwnerWhoseSpaceOwnerIsBannedInTheRoom_unbansFirstAndPlansNoLeave() {
+        val actual = roomView(row(BOB, role = RoomMemberRole.OWNER), row(OWNER, RoomMemberStatus.BANNED))
+        val result = SpaceDesiredState.corrections(
+            desired(OWNER to want(RoomMemberStatus.ACTIVE, admin = true)),
+            actual,
+            BOB,
+            localInSpace = false,
+            spaceOwner = OWNER,
+        )
+
+        assertEquals(listOf(RoomCorrection.Unban(OWNER)), result)
     }
 
     @Test

@@ -12,6 +12,7 @@ import org.yapyap.crypto.identity.LocalSignedPreKey
 import org.yapyap.orchestrator.OnboardingState
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.DagException
+import org.yapyap.orchestrator.file.ProfileImageImporter
 import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
@@ -164,7 +165,7 @@ class DefaultAccountServiceTest {
         }
         val service = DefaultAccountService(
             projector, resolver, reader, provisioning, onboardingState,
-            metadata, attachments, fileAccess, smallFileMaxBytes, orchestratorConfig,
+            metadata, ProfileImageImporter(attachments, fileAccess, smallFileMaxBytes), orchestratorConfig,
         )
 
         fun image(name: String, mimeType: String? = "image/png", size: Long? = 10L): ProfileImageChange.Replace {

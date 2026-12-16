@@ -10,10 +10,19 @@ sealed interface SpaceRailEntry {
     @SerialName("space")
     data class Space(val key: String) : SpaceRailEntry
 
-    /** At least two spaces: a folder left with one dissolves into it. */
+    /**
+     * At least two spaces: a folder left with one dissolves into it. [name] and [colour] (`#RRGGBB`) are the user's own
+     * label and tint; null leaves the rail's defaults.
+     */
     @Serializable
     @SerialName("folder")
-    data class Folder(val id: String, val spaces: List<String>, val expanded: Boolean = false) : SpaceRailEntry
+    data class Folder(
+        val id: String,
+        val spaces: List<String>,
+        val expanded: Boolean = false,
+        val name: String? = null,
+        val colour: String? = null,
+    ) : SpaceRailEntry
 }
 
 /** Where a dragged space lands: before position [index] of the top level ([folderId] null) or of a folder. */
@@ -113,6 +122,12 @@ data class SpaceRail(val entries: List<SpaceRailEntry> = emptyList()) {
     fun toggleFolder(id: String): SpaceRail {
         val folder = folder(id) ?: return this
         return replaceFolder(folder.copy(expanded = !folder.expanded))
+    }
+
+    /** Gives the folder [id] the [name] (blank for none) and [colour] (null for none). */
+    fun styleFolder(id: String, name: String?, colour: String?): SpaceRail {
+        val folder = folder(id) ?: return this
+        return replaceFolder(folder.copy(name = name?.trim()?.ifEmpty { null }, colour = colour))
     }
 
     /** The folder holding [key], or null when it stands on its own (or is not in the rail). */

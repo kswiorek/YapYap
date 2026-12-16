@@ -8,10 +8,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -30,11 +32,13 @@ import compose.icons.fontawesomeicons.solid.Undo
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.InlineError
 import org.yapyap.gui.components.ScrimOverlay
+import org.yapyap.gui.components.YapAvatarImage
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapDialogCard
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.components.YapTextField
+import org.yapyap.gui.media.discardPreparedProfileImage
 import org.yapyap.gui.media.prepareProfileImage
 import org.yapyap.gui.platform.pickImage
 import org.yapyap.gui.session.ToastKind
@@ -75,8 +79,17 @@ fun ProfileEditorModal(session: YapSession, runtime: OrchestratorRuntime, local:
     val colors = yapColors
     val scope = rememberCoroutineScope()
     val controller = remember(local.accountId) {
-        ProfileEditorController(scope, local, runtime.identity, runtime.account, ::pickImage, ::prepareProfileImage)
+        ProfileEditorController(
+            scope,
+            local,
+            runtime.identity,
+            runtime.account,
+            ::pickImage,
+            ::prepareProfileImage,
+            ::discardPreparedProfileImage
+        )
     }
+    DisposableEffect(controller) { onDispose(controller::dispose) }
     LaunchedEffect(controller) { controller.load() }
     val state by controller.state.collectAsState()
     val committed = rememberProfileView(local.accountId)
@@ -94,14 +107,21 @@ fun ProfileEditorModal(session: YapSession, runtime: OrchestratorRuntime, local:
             ) {
                 val banner = shownImage(draft.background, committed?.background)
                 val avatar = shownImage(draft.avatar, committed?.avatar)
+                val onAvatarClick = if (state.busy) null else controller::chooseAvatar
                 ProfileBanner(
-                    accountId = local.accountId,
-                    name = draft.displayName.ifBlank { local.displayName },
+                    bannerBrush = seededBannerBrush(local.accountId.id),
                     banner = banner,
-                    avatar = avatar,
                     ringColor = colors.bgSurface,
+                    icon = { size ->
+                        YapAvatarImage(
+                            local.accountId,
+                            draft.displayName.ifBlank { local.displayName },
+                            avatar,
+                            Modifier.clip(CircleShape).clickableIf(onAvatarClick),
+                            size,
+                        )
+                    },
                     onBannerClick = if (state.busy) null else controller::chooseBackground,
-                    onAvatarClick = if (state.busy) null else controller::chooseAvatar,
                     bannerActions = {
                         ImageActions(
                             removeLabel = stringResource(Res.string.profile_banner_remove),
@@ -112,7 +132,7 @@ fun ProfileEditorModal(session: YapSession, runtime: OrchestratorRuntime, local:
                             onImage = true,
                         )
                     },
-                    avatarActions = {
+                    iconActions = {
                         ImageActions(
                             removeLabel = stringResource(Res.string.profile_avatar_remove),
                             change = draft.avatar,
@@ -178,7 +198,7 @@ fun ProfileEditorModal(session: YapSession, runtime: OrchestratorRuntime, local:
 }
 
 /** The image the editor shows for [change]: the new picture, none when removed, or the [committed] one. */
-private fun shownImage(change: ProfileImageChange, committed: FileSource?): FileSource? = when (change) {
+fun shownImage(change: ProfileImageChange, committed: FileSource?): FileSource? = when (change) {
     ProfileImageChange.Keep -> committed
     ProfileImageChange.Remove -> null
     is ProfileImageChange.Replace -> change.file.source
@@ -189,7 +209,7 @@ private fun shownImage(change: ProfileImageChange, committed: FileSource?): File
  * differs from what is committed. Drawn [onImage] they sit on a backdrop so they stay visible over any picture.
  */
 @Composable
-private fun ImageActions(
+fun ImageActions(
     removeLabel: String,
     change: ProfileImageChange,
     hasImage: Boolean,

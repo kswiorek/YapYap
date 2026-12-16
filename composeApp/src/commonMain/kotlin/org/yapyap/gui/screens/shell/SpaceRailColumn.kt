@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -36,12 +37,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -57,6 +60,7 @@ import org.yapyap.gui.prefs.RailSlot
 import org.yapyap.gui.prefs.SpaceRail
 import org.yapyap.gui.prefs.SpaceRailEntry
 import org.yapyap.gui.state.SpaceListItem
+import org.yapyap.gui.state.SpaceRoles
 import org.yapyap.gui.state.roomKey
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -72,6 +76,12 @@ private val SQUARE_CORNER = 16.dp
 private const val FOLDER_PREVIEW_COUNT = 4
 private const val FOLDER_TINT_ALPHA = 0.2f
 private const val ARCHIVED_ALPHA = 0.6f
+private val FOLDER_NAME_MAX_WIDTH = 36.dp
+
+/** The folder's own colour, else the brand colour, at the rail's tint. */
+@Composable
+private fun folderTint(folder: SpaceRailEntry.Folder): Color =
+    (SpaceRoles.parseColour(folder.colour) ?: yapColors.brand).copy(alpha = FOLDER_TINT_ALPHA)
 
 /** Above this a rail badge shows "99+". */
 const val MENTION_CAP = 99
@@ -83,6 +93,7 @@ class SpaceRailActions(
     val onMoveFolder: (id: String, index: Int) -> Unit,
     val onStack: (dragged: String, target: String) -> Unit,
     val onToggleFolder: (id: String) -> Unit,
+    val onStyleFolder: (id: String, name: String?, colour: String?) -> Unit,
 )
 
 /**
@@ -223,8 +234,7 @@ private fun SpaceRow(
         onClick = { actions.onSelect(space.details.spaceId) },
     ) { shape ->
         YapSpaceIcon(
-            key,
-            space.details.name,
+            space.details,
             ICON_SIZE,
             Modifier.alpha(if (space.details.archived) ARCHIVED_ALPHA else 1f),
             shape,
@@ -249,18 +259,19 @@ private fun ClosedFolder(
         onDrop = onDrop,
         selected = members.any { it.details.spaceId == selected },
         badge = railBadge(members),
-        tooltip = members.joinToString(", ") { it.details.name },
+        tooltip = folder.name ?: members.joinToString(", ") { it.details.name },
         restingCorner = SQUARE_CORNER,
         onClick = { actions.onToggleFolder(folder.id) },
     ) { shape ->
-        Box(
-            Modifier.size(ICON_SIZE).clip(shape).background(yapColors.brand.copy(alpha = FOLDER_TINT_ALPHA)),
-            contentAlignment = Alignment.Center,
+        FolderMenuHost(
+            folder,
+            { name, colour -> actions.onStyleFolder(folder.id, name, colour) },
+            Modifier.size(ICON_SIZE).clip(shape).background(folderTint(folder)),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(Modifier.align(Alignment.Center), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 members.take(FOLDER_PREVIEW_COUNT).chunked(2).forEach { pair ->
                     Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                        pair.forEach { YapSpaceIcon(roomKey(it.details.spaceId.roomId), it.details.name, 18.dp) }
+                        pair.forEach { YapSpaceIcon(it.details, 18.dp) }
                     }
                 }
             }
@@ -283,17 +294,34 @@ private fun OpenFolder(
         Box(
             Modifier.matchParentSize().padding(start = 8.dp, end = 4.dp)
                 .clip(RoundedCornerShape(SQUARE_CORNER))
-                .background(yapColors.brand.copy(alpha = FOLDER_TINT_ALPHA)),
+                .background(folderTint(folder)),
         )
         Column(Modifier.fillMaxWidth()) {
-            Box(Modifier.fillMaxWidth().height(32.dp), contentAlignment = Alignment.Center) {
-                YapIconButton(
-                    FontAwesomeIcons.Solid.FolderOpen,
-                    stringResource(Res.string.desc_space_folder),
-                    { actions.onToggleFolder(folder.id) },
-                    size = 16.dp,
-                    padding = 8.dp,
-                )
+            FolderMenuHost(
+                folder,
+                { name, colour -> actions.onStyleFolder(folder.id, name, colour) },
+                Modifier.fillMaxWidth().height(32.dp),
+            ) {
+                Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically) {
+                    YapIconButton(
+                        FontAwesomeIcons.Solid.FolderOpen,
+                        stringResource(Res.string.desc_space_folder),
+                        { actions.onToggleFolder(folder.id) },
+                        size = 14.dp,
+                        padding = if (folder.name == null) 9.dp else 4.dp,
+                    )
+                    folder.name?.let {
+                        YapTooltip(it) {
+                            BasicText(
+                                it,
+                                style = yapType.bodyXs.copy(color = yapColors.textMuted),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = FOLDER_NAME_MAX_WIDTH),
+                            )
+                        }
+                    }
+                }
             }
             members.forEach { space ->
                 SpaceRow(space, folder.id, space.details.spaceId == selected, drag, actions, onDrop)

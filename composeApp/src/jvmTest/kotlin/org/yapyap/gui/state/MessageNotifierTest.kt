@@ -77,6 +77,7 @@ class MessageNotifierTest {
         defaultRoleId = RoleId(Uuid.random()),
         roles = emptyList(),
         metadata = emptyMap(),
+        media = emptyMap(),
         members = emptyList<SpaceMemberView>(),
         rooms = emptyList(),
     )

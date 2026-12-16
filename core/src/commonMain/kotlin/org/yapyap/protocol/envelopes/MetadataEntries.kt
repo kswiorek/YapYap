@@ -22,7 +22,9 @@ internal object MetadataBounds {
     const val NAME_KEY: String = "name"
     const val AVATAR_KEY: String = "avatar"
     const val BACKGROUND_KEY: String = "bg"
-    val HOT_MEDIA_KEYS: Set<String> = setOf(AVATAR_KEY, BACKGROUND_KEY)
+    const val SPACE_ICON_KEY: String = "icon"
+    const val SPACE_BANNER_KEY: String = "banner"
+    val HOT_MEDIA_KEYS: Set<String> = setOf(AVATAR_KEY, BACKGROUND_KEY, SPACE_ICON_KEY, SPACE_BANNER_KEY)
 
     /** A metadata key: 1 to [MAX_KEY_BYTES] characters from `[a-z0-9._-]`, all ASCII, so chars are bytes. */
     val KEY_PATTERN: Regex = Regex("[a-z0-9._-]{1,$MAX_KEY_BYTES}")

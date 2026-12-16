@@ -1,6 +1,7 @@
 package org.yapyap.orchestrator.runtime.space
 
 import kotlinx.coroutines.flow.StateFlow
+import org.yapyap.orchestrator.runtime.account.ProfileImageChange
 import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.JoinPolicy
@@ -21,11 +22,19 @@ public interface SpaceService {
     /** The spaces the local account is an `ACTIVE` member of, in full, refreshed on every space or room change. */
     public val spaces: StateFlow<List<SpaceDetails>>
 
+    /**
+     * The spaces whose handover is still in progress: the owner left with a successor and not every handover node
+     * (the control room's and each room's) has been acknowledged by another account yet, so the device must stay
+     * online. A space leaves the set once all are acknowledged. Not persisted: after a restart the outbox resends and
+     * the set starts empty.
+     */
+    public val handovers: StateFlow<Set<SpaceId>>
+
     /** Invitations received and not yet answered, oldest first. */
     public val offers: StateFlow<List<SpaceOfferView>>
 
     /** Creates a space owned by the local account and invites [invites] to it; the invites follow the creation. */
-    public suspend fun createSpace(name: String, invites: Set<AccountId> = emptySet()): CreateSpaceResult
+    public suspend fun createSpace(name: String, invites: Set<AccountId> = emptySet()): CreateResult<SpaceId>
 
     /**
      * Creates a room in the space (admin). [defaultRoleBits] are the bits the default role holds on it, `READ`
@@ -37,7 +46,7 @@ public interface SpaceService {
         name: String,
         type: RoomType,
         defaultRoleBits: Set<AccessBit>,
-    ): CreateSpaceRoomResult
+    ): CreateResult<RoomId>
 
     /**
      * Sets the bits [roleId] holds on [roomId] (admin), the default role or a live custom role. A role reading the
@@ -52,7 +61,7 @@ public interface SpaceService {
     ): SpaceEventOutcome
 
     /** Creates a custom role (admin) with the text metadata [fields] (`name`, `colour`, `order`, `hoist`, ...); it holds no bits yet. */
-    public suspend fun createRole(spaceId: SpaceId, fields: Map<String, String>): CreateRoleResult
+    public suspend fun createRole(spaceId: SpaceId, fields: Map<String, String>): CreateResult<RoleId>
 
     /** Sets or, with a null value, removes text metadata keys of [roleId] (admin), the default role included; other keys stay. */
     public suspend fun setRoleMetadata(
@@ -78,6 +87,14 @@ public interface SpaceService {
 
     /** Sets or, with a null value, removes text metadata keys of the space (`name`, ...); other keys stay. */
     public suspend fun setSpaceMetadata(spaceId: SpaceId, fields: Map<String, String?>): SpaceEventOutcome
+
+    /**
+     * Sets or removes the space's pictures (admin), keyed by media key ([SpaceMediaKeys]); a key left out or mapped to
+     * [ProfileImageChange.Keep] stays as it is. A key must be well-formed (`a-z 0-9 . _ -`, at most 64 characters).
+     * A replaced picture reaches the other members like an account's profile image.
+     */
+    public suspend fun setSpaceMedia(spaceId: SpaceId, changes: Map<String, ProfileImageChange>): SpaceEventOutcome
+
     public suspend fun setRoomMetadata(
         spaceId: SpaceId,
         roomId: RoomId,
@@ -88,7 +105,10 @@ public interface SpaceService {
     public suspend fun archiveSpace(spaceId: SpaceId): SpaceEventOutcome
     public suspend fun unarchiveSpace(spaceId: SpaceId): SpaceEventOutcome
 
-    /** Invites [target] (admin): the control and room invites, then an offer carrying the frontiers to join on. */
+    /**
+     * Invites [target] (admin): the control and room invites, then an offer carrying the frontiers to join on. An
+     * account already invited is only sent the offer again, so resending writes nothing to the space.
+     */
     public suspend fun invite(spaceId: SpaceId, target: AccountId): SpaceEventOutcome
 
     /** Sends [target] an offer for an open space (any member). */
@@ -98,7 +118,11 @@ public interface SpaceService {
     public suspend fun acceptOffer(spaceId: SpaceId, inviter: AccountId): SpaceEventOutcome
     public suspend fun dismissOffer(spaceId: SpaceId, inviter: AccountId)
 
-    /** Leaves the space and its rooms. The owner's leave is the handover and needs a [successor]; others take none. */
+    /**
+     * Leaves the space and its rooms. The owner's leave is the handover and needs a [successor]; others take none.
+     * The handover writes the control room's, then every room the owner owns (the successor becomes that room's
+     * owner even when not in it, unless banned there); see [handovers] for its progress.
+     */
     public suspend fun leave(spaceId: SpaceId, successor: AccountId? = null): SpaceEventOutcome
 
     public suspend fun kick(spaceId: SpaceId, target: AccountId): SpaceEventOutcome

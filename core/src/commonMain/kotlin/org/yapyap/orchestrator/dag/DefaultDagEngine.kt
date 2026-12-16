@@ -272,6 +272,7 @@ internal class DefaultDagEngine(
     }
 
     override suspend fun appendJoin(roomId: RoomId, parents: List<MessageId>): DagPayload.RoomEvent {
+        require(roomId != RoomId.GLOBAL) { "GLOBAL is joined through its account events, not a room join" }
         require(parents.isNotEmpty()) { "a join names the parents it saw" }
         require(parents.size <= MAX_WIRE_ID_LIST) { "a join names at most $MAX_WIRE_ID_LIST parents" }
         return mutex.withLock {

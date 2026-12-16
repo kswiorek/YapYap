@@ -1,21 +1,20 @@
-package org.yapyap.gui.screens.managespace
+package org.yapyap.gui.components
 
-import org.yapyap.protocol.RoleId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.uuid.Uuid
 
-class RoleReorderDragTest {
-    private val first = RoleId(Uuid.random())
-    private val second = RoleId(Uuid.random())
-    private val third = RoleId(Uuid.random())
+class ReorderDragTest {
+    private val first = Uuid.random()
+    private val second = Uuid.random()
+    private val third = Uuid.random()
     private val order = listOf(first, second, third)
 
-    private fun dragOf(roleId: RoleId): RoleReorderDrag {
-        val drag = RoleReorderDrag()
+    private fun dragOf(key: Uuid): ReorderDrag<Uuid> {
+        val drag = ReorderDrag<Uuid>()
         order.forEach { drag.report(it, 40f) }
-        drag.start(roleId)
+        drag.start(key)
         return drag
     }
 
@@ -54,7 +53,7 @@ class RoleReorderDragTest {
 
     @Test
     fun move_withoutADrag_doesNothing() {
-        val drag = RoleReorderDrag()
+        val drag = ReorderDrag<Uuid>()
 
         assertEquals(0, drag.move(100f, order))
     }

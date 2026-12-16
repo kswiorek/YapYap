@@ -5,6 +5,7 @@ import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.orchestrator.sync.SyncCoordinator
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.MAX_WIRE_ID_LIST
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.DagPayload
@@ -16,7 +17,7 @@ import org.yapyap.protocol.envelopes.RoomEventPayload
  * Every join goes through here, because the two steps belong together: a join is stored locally without passing the
  * inbound pipeline, so nothing else would file gap rows for the parents this device lacks, and the projector cannot
  * ask the sync coordinator itself. Pushing the room's history back to the joiner is primary; the parents are asked
- * of [candidates] through the usual frontier sync, whose rows wait the normal grace, as the backup.
+ * of [candidates] (at most [MAX_WIRE_ID_LIST] of them) through the usual frontier sync, whose rows wait the normal grace, as the backup.
  */
 internal suspend fun joinRoom(
     projector: RoomEventProjector,
@@ -25,8 +26,9 @@ internal suspend fun joinRoom(
     parents: List<MessageId>,
     candidates: Set<AccountId>,
 ): MessageId {
-    val joinId = projector.publishMemberJoin(roomId, parents, candidates)
-    syncCoordinator.requestFrontierSync(roomId, parents, senderAccount = null, candidates = candidates)
+    val asked = candidates.take(MAX_WIRE_ID_LIST).toSet()
+    val joinId = projector.publishMemberJoin(roomId, parents, asked)
+    syncCoordinator.requestFrontierSync(roomId, parents, senderAccount = null, candidates = asked)
     return joinId
 }
 

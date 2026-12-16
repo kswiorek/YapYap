@@ -16,8 +16,6 @@ import org.yapyap.orchestrator.fold.global.IdentityStateChange
 import org.yapyap.orchestrator.identity.Account
 import org.yapyap.orchestrator.identity.IdentityReader
 import org.yapyap.orchestrator.metadata.MetadataSubject
-import org.yapyap.orchestrator.metadata.StoredMediaRef
-import org.yapyap.orchestrator.runtime.message.MediaSize
 import org.yapyap.orchestrator.store.MetadataReader
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.IdentityStatus
@@ -102,17 +100,10 @@ internal class DefaultIdentityService(
             accountId = accountId,
             displayName = identity.displayName,
             fields = metadata.entriesOf(subject, RoomId.GLOBAL).associate { it.key to checkNotNull(it.value) },
-            avatar = media[MetadataBounds.AVATAR_KEY]?.toProfileImage(),
-            background = media[MetadataBounds.BACKGROUND_KEY]?.toProfileImage(),
+            avatar = media[MetadataBounds.AVATAR_KEY]?.let { profileImageOf(it.ref) },
+            background = media[MetadataBounds.BACKGROUND_KEY]?.let { profileImageOf(it.ref) },
         )
     }
-
-    private fun StoredMediaRef.toProfileImage() = ProfileImage(
-        fileId = ref.fileId,
-        mimeType = ref.mimeType,
-        totalBytes = ref.totalBytes,
-        pixelSize = ref.pixelSize?.let { MediaSize(it.width, it.height) },
-    )
 
     private suspend fun refresh() {
         val online = _onlineAccounts.value

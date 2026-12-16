@@ -7,7 +7,10 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.VerificationState
+import org.yapyap.orchestrator.fold.room.MemberAdmission
 import org.yapyap.orchestrator.fold.room.RoomStateChange
+import org.yapyap.orchestrator.store.MessageRepository
+import org.yapyap.orchestrator.store.StoredMessage
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
@@ -38,6 +41,15 @@ private class RecordingPushCarrier : NoopMessageCarrier() {
     }
 }
 
+private class ClosureCountingMessages(private val inner: MessageRepository) : MessageRepository by inner {
+    var closureQueries = 0
+
+    override suspend fun findAncestorClosure(messageId: MessageId, excluding: MessageId?): List<StoredMessage> {
+        closureQueries++
+        return inner.findAncestorClosure(messageId, excluding)
+    }
+}
+
 private val PushOwner = AccountId("owner")
 private val PushAdmin = AccountId("admin")
 private val PushJoiner = AccountId("joiner")
@@ -47,7 +59,8 @@ private class PushHarness(local: AccountId, pushMax: Int, private val roomType: 
     val room = RoomId(Uuid.random())
     val changes = MutableSharedFlow<RoomStateChange>()
     val rooms = FakeRoomRepository()
-    val messages = FakeMessageRepository()
+    val stored = FakeMessageRepository()
+    val messages = ClosureCountingMessages(stored)
     val carrier = RecordingPushCarrier()
     val push = DefaultRoomHistoryPush(
         roomChanges = changes,
@@ -100,7 +113,7 @@ private class PushHarness(local: AccountId, pushMax: Int, private val roomType: 
     )
 
     private suspend fun store(payload: DagPayload): MessageId {
-        messages.insert(
+        stored.insert(
             payload,
             isOrphaned = false,
             ancestryComplete = true,
@@ -112,6 +125,10 @@ private class PushHarness(local: AccountId, pushMax: Int, private val roomType: 
     private fun device(account: AccountId) = PeerId("device-of-${account.id}")
 
     private fun tick() = epochSeconds(++second)
+
+    /** The change the fold emits when [admittedAt] (authorised by [authorisers]) made the joiner `ACTIVE`. */
+    fun added(admittedAt: MessageId, vararg authorisers: AccountId, removal: MessageId? = null) =
+        RoomStateChange.MemberAdded(room, PushJoiner, MemberAdmission(admittedAt, authorisers.toSet()), removal)
 
     fun pushedToJoiner(ids: List<MessageId>) = ids.map { PushJoiner to it }
 }
@@ -135,7 +152,7 @@ class DefaultRoomHistoryPushTest {
             h.text(add)
             h.push.start(backgroundScope)
 
-            h.changes.emit(RoomStateChange.MemberAdded(h.room, PushJoiner))
+            h.changes.emit(h.added(add, PushAdmin))
 
             assertEquals(h.pushedToJoiner(listOf(genesis, first, add)), h.carrier.sent)
         }
@@ -144,10 +161,10 @@ class DefaultRoomHistoryPushTest {
     fun memberAdded_localIsTheOwnerButAnAdminAdded_pushesNothing() = runTest(UnconfinedTestDispatcher()) {
         val h = harness(local = PushOwner)
         val genesis = h.genesis()
-        h.event(PushAdmin, RoomEventPayload.MemberAdd(PushJoiner), genesis)
+        val add = h.event(PushAdmin, RoomEventPayload.MemberAdd(PushJoiner), genesis)
         h.push.start(backgroundScope)
 
-        h.changes.emit(RoomStateChange.MemberAdded(h.room, PushJoiner))
+        h.changes.emit(h.added(add, PushAdmin))
 
         assertTrue(h.carrier.sent.isEmpty())
     }
@@ -160,7 +177,7 @@ class DefaultRoomHistoryPushTest {
         val join = h.event(PushJoiner, RoomEventPayload.MemberJoin(), invite)
         h.push.start(backgroundScope)
 
-        h.changes.emit(RoomStateChange.MemberAdded(h.room, PushJoiner))
+        h.changes.emit(h.added(join, PushAdmin))
 
         assertEquals(h.pushedToJoiner(listOf(genesis, invite, join)), h.carrier.sent)
     }
@@ -170,10 +187,10 @@ class DefaultRoomHistoryPushTest {
         val h = harness(local = PushOwner)
         val genesis = h.genesis()
         val invite = h.event(PushAdmin, RoomEventPayload.MemberInvite(PushJoiner), genesis)
-        h.event(PushJoiner, RoomEventPayload.MemberJoin(), invite)
+        val join = h.event(PushJoiner, RoomEventPayload.MemberJoin(), invite)
         h.push.start(backgroundScope)
 
-        h.changes.emit(RoomStateChange.MemberAdded(h.room, PushJoiner))
+        h.changes.emit(h.added(join, PushAdmin))
 
         assertTrue(h.carrier.sent.isEmpty())
     }
@@ -185,7 +202,7 @@ class DefaultRoomHistoryPushTest {
         val join = h.event(PushJoiner, RoomEventPayload.MemberJoin(), genesis)
         h.push.start(backgroundScope)
 
-        h.changes.emit(RoomStateChange.MemberAdded(h.room, PushJoiner))
+        h.changes.emit(h.added(join, PushOwner))
 
         assertEquals(h.pushedToJoiner(listOf(genesis, join)), h.carrier.sent)
     }
@@ -194,10 +211,10 @@ class DefaultRoomHistoryPushTest {
     fun memberAdded_openJoinAndLocalIsAnAdmin_pushesNothing() = runTest(UnconfinedTestDispatcher()) {
         val h = harness(local = PushAdmin)
         val genesis = h.genesis()
-        h.event(PushJoiner, RoomEventPayload.MemberJoin(), genesis)
+        val join = h.event(PushJoiner, RoomEventPayload.MemberJoin(), genesis)
         h.push.start(backgroundScope)
 
-        h.changes.emit(RoomStateChange.MemberAdded(h.room, PushJoiner))
+        h.changes.emit(h.added(join, PushOwner))
 
         assertTrue(h.carrier.sent.isEmpty())
     }
@@ -207,10 +224,10 @@ class DefaultRoomHistoryPushTest {
         val h = harness(local = PushJoiner)
         val genesis = h.genesis()
         val invite = h.event(PushJoiner, RoomEventPayload.MemberInvite(PushJoiner), genesis)
-        h.event(PushJoiner, RoomEventPayload.MemberJoin(), invite)
+        val join = h.event(PushJoiner, RoomEventPayload.MemberJoin(), invite)
         h.push.start(backgroundScope)
 
-        h.changes.emit(RoomStateChange.MemberAdded(h.room, PushJoiner))
+        h.changes.emit(h.added(join, PushAdmin, PushJoiner))
 
         assertTrue(h.carrier.sent.isEmpty())
     }
@@ -226,7 +243,7 @@ class DefaultRoomHistoryPushTest {
         val reAdd = h.event(PushAdmin, RoomEventPayload.MemberAdd(PushJoiner), after)
         h.push.start(backgroundScope)
 
-        h.changes.emit(RoomStateChange.MemberAdded(h.room, PushJoiner))
+        h.changes.emit(h.added(reAdd, PushAdmin, removal = removal))
 
         assertEquals(h.pushedToJoiner(listOf(after, reAdd)), h.carrier.sent)
     }
@@ -240,7 +257,7 @@ class DefaultRoomHistoryPushTest {
         val add = h.event(PushAdmin, RoomEventPayload.MemberAdd(PushJoiner), reaction)
         h.push.start(backgroundScope)
 
-        h.changes.emit(RoomStateChange.MemberAdded(h.room, PushJoiner))
+        h.changes.emit(h.added(add, PushAdmin))
 
         assertEquals(h.pushedToJoiner(listOf(genesis, text, reaction, add)), h.carrier.sent)
     }
@@ -254,7 +271,7 @@ class DefaultRoomHistoryPushTest {
         val add = h.event(PushAdmin, RoomEventPayload.MemberAdd(PushJoiner), second)
         h.push.start(backgroundScope)
 
-        h.changes.emit(RoomStateChange.MemberAdded(h.room, PushJoiner))
+        h.changes.emit(h.added(add, PushAdmin))
 
         assertEquals(h.pushedToJoiner(listOf(second, add)), h.carrier.sent)
     }
@@ -267,7 +284,7 @@ class DefaultRoomHistoryPushTest {
         val join = h.event(PushJoiner, RoomEventPayload.MemberJoin(), invite)
         h.push.start(backgroundScope)
 
-        h.changes.emit(RoomStateChange.MemberAdded(h.room, PushJoiner))
+        h.changes.emit(h.added(join, PushAdmin))
 
         assertEquals(h.pushedToJoiner(listOf(genesis, invite, join)), h.carrier.sent)
     }
@@ -276,10 +293,10 @@ class DefaultRoomHistoryPushTest {
     fun memberAdded_inTheGlobalRoom_pushesNothing() = runTest(UnconfinedTestDispatcher()) {
         val h = harness(local = PushAdmin, roomType = RoomType.GLOBAL_CONTROL)
         val genesis = h.genesis()
-        h.event(PushAdmin, RoomEventPayload.MemberAdd(PushJoiner), genesis)
+        val add = h.event(PushAdmin, RoomEventPayload.MemberAdd(PushJoiner), genesis)
         h.push.start(backgroundScope)
 
-        h.changes.emit(RoomStateChange.MemberAdded(h.room, PushJoiner))
+        h.changes.emit(h.added(add, PushAdmin))
 
         assertTrue(h.carrier.sent.isEmpty())
     }
@@ -288,11 +305,50 @@ class DefaultRoomHistoryPushTest {
     fun memberAdded_theMemberIsNoLongerActive_pushesNothing() = runTest(UnconfinedTestDispatcher()) {
         val h = harness(local = PushAdmin, joinerStatus = RoomMemberStatus.REMOVED)
         val genesis = h.genesis()
-        h.event(PushAdmin, RoomEventPayload.MemberAdd(PushJoiner), genesis)
+        val add = h.event(PushAdmin, RoomEventPayload.MemberAdd(PushJoiner), genesis)
         h.push.start(backgroundScope)
 
-        h.changes.emit(RoomStateChange.MemberAdded(h.room, PushJoiner))
+        h.changes.emit(h.added(add, PushAdmin))
 
         assertTrue(h.carrier.sent.isEmpty())
+    }
+
+    @Test
+    fun memberAdded_localDoesNotAuthorise_loadsNoEvents() = runTest(UnconfinedTestDispatcher()) {
+        val h = harness(local = PushOwner)
+        val genesis = h.genesis()
+        val add = h.event(PushAdmin, RoomEventPayload.MemberAdd(PushJoiner), genesis)
+        h.push.start(backgroundScope)
+
+        h.changes.emit(h.added(add, PushAdmin))
+
+        assertEquals(0, h.messages.closureQueries)
+    }
+
+    @Test
+    fun memberAdded_noAdmissionRecorded_pushesNothing() = runTest(UnconfinedTestDispatcher()) {
+        val h = harness(local = PushAdmin)
+        h.event(PushAdmin, RoomEventPayload.MemberAdd(PushJoiner), h.genesis())
+        h.push.start(backgroundScope)
+
+        h.changes.emit(RoomStateChange.MemberAdded(h.room, PushJoiner, null, null))
+
+        assertEquals(0, h.messages.closureQueries)
+        assertTrue(h.carrier.sent.isEmpty())
+    }
+
+    @Test
+    fun memberAdded_previousRemovalOnAnotherBranch_excludesOnlyItsClosure() = runTest(UnconfinedTestDispatcher()) {
+        val h = harness(local = PushAdmin)
+        val genesis = h.genesis()
+        val shared = h.text(genesis)
+        val removal = h.event(PushAdmin, RoomEventPayload.MemberRemove(PushJoiner, null), shared)
+        val side = h.text(shared)
+        val reAdd = h.event(PushAdmin, RoomEventPayload.MemberAdd(PushJoiner), side)
+        h.push.start(backgroundScope)
+
+        h.changes.emit(h.added(reAdd, PushAdmin, removal = removal))
+
+        assertEquals(h.pushedToJoiner(listOf(side, reAdd)), h.carrier.sent)
     }
 }

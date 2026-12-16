@@ -191,6 +191,24 @@ internal fun seedBoundary(db: YapYapDatabase, room: RoomId, account: AccountId, 
     db.roomQueries.insertBoundary(room, account, bit.index.toLong(), node)
 }
 
+/** The room's stored non-READ boundaries (`room_access_boundaries`): the node that revoked each (account, bit). */
+internal fun boundariesOf(driver: SqlDriver, room: RoomId): Map<Pair<AccountId, AccessBit>, MessageId> =
+    driver.executeQuery(
+        identifier = null,
+        sql = "SELECT account_id, bit, boundary_node_id FROM room_access_boundaries WHERE room_id = ?",
+        mapper = { cursor ->
+            val rows = mutableMapOf<Pair<AccountId, AccessBit>, MessageId>()
+            while (cursor.next().value) {
+                val bit = cursor.getLong(1)!!.toInt()
+                rows[AccountId(cursor.getString(0)!!) to AccessBit.entries.single { it.index == bit }] =
+                    MessageIdAdapter.decode(cursor.getString(2)!!)
+            }
+            QueryResult.Value(rows)
+        },
+        parameters = 1,
+        binders = { bindString(0, RoomIdAdapter().encode(room)) },
+    ).value
+
 /** Drops every non-READ boundary row of the room: the re-grant (the fold commit replaces the set). */
 internal fun clearBoundaries(db: YapYapDatabase, room: RoomId) {
     db.roomQueries.deleteBoundariesOfRoom(room)

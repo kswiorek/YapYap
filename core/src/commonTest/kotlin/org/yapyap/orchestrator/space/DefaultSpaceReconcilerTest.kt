@@ -339,7 +339,7 @@ class DefaultSpaceReconcilerTest {
     }
 
     @Test
-    fun reconcile_roomMemberCauseNotHeld_writesNothingAndSyncsTheCauseFromTheAdmins() = runTest {
+    fun reconcile_roomMemberCauseNotHeld_writesNothingAndRequestsNoCauseSync() = runTest {
         val h = Harness(OWNER)
         val unknownCause = MessageId(Uuid.random())
         h.space(listOf(row(OWNER, role = RoomMemberRole.OWNER)), mapOf(roomId to READ_WRITE))
@@ -349,14 +349,11 @@ class DefaultSpaceReconcilerTest {
         h.reconcile()
 
         assertEquals(emptyList(), h.projector.calls)
-        assertEquals(
-            listOf(SyncRequest(h.spaceId.roomId, listOf(unknownCause), null, setOf(OWNER))),
-            h.sync.requests,
-        )
+        assertEquals(emptyList(), h.sync.requests, "a cited cause is an unauthenticated claim: it mints no sync")
     }
 
     @Test
-    fun reconcile_roomOwnerOutOfTheSpaceWhileSpaceOwnerNotInTheRoom_writesNothingYet() = runTest {
+    fun reconcile_roomOwnerOutOfTheSpaceWhileSpaceOwnerNotInTheRoom_handsOverAnyway() = runTest {
         val h = Harness(BOB)
         h.space(
             listOf(row(ALICE, role = RoomMemberRole.OWNER), row(BOB, RoomMemberStatus.REMOVED)),
@@ -364,6 +361,38 @@ class DefaultSpaceReconcilerTest {
             formerOwners = setOf(BOB),
         )
         h.room(roomId, listOf(row(BOB, role = RoomMemberRole.OWNER)))
+        val head = h.controlHead(ALICE)
+
+        h.reconcile()
+
+        assertEquals(listOf(Published("remove", roomId, BOB, head, ALICE)), h.projector.calls)
+    }
+
+    @Test
+    fun reconcile_roomOwnerStillInTheSpaceButNotItsOwner_handsTheRoomOver() = runTest {
+        val h = Harness(BOB)
+        h.space(
+            listOf(row(ALICE, role = RoomMemberRole.OWNER), row(BOB)),
+            mapOf(roomId to READ_WRITE),
+            formerOwners = setOf(BOB),
+        )
+        h.room(roomId, listOf(row(BOB, role = RoomMemberRole.OWNER), row(ALICE)))
+        val head = h.controlHead(ALICE)
+
+        h.reconcile()
+
+        assertEquals(listOf(Published("remove", roomId, BOB, head, ALICE)), h.projector.calls)
+    }
+
+    @Test
+    fun reconcile_roomOwnerWhoseSpaceOwnerIsBannedInTheRoom_writesNothing() = runTest {
+        val h = Harness(BOB)
+        h.space(
+            listOf(row(ALICE, role = RoomMemberRole.OWNER), row(BOB, RoomMemberStatus.REMOVED)),
+            mapOf(roomId to READ_WRITE),
+            formerOwners = setOf(BOB),
+        )
+        h.room(roomId, listOf(row(BOB, role = RoomMemberRole.OWNER), row(ALICE, RoomMemberStatus.BANNED)))
         h.controlHead(ALICE)
 
         h.reconcile()
@@ -372,7 +401,7 @@ class DefaultSpaceReconcilerTest {
     }
 
     @Test
-    fun reconcile_causeNeverArrives_syncsOnceAndCorrectsAfterTheWait() = runTest {
+    fun reconcile_causeNeverArrives_correctsAfterTheWaitWithoutSyncing() = runTest {
         val h = Harness(OWNER)
         val unknownCause = MessageId(Uuid.random())
         h.space(listOf(row(OWNER, role = RoomMemberRole.OWNER)), mapOf(roomId to READ_WRITE))
@@ -384,13 +413,12 @@ class DefaultSpaceReconcilerTest {
         h.clock.advanceBy(wait - 1.seconds)
         h.reconcile()
         assertEquals(emptyList(), h.projector.calls)
-        assertEquals(1, h.sync.requests.size)
 
         h.clock.advanceBy(1.seconds)
         h.reconcile()
 
         assertEquals(listOf(Published("remove", roomId, ALICE, head, null)), h.projector.calls)
-        assertEquals(1, h.sync.requests.size)
+        assertEquals(emptyList(), h.sync.requests)
     }
 
     @Test

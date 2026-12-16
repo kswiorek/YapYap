@@ -1,6 +1,8 @@
 package org.yapyap.orchestrator.runtime.space
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import org.yapyap.orchestrator.dag.DagException
 import org.yapyap.orchestrator.dag.RoomCreatedDraft
 import org.yapyap.orchestrator.dag.VerificationState
@@ -21,6 +23,7 @@ import org.yapyap.protocol.envelopes.RoomEventPayload
 import org.yapyap.protocol.envelopes.SettingEntry
 import org.yapyap.protocol.envelopes.SpaceOfferPayload
 import org.yapyap.routing.router.AccountPushReport
+import org.yapyap.routing.router.MessageAck
 import org.yapyap.testfixtures.FakeMessageRepository
 import org.yapyap.testfixtures.NoopMessageCarrier
 import org.yapyap.testfixtures.NoopRoomEventProjector
@@ -162,8 +165,17 @@ internal class RecordingSpaceProjector(
         return id
     }
 
-    override suspend fun publishSpaceMetadata(spaceId: SpaceId, entries: List<MetadataEntry>, media: List<MediaEntry>) =
-        record(Write.SPACE_METADATA, spaceId.roomId, detail = entries)
+    /** The media entries of each space metadata write, in order. */
+    val spaceMedia = mutableListOf<List<MediaEntry>>()
+
+    override suspend fun publishSpaceMetadata(
+        spaceId: SpaceId,
+        entries: List<MetadataEntry>,
+        media: List<MediaEntry>
+    ): MessageId {
+        spaceMedia += media
+        return record(Write.SPACE_METADATA, spaceId.roomId, detail = entries)
+    }
 
     override suspend fun publishSpaceRoomLink(spaceId: SpaceId, roomId: RoomId, roomType: RoomType) =
         record(Write.SPACE_ROOM_LINK, spaceId.roomId, detail = roomId to roomType)
@@ -206,6 +218,10 @@ internal class RecordingSpaceProjector(
 }
 
 internal class RecordingOfferCarrier(private val journal: MutableList<Any>) : NoopMessageCarrier() {
+    /** Push ACKs a test makes arrive. */
+    val acks = MutableSharedFlow<MessageAck>()
+    override val deliveries: Flow<MessageAck> = acks
+
     override suspend fun sendSpaceOffer(target: AccountId, offer: SpaceOfferPayload.Offer): AccountPushReport {
         journal += SentOffer(target, offer)
         return super.sendSpaceOffer(target, offer)

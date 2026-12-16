@@ -20,10 +20,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import org.jetbrains.compose.resources.pluralStringResource
@@ -44,7 +46,6 @@ import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.orchestrator.runtime.identity.AccountProfile
 import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.orchestrator.runtime.identity.ProfileImage
-import org.yapyap.protocol.AccountId
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.member_device_count
 import yapyap.composeapp.generated.resources.profile_avatar_label
@@ -54,35 +55,34 @@ import yapyap.composeapp.generated.resources.profile_image_file_name
 import yapyap.composeapp.generated.resources.profile_links
 
 private val BANNER_HEIGHT = 105.dp
-private val AVATAR_SIZE = 80.dp
-private val AVATAR_RING = 5.dp
-private val CONTENT_INSET = 12.dp
+val PROFILE_ICON_SIZE = 80.dp
+val PROFILE_ICON_RING = 5.dp
+val PROFILE_CONTENT_INSET = 12.dp
 
 /**
- * A banner with the avatar overlapping its bottom edge. The banner is [banner] or, without one, a
- * gradient seeded by [accountId]; the avatar is [avatar] or initials of [name]. A click callback makes
- * its image clickable. The avatar sits in a [ringColor] ring (the card's background) so it reads as a cut-out.
- * [bannerActions] are drawn in the banner's top-end corner, [avatarActions] beside the avatar.
+ * A banner with an icon overlapping its bottom edge. The banner is [banner] over the [bannerBrush]; the [icon] (given
+ * [PROFILE_ICON_SIZE]) sits in a [ringColor] ring of [ringShape] (the card's background) so it reads as a cut-out.
+ * A click callback makes its image clickable. [bannerActions] are drawn in the banner's top-end corner,
+ * [iconActions] beside the icon.
  */
 @Composable
 fun ProfileBanner(
-    accountId: AccountId,
-    name: String,
+    bannerBrush: Brush,
     banner: FileSource?,
-    avatar: FileSource?,
     ringColor: Color,
+    icon: @Composable (size: Dp) -> Unit,
     modifier: Modifier = Modifier,
+    ringShape: Shape = CircleShape,
     onBannerClick: (() -> Unit)? = null,
-    onAvatarClick: (() -> Unit)? = null,
     bannerActions: @Composable RowScope.() -> Unit = {},
-    avatarActions: @Composable RowScope.() -> Unit = {},
+    iconActions: @Composable RowScope.() -> Unit = {},
 ) {
-    val ringSize = AVATAR_SIZE + AVATAR_RING * 2
+    val ringSize = PROFILE_ICON_SIZE + PROFILE_ICON_RING * 2
     Box(modifier.fillMaxWidth().height(BANNER_HEIGHT + ringSize / 2)) {
         Box(
             Modifier.fillMaxWidth().height(BANNER_HEIGHT).align(Alignment.TopCenter)
                 .clip(RoundedCornerShape(YapRadius.sm))
-                .background(bannerBrush(accountId.id))
+                .background(bannerBrush)
                 .clickableIf(onBannerClick),
         ) {
             if (banner != null) {
@@ -97,15 +97,16 @@ fun ProfileBanner(
             Row(Modifier.align(Alignment.TopEnd).padding(6.dp), content = bannerActions)
         }
         Row(
-            Modifier.align(Alignment.BottomStart).padding(start = CONTENT_INSET - AVATAR_RING + ringSize + 4.dp),
+            Modifier.align(Alignment.BottomStart)
+                .padding(start = PROFILE_CONTENT_INSET - PROFILE_ICON_RING + ringSize + 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            content = avatarActions,
+            content = iconActions,
         )
         Box(
-            Modifier.align(Alignment.BottomStart).padding(start = CONTENT_INSET - AVATAR_RING)
-                .size(ringSize).clip(CircleShape).background(ringColor).padding(AVATAR_RING),
+            Modifier.align(Alignment.BottomStart).padding(start = PROFILE_CONTENT_INSET - PROFILE_ICON_RING)
+                .size(ringSize).clip(ringShape).background(ringColor).padding(PROFILE_ICON_RING),
         ) {
-            YapAvatarImage(accountId, name, avatar, Modifier.clip(CircleShape).clickableIf(onAvatarClick), AVATAR_SIZE)
+            icon(PROFILE_ICON_SIZE)
         }
     }
 }
@@ -126,15 +127,22 @@ fun ProfileHeader(account: AccountView, ringColor: Color, modifier: Modifier = M
         val fileName = stringResource(Res.string.profile_image_file_name, name, label, extensionOf(image.mimeType))
         return { openLightbox(LightboxMedia(fileName, image.totalBytes, source, mediaKind(image.mimeType))) }
     }
+    val onAvatarClick = opener(avatarLabel, profile?.avatar, view?.avatar)
     ProfileBanner(
-        accountId = account.accountId,
-        name = name,
+        bannerBrush = seededBannerBrush(account.accountId.id),
         banner = view?.background,
-        avatar = view?.avatar,
         ringColor = ringColor,
+        icon = { size ->
+            YapAvatarImage(
+                account.accountId,
+                name,
+                view?.avatar,
+                Modifier.clip(CircleShape).clickableIf(onAvatarClick),
+                size
+            )
+        },
         modifier = modifier,
         onBannerClick = opener(bannerLabel, profile?.background, view?.background),
-        onAvatarClick = opener(avatarLabel, profile?.avatar, view?.avatar),
     )
 }
 
@@ -146,7 +154,7 @@ fun ProfileHeader(account: AccountView, ringColor: Color, modifier: Modifier = M
 fun ProfileDetails(account: AccountView, modifier: Modifier = Modifier, trailing: @Composable () -> Unit = {}) {
     val profile = rememberProfileView(account.accountId)?.profile
     val colors = yapColors
-    Column(modifier.fillMaxWidth().padding(horizontal = CONTENT_INSET)) {
+    Column(modifier.fillMaxWidth().padding(horizontal = PROFILE_CONTENT_INSET)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             BasicText(
                 profile?.displayName ?: account.displayName,
@@ -204,7 +212,7 @@ private fun ProfileSection(label: String, text: String) {
 
 private val SHOWN_APART = setOf(PRONOUNS_FIELD, BIO_FIELD, LINKS_FIELD)
 
-private fun Modifier.clickableIf(onClick: (() -> Unit)?): Modifier =
+fun Modifier.clickableIf(onClick: (() -> Unit)?): Modifier =
     if (onClick == null) this else pointerHoverIcon(PointerIcon.Hand).clickable(onClick = onClick)
 
 private fun extensionOf(mimeType: String): String = when (val subtype = mimeType.substringAfter('/').lowercase()) {
@@ -212,7 +220,7 @@ private fun extensionOf(mimeType: String): String = when (val subtype = mimeType
     else -> subtype
 }
 
-private fun bannerBrush(seed: String): Brush {
+fun seededBannerBrush(seed: String): Brush {
     val h = (seed.fold(0) { acc, c -> acc * 31 + c.code } and 0x7FFFFFFF) % 360
     return Brush.linearGradient(
         listOf(Color.hsv(h.toFloat(), 0.45f, 0.45f), Color.hsv(((h + 60) % 360).toFloat(), 0.5f, 0.3f)),

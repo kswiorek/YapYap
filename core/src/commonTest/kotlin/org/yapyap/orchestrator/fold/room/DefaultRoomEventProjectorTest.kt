@@ -145,7 +145,6 @@ private class RecordingRoomRepository : RoomRepository, RoomFoldRowsSink {
         rooms[roomId]?.let { Room(roomId, it.spaceId, it.type, it.name, RoomSettings.STANDALONE) }
 
     var settings: RoomSettings = RoomSettings.STANDALONE
-    var boundaries: Map<Pair<AccountId, AccessBit>, MessageId> = emptyMap()
     val rows = mutableMapOf<Pair<RoomId, AccountId>, RoomMember>()
 
     override suspend fun commitFold(
@@ -162,7 +161,6 @@ private class RecordingRoomRepository : RoomRepository, RoomFoldRowsSink {
         cell.type = type
         cell.spaceId = spaceId
         this.settings = settings
-        this.boundaries = boundaries
         this.members.keys.removeAll { it.first == roomId }
         rows.keys.removeAll { it.first == roomId }
         for (member in members) {
@@ -171,11 +169,10 @@ private class RecordingRoomRepository : RoomRepository, RoomFoldRowsSink {
         }
     }
 
-    override suspend fun boundariesOf(roomId: RoomId): Map<Pair<AccountId, AccessBit>, MessageId> = boundaries
-
     override suspend fun roomsOfSpace(spaceId: SpaceId): List<Room> = error("not used")
 
-    override suspend fun controlRoomIds(): List<RoomId> = error("not used")
+    override suspend fun controlRoomIds(): List<RoomId> =
+        rooms.filterValues { it.type == RoomType.SPACE_CONTROL }.keys.toList()
 }
 
 private class FakeGlobalEventProjector : GlobalEventProjector {
@@ -491,7 +488,10 @@ class DefaultRoomEventProjectorTest {
         )
         assertEquals(3, h.seen.size)
         assertEquals(RoomStateChange.RoomCommitted(room, "room", RoomType.TEXT_CHANNEL), h.seen[0])
-        assertEquals(RoomStateChange.MemberAdded(room, ROutsider), h.seen[1])
+        assertEquals(
+            RoomStateChange.MemberAdded(room, ROutsider, MemberAdmission(add.messageId, setOf(ROwner)), null),
+            h.seen[1]
+        )
         assertEquals(RoomStateChange.AccessChanged(room), h.seen[2])
         // Only the engine's own promotion changed; the projector wrote nothing.
         val after = h.flagSnapshot()
@@ -594,7 +594,14 @@ class DefaultRoomEventProjectorTest {
             h.roomRepo.members[room to RMember],
         )
         assertEquals(2, h.seen.size)
-        assertEquals(RoomStateChange.MemberAdded(room, RMember), h.seen[0])
+        assertEquals(
+            RoomStateChange.MemberAdded(
+                room,
+                RMember,
+                MemberAdmission(readd.messageId, setOf(ROwner)),
+                remove.messageId
+            ), h.seen[0]
+        )
         assertEquals(RoomStateChange.AccessChanged(room), h.seen[1])
     }
 
@@ -661,7 +668,10 @@ class DefaultRoomEventProjectorTest {
         )
         assertEquals(3, h.seen.size)
         assertEquals(RoomStateChange.RoomCommitted(room, "room", RoomType.TEXT_CHANNEL), h.seen[0])
-        assertEquals(RoomStateChange.MemberAdded(room, RMember), h.seen[1])
+        assertEquals(
+            RoomStateChange.MemberAdded(room, RMember, MemberAdmission(g.messageId, setOf(ROwner)), null),
+            h.seen[1]
+        )
         assertEquals(RoomStateChange.AccessChanged(room), h.seen[2])
     }
 
@@ -691,7 +701,10 @@ class DefaultRoomEventProjectorTest {
         runCurrent()
 
         assertEquals(
-            listOf(RoomStateChange.MemberAdded(roomA, ROutsider), RoomStateChange.AccessChanged(roomA)),
+            listOf(
+                RoomStateChange.MemberAdded(roomA, ROutsider, MemberAdmission(addA.messageId, setOf(ROwner)), null),
+                RoomStateChange.AccessChanged(roomA),
+            ),
             h.seen,
         )
         assertNull(h.roomRepo.members[roomB to ROutsider])

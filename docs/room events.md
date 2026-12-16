@@ -68,8 +68,12 @@ the information a verdict would.
   repair path. Non-owner admins may always self-leave: the owner invariant guarantees a
   remaining admin, so no gate is needed. The owner's own exit is the handover: a
   `MemberRemove(self)` carrying `successorAccountId`, honored only in that shape, valid iff
-  the successor is a member at position and is not the leaver; on success the successor
-  becomes admin + owner atomically and the self-leave seals the leaver's backdated
+  the successor is not the leaver and not `BANNED` at position (in a space's control room the successor must be
+  `ACTIVE`;
+  in any other room it need not be a member at all: the handover creates or reactivates its row, admitted at the
+  handover node by the old owner); the activation is a widening of the successor's membership, so a concurrent
+  removal or ban attempt on the successor (even one ignored for targeting the owner) voids the whole handover; on
+  success the successor becomes admin + owner atomically and the self-leave seals the leaver's backdated
   admin-gated acts like any `MemberRemove`. Fail closed on every bad shape: owner self-leave
   without a valid successor → ignored (owner stays); any other `MemberRemove` carrying a
   successor (non-owner, or targeting another member) → ignored whole (the field is
@@ -426,7 +430,8 @@ room admins.
    `RoomService` filters `UNKNOWN` rooms from the GUI-facing room list until the
    genesis commit overwrites it) is merged via a targeted
   update — not `INSERT OR REPLACE`, which would clobber local-only columns. `space_id` is
-  genesis-declared: a non-null `RoomCreated.spaceId` writes the column, a null one preserves any local value. It is a
+  genesis-declared: the fold commit writes `RoomCreated.spaceId` verbatim (null for a standalone room), no local writer
+  sets it. It is a
   claim, not a reference (no foreign key, no `spaces` table): whether the room belongs to the space is the link rule,
   checked at read ([`spaces/spaces.md`](spaces/spaces.md) §C.1).
 - **Projection deferral for unknown accounts** (the `room_members.account_id` FK stays):
@@ -646,13 +651,17 @@ dead zone, found while designing the courtesy push).
   arrived, so pulling alone would make a (re-)grant wait out `syncGracePeriod`. Pushes are primary and the gap pull is
   the backup, on one path for every room and every trigger: when the fold makes an account `ACTIVE` in any room but the
   global one, the devices of the account that authorised the membership (`RoomHistoryPush`) push it the room's
-  history. The authoriser is the author of the activating `MemberAdd`, the author (s) of the `MemberInvite` a
-  `MemberJoin` answered, or the room owner when neither exists (an open join policy). What is pushed is every stored
-  DAG node, of any payload kind, in the ancestor closure of the activating node (inclusive) minus the closure of the
-  account's last removal or ban (its device already holds that part), the newest `OrchestratorConfig.historyPushMax`
-  of them, oldest first in canonical order so each chains on arrival. Both the activating node and the removal are
-  read off the room's events in canonical order; the fold keeps neither. Every device of the authorising account may
-  push (a node already held is a no-op); anything beyond the cap is left to the ordinary gap pull.
+  history. The fold records, on the member that becomes `ACTIVE`, the node that admitted it and the accounts that
+  authorised that: the author of the `MemberAdd` (of the genesis, for the initial members), the author (s) of the valid
+  `MemberInvite`s a `MemberJoin` answered, or the room owner for a join under an open policy. The record is replaced
+  when the member re-enters `ACTIVE` and cleared when it leaves; `RoomStateChange.MemberAdded` carries it with the
+  member's previous removal node (the row's boundary before the commit), so a device decides from the change alone
+  whether it pushes, before it loads anything. What is pushed is every stored DAG node, of any payload kind, in the
+  ancestor closure of the admitting node (inclusive) minus the closure of that previous removal or ban (its device
+  already holds that part), one SQL query (`MessageRepository.findAncestorClosure`), the newest
+  `OrchestratorConfig.historyPushMax` of them, oldest first in canonical order so each chains on arrival. Every device
+  of an authorising account may push (a node already held is a no-op); anything beyond the cap is left to the ordinary
+  gap pull.
 - **The removed-member dead zone (found, then closed).** A removed member's
   device gets no push (out of the fan-out), no ping (members filter it out of
   advertised frontiers), and no pull (gate NACK) — a stale device diverges
@@ -827,7 +836,8 @@ discipline) plus room-specific cases:
   targeting the owner → ignored, no collateral;
 - owner handover: owner self-leave with a member successor → atomic transfer (successor
   admin + irrevocable; leaver removed + sealed); owner self-leave without a successor →
-  ignored (owner stays); successor not a member or is the leaver → ignored; non-owner
+  ignored (owner stays); successor banned, or is the leaver → ignored; successor not a member → becomes the `ACTIVE`
+  owner (an ordinary room; ignored in a control room); successor concurrently removed or banned → ignored; non-owner
   `MemberRemove` carrying a successor → ignored whole; two competing handovers → first in
   canonical order wins; re-added member starts `MEMBER` (no admin resurrection);
 - concurrent `AddAdmin`/`RemoveAdmin` siblings converge identically on all nodes;

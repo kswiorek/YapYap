@@ -50,6 +50,10 @@ actual suspend fun prepareProfileImage(file: LocalFile, kind: ProfileImageKind):
     }
 }
 
+actual fun discardPreparedProfileImage(file: PickedFile) {
+    (file.source as? FileSource.LocalPath)?.let { File(it.path.toString()).delete() }
+}
+
 /**
  * Decodes [bytes] in full, crops and shrinks them per [planProfileResize], and encodes the result; null when
  * they are not a whole readable image. The decode is strict: a damaged or truncated file is refused rather than

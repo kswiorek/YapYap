@@ -2,12 +2,10 @@ package org.yapyap.gui.screens.shell
 
 import org.yapyap.gui.state.RoomListItem
 import org.yapyap.gui.state.SpaceListItem
+import org.yapyap.gui.state.SpaceRoomTree
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
-
-/** The two default sections of a space pane; metadata categories replace them later. */
-enum class RoomSection { Text, Voice }
 
 /** Which pane a room lives in: the space that links it, else Home. */
 fun destinationOf(spaces: List<SpaceListItem>, roomId: RoomId): RailDestination =
@@ -15,15 +13,9 @@ fun destinationOf(spaces: List<SpaceListItem>, roomId: RoomId): RailDestination 
         ?.let { RailDestination.Space(it.details.spaceId) }
         ?: RailDestination.Home
 
-fun sectionOf(type: RoomType): RoomSection = if (type == RoomType.VOICE_CHANNEL) RoomSection.Voice else RoomSection.Text
-
-/** The rooms of [space] listed under [section], in core order. */
-fun sectionRooms(space: SpaceListItem, section: RoomSection): List<RoomListItem> =
-    space.rooms.filter { sectionOf(it.details.type) == section }
-
-/** The rooms of [space] in pane order, text before voice; hidden rooms only when [revealed]. */
+/** The rooms of [space] in pane order (the room tree, archived rooms apart); hidden rooms only when [revealed]. */
 fun visibleSpaceRooms(space: SpaceListItem, revealed: Boolean): List<RoomListItem> =
-    RoomSection.entries.flatMap { section -> sectionRooms(space, section) }.filter { revealed || !it.hidden }
+    SpaceRoomTree.of(space).visibleRooms(revealed)
 
 /**
  * The room to show when [destination] opens: the room last shown there when it is still there, else for a space its
@@ -40,7 +32,7 @@ fun roomToOpen(
     is RailDestination.Space -> spaces.firstOrNull { it.details.spaceId == destination.spaceId }?.let { space ->
         remembered?.takeIf { id -> space.rooms.any { it.openable && it.details.roomId == id } }
             ?: visibleSpaceRooms(space, revealed = false)
-                .firstOrNull { it.openable && sectionOf(it.details.type) == RoomSection.Text }
+                .firstOrNull { it.openable && it.details.type != RoomType.VOICE_CHANNEL }
                 ?.details?.roomId
     }
 }

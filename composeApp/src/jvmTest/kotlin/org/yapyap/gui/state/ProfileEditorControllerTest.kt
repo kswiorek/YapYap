@@ -41,11 +41,13 @@ class ProfileEditorControllerTest {
     private val prepared = PickedFile("a.jpg", "image/jpeg", FileSource.LocalPath(Path("/tmp/p.jpg")), true)
     private var pickResult: LocalFile? = pickedFile
     private var prepareResult: PickedFile? = prepared
+    private val discarded = mutableListOf<PickedFile>()
 
     private fun TestScope.controller() = ProfileEditorController(
         backgroundScope, local, identity, account,
         pick = { pickResult },
         prepare = { _, _ -> prepareResult },
+        discard = { discarded += it },
     )
 
     private fun TestScope.loaded(): ProfileEditorController {
@@ -120,6 +122,55 @@ class ProfileEditorControllerTest {
 
         assertEquals(ProfileImageChange.Replace(prepared), account.updates.single().avatar)
         assertEquals(ProfileImageChange.Keep, account.updates.single().background)
+    }
+
+    @Test
+    fun chooseAvatar_twice_discardsTheFirstPreparedFile() = runTest {
+        val controller = loaded()
+        val second = PickedFile("b.jpg", "image/jpeg", FileSource.LocalPath(Path("/tmp/q.jpg")), true)
+
+        controller.chooseAvatar()
+        runCurrent()
+        prepareResult = second
+        controller.chooseAvatar()
+        runCurrent()
+
+        assertEquals(listOf(prepared), discarded)
+    }
+
+    @Test
+    fun setAvatar_removeAfterChoosing_discardsThePreparedFile() = runTest {
+        val controller = loaded()
+        controller.chooseAvatar()
+        runCurrent()
+
+        controller.setAvatar(ProfileImageChange.Remove)
+
+        assertEquals(listOf(prepared), discarded)
+    }
+
+    @Test
+    fun dispose_unsavedDraft_discardsThePreparedFile() = runTest {
+        val controller = loaded()
+        controller.chooseAvatar()
+        runCurrent()
+
+        controller.dispose()
+
+        assertEquals(listOf(prepared), discarded)
+    }
+
+    @Test
+    fun dispose_afterSave_keepsThePreparedFile() = runTest {
+        val controller = loaded()
+        controller.chooseAvatar()
+        runCurrent()
+        controller.save {}
+        runCurrent()
+
+        controller.dispose()
+
+        assertTrue(discarded.isEmpty())
     }
 
     @Test

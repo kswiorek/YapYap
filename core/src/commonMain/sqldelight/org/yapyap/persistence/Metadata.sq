@@ -43,6 +43,12 @@ SELECT entry_key, entry_value FROM metadata_entries
 WHERE subject_kind = ? AND subject_id = ? AND scope_room_id = ?
 ORDER BY entry_key;
 
+-- Every subject of one kind under one scope, one statement for a view that lists many subjects.
+selectEntriesOfKind:
+SELECT subject_id, entry_key, entry_value FROM metadata_entries
+WHERE subject_kind = ? AND scope_room_id = ?
+ORDER BY subject_id, entry_key;
+
 deleteMediaOf:
 DELETE FROM media_refs WHERE subject_kind = ? AND subject_id = ? AND scope_room_id = ?;
 

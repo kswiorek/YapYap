@@ -1,5 +1,6 @@
 package org.yapyap.orchestrator.runtime.space
 
+import org.yapyap.orchestrator.runtime.identity.ProfileImage
 import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.JoinPolicy
@@ -8,6 +9,7 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.SpaceId
+import org.yapyap.protocol.envelopes.MetadataBounds
 import kotlin.time.Instant
 
 /** A space the local account is an `ACTIVE` member of, with its members and the linked rooms the local account is `ACTIVE` in. */
@@ -26,10 +28,18 @@ public data class SpaceDetails(
     val roles: List<SpaceRoleView>,
     /** The space's text metadata; `name` is among the keys. */
     val metadata: Map<String, String>,
+    /** The space's pictures by media key ([SpaceMediaKeys]); a key without a picture is absent. */
+    val media: Map<String, ProfileImage>,
     val members: List<SpaceMemberView>,
     /** The linked rooms in space order; a broken link is not listed. */
     val rooms: List<SpaceRoomView>,
 )
+
+/** The media keys of a space's pictures; the core accepts any well-formed key, these are the two it pushes to members ahead of use. */
+public object SpaceMediaKeys {
+    public const val ICON: String = MetadataBounds.SPACE_ICON_KEY
+    public const val BANNER: String = MetadataBounds.SPACE_BANNER_KEY
+}
 
 public data class SpaceMemberView(
     val accountId: AccountId,
@@ -79,22 +89,11 @@ public sealed interface SpaceEventOutcome {
     public data class Refused(val reason: SpaceEventRefusal) : SpaceEventOutcome
 }
 
-public sealed interface CreateSpaceResult {
-    public data class Created(val spaceId: SpaceId) : CreateSpaceResult
+/** Outcome of a call that creates something: the new thing's id, or the refusal before any write. */
+public sealed interface CreateResult<out T> {
+    public data class Created<out T>(val value: T) : CreateResult<T>
 
-    public data class Refused(val reason: SpaceEventRefusal) : CreateSpaceResult
-}
-
-public sealed interface CreateRoleResult {
-    public data class Created(val roleId: RoleId) : CreateRoleResult
-
-    public data class Refused(val reason: SpaceEventRefusal) : CreateRoleResult
-}
-
-public sealed interface CreateSpaceRoomResult {
-    public data class Created(val roomId: RoomId) : CreateSpaceRoomResult
-
-    public data class Refused(val reason: SpaceEventRefusal) : CreateSpaceRoomResult
+    public data class Refused(val reason: SpaceEventRefusal) : CreateResult<Nothing>
 }
 
 public sealed interface SpaceEventRefusal {
@@ -142,6 +141,15 @@ public sealed interface SpaceEventRefusal {
 
     /** No stored offer of that inviter for that space. */
     public data object OfferNotFound : SpaceEventRefusal
+
+    /** A picture is over the small-file limit; the GUI resizes it first. */
+    public data object ImageTooLarge : SpaceEventRefusal
+
+    /** A picture cannot be read, or is not an image file. */
+    public data object ImageUnreadable : SpaceEventRefusal
+
+    /** There is not enough space to import a picture. */
+    public data object NoSpace : SpaceEventRefusal
 
     /** A room frontier is unchainable: the history is still syncing. */
     public data object HistoryIncomplete : SpaceEventRefusal

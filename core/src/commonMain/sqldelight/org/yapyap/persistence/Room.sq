@@ -153,9 +153,6 @@ insertBoundary:
 INSERT INTO room_access_boundaries (room_id, account_id, bit, boundary_node_id)
 VALUES (:roomId, :accountId, :bit, :boundaryNodeId);
 
-selectBoundariesOfRoom:
-SELECT account_id, bit, boundary_node_id FROM room_access_boundaries WHERE room_id = :roomId;
-
 -- Rooms whose genesis names the space (the claim; the link rule is checked by the reader).
 selectRoomsOfSpace:
 SELECT * FROM rooms WHERE space_id = :spaceId;

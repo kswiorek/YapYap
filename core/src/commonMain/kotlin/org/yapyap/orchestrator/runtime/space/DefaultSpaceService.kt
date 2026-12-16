@@ -8,6 +8,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.yapyap.crypto.identity.LocalIdentity
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
@@ -16,13 +18,21 @@ import org.yapyap.logging.guarded
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.DagException
 import org.yapyap.orchestrator.dag.RoomCreatedDraft
+import org.yapyap.orchestrator.file.ImageImport
+import org.yapyap.orchestrator.file.ImageRefusal
+import org.yapyap.orchestrator.file.ProfileImageImporter
 import org.yapyap.orchestrator.fold.room.RoomEventProjector
 import org.yapyap.orchestrator.identity.IdentityReader
 import org.yapyap.orchestrator.metadata.MetadataSubject
-import org.yapyap.orchestrator.metadata.admitWithinBudget
+import org.yapyap.orchestrator.metadata.MetadataSubjectKind
+import org.yapyap.orchestrator.metadata.MetadataTextProblem
+import org.yapyap.orchestrator.metadata.metadataTextProblem
+import org.yapyap.orchestrator.runtime.account.ProfileImageChange
+import org.yapyap.orchestrator.runtime.identity.profileImageOf
 import org.yapyap.orchestrator.space.ControlView
 import org.yapyap.orchestrator.space.RoomSettingEntries
 import org.yapyap.orchestrator.space.RoomView
+import org.yapyap.orchestrator.space.SpaceDesiredState
 import org.yapyap.orchestrator.space.SpaceOfferInbox
 import org.yapyap.orchestrator.space.SpaceReconciler
 import org.yapyap.orchestrator.space.SpaceRoomMetadata
@@ -47,10 +57,11 @@ import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
+import org.yapyap.protocol.envelopes.MediaEntry
 import org.yapyap.protocol.envelopes.MetadataBounds
 import org.yapyap.protocol.envelopes.MetadataEntry
 import org.yapyap.protocol.envelopes.SpaceOfferPayload
-import org.yapyap.protocol.envelopes.hasEntryShapeProblems
+import org.yapyap.routing.router.MessageAck
 import org.yapyap.routing.router.MessageCarrier
 import kotlin.uuid.Uuid
 
@@ -58,7 +69,9 @@ import kotlin.uuid.Uuid
  * Space management over the room projector's publish path. Every action checks the local projection, writes the
  * control room, and then runs a [SpaceReconciler] pass, which writes the room events the control change implies
  * citing the control node as their `cause` (R5). Room creation is the one inverse order, because the room id
- * comes from its genesis: genesis, access entry and link are written here, the rest is the reconciler's.
+ * comes from its genesis: the genesis (members, settings and bans from the desired state of the new room), the
+ * access entry, the link, and the members and bans beyond the genesis bounds are written here, the rest is the
+ * reconciler's.
  */
 internal class DefaultSpaceService(
     private val projector: RoomEventProjector,
@@ -74,6 +87,7 @@ internal class DefaultSpaceService(
     private val localIdentity: LocalIdentity,
     private val orchestratorConfig: StateFlow<OrchestratorConfig>,
     private val spaceReconciler: SpaceReconciler,
+    private val imageImporter: ProfileImageImporter,
 ) : SpaceService {
 
     private val spacesFlow = MutableStateFlow<List<SpaceDetails>>(emptyList())
@@ -81,6 +95,20 @@ internal class DefaultSpaceService(
 
     private val offersFlow = MutableStateFlow<List<SpaceOfferView>>(emptyList())
     override val offers: StateFlow<List<SpaceOfferView>> = offersFlow.asStateFlow()
+
+    private val handoverFlow = MutableStateFlow<Set<SpaceId>>(emptySet())
+    override val handovers: StateFlow<Set<SpaceId>> = handoverFlow.asStateFlow()
+
+    /**
+     * The handover nodes of each space not yet acknowledged by another account. In memory only: after a restart the
+     * durable outbox resends, and the GUI stops showing the handover as in progress. Guarded by [handoverLock],
+     * which a leave holds from its first write to the registration of its nodes, so no ACK slips between them.
+     */
+    // TODO [Finishing touches]: decide whether the pending handover survives a restart (the banner is the one signal
+    //  to keep the app open while no other account holds the handover); persisting the node ids needs a table and a
+    //  way out for nodes that only ever reach others through relays, which never ACK.
+    private val unacknowledged = HashMap<SpaceId, MutableSet<MessageId>>()
+    private val handoverLock = Mutex()
 
     /** Wakes the one refresh worker; requests made while it runs collapse into a single further pass. */
     private val refreshTrigger = Channel<Unit>(Channel.CONFLATED)
@@ -94,7 +122,7 @@ internal class DefaultSpaceService(
                 refreshTrigger.receiveAsFlow().collect {
                     guarded(
                         component = LogComponent.ORCHESTRATOR,
-                        event = LogEvent.SPACE_RECONCILED,
+                        event = LogEvent.SPACE_REFRESH_FAILED,
                         message = "Space list refresh failed",
                     ) { refreshSpaces() }
                 }
@@ -102,12 +130,22 @@ internal class DefaultSpaceService(
             requestRefresh()
             launch { projector.stateChanges.collect { requestRefresh() } }
             launch { offerInbox.offers.collect { requestRefresh() } }
+            launch { messageCarrier.deliveries.collect { onAck(it) } }
         }
     }
 
     fun stop() {
         collectJob?.cancel()
         collectJob = null
+    }
+
+    private suspend fun onAck(ack: MessageAck) {
+        if (ack.account == localIdentity.getLocalAccountId()) return
+        handoverLock.withLock {
+            val done = unacknowledged.entries.filter { it.value.remove(ack.messageId) && it.value.isEmpty() }
+            for (entry in done) unacknowledged.remove(entry.key)
+            if (done.isNotEmpty()) handoverFlow.value = unacknowledged.keys.toSet()
+        }
     }
 
     // ------------------------------------------------------------------
@@ -135,19 +173,35 @@ internal class DefaultSpaceService(
         val control = views.control(spaceId) ?: return null
         val row = control.members[local]?.takeIf { it.status == RoomMemberStatus.ACTIVE } ?: return null
         val linked = views.linkedRooms(control)
+        val scope = spaceId.roomId
+        val spaceEntries = metadata.entriesOfKind(MetadataSubjectKind.SPACE, scope)
+        val roomEntries = metadata.entriesOfKind(MetadataSubjectKind.ROOM, scope)
+        val roleEntries = metadata.entriesOfKind(MetadataSubjectKind.ROLE, scope)
+        val spaceFields = SpaceRoomMetadata.textFields(spaceEntries[MetadataSubject.Space(spaceId)].orEmpty())
         val rooms = linked.mapNotNull { view ->
             view.members[local]?.takeIf { it.status == RoomMemberStatus.ACTIVE } ?: return@mapNotNull null
-            SpaceRoomView(view.roomId, SpaceRoomMetadata.of(metadata, control.spaceId, view.room))
+            SpaceRoomView(
+                view.roomId,
+                SpaceRoomMetadata.textFields(roomEntries[MetadataSubject.Room(view.roomId)].orEmpty()),
+            )
         }
         return SpaceDetails(
             spaceId = spaceId,
-            name = nameOf(control),
+            name = nameFrom(control, spaceFields),
             archived = control.settings.archived,
             joinPolicy = control.settings.joinPolicy,
             localRole = row.role,
             defaultRoleId = control.defaultRoleId,
-            roles = (listOf(control.defaultRoleId) + control.catalog.roles).map { roleViewOf(control, it, linked) },
-            metadata = SpaceRoomMetadata.textFields(metadata.entriesOf(MetadataSubject.Space(spaceId), spaceId.roomId)),
+            roles = (listOf(control.defaultRoleId) + control.catalog.roles).map { roleId ->
+                SpaceRoleView(
+                    roleId = roleId,
+                    metadata = SpaceRoomMetadata.textFields(roleEntries[MetadataSubject.Role(roleId)].orEmpty()),
+                    roomBits = linked.associate { it.roomId to control.catalog.access[it.roomId to roleId].orEmpty() },
+                )
+            },
+            metadata = spaceFields,
+            media = metadata.mediaOf(MetadataSubject.Space(spaceId), scope)
+                .associate { it.key to profileImageOf(it.ref) },
             members = control.members.values.map {
                 SpaceMemberView(it.accountId, it.role, it.status, control.catalog.assignments[it.accountId].orEmpty())
             },
@@ -155,48 +209,45 @@ internal class DefaultSpaceService(
         )
     }
 
-    private suspend fun roleViewOf(control: ControlView, roleId: RoleId, linked: List<RoomView>): SpaceRoleView =
-        SpaceRoleView(
-            roleId = roleId,
-            metadata = SpaceRoomMetadata.textFields(
-                metadata.entriesOf(
-                    MetadataSubject.Role(roleId),
-                    control.spaceId.roomId
-                )
+    private suspend fun nameOf(control: ControlView): String =
+        nameFrom(
+            control,
+            SpaceRoomMetadata.textFields(
+                metadata.entriesOf(MetadataSubject.Space(control.spaceId), control.spaceId.roomId),
             ),
-            roomBits = linked.associate { it.roomId to control.catalog.access[it.roomId to roleId].orEmpty() },
         )
 
-    private suspend fun nameOf(control: ControlView): String =
-        SpaceRoomMetadata.textFields(metadata.entriesOf(MetadataSubject.Space(control.spaceId), control.spaceId.roomId))
-            .get(MetadataBounds.NAME_KEY)
-            ?: roomRepository.roomOf(control.spaceId.roomId)?.name.orEmpty()
+    /** The space's own `name`, else the control room's genesis name. */
+    private suspend fun nameFrom(control: ControlView, spaceFields: Map<String, String>): String =
+        spaceFields[MetadataBounds.NAME_KEY] ?: roomRepository.roomOf(control.spaceId.roomId)?.name.orEmpty()
 
     // ------------------------------------------------------------------
     // Creation
     // ------------------------------------------------------------------
 
-    override suspend fun createSpace(name: String, invites: Set<AccountId>): CreateSpaceResult {
+    override suspend fun createSpace(name: String, invites: Set<AccountId>): CreateResult<SpaceId> {
         val trimmed = name.trim()
-        if (nameProblem(trimmed)) return CreateSpaceResult.Refused(SpaceEventRefusal.InvalidName)
+        if (nameProblem(trimmed)) return CreateResult.Refused(SpaceEventRefusal.InvalidName)
         val local = localIdentity.getLocalAccountId()
         val targets = invites - local
         if (targets.any { identityReader.getAccountIdentity(it) == null }) {
-            return CreateSpaceResult.Refused(SpaceEventRefusal.UnknownAccount)
+            return CreateResult.Refused(SpaceEventRefusal.UnknownAccount)
         }
-        val spaceId = projector.publishSpaceCreated(trimmed)
-        for (target in targets) {
-            val outcome = invite(spaceId, target)
-            if (outcome is SpaceEventOutcome.Refused) {
-                AppLog.warn(
-                    component = LogComponent.ORCHESTRATOR,
-                    event = LogEvent.APPEND_REFUSED,
-                    message = "Invite of a new space's first member refused",
-                    fields = mapOf("spaceId" to spaceId.roomId, "target" to target, "reason" to outcome.reason),
-                )
+        return writing(spaceId = null) {
+            val spaceId = projector.publishSpaceCreated(trimmed)
+            for (target in targets) {
+                val outcome = invite(spaceId, target)
+                if (outcome is SpaceEventOutcome.Refused) {
+                    AppLog.warn(
+                        component = LogComponent.ORCHESTRATOR,
+                        event = LogEvent.APPEND_REFUSED,
+                        message = "Invite of a new space's first member refused",
+                        fields = mapOf("spaceId" to spaceId.roomId, "target" to target, "reason" to outcome.reason),
+                    )
+                }
             }
+            CreateResult.Created(spaceId)
         }
-        return CreateSpaceResult.Created(spaceId)
     }
 
     override suspend fun createRoom(
@@ -204,46 +255,34 @@ internal class DefaultSpaceService(
         name: String,
         type: RoomType,
         defaultRoleBits: Set<AccessBit>,
-    ): CreateSpaceRoomResult {
+    ): CreateResult<RoomId> {
         val trimmed = name.trim()
-        if (nameProblem(trimmed)) return CreateSpaceRoomResult.Refused(SpaceEventRefusal.InvalidName)
+        if (nameProblem(trimmed)) return CreateResult.Refused(SpaceEventRefusal.InvalidName)
         if (type != RoomType.TEXT_CHANNEL && type != RoomType.VOICE_CHANNEL) {
-            return CreateSpaceRoomResult.Refused(SpaceEventRefusal.InvalidRoomType)
+            return CreateResult.Refused(SpaceEventRefusal.InvalidRoomType)
         }
-        val open = when (val gate = authorize(spaceId, Authority.ADMIN)) {
-            is Gate.Closed -> return CreateSpaceRoomResult.Refused(gate.reason)
-            is Gate.Open -> gate
-        }
-        return try {
-            CreateSpaceRoomResult.Created(createLinkedRoom(open, trimmed, type, defaultRoleBits))
-        } catch (_: DagException.FrontierUnavailable) {
-            CreateSpaceRoomResult.Refused(historyIncomplete(spaceId))
+        return authorized(spaceId, Authority.ADMIN) { open ->
+            CreateResult.Created(createLinkedRoom(open, trimmed, type, defaultRoleBits))
         }
     }
 
     /**
-     * The room's genesis (members: the owner and the author first, then the admins, and every member when the
-     * default role reads it; owner: the space owner; bans: the space's), the members and bans beyond the genesis
-     * bounds, the access map entry, the link, and then a reconcile pass for the room's admins and invites. The
-     * access entry goes in before the link: a linked room without one would read as closed to everybody.
+     * The room's genesis, taken from [SpaceDesiredState.desiredNewRoom] (members: the owner and the author first,
+     * then the desired `ACTIVE` ones; owner: the space owner; settings and bans: the desired ones), the members and
+     * bans beyond the genesis bounds, the access map entry, the link, and then a reconcile pass for the room's
+     * invites. The access entry goes in before the link: a linked room without one would read as closed to everybody.
      */
     private suspend fun createLinkedRoom(open: Gate.Open, name: String, type: RoomType, bits: Set<AccessBit>): RoomId {
         val control = open.control
         val local = open.local
         val owner = control.owner ?: local
-        val everyoneReads = AccessBit.READ in bits
-        val active = control.members.values.filter { it.status == RoomMemberStatus.ACTIVE }
-        val genesisMembers = (listOf(owner, local) +
-                active.filter { everyoneReads || it.role != RoomMemberRole.MEMBER }.map { it.accountId }).distinct()
-        val bans = control.members.values.filter { it.status == RoomMemberStatus.BANNED }.map { it.accountId }
+        val desired = SpaceDesiredState.desiredNewRoom(control, bits)
+        val genesisMembers = (listOf(owner, local) + desired.accountsWith(RoomMemberStatus.ACTIVE)).distinct()
+        val bans = desired.accountsWith(RoomMemberStatus.BANNED)
         val settings = buildList {
-            add(RoomSettingEntries.defaultBits(bits))
-            add(
-                RoomSettingEntries.joinPolicy(
-                    if (control.settings.joinPolicy == JoinPolicy.OPEN && everyoneReads) JoinPolicy.OPEN else JoinPolicy.CLOSED,
-                ),
-            )
-            if (control.settings.archived) add(RoomSettingEntries.archived(true))
+            add(RoomSettingEntries.defaultBits(desired.defaultBits))
+            add(RoomSettingEntries.joinPolicy(desired.joinPolicy))
+            if (desired.archived) add(RoomSettingEntries.archived(true))
         }
         val roomId = projector.publishRoomCreated(
             RoomCreatedDraft(
@@ -261,7 +300,6 @@ internal class DefaultSpaceService(
         val link = projector.publishSpaceRoomLink(control.spaceId, roomId, type)
         for (target in bans.drop(MAX_WIRE_ID_LIST)) projector.publishMemberBan(roomId, target, link)
         reconcile(control.spaceId)
-        requestRefresh()
         return roomId
     }
 
@@ -312,6 +350,33 @@ internal class DefaultSpaceService(
             null
         }
 
+    override suspend fun setSpaceMedia(spaceId: SpaceId, changes: Map<String, ProfileImageChange>): SpaceEventOutcome =
+        act(spaceId, Authority.ADMIN) {
+            val media = changes.filterValues { it != ProfileImageChange.Keep }
+            if (media.keys.any { !MetadataBounds.KEY_PATTERN.matches(it) }) return@act SpaceEventRefusal.InvalidMetadata
+            val replacements =
+                media.mapNotNull { (key, change) -> (change as? ProfileImageChange.Replace)?.let { key to it.file } }
+            val imported = when (val result = imageImporter.import(replacements.toMap())) {
+                is ImageImport.Refused -> return@act refusalOf(result.reason)
+                is ImageImport.Done -> result
+            }
+            val removed = media.filterValues { it == ProfileImageChange.Remove }.keys.map { MediaEntry(it, null) }
+            try {
+                projector.publishSpaceMetadata(spaceId, emptyList(), removed + imported.entries)
+            } catch (e: Exception) {
+                imageImporter.release(imported)
+                throw e
+            }
+            imageImporter.confirm(imported)
+            null
+        }
+
+    private fun refusalOf(reason: ImageRefusal): SpaceEventRefusal = when (reason) {
+        ImageRefusal.TooLarge -> SpaceEventRefusal.ImageTooLarge
+        ImageRefusal.Unreadable -> SpaceEventRefusal.ImageUnreadable
+        ImageRefusal.NoSpace -> SpaceEventRefusal.NoSpace
+    }
+
     override suspend fun setRoomMetadata(
         spaceId: SpaceId,
         roomId: RoomId,
@@ -328,21 +393,14 @@ internal class DefaultSpaceService(
     // Custom roles
     // ------------------------------------------------------------------
 
-    override suspend fun createRole(spaceId: SpaceId, fields: Map<String, String>): CreateRoleResult {
-        var created: RoleId? = null
-        val outcome = act(spaceId, Authority.ADMIN) {
+    override suspend fun createRole(spaceId: SpaceId, fields: Map<String, String>): CreateResult<RoleId> =
+        authorized(spaceId, Authority.ADMIN) {
             val entries = fields.map { (key, value) -> MetadataEntry(key, value) }
-            metadataRefusal(entries)?.let { return@act it }
+            metadataRefusal(entries)?.let { return@authorized CreateResult.Refused(it) }
             val roleId = RoleId(Uuid.random())
             projector.publishRoleCreated(spaceId, roleId, entries)
-            created = roleId
-            null
+            CreateResult.Created(roleId)
         }
-        return when (outcome) {
-            is SpaceEventOutcome.Refused -> CreateRoleResult.Refused(outcome.reason)
-            SpaceEventOutcome.Published -> CreateRoleResult.Created(checkNotNull(created))
-        }
-    }
 
     override suspend fun setRoleMetadata(
         spaceId: SpaceId,
@@ -390,18 +448,16 @@ internal class DefaultSpaceService(
         roleId == control.defaultRoleId || roleId in control.catalog.roles
 
     /** Mirrors what the fold would otherwise drop silently: shapes, the name, and the network's text budget. */
-    private fun metadataRefusal(entries: List<MetadataEntry>): SpaceEventRefusal? {
-        entries.firstOrNull { it.key == MetadataBounds.NAME_KEY && it.value != null }?.let { name ->
-            if (listOf(name).hasEntryShapeProblems(allowNullValues = false)) return SpaceEventRefusal.InvalidName
+    private fun metadataRefusal(entries: List<MetadataEntry>): SpaceEventRefusal? =
+        when (metadataTextProblem(entries, allowNullValues = true, orchestratorConfig.value.metadataBudgetBytes)) {
+            null -> null
+            MetadataTextProblem.NAME -> SpaceEventRefusal.InvalidName
+            MetadataTextProblem.FIELDS, MetadataTextProblem.OVER_BUDGET -> SpaceEventRefusal.InvalidMetadata
         }
-        if (entries.hasEntryShapeProblems(allowNullValues = true)) return SpaceEventRefusal.InvalidMetadata
-        val fields = entries.filter { it.key != MetadataBounds.NAME_KEY && it.value != null }
-        val admitted = admitWithinBudget(fields, orchestratorConfig.value.metadataBudgetBytes)
-        return SpaceEventRefusal.InvalidMetadata.takeIf { admitted.size < fields.size }
-    }
 
     private fun nameProblem(name: String): Boolean =
-        listOf(MetadataEntry(MetadataBounds.NAME_KEY, name)).hasEntryShapeProblems(allowNullValues = false)
+        metadataTextProblem(listOf(MetadataEntry(MetadataBounds.NAME_KEY, name)), allowNullValues = false, 0) ==
+                MetadataTextProblem.NAME
 
     // ------------------------------------------------------------------
     // Invitations and offers
@@ -414,9 +470,12 @@ internal class DefaultSpaceService(
             if (target == gate.local || status == RoomMemberStatus.ACTIVE || status == RoomMemberStatus.BANNED) {
                 return@act SpaceEventRefusal.TargetNotEligible
             }
-            projector.publishMemberInvite(spaceId.roomId, target)
-            // The offer's room parents must include the room invites the pass writes.
-            reconcile(spaceId)
+            // An account already invited only gets the offer again: the standing invite writes nothing new.
+            if (status != RoomMemberStatus.INVITED) {
+                projector.publishMemberInvite(spaceId.roomId, target)
+                // The offer's room parents must include the room invites the pass writes.
+                reconcile(spaceId)
+            }
             sendOffer(gate.control, gate.local, target)
             null
         }
@@ -426,7 +485,7 @@ internal class DefaultSpaceService(
             if (gate.control.settings.joinPolicy != JoinPolicy.OPEN) return@act SpaceEventRefusal.SpaceClosed
             if (identityReader.getAccountIdentity(target) == null) return@act SpaceEventRefusal.UnknownAccount
             if (gate.control.members[target]?.status in HELD_STATUSES) return@act SpaceEventRefusal.TargetNotEligible
-            sendOffer(views.control(spaceId) ?: gate.control, gate.local, target)
+            sendOffer(gate.control, gate.local, target)
             null
         }
 
@@ -466,6 +525,7 @@ internal class DefaultSpaceService(
         AccessBit.READ in control.catalog.access[view.roomId to control.defaultRoleId].orEmpty()
 
     override suspend fun acceptOffer(spaceId: SpaceId, inviter: AccountId): SpaceEventOutcome {
+        if (spaceId.roomId == RoomId.GLOBAL) return SpaceEventOutcome.Refused(SpaceEventRefusal.SpaceNotFound)
         val offer = spaceRepository.offer(spaceId, inviter)?.takeIf { it.controlParents.isNotEmpty() }
             ?: return SpaceEventOutcome.Refused(SpaceEventRefusal.OfferNotFound)
         val local = localIdentity.getLocalAccountId()
@@ -497,17 +557,46 @@ internal class DefaultSpaceService(
         actWriting(spaceId, Authority.MEMBER) { gate ->
             val control = gate.control
             val isOwner = control.members[gate.local]?.role == RoomMemberRole.OWNER
-            if (isOwner) {
-                val heir = successor?.let { control.members[it] }
-                if (successor == null || successor == gate.local || heir?.status != RoomMemberStatus.ACTIVE) {
-                    return@actWriting SpaceEventRefusal.InvalidSuccessor
-                }
-            } else if (successor != null) {
+            if (!isOwner) {
+                if (successor != null) return@actWriting SpaceEventRefusal.InvalidSuccessor
+                projector.publishMemberRemove(spaceId.roomId, gate.local, null)
+                return@actWriting null
+            }
+            val heir = successor?.let { control.members[it] }
+            if (successor == null || successor == gate.local || heir?.status != RoomMemberStatus.ACTIVE) {
                 return@actWriting SpaceEventRefusal.InvalidSuccessor
             }
-            projector.publishMemberRemove(spaceId.roomId, gate.local, successor)
+            handoverLock.withLock {
+                val controlNode = projector.publishMemberRemove(spaceId.roomId, gate.local, successor)
+                val nodes = mutableSetOf(controlNode)
+                nodes += handOverRooms(control, gate.local, successor, controlNode)
+                unacknowledged[spaceId] = nodes
+                handoverFlow.value = unacknowledged.keys.toSet()
+            }
             null
         }
+
+    /**
+     * Writes the room-level handover to [successor] in every linked room [local] owns, in the same action as the
+     * control handover; the reconciler stays the backup for a room that fails here. A room whose fold would ignore
+     * the handover (the successor is banned there) is left to the reconciler's own judgement.
+     */
+    private suspend fun handOverRooms(
+        control: ControlView,
+        local: AccountId,
+        successor: AccountId,
+        controlNode: MessageId,
+    ): List<MessageId> =
+        views.linkedRooms(control)
+            .filter { it.owner == local && it.members[successor]?.status != RoomMemberStatus.BANNED }
+            .mapNotNull { view ->
+                guarded(
+                    component = LogComponent.ORCHESTRATOR,
+                    event = LogEvent.SPACE_RECONCILED,
+                    message = "Room handover on leaving a space failed",
+                    fields = mapOf("spaceId" to control.spaceId.roomId, "roomId" to view.roomId),
+                ) { projector.publishMemberRemove(view.roomId, local, successor, controlNode) }
+            }
 
     override suspend fun kick(spaceId: SpaceId, target: AccountId): SpaceEventOutcome =
         actWriting(spaceId, Authority.ADMIN) { gate ->
@@ -595,26 +684,45 @@ internal class DefaultSpaceService(
     }
 
     /**
-     * Runs [body] for an authorized local account: it returns the refusal that stops it before any write, or
-     * null once it has written. A frontier that cannot chain refuses with [SpaceEventRefusal.HistoryIncomplete].
+     * Runs [body] for an authorized local account: it returns the result of its writes, or the refusal that stops
+     * it before any. A gate that stays closed refuses with its reason.
      */
+    private suspend fun <T> authorized(
+        spaceId: SpaceId,
+        authority: Authority,
+        body: suspend (Gate.Open) -> CreateResult<T>,
+    ): CreateResult<T> = when (val gate = authorize(spaceId, authority)) {
+        is Gate.Closed -> CreateResult.Refused(gate.reason)
+        is Gate.Open -> writing(spaceId) { body(gate) }
+    }
+
+    /**
+     * Runs [body], which writes: a frontier that cannot chain refuses with [SpaceEventRefusal.HistoryIncomplete],
+     * and a created result refreshes the lists. [spaceId] is null while the space is yet to be created.
+     */
+    private suspend fun <T> writing(spaceId: SpaceId?, body: suspend () -> CreateResult<T>): CreateResult<T> {
+        val result = try {
+            body()
+        } catch (_: DagException.FrontierUnavailable) {
+            return CreateResult.Refused(historyIncomplete(spaceId))
+        }
+        if (result is CreateResult.Created) requestRefresh()
+        return result
+    }
+
+    /** [authorized] for a body that returns the refusal that stops it before any write, or null once it has written. */
     private suspend fun act(
         spaceId: SpaceId,
         authority: Authority,
         body: suspend (Gate.Open) -> SpaceEventRefusal?,
     ): SpaceEventOutcome {
-        val open = when (val gate = authorize(spaceId, authority)) {
-            is Gate.Closed -> return SpaceEventOutcome.Refused(gate.reason)
-            is Gate.Open -> gate
+        val result = authorized(spaceId, authority) { gate ->
+            body(gate)?.let { CreateResult.Refused(it) } ?: CreateResult.Created(Unit)
         }
-        val refusal = try {
-            body(open)
-        } catch (_: DagException.FrontierUnavailable) {
-            historyIncomplete(spaceId)
+        return when (result) {
+            is CreateResult.Created -> SpaceEventOutcome.Published
+            is CreateResult.Refused -> SpaceEventOutcome.Refused(result.reason)
         }
-        if (refusal != null) return SpaceEventOutcome.Refused(refusal)
-        requestRefresh()
-        return SpaceEventOutcome.Published
     }
 
     /** [act] for a body that writes only the control room: a reconcile pass then writes the room events it implies. */
@@ -638,12 +746,12 @@ internal class DefaultSpaceService(
         ) { spaceReconciler.reconcile(spaceId) }
     }
 
-    private fun historyIncomplete(spaceId: SpaceId): SpaceEventRefusal {
+    private fun historyIncomplete(spaceId: SpaceId?): SpaceEventRefusal {
         AppLog.warn(
             component = LogComponent.ORCHESTRATOR,
             event = LogEvent.APPEND_REFUSED,
             message = "Space action refused — a room holds messages but its chainable frontier is empty",
-            fields = mapOf("spaceId" to spaceId.roomId),
+            fields = spaceId?.let { mapOf("spaceId" to it.roomId) }.orEmpty(),
         )
         return SpaceEventRefusal.HistoryIncomplete
     }

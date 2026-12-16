@@ -793,6 +793,24 @@ WITH RECURSIVE ancestors(id) AS (
 )
 SELECT EXISTS (SELECT 1 FROM ancestors WHERE id = :messageId);
 
+-- The ancestor closure of :messageId (inclusive) without the closure of :excluded (nothing for NULL): what a member
+-- admitted at :messageId still lacks when it already holds everything up to :excluded (orchestrator/sync history push).
+selectAncestorClosure:
+WITH RECURSIVE
+included(id) AS (
+    SELECT message_id FROM messages WHERE message_id = :messageId
+    UNION
+    SELECT parent_id FROM message_parents JOIN included ON message_parents.message_id = included.id
+),
+held(id) AS (
+    SELECT message_id FROM messages WHERE :excluded IS NOT NULL AND message_id = :excluded
+    UNION
+    SELECT parent_id FROM message_parents JOIN held ON message_parents.message_id = held.id
+)
+SELECT * FROM messages
+WHERE message_id IN (SELECT id FROM included)
+  AND message_id NOT IN (SELECT id FROM held);
+
 -- One account's room events in one room (the reconciler's outstanding-join check); order is irrelevant to it.
 selectRoomEventsBySender:
 SELECT * FROM messages

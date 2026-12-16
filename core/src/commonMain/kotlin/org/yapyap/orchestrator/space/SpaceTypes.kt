@@ -47,12 +47,15 @@ internal data class DesiredMember(
 
 /** The state a linked room should be in, compiled from its space's control state. */
 internal data class DesiredRoom(
-    val roomId: RoomId,
     val members: Map<AccountId, DesiredMember>,
     val defaultBits: Set<AccessBit>,
     val joinPolicy: JoinPolicy,
     val archived: Boolean,
-)
+) {
+    /** The accounts the space wants in [status] in the room, in the control room's member order. */
+    fun accountsWith(status: RoomMemberStatus): List<AccountId> =
+        members.filterValues { it.status == status }.keys.toList()
+}
 
 /**
  * One room event that brings a room toward its [DesiredRoom]. [narrowing] corrections are written

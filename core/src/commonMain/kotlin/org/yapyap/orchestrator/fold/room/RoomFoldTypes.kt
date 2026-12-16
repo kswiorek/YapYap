@@ -52,7 +52,16 @@ internal data class FoldRoomMember(
     val accessBits: Set<AccessBit> = emptySet(),
     /** The control-room node cited by the last applied event that changed this member; null when none cited one. */
     val cause: MessageId? = null,
+    /** How the member entered `ACTIVE`; null unless `ACTIVE`. Kept through role changes, replaced on re-entry. */
+    val admission: MemberAdmission? = null,
 )
+
+/**
+ * The node that made a member `ACTIVE` and the accounts that authorised it: the author of the genesis, of the
+ * `MemberAdd`, the inviters an own `MemberJoin` answered, or the room owner for an open join. The authorisers' devices
+ * push the room's history to the new member.
+ */
+internal data class MemberAdmission(val nodeId: MessageId, val authorisers: Set<AccountId>)
 
 /**
  * A control room's keyed state (docs/spaces/spaces.md §C.3), per key last-writer-wins in canonical

@@ -8,6 +8,7 @@ import org.yapyap.protocol.FileId
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
+import org.yapyap.protocol.envelopes.MediaRef
 import kotlin.time.Instant
 
 /** GUI-facing snapshot of one known account and its devices. */
@@ -69,4 +70,12 @@ public data class ProfileImage(
     val mimeType: String,
     val totalBytes: Long,
     val pixelSize: MediaSize?,
+)
+
+/** The [ProfileImage] a committed media reference stands for. */
+internal fun profileImageOf(ref: MediaRef): ProfileImage = ProfileImage(
+    fileId = ref.fileId,
+    mimeType = ref.mimeType,
+    totalBytes = ref.totalBytes,
+    pixelSize = ref.pixelSize?.let { MediaSize(it.width, it.height) },
 )

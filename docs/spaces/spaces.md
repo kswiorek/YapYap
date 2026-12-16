@@ -118,14 +118,14 @@ does the work — "treat them like normal attachments, but on the global room":
   (the list length is bounded by the message frame, I1). Keys work exactly like
   the text entries' keys: `"avatar"` and `"bg"` today; anything a newer writer invents is preserved
   verbatim for re-encode and committed as an **inert reference row** the fold never
-  interprets. What is *not* arbitrary is the **fixed hot-key set** (`avatar`, `bg`) — the
+  interprets. What is *not* arbitrary is the **fixed hot-key set** (`avatar`, `bg`, `icon`, `banner`) — the
   only keys the transfer processor fetches automatically, latest-only per owner; making a key
   hot is a protocol change every node adopts together. Every other key (custom emotes,
   assets, whatever comes) is cold: a cheap row, downloaded only when a GUI feature for that
   key fetches on demand through the same serve-gate leg. One ref per key per owner in the
   committed state — duplicates within one event: first wins. `pixelSize` stays: GUIs lay out
   the avatar/banner before any bytes arrive. Spaces and rooms carry the same entries on their
-  metadata diffs (§C.3) — no separate `"icon"` vocabulary.
+  metadata diffs (§C.3), under the space keys `"icon"` and `"banner"` (below).
 - **Latest-only, by construction:** only the *committed current state* per owner per hot key
   ever transfers. **The fold commits a dag-verified manifest, and a transfer processor outside
   the fold diffs it against the file store and fetches the hot keys — file handling never
@@ -178,8 +178,13 @@ does the work — "treat them like normal attachments, but on the global room":
   reference outlives the bytes and the GUI falls back to initials. A banned account's avatar
   stays readable as history, exactly like its display name.
 - **Spaces and rooms get the same mechanism (A5):** space and room metadata diffs (§C.3)
-  carry the same entries with the same key vocabulary — `"avatar"` and `"bg"` are hot for
-  spaces and rooms too. Push targets the control room's ACTIVE members after its fold commit;
+  carry the same entries; the space's own keys are `"icon"` and `"banner"` (`SpaceMediaKeys`), hot like the
+  account's `"avatar"` and `"bg"`. `SpaceService.setSpaceMedia(spaceId, changes)` (admin) takes a map keyed by media
+  key (`ProfileImageChange`: keep, remove, replace with a picked image) and imports the images through the same
+  `ProfileImageImporter` as `AccountService.updateProfile` (image mime type, within the small-file limit, pinned and
+  confirmed once the `SpaceMetadataSet` is published); any well-formed key is accepted, so further media need no API
+  change, and `SpaceDetails.media` lists the committed pictures by key. Push targets the control room's ACTIVE members
+  after its fold commit;
   the gate leg serves a space's or room's committed media to **ACTIVE members of the control
   room** — the catalog is space-wide, so room media is too; READ on a room guards its
   messages, not its icon. Future resources land as cold keys that fetch on demand once their
@@ -211,10 +216,12 @@ account id (I5).
 - **A2 — text bound, receive-side:** `"name"` is a hard protocol constant; the free-text
   entries are stored verbatim and committed under the node's budget (network-uniform value,
   2 KiB default, whole keys dropped past it). Which keys survive is the sender's concern;
-  divergence between differently configured nodes is display-only and accepted.
+  divergence between differently configured nodes is display-only and accepted. Every honest writer (space service,
+  account service) refuses a diff before writing it with one check (`metadataTextProblem`: the name, then the shapes,
+  then the budget over the fields); the projectors commit with the same budget function.
 - **A3 — name-change display:** none. No synthetic "X changed their name" lines anywhere.
 - **A4 — resource keys:** arbitrary and bounded, committed as reference rows the fold never
-  interprets; a fixed hot-key set (`avatar`, `bg`) is the only thing that auto-transfers,
+  interprets; a fixed hot-key set (`avatar`, `bg`, `icon`, `banner`) is the only thing that auto-transfers,
   latest-only per owner; every other key is cold.
 - **A5 — space and room resources:** the same entries ride the space and room metadata
   diffs; the transfer processor and the owner-scoped serve-gate leg are shared; room media is
@@ -366,18 +373,18 @@ needs no schema change beyond its reprojection.
 **New and changed kinds** (`RoomEventPayload`; every admin-gated one is "effective admin at
 position, not sealed", the existing gate):
 
-| Kind                     | Carries                    | Fold effect                                                                                                                                                                                             |
-|--------------------------|----------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `RoomCreated` (changed)  | + owner?, settings, bans   | New fields as extension tags (§C.10); stored genesis bytes still decode. The owner (default: the author) must be in the member list. In a control room the list holds the author only (others ignored). |
-| `MemberAdd` (changed)    | + cause?                   | As today. Ignored in control rooms — joining a space is voluntary.                                                                                                                                      |
-| `MemberRemove` (changed) | + cause?                   | As today; on an `INVITED` target it withdraws the invite.                                                                                                                                               |
-| `AddAdmin`/`RemoveAdmin` | + cause?                   | As today.                                                                                                                                                                                               |
-| `MemberInvite` (new)     | target, cause?             | Admin; target neither `ACTIVE` nor `BANNED` → `INVITED`.                                                                                                                                                |
-| `MemberJoin` (new)       | nothing — the author joins | Author `INVITED` at position, or join policy open at position; author not `BANNED` → `ACTIVE` `MEMBER`.                                                                                                 |
-| `MemberBan` (new)        | target, cause?             | Admin; the owner is unbannable → `BANNED`. Banning an `ACTIVE` member makes the ban node its `READ` boundary; any other target keeps the boundary it has (none for a never-member).                     |
-| `MemberUnban` (new)      | target, cause?             | Admin; `BANNED` → `REMOVED`, the boundary kept; a row without a boundary is dropped.                                                                                                                    |
-| `SetAccess` (new)        | target, extraBits, cause?  | Admin; target `ACTIVE`; sets the member's `extraBits` (absolute).                                                                                                                                       |
-| `SettingSet` (new)       | key, value?, cause?        | Admin; registered keys `defaultBits`, `joinPolicy` (open / closed), `archived`. In a control room `archived` is owner-only and masks nothing (the space archive, §C.6).                                 |
+| Kind                     | Carries                                                     | Fold effect                                                                                                                                                                                             |
+|--------------------------|-------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `RoomCreated` (changed)  | + owner?, settings, bans                                    | New fields as extension tags (§C.10); stored genesis bytes still decode. The owner (default: the author) must be in the member list. In a control room the list holds the author only (others ignored). |
+| `MemberAdd` (changed)    | + cause?                                                    | As today. Ignored in control rooms — joining a space is voluntary.                                                                                                                                      |
+| `MemberRemove` (changed) | + cause?                                                    | As today; on an `INVITED` target it withdraws the invite.                                                                                                                                               |
+| `AddAdmin`/`RemoveAdmin` | + cause?                                                    | As today.                                                                                                                                                                                               |
+| `MemberInvite` (new)     | target, cause?                                              | Admin; target neither `ACTIVE` nor `BANNED` → `INVITED`.                                                                                                                                                |
+| `MemberJoin` (new)       | nothing — the author joins                                  | Author `INVITED` at position, or join policy open at position; author not `BANNED` → `ACTIVE` `MEMBER`.                                                                                                 |
+| `MemberBan` (new)        | target, cause?                                              | Admin; the owner is unbannable → `BANNED`. Banning an `ACTIVE` member makes the ban node its `READ` boundary; any other target keeps the boundary it has (none for a never-member).                     |
+| `MemberUnban` (new)      | target, cause?                                              | Admin; `BANNED` → `REMOVED`, the boundary kept; a row without a boundary is dropped.                                                                                                                    |
+| `SetAccess` (new)        | target, extraBits, cause?                                   | Admin; target `ACTIVE`; sets the member's `extraBits` (absolute).                                                                                                                                       |
+| `SettingSet` (new)       | key, value? (at most `SettingKeys.MAX_VALUE_BYTES`), cause? | Admin; registered keys `defaultBits`, `joinPolicy` (open / closed), `archived`. In a control room `archived` is owner-only and masks nothing (the space archive, §C.6).                                 |
 
 `cause` is the control-room node an admin's room event executes. The room fold never reads it;
 reconcilers do (§C.5).
@@ -394,6 +401,12 @@ restart-to-fixpoint loop like seals; a narrowing voided by a demotion seal voids
 one rule replaces the earlier join-close, invite-withdrawal and ban seals, and it makes a
 stale admin's re-widening lose against a revocation it had not seen — standalone rooms gain
 it too (a stale re-add racing a removal). The demotion seal is unchanged.
+
+A self-leave or a ban that changes nothing (the account is not a member, or already out or banned) is still a
+narrowing and still voids a concurrent add, invite or join of that account. This is deliberate: the person declined (a
+leave), or the ban should win (a ban); the account is brought back by a later, sequential add or invite. An
+attempt to remove or ban the room's owner changes nothing either, and likewise voids a concurrent handover to that
+account (§C.6).
 
 **Render predicate — per bit, by closure (R4).** Each node kind requires a bit: `Text` →
 `WRITE`, `Call` → `READ` (I15), `Reaction` → `REACT`; a `Pin` is judged positionally by the fold (Module B, R12). A node
@@ -426,7 +439,7 @@ each room's archive intent — so a stale admin cannot re-widen policy either.
 | `SpaceRoomLink`        | roomId, room type                          | catalog entry; a link is permanent (archive is the strongest act on a room) |
 | `SpaceRoomAccessSet`   | roomId, roleId, bits                       | one access-map key; the default role or a live custom role                  |
 | `SpaceRoomSettingSet`  | roomId, key (`archived`), value?           | the room's archive intent                                                   |
-| `SpaceRoomMetadataSet` | roomId, text entries, media entries (diff) | fold-opaque (name, category, ordering, tags, hidden-roles list, …)          |
+| `SpaceRoomMetadataSet` | roomId, text entries, media entries (diff) | fold-opaque (name, category, order, tags, …); GUI keys: `category`, `order` |
 | role kinds (C2)        | §C.7                                       |                                                                             |
 
 The space's own settings are the control room's `SettingSet` keys: `joinPolicy` (open / closed,
@@ -468,7 +481,8 @@ they never fight the acting admin. The window in which a narrowed account keeps 
 gap between the two writes.
 
 **Creating a room** is the one inverse order, because the id comes from the genesis: the room's
-`RoomCreated` (members = the desired members, the rest by `MemberAdd` past
+`RoomCreated` (members, settings and bans all read from the desired state of the new room,
+`SpaceDesiredState.desiredNewRoom`; members = the desired members, the rest by `MemberAdd` past
 `MAX_ROOM_CREATED_MEMBERS`; owner = the space owner; `spaceId`; the settings; **bans = the
 space's current ban list**, R8), then `SpaceRoomLink` in the control room, then `AddAdmin` for
 the space admins and invites for the `INVITED`. A room not yet linked is invisible.
@@ -508,9 +522,11 @@ may author:
   retried in a loop. A join is outstanding while it is newer than the account's last removal and either still an
   orphan or the room's chainable frontier holds only the account's own nodes; a join the fold ignored (closed policy,
   withdrawn invite) stops blocking once a node from anyone else arrives, so a fresh offer or invite is joined; leaves
-  every space room once it is no longer `ACTIVE` in the space (as a room owner,
-  the leave is a handover naming the space owner, §C.6, planned once the space owner is `ACTIVE` in the room;
-  until then an admin's add of the space owner comes first). Anything else waits for an admin.
+  every space room once it is no longer `ACTIVE` in the space; and, as the owner of a linked room while not the
+  space owner, hands the room over: `MemberRemove(self, successor = space owner)`, backing up the same-action
+  handover of §C.6 (skipped while the space owner is banned in that room, where the fold would ignore it; if the
+  account is still a space member, the new owner's reconciler re-adds it as an ordinary member). Anything else waits
+  for an admin.
 - **as an admin:** every correction — adds, removes, invites, withdrawals, bans, unbans,
   `SetAccess`, settings, `AddAdmin` / `RemoveAdmin` — in the rooms where it is a room admin.
 
@@ -521,10 +537,11 @@ keeps the offer, which expires by its lifetime. Passes of one space never overla
 **Stale views.** Every room event the reconciler writes cites as `cause` the newest node of its local
 control-room frontier (the control view the correction was computed from). Before correcting a key in a room, it
 checks the `cause` of the room's latest applied change on that key. If the device does not hold that control node, its
-control view is behind: it holds the correction back and files a sync row for the node in the control room (once, when
-it first sees the node missing; the room's `ACTIVE` admins are the candidates). A cause can only delay a
-correction, by at most `staleCauseWait` (a local mechanic, `OrchestratorConfig`, 5 min default, counted from when the
-device first saw the node missing), and never authorize one; a cause the device holds never holds anything back.
+control view is behind: it holds the correction back for at most `staleCauseWait` (a local mechanic,
+`OrchestratorConfig`, 5 min default, counted from when the device first saw the node missing). It does not request the
+node: a cause is an unauthenticated claim, and fetching what it names would let a forged cause mint sync rows. A cited
+control node arrives the normal way (control-room pushes, ping frontiers). A cause can only delay a correction and
+never authorize one; a cause the device holds never holds anything back.
 
 **Duplicates.** The device that authored the control node corrects at once; other admins wait
 `reconcileGrace` (a local mechanic, `OrchestratorConfig`, 30 s default) before correcting
@@ -542,12 +559,20 @@ reconcilers strip their room admin rights.
 - **Ownership.** The space owner is the control room's owner slot. Every space room is created
   with the space owner as its owner (R7), so every room keeps an irrevocable repair path after
   mutual destruction between admins.
-- **Handover.** The owner's `MemberRemove(self, successor)` in the control room comes first (the room tier's shape:
-  successor `ACTIVE`, first in canonical order wins). The old owner is
-  then no longer in the space, so its reconciler leaves every room it owns, naming the new space
-  owner as successor — the handover finishes without any extra mechanism. Until then, a room
-  whose owner is the predecessor who handed the space over still counts as linked (pending
-  handover).
+- **Handover.** Leaving the space as owner writes, in one action, the control room's `MemberRemove(self, successor)`
+  (the room tier's shape: successor `ACTIVE` in the space, first in canonical order wins) and then a room-level
+  `MemberRemove(self, successor)` in every space room the owner owns, citing the control node as `cause`. In an
+  ordinary room the successor need not be in the room: only not banned there. The handover makes it the room's `ACTIVE`
+  owner (its admission recorded at the handover node, authorised by the old owner), and the old owner is removed. That
+  activation widens the successor's membership, so a concurrent removal or ban of the successor voids it and the whole
+  handover is ignored (the old owner stays owner). The control room keeps its rule: the successor must be `ACTIVE`.
+  The reconciler is the backup (§C.5): the old owner's device hands over any linked room it still owns, and if it is
+  still a space member the new owner's reconciler adds it back as an ordinary member. The link rule is unchanged: a
+  room whose owner is a former owner still counts as linked until its own handover.
+  The GUI shows the handover as in progress ("keep YapYap open") until every handover node (control and each room) has
+  a push ACK from at least one other account; relay deposits are not observable, but one other account holding a node
+  is enough, since pings and sync spread it from there. The pending state is memory only: after a restart the durable
+  outbox resends and the indicator stays off.
 - **Space archive — owner only, reversible.** The control room's `archived` setting. The
   reconcilers set `archived` on every room; unarchiving restores each room's own intent. Until a reconciler
   pass has written it, a room's access bits (and so core send, react and pin) are unmasked, while
@@ -614,17 +639,20 @@ confidentiality boundary.
   then a room `MemberInvite` in every room the default role can read, then sends the target a **space offer** (I12)
   carrying the control join's parents (the invite included), each room's
   join parents (its room invite included), the candidates (the inviter and the `ACTIVE` admins)
-  and the space name as an unverified hint.
+  and the space name as an unverified hint. Inviting an account
+  already invited writes nothing: it only sends the offer again (the GUI's Resend offer).
 - **Open spaces:** any member sends the offer — the control frontier and the frontiers of the
   rooms the default role can read (every member reads all of them), plus candidates.
 - **Accepting** is §C.4's user action. The joins are orphans pushed to the offer's candidates; their missing parents are
-  asked of the same candidates through the generic frontier sync (normal grace, no join-specific verb). The offer stays
+  asked of the same candidates (at most `MAX_WIRE_ID_LIST` of them) through the generic frontier sync (normal grace, no
+  join-specific verb). The offer stays
   in `space_offers` until
   every join is written or it expires. Accepting again while the local join is outstanding (a `MemberJoin` newer than
   the account's last removal and still outstanding, see §C.5) writes nothing.
 - **The history is pushed.** When a fold makes an account `ACTIVE` in the control room or in any room, the devices of
-  the account that authorised it (the inviter; the adder of a `MemberAdd`; the owner, when no invite preceded an open
-  join) push it the room's nodes in the activating node's ancestor closure, newest `OrchestratorConfig.historyPushMax`
+  the accounts that authorised it (the inviters; the adder of a `MemberAdd`; the owner, for an open join) push it the
+  room's nodes in the admitting node's ancestor closure (the fold records that node and the authorisers on the member),
+  newest `OrchestratorConfig.historyPushMax`
   of them, oldest first in canonical order (`RoomHistoryPush`, docs/room events.md §6). One path for every room and
   trigger: the joins' own frontier-sync rows keep the usual sync grace and are only the backup.
 - **No invite key.** The invite names its target, so nobody else can use it; single use follows
@@ -681,6 +709,9 @@ checked: **writing without access** with the result visible, and **reading witho
   are visible to invitees.
 - A rogue admin acting while still an admin is legitimate authority; once demoted, the seals
   apply.
+- A handover lost with the device: the owner's device is lost before any other account has received the handover nodes
+  (§C.6). The former owner keeps owner power in the rooms not yet handed over, and those rooms stay linked through the
+  ownership history until a handover reaches them.
 
 ### C.10 Forward compatibility — what a later version may add
 
@@ -843,8 +874,8 @@ Kept where they still hold; the rest are marked.
 - **R6 — a reconciler on every device,** scoped by authority (members: own joins and leaves;
   admins: everything); the `cause` check holds back stale views; non-authors wait
   `reconcileGrace`.
-- **R7 — the space owner owns every space room;** the handover finishes through the old owner's
-  reconciler; a pending handover keeps the link.
+- **R7 — the space owner owns every space room;** the handover writes the room handovers in the same action, the old
+  owner's reconciler backs it up; a pending handover keeps the link.
 - **R8 — new rooms inherit the space ban list** in their genesis.
 - **R9 — no single-room leave.**
 - **R10 — discovery by the existing room rules;** no probe.
@@ -974,8 +1005,8 @@ Settled while mapping the design onto the code. The plan files reference these b
   control room's included, with the new `access_bits` and `cause_node_id` columns, and the
   `room_access_boundaries` rows (R14).
 - **I26 — one sync entry point for targeted rows:** `SyncCoordinator.requestFrontierSync`
-  takes a candidate set; the joiner's gap rows (the offer's candidates) and the reconciler's
-  `cause` fetch (§C.5) use it.
+  takes a candidate set; the joiner's gap rows (the offer's candidates) use it. The reconciler does not
+  fetch a cited `cause` (§C.5).
 - **I27 — space-parent orphans:** *Superseded by the redesign (R1–R15).*
 - **I28 — role lifecycle kinds arrive in C2** (no wire stubs in C1); C1 derived the default
   role id (`uuidFromHash("YapYapDefaultRoleV1" || spaceId)`) and supported only it; C2 adds custom roles (kinds 17–21).

@@ -14,7 +14,7 @@ public data class ProfileUpdate(
     val background: ProfileImageChange,
 )
 
-/** What an update does with one profile image. */
+/** What an update does with one image: a profile image, or a space's picture ([org.yapyap.orchestrator.runtime.space.SpaceService.setSpaceMedia]). */
 public sealed interface ProfileImageChange {
     /** Leave the committed image as it is. */
     public data object Keep : ProfileImageChange

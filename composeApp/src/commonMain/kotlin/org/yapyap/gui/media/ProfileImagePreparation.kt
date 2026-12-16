@@ -49,6 +49,9 @@ fun planProfileResize(source: MediaSize, kind: ProfileImageKind): ProfileResizeP
  */
 expect suspend fun prepareProfileImage(file: LocalFile, kind: ProfileImageKind): PickedFile?
 
+/** Deletes the temporary file [prepareProfileImage] made for [file]; a no-op where the prepared file is the user's own. */
+expect fun discardPreparedProfileImage(file: PickedFile)
+
 /** The picked image as it is, for platforms that cannot resize: its size is read from the header. */
 internal suspend fun unchangedProfileImage(file: LocalFile): PickedFile? {
     val size = readImageSize(file.source) ?: return null

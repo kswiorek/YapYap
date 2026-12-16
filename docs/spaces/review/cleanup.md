@@ -80,7 +80,7 @@ once; it replaced `SpaceViewReader.isLinked`, `DefaultRoomService.isStandalone`'
 `DefaultCallService.holdsCalls`'s check. The four mutators and `leaveRoom` refuse a linked or control room with
 `SpaceRoom`. No refusal was removed: `NotPermitted` covers the control room now. Not done: nothing.
 
-### 6. History push from fold provenance (H5)
+### 6. History push from fold provenance (H5) — done
 
 - When a member becomes ACTIVE, the fold records the node that admitted them and the accounts that authorised it
   (`MemberAdd` author, the inviters, or the owner for an open join).
@@ -89,13 +89,24 @@ once; it replaced `SpaceViewReader.isLinked`, `DefaultRoomService.isStandalone`'
 - `DefaultRoomHistoryPush` uses them and an existing ancestry query; `traceMembership` and the private `closureOf`
   are deleted. Only the authorising account's device pushes, and it decides before loading any room events.
 
-### 7. One "create" result (H6)
+Done. `FoldRoomMember.admission` (`MemberAdmission(nodeId, authorisers)`) is set when a member becomes ACTIVE (genesis
+author, `MemberAdd` author, the valid inviters of an invited join, the owner for an open join), kept through role
+changes and cleared on leaving ACTIVE. The projector's diff sees the fold output, so storage did not change.
+`MemberAdded(roomId, accountId, admission, previousRemovalNodeId)`; `admission` is null only for a row that lands
+already REMOVED. The push reads the closure with the new SQL query `selectAncestorClosure` /
+`MessageRepository.findAncestorClosure(node, excluding)`. A further valid invite of an already INVITED member now adds
+its author to the authorisers (the fold used to drop it). Not done: nothing.
+
+### 7. One "create" result (H6) — done
 
 - A generic `CreateResult<out T>` (`Created(value)` / `Refused(reason)`) replaces `CreateSpaceResult`,
   `CreateRoleResult` and `CreateSpaceRoomResult`.
 - One shared helper does authorise → write → handle `FrontierUnavailable` → refresh → map the outcome, for
-  `createSpace`, `createRole`, `createRoom` and `createLinkedRoom` (and `act`).
-- The GUI's three near-identical `when` blocks in `SpacesController` collapse; `RefusalText` stays the one mapping.
+  `createSpace`, `createRole`, `createRoom` and `createLinkedRoom` (and `act`): `authorized` (gate) over `writing`
+  (`FrontierUnavailable` → `HistoryIncomplete`, refresh on `Created`); `act` maps `CreateResult<Unit>` to
+  `SpaceEventOutcome`. `createSpace` uses `writing` without a gate.
+- The GUI's three near-identical `when` blocks in `SpacesController` collapse into one `create` helper; `RefusalText`
+  stays the one mapping. Not done: nothing.
 
 ### 8. Archiving (M1) — done
 
@@ -134,7 +145,7 @@ definitions are internal and the create-room dialog iterates them (voice rooms g
 was not widened; `RoomRepository.accessBitOf` stays as a corrupt-data check, and no path was found for unknown bits to
 reach storage.
 
-### 10. Space handover and the link rule (M7)
+### 10. Space handover and the link rule (M7) — done
 
 **The link rule stays.** A room belongs to space S when its genesis names S, S's catalog links it with the same type,
 and its owner is in S's ownership history (the current owner or a former owner). Belonging alone is already a ledger
@@ -161,49 +172,91 @@ because a rogue admin could then link a room they own forever.
 5. Document the residual risk in §C.9: the device is lost before any other account has received the handover. The
    former owner then keeps owner power in those rooms, and the rooms stay linked through the ownership history.
 
-### 11. Forged causes (M6, first half)
+### 11. Forged causes (M6, first half) — done
 
 Sync is not changed: a row every candidate has NACKed stays as the deliberate "nobody has this" marker. Delete the
 reconciler's `requestCause` instead. The wait it feeds is already capped (`staleCauseWait`), and a cited control node
 arrives the normal way (control-room pushes, ping frontiers). A forged cause then costs at most a capped delay and
 mints no rows.
 
-### 12. Narrowing events that change nothing (M10)
+### 12. Narrowing events that change nothing (M10) — done
 
 Keep: a self-leave or a ban that changes nothing still voids a concurrent add or invite — the person declined, or the
 ban should win. Document the consequence in `spaces.md` (near the concurrency rule).
+
+Done 10: `DefaultSpaceService.leave` writes the control handover, then a room handover (citing the control node) in
+every
+linked room the owner owns, unless the successor is banned there. The fold's ordinary-room handover needs only a
+non-banned successor, creates the ACTIVE owner with admission at the handover node, and is voided by a concurrent
+narrowing; for that, an authorised removal or ban aimed at the owner now records its narrowing even though it changes
+nothing. `SpaceService.handovers: StateFlow<Set<SpaceId>>` is in memory (cleared on ACKs from another account through
+`MessageCarrier.deliveries`, a restart forgets it); the GUI shows `HandoverBanner`. The reconciler hands over any linked
+room its device owns while not the space owner (skipped while the space owner is banned there). Not done: the GUI has
+no space-leave action yet, so only the progress display exists.
+Done 11: `requestCause` deleted; the reconciler keeps `syncCoordinator` for joins. Done 12: documented in `spaces.md`
+§C.2.
 
 ---
 
 ## Mechanical fixes
 
 - **Dead code (M9):** `SpaceRepository.spacesLinking` and `deleteOffersOf` (and their queries), `RoomRepository.
-  boundariesOf` once confirmed test-only, the redundant control re-read in `shareOffer`. `defaultRoleBits` goes with
-  decision 4.
+  boundariesOf` once confirmed test-only, the redundant control re-read in `shareOffer` (done with decision 7).
+  `defaultRoleBits` goes with
+  decision 4. — done (core): `spacesLinking`, `deleteOffersOf` and `boundariesOf` and their queries removed (the
+  boundary rows stay: `Message.sq` reads them; the persistence test reads them through a fixture).
 - **Metadata validation (M3):** one helper for "check shape, name separately, admit within budget, refuse if a field
   was dropped", used by `DefaultSpaceService`, `DefaultAccountService`, `RoomEventProjector` and the global
-  projector; the fold's shape check stays authoritative and shares the rule functions.
+  projector; the fold's shape check stays authoritative and shares the rule functions. — done: `metadataTextProblem`/
+  `admittedFields` in `orchestrator/metadata/MetadataText.kt` back the space service, the account service and both
+  projectors.
 - **Genesis from desired state (M4):** `createLinkedRoom` takes its genesis members, settings and bans from
   `SpaceDesiredState` instead of recomputing them; consider one genesis factory shared with `DefaultRoomService.
   createRoom`. Test: a fresh room's genesis equals its desired state. Fix the `DefaultSpaceService` comment that says
-  only genesis, access and link are written there.
+  only genesis, access and link are written there. — done: `SpaceDesiredState.desiredNewRoom` feeds `createLinkedRoom`;
+  not shared with `DefaultRoomService.createRoom` (it does not fall out naturally).
 - **Read fan-out (M5):** link checks take an already loaded control view (no double `control()` in `isStandalone`);
   cache `defaultRoleId` per space; batch metadata reads; read control rooms with `controlRoomIds()` instead of
   `roomOf` per room; replace only changed metadata on a control commit; `SpacesController` stops rebuilding the
-  whole list per message (largely solved by decision 4). Add a read-count guard test around `refreshRooms`.
+  whole list per message (largely solved by decision 4). Add a read-count guard test around `refreshRooms`. — core part
+  done: `defaultRoleId` hashed once per space in `SpaceViewReader`, `entriesOfKind` batches metadata reads in
+  `detailsOf`, `controlRoomIds()` in the projector sweep, unchanged metadata is not replaced on a control commit. The
+  read-count guard test and the `SpacesController` part are not done here.
 - **Input checks (M6, second half):** `DefaultDagEngine.appendJoin` refuses `RoomId.GLOBAL`; accepting or receiving an
-  offer refuses a GLOBAL space id; offer candidates are capped before broadcasting.
+  offer refuses a GLOBAL space id; offer candidates are capped before broadcasting. — done: `appendJoin` requires a
+  non-GLOBAL room, `acceptOffer` and the offer inbox refuse a GLOBAL space, `joinRoom` caps candidates at
+  `MAX_WIRE_ID_LIST`.
 - **GUI duplication (M8):** one dialog skeleton (header, close, footer) for the create/invite dialogs; one place for
   the metadata keys (`name`, `description`); `ProfileBanner` takes any icon slot so `SpaceProfileModal` reuses it;
-  profile temp files deleted on discard or replace.
+  profile temp files deleted on discard or replace. — done: `YapFormDialog` (create/invite/create-room dialogs),
+  `SpaceMetadataKeys`
+  (the core's `MetadataBounds` is internal), `ProfileBanner` with an icon slot, `ProfileEditorController.dispose` plus
+  `discardPreparedProfileImage`.
 - **Docs and comments (M10):** `docs/room events.md` on the genesis `spaceId` (`updateRoomFromFold` writes it
   verbatim — fix the doc, or `COALESCE` if a local value ever matters); stale comments in `RoomEventProjector`,
   `DefaultSyncCoordinator` and `SpaceRoomView.archived`; bound `SettingSet`/`SpaceRoomSettingSet` `value` decode like
-  the key; keep the C3 note for the service surface the GUI does not use yet.
+  the key; keep the C3 note for the service surface the GUI does not use yet. — done (core): `room events.md` genesis
+  `spaceId` fixed, setting values bounded by `SettingKeys.MAX_VALUE_BYTES`; the other comments were already fixed by
+  earlier decisions.
 - **Logging (L1):** a distinct `LogEvent` for refresh failures instead of `SPACE_RECONCILED`; `RoomAccess.READ_ONLY`
   (renamed, decision 8)
-  naming checked when decision 8 touches it.
+  naming checked when decision 8 touches it. — `SPACE_REFRESH_FAILED` added and used by `DefaultSpaceService.start` (the
+  `READ_ONLY` naming is the GUI's).
 - **L2:** no change — the explicit publish methods stay.
+
+### Follow-up gaps
+
+- **M6 tests — done:** `appendJoin` refuses GLOBAL (`DefaultDagEngineTest`), `acceptOffer` refuses a GLOBAL space with
+  `SpaceNotFound` and `joinRoom` caps candidates at `MAX_WIRE_ID_LIST` for both the join's pushes and the frontier sync
+  (`DefaultSpaceServiceTest`), the offer inbox ignores a GLOBAL-space offer (`DefaultSpaceOfferInboxTest`).
+- **`refreshSpaces` `hasJoined` per offer — left as is:** `hasJoined` is the member row plus `hasOutstandingJoin`
+  (join events by sender, ancestry of the removal, the room frontier). The ancestry check cannot be one SQL statement,
+  and batching only the status read would save nothing, because an offer is kept only for a space the account has not
+  joined.
+- **Join backup tests — (a) done:** `DefaultSyncCoordinatorTest` covers `requestFrontierSync` with a null sender and
+  candidates (rows for unheld tips only, with the candidates, first attempt after `syncGracePeriod`). **(b) skipped:**
+  `SpaceConvergenceTest`'s `Simulation` folds and reconciles states only; it has no sync coordinator, gap rows or
+  device-level delivery loss, so "inviter offline, another member serves the history" cannot be expressed there.
 
 ---
 

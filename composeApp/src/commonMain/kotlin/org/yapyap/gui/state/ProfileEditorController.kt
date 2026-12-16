@@ -53,7 +53,8 @@ data class ProfileEditorState(
 /**
  * The profile editor of the local account. It loads the committed profile, edits a [ProfileDraft]
  * locally and publishes it with one [AccountService.updateProfile] on [save]; nothing is sent while
- * typing. Fields the editor has no box for are carried through unchanged.
+ * typing. Fields the editor has no box for are carried through unchanged. Prepared images that are replaced, removed
+ * or left unsaved when the editor is [dispose]d are handed to [discard].
  */
 class ProfileEditorController(
     private val scope: CoroutineScope,
@@ -62,11 +63,13 @@ class ProfileEditorController(
     private val account: AccountService,
     private val pick: suspend () -> LocalFile?,
     private val prepare: suspend (LocalFile, ProfileImageKind) -> PickedFile?,
+    private val discard: (PickedFile) -> Unit,
 ) {
     private val empty = ProfileDraft(local.displayName, "", "", "", ProfileImageChange.Keep, ProfileImageChange.Keep)
     private val _state = MutableStateFlow(ProfileEditorState(empty, empty))
     val state: StateFlow<ProfileEditorState> = _state.asStateFlow()
     private var otherFields: Map<String, String> = emptyMap()
+    private var saved = false
 
     /** Reads the committed profile into the editor. */
     fun load() {
@@ -100,8 +103,16 @@ class ProfileEditorController(
     /** Lets the user pick an image and uses it as the new background. */
     fun chooseBackground() = choose(ProfileImageKind.Background) { draft, change -> draft.copy(background = change) }
 
-    fun setAvatar(change: ProfileImageChange) = edit { it.copy(avatar = change) }
-    fun setBackground(change: ProfileImageChange) = edit { it.copy(background = change) }
+    fun setAvatar(change: ProfileImageChange) = replaceImage { it.copy(avatar = change) }
+    fun setBackground(change: ProfileImageChange) = replaceImage { it.copy(background = change) }
+
+    /** Releases the prepared images the draft still holds; call once when the editor closes. A saved draft's images are the core's now. */
+    fun dispose() {
+        if (saved) return
+        val draft = _state.value.draft
+        release(draft.avatar)
+        release(draft.background)
+    }
 
     /** Publishes the draft once; [onSaved] runs when it was committed, a refusal stays in [ProfileEditorState.error]. */
     fun save(onSaved: () -> Unit) {
@@ -116,12 +127,32 @@ class ProfileEditorController(
                 null -> getString(Res.string.profile_save_failed)
             }
             _state.update { it.copy(busy = false, error = error) }
-            if (error == null) onSaved()
+            if (error == null) {
+                saved = true
+                onSaved()
+            }
         }
     }
 
     private fun edit(change: (ProfileDraft) -> ProfileDraft) =
         _state.update { it.copy(draft = change(it.draft), error = null) }
+
+    private fun replaceImage(change: (ProfileDraft) -> ProfileDraft) {
+        val before = _state.value.draft
+        edit(change)
+        releaseReplaced(before)
+    }
+
+    /** Discards the prepared images [before] held that the draft no longer does. */
+    private fun releaseReplaced(before: ProfileDraft) {
+        val after = _state.value.draft
+        if (before.avatar != after.avatar) release(before.avatar)
+        if (before.background != after.background) release(before.background)
+    }
+
+    private fun release(change: ProfileImageChange) {
+        if (change is ProfileImageChange.Replace) discard(change.file)
+    }
 
     private fun choose(kind: ProfileImageKind, apply: (ProfileDraft, ProfileImageChange) -> ProfileDraft) {
         if (_state.value.busy) return
@@ -131,10 +162,12 @@ class ProfileEditorController(
             val prepared = picked?.let { runGuarded { prepare(it, kind) }.getOrNull() }
             val error =
                 if (picked != null && prepared == null) getString(Res.string.refusal_profile_image_unreadable) else null
+            val before = _state.value.draft
             _state.update {
                 val draft = if (prepared != null) apply(it.draft, ProfileImageChange.Replace(prepared)) else it.draft
                 it.copy(draft = draft, busy = false, error = error)
             }
+            releaseReplaced(before)
         }
     }
 }

@@ -167,6 +167,27 @@ class DefaultSyncCoordinatorTest {
     }
 
     @Test
+    fun requestFrontierSync_noSenderWithCandidates_mintsRowsForUnheldTipsOnlyAfterTheGrace() = runTest {
+        val coordinator = buildCoordinator()
+        val holder = AccountId("holder-account")
+        val held = textMsg(roomId, prevIds = emptyList())
+        messageRepo.insert(
+            held,
+            isOrphaned = false,
+            ancestryComplete = true,
+            verificationState = VerificationState.VERIFIED
+        )
+        val unheld = MessageId(Uuid.random())
+
+        coordinator.requestFrontierSync(roomId, listOf(held.messageId, unheld), null, setOf(holder))
+
+        val row = pendingRepo.all().single()
+        assertEquals(unheld, row.targetMessageId)
+        assertEquals(listOf(localAccount, remoteAccount, holder), row.candidateAccounts)
+        assertEquals(listOf(row.syncId to epochSeconds(1_000L + 60L)), router.started)
+    }
+
+    @Test
     fun requestFrontierSync_candidatesInUnknownRoom_mintRowWithoutSender() = runTest {
         val coordinator = buildCoordinator()
         val unknownRoom = RoomId(Uuid.random())

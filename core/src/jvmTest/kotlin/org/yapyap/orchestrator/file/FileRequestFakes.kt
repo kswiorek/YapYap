@@ -97,6 +97,9 @@ internal class FakeMessageRepository : MessageRepository {
 
     override suspend fun findRoomFrontier(roomId: RoomId): List<StoredMessage> = error("not used")
     override suspend fun findParents(messageId: MessageId): List<MessageId> = parents[messageId].orEmpty()
+    override suspend fun findAncestorClosure(messageId: MessageId, excluding: MessageId?): List<StoredMessage> =
+        error("not used")
+
     override suspend fun isAncestorOrSelf(messageId: MessageId, of: MessageId): Boolean {
         if (messageId == of) return true
         val visited = HashSet<MessageId>()
@@ -210,8 +213,6 @@ internal class FakeRoomRepository(
     override suspend fun removeMember(roomId: RoomId, accountId: AccountId) = error("not used")
     override suspend fun allChatRoomIds(): List<RoomId> = error("not used")
     override suspend fun roomOf(roomId: RoomId): Room? = error("not used")
-
-    override suspend fun boundariesOf(roomId: RoomId): Map<Pair<AccountId, AccessBit>, MessageId> = error("not used")
 
     override suspend fun roomsOfSpace(spaceId: SpaceId): List<Room> = error("not used")
 

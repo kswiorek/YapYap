@@ -113,9 +113,6 @@ SELECT room_id, room_type, archived_intent FROM space_rooms WHERE space_id = :sp
 selectCatalogAccess:
 SELECT room_id, role_id, bits FROM space_room_access WHERE space_id = :spaceId;
 
-selectSpacesLinking:
-SELECT space_id FROM space_rooms WHERE room_id = :roomId;
-
 upsertOffer:
 INSERT OR REPLACE INTO space_offers (
     space_id, inviter_account_id, control_parents, room_parents, candidates, name_hint, received_at
@@ -129,9 +126,6 @@ SELECT * FROM space_offers WHERE space_id = :spaceId AND inviter_account_id = :i
 
 deleteOffer:
 DELETE FROM space_offers WHERE space_id = :spaceId AND inviter_account_id = :inviter;
-
-deleteOffersOfSpace:
-DELETE FROM space_offers WHERE space_id = :spaceId;
 
 deleteOffersReceivedBefore:
 DELETE FROM space_offers WHERE received_at < :receivedBefore;

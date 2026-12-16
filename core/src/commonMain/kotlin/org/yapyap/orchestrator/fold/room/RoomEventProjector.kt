@@ -32,7 +32,7 @@ import org.yapyap.orchestrator.fold.graph.childAdjacency
 import org.yapyap.orchestrator.identity.IdentityReader
 import org.yapyap.orchestrator.metadata.MetadataSubject
 import org.yapyap.orchestrator.metadata.StoredMediaRef
-import org.yapyap.orchestrator.metadata.admitWithinBudget
+import org.yapyap.orchestrator.metadata.admittedFields
 import org.yapyap.orchestrator.pipeline.InboundMessagePipeline
 import org.yapyap.orchestrator.space.RoomSettingEntries
 import org.yapyap.orchestrator.store.MessageRepository
@@ -79,8 +79,18 @@ internal sealed interface RoomStateChange {
         val roomType: RoomType,
     ) : RoomStateChange
 
-    /** An account entered `ACTIVE`. */
-    data class MemberAdded(override val roomId: RoomId, val accountId: AccountId) : RoomStateChange
+    /**
+     * An account entered `ACTIVE`. [admission] is the node that admitted it and the accounts that authorised that;
+     * null only for a row that lands already `REMOVED` (the added-then-removed pair). [previousRemovalNodeId] is the
+     * node at which the account's previous membership ended (its row's boundary before this commit), null when it
+     * never held `READ` here.
+     */
+    data class MemberAdded(
+        override val roomId: RoomId,
+        val accountId: AccountId,
+        val admission: MemberAdmission?,
+        val previousRemovalNodeId: MessageId?,
+    ) : RoomStateChange
 
     /** An account left `ACTIVE`: removed, banned, returned to invited, or its row is gone. */
     data class MemberRemoved(override val roomId: RoomId, val accountId: AccountId) : RoomStateChange
@@ -288,9 +298,8 @@ internal class DefaultRoomEventProjector(
 
     /** Every chat room, control rooms first, so a space's catalog is committed before the rooms it links. */
     private suspend fun chatRoomsControlFirst(): List<RoomId> {
-        val (control, other) = roomRepository.allChatRoomIds()
-            .partition { roomRepository.roomOf(it)?.type == RoomType.SPACE_CONTROL }
-        return control + other
+        val control = roomRepository.controlRoomIds()
+        return control + roomRepository.allChatRoomIds().filter { it !in control }
     }
 
     override suspend fun stop() {
@@ -731,8 +740,9 @@ internal class DefaultRoomEventProjector(
 
     /**
      * A control room's derived state as a commit: the catalog, and the metadata of the space, of every room
-     * the catalog lists and of every role, each replaced whole per subject and scoped to the control room. A room that lost its
-     * metadata (also one the previous commit [prev] had) is replaced with nothing.
+     * the catalog lists and of every role, each replaced whole per subject and scoped to the control room. A room
+     * that lost its metadata (also one the previous commit [prev] had) is replaced with nothing. A subject whose
+     * metadata and media equal [prev]'s is left as stored.
      */
     private fun spaceCommit(roomId: RoomId, space: SpaceState, prev: SpaceState?): SpaceCommit {
         val spaceId = SpaceId(roomId)
@@ -748,21 +758,21 @@ internal class DefaultRoomEventProjector(
         roles.addAll(space.roleMetadata.keys)
         if (prev != null) roles.addAll(prev.roleMetadata.keys)
         val metadata = ArrayList<MetadataReplacement>()
-        metadata.add(metadataReplacement(MetadataSubject.Space(spaceId), roomId, space.metadata, space.media))
+        if (prev == null || prev.metadata != space.metadata || prev.media != space.media) {
+            metadata.add(metadataReplacement(MetadataSubject.Space(spaceId), roomId, space.metadata, space.media))
+        }
         for (role in roles) {
-            metadata.add(
-                metadataReplacement(MetadataSubject.Role(role), roomId, space.roleMetadata[role].orEmpty(), emptyMap()),
-            )
+            val entries = space.roleMetadata[role].orEmpty()
+            if (prev != null && prev.roleMetadata[role].orEmpty() == entries) continue
+            metadata.add(metadataReplacement(MetadataSubject.Role(role), roomId, entries, emptyMap()))
         }
         for (linked in rooms) {
-            metadata.add(
-                metadataReplacement(
-                    MetadataSubject.Room(linked),
-                    roomId,
-                    space.roomMetadata[linked].orEmpty(),
-                    space.roomMedia[linked].orEmpty(),
-                ),
-            )
+            val entries = space.roomMetadata[linked].orEmpty()
+            val media = space.roomMedia[linked].orEmpty()
+            if (prev != null && prev.roomMetadata[linked].orEmpty() == entries && prev.roomMedia[linked].orEmpty() == media) {
+                continue
+            }
+            metadata.add(metadataReplacement(MetadataSubject.Room(linked), roomId, entries, media))
         }
         return SpaceCommit(
             spaceId,
@@ -783,9 +793,9 @@ internal class DefaultRoomEventProjector(
         entries: Map<String, String>,
         media: Map<String, MediaRef>,
     ): MetadataReplacement {
-        val (names, others) = entries.entries.partition { it.key == MetadataBounds.NAME_KEY }
-        val admitted = names.map { MetadataEntry(it.key, it.value) } +
-                admitWithinBudget(others.map { MetadataEntry(it.key, it.value) }, config.value.metadataBudgetBytes)
+        val all = entries.map { (key, value) -> MetadataEntry(key, value) }
+        val admitted = all.filter { it.key == MetadataBounds.NAME_KEY } +
+                admittedFields(all, config.value.metadataBudgetBytes)
         return MetadataReplacement(
             subject,
             scopeRoom,
@@ -811,7 +821,7 @@ internal class DefaultRoomEventProjector(
             val wasActive = was?.status == RoomMemberStatus.ACTIVE
             val isActive = member.status == RoomMemberStatus.ACTIVE
             if (!wasActive && isActive) {
-                changes.add(RoomStateChange.MemberAdded(roomId, accountId))
+                changes.add(RoomStateChange.MemberAdded(roomId, accountId, member.admission, was?.removalNodeId))
                 if (member.role != RoomMemberRole.MEMBER) {
                     changes.add(RoomStateChange.MemberRoleChanged(roomId, accountId, member.role))
                 }
@@ -820,7 +830,7 @@ internal class DefaultRoomEventProjector(
             } else if (was != null && isActive && was.role != member.role) {
                 changes.add(RoomStateChange.MemberRoleChanged(roomId, accountId, member.role))
             } else if (was == null && member.status == RoomMemberStatus.REMOVED) {
-                changes.add(RoomStateChange.MemberAdded(roomId, accountId))
+                changes.add(RoomStateChange.MemberAdded(roomId, accountId, null, null))
                 changes.add(RoomStateChange.MemberRemoved(roomId, accountId))
             }
         }

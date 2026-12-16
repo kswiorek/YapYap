@@ -46,6 +46,7 @@ sealed interface ShellDialog {
     data class ManageSpace(val spaceId: SpaceId) : ShellDialog
     data class SpaceProfile(val spaceId: SpaceId) : ShellDialog
     data class InviteToSpace(val spaceId: SpaceId) : ShellDialog
+    data class LeaveSpace(val spaceId: SpaceId) : ShellDialog
     data object QuickSwitcher : ShellDialog
     data object Sponsor : ShellDialog
     data object EditProfile : ShellDialog
@@ -141,8 +142,13 @@ fun ShellOverlays(
                     details = space.details,
                     rooms = space.rooms,
                     accountNames = accountNames,
+                    localId = local?.accountId,
                     saving = busy,
                     onDismiss = close,
+                    onMemberAction = { target, action ->
+                        spacesController.manageMember(dialog.spaceId, target, action)
+                    },
+                    onSetArchived = { archived -> spacesController.setSpaceArchived(dialog.spaceId, archived) },
                     onSave = { draft, onStopped ->
                         spacesController.saveSpace(
                             draft,
@@ -150,6 +156,8 @@ fun ShellOverlays(
                             onStopped = onStopped
                         )
                     },
+                    onChooseImage = spacesController::chooseImage,
+                    onDiscardImages = spacesController::discardImages,
                 )
             }
         }
@@ -164,6 +172,21 @@ fun ShellOverlays(
                     onInvite = { onDialog(ShellDialog.InviteToSpace(dialog.spaceId)) },
                     onManage = { onDialog(ShellDialog.ManageSpace(dialog.spaceId)) },
                     onDismiss = close,
+                )
+            }
+        }
+
+        is ShellDialog.LeaveSpace -> {
+            val space = spaces.firstOrNull { it.details.spaceId == dialog.spaceId }
+            if (space == null) {
+                LaunchedEffect(dialog) { close() }
+            } else {
+                val accountNames = remember(accounts) { accounts.associate { it.accountId to it.displayName } }
+                LeaveSpaceDialog(
+                    space = space,
+                    accountNames = accountNames,
+                    onDismiss = close,
+                    onLeave = { successor -> spacesController.leaveSpace(dialog.spaceId, successor, onLeft = close) },
                 )
             }
         }

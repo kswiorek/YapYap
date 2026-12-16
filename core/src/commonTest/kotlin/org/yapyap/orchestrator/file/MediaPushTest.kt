@@ -40,10 +40,19 @@ class MediaPushTest {
     }
 
     @Test
+    fun pushHot_spaceIconAndBanner_arePushedToEveryOtherMember() = runTest {
+        val attachments = RecordingOutgoingAttachments()
+
+        push(attachments).pushHot(room, listOf(MediaEntry("icon", avatar), MediaEntry("banner", background)))
+
+        assertEquals(4, attachments.pushes.size)
+    }
+
+    @Test
     fun pushHot_nonHotKeyOrNullRef_isNotPushed() = runTest {
         val attachments = RecordingOutgoingAttachments()
 
-        push(attachments).pushHot(room, listOf(MediaEntry("banner", avatar), MediaEntry("avatar", null)))
+        push(attachments).pushHot(room, listOf(MediaEntry("poster", avatar), MediaEntry("avatar", null)))
 
         assertTrue(attachments.pushes.isEmpty())
     }

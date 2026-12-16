@@ -79,7 +79,7 @@ internal class BelowAnchorPositionProvider(private val gapPx: Int) : PopupPositi
  * A search field that, while focused, opens a scrollable dropdown (at most 240 dp tall) of the [active] members not in
  * [holders] whose name ([nameOf]) matches the text, avatar and name per row. Up/Down move the highlight, Enter or a
  * click calls [onPick] and clears the text; the field keeps focus so several members can be added in a row. The
- * dropdown never takes focus.
+ * dropdown never takes focus. [placeholder] hints what the field picks.
  */
 @Composable
 internal fun MemberPicker(
@@ -89,6 +89,7 @@ internal fun MemberPicker(
     enabled: Boolean,
     onPick: (AccountId) -> Unit,
     modifier: Modifier = Modifier,
+    placeholder: String = stringResource(Res.string.space_role_add_member),
 ) {
     var query by remember { mutableStateOf("") }
     var focused by remember { mutableStateOf(false) }
@@ -132,7 +133,7 @@ internal fun MemberPicker(
                 requestedIndex = 0
             },
             modifier = Modifier.onFocusChanged { focused = it.isFocused }.onSizeChanged { fieldWidth = it.width },
-            placeholder = stringResource(Res.string.space_role_add_member),
+            placeholder = placeholder,
             enabled = enabled,
         )
         if (focused && enabled) {

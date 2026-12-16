@@ -24,10 +24,12 @@ import compose.icons.fontawesomeicons.solid.ChevronDown
 import compose.icons.fontawesomeicons.solid.ChevronUp
 import compose.icons.fontawesomeicons.solid.InfoCircle
 import compose.icons.fontawesomeicons.solid.Plus
+import compose.icons.fontawesomeicons.solid.Users
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.NavColumn
 import org.yapyap.gui.components.NavGroupLabel
 import org.yapyap.gui.components.NavItem
+import org.yapyap.gui.components.ReorderDrag
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.state.RoleDraft
 import org.yapyap.gui.state.SpaceDraft
@@ -35,6 +37,8 @@ import org.yapyap.gui.state.SpaceRoles
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.protocol.RoleId
 import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.manage_space_members
+import yapyap.composeapp.generated.resources.manage_space_nav_membership
 import yapyap.composeapp.generated.resources.manage_space_nav_roles
 import yapyap.composeapp.generated.resources.manage_space_nav_space
 import yapyap.composeapp.generated.resources.manage_space_overview
@@ -56,11 +60,12 @@ internal fun roleDisplayName(role: RoleDraft, draft: SpaceDraft): String =
     )
 
 /**
- * The nav of the manage dialog: a Space group with the overview, and a Roles group with the default role, the custom
+ * The nav of the manage dialog: a Space group with the overview, a Roles group with the default role, the custom
  * roles in draft order (each with its colour dot; a custom role is reordered by dragging it, or with the up/down
- * buttons the selected one gets) and a New role item that creates a role at the top and selects it. Reordering and
+ * buttons the selected one gets) and a New role item that creates a role at the top and selects it, then a Membership
+ * group with the members. Reordering and
  * creating change [draft] through [onDraft]; a drag moves the role in the draft each time it passes a neighbour's
- * middle ([RoleReorderDrag]).
+ * middle ([ReorderDrag]).
  */
 @Composable
 internal fun ManageSpaceNav(
@@ -72,7 +77,7 @@ internal fun ManageSpaceNav(
     modifier: Modifier = Modifier,
 ) {
     val newRoleName = stringResource(Res.string.space_role_new_name)
-    val drag = remember { RoleReorderDrag() }
+    val drag = remember { ReorderDrag<RoleId>() }
     // The drag gesture outlives recompositions: it reads the latest draft, not the one it started with.
     val currentDraft by rememberUpdatedState(draft)
     val currentOnDraft by rememberUpdatedState(onDraft)
@@ -139,6 +144,13 @@ internal fun ManageSpaceNav(
                     onSelect(ManageSelection.Role(created))
                 }
             },
+        )
+        NavGroupLabel(stringResource(Res.string.manage_space_nav_membership))
+        NavItem(
+            stringResource(Res.string.manage_space_members),
+            FontAwesomeIcons.Solid.Users,
+            selected == ManageSelection.Members,
+            { onSelect(ManageSelection.Members) },
         )
     }
 }

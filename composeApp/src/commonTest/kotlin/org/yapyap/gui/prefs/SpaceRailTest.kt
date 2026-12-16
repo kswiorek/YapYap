@@ -108,6 +108,36 @@ class SpaceRailTest {
     }
 
     @Test
+    fun styleFolder_nameAndColour_areStoredOnTheFolder() {
+        val result = rail(space("a"), folder("f", "b", "c")).styleFolder("f", " Work ", "#3498DB")
+
+        assertEquals(
+            rail(space("a"), SpaceRailEntry.Folder("f", listOf("b", "c"), name = "Work", colour = "#3498DB")),
+            result,
+        )
+    }
+
+    @Test
+    fun styleFolder_blankNameAndNullColour_clearThem() {
+        val styled = SpaceRailEntry.Folder("f", listOf("a", "b"), name = "Work", colour = "#3498DB")
+
+        assertEquals(rail(folder("f", "a", "b")), rail(styled).styleFolder("f", "  ", null))
+    }
+
+    @Test
+    fun styleFolder_unknownFolder_leavesTheRail() {
+        assertEquals(rail(folder("f", "a", "b")), rail(folder("f", "a", "b")).styleFolder("x", "Work", null))
+    }
+
+    @Test
+    fun toggleFolder_styledFolder_keepsItsStyle() {
+        val styled = SpaceRailEntry.Folder("f", listOf("a", "b"), name = "Work", colour = "#3498DB")
+
+        assertEquals(true, (rail(styled).toggleFolder("f").entries.single() as SpaceRailEntry.Folder).expanded)
+        assertEquals("Work", (rail(styled).toggleFolder("f").entries.single() as SpaceRailEntry.Folder).name)
+    }
+
+    @Test
     fun toggleFolder_closedFolder_opensIt() {
         assertEquals(rail(folder("f", "a", "b", expanded = true)), rail(folder("f", "a", "b")).toggleFolder("f"))
     }

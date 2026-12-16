@@ -3,9 +3,11 @@ package org.yapyap.gui.screens.managespace
 import org.yapyap.gui.state.SpaceDraft
 import org.yapyap.protocol.RoleId
 
-/** What the manage dialog's nav has selected: the space's overview or one role (the default role included). */
+/** What the manage dialog's nav has selected: the space's overview, one role (the default role included) or the members. */
 internal sealed interface ManageSelection {
     data object Overview : ManageSelection
+
+    data object Members : ManageSelection
 
     data class Role(val roleId: RoleId) : ManageSelection
 

@@ -15,6 +15,7 @@ import org.yapyap.orchestrator.file.FileReceiveReader
 import org.yapyap.orchestrator.file.FileUserControl
 import org.yapyap.orchestrator.file.OutgoingAttachments
 import org.yapyap.orchestrator.file.PendingFilePullReader
+import org.yapyap.orchestrator.file.ProfileImageImporter
 import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.fold.room.RoomEventProjector
@@ -231,6 +232,8 @@ internal class DefaultOrchestratorRuntime(
         config = orchestratorConfig,
     )
 
+    private val imageImporter = ProfileImageImporter(outgoingAttachments, fileAccess, smallFileMaxBytes)
+
     override val spaces = DefaultSpaceService(
         projector = roomEventProjector,
         syncCoordinator = syncCoordinator,
@@ -245,6 +248,7 @@ internal class DefaultOrchestratorRuntime(
         localIdentity = localIdentity,
         orchestratorConfig = orchestratorConfig,
         spaceReconciler = spaceReconciler,
+        imageImporter = imageImporter,
     )
 
     // Stateless (no StateFlow of its own, nothing to collect): no start/stop.
@@ -255,9 +259,7 @@ internal class DefaultOrchestratorRuntime(
         identityProvisioning = identityProvisioning,
         onboardingState = onboardingProvider.state,
         metadata = metadata,
-        attachments = outgoingAttachments,
-        fileAccess = fileAccess,
-        smallFileMaxBytes = smallFileMaxBytes,
+        imageImporter = imageImporter,
         orchestratorConfig = orchestratorConfig,
     )
 

@@ -109,6 +109,8 @@ private fun genRoomWorld(seed: Int): RoomFuzzWorld {
     if (nAccounts >= 4 && r.nextInt(3) == 0) {
         val successor = (0 until nAccounts).map { roomFuzzAccount(it) }
             .first { it != expectedOwner && it != attacker }
+        // Half of the handovers go to an honestly removed member: the successor need not be ACTIVE.
+        if (r.nextBoolean()) emit(expectedOwner, RoomEventPayload.MemberRemove(successor, null), frontier())
         emit(
             expectedOwner,
             RoomEventPayload.MemberRemove(expectedOwner, successor),
@@ -297,7 +299,7 @@ class RoomFoldDynamicsFuzzTest {
                     RoomMemberStatus.ACTIVE,
                     accessBits = setOf(AccessBit.READ, AccessBit.WRITE, AccessBit.REACT, AccessBit.PIN),
                 ),
-                members[world.expectedOwner],
+                members[world.expectedOwner]?.copy(admission = null),
                 "seed $seed: owner row not OWNER/ACTIVE",
             )
             if (world.ghost in members) {

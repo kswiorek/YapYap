@@ -240,11 +240,18 @@ never notifies.
 
 - **Rail.** Home, Friends and Inbox stay fixed on top, then a short divider, then the spaces in a region of their own
   that scrolls (wheel and drag, no visible scrollbar), then the add-space and sponsor buttons fixed at the bottom.
-  A space is a 48 dp icon (initials until C3 brings pictures): a circle that turns into a rounded square on hover and
+  A space is a 48 dp icon (its icon picture once that file is held on this device, else its initials on a gradient): a
+  circle that turns into a rounded square on hover and
   while selected, a left pill (tall selected, medium hovered, a dot when an unmuted, unhidden room is unread), a red
   badge counting the rooms with a mention, the name as tooltip, dimmed when archived. A folder is a tinted rounded
-  square showing up to four mini icons (click opens it); open, it is a tinted column with a folder glyph (click
-  closes it) above its spaces. A closed folder aggregates the pill and badge of its spaces. Order and folders are the
+  square showing up to four mini icons (the spaces' pictures where they have them; click opens it); open, it is a
+  tinted column with a folder glyph (click closes it) above its spaces. Right-clicking a folder (`FolderMenuHost`)
+  offers a colour from the role palette (`SpaceRoles.PALETTE`) and Rename, plus the default colour once one is set:
+  the colour tints the folder, the name replaces the member list in a closed folder's tooltip and is written beside the
+  glyph of an open one (ellipsised in its ~36 dp, the full name is the tooltip of that text on hover); a blank name
+  clears it. Both are `SpaceRailEntry.Folder.name` / `colour` in the local
+  preferences (`SpaceRail.styleFolder`, `SpacesController.styleFolder`). A closed folder aggregates the pill and badge
+  of its spaces. Order and folders are the
   device-local `UiPreferences.spaceRail` (`SpaceRail`, reconciled with the spaces that exist).
 - **Rail drag and drop.** Press and drag an icon or a folder: it follows the pointer; between icons an insertion line
   shows where it lands, over the middle half of a space the target is ringed (stack: a new folder, or into the
@@ -252,12 +259,25 @@ never notifies.
   drag selects. The target is resolved by the plain function `resolveRailDrop` over the icons' extents.
 - **Space pane.** Opening a space replaces the Home room list with `SpacePane` (same width, call bar and user panel
   below): a 48 dp header with the space name (opens the space profile), an invite button for whoever may invite, and
-  "+" creating a room for owner/admin of a space not archived (new rooms would be born archived), then the "Text rooms"
-  and "Voice rooms" sections
-  (collapsible, default sections until C3's
-  metadata categories) with rooms as rows: `#` or speaker icon, the live-call icon on voice rooms only, mute/hide
-  menu, lock when archived. Hidden rooms sit behind a `Show N hidden` toggle. Folded sections and revealed hidden
-  rooms are per window, never saved. Broken links are not listed (core filters them).
+  "+" creating a room for owner/admin of a space not archived (new rooms would be born archived), and a "..." menu
+  with "Leave space" (see Leave space below), then the **room
+  tree** (`SpaceRoomTree`, state layer, from the control room's room metadata): the uncategorised rooms first, then a
+  collapsible section per category, then a collapsed "Archived" section. Room metadata is `category` (a name; blank or
+  missing = uncategorised) and `order` (one `FractionalOrder` key across the whole space). Rooms sort by a valid key;
+  rooms without one follow the keyed ones in the core's space order, which also breaks key ties. Categories appear in
+  the order of their first room; there is no category list. Archived rooms (the room's effective `archived`) leave
+  the tree for the Archived section, except in an archived space, where every room is archived and the tree stays. A
+  row is `#` or a speaker icon, the live-call icon on voice rooms only, and a menu. Hidden rooms sit behind a `Show N
+  hidden` toggle (a category left with only hidden rooms has no header). Folded sections and revealed hidden rooms
+  are per window, never saved. Broken links are not listed (core filters them).
+  Admins (owner/admin) edit the tree through `SpacesController`: dragging a room (`ReorderDrag`, the same drag as the
+  role list's) moves it in a draft of the rows, passing a category header changes its category, and the drop writes
+  `order` through `setRoomMetadata` only to the rooms that must change (`FractionalOrder.reorder`, like the roles)
+  plus `category` when the section changed, one call per room, stopping at the first refusal; a drop where it started
+  writes nothing. The room menu gains "Move to category…" (`MoveToCategoryDialog`: a chip per category, "No
+  category", or a typed new name; the room goes to the end of it) and Archive/Unarchive (`setRoomArchived`; not in
+  an archived space, where the room's own flag is not known); a category header's menu has "Rename category"
+  (`RenameCategoryDialog`; rewrites `category` on each room of it, archived ones too; a blank name removes it).
 - **Selection.** The shell remembers the last room per destination (Home and each space) for the window. Opening a space
   shows its remembered room if it is still there, else its first visible text room, else the empty state with the
   space name. A room selected from anywhere (search, quick switcher, mention, call bar, incoming call) switches to the
@@ -276,37 +296,65 @@ never notifies.
   the thread and search panels keep the default colour). Each row opens the profile, which shows the member's custom
   roles as colour-dotted chips in role order (`ShellDialog.UserProfile.spaceId` says which space). Membership follows
   the space, so there is no add or manage here.
-- **Space profile.** Clicking the space name opens `SpaceProfileModal`, a modal like a user's profile: a placeholder
-  banner, the icon, name, member and room counts, the description (the `description` text entry; "No description"
+- **Space profile.** Clicking the space name opens `SpaceProfileModal`, a modal like a user's profile: the banner
+  picture (a gradient when there is none), the icon (picture or initials), name, member and room counts, the description
+  (the `description` text entry; "No description"
   when absent), an archived notice, then "Invite people" for whoever may invite and, for owner/admin (also in an
   archived
   space: structural management stays live, spaces.md §C.6), "Manage space" opening `ManageSpaceDialog`, which has the
   size and shape of the settings window (both sit on
   the shared
   `NavPanel`: header with close, 253 dp nav column, pane, optional footer; below 600 dp wide the nav comes first and a
-  selection pushes the pane with a back button). The nav has a "Space" group with Overview (name and description; a
-  blank
-  description removes the entry) and a "Roles" group: the default role ("Everyone" unless it has a `name`), the custom
+  selection pushes the pane with a back button). The nav has a "Space" group with Overview (the icon and banner, name
+  and description; a blank
+  description removes the entry; clicking the icon or the banner picks an image, prepared like a profile's avatar (512
+  px square) or background (1600 px), with remove and undo buttons on each, held in `SpaceDraft.media` and
+  discarded with the draft when replaced, reset or dismissed) and a "Roles" group: the default role ("Everyone" unless
+  it has a `name`), the custom
   roles highest first, each with its colour dot, and a "New role" item that adds one at the top (temporary local id)
   and selects it. A custom role is reordered by dragging it in the nav (it moves in the draft each time it passes a
-  neighbour's middle, `RoleReorderDrag`); the selected one also shows up/down buttons. The pane of a role has the
+  neighbour's middle, `ReorderDrag`); the selected one also shows up/down buttons. The pane of a role has the
   sections
   Display (name, a 10-colour palette or none, "Show members separately" hoist for custom roles), Permissions
   (`RoleAccessMatrix`), Members (custom roles: the holders with a remove button and a `MemberPicker`) and a "Delete
   role" row (custom roles; a confirm dialog, then the role leaves the draft and the selection falls back to Overview).
   The default role is renamed and given access, never moved, hoisted, assigned or deleted.
+  Overview also has the join policy switch "Open — any member can share an invite" (`SpaceDraft.joinPolicy`, a draft
+  edit: it is a setting like the name, so Reset takes it back; the diff carries `joinPolicy` only when it differs from
+  the snapshot, written by `setJoinPolicy` right after the space metadata) and, for the owner only, an "Archive space"
+  (or "Unarchive space" while archived) row. Archiving asks first and acts at once through
+  `SpacesController.setSpaceArchived`, outside the draft: it is a lifecycle change, not an edit the Save bar could
+  reset, and it reads the live `SpaceDetails`.
+  A "Membership" nav group holds **Members** (`MembersPane`, reading the live `SpaceDetails`, not the draft): the
+  `ACTIVE` members by name with an Owner/Admin badge, their custom-role chips and, where the local account may act, a
+  "..." menu with Make admin / Remove admin, Kick and Ban; then "Invited — N" with Resend offer and Withdraw, then
+  "Banned — N" with Unban. Membership actions act at once through `SpacesController.manageMember` (not the draft: a
+  kick or ban reaches the account the moment it is written and Reset could not take it back); Kick and Ban ask first
+  (`MemberAction.needsConfirmation`), the busy flag disables the rows meanwhile, a refusal is toasted via
+  `RefusalText`. Resend offer is an admin's `invite` again, which for an account already invited only sends the offer
+  (nothing is written to the space), and toasts "Offer sent again". The rules are the plain
+  `SpaceMemberRules.permissions`, mirroring the core: only the
+  owner and admins moderate; nobody on themselves or on the owner (irrevocable); an admin may act on members and on
+  other admins alike (as the core allows); Make admin applies to members, Remove admin to admins. An unsaved role
+  assignment of an account kicked or banned meanwhile is refused when saved.
   Everything edits one local draft (`SpaceDraft`, a snapshot of `SpaceDetails` taken when the dialog opens); nothing is
   written until Save. While the draft differs from the snapshot an "Unsaved changes" bar under the panel offers Reset
   (back to the snapshot) and Save, enabled only while the draft is valid. The close button, Esc and the scrim discard
   the draft, asking first when it is dirty. Saving calls
   `SpacesController.saveSpace`, which diffs the draft against its snapshot (so only the user's own changes are written)
   and publishes in this order, stopping at the first refusal (toasted via `RefusalText`, dialog stays open): the space
-  metadata once; per new role one `createRole` with all its metadata, whose returned id is used for its access and
+  metadata once; the join policy when changed (`setJoinPolicy`); the pictures once (`setSpaceMedia`); per new role one
+  `createRole` with all its metadata, whose returned id is used for its access and
   holders; per changed role one `setRoleMetadata` with only the changed keys (null removes); `setRoleAccess` for the
   changed (room, role) pairs; assignments and removals; `deleteRole` (a deleted role's other changes are dropped).
   A save that stops part-way hands the dialog its draft rebased on what went through (`SpaceDraft.rebased`): the
   snapshot takes the written changes and created roles take their real ids (a selected new role follows,
-  `ManageSelection.rebased`), so Save again writes only the rest and never creates a role twice.
+  `ManageSelection.rebased`), so Save again writes only the rest and never creates a role twice. A replaced picture is
+  not in the snapshot until
+  the space is read again, so the draft keeps its prepared file in `SpaceDraft.writtenMedia` (display only: not in
+  `diff()`, so not dirty and not written again); the overview shows it, the file is not discarded while shown, and Reset
+  (`SpaceDraft.reset`) keeps it. Picture refusals toast space-picture text (`RefusalText.space`: too large / not a valid
+  image for a space picture; `NoSpace` stays the generic "not enough space to store that image").
   While it runs `SpacesController.busy` is true: Save shows a spinner and the dialog's inputs are disabled; the other
   controller-driven actions (create space/room, invite, accept/dismiss invitation in the inbox) are disabled on it too.
   Member picker: a search field that, while focused, opens a dropdown (at most 240 dp tall, scrolling, under the field)
@@ -320,8 +368,10 @@ never notifies.
   sees the room, otherwise they are cleared and disabled, so turning the default role's See off also clears them in
   custom roles that do not see the room themselves.
   Role metadata keys are GUI-owned (`SpaceRoles`): `name`, `colour` (`#RRGGBB`), `order`, `hoist` (`"true"`, key
-  removed to unset). Order is a fractional index (`RoleOrder`): base-62 digit strings compared lexicographically,
-  ties and missing keys by role id. A save calls `RoleOrder.reorder(baseline, targetOrder)`: the existing roles on a
+  removed to unset). Order is a fractional index (`FractionalOrder`, also the key of room `order`): base-62 digit
+  strings compared lexicographically,
+  ties and missing keys by role id. A save calls `FractionalOrder.reorder(currentKeys, targetOrder)`: the existing roles
+  on a
   longest run whose keys are valid and strictly increasing in the target order keep their keys, the others (and every
   new role) get fresh keys strictly between their kept neighbours', so a single move writes one key.
 - **Inviting.** The header's invite button (or the profile's) opens `SpaceInviteDialog`: a searchable multi-select of
@@ -329,6 +379,15 @@ never notifies.
   the invite events, then the offer; an account already invited is listed as such and gets
   its offer again); in an open space any member shares an offer instead (`shareOffer`; invited accounts are not
   listed). One toast counts the invitations sent; each refusal gets its own.
+- **Handover in progress.** While the owner's handover of a space has not reached another account (every handover
+  node, control and rooms, needs a push ACK from at least one other account; `SpaceService.handovers`), the shell shows
+  `HandoverBanner` under the transport banner: "keep YapYap open". The space has left the list by then, so the banner is
+  independent of it. The state is memory only: after a restart the core resends and the banner stays off.
+- **Leave space.** The space pane header's "..." menu has "Leave space", opening `LeaveSpaceDialog`. A member confirms
+  (`leave(spaceId)`). The owner must first pick the `ACTIVE` member who takes over (`SpaceMemberRules.successors`, a
+  `MemberPicker`; the chosen one shows with a clear button) and confirm only then (`leave(spaceId, successor)`); an
+  owner with no other `ACTIVE` member is told to invite someone first and cannot confirm (the core would refuse with
+  `InvalidSuccessor`). After the owner's leave the handover banner above follows.
 - **Space rooms are never left (R9).** The header shows no leave button; the row menu (right click, or the
   `...` button on hover) offers mute and hide. Both are local UI preferences (`mutedRooms`, `hiddenRooms`); a
   hidden room disappears from the space pane, with a `Show N hidden` toggle and the quick switcher still

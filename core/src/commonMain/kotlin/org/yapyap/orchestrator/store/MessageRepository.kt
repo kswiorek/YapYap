@@ -117,6 +117,13 @@ internal interface MessageRepository {
      */
     suspend fun isAncestorOrSelf(messageId: MessageId, of: MessageId): Boolean
 
+    /**
+     * [messageId] and its ancestors over parent edges, without [excluding] and its ancestors (nothing is excluded
+     * for null), in no particular order. The nodes a member admitted at [messageId] lacks when it already holds
+     * everything up to [excluding].
+     */
+    suspend fun findAncestorClosure(messageId: MessageId, excluding: MessageId?): List<StoredMessage>
+
     /** Stored messages in [roomId] referencing [parentId] (used for the ancestry cascade). */
     suspend fun findChildrenInRoom(parentId: MessageId, roomId: RoomId): List<StoredMessage>
 
@@ -449,6 +456,11 @@ internal class DefaultMessageRepository(
             queries.isAncestorOrSelf(of, messageId).executeAsOne()
         }
     }
+
+    override suspend fun findAncestorClosure(messageId: MessageId, excluding: MessageId?): List<StoredMessage> =
+        withContext(dbDispatcher) {
+            queries.selectAncestorClosure(messageId, excluding).executeAsList().map { it.toRow() }
+        }
 
     override suspend fun findChildrenInRoom(parentId: MessageId, roomId: RoomId): List<StoredMessage> =
         withContext(dbDispatcher) {

@@ -25,7 +25,6 @@ import org.yapyap.orchestrator.sync.SyncCoordinator
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
-import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
@@ -41,8 +40,9 @@ import kotlin.time.Instant
  *
  * Cause: every room event cites the newest node of the local control DAG — the control view the
  * correction was computed from. A device that does not hold a room change's cause is behind that
- * view: it holds the key back for at most [OrchestratorConfig.staleCauseWait] and syncs the cause from the
- * room's admins (stale-view check, §C.5).
+ * view: it holds the key back for at most [OrchestratorConfig.staleCauseWait] (stale-view check, §C.5). It never
+ * requests the cause: the cause is an unauthenticated claim, and a cited control node arrives the normal way
+ * (control-room pushes, ping frontiers).
  */
 internal class DefaultSpaceReconciler(
     private val roomEventProjector: RoomEventProjector,
@@ -160,9 +160,9 @@ internal class DefaultSpaceReconciler(
 
     /**
      * The stale-view check: the room's latest change on the correction's key cites a control node
-     * this device does not hold, so its control view is behind. Holds the key back and syncs the cause
-     * from the room's admins — once, when first seen missing — but only for [OrchestratorConfig.staleCauseWait]:
-     * the cause is an unauthenticated claim, so a node that never arrives can delay a correction, not block it.
+     * this device does not hold, so its control view is behind. Holds the key back, but only for
+     * [OrchestratorConfig.staleCauseWait]: the cause is an unauthenticated claim, so a node that never arrives can
+     * delay a correction, not block it.
      * A held node counts whatever room it is in, since only its absence holds a correction back.
      */
     private suspend fun isStale(
@@ -190,22 +190,11 @@ internal class DefaultSpaceReconciler(
         missingCauses += cause
         val now = clock.now()
         val firstMissing = causeFirstMissing.getOrPut(spaceId) { HashMap() }
-        val since = firstMissing[cause] ?: now.also {
-            firstMissing[cause] = it
-            requestCause(cause, view, spaceId)
-        }
+        val since = firstMissing.getOrPut(cause) { now }
         val deadline = since + orchestratorConfig.value.staleCauseWait
         if (deadline <= now) return false
         scheduleWakeup(spaceId, deadline)
         return true
-    }
-
-    private suspend fun requestCause(cause: MessageId, view: RoomView, spaceId: SpaceId) {
-        val admins = view.members.values
-            .filter { it.status == RoomMemberStatus.ACTIVE && it.role != RoomMemberRole.MEMBER }
-            .map { it.accountId }
-            .toSet()
-        syncCoordinator.requestFrontierSync(spaceId.roomId, listOf(cause), candidates = admins)
     }
 
     /** The local account's own joins and leaves never fight anyone, so they never wait. */

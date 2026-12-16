@@ -2,6 +2,7 @@ package org.yapyap.gui.screens.shell
 
 import org.yapyap.gui.state.RoomListItem
 import org.yapyap.gui.state.SpaceListItem
+import org.yapyap.gui.state.SpaceMetadataKeys
 import org.yapyap.gui.state.SpaceRoles
 import org.yapyap.orchestrator.runtime.room.RoomDetails
 import org.yapyap.orchestrator.runtime.space.SpaceDetails
@@ -73,6 +74,7 @@ class ShellSelectionTest {
             RoleId(Uuid.random()),
             emptyList(),
             emptyMap(),
+            emptyMap(),
             emptyList(),
             emptyList()
         ),
@@ -101,14 +103,14 @@ class ShellSelectionTest {
     }
 
     @Test
-    fun visibleSpaceRooms_hiddenNotRevealed_listsTextBeforeVoiceWithoutHidden() {
-        assertEquals(listOf(text, voice), visibleSpaceRooms(club, revealed = false).map { it.details.roomId })
+    fun visibleSpaceRooms_hiddenNotRevealed_listsTheTreeWithoutHidden() {
+        assertEquals(listOf(voice, text), visibleSpaceRooms(club, revealed = false).map { it.details.roomId })
     }
 
     @Test
     fun visibleSpaceRooms_revealed_includesHiddenInPaneOrder() {
         assertEquals(
-            listOf(hiddenText, text, voice),
+            listOf(voice, hiddenText, text),
             visibleSpaceRooms(club, revealed = true).map { it.details.roomId })
     }
 
@@ -144,8 +146,8 @@ class ShellSelectionTest {
     fun navigableRooms_space_followsThePaneAndHonoursReveal() {
         val open = RailDestination.Space(clubId)
 
-        assertEquals(listOf(text, voice), navigableRooms(open, listOf(club), emptyList(), emptySet()))
-        assertEquals(listOf(hiddenText, text, voice), navigableRooms(open, listOf(club), emptyList(), setOf(clubId)))
+        assertEquals(listOf(voice, text), navigableRooms(open, listOf(club), emptyList(), emptySet()))
+        assertEquals(listOf(voice, hiddenText, text), navigableRooms(open, listOf(club), emptyList(), setOf(clubId)))
     }
 
     @Test
@@ -181,7 +183,7 @@ class ShellSelectionTest {
     private fun spaceRole(name: String, hoisted: Boolean) = SpaceRoleView(
         RoleId(Uuid.random()),
         buildMap {
-            put(SpaceRoles.NAME, name)
+            put(SpaceMetadataKeys.NAME, name)
             if (hoisted) put(SpaceRoles.HOIST, "true")
         },
         emptyMap(),

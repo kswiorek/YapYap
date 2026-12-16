@@ -4,7 +4,6 @@ import org.yapyap.orchestrator.store.SpaceCatalog
 import org.yapyap.orchestrator.store.SpaceRepository
 import org.yapyap.orchestrator.store.StoredSpaceOffer
 import org.yapyap.protocol.AccountId
-import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.SpaceId
 import kotlin.time.Instant
 
@@ -20,9 +19,6 @@ internal class FakeSpaceRepository : SpaceRepository {
     override suspend fun catalogOf(spaceId: SpaceId): SpaceCatalog =
         catalogs[spaceId] ?: SpaceCatalog(emptyMap(), emptyMap(), emptySet(), emptySet(), emptyList(), emptyMap())
 
-    override suspend fun spacesLinking(roomId: RoomId): List<SpaceId> =
-        catalogs.filterValues { roomId in it.links }.keys.toList()
-
     override suspend fun upsertOffer(offer: StoredSpaceOffer) {
         offers[offer.spaceId to offer.inviter] = offer
     }
@@ -33,10 +29,6 @@ internal class FakeSpaceRepository : SpaceRepository {
 
     override suspend fun deleteOffer(spaceId: SpaceId, inviter: AccountId) {
         offers.remove(spaceId to inviter)
-    }
-
-    override suspend fun deleteOffersOf(spaceId: SpaceId) {
-        offers.keys.removeAll { it.first == spaceId }
     }
 
     override suspend fun deleteOffersReceivedBefore(instant: Instant): Int {

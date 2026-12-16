@@ -28,7 +28,7 @@ import org.yapyap.orchestrator.identity.IdentityReader
 import org.yapyap.orchestrator.identity.IdentityWriter
 import org.yapyap.orchestrator.metadata.MetadataSubject
 import org.yapyap.orchestrator.metadata.StoredMediaRef
-import org.yapyap.orchestrator.metadata.admitWithinBudget
+import org.yapyap.orchestrator.metadata.admittedFields
 import org.yapyap.orchestrator.pipeline.InboundMessagePipeline
 import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.orchestrator.store.MetadataRepository
@@ -670,10 +670,7 @@ internal class DefaultGlobalEventProjector(
         val name = update.entries.firstOrNull { it.key == MetadataBounds.NAME_KEY }?.value
         return AccountMaterial(
             displayName = name ?: add.displayName,
-            entries = admitWithinBudget(
-                update.entries.filter { it.key != MetadataBounds.NAME_KEY },
-                budgetBytes,
-            ),
+            entries = admittedFields(update.entries, budgetBytes),
             media = update.media.filter { it.ref != null },
         )
     }

@@ -202,6 +202,31 @@ class DecodeBoundsTest {
     }
 
     @Test
+    fun settingSetDecode_valueOverTheBound_fails() {
+        val bytes = RoomEventPayload.SettingSet("k", "v".repeat(SettingKeys.MAX_VALUE_BYTES + 1)).encode()
+
+        assertFailsWith<IllegalArgumentException> { RoomEventPayload.SettingSet.decode(bytes) }
+    }
+
+    @Test
+    fun settingSetDecode_valueAtTheBound_decodes() {
+        val value = "v".repeat(SettingKeys.MAX_VALUE_BYTES)
+
+        assertEquals(value, RoomEventPayload.SettingSet.decode(RoomEventPayload.SettingSet("k", value).encode()).value)
+    }
+
+    @Test
+    fun spaceRoomSettingSetDecode_valueOverTheBound_fails() {
+        val bytes = RoomEventPayload.SpaceRoomSettingSet(
+            RoomId(Uuid.random()),
+            "k",
+            "v".repeat(SettingKeys.MAX_VALUE_BYTES + 1),
+        ).encode()
+
+        assertFailsWith<IllegalArgumentException> { RoomEventPayload.SpaceRoomSettingSet.decode(bytes) }
+    }
+
+    @Test
     fun roomCreated_moreMembersThanTheBound_isRejectedAtConstruction() {
         val members = List(MAX_ROOM_CREATED_MEMBERS + 1) { AccountId("m$it") }
 

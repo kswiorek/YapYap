@@ -30,6 +30,7 @@ class ManageSelectionTest {
                 SpaceRoleView(modsId, mapOf("order" to "5"), emptyMap()),
             ),
             metadata = emptyMap(),
+            media = emptyMap(),
             members = emptyList(),
             rooms = emptyList(),
         ),
@@ -69,5 +70,10 @@ class ManageSelectionTest {
 
         assertEquals(ManageSelection.Role(defaultId), ManageSelection.Role(defaultId).rebased(before, before))
         assertEquals(ManageSelection.Overview, ManageSelection.Overview.rebased(before, before))
+    }
+
+    @Test
+    fun resolved_members_staysSelected() {
+        assertEquals(ManageSelection.Members, ManageSelection.Members.resolved(draft()))
     }
 }

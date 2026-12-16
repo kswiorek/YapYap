@@ -1102,6 +1102,14 @@ class DefaultDagEngineTest {
     }
 
     @Test
+    fun appendJoin_globalRoom_isRefused() = runTest {
+        assertFailsWith<IllegalArgumentException> {
+            dagEngine.appendJoin(RoomId.GLOBAL, listOf(MessageId(Uuid.random())))
+        }
+        assertTrue(messageRepo.byId.isEmpty())
+    }
+
+    @Test
     fun createRoom_writesOwnerSettingsAndBansIntoTheGenesis() = runTest {
         val settings = listOf(SettingEntry(SettingKeys.JOIN_POLICY, SettingKeys.JOIN_POLICY_OPEN))
         val genesis = dagEngine.createRoom(

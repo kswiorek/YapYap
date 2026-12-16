@@ -139,11 +139,16 @@ private class WorldBuilder {
     fun last(): MessageId = order.last()
 }
 
+/** The members without the node ids that differ between two worlds by construction (random ids). */
 private fun shapeOf(result: RoomReplayResult): Map<AccountId, FoldRoomMember> =
-    result.output.members.mapValues { (_, m) -> m.copy(removalNodeId = null) }
+    result.output.members.mapValues { (_, m) -> m.copy(removalNodeId = null, admission = null) }
 
+/** The member without its admission, which the admission tests pin on their own through [admissionOf]. */
 private fun memberOf(result: RoomReplayResult, account: AccountId): FoldRoomMember? =
-    result.output.members[account]
+    result.output.members[account]?.copy(admission = null)
+
+private fun admissionOf(result: RoomReplayResult, account: AccountId): MemberAdmission? =
+    result.output.members[account]?.admission
 
 class RoomFoldTest {
 
@@ -368,23 +373,99 @@ class RoomFoldTest {
     }
 
     @Test
-    fun handover_to_non_member_or_self_is_ignored() {
+    fun handover_to_non_member_makes_successor_active_owner() {
         val w = WorldBuilder()
         val g = w.genesis(members = listOf(TAdmin))
-        w.emit(TOwner, RoomEventPayload.MemberRemove(TOwner, TOutsider))
-        val noMember = w.fold(g)
-        assertEquals(
-            row(TOwner, RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE),
-            memberOf(noMember, TOwner),
-        )
+        val handover = w.emit(TOwner, RoomEventPayload.MemberRemove(TOwner, TOutsider))
+        val result = w.fold(g)
 
-        val w2 = WorldBuilder()
-        val g2 = w2.genesis(members = listOf(TAdmin))
-        w2.emit(TOwner, RoomEventPayload.MemberRemove(TOwner, TOwner))
-        val selfSucc = w2.fold(g2)
+        assertEquals(TOutsider, result.output.ownerAccountId)
+        val successor = memberOf(result, TOutsider)
+        assertEquals(RoomMemberRole.OWNER, successor?.role)
+        assertEquals(RoomMemberStatus.ACTIVE, successor?.status)
+        assertEquals(
+            MemberAdmission(handover, setOf(TOwner)),
+            admissionOf(result, TOutsider),
+            "admitted at the handover node, authorised by the old owner",
+        )
+        assertEquals(RoomMemberStatus.REMOVED, memberOf(result, TOwner)?.status)
+    }
+
+    @Test
+    fun handover_to_removed_member_makes_successor_active_owner() {
+        val w = WorldBuilder()
+        val g = w.genesis(members = listOf(TAdmin))
+        w.emit(TOwner, RoomEventPayload.MemberRemove(TAdmin, null))
+        w.emit(TOwner, RoomEventPayload.MemberRemove(TOwner, TAdmin))
+        val result = w.fold(g)
+
+        assertEquals(TAdmin, result.output.ownerAccountId)
+        assertEquals(RoomMemberStatus.ACTIVE, memberOf(result, TAdmin)?.status)
+    }
+
+    @Test
+    fun handover_to_banned_successor_is_ignored() {
+        val w = WorldBuilder()
+        val g = w.genesis(members = listOf(TAdmin), bans = listOf(TOutsider))
+        w.emit(TOwner, RoomEventPayload.MemberRemove(TOwner, TOutsider))
+        val result = w.fold(g)
+
+        assertEquals(TOwner, result.output.ownerAccountId)
+        assertEquals(RoomMemberStatus.BANNED, memberOf(result, TOutsider)?.status)
+    }
+
+    @Test
+    fun handover_concurrentBanOfSuccessor_banSortingFirst_leavesOldOwner() {
+        val w = WorldBuilder()
+        val g = w.genesis(members = listOf(TAdmin))
+        w.emit(TOwner, RoomEventPayload.AddAdmin(TAdmin), prevIds = listOf(g.nodeId))
+        val base = w.order.toList()
+        w.emit(TAdmin, RoomEventPayload.MemberBan(TOutsider), prevIds = base)
+        w.emit(TOwner, RoomEventPayload.MemberRemove(TOwner, TOutsider), prevIds = base)
+        val result = w.fold(g)
+
+        assertEquals(TOwner, result.output.ownerAccountId)
+        assertEquals(RoomMemberStatus.BANNED, memberOf(result, TOutsider)?.status)
+    }
+
+    @Test
+    fun handover_concurrentBanOfSuccessor_handoverSortingFirst_leavesOldOwner() {
+        val w = WorldBuilder()
+        val g = w.genesis(members = listOf(TAdmin))
+        w.emit(TOwner, RoomEventPayload.AddAdmin(TAdmin), prevIds = listOf(g.nodeId))
+        val base = w.order.toList()
+        w.emit(TOwner, RoomEventPayload.MemberRemove(TOwner, TOutsider), prevIds = base)
+        w.emit(TAdmin, RoomEventPayload.MemberBan(TOutsider), prevIds = base)
+        val result = w.fold(g)
+
+        assertEquals(TOwner, result.output.ownerAccountId)
+        assertEquals(RoomMemberStatus.BANNED, memberOf(result, TOutsider)?.status)
+    }
+
+    @Test
+    fun handover_concurrentRemovalOfSuccessor_leavesOldOwner() {
+        val w = WorldBuilder()
+        val g = w.genesis(members = listOf(TAdmin, TMember))
+        w.emit(TOwner, RoomEventPayload.AddAdmin(TAdmin), prevIds = listOf(g.nodeId))
+        val base = w.order.toList()
+        w.emit(TOwner, RoomEventPayload.MemberRemove(TOwner, TMember), prevIds = base)
+        w.emit(TAdmin, RoomEventPayload.MemberRemove(TMember, null), prevIds = base)
+        val result = w.fold(g)
+
+        assertEquals(TOwner, result.output.ownerAccountId)
+        assertEquals(RoomMemberStatus.REMOVED, memberOf(result, TMember)?.status)
+    }
+
+    @Test
+    fun handover_toSelf_isIgnored() {
+        val w = WorldBuilder()
+        val g = w.genesis(members = listOf(TAdmin))
+        w.emit(TOwner, RoomEventPayload.MemberRemove(TOwner, TOwner))
+        val result = w.fold(g)
+
         assertEquals(
             row(TOwner, RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE),
-            memberOf(selfSucc, TOwner),
+            memberOf(result, TOwner),
         )
     }
 
@@ -432,6 +513,110 @@ class RoomFoldTest {
             row(TMember, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),
             memberOf(result, TMember),
         )
+    }
+
+    @Test
+    fun genesis_admitsTheOwnerAndTheInitialMembersAtTheGenesisNode() {
+        val w = WorldBuilder()
+        val genesis = w.genesis(members = listOf(TMember))
+        val result = w.fold(genesis)
+
+        val expected = MemberAdmission(genesis.nodeId, setOf(TOwner))
+        assertEquals(expected, admissionOf(result, TOwner))
+        assertEquals(expected, admissionOf(result, TMember))
+    }
+
+    @Test
+    fun memberAdd_activeResult_isAdmittedByTheAddAuthor() {
+        val w = WorldBuilder()
+        val genesis = w.genesis(members = listOf(TAdmin))
+        w.emit(TOwner, RoomEventPayload.AddAdmin(TAdmin))
+        val add = w.emit(TAdmin, RoomEventPayload.MemberAdd(TOutsider))
+        val result = w.fold(genesis)
+
+        assertEquals(MemberAdmission(add, setOf(TAdmin)), admissionOf(result, TOutsider))
+    }
+
+    @Test
+    fun memberJoin_invitedByTwoAdmins_isAuthorisedByBothInviters() {
+        val w = WorldBuilder()
+        val genesis = w.genesis(members = listOf(TAdmin))
+        w.emit(TOwner, RoomEventPayload.AddAdmin(TAdmin))
+        w.emit(TOwner, RoomEventPayload.MemberInvite(TOutsider))
+        w.emit(TAdmin, RoomEventPayload.MemberInvite(TOutsider))
+        val join = w.emit(TOutsider, RoomEventPayload.MemberJoin())
+        val result = w.fold(genesis)
+
+        assertEquals(MemberAdmission(join, setOf(TOwner, TAdmin)), admissionOf(result, TOutsider))
+    }
+
+    @Test
+    fun memberJoin_invitedByANonAdmin_ignoresThatInviter() {
+        val w = WorldBuilder()
+        val genesis = w.genesis(members = listOf(TMember))
+        w.emit(TOwner, RoomEventPayload.MemberInvite(TOutsider))
+        w.emit(TMember, RoomEventPayload.MemberInvite(TOutsider))
+        val join = w.emit(TOutsider, RoomEventPayload.MemberJoin())
+        val result = w.fold(genesis)
+
+        assertEquals(MemberAdmission(join, setOf(TOwner)), admissionOf(result, TOutsider))
+    }
+
+    @Test
+    fun memberJoin_openPolicy_isAuthorisedByTheOwner() {
+        val w = WorldBuilder()
+        val genesis = w.genesis(
+            settings = listOf(SettingEntry(SettingKeys.JOIN_POLICY, SettingKeys.JOIN_POLICY_OPEN)),
+        )
+        val join = w.emit(TOutsider, RoomEventPayload.MemberJoin())
+        val result = w.fold(genesis)
+
+        assertEquals(MemberAdmission(join, setOf(TOwner)), admissionOf(result, TOutsider))
+    }
+
+    @Test
+    fun memberAdd_afterARemoval_replacesTheAdmission() {
+        val w = WorldBuilder()
+        val genesis = w.genesis(members = listOf(TMember))
+        w.emit(TOwner, RoomEventPayload.MemberRemove(TMember, null))
+        val add = w.emit(TOwner, RoomEventPayload.MemberAdd(TMember))
+        val result = w.fold(genesis)
+
+        assertEquals(MemberAdmission(add, setOf(TOwner)), admissionOf(result, TMember))
+    }
+
+    @Test
+    fun memberRemove_activeMember_clearsTheAdmission() {
+        val w = WorldBuilder()
+        val genesis = w.genesis(members = listOf(TMember))
+        w.emit(TOwner, RoomEventPayload.MemberRemove(TMember, null))
+        val result = w.fold(genesis)
+
+        assertNull(admissionOf(result, TMember))
+    }
+
+    @Test
+    fun memberInvite_targetAlreadyActive_keepsTheAdmission() {
+        val w = WorldBuilder()
+        val genesis = w.genesis(members = listOf(TMember))
+        w.emit(TOwner, RoomEventPayload.MemberInvite(TMember))
+        val result = w.fold(genesis)
+
+        assertEquals(MemberAdmission(genesis.nodeId, setOf(TOwner)), admissionOf(result, TMember))
+    }
+
+    @Test
+    fun memberJoin_afterAnInviteWasWithdrawnAndRenewed_isAuthorisedByTheRenewingInviterOnly() {
+        val w = WorldBuilder()
+        val genesis = w.genesis(members = listOf(TAdmin))
+        w.emit(TOwner, RoomEventPayload.AddAdmin(TAdmin))
+        w.emit(TOwner, RoomEventPayload.MemberInvite(TOutsider))
+        w.emit(TOwner, RoomEventPayload.MemberRemove(TOutsider, null))
+        w.emit(TAdmin, RoomEventPayload.MemberInvite(TOutsider))
+        val join = w.emit(TOutsider, RoomEventPayload.MemberJoin())
+        val result = w.fold(genesis)
+
+        assertEquals(MemberAdmission(join, setOf(TAdmin)), admissionOf(result, TOutsider))
     }
 
     @Test
@@ -585,7 +770,6 @@ class RoomFoldTest {
         v.emit(TAdmin, RoomEventPayload.MemberRemove(TMember, null))
         val withoutPins = v.fold(g2)
 
-        // removalNodeId differs by construction (random ids in two worlds), so compare without it.
         assertEquals(shapeOf(withoutPins), shapeOf(withPins))
         assertEquals(withoutPins.output.ownerAccountId, withPins.output.ownerAccountId)
         assertEquals(withoutPins.seals.keys, withPins.seals.keys)
@@ -611,7 +795,10 @@ class RoomFoldTest {
         v.emit(TAdmin, RoomEventPayload.MemberAdd(TOutsider))
         val withoutText = v.fold(g2)
 
-        assertEquals(withoutText.output, withText.output)
+        assertEquals(
+            withoutText.output.copy(members = shapeOf(withoutText)),
+            withText.output.copy(members = shapeOf(withText))
+        )
         assertEquals(withoutText.seals.keys, withText.seals.keys)
         assertEquals(
             row(TOutsider, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),
@@ -2085,6 +2272,17 @@ class RoomFoldTest {
 
         assertEquals(TAdmin, result.output.ownerAccountId)
         assertEquals(setOf(TOwner), result.output.space?.formerOwners)
+    }
+
+    @Test
+    fun space_handoverToNonMember_isIgnored() {
+        val c = controlFixture()
+        c.w.emit(TOwner, RoomEventPayload.MemberRemove(TOwner, TOutsider))
+        val result = c.fold()
+
+        assertEquals(TOwner, result.output.ownerAccountId)
+        assertEquals(emptySet(), result.output.space?.formerOwners)
+        assertNull(memberOf(result, TOutsider))
     }
 
     @Test

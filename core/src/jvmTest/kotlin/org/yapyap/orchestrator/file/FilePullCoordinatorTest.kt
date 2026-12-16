@@ -20,6 +20,7 @@ import org.yapyap.orchestrator.file.io.JvmFileAccess
 import org.yapyap.orchestrator.file.receive.ReceiveEngine
 import org.yapyap.orchestrator.file.receive.ReceivePaths
 import org.yapyap.orchestrator.metadata.MetadataSubject
+import org.yapyap.orchestrator.metadata.MetadataSubjectKind
 import org.yapyap.orchestrator.metadata.StoredMediaRef
 import org.yapyap.orchestrator.pipeline.InboundMessagePipeline
 import org.yapyap.orchestrator.store.MetadataReader
@@ -630,6 +631,9 @@ class FilePullCoordinatorTest {
     private class FixedHotMedia(private val rows: List<StoredMediaRef>) : MetadataReader {
         override suspend fun entriesOf(subject: MetadataSubject, scopeRoom: RoomId) =
             emptyList<org.yapyap.protocol.envelopes.MetadataEntry>()
+
+        override suspend fun entriesOfKind(kind: MetadataSubjectKind, scopeRoom: RoomId) =
+            emptyMap<MetadataSubject, List<org.yapyap.protocol.envelopes.MetadataEntry>>()
 
         override suspend fun mediaOf(subject: MetadataSubject, scopeRoom: RoomId) =
             rows.filter { it.subject == subject && it.scopeRoom == scopeRoom }

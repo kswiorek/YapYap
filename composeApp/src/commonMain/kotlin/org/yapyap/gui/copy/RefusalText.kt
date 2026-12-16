@@ -42,6 +42,8 @@ import yapyap.composeapp.generated.resources.refusal_send_not_permitted
 import yapyap.composeapp.generated.resources.refusal_send_too_large
 import yapyap.composeapp.generated.resources.refusal_space_banned
 import yapyap.composeapp.generated.resources.refusal_space_closed
+import yapyap.composeapp.generated.resources.refusal_space_image_too_large
+import yapyap.composeapp.generated.resources.refusal_space_image_unreadable
 import yapyap.composeapp.generated.resources.refusal_space_invalid_metadata
 import yapyap.composeapp.generated.resources.refusal_space_invalid_name
 import yapyap.composeapp.generated.resources.refusal_space_invalid_room_type
@@ -103,6 +105,9 @@ object RefusalText {
             SpaceEventRefusal.InvalidRoomType -> Res.string.refusal_space_invalid_room_type
             SpaceEventRefusal.SpaceClosed -> Res.string.refusal_space_closed
             SpaceEventRefusal.OfferNotFound -> Res.string.refusal_space_offer_not_found
+            SpaceEventRefusal.ImageTooLarge -> Res.string.refusal_space_image_too_large
+            SpaceEventRefusal.ImageUnreadable -> Res.string.refusal_space_image_unreadable
+            SpaceEventRefusal.NoSpace -> Res.string.refusal_profile_no_space
             SpaceEventRefusal.HistoryIncomplete -> Res.string.refusal_not_ready
         },
     )

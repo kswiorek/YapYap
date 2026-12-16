@@ -5,3 +5,5 @@ import org.yapyap.orchestrator.runtime.message.PickedFile
 
 actual suspend fun prepareProfileImage(file: LocalFile, kind: ProfileImageKind): PickedFile? =
     unchangedProfileImage(file)
+
+actual fun discardPreparedProfileImage(file: PickedFile) = Unit

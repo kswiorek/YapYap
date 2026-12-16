@@ -280,7 +280,7 @@ fun MemberRow(
 
 /** Room-membership badge (OWNER/ADMIN only — plain members get no chip). */
 @Composable
-private fun RoleChip(role: RoomMemberRole) {
+internal fun RoleChip(role: RoomMemberRole) {
     if (role != RoomMemberRole.OWNER && role != RoomMemberRole.ADMIN) return
     Box(
         Modifier.clip(RoundedCornerShape(4.dp)).background(yapColors.modSubtle)

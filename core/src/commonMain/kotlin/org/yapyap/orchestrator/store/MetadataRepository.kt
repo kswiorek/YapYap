@@ -24,6 +24,9 @@ internal interface MetadataReader {
     /** The entries [subject] has under [scopeRoom]: the same subject id under another scope is another set of rows. */
     suspend fun entriesOf(subject: MetadataSubject, scopeRoom: RoomId): List<MetadataEntry>
 
+    /** The entries of every [kind] subject under [scopeRoom], in one read; a subject without entries is absent. */
+    suspend fun entriesOfKind(kind: MetadataSubjectKind, scopeRoom: RoomId): Map<MetadataSubject, List<MetadataEntry>>
+
     suspend fun mediaOf(subject: MetadataSubject, scopeRoom: RoomId): List<StoredMediaRef>
 
     /** Every subject, and its scope room, that names [fileId] as one of its media. */
@@ -105,6 +108,15 @@ internal class DefaultMetadataRepository(
         withContext(dbDispatcher) {
             queries.selectEntriesOf(subject.kind, subject.idString, scopeRoom).executeAsList()
                 .map { MetadataEntry(it.entry_key, it.entry_value) }
+        }
+
+    override suspend fun entriesOfKind(
+        kind: MetadataSubjectKind,
+        scopeRoom: RoomId,
+    ): Map<MetadataSubject, List<MetadataEntry>> =
+        withContext(dbDispatcher) {
+            queries.selectEntriesOfKind(kind, scopeRoom).executeAsList()
+                .groupBy({ subjectOf(kind, it.subject_id) }, { MetadataEntry(it.entry_key, it.entry_value) })
         }
 
     override suspend fun mediaOf(subject: MetadataSubject, scopeRoom: RoomId): List<StoredMediaRef> =

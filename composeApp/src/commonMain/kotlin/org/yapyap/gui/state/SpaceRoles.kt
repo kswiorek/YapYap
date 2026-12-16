@@ -9,13 +9,11 @@ import org.yapyap.protocol.RoomMemberStatus
 
 /** What the GUI makes of a space role's text metadata: name, colour, hoisting and the order of the custom roles. */
 object SpaceRoles {
-    const val NAME = "name"
-
     /** `#RRGGBB`; the role's colour on chips and on the names of its holders. */
     const val COLOUR = "colour"
 
-    /** The fractional key of [RoleOrder]. */
-    const val ORDER = "order"
+    /** The fractional key of [FractionalOrder]. */
+    const val ORDER = SpaceMetadataKeys.ORDER
 
     /** `"true"` when the role has its own group in the members panel; the key is removed to unset. */
     const val HOIST = "hoist"
@@ -26,12 +24,20 @@ object SpaceRoles {
         "#3498DB", "#6C5CE7", "#E91E63", "#95A5A6", "#8D6E63",
     )
 
+    /** Roles highest first: by key (a missing key sorts first), then by role id. */
+    val comparator: Comparator<SpaceRoleView> =
+        compareBy<SpaceRoleView> { it.metadata[ORDER].orEmpty() }.thenBy { it.roleId.value.toString() }
+
     /** The custom roles of [details], highest first; the default role is not among them. */
     fun custom(details: SpaceDetails): List<SpaceRoleView> =
-        details.roles.filter { it.roleId != details.defaultRoleId }.sortedWith(RoleOrder.comparator)
+        details.roles.filter { it.roleId != details.defaultRoleId }.sortedWith(comparator)
+
+    /** The `order` key each of [roles] has now, null for none. */
+    fun orderKeys(roles: List<SpaceRoleView>): Map<RoleId, String?> =
+        roles.associate { it.roleId to it.metadata[ORDER] }
 
     /** The role's own name, or null when it has none (the GUI then shows a fallback). */
-    fun name(role: SpaceRoleView): String? = role.metadata[NAME]?.takeIf { it.isNotBlank() }
+    fun name(role: SpaceRoleView): String? = role.metadata[SpaceMetadataKeys.NAME]?.takeIf { it.isNotBlank() }
 
     /** The role's colour; null when none is set or the value is not `#RRGGBB`. */
     fun colour(role: SpaceRoleView): Color? = parseColour(role.metadata[COLOUR])
