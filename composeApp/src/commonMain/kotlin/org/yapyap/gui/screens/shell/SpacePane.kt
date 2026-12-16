@@ -47,7 +47,6 @@ import compose.icons.fontawesomeicons.solid.BoxOpen
 import compose.icons.fontawesomeicons.solid.ChevronDown
 import compose.icons.fontawesomeicons.solid.ChevronRight
 import compose.icons.fontawesomeicons.solid.EllipsisH
-import compose.icons.fontawesomeicons.solid.SignOutAlt
 import compose.icons.fontawesomeicons.solid.Eye
 import compose.icons.fontawesomeicons.solid.EyeSlash
 import compose.icons.fontawesomeicons.solid.FolderOpen
@@ -55,13 +54,14 @@ import compose.icons.fontawesomeicons.solid.Hashtag
 import compose.icons.fontawesomeicons.solid.Lock
 import compose.icons.fontawesomeicons.solid.Pen
 import compose.icons.fontawesomeicons.solid.Plus
+import compose.icons.fontawesomeicons.solid.SignOutAlt
 import compose.icons.fontawesomeicons.solid.UserPlus
 import compose.icons.fontawesomeicons.solid.VolumeMute
 import compose.icons.fontawesomeicons.solid.VolumeUp
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.ContextMenuItem
-import org.yapyap.gui.components.YapContextMenu
 import org.yapyap.gui.components.ReorderDrag
+import org.yapyap.gui.components.YapContextMenu
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.state.RoomListItem
 import org.yapyap.gui.state.RoomSlot
@@ -324,12 +324,22 @@ private fun swapped(rows: List<SpaceTreeRow>, key: String, step: Int): List<Spac
 @Composable
 private fun SpacePaneHeader(space: SpaceListItem, actions: SpacePaneActions) {
     val colors = yapColors
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
     Row(
-        Modifier.fillMaxWidth().height(HEADER_HEIGHT).padding(start = 16.dp, end = 8.dp),
+        Modifier.fillMaxWidth().height(HEADER_HEIGHT).padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
-            Modifier.weight(1f).fillMaxSize().clickable { actions.onOpenProfile(space.details.spaceId) },
+            Modifier.weight(1f)
+                .padding(end = 4.dp)
+                .clip(RoundedCornerShape(YapRadius.sm))
+                .background(if (hovered) colors.modHover else Color.Transparent)
+                .hoverable(interaction)
+                .clickable(interactionSource = interaction, indication = null) {
+                    actions.onOpenProfile(space.details.spaceId)
+                }
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BasicText(
