@@ -1,0 +1,18 @@
+ALTER TABLE messages ADD COLUMN mark_target TEXT;
+ALTER TABLE messages ADD COLUMN mark_key TEXT;
+ALTER TABLE messages ADD COLUMN authorization TEXT;
+
+CREATE INDEX messages_room_mark_idx ON messages(room_id, mark_target);
+
+CREATE TABLE message_reactions (
+    room_id TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    payload_type TEXT NOT NULL,
+    mark_key TEXT NOT NULL,
+    author_account_id TEXT NOT NULL,
+    winner_node_id TEXT NOT NULL,
+    op TEXT NOT NULL,
+    PRIMARY KEY (room_id, target_id, payload_type, mark_key, author_account_id)
+);
+
+CREATE INDEX message_reactions_room_idx ON message_reactions(room_id, payload_type);

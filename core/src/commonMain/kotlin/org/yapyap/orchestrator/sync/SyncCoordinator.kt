@@ -21,8 +21,17 @@ internal interface SyncCoordinator {
      * so the sender is always a candidate — universal accumulation). A known sender also
      * gets the room's declined syncs reopened for it, and the removal node re-pushed when
      * our fold says it was removed from the room (docs/room events.md §6).
+     *
+     * [candidates] are accounts known to hold the history (a published join's candidates: the joiner's inviter and the room's members; see [org.yapyap.orchestrator.fold.room.RoomEventProjector.publishedJoins]):
+     * they are added to every row this call files or re-triggers, insert-if-absent, like the sender, but
+     * carry none of its reopen or re-push semantics.
      */
-    suspend fun requestFrontierSync(roomId: RoomId, tips: List<MessageId>, senderAccount: AccountId? = null)
+    suspend fun requestFrontierSync(
+        roomId: RoomId,
+        tips: List<MessageId>,
+        senderAccount: AccountId? = null,
+        candidates: Set<AccountId> = emptySet(),
+    )
 
     /**
      * Membership refresh for [roomId]: appends the room's current ACTIVE

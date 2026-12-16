@@ -8,6 +8,7 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -91,6 +92,8 @@ import org.yapyap.routing.store.DefaultFileSealStore
 import org.yapyap.routing.store.DefaultFileTransferStore
 import org.yapyap.routing.store.OutboxTag
 import org.yapyap.testfixtures.FakeClock
+import org.yapyap.testfixtures.FakeLocalIdentity
+import org.yapyap.testfixtures.FakeMetadataRepository
 import org.yapyap.testfixtures.InMemoryOneTimePreKeyStore
 import org.yapyap.testfixtures.InMemoryPeerOneTimePreKeyStore
 import org.yapyap.testfixtures.PrintingAppLogger
@@ -245,6 +248,8 @@ class FileLargePullTwoRouterTest {
             descriptors = descriptors,
             localIdentity = identity,
             coverage = engine,
+            media = FakeMetadataRepository(),
+            rooms = rooms,
         )
         val torPeers = testTorPeers(identity, localTor)
         val fileLimits = MutableStateFlow(FileLimits(chunkSize.value, chunkSize.value, maxSealBytes = 64 * 1024))
@@ -270,6 +275,7 @@ class FileLargePullTwoRouterTest {
             syncAttemptStore = InMemorySyncAttemptStore(),
             syncPayloadProvider = FakeSyncPayloadProvider(),
             frontierSnapshotProvider = FakeFrontierSnapshotProvider(),
+            spaceOffers = null,
             callPresenceSnapshotProvider = NoopCallPresence(),
             fileIngest = engine,
             fileRequests = requestSource,
@@ -291,6 +297,11 @@ class FileLargePullTwoRouterTest {
             pipeline = pipeline,
             receiveEvents = engine.receiveEvents,
             config = config,
+            media = FakeMetadataRepository(),
+            rooms = rooms,
+            localIdentity = FakeLocalIdentity(AccountId("local")),
+            mediaChanges = emptyFlow(),
+            mediaMaxBytes = MutableStateFlow(Long.MAX_VALUE),
             clock = clock,
         )
         val facade = DefaultFileTransferService(

@@ -71,8 +71,8 @@ import compose.icons.fontawesomeicons.solid.VolumeUp
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
-import org.yapyap.gui.components.Avatar
 import org.yapyap.gui.components.ContextMenuItem
+import org.yapyap.gui.components.YapAvatar
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapContextMenu
@@ -716,7 +716,7 @@ private fun VideoTile(
             .then(if (video != null) Modifier.clickable(role = Role.Button, onClick = onFocus) else Modifier),
         contentAlignment = Alignment.Center,
     ) {
-        Avatar(participant.account, name, size = PARTICIPANT_AVATAR)
+        YapAvatar(participant.account, name, size = PARTICIPANT_AVATAR)
         if (video != null) VideoView(video, show, mirrored, Modifier.matchParentSize())
         Row(
             Modifier.align(Alignment.BottomStart).padding(8.dp)
@@ -823,7 +823,7 @@ private fun ParticipantTile(
                 Modifier.border(3.dp, ring, CircleShape).padding(4.dp)
                     .alpha(if (connection == PeerConnectionState.CONNECTED || connection == null) 1f else 0.45f),
             ) {
-                Avatar(participant.account, name, size = PARTICIPANT_AVATAR)
+                YapAvatar(participant.account, name, size = PARTICIPANT_AVATAR)
             }
             when {
                 participant.deafened -> Badge(

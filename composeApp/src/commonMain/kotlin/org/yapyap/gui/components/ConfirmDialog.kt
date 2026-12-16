@@ -38,7 +38,7 @@ fun ConfirmDialog(
     val canConfirm = requireTypedText == null || typedText == requireTypedText
     ScrimOverlay(
         onDismiss = onCancel,
-        maxContentWidth = 442.dp,
+        maxContentWidth = WIDE_DIALOG_WIDTH,
         onConfirm = onConfirm,
         confirmEnabled = canConfirm,
     ) {

@@ -34,7 +34,7 @@ fun StubPage(
         contentAlignment = Alignment.Center,
     ) {
         Column(
-            Modifier.fillMaxWidth().widthIn(max = 480.dp),
+            Modifier.fillMaxWidth().widthIn(max = PAGE_CONTENT_WIDTH),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -45,6 +46,8 @@ fun YapButton(
     compact: Boolean = false,
     /** Optional leading icon naming the action; the text stays for clarity. */
     icon: ImageVector? = null,
+    /** An action in flight: a spinner replaces the icon and the button ignores clicks, looking disabled. */
+    loading: Boolean = false,
 ) {
     val colors = yapColors
     val interaction = remember { MutableInteractionSource() }
@@ -83,7 +86,7 @@ fun YapButton(
             .clip(RoundedCornerShape(YapRadius.sm))
             .background(bg.copy(alpha = if (enabled) 1f else 0.5f))
             .border(1.dp, colors.buttonOutline, RoundedCornerShape(YapRadius.sm))
-            .clickable(interactionSource = interaction, indication = null, enabled = enabled) { onClick() }
+            .clickable(interactionSource = interaction, indication = null, enabled = enabled && !loading) { onClick() }
             .padding(if (compact) PaddingValues(horizontal = 10.dp, vertical = 4.dp) else contentPadding)
             .defaultMinSize(minHeight = if (compact) 28.dp else 38.dp),
         contentAlignment = Alignment.Center,
@@ -92,8 +95,12 @@ fun YapButton(
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (icon != null) {
-                Icon(icon, null, Modifier.size(if (compact) 12.dp else 14.dp), fg)
+            val iconSize = if (compact) 12.dp else 14.dp
+            if (loading) {
+                CircularProgressIndicator(Modifier.size(iconSize), color = fg, strokeWidth = 2.dp)
+                Spacer(Modifier.width(if (compact) 6.dp else 8.dp))
+            } else if (icon != null) {
+                Icon(icon, null, Modifier.size(iconSize), fg)
                 Spacer(Modifier.width(if (compact) 6.dp else 8.dp))
             }
             BasicText(

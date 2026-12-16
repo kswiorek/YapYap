@@ -57,8 +57,9 @@ fun QuickSwitcher(
     var query by remember { mutableStateOf("") }
     var requestedIndex by remember { mutableStateOf(0) }
     val filtered = remember(items, query) {
-        if (query.isBlank()) items.take(RECENT_ROOM_COUNT)
-        else items.filter { it.title.contains(query, ignoreCase = true) }.take(SEARCH_RESULT_COUNT)
+        val openable = items.filter { it.openable }
+        if (query.isBlank()) openable.take(RECENT_ROOM_COUNT)
+        else openable.filter { it.title.contains(query, ignoreCase = true) }.take(SEARCH_RESULT_COUNT)
     }
     // The list can shrink under the cursor when rooms change; never point past its end.
     val index = requestedIndex.coerceIn(0, (filtered.size - 1).coerceAtLeast(0))

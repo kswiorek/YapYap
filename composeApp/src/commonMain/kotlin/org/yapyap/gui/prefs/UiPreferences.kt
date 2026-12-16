@@ -31,6 +31,10 @@ data class UiPreferences(
     val lastReadAt: Map<String, Long> = emptyMap(),
     val pinnedRooms: List<String> = emptyList(),
     val mutedRooms: List<String> = emptyList(),
+    /** Space rooms the local account keeps out of the sidebar; a space's room is hidden here, never left. */
+    val hiddenRooms: List<String> = emptyList(),
+    /** The user's order of the spaces in the rail, with their folders. */
+    val spaceRail: SpaceRail = SpaceRail(),
     val drafts: Map<String, String> = emptyMap(),
     val schemaVersion: Int = CURRENT_SCHEMA,
 ) {

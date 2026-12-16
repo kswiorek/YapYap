@@ -5,8 +5,10 @@ import app.cash.sqldelight.db.QueryResult
 import app.cash.sqldelight.db.SqlDriver
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import org.yapyap.orchestrator.identity.DefaultIdentityStore
+import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.DeviceType
+import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PacketType
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
@@ -161,4 +163,58 @@ internal fun corruptOutboxBlob(driver: SqlDriver, packetIdHex: Uuid, corruptBlob
             bindString(1, packetIdHex.toHexString())
         },
     )
+}
+
+/** READ | WRITE | REACT: what an ACTIVE member holds under the standalone default settings. */
+internal const val StandardAccessMask: Int = 1 or 2 or 4
+
+/**
+ * Seeds the fold's access output for an existing `room_members` row: its effective bits (the fold
+ * commit writes them; the render queries read them).
+ */
+internal fun seedAccess(db: YapYapDatabase, room: RoomId, account: AccountId, mask: Int = StandardAccessMask) {
+    val row = db.roomQueries.selectMemberRow(room, account).executeAsOne()
+    db.roomQueries.updateFoldMember(
+        roomId = room,
+        accountId = account,
+        role = row.role,
+        status = row.status,
+        removalNodeId = row.removal_node_id,
+        accessBits = mask.toLong(),
+        extraBits = row.extra_bits,
+        causeNodeId = row.cause_node_id,
+    )
+}
+
+/** Seeds one non-READ boundary row (`room_access_boundaries`). */
+internal fun seedBoundary(db: YapYapDatabase, room: RoomId, account: AccountId, bit: AccessBit, node: MessageId) {
+    db.roomQueries.insertBoundary(room, account, bit.index.toLong(), node)
+}
+
+/** The room's stored non-READ boundaries (`room_access_boundaries`): the node that revoked each (account, bit). */
+internal fun boundariesOf(driver: SqlDriver, room: RoomId): Map<Pair<AccountId, AccessBit>, MessageId> =
+    driver.executeQuery(
+        identifier = null,
+        sql = "SELECT account_id, bit, boundary_node_id FROM room_access_boundaries WHERE room_id = ?",
+        mapper = { cursor ->
+            val rows = mutableMapOf<Pair<AccountId, AccessBit>, MessageId>()
+            while (cursor.next().value) {
+                val bit = cursor.getLong(1)!!.toInt()
+                rows[AccountId(cursor.getString(0)!!) to AccessBit.entries.single { it.index == bit }] =
+                    MessageIdAdapter.decode(cursor.getString(2)!!)
+            }
+            QueryResult.Value(rows)
+        },
+        parameters = 1,
+        binders = { bindString(0, RoomIdAdapter().encode(room)) },
+    ).value
+
+/** Drops every non-READ boundary row of the room: the re-grant (the fold commit replaces the set). */
+internal fun clearBoundaries(db: YapYapDatabase, room: RoomId) {
+    db.roomQueries.deleteBoundariesOfRoom(room)
+}
+
+/** What a removal does to every non-READ bit the member held: a boundary at the removal node. */
+internal fun seedRemovalBoundaries(db: YapYapDatabase, room: RoomId, account: AccountId, node: MessageId) {
+    for (bit in listOf(AccessBit.WRITE, AccessBit.REACT, AccessBit.PIN)) seedBoundary(db, room, account, bit, node)
 }

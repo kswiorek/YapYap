@@ -1,11 +1,19 @@
 package org.yapyap.orchestrator.file
 
-import kotlinx.coroutines.*
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.logging.guarded
@@ -13,8 +21,12 @@ import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.orchestrator.runtime.message.PickedFile
 import org.yapyap.orchestrator.runtime.message.SendRefusal
-import org.yapyap.orchestrator.store.MessageRepository
-import org.yapyap.protocol.*
+import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.FileId
+import org.yapyap.protocol.MAX_FILE_NAME_BYTES
+import org.yapyap.protocol.MAX_FILE_NAME_CHARS
+import org.yapyap.protocol.MAX_MIME_TYPE_BYTES
+import org.yapyap.protocol.MAX_MIME_TYPE_CHARS
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.routing.file.port.FileCarrier
 
@@ -26,7 +38,8 @@ import org.yapyap.routing.file.port.FileCarrier
  * Every imported file is pinned ([FilePins]) from import until [confirm] or [release]. Only the
  * last unpin of a file deletes its descriptor and bytes, and only when no message references it,
  * so a concurrent send of the same file keeps it. [start] runs the one startup pass (tmp files and
- * descriptors no message references); [prepare] waits on it internally.
+ * descriptors nothing references, see [FileDescriptorReader.isReferenced]: superseded profile media
+ * is collected by the next boot's pass); [prepare] waits on it internally.
  */
 internal interface OutgoingAttachments {
     /** Starts the one startup pass; sends wait for it in [prepare]. */
@@ -52,8 +65,12 @@ internal interface OutgoingAttachments {
     /** The DAG append succeeded: [attachments] are now referenced, so the unpin no longer deletes. */
     suspend fun confirm(attachments: List<DagPayload.Attachment>)
 
-    /** Start per-device pushes of [attachments] to [members]; a large file just no-ops (pull-only). */
-    suspend fun startPushes(attachments: List<DagPayload.Attachment>, members: Collection<AccountId>)
+    /**
+     * Starts a push of every file in [fileIds] to every account in [members], each (file, member) pair its
+     * own child. A large file just no-ops (pull-only); a push that fails to start is logged, as the
+     * receiver's pull path still fetches the file.
+     */
+    suspend fun startPushes(fileIds: Collection<FileId>, members: Collection<AccountId>)
 }
 
 internal sealed interface PrepareResult {
@@ -66,7 +83,6 @@ internal class DefaultOutgoingAttachments(
     private val descriptors: FileDescriptorReader,
     private val access: FileAccess,
     private val fileCarrier: FileCarrier,
-    private val messages: MessageRepository,
     private val config: StateFlow<OrchestratorConfig>,
 ) : OutgoingAttachments {
     private val pins = FilePins()
@@ -77,7 +93,7 @@ internal class DefaultOutgoingAttachments(
         scope.launch { runStartupPass() }
     }
 
-    /** One pass: tmp files and descriptors a crash left between import and append. */
+    /** One pass: tmp files and descriptors a crash left between import and append, and superseded profile media. */
     private suspend fun runStartupPass() = startupGate.withLock {
         if (startup.isCompleted) return@withLock
         guarded(
@@ -218,14 +234,14 @@ internal class DefaultOutgoingAttachments(
     override suspend fun release(attachments: List<DagPayload.Attachment>) {
         for (attachment in attachments) {
             pins.unpin(attachment.fileId) {
-                // A message may already reference the same bytes (an earlier send of this file).
+                // A message or a profile may already reference the same bytes (an earlier send of this file).
                 guarded(
                     LogComponent.FILE,
                     LogEvent.FILE_TASK_FAILED,
                     "Releasing a failed send's attachment failed",
                     mapOf("fileId" to attachment.fileId),
                 ) {
-                    if (messages.findMessageIdsByFileId(attachment.fileId).isEmpty()) {
+                    if (!descriptors.isReferenced(attachment.fileId)) {
                         fileStore.delete(attachment.fileId)
                     }
                 }
@@ -237,24 +253,17 @@ internal class DefaultOutgoingAttachments(
         for ((fileId) in attachments) pins.unpin(fileId)
     }
 
-    /**
-     * A push that fails to start is logged: the receiver's pull path still fetches the file.
-     * Each (file, member) pair is its own child; the text has already been fanned out by the caller.
-     */
     //TODO [Finishing touches]: consider a push-start concurrency cap for large rooms; §2.6 only requires per-pair children.
-    override suspend fun startPushes(
-        attachments: List<DagPayload.Attachment>,
-        members: Collection<AccountId>,
-    ) = coroutineScope {
-        for (attachment in attachments) {
+    override suspend fun startPushes(fileIds: Collection<FileId>, members: Collection<AccountId>) = coroutineScope {
+        for (fileId in fileIds) {
             for (member in members) {
                 launch {
                     guarded(
                         LogComponent.FILE,
                         LogEvent.FILE_TASK_FAILED,
                         "Failed to start push; the pull path covers it",
-                        mapOf("fileId" to attachment.fileId),
-                    ) { fileCarrier.pushFile(attachment.fileId, member) }
+                        mapOf("fileId" to fileId),
+                    ) { fileCarrier.pushFile(fileId, member) }
                 }
             }
         }

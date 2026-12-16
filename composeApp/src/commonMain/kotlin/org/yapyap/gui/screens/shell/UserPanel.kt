@@ -21,8 +21,8 @@ import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.Cog
 import compose.icons.fontawesomeicons.solid.Pen
 import org.jetbrains.compose.resources.stringResource
-import org.yapyap.gui.components.Avatar
 import org.yapyap.gui.components.StatusDot
+import org.yapyap.gui.components.YapAvatar
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -49,7 +49,7 @@ fun UserPanel(
     ) {
         if (local != null) {
             Box {
-                Avatar(local.accountId, local.displayName, size = 32.dp)
+                YapAvatar(local.accountId, local.displayName, size = 32.dp)
                 StatusDot(
                     local.availability.label == AvailabilityLabel.ONLINE,
                     Modifier.align(Alignment.BottomEnd).size(10.dp),

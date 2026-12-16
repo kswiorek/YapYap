@@ -7,6 +7,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.io.files.Path
 import org.jetbrains.compose.resources.getString
@@ -135,8 +136,21 @@ class YapSession(
         }
     }
 
+    private val beforeStop = MutableStateFlow<List<suspend () -> Unit>>(emptyList())
+
+    /** Runs [hook] first thing when the session stops (pending changes to publish); the result unregisters it. */
+    fun onBeforeStop(hook: suspend () -> Unit): () -> Unit {
+        beforeStop.update { it + hook }
+        return { beforeStop.update { hooks -> hooks - hook } }
+    }
+
+    private suspend fun runBeforeStop() {
+        beforeStop.value.forEach { hook -> runGuarded { hook() } }
+    }
+
     fun stop() {
         scope.launch {
+            runBeforeStop()
             runGuarded { orchestrator?.stop() }
             prefsController.flush()
         }.invokeOnCompletion { scope.cancel() }
@@ -149,6 +163,7 @@ class YapSession(
      * control connection). Callers cap it with a timeout and exit regardless.
      */
     suspend fun awaitStop() {
+        runBeforeStop()
         runGuarded { orchestrator?.stop() }
         runGuarded { prefsController.flush() }
         scope.cancel()

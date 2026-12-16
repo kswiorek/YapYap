@@ -29,6 +29,7 @@ import org.yapyap.routing.message.FakePendingSyncRepository
 import org.yapyap.testfixtures.FakeCoverage
 import org.yapyap.testfixtures.FakeDescriptors
 import org.yapyap.testfixtures.FakeLocalIdentity
+import org.yapyap.testfixtures.FakeMetadataRepository
 import org.yapyap.testfixtures.FakeReceives
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.AfterTest
@@ -67,7 +68,6 @@ class RoomVisibilityTest {
 
     private suspend fun DefaultMessageRepository.seedLinked(msg: DagPayload.Text) {
         insert(msg, isOrphaned = false, ancestryComplete = true, verificationState = VerificationState.VERIFIED)
-        for (parent in msg.prevIds) insertParent(msg.messageId, parent)
     }
 
     private suspend fun ensureAccount(account: AccountId) {
@@ -127,6 +127,43 @@ class RoomVisibilityTest {
         assertTrue(visibility.isVisible(m1.messageId, removed))
         assertTrue(visibility.isVisible(removal.messageId, removed))
         assertFalse(visibility.isVisible(after.messageId, removed))
+    }
+
+    @Test
+    fun bannedAndInvitedWithBoundary_areBounded_withoutBoundary_neverMember() = runTest {
+        connection = openMemoryDatabase()
+        val db = connection!!.database
+        val messages = DefaultMessageRepository(db)
+        val rooms = DefaultRoomRepository(db)
+        val visibility = DefaultRoomVisibility(messages, rooms)
+        val room = RoomId(Uuid.random())
+        seedLocalAccountAndDevice(db, FixtureAccountId, FixtureDevicePeerId)
+        rooms.ensureRoomExists(room, RoomType.TEXT_CHANNEL, "v")
+        val seen = textMsg(room, FixtureAccountId, 1L)
+        messages.seedLinked(seen)
+        val boundary = textMsg(room, FixtureAccountId, 2L, listOf(seen.messageId))
+        messages.seedLinked(boundary)
+        val after = textMsg(room, FixtureAccountId, 3L, listOf(boundary.messageId))
+        messages.seedLinked(after)
+
+        for (status in listOf(RoomMemberStatus.BANNED, RoomMemberStatus.INVITED)) {
+            val account = AccountId("visibility-$status")
+            ensureAccount(account)
+            rooms.upsertMember(room, account, RoomMemberRole.MEMBER, status, boundary.messageId)
+            assertEquals(
+                VisibilityScope.UpTo(boundary.messageId),
+                visibility.scope(room, account),
+                "$status with a boundary"
+            )
+            assertTrue(visibility.isVisible(seen.messageId, account))
+            assertFalse(visibility.isVisible(after.messageId, account))
+
+            val never = AccountId("visibility-never-$status")
+            ensureAccount(never)
+            rooms.upsertMember(room, never, RoomMemberRole.MEMBER, status, null)
+            assertEquals(VisibilityScope.None, visibility.scope(room, never), "$status without a boundary")
+            assertFalse(visibility.isVisible(seen.messageId, never))
+        }
     }
 
     @Test
@@ -226,6 +263,8 @@ class RoomVisibilityTest {
             descriptors = descriptors,
             localIdentity = FakeLocalIdentity(active),
             coverage = FakeCoverage(),
+            media = FakeMetadataRepository(),
+            rooms = rooms,
         )
 
         fun syncReq(missing: List<MessageId>): SyncPayload.Request = SyncPayload.Request(

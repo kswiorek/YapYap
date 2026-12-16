@@ -14,8 +14,10 @@ import org.yapyap.protocol.ContentId
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.RoleId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.SealKey
+import org.yapyap.protocol.SpaceId
 import org.yapyap.protocol.SyncId
 import org.yapyap.protocol.TransferId
 import org.yapyap.protocol.identity.EncryptionPublicKey
@@ -109,10 +111,47 @@ internal class DatabaseFactory(
                     account_idAdapter = AccountIdAdapter(),
                     removal_node_idAdapter = MessageIdAdapter,
                     joined_timestampAdapter = InstantEpochSecondsAdapter,
+                    cause_node_idAdapter = MessageIdAdapter,
                 ),
                 roomsAdapter = Rooms.Adapter(
                     typeAdapter = EnumColumnAdapter(),
                     room_idAdapter = RoomIdAdapter(),
+                    space_idAdapter = SpaceIdAdapter,
+                    join_policyAdapter = EnumColumnAdapter(),
+                    settings_cause_node_idAdapter = MessageIdAdapter,
+                ),
+                room_access_boundariesAdapter = Room_access_boundaries.Adapter(
+                    room_idAdapter = RoomIdAdapter(),
+                    account_idAdapter = AccountIdAdapter(),
+                    boundary_node_idAdapter = MessageIdAdapter,
+                ),
+                space_roomsAdapter = Space_rooms.Adapter(
+                    space_idAdapter = SpaceIdAdapter,
+                    room_idAdapter = RoomIdAdapter(),
+                    room_typeAdapter = EnumColumnAdapter(),
+                ),
+                space_room_accessAdapter = Space_room_access.Adapter(
+                    space_idAdapter = SpaceIdAdapter,
+                    room_idAdapter = RoomIdAdapter(),
+                    role_idAdapter = RoleIdAdapter,
+                ),
+                space_rolesAdapter = Space_roles.Adapter(
+                    space_idAdapter = SpaceIdAdapter,
+                    role_idAdapter = RoleIdAdapter,
+                ),
+                role_assignmentsAdapter = Role_assignments.Adapter(
+                    space_idAdapter = SpaceIdAdapter,
+                    role_idAdapter = RoleIdAdapter,
+                    account_idAdapter = AccountIdAdapter(),
+                ),
+                space_former_ownersAdapter = Space_former_owners.Adapter(
+                    space_idAdapter = SpaceIdAdapter,
+                    account_idAdapter = AccountIdAdapter(),
+                ),
+                space_offersAdapter = Space_offers.Adapter(
+                    space_idAdapter = SpaceIdAdapter,
+                    inviter_account_idAdapter = AccountIdAdapter(),
+                    received_atAdapter = InstantEpochSecondsAdapter,
                 ),
                 messagesAdapter = Messages.Adapter(
                     payload_typeAdapter = EnumColumnAdapter(),
@@ -125,6 +164,16 @@ internal class DatabaseFactory(
                     sender_account_idAdapter = AccountIdAdapter(),
                     reply_toAdapter = MessageIdAdapter,
                     thread_rootAdapter = MessageIdAdapter,
+                    mark_targetAdapter = MessageIdAdapter,
+                    authorizationAdapter = EnumColumnAdapter(),
+                ),
+                message_reactionsAdapter = Message_reactions.Adapter(
+                    room_idAdapter = RoomIdAdapter(),
+                    target_idAdapter = MessageIdAdapter,
+                    payload_typeAdapter = EnumColumnAdapter(),
+                    author_account_idAdapter = AccountIdAdapter(),
+                    winner_node_idAdapter = MessageIdAdapter,
+                    opAdapter = EnumColumnAdapter(),
                 ),
                 message_attachmentsAdapter = Message_attachments.Adapter(
                     message_idAdapter = MessageIdAdapter,
@@ -253,6 +302,15 @@ internal class DatabaseFactory(
                     transfer_idAdapter = TransferIdAdapter(),
                     stored_atAdapter = InstantEpochSecondsAdapter,
                 ),
+                metadata_entriesAdapter = Metadata_entries.Adapter(
+                    subject_kindAdapter = EnumColumnAdapter(),
+                    scope_room_idAdapter = RoomIdAdapter(),
+                ),
+                media_refsAdapter = Media_refs.Adapter(
+                    subject_kindAdapter = EnumColumnAdapter(),
+                    scope_room_idAdapter = RoomIdAdapter(),
+                    file_idAdapter = FileIdAdapter(),
+                ),
             ),
             driver = driver,
             created = created,
@@ -315,6 +373,17 @@ internal object SyncIdAdapter : ColumnAdapter<SyncId, String> {
 internal class RoomIdAdapter : ColumnAdapter<RoomId, String> {
     override fun decode(databaseValue: String) = RoomId(Uuid.parseHex(databaseValue))
     override fun encode(value: RoomId) = value.value.toHexString()
+}
+
+/** A space is stored as its control room's id, the way [RoomIdAdapter] stores a room. */
+internal object SpaceIdAdapter : ColumnAdapter<SpaceId, String> {
+    override fun decode(databaseValue: String) = SpaceId(RoomId(Uuid.parseHex(databaseValue)))
+    override fun encode(value: SpaceId) = value.roomId.value.toHexString()
+}
+
+internal object RoleIdAdapter : ColumnAdapter<RoleId, String> {
+    override fun decode(databaseValue: String) = RoleId(Uuid.parseHex(databaseValue))
+    override fun encode(value: RoleId) = value.value.toHexString()
 }
 
 internal class AccountIdAdapter : ColumnAdapter<AccountId, String> {

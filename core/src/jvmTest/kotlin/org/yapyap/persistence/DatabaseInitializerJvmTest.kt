@@ -1,0 +1,234 @@
+package org.yapyap.persistence
+
+import app.cash.sqldelight.db.QueryResult
+import app.cash.sqldelight.db.SqlDriver
+import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * The store's version path (guide §4): a new store is created at the current version, and an older
+ * one runs the `.sqm` migrations up to it, foreign keys back on afterwards.
+ */
+class DatabaseInitializerJvmTest {
+
+    private val driver: SqlDriver = JdbcSqliteDriver("jdbc:sqlite::memory:")
+    private val initializer = DatabaseInitializer(YapYapDatabase.Schema)
+
+    @AfterTest
+    fun close() = driver.close()
+
+    @Test
+    fun initialize_newStore_createsSchemaAtCurrentVersion() {
+        assertTrue(initializer.initialize(driver))
+        assertEquals(YapYapDatabase.Schema.version, longPragma("user_version"))
+    }
+
+    @Test
+    fun initialize_storeBeforeMetadataTables_migratesThemIn() {
+        initializer.initialize(driver)
+        revertSpaceSchema()
+        dropMarkSchema()
+        exec("DROP TABLE media_refs")
+        exec("DROP TABLE metadata_entries")
+        exec("PRAGMA user_version = 2")
+
+        assertFalse(initializer.initialize(driver))
+
+        assertEquals(YapYapDatabase.Schema.version, longPragma("user_version"))
+        assertTrue(tableExists("metadata_entries"))
+        assertTrue(tableExists("media_refs"))
+        assertEquals(1L, longPragma("foreign_keys"))
+    }
+
+    @Test
+    fun initialize_storeBeforeMarks_migratesColumnsAndTableIn() {
+        initializer.initialize(driver)
+        revertSpaceSchema()
+        dropMarkSchema()
+        exec("PRAGMA user_version = 3")
+
+        assertFalse(initializer.initialize(driver))
+
+        assertEquals(YapYapDatabase.Schema.version, longPragma("user_version"))
+        assertTrue(tableExists("message_reactions"))
+        for (column in listOf("mark_target", "mark_key", "authorization")) {
+            assertTrue(columnExists("messages", column), column)
+        }
+        assertEquals(1L, longPragma("foreign_keys"))
+    }
+
+    @Test
+    fun initialize_storeBeforeSpaces_rebuildsRoomsAndAddsSpaceSchema() {
+        createVersion3RoomTables()
+        exec("INSERT INTO accounts (account_id) VALUES ('alice'), ('bob'), ('carol')")
+        exec("INSERT INTO rooms (room_id, space_id, type, name) VALUES ('aa', NULL, 'TEXT_CHANNEL', 'general')")
+        exec(
+            "INSERT INTO room_members (room_id, account_id, role, status, removal_node_id, joined_timestamp) VALUES " +
+                    "('aa', 'alice', 'OWNER', 'ACTIVE', NULL, 7), ('aa', 'bob', 'MEMBER', 'ACTIVE', NULL, 8), " +
+                    "('aa', 'carol', 'MEMBER', 'REMOVED', 'ff', 9)",
+        )
+        exec("PRAGMA user_version = 4")
+
+        assertFalse(initializer.initialize(driver))
+
+        assertEquals(YapYapDatabase.Schema.version, longPragma("user_version"))
+        assertEquals(1L, longPragma("foreign_keys"))
+        assertEquals(0L, count("SELECT count(*) FROM pragma_foreign_key_check"))
+        assertFalse(tableExists("spaces"))
+        for (table in listOf(
+            "room_access_boundaries", "space_rooms", "space_room_access", "space_former_owners", "space_offers",
+            "space_roles", "role_assignments",
+        )) {
+            assertTrue(tableExists(table), table)
+        }
+        assertEquals(1L, count("SELECT count(*) FROM rooms WHERE room_id = 'aa' AND name = 'general'"))
+        assertEquals(
+            1L,
+            count(
+                "SELECT count(*) FROM rooms WHERE room_id = 'aa' AND space_id IS NULL AND default_bits = 6 " +
+                        "AND join_policy = 'CLOSED' AND archived = 0 AND settings_cause_node_id IS NULL",
+            ),
+        )
+        assertEquals(1L, count("SELECT count(*) FROM pragma_index_list('rooms') WHERE name = 'rooms_space_idx'"))
+        assertEquals(15L, count("SELECT access_bits FROM room_members WHERE account_id = 'alice'"))
+        assertEquals(7L, count("SELECT access_bits FROM room_members WHERE account_id = 'bob'"))
+        assertEquals(0L, count("SELECT access_bits FROM room_members WHERE account_id = 'carol'"))
+        assertEquals(3L, count("SELECT count(*) FROM room_members WHERE cause_node_id IS NULL AND extra_bits = 0"))
+        assertEquals(7L, count("SELECT joined_timestamp FROM room_members WHERE account_id = 'alice'"))
+    }
+
+    @Test
+    fun initialize_storeBeforeScopedMetadata_keepsRowsAndAllowsOneSubjectPerScope() {
+        initializer.initialize(driver)
+        revertScopedMetadata()
+        exec("INSERT INTO metadata_entries VALUES ('ROOM', 'r1', 'c1', 'name', 'one')")
+        exec("INSERT INTO media_refs VALUES ('ROOM', 'r1', 'c1', 'avatar', 'f1', 'image/png', 10, NULL, NULL)")
+        exec("PRAGMA user_version = 6")
+
+        assertFalse(initializer.initialize(driver))
+
+        assertEquals(YapYapDatabase.Schema.version, longPragma("user_version"))
+        assertEquals(1L, longPragma("foreign_keys"))
+        assertEquals(
+            1L,
+            count("SELECT count(*) FROM metadata_entries WHERE scope_room_id = 'c1' AND entry_value = 'one'")
+        )
+        assertEquals(1L, count("SELECT count(*) FROM media_refs WHERE scope_room_id = 'c1' AND file_id = 'f1'"))
+        exec("INSERT INTO metadata_entries VALUES ('ROOM', 'r1', 'c2', 'name', 'two')")
+        exec("INSERT INTO media_refs VALUES ('ROOM', 'r1', 'c2', 'avatar', 'f2', 'image/png', 10, NULL, NULL)")
+        assertEquals(
+            1L,
+            count("SELECT count(*) FROM pragma_index_list('media_refs') WHERE name = 'media_refs_file_idx'")
+        )
+    }
+
+    @Test
+    fun initialize_currentStore_leavesItAsIs() {
+        initializer.initialize(driver)
+        assertFalse(initializer.initialize(driver))
+        assertEquals(YapYapDatabase.Schema.version, longPragma("user_version"))
+    }
+
+    /** Undoes migrations 4 and 5 on a current store: the space tables go, the legacy `spaces` table comes back. */
+    private fun revertSpaceSchema() {
+        for (table in listOf(
+            "room_access_boundaries", "space_rooms", "space_room_access", "space_former_owners", "space_offers",
+            "space_roles", "role_assignments",
+        )) {
+            exec("DROP TABLE $table")
+        }
+        for (column in listOf("access_bits", "extra_bits", "cause_node_id")) {
+            exec("ALTER TABLE room_members DROP COLUMN $column")
+        }
+        exec("CREATE TABLE spaces (space_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, avatar_url TEXT)")
+    }
+
+    /** Undoes migration 6 on a current store: both metadata tables go back to the pre-scope primary key. */
+    private fun revertScopedMetadata() {
+        exec("DROP TABLE metadata_entries")
+        exec("DROP TABLE media_refs")
+        createUnscopedMetadataTables()
+    }
+
+    /** The metadata tables as migration 2 created them, before migration 6 put the scope into the key. */
+    private fun createUnscopedMetadataTables() {
+        exec(
+            "CREATE TABLE metadata_entries (subject_kind TEXT NOT NULL, subject_id TEXT NOT NULL, " +
+                    "scope_room_id TEXT NOT NULL, entry_key TEXT NOT NULL, entry_value TEXT NOT NULL, " +
+                    "PRIMARY KEY (subject_kind, subject_id, entry_key))",
+        )
+        exec(
+            "CREATE TABLE media_refs (subject_kind TEXT NOT NULL, subject_id TEXT NOT NULL, " +
+                    "scope_room_id TEXT NOT NULL, media_key TEXT NOT NULL, file_id TEXT NOT NULL, " +
+                    "mime_type TEXT NOT NULL, total_bytes INTEGER NOT NULL, pixel_width INTEGER, " +
+                    "pixel_height INTEGER, PRIMARY KEY (subject_kind, subject_id, media_key))",
+        )
+        exec("CREATE INDEX media_refs_file_idx ON media_refs(file_id)")
+    }
+
+    private fun dropMarkSchema() {
+        exec("DROP TABLE message_reactions")
+        exec("DROP INDEX messages_room_mark_idx")
+        for (column in listOf("mark_target", "mark_key", "authorization")) {
+            exec("ALTER TABLE messages DROP COLUMN $column")
+        }
+    }
+
+    /** The pre-spaces shape of the tables migration 4 rebuilds, with the foreign keys it must not leave dangling. */
+    private fun createVersion3RoomTables() {
+        createUnscopedMetadataTables()
+        exec("CREATE TABLE accounts (account_id TEXT NOT NULL PRIMARY KEY)")
+        exec("CREATE TABLE spaces (space_id TEXT NOT NULL PRIMARY KEY, name TEXT NOT NULL, avatar_url TEXT)")
+        exec(
+            "CREATE TABLE rooms (room_id TEXT NOT NULL PRIMARY KEY, space_id TEXT, type TEXT NOT NULL, " +
+                    "name TEXT NOT NULL, FOREIGN KEY (space_id) REFERENCES spaces(space_id))",
+        )
+        exec("CREATE INDEX rooms_space_idx ON rooms(space_id)")
+        exec(
+            "CREATE TABLE room_members (room_id TEXT NOT NULL, account_id TEXT NOT NULL, role TEXT NOT NULL, " +
+                    "status TEXT NOT NULL, removal_node_id TEXT, joined_timestamp INTEGER NOT NULL, " +
+                    "PRIMARY KEY (room_id, account_id), FOREIGN KEY (room_id) REFERENCES rooms(room_id), " +
+                    "FOREIGN KEY (account_id) REFERENCES accounts(account_id))",
+        )
+    }
+
+    private fun count(sql: String): Long = driver.executeQuery(
+        identifier = null,
+        sql = sql,
+        mapper = { cursor -> QueryResult.Value(if (cursor.next().value) cursor.getLong(0) ?: 0L else 0L) },
+        parameters = 0,
+        binders = null,
+    ).value
+
+    private fun exec(sql: String) {
+        driver.execute(identifier = null, sql = sql, parameters = 0, binders = null)
+    }
+
+    private fun longPragma(name: String): Long = driver.executeQuery(
+        identifier = null,
+        sql = "PRAGMA $name",
+        mapper = { cursor -> QueryResult.Value(if (cursor.next().value) cursor.getLong(0) ?: 0L else 0L) },
+        parameters = 0,
+        binders = null,
+    ).value
+
+    private fun tableExists(name: String): Boolean = driver.executeQuery(
+        identifier = null,
+        sql = "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = '$name'",
+        mapper = { cursor -> QueryResult.Value(cursor.next().value && (cursor.getLong(0) ?: 0L) > 0L) },
+        parameters = 0,
+        binders = null,
+    ).value
+
+    private fun columnExists(table: String, column: String): Boolean = driver.executeQuery(
+        identifier = null,
+        sql = "SELECT count(*) FROM pragma_table_info('$table') WHERE name = '$column'",
+        mapper = { cursor -> QueryResult.Value(cursor.next().value && (cursor.getLong(0) ?: 0L) > 0L) },
+        parameters = 0,
+        binders = null,
+    ).value
+}

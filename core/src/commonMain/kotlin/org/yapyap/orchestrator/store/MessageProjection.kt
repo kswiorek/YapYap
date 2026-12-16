@@ -3,13 +3,16 @@ package org.yapyap.orchestrator.store
 import org.yapyap.orchestrator.dag.DecodeState
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.GlobalEventPayload
+import org.yapyap.protocol.envelopes.RoomEventPayload
 
 /**
  * The version of [MessageProjection]. Bump it whenever the projection changes (a new projected column, a
  * decoder fix, a body decoder that can read rows previously unreadable): [MessageReprojector] then rewrites
- * every row projected below it (docs/message-storage.md §4).
+ * every row projected below it (docs/message-storage.md §4). The reprojection also rewrites `payload_type`, so a
+ * node stored with the local-only UNSUPPORTED type gets its real type once this version can read it.
  */
-internal const val CURRENT_PROJECTION_VERSION: Int = 2
+internal const val CURRENT_PROJECTION_VERSION: Int = 3
 
 /**
  * The text of one `message_fts` row (docs/message-storage.md §5), already [MessageSearchQuery.fold]ed;
@@ -34,6 +37,10 @@ internal data class MessageProjection(
     val threadRoot: MessageId?,
     val threadName: String?,
     val attachments: List<DagPayload.Attachment>,
+    /** A reaction's or pin's target, mirrored for the marks projection; null for every other node. */
+    val markTarget: MessageId?,
+    /** A reaction's key, mirrored for the marks projection; `""` for a pin; null for every other node. */
+    val markKey: String?,
 ) {
     /** The message's search row; null for nodes that are not searchable text (events, unreadable nodes). */
     val searchDocument: SearchDocument? =
@@ -54,25 +61,48 @@ internal data class MessageProjection(
                 threadRoot = payload.threadRoot,
                 threadName = payload.threadName,
                 attachments = payload.attachments,
+                markTarget = null,
+                markKey = null,
             )
 
-            is DagPayload.Opaque -> MessageProjection(
-                decodeState = DecodeState.UNREADABLE,
-                bodyText = null,
-                replyTo = null,
-                threadRoot = null,
-                threadName = null,
-                attachments = emptyList(),
+            is DagPayload.Opaque -> withoutBody(DecodeState.UNREADABLE)
+
+            // An event of an unknown kind is unreadable; a known kind that fails to decode is REJECTED, not unreadable.
+            is DagPayload.GlobalEvent -> withoutBody(
+                if (runCatching { payload.decodeEvent() }.getOrNull() is GlobalEventPayload.Unknown) {
+                    DecodeState.UNREADABLE
+                } else {
+                    DecodeState.DECODED
+                },
             )
 
-            is DagPayload.GlobalEvent, is DagPayload.RoomEvent, is DagPayload.Call -> MessageProjection(
-                decodeState = DecodeState.DECODED,
-                bodyText = null,
-                replyTo = null,
-                threadRoot = null,
-                threadName = null,
-                attachments = emptyList(),
+            is DagPayload.RoomEvent -> withoutBody(
+                if (runCatching { payload.decodeEvent() }.getOrNull() is RoomEventPayload.Unknown) {
+                    DecodeState.UNREADABLE
+                } else {
+                    DecodeState.DECODED
+                },
             )
+
+            is DagPayload.Call -> withoutBody(DecodeState.DECODED)
+
+            is DagPayload.Reaction -> withoutBody(DecodeState.DECODED).copy(
+                markTarget = payload.target,
+                markKey = payload.key
+            )
+
+            is DagPayload.Pin -> withoutBody(DecodeState.DECODED).copy(markTarget = payload.target, markKey = "")
         }
+
+        private fun withoutBody(decodeState: DecodeState) = MessageProjection(
+            decodeState = decodeState,
+            bodyText = null,
+            replyTo = null,
+            threadRoot = null,
+            threadName = null,
+            attachments = emptyList(),
+            markTarget = null,
+            markKey = null,
+        )
     }
 }

@@ -13,7 +13,7 @@ import org.yapyap.orchestrator.OnboardingState
 import org.yapyap.orchestrator.dag.DagException
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.fold.global.IdentityStateChange
-import org.yapyap.orchestrator.runtime.globalevent.GlobalEventOutcome
+import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.AccountRole
@@ -23,11 +23,13 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.Invite
+import org.yapyap.protocol.envelopes.MediaEntry
+import org.yapyap.protocol.envelopes.MetadataEntry
 import org.yapyap.protocol.envelopes.RecoveryRequest
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
-import org.yapyap.protocol.identity.SignedPreKey
 import org.yapyap.protocol.identity.EncryptionPublicKey
+import org.yapyap.protocol.identity.SignedPreKey
 import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.testfixtures.FakeIdentityResolver
 import org.yapyap.testfixtures.InMemoryIdentityStore
@@ -72,6 +74,7 @@ private class RecordingProjector : GlobalEventProjector {
         removedAccounts += targetAccountId
     }
 
+    override suspend fun publishUpdateAccountMetadata(entries: List<MetadataEntry>, media: List<MediaEntry>) = Unit
     override suspend fun publishSetSignedPreKey(spk: SignedPreKey) = Unit
     override suspend fun publishRemoveDevice(targetDeviceId: PeerId) {
         if (frontierUnavailable) throw DagException.FrontierUnavailable(RoomId.GLOBAL)
@@ -186,7 +189,7 @@ class DefaultAdminServiceTest {
 
         val outcome = fixture.service.grantAdmin(memberAccount)
 
-        assertEquals(GlobalEventOutcome.Published, outcome)
+        assertEquals(Outcome.Published, outcome)
         assertEquals(listOf(memberAccount), fixture.projector.grantedAdmins)
     }
 
@@ -198,7 +201,7 @@ class DefaultAdminServiceTest {
 
         val outcome = fixture.service.grantAdmin(memberAccount)
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.NotAdmin), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.NotAdmin), outcome)
         assertTrue(fixture.projector.grantedAdmins.isEmpty())
     }
 
@@ -209,7 +212,7 @@ class DefaultAdminServiceTest {
 
         val outcome = fixture.service.grantAdmin(ghostAccount)
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.TargetNotFound), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.TargetNotFound), outcome)
         assertTrue(fixture.projector.grantedAdmins.isEmpty())
     }
 
@@ -221,7 +224,7 @@ class DefaultAdminServiceTest {
 
         val outcome = fixture.service.grantAdmin(bannedAccount)
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.TargetNotEligible), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.TargetNotEligible), outcome)
         assertTrue(fixture.projector.grantedAdmins.isEmpty())
     }
 
@@ -233,7 +236,7 @@ class DefaultAdminServiceTest {
 
         val outcome = fixture.service.grantAdmin(adminAccount)
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.TargetNotEligible), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.TargetNotEligible), outcome)
         assertTrue(fixture.projector.grantedAdmins.isEmpty())
     }
 
@@ -245,7 +248,7 @@ class DefaultAdminServiceTest {
 
         val outcome = fixture.service.grantAdmin(ownerAccount)
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.TargetNotEligible), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.TargetNotEligible), outcome)
         assertTrue(fixture.projector.grantedAdmins.isEmpty())
     }
 
@@ -258,7 +261,7 @@ class DefaultAdminServiceTest {
 
         val outcome = fixture.service.grantAdmin(memberAccount)
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.OnboardingActive), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.OnboardingActive), outcome)
         assertTrue(fixture.projector.grantedAdmins.isEmpty())
     }
 
@@ -270,7 +273,7 @@ class DefaultAdminServiceTest {
 
         val outcome = fixture.service.grantAdmin(memberAccount)
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.NotReady), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.NotReady), outcome)
         assertTrue(fixture.projector.grantedAdmins.isEmpty())
     }
 
@@ -283,7 +286,7 @@ class DefaultAdminServiceTest {
 
         val outcome = fixture.service.grantAdmin(memberAccount)
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.NotReady), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.NotReady), outcome)
         assertTrue(fixture.projector.grantedAdmins.isEmpty())
     }
 
@@ -295,7 +298,7 @@ class DefaultAdminServiceTest {
 
         val outcome = fixture.service.revokeAdmin(adminAccount)
 
-        assertEquals(GlobalEventOutcome.Published, outcome)
+        assertEquals(Outcome.Published, outcome)
         assertEquals(listOf(adminAccount), fixture.projector.revokedAdmins)
     }
 
@@ -306,7 +309,7 @@ class DefaultAdminServiceTest {
 
         val outcome = fixture.service.revokeAdmin(localAccount)
 
-        assertEquals(GlobalEventOutcome.Published, outcome)
+        assertEquals(Outcome.Published, outcome)
         assertEquals(listOf(localAccount), fixture.projector.revokedAdmins)
     }
 
@@ -318,7 +321,7 @@ class DefaultAdminServiceTest {
 
         val outcome = fixture.service.revokeAdmin(ownerAccount)
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.OwnerIrrevocable), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.OwnerIrrevocable), outcome)
         assertTrue(fixture.projector.revokedAdmins.isEmpty())
     }
 
@@ -330,7 +333,7 @@ class DefaultAdminServiceTest {
 
         val outcome = fixture.service.revokeAdmin(memberAccount)
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.TargetNotEligible), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.TargetNotEligible), outcome)
         assertTrue(fixture.projector.revokedAdmins.isEmpty())
     }
 
@@ -342,7 +345,7 @@ class DefaultAdminServiceTest {
 
         val outcome = fixture.service.revokeAdmin(bannedAccount)
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.TargetNotEligible), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.TargetNotEligible), outcome)
         assertTrue(fixture.projector.revokedAdmins.isEmpty())
     }
 
@@ -353,7 +356,7 @@ class DefaultAdminServiceTest {
 
         val outcome = fixture.service.revokeAdmin(ghostAccount)
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.TargetNotFound), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.TargetNotFound), outcome)
         assertTrue(fixture.projector.revokedAdmins.isEmpty())
     }
 
@@ -365,7 +368,7 @@ class DefaultAdminServiceTest {
 
         val outcome = fixture.service.removeAccount(memberAccount)
 
-        assertEquals(GlobalEventOutcome.Published, outcome)
+        assertEquals(Outcome.Published, outcome)
         assertEquals(listOf(memberAccount), fixture.projector.removedAccounts)
     }
 
@@ -377,7 +380,7 @@ class DefaultAdminServiceTest {
 
         val outcome = fixture.service.removeAccount(localAccount)
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.SelfServiceRequired), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.SelfServiceRequired), outcome)
         assertTrue(fixture.projector.removedAccounts.isEmpty())
     }
 
@@ -389,7 +392,7 @@ class DefaultAdminServiceTest {
 
         val outcome = fixture.service.removeAccount(ownerAccount)
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.OwnerIrrevocable), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.OwnerIrrevocable), outcome)
         assertTrue(fixture.projector.removedAccounts.isEmpty())
     }
 
@@ -401,7 +404,7 @@ class DefaultAdminServiceTest {
 
         val outcome = fixture.service.removeAccount(bannedAccount)
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.TargetNotEligible), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.TargetNotEligible), outcome)
         assertTrue(fixture.projector.removedAccounts.isEmpty())
     }
 
@@ -412,7 +415,7 @@ class DefaultAdminServiceTest {
 
         val outcome = fixture.service.removeAccount(ghostAccount)
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.TargetNotFound), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.TargetNotFound), outcome)
         assertTrue(fixture.projector.removedAccounts.isEmpty())
     }
 
@@ -424,7 +427,7 @@ class DefaultAdminServiceTest {
 
         val outcome = fixture.service.removeDevice(memberDevice)
 
-        assertEquals(GlobalEventOutcome.Published, outcome)
+        assertEquals(Outcome.Published, outcome)
         assertEquals(listOf(memberDevice), fixture.projector.removedDevices)
     }
 
@@ -436,7 +439,7 @@ class DefaultAdminServiceTest {
 
         val outcome = fixture.service.removeDevice(siblingDevice)
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.SelfServiceRequired), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.SelfServiceRequired), outcome)
         assertTrue(fixture.projector.removedDevices.isEmpty())
     }
 
@@ -447,7 +450,7 @@ class DefaultAdminServiceTest {
 
         val outcome = fixture.service.removeDevice(localDevice)
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.SelfServiceRequired), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.SelfServiceRequired), outcome)
         assertTrue(fixture.projector.removedDevices.isEmpty())
     }
 
@@ -459,7 +462,7 @@ class DefaultAdminServiceTest {
 
         val outcome = fixture.service.removeDevice(ownerDevice)
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.OwnerIrrevocable), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.OwnerIrrevocable), outcome)
         assertTrue(fixture.projector.removedDevices.isEmpty())
     }
 
@@ -470,7 +473,7 @@ class DefaultAdminServiceTest {
 
         val outcome = fixture.service.removeDevice(unknownDevice)
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.TargetNotFound), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.TargetNotFound), outcome)
         assertTrue(fixture.projector.removedDevices.isEmpty())
     }
 
@@ -483,7 +486,7 @@ class DefaultAdminServiceTest {
 
         val outcome = fixture.service.removeDevice(memberDevice)
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.NotReady), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.NotReady), outcome)
         assertTrue(fixture.projector.removedDevices.isEmpty())
     }
 
@@ -495,7 +498,7 @@ class DefaultAdminServiceTest {
 
         val outcome = fixture.service.removeDevice(memberDevice)
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.NotAdmin), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.NotAdmin), outcome)
         assertTrue(fixture.projector.removedDevices.isEmpty())
     }
 

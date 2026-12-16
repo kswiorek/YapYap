@@ -2,6 +2,7 @@ package org.yapyap.routing.message
 
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.envelopes.SpaceOfferPayload
 import org.yapyap.protocol.envelopes.SyncPayload
 import org.yapyap.routing.router.InboundHandleResult
 
@@ -13,6 +14,13 @@ import org.yapyap.routing.router.InboundHandleResult
 internal interface MessageInbound {
     /** A typing indicator from [source]. Account resolution and idle-timeout are upstream. */
     suspend fun onTyping(source: PeerId, roomId: RoomId, intervalMillis: Int)
+
+    /**
+     * A space offer from [sourceDevice]: the orchestrator's intake is consulted synchronously and its
+     * verdict is the disposition — processed → ACK, not ready → silent DEFER, no intake on this node →
+     * DECLINED. An unplaceable sender's offer is processed by dropping it.
+     */
+    suspend fun onSpaceOffer(offer: SpaceOfferPayload.Offer, sourceDevice: PeerId): InboundHandleResult
 
     /**
      * A pull-path request from [sourceDevice]: the orchestrator is consulted synchronously and

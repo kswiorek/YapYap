@@ -8,12 +8,18 @@ import androidx.compose.runtime.remember
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.ConfirmDialog
 import org.yapyap.gui.screens.createroom.CreateRoomDialog
+import org.yapyap.gui.screens.createspace.CreateSpaceDialog
+import org.yapyap.gui.screens.createspace.CreateSpaceRoomDialog
+import org.yapyap.gui.screens.managespace.ManageSpaceDialog
 import org.yapyap.gui.screens.quickswitcher.QuickSwitcher
 import org.yapyap.gui.screens.settings.SettingsModal
 import org.yapyap.gui.screens.setup.SponsorDialog
 import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.state.RoomListItem
 import org.yapyap.gui.state.RoomMembersController
+import org.yapyap.gui.state.SpaceListItem
+import org.yapyap.gui.state.SpaceRoles
+import org.yapyap.gui.state.SpacesController
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.protocol.AccountId
@@ -21,6 +27,7 @@ import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
+import org.yapyap.protocol.SpaceId
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.cancel_join_body
 import yapyap.composeapp.generated.resources.cancel_join_confirm
@@ -34,9 +41,18 @@ import yapyap.composeapp.generated.resources.room_unknown_user
 sealed interface ShellDialog {
     data object Settings : ShellDialog
     data object CreateRoom : ShellDialog
+    data object CreateSpace : ShellDialog
+    data class CreateSpaceRoom(val spaceId: SpaceId) : ShellDialog
+    data class ManageSpace(val spaceId: SpaceId) : ShellDialog
+    data class SpaceProfile(val spaceId: SpaceId) : ShellDialog
+    data class InviteToSpace(val spaceId: SpaceId) : ShellDialog
+    data class LeaveSpace(val spaceId: SpaceId) : ShellDialog
     data object QuickSwitcher : ShellDialog
     data object Sponsor : ShellDialog
     data object EditProfile : ShellDialog
+
+    /** [spaceId] is the space the profile was opened from; its roles of the account are shown. */
+    data class UserProfile(val accountId: AccountId, val spaceId: SpaceId? = null) : ShellDialog
     data object ConfirmCancelOnboarding : ShellDialog
     data class AddMembers(val roomId: RoomId) : ShellDialog
     data class ManageMember(val roomId: RoomId, val accountId: AccountId) : ShellDialog
@@ -55,7 +71,9 @@ fun ShellOverlays(
     session: YapSession,
     runtime: OrchestratorRuntime,
     members: RoomMembersController,
+    spacesController: SpacesController,
     items: List<RoomListItem>,
+    spaces: List<SpaceListItem>,
     accounts: List<AccountView>,
     local: AccountView?,
     onOpenRoom: (RoomId) -> Unit,
@@ -90,6 +108,110 @@ fun ShellOverlays(
             )
         }
 
+        ShellDialog.CreateSpace -> {
+            val busy by spacesController.busy.collectAsState()
+            CreateSpaceDialog(
+                creating = busy,
+                onDismiss = close,
+                onCreate = { name -> spacesController.createSpace(name) { close() } },
+            )
+        }
+
+        is ShellDialog.CreateSpaceRoom -> {
+            val busy by spacesController.busy.collectAsState()
+            CreateSpaceRoomDialog(
+                creating = busy,
+                onDismiss = close,
+                onCreate = { name, type, bits ->
+                    spacesController.createRoom(dialog.spaceId, name, type, bits) { roomId ->
+                        close()
+                        onOpenRoom(roomId)
+                    }
+                },
+            )
+        }
+
+        is ShellDialog.ManageSpace -> {
+            val space = spaces.firstOrNull { it.details.spaceId == dialog.spaceId }
+            if (space == null) {
+                LaunchedEffect(dialog) { close() }
+            } else {
+                val busy by spacesController.busy.collectAsState()
+                val accountNames = remember(accounts) { accounts.associate { it.accountId to it.displayName } }
+                ManageSpaceDialog(
+                    details = space.details,
+                    rooms = space.rooms,
+                    accountNames = accountNames,
+                    localId = local?.accountId,
+                    saving = busy,
+                    onDismiss = close,
+                    onMemberAction = { target, action ->
+                        spacesController.manageMember(dialog.spaceId, target, action)
+                    },
+                    onSetArchived = { archived -> spacesController.setSpaceArchived(dialog.spaceId, archived) },
+                    onSave = { draft, onStopped ->
+                        spacesController.saveSpace(
+                            draft,
+                            onSaved = close,
+                            onStopped = onStopped
+                        )
+                    },
+                    onChooseImage = spacesController::chooseImage,
+                    onDiscardImages = spacesController::discardImages,
+                )
+            }
+        }
+
+        is ShellDialog.SpaceProfile -> {
+            val space = spaces.firstOrNull { it.details.spaceId == dialog.spaceId }
+            if (space == null) {
+                LaunchedEffect(dialog) { close() }
+            } else {
+                SpaceProfileModal(
+                    space = space,
+                    onInvite = { onDialog(ShellDialog.InviteToSpace(dialog.spaceId)) },
+                    onManage = { onDialog(ShellDialog.ManageSpace(dialog.spaceId)) },
+                    onDismiss = close,
+                )
+            }
+        }
+
+        is ShellDialog.LeaveSpace -> {
+            val space = spaces.firstOrNull { it.details.spaceId == dialog.spaceId }
+            if (space == null) {
+                LaunchedEffect(dialog) { close() }
+            } else {
+                val accountNames = remember(accounts) { accounts.associate { it.accountId to it.displayName } }
+                LeaveSpaceDialog(
+                    space = space,
+                    accountNames = accountNames,
+                    onDismiss = close,
+                    onLeave = { successor -> spacesController.leaveSpace(dialog.spaceId, successor, onLeft = close) },
+                )
+            }
+        }
+
+        is ShellDialog.InviteToSpace -> {
+            val space = spaces.firstOrNull { it.details.spaceId == dialog.spaceId }
+            if (space == null || !space.canInvite) {
+                LaunchedEffect(dialog) { close() }
+            } else {
+                val busy by spacesController.busy.collectAsState()
+                val candidates = remember(space, accounts, local) { space.inviteCandidates(accounts, local?.accountId) }
+                val invited = remember(space) {
+                    space.details.members.filter { it.status == RoomMemberStatus.INVITED }.map { it.accountId }.toSet()
+                }
+                SpaceInviteDialog(
+                    spaceName = space.details.name,
+                    candidates = candidates,
+                    invited = invited,
+                    sending = busy,
+                    onDismiss = close,
+                    onConfirm = { targets -> spacesController.invite(space, targets) { close() } },
+                )
+            }
+        }
+
         ShellDialog.QuickSwitcher -> QuickSwitcher(
             items = items,
             onOpen = {
@@ -102,7 +224,27 @@ fun ShellOverlays(
         ShellDialog.EditProfile -> if (local == null) {
             LaunchedEffect(dialog) { close() }
         } else {
-            ProfileEditorModal(local, onDismiss = close)
+            ProfileEditorModal(session, runtime, local, onDismiss = close)
+        }
+
+        is ShellDialog.UserProfile -> {
+            val account = accounts.firstOrNull { it.accountId == dialog.accountId }
+            if (account == null) {
+                LaunchedEffect(dialog) { close() }
+            } else {
+                val roles = remember(spaces, dialog) {
+                    val details = spaces.firstOrNull { it.details.spaceId == dialog.spaceId }?.details
+                    val held = details?.members?.firstOrNull { it.accountId == dialog.accountId }?.roles.orEmpty()
+                    details?.let { SpaceRoles.held(held, SpaceRoles.custom(it)) }.orEmpty()
+                }
+                UserProfileModal(
+                    account = account,
+                    roles = roles,
+                    isLocal = account.accountId == local?.accountId,
+                    onEdit = { onDialog(ShellDialog.EditProfile) },
+                    onDismiss = close,
+                )
+            }
         }
 
         ShellDialog.Sponsor -> SponsorDialog(runtime = runtime, session = session, onDismiss = close)

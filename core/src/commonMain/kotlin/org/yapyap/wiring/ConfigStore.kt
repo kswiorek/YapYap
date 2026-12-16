@@ -67,6 +67,10 @@ internal class ConfigStore(
     private val _fileLimits = MutableStateFlow(fileLimitsFor(_transportLimits.value))
     val fileLimits: StateFlow<FileLimits> = _fileLimits.asStateFlow()
 
+    /** The router's small-file boundary, which the orchestrator reads from here and never from [RouterConfig]. */
+    private val _smallFileMaxBytes = MutableStateFlow(RuntimeConfig().router.smallFileMaxBytes)
+    val smallFileMaxBytes: StateFlow<Long> = _smallFileMaxBytes.asStateFlow()
+
     private val _userOverrides = MutableStateFlow<Overrides>(emptyMap())
     private val _networkOverrides = MutableStateFlow<Overrides>(emptyMap())
 
@@ -159,6 +163,7 @@ internal class ConfigStore(
         _cryptoLimits.value = limits.crypto
         _transportLimits.value = limits.transport
         _fileLimits.value = fileLimitsFor(limits.transport)
+        _smallFileMaxBytes.value = effective.router.smallFileMaxBytes
     }
 
     private fun readText(file: Path): String? {

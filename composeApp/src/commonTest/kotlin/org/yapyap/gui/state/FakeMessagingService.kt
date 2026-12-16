@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import org.yapyap.orchestrator.runtime.message.IncomingMessageEvent
+import org.yapyap.orchestrator.runtime.message.MarkResult
 import org.yapyap.orchestrator.runtime.message.Message
 import org.yapyap.orchestrator.runtime.message.MessageDelivery
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
@@ -41,6 +42,8 @@ class FakeMessagingService : MessagingService {
     override val maxThreadNameChars = 100
     val incoming = MutableSharedFlow<IncomingMessageEvent>(extraBufferCapacity = 16)
     override val incomingMessageEvents: Flow<IncomingMessageEvent> = incoming
+    val pinChanges = MutableSharedFlow<RoomId>(extraBufferCapacity = 16)
+    override val pinsChanged: Flow<RoomId> = pinChanges
     override val typingState: StateFlow<Map<RoomId, Set<AccountId>>> = MutableStateFlow(emptyMap())
     override val deliveryUpdates: Flow<MessageDelivery> = emptyFlow()
 
@@ -61,6 +64,34 @@ class FakeMessagingService : MessagingService {
 
     /** How many times [getMessage] was called. */
     var messageReads = 0
+
+    /** One call of [react] or [pin]; a pin has no [key]. */
+    data class MarkCall(val target: MessageId, val key: String?, val add: Boolean)
+
+    /** Every [react] and [pin] call, in order. */
+    val markCalls = mutableListOf<MarkCall>()
+
+    /** What [react] and [pin] answer. */
+    var markResult: MarkResult = MarkResult.Done
+
+    /** What [pinned] lists; [pinnedReads] counts its calls. */
+    var pinnedItems: List<MessageDisplayItem> = emptyList()
+    var pinnedReads = 0
+
+    override suspend fun react(roomId: RoomId, target: MessageId, key: String, add: Boolean): MarkResult {
+        markCalls += MarkCall(target, key, add)
+        return markResult
+    }
+
+    override suspend fun pin(roomId: RoomId, target: MessageId, add: Boolean): MarkResult {
+        markCalls += MarkCall(target, null, add)
+        return markResult
+    }
+
+    override suspend fun pinned(roomId: RoomId): List<MessageDisplayItem> {
+        pinnedReads++
+        return pinnedItems
+    }
 
     override suspend fun getMessage(messageId: MessageId): MessageDisplayItem? {
         messageReads++

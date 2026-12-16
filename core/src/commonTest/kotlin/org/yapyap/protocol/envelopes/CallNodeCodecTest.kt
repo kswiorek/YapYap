@@ -66,14 +66,6 @@ class CallNodeCodecTest {
     }
 
     @Test
-    fun call_decode_unknownBodyVersion_fails() {
-        val node = call(CallChange.JOINED, false)
-        val bytes = node.encodeNode(bodyVersion = 2, body = node.bodyBytes())
-
-        assertFailsWith<IllegalArgumentException> { DagPayload.decode(bytes) }
-    }
-
-    @Test
     fun call_signedBytes_ofDecodedNode_equalsReceivedPrefix() {
         for (change in CallChange.entries) {
             for (boundary in listOf(false, true)) {

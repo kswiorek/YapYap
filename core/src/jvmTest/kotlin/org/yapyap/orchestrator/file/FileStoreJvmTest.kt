@@ -1,26 +1,50 @@
 package org.yapyap.orchestrator.file
 
-import kotlinx.coroutines.*
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.IOException
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemTemporaryDirectory
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
+import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.file.io.AppendHandle
 import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.orchestrator.file.io.JvmFileAccess
 import org.yapyap.orchestrator.file.io.PositionedHandle
+import org.yapyap.orchestrator.metadata.MetadataSubject
+import org.yapyap.orchestrator.metadata.StoredMediaRef
+import org.yapyap.orchestrator.store.DefaultMessageRepository
+import org.yapyap.orchestrator.store.DefaultMetadataRepository
+import org.yapyap.persistence.FixtureAccountId
+import org.yapyap.persistence.FixtureDevicePeerId
 import org.yapyap.persistence.openMemoryDatabase
+import org.yapyap.persistence.seedRoom
 import org.yapyap.protocol.FileId
+import org.yapyap.protocol.MessageId
+import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.blockSizeFor
+import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.MediaRef
 import org.yapyap.routing.file.port.FileManifest
 import org.yapyap.routing.file.port.PlaintextRead
 import org.yapyap.testfixtures.TestFileIds
+import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.testfixtures.importHeld
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.RandomAccessFile
-import kotlin.test.*
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -686,6 +710,87 @@ class FileStoreJvmTest {
         assertTrue(kept.fileId.value in names, "a referenced copy survives")
         assertFalse(orphan.value in names, "a descriptor-less copy is deleted")
         assertTrue("kept.bin" in names, "a name the store never writes is not the sweep's business")
+    }
+
+    @Test
+    fun unreferenced_keepsDescriptorNamedOnlyByMediaRef() = runTest {
+        val db = openMemoryDatabase().database
+        val work = tempDir("yapyap-store-media")
+        val descriptors = DefaultFileDescriptorStore(db)
+        val store = DefaultFileStore(descriptors, crypto, files, Path(work.toString(), "store"), TickClock())
+        val avatar = store.importHeld(
+            FileSource.LocalPath(writeSource(work, "avatar.bin", ByteArray(10) { 1 })),
+            "avatar.bin",
+            null,
+            keepCopy = true,
+        )
+        val loose = store.importHeld(
+            FileSource.LocalPath(writeSource(work, "loose.bin", ByteArray(10) { 2 })),
+            "loose.bin",
+            null,
+            keepCopy = true,
+        )
+        val account = MetadataSubject.Account(FixtureAccountId)
+        DefaultMetadataRepository(db).replace(
+            subject = account,
+            scopeRoom = RoomId.GLOBAL,
+            entries = emptyList(),
+            media = listOf(
+                StoredMediaRef(account, RoomId.GLOBAL, "avatar", MediaRef(avatar.fileId, "image/png", 10L, null)),
+            ),
+        )
+
+        assertEquals(listOf(loose.fileId), descriptors.unreferenced().map { it.fileId })
+        assertTrue(descriptors.isReferenced(avatar.fileId))
+        assertFalse(descriptors.isReferenced(loose.fileId))
+    }
+
+    @Test
+    fun isReferenced_trueForMessageAttachment_falseForLooseFile() = runTest {
+        val db = openMemoryDatabase().database
+        val work = tempDir("yapyap-store-attached")
+        val descriptors = DefaultFileDescriptorStore(db)
+        val store = DefaultFileStore(descriptors, crypto, files, Path(work.toString(), "store"), TickClock())
+        val attached = store.importHeld(
+            FileSource.LocalPath(writeSource(work, "attached.bin", ByteArray(10) { 1 })),
+            "attached.bin",
+            null,
+            keepCopy = true,
+        )
+        val loose = store.importHeld(
+            FileSource.LocalPath(writeSource(work, "loose.bin", ByteArray(10) { 2 })),
+            "loose.bin",
+            null,
+            keepCopy = true,
+        )
+        val room = RoomId(Uuid.random())
+        seedRoom(db, room)
+        DefaultMessageRepository(db).insert(
+            DagPayload.Text(
+                messageId = MessageId(Uuid.random()),
+                roomId = room,
+                senderAccountId = FixtureAccountId,
+                authorDeviceId = FixtureDevicePeerId,
+                prevIds = emptyList(),
+                createdAt = epochSeconds(1L),
+                text = "see attached",
+                attachments = listOf(
+                    DagPayload.Attachment(
+                        fileId = attached.fileId,
+                        fileName = "attached.bin",
+                        mimeType = null,
+                        totalBytes = 10L,
+                    ),
+                ),
+            ),
+            isOrphaned = false,
+            ancestryComplete = true,
+            verificationState = VerificationState.VERIFIED,
+        )
+
+        assertTrue(descriptors.isReferenced(attached.fileId))
+        assertFalse(descriptors.isReferenced(loose.fileId))
+        assertEquals(listOf(loose.fileId), descriptors.unreferenced().map { it.fileId })
     }
 
     private suspend fun manifestFor(bytes: ByteArray, blockSize: Int, fileName: String): FileManifest {

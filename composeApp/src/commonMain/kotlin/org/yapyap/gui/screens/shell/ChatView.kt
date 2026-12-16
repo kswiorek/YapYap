@@ -55,8 +55,10 @@ import org.yapyap.gui.platform.fileDropTarget
 import org.yapyap.gui.prefs.ChatPrefs
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.gui.state.ChatController
+import org.yapyap.gui.state.MarkController
 import org.yapyap.gui.state.PendingState
 import org.yapyap.gui.state.QuoteCache
+import org.yapyap.gui.state.RoomAccess
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
@@ -68,6 +70,7 @@ import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.chat_dismiss
 import yapyap.composeapp.generated.resources.chat_empty_body
 import yapyap.composeapp.generated.resources.chat_jump_to_present
+import yapyap.composeapp.generated.resources.chat_newer_content
 import yapyap.composeapp.generated.resources.chat_not_sent
 import yapyap.composeapp.generated.resources.chat_retry
 import yapyap.composeapp.generated.resources.chat_sending
@@ -87,6 +90,8 @@ fun ChatView(
     title: String,
     localId: AccountId?,
     names: Map<AccountId, String>,
+    /** The name colours the roles of a space give their holders; empty outside a space. */
+    nameColours: Map<AccountId, Color>,
     availability: Map<AccountId, AvailabilityLabel>,
     maxBytes: Int,
     keepCopyMaxBytes: Long,
@@ -97,9 +102,14 @@ fun ChatView(
     onOpenPinned: () -> Unit,
     onOpenMembers: () -> Unit,
     onOpenSearch: () -> Unit,
-    onLeave: () -> Unit,
+    /** Leaves the room; null where it cannot be left (a room of a space). */
+    onLeave: (() -> Unit)?,
     onCloseView: () -> Unit,
     onMarkRead: () -> Unit,
+    /** Publishes the room's reactions and pins. */
+    marks: MarkController,
+    /** What the local account may do here: the composer, reactions and pins follow it. */
+    access: RoomAccess,
     persistDraft: (String) -> Unit,
     initialDraft: String,
     modifier: Modifier = Modifier,
@@ -127,6 +137,8 @@ fun ChatView(
     callLines: Boolean = false,
     /** Whether the room has a call right now: its last logged call is still going. */
     callLive: Boolean = false,
+    /** Whether the room holds content only a newer app version can read. */
+    newerContent: Boolean = false,
 ) {
     val colors = yapColors
     val scope = rememberCoroutineScope()
@@ -159,7 +171,8 @@ fun ChatView(
         runGuarded { listState.scrollToItem(maxOf(0, listState.layoutInfo.totalItemsCount - 1)) }
     }
 
-    LaunchedEffect(ui.items.size, ui.pending.size, ui.sends.size, atPresent) {
+    // Keyed on the end of the list: a page of older messages prepended by loadOlder must not pull the view down.
+    LaunchedEffect(ui.items.lastOrNull()?.messageId, ui.pending.size, ui.sends.size, atPresent) {
         val anything = ui.items.isNotEmpty() || ui.pending.isNotEmpty() || ui.sends.isNotEmpty()
         if (pinnedToBottom && atPresent && ui.scrollTarget == null && anything) scrollToEnd()
         onMarkRead()
@@ -204,14 +217,19 @@ fun ChatView(
 
     var replyTarget by remember(roomId) { mutableStateOf<ReplyTarget?>(null) }
     val quoteOf = rememberQuoteOf(quotes, ui.items)
-    val messageContext =
-        remember(names, availability, localId, roomNames, chatPrefs.timestamps24h, quoteOf, ui.highlighted, calls) {
-            MessageContext(
-                names, availability, localId, roomNames, chatPrefs.timestamps24h, quoteOf,
-                flashed = ui.highlighted,
-                calls = calls,
-            )
-        }
+    val messageContext = remember(
+        names, nameColours, availability, localId, roomNames, chatPrefs.timestamps24h, quoteOf, ui.highlighted, calls,
+        marks, access,
+    ) {
+        MessageContext(
+            names, availability, localId, roomNames, chatPrefs.timestamps24h, quoteOf,
+            nameColours = nameColours,
+            flashed = ui.highlighted,
+            calls = calls,
+            marks = marks,
+            access = access,
+        )
+    }
     val messageCallbacks = remember(onAuthorClick, onRoomRef, onError, onNotice, onOpenThread, controller) {
         MessageCallbacks(
             onAuthorClick = onAuthorClick,
@@ -232,7 +250,10 @@ fun ChatView(
 
     Box(
         modifier.fillMaxSize()
-            .fileDropTarget(onHover = { dropHovered = it }, onDrop = { controller.attach(it, keepCopyMaxBytes) }),
+            .fileDropTarget(
+                onHover = { dropHovered = it && access.canWrite },
+                onDrop = { if (access.canWrite) controller.attach(it, keepCopyMaxBytes) },
+            ),
     ) {
         MessagePane(
             rows = rows,
@@ -259,6 +280,7 @@ fun ChatView(
                         onStartCall = onStartCall,
                     )
                     callStrip?.invoke()
+                    if (newerContent) NewerContentNotice()
                 }
             },
             empty = if (rows.isEmpty() && ui.pending.isEmpty() && ui.sends.isEmpty()) ({ EmptyRoom(title) }) else null,
@@ -301,38 +323,46 @@ fun ChatView(
                 ui.openError?.let { ErrorLine(it) }
                 ui.sendError?.let { ErrorLine(it, onDismiss = controller::dismissSendError) }
                 TypingIndicator(ui.typingNames)
-                if (ui.tray.isNotEmpty()) {
-                    AttachTray(
-                        ui.tray,
-                        onKeepCopyChange = controller::setKeepCopy,
-                        onRemove = controller::removeAttached,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                if (access.canWrite) {
+                    if (ui.tray.isNotEmpty()) {
+                        AttachTray(
+                            ui.tray,
+                            onKeepCopyChange = controller::setKeepCopy,
+                            onRemove = controller::removeAttached,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                        )
+                    }
+                    ChatComposer(
+                        value = composer,
+                        onValueChange = {
+                            composer = it
+                            controller.onComposerTyped()
+                        },
+                        title = title,
+                        maxBytes = maxBytes,
+                        showCharCount = chatPrefs.showCharCount,
+                        sendWithEnter = chatPrefs.sendWithEnter,
+                        onSend = {
+                            val sent = composer
+                            controller.send(sent, maxBytes, replyTarget?.messageId) {
+                                if (composer == sent) composer = ""
+                                replyTarget = null
+                            }
+                        },
+                        reply = replyTarget,
+                        onCancelReply = { replyTarget = null },
+                        onAttach = { controller.attachFromPicker(keepCopyMaxBytes) },
+                        members = mentionMembers,
+                        rooms = roomRefs,
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, bottom = 12.dp, top = 4.dp),
+                    )
+                } else {
+                    ReadOnlyNotice(
+                        archived = access.archived,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp, top = 4.dp),
                     )
                 }
-                ChatComposer(
-                    value = composer,
-                    onValueChange = {
-                        composer = it
-                        controller.onComposerTyped()
-                    },
-                    title = title,
-                    maxBytes = maxBytes,
-                    showCharCount = chatPrefs.showCharCount,
-                    sendWithEnter = chatPrefs.sendWithEnter,
-                    onSend = {
-                        val sent = composer
-                        controller.send(sent, maxBytes, replyTarget?.messageId) {
-                            if (composer == sent) composer = ""
-                            replyTarget = null
-                        }
-                    },
-                    reply = replyTarget,
-                    onCancelReply = { replyTarget = null },
-                    onAttach = { controller.attachFromPicker(keepCopyMaxBytes) },
-                    members = mentionMembers,
-                    rooms = roomRefs,
-                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp, top = 4.dp),
-                )
             },
             modifier = Modifier.fillMaxSize(),
         )
@@ -408,6 +438,16 @@ private fun TypingIndicator(names: List<String>) {
             )
         }
     }
+}
+
+@Composable
+private fun NewerContentNotice() {
+    BasicText(
+        stringResource(Res.string.chat_newer_content),
+        style = yapType.bodyXs.copy(color = yapColors.warning),
+        modifier = Modifier.fillMaxWidth().background(yapColors.bgSurfaceHigh)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    )
 }
 
 @Composable

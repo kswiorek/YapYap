@@ -55,6 +55,7 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.ContextMenuItem
+import org.yapyap.gui.components.PAGE_CONTENT_WIDTH
 import org.yapyap.gui.components.PaneTitle
 import org.yapyap.gui.components.SettingsRow
 import org.yapyap.gui.components.StreamFrameRateChips
@@ -326,7 +327,7 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
         stringResource(Res.string.settings_voice_upload_limit),
         stringResource(Res.string.settings_voice_upload_desc),
     ) {
-        val limits = buildList<Pair<String, Int?>> {
+        val limits = buildList {
             add(stringResource(Res.string.settings_voice_upload_none) to null)
             listOf(2, 4, 8, 16).forEach { mbps -> add(stringResource(Res.string.settings_voice_upload_mbps, mbps) to mbps) }
         }
@@ -542,7 +543,7 @@ private fun CameraTestSection(session: YapSession, runtime: OrchestratorRuntime,
         Box(
             Modifier.padding(top = 8.dp)
                 .fillMaxWidth()
-                .widthIn(max = 480.dp)
+                .widthIn(max = PAGE_CONTENT_WIDTH)
                 .aspectRatio(16f / 9f)
                 .clip(RoundedCornerShape(YapRadius.md))
                 .background(Color.Black),

@@ -19,6 +19,8 @@ import androidx.compose.ui.unit.dp
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.gui.state.MarkController
+import org.yapyap.gui.state.RoomAccess
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
@@ -47,12 +49,18 @@ internal class MessageContext(
     val timestamps24h: Boolean,
     val quoteOf: (MessageId) -> Quote,
     val surface: MessageSurface = MessageSurface.Chat,
+    /** The colour a space's roles give an author's name; authors without one keep the default. */
+    val nameColours: Map<AccountId, Color> = emptyMap(),
     /** The words of the search whose result is drawn; marked in the text and file names. */
     val highlight: SearchTerms? = null,
     /** The message a jump just landed on: its row is tinted until the owner clears it. */
     val flashed: MessageId? = null,
     /** The room's calls, keyed by the call log node that opened each (empty where none are shown). */
     val calls: Map<MessageId, CallLogSummary> = emptyMap(),
+    /** Publishes the user's reactions and pins; null where a surface offers neither. */
+    val marks: MarkController? = null,
+    /** What the local account may do in this room; the actions a surface offers follow it. */
+    val access: RoomAccess = RoomAccess.NONE_SELECTED,
 )
 
 /** What a message can ask of the view around it; the callbacks a surface does not offer an action for keep their no-op defaults. */

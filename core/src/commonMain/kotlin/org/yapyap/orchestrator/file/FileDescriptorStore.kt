@@ -50,8 +50,17 @@ internal interface FileDescriptorReader {
     /** Every DELETED descriptor: the receive engine repairs their leftover rows and bytes. */
     suspend fun deleted(): List<FileDescriptor>
 
-    /** Descriptors no message references: a crash between import and append (startup pass). */
+    /**
+     * Descriptors nothing references: no message attachment and no profile media ref (see [isReferenced]).
+     * A crash between import and append leaves these (startup pass); superseded profile media is collected here too.
+     */
     suspend fun unreferenced(): List<FileDescriptor>
+
+    /**
+     * A file is referenced iff a `message_attachments` row or a `media_refs` row names it. Only unreferenced
+     * descriptors are deleted by the startup pass; a file is never deleted while anything names it.
+     */
+    suspend fun isReferenced(fileId: FileId): Boolean
 
     /** Every descriptor but the DELETED markers (HELD and SOURCE_LOST), newest first. */
     suspend fun stored(): List<FileDescriptor>
@@ -119,6 +128,10 @@ internal class DefaultFileDescriptorStore(
 
     override suspend fun unreferenced(): List<FileDescriptor> = withContext(dbDispatcher) {
         queries.selectUnreferencedFileDescriptors().executeAsList().map { it.toDescriptor() }
+    }
+
+    override suspend fun isReferenced(fileId: FileId): Boolean = withContext(dbDispatcher) {
+        queries.selectFileIsReferenced(fileId).executeAsOne()
     }
 
     override suspend fun stored(): List<FileDescriptor> = withContext(dbDispatcher) {

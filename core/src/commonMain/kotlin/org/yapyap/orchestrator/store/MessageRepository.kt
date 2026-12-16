@@ -5,6 +5,7 @@ import kotlinx.coroutines.withContext
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.orchestrator.dag.MessageAuthorization
 import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.runtime.message.ThreadSummary
 import org.yapyap.persistence.MessageIdAdapter
@@ -12,11 +13,13 @@ import org.yapyap.persistence.Messages
 import org.yapyap.persistence.YapYapDatabase
 import org.yapyap.persistence.databaseDispatcher
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.DagPayloadType
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.MarkOp
 import kotlin.time.Instant
 
 /**
@@ -29,6 +32,19 @@ internal data class StoredMessage(
     val verificationState: VerificationState = VerificationState.VERIFIED,
     /** Transitively complete ancestry (every parent present and itself complete). */
     val ancestryComplete: Boolean = true,
+    /** The room fold's verdict on a PIN node; null = not judged (or not a pin). */
+    val authorization: MessageAuthorization? = null,
+)
+
+/**
+ * A renderable winning ADD on [target]: one author's reaction, or the pin ([key] `""`), whose [author] is the
+ * account whose pin node won.
+ */
+internal data class MessageMark(
+    val target: MessageId,
+    val type: DagPayloadType,
+    val key: String,
+    val author: AccountId,
 )
 
 /**
@@ -54,7 +70,10 @@ internal data class AttachmentOrigin(
 
 internal interface MessageRepository {
 
-    /** Insert a message; returns false if a row with the same message_id already exists (dedup). */
+    /**
+     * Insert a message and its parent edges (one row per `payload.prevIds` entry) in one transaction; returns
+     * false if a row with the same message_id already exists (dedup). A REACTION or PIN also recomputes its group.
+     */
     suspend fun insert(
         payload: DagPayload,
         isOrphaned: Boolean,
@@ -98,20 +117,19 @@ internal interface MessageRepository {
      */
     suspend fun isAncestorOrSelf(messageId: MessageId, of: MessageId): Boolean
 
-    suspend fun insertParent(messageId: MessageId, parentId: MessageId)
+    /**
+     * [messageId] and its ancestors over parent edges, without [excluding] and its ancestors (nothing is excluded
+     * for null), in no particular order. The nodes a member admitted at [messageId] lacks when it already holds
+     * everything up to [excluding].
+     */
+    suspend fun findAncestorClosure(messageId: MessageId, excluding: MessageId?): List<StoredMessage>
 
     /** Stored messages in [roomId] referencing [parentId] (used for the ancestry cascade). */
     suspend fun findChildrenInRoom(parentId: MessageId, roomId: RoomId): List<StoredMessage>
 
-    suspend fun findMessagesInRoomPageDesc(
-        roomId: RoomId,
-        limit: Int,
-        cursor: MessageCursor?
-    ): List<StoredMessage>
-
     /**
      * Renderable room page (docs/room events.md §3): the removal-boundary display
-     * policy, enforced in SQL — `findMessagesInRoomPageDesc` filtered to rows the
+     * policy, enforced in SQL — the room's rows the
      * GUI may show (ACTIVE authors; REMOVED authors only inside their removal
      * node's ancestor closure). Hidden rows never leave the DB, so window pages
      * and previews built on this have no holes and the GUI applies no policy.
@@ -180,6 +198,9 @@ internal interface MessageRepository {
 
     suspend fun findAllInRoom(roomId: RoomId): List<StoredMessage>
 
+    /** The room events [sender] authored in [roomId], in no particular order. */
+    suspend fun findRoomEventsBySender(roomId: RoomId, sender: AccountId): List<StoredMessage>
+
     /**
      * Fold input rows (docs/room events.md §4): `VERIFIED` ∧ `ancestry_complete`,
      * all payload types. Ancestor-closed, so the room fold builds order/closures
@@ -192,17 +213,35 @@ internal interface MessageRepository {
 
     suspend fun updateOrphanedFlag(messageId: MessageId, isOrphaned: Boolean)
 
-    /** Mark a stored message's ancestry transitively complete/incomplete. */
+    /** Mark a stored message's ancestry transitively complete/incomplete (recomputes a mark's group). */
     suspend fun updateAncestryComplete(messageId: MessageId, complete: Boolean)
 
-    /** Transition a stored message between verification states (e.g. PENDING -> VERIFIED/REJECTED). */
+    /**
+     * Transition a stored message between verification states (e.g. PENDING -> VERIFIED/REJECTED); a mark's
+     * group is recomputed.
+     */
     suspend fun updateVerificationState(messageId: MessageId, state: VerificationState)
+
+    /**
+     * The winning, renderable ADDs of reactions and pins on [targets] in [roomId], in the order their winning
+     * nodes were created. A pin counts only when judged VALID.
+     */
+    suspend fun marksOf(roomId: RoomId, targets: Collection<MessageId>): List<MessageMark>
+
+    /** The renderable messages of [roomId] that a renderable winning pin ADD points at, oldest pin first. */
+    suspend fun pinnedMessages(roomId: RoomId): List<StoredMessage>
 
     /** Messages waiting on identity state for [deviceId] (used to re-verify once the device is known). */
     suspend fun findPendingByAuthor(deviceId: PeerId): List<StoredMessage>
 
     /** All messages in the holding-tank state, useful for a boot-time re-verification sweep. */
     suspend fun findAllPending(): List<StoredMessage>
+
+    /** Every UNSUPPORTED message outside GLOBAL (the engine's verdicts), for the boot sweep after an upgrade. */
+    suspend fun findAllUnsupportedInRooms(): List<StoredMessage>
+
+    /** True while [roomId] holds a node this version cannot read (UNSUPPORTED). */
+    suspend fun hasUnsupported(roomId: RoomId): Boolean
 }
 
 internal class DefaultMessageRepository(
@@ -219,26 +258,30 @@ internal class DefaultMessageRepository(
     ): Boolean = withContext(dbDispatcher) {
         val projection = MessageProjection.of(payload)
         queries.transactionWithResult {
-            queries.insertMessage(
-                message_id = payload.messageId,
-                room_id = payload.roomId,
-                sender_account_id = payload.senderAccountId,
-                author_device_id = payload.authorDeviceId,
-                verification_state = verificationState,
-                created_at_epoch_seconds = payload.createdAt,
-                payload_type = payload.payloadType,
-                message_payload = payload.encode(),
-                is_orphaned = isOrphaned,
-                ancestry_complete = ancestryComplete,
-                reply_to = projection.replyTo,
-                thread_root = projection.threadRoot,
-                thread_name = projection.threadName,
-                decode_state = projection.decodeState,
-                projection_version = CURRENT_PROJECTION_VERSION.toLong(),
-                body_text = projection.bodyText,
-            )
-            val inserted = queries.selectMessageById(payload.messageId).executeAsOneOrNull() != null
+            val inserted = queries.selectMessageById(payload.messageId).executeAsOneOrNull() == null
             if (inserted) {
+                queries.insertMessage(
+                    message_id = payload.messageId,
+                    room_id = payload.roomId,
+                    sender_account_id = payload.senderAccountId,
+                    author_device_id = payload.authorDeviceId,
+                    verification_state = verificationState,
+                    created_at_epoch_seconds = payload.createdAt,
+                    payload_type = payload.payloadType,
+                    message_payload = payload.encode(),
+                    is_orphaned = isOrphaned,
+                    ancestry_complete = ancestryComplete,
+                    reply_to = projection.replyTo,
+                    thread_root = projection.threadRoot,
+                    thread_name = projection.threadName,
+                    decode_state = projection.decodeState,
+                    projection_version = CURRENT_PROJECTION_VERSION.toLong(),
+                    body_text = projection.bodyText,
+                    mark_target = projection.markTarget,
+                    mark_key = projection.markKey,
+                )
+                payload.prevIds.forEach { queries.insertMessageParent(message_id = payload.messageId, parent_id = it) }
+                recomputeMarkGroupOf(payload.messageId)
                 insertAttachmentRows(payload.messageId, projection.attachments)
                 insertSearchRow(payload.messageId, projection)
                 AppLog.debug(
@@ -318,12 +361,15 @@ internal class DefaultMessageRepository(
                 for (payload in payloads) {
                     val projection = MessageProjection.of(payload)
                     queries.updateProjection(
+                        payload_type = payload.payloadType,
                         decode_state = projection.decodeState,
                         projection_version = CURRENT_PROJECTION_VERSION.toLong(),
                         body_text = projection.bodyText,
                         reply_to = projection.replyTo,
                         thread_root = projection.threadRoot,
                         thread_name = projection.threadName,
+                        mark_target = projection.markTarget,
+                        mark_key = projection.markKey,
                         message_id = payload.messageId,
                     )
                     queries.deleteMessageAttachments(payload.messageId)
@@ -411,40 +457,19 @@ internal class DefaultMessageRepository(
         }
     }
 
-    override suspend fun insertParent(messageId: MessageId, parentId: MessageId) {
+    override suspend fun findAncestorClosure(messageId: MessageId, excluding: MessageId?): List<StoredMessage> =
         withContext(dbDispatcher) {
-            queries.insertMessageParent(message_id = messageId, parent_id = parentId)
+            queries.selectAncestorClosure(messageId, excluding).executeAsList().map { it.toRow() }
         }
-    }
 
     override suspend fun findChildrenInRoom(parentId: MessageId, roomId: RoomId): List<StoredMessage> =
         withContext(dbDispatcher) {
             queries.selectChildrenInRoom(parentId, roomId).executeAsList().map { it.toRow() }
         }
 
-    override suspend fun findMessagesInRoomPageDesc(
-        roomId: RoomId,
-        limit: Int,
-        cursor: MessageCursor?
-    ): List<StoredMessage> =
+    override suspend fun findRoomEventsBySender(roomId: RoomId, sender: AccountId): List<StoredMessage> =
         withContext(dbDispatcher) {
-            val rows = queries.selectMessagesInRoomPageDesc(
-                roomId = roomId,
-                cursorCreated = cursor?.createdAt,
-                cursorMessageId = cursor?.messageId,
-                limit = limit.toLong(),
-            ).executeAsList().map { it.toRow() }
-            AppLog.debug(
-                component = LogComponent.DATABASE,
-                event = LogEvent.MESSAGE_ROOM_QUERIED,
-                message = "Fetched message page from room",
-                fields = mapOf(
-                    "roomId" to roomId,
-                    "limit" to limit,
-                    "resultCount" to rows.size,
-                ),
-            )
-            rows
+            queries.selectRoomEventsBySender(roomId, sender).executeAsList().map { it.toRow() }
         }
 
     override suspend fun findAllInRoom(roomId: RoomId): List<StoredMessage> =
@@ -614,7 +639,10 @@ internal class DefaultMessageRepository(
 
     override suspend fun updateVerificationState(messageId: MessageId, state: VerificationState) {
         withContext(dbDispatcher) {
-            queries.updateMessageVerificationState(state, messageId)
+            queries.transaction {
+                queries.updateMessageVerificationState(state, messageId)
+                recomputeMarkGroupOf(messageId)
+            }
             AppLog.debug(
                 component = LogComponent.DATABASE,
                 event = LogEvent.MESSAGE_VERIFICATION_STATE_UPDATED,
@@ -637,9 +665,22 @@ internal class DefaultMessageRepository(
             queries.selectAllPending().executeAsList().map { it.toRow() }
         }
 
+    override suspend fun findAllUnsupportedInRooms(): List<StoredMessage> =
+        withContext(dbDispatcher) {
+            queries.selectAllUnsupportedInRooms(RoomId.GLOBAL).executeAsList().map { it.toRow() }
+        }
+
+    override suspend fun hasUnsupported(roomId: RoomId): Boolean =
+        withContext(dbDispatcher) {
+            queries.selectHasUnsupportedInRoom(roomId).executeAsOne()
+        }
+
     override suspend fun updateAncestryComplete(messageId: MessageId, complete: Boolean) {
         withContext(dbDispatcher) {
-            queries.updateMessageAncestryComplete(complete, messageId)
+            queries.transaction {
+                queries.updateMessageAncestryComplete(complete, messageId)
+                recomputeMarkGroupOf(messageId)
+            }
             AppLog.debug(
                 component = LogComponent.DATABASE,
                 event = LogEvent.MESSAGE_ORPHAN_FLAG_UPDATED,
@@ -651,6 +692,84 @@ internal class DefaultMessageRepository(
             )
         }
     }
+
+    /**
+     * The room fold's pin verdicts: sets [value] on exactly the given rows, then recomputes their reaction/pin
+     * groups. Callers pass only the rows whose value changed. Runs on the calling database thread, joining the
+     * caller's transaction.
+     */
+    fun updateAuthorizationNow(messageIds: Collection<MessageId>, value: MessageAuthorization) {
+        if (messageIds.isEmpty()) return
+        queries.transaction {
+            queries.updateMessageAuthorization(value, messageIds)
+            messageIds.forEach { recomputeMarkGroupOf(it) }
+        }
+    }
+
+    override suspend fun marksOf(roomId: RoomId, targets: Collection<MessageId>): List<MessageMark> {
+        if (targets.isEmpty()) return emptyList()
+        return withContext(dbDispatcher) {
+            queries.selectMarksForTargets(roomId, targets).executeAsList().map { row ->
+                MessageMark(row.target_id, row.payload_type, row.mark_key, row.author_account_id)
+            }
+        }
+    }
+
+    override suspend fun pinnedMessages(roomId: RoomId): List<StoredMessage> =
+        withContext(dbDispatcher) {
+            queries.selectPinned(roomId).executeAsList().map { it.toRow() }
+        }
+
+    override suspend fun rebuildMarks() {
+        withContext(dbDispatcher) {
+            queries.transaction {
+                queries.deleteAllMessageReactions()
+                queries.selectAllMarkGroupKeys().executeAsList()
+                    .mapNotNull {
+                        markGroupOf(
+                            it.room_id,
+                            it.sender_account_id,
+                            it.payload_type,
+                            it.mark_target,
+                            it.mark_key
+                        )
+                    }
+                    .distinct()
+                    .forEach { recomputeMarkGroup(it) }
+            }
+        }
+    }
+
+    private fun recomputeMarkGroupOf(messageId: MessageId) {
+        val key = queries.selectMarkGroupKey(messageId).executeAsOneOrNull() ?: return
+        markGroupOf(key.room_id, key.sender_account_id, key.payload_type, key.mark_target, key.mark_key)
+            ?.let { recomputeMarkGroup(it) }
+    }
+
+    /**
+     * Re-derives one group's winner (docs/spaces/spaces.md I21): among the group's nodes that are no strict
+     * ancestor of another, the highest [MessageId]. The whole group is read every time because an incremental
+     * compare could take an orphan for concurrent.
+     */
+    private fun recomputeMarkGroup(group: MarkGroup) {
+        queries.deleteMessageReaction(group.roomId, group.target, group.type, group.key, group.author)
+        val winner = queries.selectMarkGroupWinner(group.roomId, group.author, group.type, group.target, group.key)
+            .executeAsOneOrNull() ?: return
+        queries.upsertMessageReaction(
+            room_id = group.roomId,
+            target_id = group.target,
+            payload_type = group.type,
+            mark_key = group.key,
+            author_account_id = winner.sender_account_id,
+            winner_node_id = winner.message_id,
+            op = markOpOf(DagPayload.decode(winner.message_payload)),
+        )
+    }
+
+    private fun markOpOf(payload: DagPayload): MarkOp =
+        checkNotNull((payload as? DagPayload.Reaction)?.op ?: (payload as? DagPayload.Pin)?.op) {
+            "a mark group row decoded to ${payload.payloadType}"
+        }
 
     private fun Messages.toRow(): StoredMessage {
         val payload = runCatching { DagPayload.decode(this.message_payload) }.getOrElse { error ->
@@ -672,6 +791,28 @@ internal class DefaultMessageRepository(
             isOrphaned = this.is_orphaned,
             verificationState = this.verification_state,
             ancestryComplete = this.ancestry_complete,
+            authorization = this.authorization,
         )
     }
+}
+
+/** One I21 convergence group: a REACTION group is one [author]'s; a PIN group (null [author]) spans every author. */
+private data class MarkGroup(
+    val roomId: RoomId,
+    val author: AccountId?,
+    val type: DagPayloadType,
+    val target: MessageId,
+    val key: String,
+)
+
+private fun markGroupOf(
+    roomId: RoomId,
+    sender: AccountId,
+    type: DagPayloadType,
+    target: MessageId?,
+    key: String?,
+): MarkGroup? {
+    if (target == null || key == null) return null
+    val author = if (type == DagPayloadType.PIN) null else sender
+    return MarkGroup(roomId, author, type, target, key)
 }

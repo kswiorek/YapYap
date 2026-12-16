@@ -1,6 +1,7 @@
 package org.yapyap.gui.media
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -9,6 +10,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -43,7 +45,7 @@ actual fun AnimatedImage(
  * Plays the image [read] returns, keyed by [key]. Skia decodes it one frame at a time into one
  * working bitmap, so memory stays at one frame whatever the length. A frame that builds on the one
  * before it is drawn over it; anything else lets Skia rebuild what it needs. A single-frame image
- * is simply shown.
+ * is simply shown. The first frame's size is kept in [decodedImageSize] under [key].
  */
 @Composable
 internal fun SkiaAnimation(
@@ -87,6 +89,7 @@ internal fun SkiaAnimation(
                 if (frame == null) currentOnError()
                 return@LaunchedEffect
             }
+            if (frame == null) keepDecodedImageSize(key, Size(decoded.width.toFloat(), decoded.height.toFloat()))
             frame = decoded
             if (codec.frameCount == 1) return@LaunchedEffect
             delay(durations[index].toLong())
@@ -95,7 +98,10 @@ internal fun SkiaAnimation(
             if (index == 0) previous = -1
         }
     }
-    frame?.let { Image(it, contentDescription, modifier, contentScale = contentScale) }
+    // The box is laid out before the first frame decodes, so a size the caller reserved holds meanwhile.
+    Box(modifier, propagateMinConstraints = true) {
+        frame?.let { Image(it, contentDescription, contentScale = contentScale) }
+    }
 }
 
 private fun readSource(source: FileSource): ByteArray? = when (source) {

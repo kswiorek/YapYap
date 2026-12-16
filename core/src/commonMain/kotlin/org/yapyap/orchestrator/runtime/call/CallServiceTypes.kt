@@ -117,6 +117,6 @@ public enum class JoinRefusal {
     /** The local account is not an active member of the room. */
     NOT_MEMBER,
 
-    /** The room is not known here, or is not one that holds calls. */
+    /** The room is not known here, or holds no calls: a space's text channels, and rooms of other types. */
     ROOM_GONE,
 }

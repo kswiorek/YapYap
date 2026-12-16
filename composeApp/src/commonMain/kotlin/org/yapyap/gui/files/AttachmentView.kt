@@ -50,6 +50,8 @@ import org.yapyap.gui.media.LocalYapImageLoader
 import org.yapyap.gui.media.MediaKind
 import org.yapyap.gui.media.VideoPlayer
 import org.yapyap.gui.media.VideoPoster
+import org.yapyap.gui.media.decodedImageSize
+import org.yapyap.gui.media.keepDecodedImageSize
 import org.yapyap.gui.media.mediaKind
 import org.yapyap.gui.media.videoPlaybackAvailable
 import org.yapyap.gui.theme.YapRadius
@@ -75,6 +77,7 @@ import yapyap.composeapp.generated.resources.desc_video_preview
 
 val InlineImageMaxWidth = 400.dp
 val InlineImageMaxHeight = 300.dp
+
 
 /** One attachment of a message, drawn from what this device has of the file (docs/gui/11-files-and-embeds.md §3). */
 @Composable
@@ -148,7 +151,8 @@ private fun InlineMedia(
     val hovered by hover.collectIsHoveredAsState()
     val boxed = Modifier.widthIn(max = InlineImageMaxWidth).heightIn(max = InlineImageMaxHeight)
     val density = LocalDensity.current.density
-    val reserved = attachment.mediaSize?.let { size ->
+    val knownSize = attachment.mediaSize ?: decodedImageSize(source)
+    val reserved = knownSize?.let { size ->
         boxed.size(reservedImageBox(size, density, InlineImageMaxWidth, InlineImageMaxHeight))
     } ?: boxed
     val fallbackAspect = attachment.mediaSize?.aspect()
@@ -163,7 +167,16 @@ private fun InlineMedia(
                 contentDescription = stringResource(Res.string.desc_image_preview, attachment.fileName),
                 imageLoader = LocalYapImageLoader.current,
                 contentScale = ContentScale.Inside,
-                onState = { if (it is AsyncImagePainter.State.Error) onDecodeFailed() },
+                onState = { state ->
+                    when (state) {
+                        is AsyncImagePainter.State.Error -> onDecodeFailed()
+                        is AsyncImagePainter.State.Success ->
+                            if (attachment.mediaSize == null) keepDecodedImageSize(source, state.painter.intrinsicSize)
+
+                        is AsyncImagePainter.State.Empty,
+                        is AsyncImagePainter.State.Loading -> Unit
+                    }
+                },
                 modifier = reserved.clickable { openFull(0f) },
             )
 

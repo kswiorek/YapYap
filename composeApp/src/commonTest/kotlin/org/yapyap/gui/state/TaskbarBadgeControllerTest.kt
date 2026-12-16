@@ -13,6 +13,7 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.SpaceId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Instant
@@ -20,7 +21,17 @@ import kotlin.uuid.Uuid
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TaskbarBadgeControllerTest {
-    private val room = RoomDetails(RoomId(Uuid.random()), "General", RoomType.TEXT_CHANNEL, emptyList())
+    private val room =
+        RoomDetails(
+            RoomId(Uuid.random()),
+            "General",
+            RoomType.TEXT_CHANNEL,
+            spaceId = null,
+            archived = false,
+            members = emptyList(),
+            accessBits = emptySet(),
+            hasNewerContent = false
+        )
     private val someone = AccountId("someone")
 
     private class RecordingTaskbarBadge : TaskbarBadge {
@@ -30,8 +41,14 @@ class TaskbarBadgeControllerTest {
         }
     }
 
-    private fun item(unread: Boolean = false, mention: Boolean = false, muted: Boolean = false) = RoomListItem(
-        details = room,
+    private fun item(
+        unread: Boolean = false,
+        mention: Boolean = false,
+        muted: Boolean = false,
+        hidden: Boolean = false,
+        details: RoomDetails = room,
+    ) = RoomListItem(
+        details = details,
         preview = RoomPreview(
             messageId = MessageId(Uuid.random()),
             senderAccountId = someone,
@@ -46,6 +63,7 @@ class TaskbarBadgeControllerTest {
         ),
         pinned = false,
         muted = muted,
+        hidden = hidden,
         unread = unread,
         mentionDot = mention,
         title = "General",
@@ -75,6 +93,36 @@ class TaskbarBadgeControllerTest {
     @Test
     fun taskbarBadgeFor_unreadInMutedRoom_isIgnored() {
         assertEquals(TaskbarBadgeState.None, taskbarBadgeFor(listOf(item(unread = true, muted = true))))
+    }
+
+    private fun spaceRoom(
+        unread: Boolean = false,
+        mention: Boolean = false,
+        muted: Boolean = false,
+        hidden: Boolean = false
+    ) = item(unread, mention, muted, hidden, room.copy(spaceId = SpaceId(RoomId(Uuid.random()))))
+
+    @Test
+    fun taskbarBadgeFor_unreadSpaceRoom_isDot() {
+        assertEquals(TaskbarBadgeState.Dot, taskbarBadgeFor(listOf(spaceRoom(unread = true))))
+    }
+
+    @Test
+    fun taskbarBadgeFor_mentionInSpaceRoomAndStandaloneRoom_countsBoth() {
+        assertEquals(
+            TaskbarBadgeState.Count(2),
+            taskbarBadgeFor(listOf(item(mention = true), spaceRoom(mention = true)))
+        )
+    }
+
+    @Test
+    fun taskbarBadgeFor_unreadInMutedSpaceRoom_isIgnored() {
+        assertEquals(TaskbarBadgeState.None, taskbarBadgeFor(listOf(spaceRoom(unread = true, muted = true))))
+    }
+
+    @Test
+    fun taskbarBadgeFor_mentionInHiddenSpaceRoom_isIgnored() {
+        assertEquals(TaskbarBadgeState.None, taskbarBadgeFor(listOf(spaceRoom(mention = true, hidden = true))))
     }
 
     @Test

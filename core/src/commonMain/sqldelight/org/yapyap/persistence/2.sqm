@@ -1,0 +1,23 @@
+CREATE TABLE metadata_entries (
+    subject_kind TEXT NOT NULL,
+    subject_id TEXT NOT NULL,
+    scope_room_id TEXT NOT NULL,
+    entry_key TEXT NOT NULL,
+    entry_value TEXT NOT NULL,
+    PRIMARY KEY (subject_kind, subject_id, entry_key)
+);
+
+CREATE TABLE media_refs (
+    subject_kind TEXT NOT NULL,
+    subject_id TEXT NOT NULL,
+    scope_room_id TEXT NOT NULL,
+    media_key TEXT NOT NULL,
+    file_id TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    total_bytes INTEGER NOT NULL,
+    pixel_width INTEGER,
+    pixel_height INTEGER,
+    PRIMARY KEY (subject_kind, subject_id, media_key)
+);
+
+CREATE INDEX media_refs_file_idx ON media_refs(file_id);

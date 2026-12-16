@@ -1,10 +1,12 @@
 package org.yapyap.persistence
 
 import kotlinx.coroutines.test.runTest
+import org.yapyap.orchestrator.dag.MessageAuthorization
 import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.identity.DefaultIdentityStore
 import org.yapyap.orchestrator.store.DefaultMessageRepository
 import org.yapyap.orchestrator.store.DefaultRoomRepository
+import org.yapyap.orchestrator.store.MessageCursor
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.AccountRole
 import org.yapyap.protocol.DeviceType
@@ -14,7 +16,10 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.envelopes.CallChange
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.MarkOp
+import org.yapyap.protocol.envelopes.encodeNode
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -65,7 +70,6 @@ class RenderableQueriesJvmTest {
             ancestryComplete = true,
             verificationState = VerificationState.VERIFIED,
         )
-        for (parent in msg.prevIds) insertParent(msg.messageId, parent)
     }
 
     /** Room with an ACTIVE fixture member and a REMOVED member; returns the removal node id. */
@@ -82,11 +86,13 @@ class RenderableQueriesJvmTest {
         )
         rooms.ensureRoomExists(room, RoomType.TEXT_CHANNEL, "boundary")
         rooms.upsertMember(room, FixtureAccountId, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE)
+        seedAccess(connection!!.database, room, FixtureAccountId)
         // The removal node is a plain Text stand-in here: the query only reads ids
         // and edges (in production it is a RoomEvent, filtered later by display type).
         val removal = textIn(room, removed, 2L, eraParents)
         messages.seedLinked(removal)
         rooms.upsertMember(room, removed, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, removal.messageId)
+        seedRemovalBoundaries(connection!!.database, room, removed, removal.messageId)
         return removal.messageId
     }
 
@@ -100,6 +106,7 @@ class RenderableQueriesJvmTest {
         seedLocalAccountAndDevice(db, FixtureAccountId, FixtureDevicePeerId)
         rooms.ensureRoomExists(room, RoomType.TEXT_CHANNEL, "active")
         rooms.upsertMember(room, FixtureAccountId, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE)
+        seedAccess(db, room, FixtureAccountId)
 
         val old = textIn(room, FixtureAccountId, 1L)
         val new = textIn(room, FixtureAccountId, 2L, listOf(old.messageId))
@@ -223,5 +230,234 @@ class RenderableQueriesJvmTest {
         // Missing id and wrong room fail closed.
         assertFalse(messages.isRenderable(room, MessageId(Uuid.random())))
         assertFalse(messages.isRenderable(RoomId(Uuid.random()), era.messageId))
+    }
+
+    private suspend fun seedActiveRoom(): Triple<DefaultMessageRepository, RoomId, MessageId> {
+        connection = openMemoryDatabase()
+        val db = connection!!.database
+        val messages = DefaultMessageRepository(db)
+        val rooms = DefaultRoomRepository(db)
+        val room = RoomId(Uuid.random())
+        seedLocalAccountAndDevice(db, FixtureAccountId, FixtureDevicePeerId)
+        rooms.ensureRoomExists(room, RoomType.TEXT_CHANNEL, "unsupported")
+        rooms.upsertMember(room, FixtureAccountId, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE)
+        seedAccess(db, room, FixtureAccountId)
+        val root = textIn(room, FixtureAccountId, 1L)
+        messages.seedLinked(root)
+        return Triple(messages, room, root.messageId)
+    }
+
+    private suspend fun DefaultMessageRepository.seedUnsupported(msg: DagPayload) {
+        insert(msg, isOrphaned = false, ancestryComplete = true, verificationState = VerificationState.UNSUPPORTED)
+    }
+
+    private fun threadText(room: RoomId, tick: Long, threadRoot: MessageId) =
+        DagPayload.Text(
+            messageId = MessageId(Uuid.random()),
+            roomId = room,
+            senderAccountId = FixtureAccountId,
+            authorDeviceId = FixtureDevicePeerId,
+            prevIds = emptyList(),
+            createdAt = epochSeconds(tick),
+            text = "t$tick",
+            threadRoot = threadRoot,
+        )
+
+    private fun callIn(room: RoomId, tick: Long) = DagPayload.Call(
+        messageId = MessageId(Uuid.random()),
+        roomId = room,
+        senderAccountId = FixtureAccountId,
+        authorDeviceId = FixtureDevicePeerId,
+        prevIds = emptyList(),
+        createdAt = epochSeconds(tick),
+        change = CallChange.JOINED,
+        boundary = true,
+        authorSignature = byteArrayOf(1),
+    )
+
+    @Test
+    fun renderablePageDesc_unsupportedRow_isHidden() = runTest {
+        val (messages, room, root) = seedActiveRoom()
+        messages.seedUnsupported(textIn(room, FixtureAccountId, 2L))
+
+        assertEquals(listOf(root), messages.renderableMessagesInRoom(room, 10).map { it.payload.messageId })
+    }
+
+    @Test
+    fun renderablePageAsc_unsupportedRow_isHidden() = runTest {
+        val (messages, room, root) = seedActiveRoom()
+        messages.seedUnsupported(textIn(room, FixtureAccountId, 2L))
+
+        val page =
+            messages.renderableMessagesInRoomAfter(room, 10, MessageCursor(epochSeconds(0L), MessageId(Uuid.NIL)))
+
+        assertEquals(listOf(root), page.map { it.payload.messageId })
+    }
+
+    @Test
+    fun renderableThreadPageDesc_unsupportedRow_isHidden() = runTest {
+        val (messages, room, root) = seedActiveRoom()
+        val visible = threadText(room, 2L, root)
+        messages.seedLinked(visible)
+        messages.seedUnsupported(threadText(room, 3L, root))
+
+        val page = messages.renderableThreadMessages(room, root, limit = 10)
+
+        assertEquals(listOf(visible.messageId), page.map { it.payload.messageId })
+    }
+
+    @Test
+    fun renderableThreadPageAsc_unsupportedRow_isHidden() = runTest {
+        val (messages, room, root) = seedActiveRoom()
+        val visible = threadText(room, 2L, root)
+        messages.seedLinked(visible)
+        messages.seedUnsupported(threadText(room, 3L, root))
+
+        val page = messages.renderableThreadMessagesAfter(
+            room, root, limit = 10, cursor = MessageCursor(epochSeconds(0L), MessageId(Uuid.NIL)),
+        )
+
+        assertEquals(listOf(visible.messageId), page.map { it.payload.messageId })
+    }
+
+    @Test
+    fun threadSummaries_unsupportedRow_isNotCounted() = runTest {
+        val (messages, room, root) = seedActiveRoom()
+        messages.seedLinked(threadText(room, 2L, root))
+        messages.seedUnsupported(threadText(room, 3L, root))
+
+        assertEquals(1, messages.threadSummaries(room).single().replyCount)
+    }
+
+    @Test
+    fun isRenderable_unsupportedRow_isFalse() = runTest {
+        val (messages, room, root) = seedActiveRoom()
+        val hidden = textIn(room, FixtureAccountId, 2L)
+        messages.seedUnsupported(hidden)
+
+        assertTrue(messages.isRenderable(room, root))
+        assertFalse(messages.isRenderable(room, hidden.messageId))
+    }
+
+    @Test
+    fun renderableCallNodes_unsupportedRow_isHidden() = runTest {
+        val (messages, room, _) = seedActiveRoom()
+        val visible = callIn(room, 2L)
+        messages.insert(
+            visible,
+            isOrphaned = false,
+            ancestryComplete = true,
+            verificationState = VerificationState.VERIFIED
+        )
+        messages.seedUnsupported(callIn(room, 3L))
+
+        assertEquals(listOf(visible.messageId), messages.renderableCallNodes(room).map { it.messageId })
+    }
+
+    @Test
+    fun renderableCallNodes_opaqueCallRow_isNotACallLine() = runTest {
+        val (messages, room, _) = seedActiveRoom()
+        val readable = callIn(room, 2L)
+        val opaque = DagPayload.decode(callIn(room, 3L).encodeNode(bodyVersion = 2, body = byteArrayOf(0, 0)))
+        assertTrue(opaque is DagPayload.Opaque)
+        messages.insert(
+            readable,
+            isOrphaned = false,
+            ancestryComplete = true,
+            verificationState = VerificationState.VERIFIED
+        )
+        messages.insert(
+            opaque,
+            isOrphaned = false,
+            ancestryComplete = true,
+            verificationState = VerificationState.VERIFIED
+        )
+
+        assertEquals(listOf(readable.messageId), messages.renderableCallNodes(room).map { it.messageId })
+    }
+
+    @Test
+    fun renderable_invalidAuthorization_isHiddenFromEveryRenderableRead() = runTest {
+        val (messages, room, threadRootId) = seedActiveRoom()
+        val kept = textIn(room, FixtureAccountId, 2L)
+        val keptInThread = textIn(room, FixtureAccountId, 3L).copy(threadRoot = threadRootId)
+        val invalid = textIn(room, FixtureAccountId, 4L)
+        val invalidInThread = textIn(room, FixtureAccountId, 5L).copy(threadRoot = threadRootId)
+        listOf(kept, keptInThread, invalid, invalidInThread).forEach { messages.seedLinked(it) }
+        messages.updateAuthorizationNow(
+            listOf(invalid.messageId, invalidInThread.messageId),
+            MessageAuthorization.INVALID
+        )
+        messages.updateAuthorizationNow(listOf(kept.messageId), MessageAuthorization.VALID)
+
+        assertEquals(
+            listOf(kept.messageId, threadRootId),
+            messages.renderableMessagesInRoom(room, 10).map { it.payload.messageId },
+        )
+        assertEquals(
+            listOf(kept.messageId),
+            messages.renderableMessagesInRoomAfter(room, 10, MessageCursor(epochSeconds(1L), threadRootId))
+                .map { it.payload.messageId },
+        )
+        assertEquals(
+            listOf(keptInThread.messageId),
+            messages.renderableThreadMessages(room, threadRootId, 10).map { it.payload.messageId },
+        )
+        assertEquals(
+            listOf(keptInThread.messageId),
+            messages.renderableThreadMessagesAfter(
+                room, threadRootId, 10, MessageCursor(epochSeconds(1L), threadRootId),
+            ).map { it.payload.messageId },
+        )
+        assertEquals(1, messages.threadSummaries(room).single().replyCount)
+        assertEquals(
+            setOf(threadRootId, kept.messageId, keptInThread.messageId),
+            messages.searchRenderable("hi", room, null, 10).map { it.payload.messageId }.toSet(),
+        )
+        assertFalse(messages.isRenderable(room, invalid.messageId))
+        assertTrue(messages.isRenderable(room, kept.messageId))
+    }
+
+    @Test
+    fun renderable_reactionAndPinRows_neverAppear() = runTest {
+        val (messages, room, rootId) = seedActiveRoom()
+        val text = textIn(room, FixtureAccountId, 1L)
+        messages.seedLinked(text)
+        val reaction = DagPayload.Reaction(
+            messageId = MessageId(Uuid.random()),
+            roomId = room,
+            senderAccountId = FixtureAccountId,
+            authorDeviceId = FixtureDevicePeerId,
+            prevIds = listOf(text.messageId),
+            createdAt = epochSeconds(2L),
+            target = text.messageId,
+            key = "hi",
+            op = MarkOp.ADD,
+        )
+        val pin = DagPayload.Pin(
+            messageId = MessageId(Uuid.random()),
+            roomId = room,
+            senderAccountId = FixtureAccountId,
+            authorDeviceId = FixtureDevicePeerId,
+            prevIds = listOf(reaction.messageId),
+            createdAt = epochSeconds(3L),
+            target = text.messageId,
+            op = MarkOp.ADD,
+        )
+        listOf(reaction, pin).forEach {
+            messages.insert(
+                it,
+                isOrphaned = false,
+                ancestryComplete = true,
+                verificationState = VerificationState.VERIFIED
+            )
+        }
+
+        val texts = setOf(rootId, text.messageId)
+        assertEquals(texts, messages.renderableMessagesInRoom(room, 10).map { it.payload.messageId }.toSet())
+        assertEquals(texts, messages.searchRenderable("hi", room, null, 10).map { it.payload.messageId }.toSet())
+        assertEquals(2, messages.renderableMessagesInRoom(room, 10).size)
+        assertFalse(messages.isRenderable(room, reaction.messageId))
+        assertFalse(messages.isRenderable(room, pin.messageId))
     }
 }

@@ -122,12 +122,7 @@ internal class DefaultIdentityProvisioning(
     }
 
     override suspend fun exportLocalAccountRecoveryKey(): String {
-        val account = localIdentity.getLocalAccountIdentity()
-        val privateKey = localKeys.localAccountSigningKey()
-        return AccountRecoveryKeyCodec.encode(
-            displayName = account.displayName,
-            privateSigningKey = privateKey,
-        )
+        return AccountRecoveryKeyCodec.encode(localKeys.localAccountSigningKey())
     }
 
     override suspend fun verifyRecoveryKey(recoveryKey: String): Boolean {
@@ -148,7 +143,6 @@ internal class DefaultIdentityProvisioning(
             component = LogComponent.CRYPTO,
             event = LogEvent.STARTED,
             message = "Importing local account identity from recovery key",
-            fields = mapOf("displayName" to material.displayName),
         )
 
         val publicKey = cryptoProvider.privateSigningKeyToPublicKey(material.privateSigningKey)
@@ -156,7 +150,9 @@ internal class DefaultIdentityProvisioning(
         keyStore.putKey(KeySlot.AccountSigningPrivate, material.privateSigningKey.bytes)
         keyStore.putKey(KeySlot.AccountSigningPublic, publicKey.bytes)
 
-        val accountRecord = AccountIdentity(accountId, material.displayName, signingKey = publicKey)
+        // YYR2 codes carry no name: the placeholder lasts until the first GLOBAL fold commit overwrites it.
+        val seededName = material.displayName ?: accountId.shortForm()
+        val accountRecord = AccountIdentity(accountId, seededName, signingKey = publicKey)
         // role = MEMBER (default): not derivable from the recovery code alone; the global-room fold
         // (genesis AddAccount / GrantAdmin / owner handover) corrects the role after sync.
         publicKeyRepository.insertLocalAccount(accountRecord)
@@ -164,7 +160,7 @@ internal class DefaultIdentityProvisioning(
             component = LogComponent.CRYPTO,
             event = LogEvent.IDENTITY_ACCOUNT_RECORD_CREATED,
             message = "Imported and persisted local account identity from recovery key",
-            fields = mapOf("accountId" to accountId, "displayName" to material.displayName),
+            fields = mapOf("accountId" to accountId, "displayName" to seededName),
         )
         return accountRecord
     }

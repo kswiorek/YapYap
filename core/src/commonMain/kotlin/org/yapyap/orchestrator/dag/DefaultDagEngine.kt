@@ -127,6 +127,29 @@ internal class DefaultDagEngine(
                 boundary = draft.boundary,
             )
 
+            is MessageDraft.Reaction -> DagPayload.Reaction(
+                messageId = messageId,
+                roomId = roomId,
+                senderAccountId = senderAccountId,
+                authorDeviceId = authorDeviceId,
+                prevIds = prevIds,
+                createdAt = createdAt,
+                target = draft.target,
+                key = draft.key,
+                op = draft.op,
+            )
+
+            is MessageDraft.Pin -> DagPayload.Pin(
+                messageId = messageId,
+                roomId = roomId,
+                senderAccountId = senderAccountId,
+                authorDeviceId = authorDeviceId,
+                prevIds = prevIds,
+                createdAt = createdAt,
+                target = draft.target,
+                op = draft.op,
+            )
+
             is MessageDraft.GlobalEvent -> DagPayload.GlobalEvent(
                 messageId = messageId,
                 senderAccountId = senderAccountId,
@@ -161,9 +184,6 @@ internal class DefaultDagEngine(
 
         val inserted =
             messageRepository.insert(payload, isOrphaned = false, ancestryComplete, VerificationState.VERIFIED)
-        for (parentId in prevIds) {
-            messageRepository.insertParent(payload.messageId, parentId)
-        }
         if (!inserted) {
             AppLog.warn(
                 component = LogComponent.DAG,
@@ -198,6 +218,9 @@ internal class DefaultDagEngine(
             roomName = draft.roomName,
             roomType = draft.roomType,
             spaceId = draft.spaceId,
+            owner = draft.owner,
+            settings = draft.settings,
+            bans = draft.bans,
         )
         val unsignedPayload = RoomIds.createGenesis(
             crypto = cryptoProvider,
@@ -248,116 +271,135 @@ internal class DefaultDagEngine(
         payload
     }
 
-    override suspend fun ingest(payload: DagPayload): IngestResult? {
-        val result = mutex.withLock {
-            // Dedup: if we already have this message, treat as already-inserted (no new gaps closed).
-            if (messageRepository.findById(payload.messageId) != null) {
-                AppLog.debug(
-                    component = LogComponent.DAG,
-                    event = LogEvent.MESSAGE_DEDUPED,
-                    message = "Ingested duplicate message — already present",
-                    fields = mapOf("messageId" to payload.messageId, "roomId" to payload.roomId),
-                )
-                return@withLock null
-            }
+    override suspend fun appendJoin(roomId: RoomId, parents: List<MessageId>): DagPayload.RoomEvent {
+        require(roomId != RoomId.GLOBAL) { "GLOBAL is joined through its account events, not a room join" }
+        require(parents.isNotEmpty()) { "a join names the parents it saw" }
+        require(parents.size <= MAX_WIRE_ID_LIST) { "a join names at most $MAX_WIRE_ID_LIST parents" }
+        return mutex.withLock {
+            val unsigned = DagPayload.RoomEvent(
+                messageId = MessageId(Uuid.random()),
+                roomId = roomId,
+                senderAccountId = localIdentity.getLocalAccountId(),
+                authorDeviceId = localIdentity.getLocalDeviceId(),
+                prevIds = parents,
+                createdAt = clock.now(),
+                eventBytes = RoomEventPayload.MemberJoin().encode(),
+            )
+            val payload = unsigned.withSignature(signatureProvider.sign(unsigned.encodeForAuthorSigning()))
+            store(payload, VerificationState.VERIFIED)
+            payload
+        }
+    }
 
-            // Provisional room row for pre-genesis orphans: unblocks the messages.room_id
-            // FK so sync can run before the genesis lands. GLOBAL is boot-seeded; the
-            // projector merge overwrites the UNKNOWN placeholder on genesis commit.
-            if (payload.roomId != RoomId.GLOBAL) {
-                roomRepository.ensureRoomExists(payload.roomId, RoomType.UNKNOWN, "")
-            }
+    override suspend fun ingest(payload: DagPayload): IngestResult? = mutex.withLock {
+        // Dedup: if we already have this message, treat as already-inserted (no new gaps closed).
+        if (messageRepository.findById(payload.messageId) != null) {
+            AppLog.debug(
+                component = LogComponent.DAG,
+                event = LogEvent.MESSAGE_DEDUPED,
+                message = "Ingested duplicate message — already present",
+                fields = mapOf("messageId" to payload.messageId, "roomId" to payload.roomId),
+            )
+            return@withLock null
+        }
+        store(payload, classifyVerification(payload))
+    }
 
-            // Cross-room prevId counts as missing.
-            val presentParents = payload.prevIds.mapNotNull { messageRepository.findById(it) }
-                .filter { it.payload.roomId == payload.roomId }
-            val presentIds = presentParents.map { it.payload.messageId }.toSet()
-            val missingPrevIds = payload.prevIds.filter { it !in presentIds }
-            val isOrphaned = missingPrevIds.isNotEmpty()
-            // GLOBAL ingests provisional false; the fold promotes it.
-            val ancestryComplete = payload.roomId != RoomId.GLOBAL && !isOrphaned && presentParents.all {
-                it.ancestryComplete && it.verificationState == VerificationState.VERIFIED
-            }
-
-            // Classify authorship -> verification state. Global-room events defer to the
-            // projector (the global DAG is self-verifying: it defines who its own authors may be).
-            val state = classifyVerification(payload)
-
-            val inserted = messageRepository.insert(payload, isOrphaned, ancestryComplete, state)
-            if (!inserted) {
-                AppLog.warn(
-                    component = LogComponent.DAG,
-                    event = LogEvent.MESSAGE_INSERT_CONFLICT,
-                    message = "Message ingest ignored — duplicate message_id",
-                    fields = mapOf("messageId" to payload.messageId, "roomId" to payload.roomId),
-                )
-                return@withLock null
-            }
-            for (parentId in payload.prevIds) {
-                messageRepository.insertParent(payload.messageId, parentId)
-            }
-
-            // Gap closure: check if any existing orphans were waiting for THIS message as a parent.
-            val closedGaps = closeGapsFor(payload.messageId)
-
-            // Gap creation: for each missing parent, record a causal_hold.
-            if (isOrphaned) {
-                for (missing in missingPrevIds) {
-                    causalHoldRepository.insert(
-                        gapId = Uuid.random(),
-                        missingPrevId = missing,
-                        orphanedMessageId = payload.messageId,
-                        detectedTimestamp = clock.now(),
-                    )
-                }
-                AppLog.debug(
-                    component = LogComponent.DAG,
-                    event = LogEvent.GAP_DETECTED,
-                    message = "Message ingested as orphan — gaps recorded",
-                    fields = mapOf(
-                        "messageId" to payload.messageId,
-                        "roomId" to payload.roomId,
-                        "missingPrevIds" to missingPrevIds,
-                    ),
-                )
-            } else {
-                AppLog.debug(
-                    component = LogComponent.DAG,
-                    event = LogEvent.MESSAGE_INGESTED,
-                    message = "Message ingested successfully",
-                    fields = mapOf(
-                        "messageId" to payload.messageId,
-                        "roomId" to payload.roomId,
-                        "closedGaps" to closedGaps.size,
-                        "verificationState" to state,
-                    ),
-                )
-            }
-
-            if (isOrphaned) {
-                IngestResult.BecameOrphan(
-                    payload = payload,
-                    closedGapMissingPrevIds = closedGaps,
-                    missingPrevIds = missingPrevIds,
-                    verificationState = state,
-                )
-            } else {
-                IngestResult.Inserted(
-                    payload = payload,
-                    closedGapMissingPrevIds = closedGaps,
-                    verificationState = state,
-                )
-            }
+    /**
+     * Stores [payload] with [state], the shared body of [ingest] and [appendJoin]: the provisional room row,
+     * the orphan flag and ancestry completeness, the causal hold per missing parent, and the gaps the
+     * arrival closes. Null when the insert hit a duplicate message id. Caller holds [mutex].
+     */
+    private suspend fun store(payload: DagPayload, state: VerificationState): IngestResult? {
+        // Provisional room row for pre-genesis orphans: unblocks the messages.room_id
+        // FK so sync can run before the genesis lands. GLOBAL is boot-seeded; the
+        // projector merge overwrites the UNKNOWN placeholder on genesis commit.
+        if (payload.roomId != RoomId.GLOBAL) {
+            roomRepository.ensureRoomExists(payload.roomId, RoomType.UNKNOWN, "")
         }
 
-        return result
+        // Cross-room prevId counts as missing.
+        val presentParents = payload.prevIds.mapNotNull { messageRepository.findById(it) }
+            .filter { it.payload.roomId == payload.roomId }
+        val presentIds = presentParents.map { it.payload.messageId }.toSet()
+        val missingPrevIds = payload.prevIds.filter { it !in presentIds }
+        val isOrphaned = missingPrevIds.isNotEmpty()
+        // GLOBAL ingests provisional false; the fold promotes it.
+        val ancestryComplete = payload.roomId != RoomId.GLOBAL && !isOrphaned && presentParents.all {
+            it.ancestryComplete && it.verificationState == VerificationState.VERIFIED
+        }
+
+        val inserted = messageRepository.insert(payload, isOrphaned, ancestryComplete, state)
+        if (!inserted) {
+            AppLog.warn(
+                component = LogComponent.DAG,
+                event = LogEvent.MESSAGE_INSERT_CONFLICT,
+                message = "Message ingest ignored — duplicate message_id",
+                fields = mapOf("messageId" to payload.messageId, "roomId" to payload.roomId),
+            )
+            return null
+        }
+
+        // Gap closure: check if any existing orphans were waiting for THIS message as a parent.
+        val closedGaps = closeGapsFor(payload.messageId)
+
+        // Gap creation: for each missing parent, record a causal_hold.
+        if (isOrphaned) {
+            for (missing in missingPrevIds) {
+                causalHoldRepository.insert(
+                    gapId = Uuid.random(),
+                    missingPrevId = missing,
+                    orphanedMessageId = payload.messageId,
+                    detectedTimestamp = clock.now(),
+                )
+            }
+            AppLog.debug(
+                component = LogComponent.DAG,
+                event = LogEvent.GAP_DETECTED,
+                message = "Message ingested as orphan — gaps recorded",
+                fields = mapOf(
+                    "messageId" to payload.messageId,
+                    "roomId" to payload.roomId,
+                    "missingPrevIds" to missingPrevIds,
+                ),
+            )
+        } else {
+            AppLog.debug(
+                component = LogComponent.DAG,
+                event = LogEvent.MESSAGE_INGESTED,
+                message = "Message ingested successfully",
+                fields = mapOf(
+                    "messageId" to payload.messageId,
+                    "roomId" to payload.roomId,
+                    "closedGaps" to closedGaps.size,
+                    "verificationState" to state,
+                ),
+            )
+        }
+
+        return if (isOrphaned) {
+            IngestResult.BecameOrphan(
+                payload = payload,
+                closedGapMissingPrevIds = closedGaps,
+                missingPrevIds = missingPrevIds,
+                verificationState = state,
+            )
+        } else {
+            IngestResult.Inserted(
+                payload = payload,
+                closedGapMissingPrevIds = closedGaps,
+                verificationState = state,
+            )
+        }
     }
 
     private suspend fun classifyVerification(payload: DagPayload): VerificationState {
         if (payload.roomId == RoomId.GLOBAL) {
             return VerificationState.PENDING
         }
-        return structuralCheck(payload) ?: when (signatureProvider.classifyMessageAuthorship(
+        val structural = structuralCheck(payload)
+        if (structural == VerificationState.REJECTED) return structural
+        val authorship = when (signatureProvider.classifyMessageAuthorship(
             accountId = payload.senderAccountId,
             authorDeviceId = payload.authorDeviceId,
             signedBytes = payload.signedBytes(),
@@ -367,16 +409,25 @@ internal class DefaultDagEngine(
             AuthorshipOutcome.INVALID -> VerificationState.REJECTED
             AuthorshipOutcome.UNKNOWN_AUTHOR -> VerificationState.PENDING
         }
+        // The header and signature of an unreadable node are readable: a forgery stays REJECTED and an
+        // unknown author PENDING; only an authentic node waits as UNSUPPORTED.
+        return if (structural == VerificationState.UNSUPPORTED && authorship == VerificationState.VERIFIED) {
+            structural
+        } else {
+            authorship
+        }
     }
 
     /**
-     * Message-local structural rules (§3): only `RoomCreated` may claim genesis
-     * position, its bytes must decode, and its `roomId` must match the
-     * self-certifying derivation. A non-genesis `RoomCreated` fails the
-     * derivation check on its own — no extra rule. Returns the sticky
-     * `REJECTED` verdict, or null when authorship decides.
+     * Message-local structural rules (§3): a node the room fold may read but this version cannot
+     * is `UNSUPPORTED` (docs/spaces/spaces.md §C.10) — before any other rule, since a genesis of a
+     * newer kind cannot be judged either; only `RoomCreated` may claim genesis position, a known
+     * kind's bytes must decode, and its `roomId` must match the self-certifying derivation. A
+     * non-genesis `RoomCreated` fails the derivation check on its own — no extra rule. Returns
+     * `REJECTED` (final), `UNSUPPORTED` (final once authorship holds), or null when authorship decides.
      */
     private suspend fun structuralCheck(payload: DagPayload): VerificationState? {
+        if (payload is DagPayload.Opaque && payload.foldRelevant) return VerificationState.UNSUPPORTED
         if (payload !is DagPayload.RoomEvent) {
             return if (payload.prevIds.isEmpty()) VerificationState.REJECTED else null
         }
@@ -385,6 +436,7 @@ internal class DefaultDagEngine(
         } catch (_: RuntimeException) {
             return VerificationState.REJECTED
         }
+        if (event is RoomEventPayload.Unknown) return VerificationState.UNSUPPORTED
         if (event !is RoomEventPayload.RoomCreated && payload.prevIds.isEmpty()) {
             return VerificationState.REJECTED
         }
@@ -410,6 +462,14 @@ internal class DefaultDagEngine(
         return changes
     }
 
+    override suspend fun reverifyAllUnsupported(): List<VerificationStateChange> {
+        val changes = mutex.withLock {
+            messageRepository.findAllUnsupportedInRooms().mapNotNull { reverify(it) }
+        }
+        emitVerificationChanges(changes)
+        return changes
+    }
+
     /**
      * Re-evaluates a stored [org.yapyap.orchestrator.store.StoredMessage] under current identity
      * state. Returns a [VerificationStateChange] only if its state actually changed, otherwise null
@@ -421,12 +481,16 @@ internal class DefaultDagEngine(
         if (newState == row.verificationState) return null
 
         messageRepository.updateVerificationState(payload.messageId, newState)
-        // Children born incomplete off a PENDING parent may now complete (rooms only).
-        if (row.verificationState == VerificationState.PENDING &&
-            newState == VerificationState.VERIFIED &&
+        // Children born incomplete off a PENDING or UNSUPPORTED parent may now complete (rooms only).
+        if (newState == VerificationState.VERIFIED &&
             payload.roomId != RoomId.GLOBAL
         ) {
-            refreshAncestryDown(payload.messageId, mutableSetOf())
+            val refreshed = mutableSetOf<MessageId>()
+            refreshAncestryDown(payload.messageId, refreshed)
+            // The node's own flag was already set at ingest, so only its children need the cascade.
+            for (child in messageRepository.findChildrenInRoom(payload.messageId, payload.roomId)) {
+                refreshAncestryDown(child.payload.messageId, refreshed)
+            }
         }
         return VerificationStateChange(
             messageId = payload.messageId,

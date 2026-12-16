@@ -189,7 +189,9 @@ dependencies, consistent reviews, testing standards, feature flags, changelog up
 
 Naming consistency, automatic formatting, descriptive names, focused functions, uniform indentation, no dead code, no
 backward compatibility unless required, DRY, no star imports in Kotlin (explicit per-key imports; enforced via
-.editorconfig), stores named for their type / live components for their concern (same port, same field name; names
+.editorconfig), no extension functions/properties on types we control (members or plain functions instead;
+extensions only on stdlib/Compose/third-party types), stores named for their type / live components for their concern
+(same port, same field name; names
 state their axis — Large/Small, Push/Pull, no "fetch").
 
 #### Commenting (`standards/global/commenting.md`)
@@ -423,6 +425,6 @@ overrides them.**
 **Last Generated**: 2026-11-25 — standards-discover Phase 8 (153 standards applied from discovery findings in
 config/code/docs/external analysis; three new categories added — architecture/, protocol/, build/; web-only baseline
 files backend/api.md and frontend/css.md pruned; INDEX regenerated)
-**Last Updated**: 2026-12-05 — data-types standard gains "Time values are typed" (`Instant`/`Duration`, bare numbers
-only at wire and storage columns; owner decision on the AV streams branch)
+**Last Updated**: 2026-12-11 — coding-style standard gains "No extension functions on types we control" (owner
+decision after spaces Module B)
 **Maintained by**: Documentation Manager skill

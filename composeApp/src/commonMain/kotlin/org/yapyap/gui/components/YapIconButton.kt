@@ -32,6 +32,7 @@ fun YapIconButton(
     size: Dp = 18.dp,
     tint: Color = yapColors.iconDefault,
     padding: Dp = 6.dp,
+    enabled: Boolean = true,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
@@ -41,13 +42,19 @@ fun YapIconButton(
             Modifier.clickable(
                 interactionSource = interaction,
                 indication = null,
+                enabled = enabled,
                 role = Role.Button,
                 onClick = onClick
             )
                 .padding(padding),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, contentDescription, Modifier.size(size), shownTint)
+            Icon(
+                icon,
+                contentDescription,
+                Modifier.size(size),
+                if (enabled) shownTint else shownTint.copy(alpha = 0.4f)
+            )
         }
     }
 }

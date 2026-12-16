@@ -1,7 +1,9 @@
 package org.yapyap.gui.state
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -9,13 +11,16 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.yapyap.gui.prefs.UiPreferencesController
 import org.yapyap.media.Media
+import org.yapyap.orchestrator.runtime.CreateResult
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
+import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.account.AccountService
 import org.yapyap.orchestrator.runtime.admin.AdminService
 import org.yapyap.orchestrator.runtime.call.CallService
 import org.yapyap.orchestrator.runtime.config.ConfigService
 import org.yapyap.orchestrator.runtime.file.FileTransferService
 import org.yapyap.orchestrator.runtime.identity.AccountAvailability
+import org.yapyap.orchestrator.runtime.identity.AccountProfile
 import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.orchestrator.runtime.identity.IdentityService
@@ -23,16 +28,19 @@ import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.orchestrator.runtime.message.MessagingService
 import org.yapyap.orchestrator.runtime.message.RoomPreview
 import org.yapyap.orchestrator.runtime.onboarding.OnboardingService
-import org.yapyap.orchestrator.runtime.room.CreateRoomResult
+import org.yapyap.orchestrator.runtime.room.CreateRoomRefusal
 import org.yapyap.orchestrator.runtime.room.RoomDetails
-import org.yapyap.orchestrator.runtime.room.RoomEventOutcome
+import org.yapyap.orchestrator.runtime.room.RoomEventRefusal
 import org.yapyap.orchestrator.runtime.room.RoomService
+import org.yapyap.orchestrator.runtime.space.SpaceService
+import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.AccountRole
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.SpaceId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -52,7 +60,15 @@ class RoomsControllerTest {
     private val roomB = details("Beta")
     private val roomC = details("Gamma")
 
-    private fun details(name: String) = RoomDetails(RoomId(Uuid.random()), name, RoomType.TEXT_CHANNEL, emptyList())
+    private fun details(
+        name: String,
+        type: RoomType = RoomType.TEXT_CHANNEL,
+        spaceId: SpaceId? = null,
+        archived: Boolean = false,
+    ) = RoomDetails(
+        RoomId(Uuid.random()), name, type, spaceId, archived, emptyList(),
+        accessBits = setOf(AccessBit.READ, AccessBit.WRITE), hasNewerContent = false,
+    )
 
     private fun account(id: AccountId, name: String, local: Boolean) = AccountView(
         accountId = id,
@@ -77,17 +93,24 @@ class RoomsControllerTest {
         override val accounts = MutableStateFlow(listOf(account(me, "Me", true), account(alice, "Alice", false)))
         override val localAccount = MutableStateFlow<AccountView?>(account(me, "Me", true))
         override suspend fun account(accountId: AccountId): AccountView? = null
+        override suspend fun profile(accountId: AccountId): AccountProfile? = null
+        override val profileChanges: Flow<AccountId> = emptyFlow()
     }
 
     private class FixedRooms(rooms: List<RoomDetails>) : RoomService {
         override val rooms = MutableStateFlow(rooms)
         override suspend fun room(roomId: RoomId): RoomDetails? = rooms.value.firstOrNull { it.roomId == roomId }
-        override suspend fun createRoom(name: String?, members: Set<AccountId>): CreateRoomResult = error(UNUSED)
-        override suspend fun addMember(roomId: RoomId, target: AccountId): RoomEventOutcome = error(UNUSED)
-        override suspend fun removeMember(roomId: RoomId, target: AccountId): RoomEventOutcome = error(UNUSED)
-        override suspend fun grantAdmin(roomId: RoomId, target: AccountId): RoomEventOutcome = error(UNUSED)
-        override suspend fun revokeAdmin(roomId: RoomId, target: AccountId): RoomEventOutcome = error(UNUSED)
-        override suspend fun leaveRoom(roomId: RoomId, successorAccountId: AccountId?): RoomEventOutcome = error(UNUSED)
+        override suspend fun createRoom(
+            name: String?,
+            members: Set<AccountId>
+        ): CreateResult<RoomId, CreateRoomRefusal> = error(UNUSED)
+
+        override suspend fun addMember(roomId: RoomId, target: AccountId): Outcome<RoomEventRefusal> = error(UNUSED)
+        override suspend fun removeMember(roomId: RoomId, target: AccountId): Outcome<RoomEventRefusal> = error(UNUSED)
+        override suspend fun grantAdmin(roomId: RoomId, target: AccountId): Outcome<RoomEventRefusal> = error(UNUSED)
+        override suspend fun revokeAdmin(roomId: RoomId, target: AccountId): Outcome<RoomEventRefusal> = error(UNUSED)
+        override suspend fun leaveRoom(roomId: RoomId, successorAccountId: AccountId?): Outcome<RoomEventRefusal> =
+            error(UNUSED)
     }
 
     private class PreviewMessaging(
@@ -117,6 +140,7 @@ class RoomsControllerTest {
             override val admin: AdminService get() = error(UNUSED)
             override val account: AccountService get() = error(UNUSED)
             override val calls: CallService get() = error(UNUSED)
+            override val spaces: SpaceService get() = error(UNUSED)
             override val media: Media get() = error(UNUSED)
         }
         return RoomsController(backgroundScope, runtime, prefs).also { it.start() }
@@ -183,5 +207,59 @@ class RoomsControllerTest {
         val controller = items(listOf(unnamed), PreviewMessaging(emptyMap()))
         awaitItems(controller)
         assertTrue(controller.items.value.single().title.isNotBlank())
+    }
+
+    @Test
+    fun items_unsupportedRoom_isListedButNotOpenableAndHasNoPreview() = runTest {
+        val unsupported = details("Future", RoomType.UNSUPPORTED)
+        val messaging = PreviewMessaging(
+            mapOf(unsupported.roomId to preview(alice, 500, "hidden"), roomA.roomId to preview(alice, 100, "hi")),
+        )
+        val controller = items(listOf(roomA, unsupported), messaging)
+        awaitItems(controller)
+        val byTitle = controller.items.value.associateBy { it.title }
+        assertEquals(2, byTitle.size)
+        assertFalse(byTitle.getValue("Future").openable)
+        assertNull(byTitle.getValue("Future").preview)
+        assertFalse(byTitle.getValue("Future").unread)
+        assertTrue(byTitle.getValue("Alpha").openable)
+    }
+
+    @Test
+    fun items_roomOfASpace_isListedWithTheStandaloneRoomsAndKeepsItsSpace() = runTest {
+        val space = SpaceId(RoomId(Uuid.random()))
+        val inSpace = details("Lobby", spaceId = space)
+        val controller = items(listOf(roomA, inSpace), PreviewMessaging(emptyMap()))
+        awaitItems(controller)
+
+        assertEquals(
+            mapOf("Alpha" to null, "Lobby" to space),
+            controller.items.value.associate { it.title to it.details.spaceId },
+        )
+    }
+
+    @Test
+    fun items_archivedRoom_readsOnlyWhateverItsBits() = runTest {
+        val old = details("Old", spaceId = SpaceId(RoomId(Uuid.random())), archived = true)
+        val controller = items(listOf(old), PreviewMessaging(emptyMap()))
+        awaitItems(controller)
+
+        assertEquals(
+            RoomAccess(canWrite = false, canReact = false, canPin = false, archived = true),
+            controller.items.value.single().access,
+        )
+    }
+
+    @Test
+    fun items_roomInTheHiddenPrefs_isMarkedHidden() = runTest {
+        val controller = items(listOf(roomA, roomB), PreviewMessaging(emptyMap())) { prefs ->
+            prefs.update { it.copy(hiddenRooms = listOf(roomKey(roomB.roomId))) }
+        }
+        awaitItems(controller)
+
+        assertEquals(
+            mapOf("Alpha" to false, "Beta" to true),
+            controller.items.value.associate { it.title to it.hidden },
+        )
     }
 }

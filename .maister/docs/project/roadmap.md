@@ -45,8 +45,8 @@
   imports of identical contents onto one store path; fix the sources' contents or let `importCopy` treat a lost move
   as another import of the same bytes winning (TODO in the test)
 - [ ] **ArchitectureTest `knownDebt` list** — only-shrinks by design; keep shrinking it
-- [ ] **Dangling items** — unused `spaces` table; WebRTC health is done (session repair and reachability,
-  `docs/webrtc-health.md`)
+- [ ] **Dangling items** — WebRTC health is done (session repair and reachability,
+  `docs/webrtc-health.md`); the legacy `spaces` table is gone (spaces are control rooms, `docs/spaces/`)
 
 ## Future Considerations
 

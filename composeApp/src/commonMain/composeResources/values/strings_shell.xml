@@ -2,6 +2,8 @@
 <!-- Shell chrome: room list, create room, onboarding cancel, brand. -->
 <resources>
     <string name="app_name">YapYap</string>
+    <string name="roomlist_unsupported">Update the app to open this room</string>
+    <string name="chat_newer_content">This room has content from a newer version — update to see it</string>
     <string name="roomlist_sent_file">sent a file: %1$s</string>
     <string name="roomlist_gap_preview">…</string>
     <plurals name="roomlist_member_count">

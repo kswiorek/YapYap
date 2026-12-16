@@ -1,13 +1,20 @@
 package org.yapyap.orchestrator.fold.global
 
 import kotlinx.coroutines.test.runTest
+import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.AccountRole
 import org.yapyap.protocol.DeviceType
+import org.yapyap.protocol.FileId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.GlobalEventPayload
+import org.yapyap.protocol.envelopes.MediaEntry
+import org.yapyap.protocol.envelopes.MediaRef
+import org.yapyap.protocol.envelopes.MetadataEntry
+import org.yapyap.protocol.envelopes.hasEntryShapeProblems
+import org.yapyap.protocol.envelopes.hasMediaShapeProblems
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -32,6 +39,9 @@ private data class FuzzWorld(
     val genesis: GenesisInfo,
     val genesisKey: GenesisKey,
     val attacker: PeerId,
+    /** An authentic node this version cannot read, and its child; null when the seed plants none. */
+    val unsupportedNode: MessageId?,
+    val unsupportedChild: MessageId?,
 )
 
 private object StubCrypto : FoldCrypto {
@@ -41,6 +51,12 @@ private object StubCrypto : FoldCrypto {
 
 private fun fuzzAccount(i: Int) = AccountId("fuzz-acct-$i")
 private fun fuzzDevice(i: Int) = PeerId("fuzz-dev-$i")
+private fun fuzzMetadata(name: String): GlobalEventPayload.UpdateAccountMetadata =
+    GlobalEventPayload.UpdateAccountMetadata(
+        entries = listOf(MetadataEntry("name", name), MetadataEntry("bio", "fuzz")),
+        media = listOf(MediaEntry("avatar", MediaRef(FileId("b".repeat(64)), "image/png", 100, null))),
+    )
+
 private fun fuzzKey(i: Int, tag: Byte) = ByteArray(32) { j -> (i * 37 + j * 11 + tag).toByte() }.also {
     require(it.isNotEmpty())
 }
@@ -60,17 +76,24 @@ private fun genWorld(seed: Int): FuzzWorld {
     val order = ArrayList<MessageId>()
     val nodes = HashMap<MessageId, FoldNode>()
     val ancestors = HashMap<MessageId, Set<MessageId>>()
-    fun emit(author: Int, event: GlobalEventPayload?, anc: Set<MessageId>): MessageId {
+    fun emit(
+        author: Int,
+        event: GlobalEventPayload?,
+        anc: Set<MessageId>,
+        unsupported: Boolean = false,
+        senderAccount: Int = deviceAccount.getValue(author),
+    ): MessageId {
         val id = MessageId(Uuid.random())
         order.add(id)
         nodes[id] = FoldNode(
             id = id,
             authorDeviceId = fuzzDevice(author),
-            senderAccountId = fuzzAccount(deviceAccount.getValue(author)),
+            senderAccountId = fuzzAccount(senderAccount),
             prevIds = anc.toList(),
             authorSignature = byteArrayOf(0x01),
             signingBytes = byteArrayOf(0x02),
             event = event,
+            unsupported = unsupported,
             derivationOk = true,
         )
         ancestors[id] = anc
@@ -149,11 +172,22 @@ private fun genWorld(seed: Int): FuzzWorld {
         }
     }
 
-    // 0..4 forgeries with small stale ancestries (backdated/concurrent).
+    // The forgeries below are concurrent with, never descendants of, the planted unreadable node.
     val stalePool = order.toList()
+
+    // Sometimes the genesis device publishes an event of a kind this version cannot read, then a readable
+    // event on top of it: the unreadable node must never fold, and nothing built on it may verify.
+    var unsupportedNode: MessageId? = null
+    var unsupportedChild: MessageId? = null
+    if (r.nextInt(4) == 0) {
+        unsupportedNode = emit(0, null, frontier(), unsupported = true)
+        unsupportedChild = emit(0, GlobalEventPayload.SetSignedPreKey(fuzzKey(0, 7), fuzzKey(0, 8)), frontier())
+    }
+
+    // 0..4 forgeries with small stale ancestries (backdated/concurrent).
     repeat(r.nextInt(5)) {
         val stale = stalePool.shuffled(r).take(r.nextInt(stalePool.size + 1)).toSet()
-        when (r.nextInt(120)) {
+        when (r.nextInt(130)) {
             // Counter-ban of the banner by the attacker.
             in 0 until 40 -> emit(attacker, GlobalEventPayload.RemoveDevice(fuzzDevice(banner)), stale)
             // Third-party ban by attacker.
@@ -197,6 +231,26 @@ private fun genWorld(seed: Int): FuzzWorld {
                 GlobalEventPayload.SetSignedPreKey(fuzzKey(r.nextInt(50), 5), fuzzKey(r.nextInt(50), 6)),
                 stale,
             )
+            // Account metadata by any device: valid, ill-formed (duplicate key, null ref), or under a header
+            // naming an account the author does not belong to. Only a well-formed update by a live device of
+            // the header's own account may become the account's metadata node.
+            in 120 until 130 -> {
+                val author = r.nextInt(nDevices)
+                val header = if (r.nextInt(4) == 0) r.nextInt(nAccounts) else deviceAccount.getValue(author)
+                val content = when (r.nextInt(3)) {
+                    0 -> fuzzMetadata("fuzz-name-${r.nextInt(10)}")
+                    1 -> GlobalEventPayload.UpdateAccountMetadata(
+                        listOf(MetadataEntry("name", "a"), MetadataEntry("name", "b")),
+                        emptyList(),
+                    )
+
+                    else -> GlobalEventPayload.UpdateAccountMetadata(
+                        emptyList(),
+                        listOf(MediaEntry("avatar", null)),
+                    )
+                }
+                emit(author, content, stale, senderAccount = header)
+            }
             // Sibling-revenge: attacker bans a same-account device.
             else -> {
                 val sibs = (0 until nDevices).filter {
@@ -218,6 +272,8 @@ private fun genWorld(seed: Int): FuzzWorld {
         genesis = GenesisInfo(genesisId, fuzzAccount(0)),
         genesisKey = GenesisKey(fuzzDevice(0), fuzzKey(0, 2)),
         attacker = fuzzDevice(attacker),
+        unsupportedNode = unsupportedNode,
+        unsupportedChild = unsupportedChild,
     )
 }
 
@@ -227,6 +283,7 @@ class AbstractFoldDynamicsFuzzTest {
         val seeds = 20000
         var oscillations = 0
         var maxWalks = 0
+        var unsupportedPlanted = 0
         repeat(seeds) { seed ->
             val world = genWorld(seed)
             var walks = 0
@@ -256,6 +313,39 @@ class AbstractFoldDynamicsFuzzTest {
             if (result.output.accounts[fuzzAccount(0)]?.role != AccountRole.OWNER) {
                 fail("seed $seed: genesis account lost the OWNER role")
             }
+            val unsupported = world.unsupportedNode
+            val child = world.unsupportedChild
+            if (unsupported != null && child != null) {
+                unsupportedPlanted++
+                val ancestorsVerified =
+                    world.ancestors.getValue(unsupported).all { result.verdicts[it] == VerificationState.VERIFIED }
+                if (ancestorsVerified && result.verdicts[unsupported] != VerificationState.UNSUPPORTED) {
+                    fail("seed $seed: authentic unreadable node got ${result.verdicts[unsupported]}")
+                }
+                if (result.verdicts[unsupported] == VerificationState.VERIFIED ||
+                    result.verdicts[child] == VerificationState.VERIFIED
+                ) {
+                    fail("seed $seed: an unreadable node or its child was verified")
+                }
+            }
+            // A metadata node is applied only as a VERIFIED, well-formed update that names the account it sits on.
+            for ((accountId, account) in result.output.accounts) {
+                val metadataNode = account.metadataNodeId ?: continue
+                val node = world.nodes.getValue(metadataNode)
+                val update = node.event as? GlobalEventPayload.UpdateAccountMetadata
+                    ?: fail("seed $seed: account $accountId metadata node is not an update")
+                if (node.senderAccountId != accountId) {
+                    fail("seed $seed: account $accountId took metadata whose header names ${node.senderAccountId}")
+                }
+                if (result.verdicts[metadataNode] != VerificationState.VERIFIED) {
+                    fail("seed $seed: account $accountId metadata node is ${result.verdicts[metadataNode]}")
+                }
+                if (update.entries.hasEntryShapeProblems(allowNullValues = false) ||
+                    update.media.hasMediaShapeProblems(allowNullRefs = false)
+                ) {
+                    fail("seed $seed: account $accountId took an ill-formed metadata update")
+                }
+            }
             for ((deviceId, device) in result.output.devices) {
                 val spkNode = device.signedPreKeyNodeId?.let { world.nodes.getValue(it) } ?: continue
                 if (spkNode.event is GlobalEventPayload.SetSignedPreKey && spkNode.authorDeviceId != deviceId) {
@@ -265,5 +355,6 @@ class AbstractFoldDynamicsFuzzTest {
         }
         println("dynamics-fuzz: $seeds seeds, oscillations=$oscillations maxWalks=$maxWalks")
         assertTrue(oscillations > 0, "expected some oscillations (counter-ban seeds)")
+        assertTrue(unsupportedPlanted > 0, "expected some seeds with an unreadable node")
     }
 }

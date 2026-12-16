@@ -43,21 +43,41 @@ allocated, and the body decoder must consume exactly `bodyLength` bytes.
   own lists at the same bounds.
 - No layout older than this one is readable.
 
+### Reaction and pin bodies
+
+`REACTION` (type 5) and `PIN` (type 6) are ordinary DAG nodes with their own body layouts (version 1):
+
+- `REACTION`: target (`MessageId`), key (`u16` string, 1 to 64 UTF-8 bytes, not blank), op (`u8`: ADD = 1,
+  REMOVE = 2), extension block.
+- `PIN`: target (`MessageId`), op (`u8`), extension block.
+
+The op is explicit, never a toggle. The target is a display hint, like `reply_to`: it is not checked against the room,
+may not have arrived yet, and creates no causal hold; the node chains on the room's frontier like any other.
+
 ### Bodies this device cannot read
 
-A format-1 `TEXT` node whose body version is newer than this device knows is not refused: its header is
-readable, so it is stored, verified, placed in the DAG, advertised and served like any other node, as
-`DagPayload.Opaque` with `decode_state = 'UNREADABLE'`. The GUI shows it as a message from a newer version. When
-an upgrade adds the decoder, reprojection (§4) turns it into a real message.
+The frame, header and signature of a node are always readable; if the frame itself does not parse, the packet is
+refused with `DECODE_FAILED`. Otherwise a body this device cannot read has one of three outcomes:
+
+1. **Content the fold never reads** (`TEXT`, `CALL`, `REACTION`) with an unknown body version is stored as
+   `DagPayload.Opaque` with `decode_state = 'UNREADABLE'`, `VERIFIED` and chainable, advertised and served like any
+   other node. Only `TEXT` shows in the GUI as a message from a newer version; an unreadable `CALL` renders nothing and
+   an unreadable `REACTION` contributes no mark. When an upgrade adds the decoder, reprojection (§4) turns it into a
+   real row.
+2. **Anything the fold may read** gets the verdict `UNSUPPORTED`: an event node of an unknown kind
+   (`GlobalEventPayload.Unknown` / `RoomEventPayload.Unknown`) or body version, read only in its own DAG (`GLOBAL_EVENT`
+   in GLOBAL, `ROOM_EVENT` in a room), a `PIN` with an unknown body version (the room fold reads pins), and a node of
+   an unknown type byte (`Opaque` with the local-only
+   `DagPayloadType.UNSUPPORTED`; the stored bytes keep the real type byte). Its header and signature are still judged:
+   a forgery stays `REJECTED` and an unknown author `PENDING`. An `UNSUPPORTED` node is stored, advertised and served,
+   never folded, never chainable and never rendered; its descendants stay ancestry-incomplete, like the children of a
+   `PENDING` node ([`room events.md`](room%20events.md) §3). Its `decode_state` is `UNREADABLE`, event nodes of an
+   unknown kind included.
+3. **`REJECTED`** stays for proven forgery and for malformed bytes of a kind and body version this device knows.
 
 An unreadable message's thread placement is unknown: only the frozen header is readable, so its `thread_root`
 is null and it shows in the main chat, even if its author posted it inside a thread. It moves into its thread
 when an upgrade makes it readable and reprojection (§4) rewrites the row.
-
-Unreadable **event** bodies (`GLOBAL_EVENT`, `ROOM_EVENT`) are still rejected with `DECODE_FAILED`: folding
-around an event the device cannot interpret could silently change identity or membership state. So are unknown
-`CALL` body versions (a call log entry, [`av/design.md`](av/design.md) §6): shown as a message from a newer
-version it would mislead, and it carries nothing a device needs beyond the header.
 
 ## 3. Transient bytes
 
@@ -68,14 +88,17 @@ them in its migration; the pull path recovers anything lost. Only signed history
 
 Projected columns on `messages`:
 
-| Column               | Meaning                                                                           |
-|----------------------|-----------------------------------------------------------------------------------|
-| `decode_state`       | `DECODED` or `UNREADABLE`                                                         |
-| `projection_version` | the projection code version that last wrote this row's projected columns         |
-| `body_text`          | the text of a `TEXT` node (null otherwise)                                        |
-| `reply_to`, `thread_root`, `thread_name` | text extension fields                                         |
+| Column                                   | Meaning                                                                                                            |
+|------------------------------------------|--------------------------------------------------------------------------------------------------------------------|
+| `decode_state`                           | `DECODED` or `UNREADABLE`                                                                                          |
+| `projection_version`                     | the projection code version that last wrote this row's projected columns                                           |
+| `body_text`                              | the text of a `TEXT` node (null otherwise)                                                                         |
+| `reply_to`, `thread_root`, `thread_name` | text extension fields                                                                                              |
+| `mark_target`                            | the node a `REACTION` or `PIN` marks (null otherwise)                                                              |
+| `mark_key`                               | the reaction key of a `REACTION`; `''` for a `PIN` (null otherwise)                                                |
+| `authorization`                          | pins only: `VALID` or `INVALID` as judged by the room fold; null for every other node and for a pin not yet judged |
 
-plus `message_attachments` and `message_fts` (§5).
+plus `message_attachments`, `message_fts` (§5) and `message_reactions` (below).
 
 - One function (`MessageProjection`) computes a row's projection from its `DagPayload`. Insert and reprojection
   both use it, so a row is never projected two ways.
@@ -85,10 +108,62 @@ plus `message_attachments` and `message_fts` (§5).
   behind. They never try to decode blobs.
 - At node start the `MessageReprojector` (orchestrator, started by the node graph before the router) re-decodes every row with
   `projection_version < CURRENT_PROJECTION_VERSION` in batches, one transaction per batch, and rewrites its
-  projected columns, attachments and search rows. It runs in the background; rows it has not reached yet keep
+  projected columns (including `payload_type`, so a node stored as `UNSUPPORTED` gets its real type once readable),
+  attachments and search rows. It does not judge verdicts: re-judging `UNSUPPORTED` room rows after an upgrade is the
+  DAG engine's boot sweep (`reverifyAllUnsupported()`, run by the room projector's boot before its re-fold); the global
+  fold re-reads
+  every node on each fold. It runs in the background; rows it has not reached yet keep
   their old projection. A row whose bytes do not decode is logged and left alone (store-don't-drop); the scan pages
   by `message_id`, so it moves past such a row instead of looping on it. Rows ingested after start are written at
-  the current version, so the scan never races ingest.
+  the current version, so the scan never races ingest. A run that rewrote any row ends by rebuilding
+  `message_reactions` from scratch (§4 reactions and pins).
+
+### Reactions and pins
+
+The mark columns above are projection version 3 (`CURRENT_PROJECTION_VERSION`). `mark_target` and `mark_key` make
+each mark group plain SQL: a reaction group is every `REACTION` by one author on one target, in one room, with one key;
+a pin group is every `PIN` on one target in one room, whoever wrote it (pins always use the key `''`), so any admin's
+unpin can end any admin's pin.
+
+`message_reactions` holds one winner per reaction group (room, target, key, author) and per pin group (room, target),
+the pin row naming the winning node's author. The winner is the group's maximal
+nodes by ancestry (no other group member is its descendant), the highest message id breaking ties; an op of `ADD`
+means the author currently has that key on the target, or the target is pinned. Nodes that are `REJECTED` or
+`UNSUPPORTED`, or whose
+`authorization` is `INVALID`, are not in the group. The whole group is re-read on every recompute, because an
+incremental compare at insert can take an orphan for a concurrent node. The message repository recomputes a group in the
+same transaction as each write that can change it:
+
+- insert, after the node's `message_parents` edges are written in that transaction;
+- a verification-state change, and an ancestry completion;
+- an authorization change (the room fold's pin verdicts, [`room events.md`](room%20events.md) §4).
+
+The reprojector's rebuild deletes every winner and recomputes all groups. Pins sit in the same table, so a room's
+pinned list is the renderable targets of its winning `PIN` `ADD` rows whose `authorization` is `VALID`, read in one
+query (`selectPinned`).
+
+Render predicate: marks never render as message rows (every renderable read excludes `REACTION` and `PIN`), and a node
+the room fold judged `INVALID` never renders (`authorization IS NULL OR 'VALID'`). Beyond that, visibility is per access
+bit and enforced in SQL ([`room events.md`](room%20events.md) §12; docs/spaces/spaces.md §C.2):
+
+- Each row requires one bit of its author, picked by payload type: `TEXT` needs `WRITE` (bit index 1), `CALL` needs
+  `READ`
+  (0), `REACTION` needs `REACT` (2); a `PIN` row is judged by the fold's `authorization` and needs `READ`.
+- The row renders iff the author's `ACTIVE` `room_members` row holds that bit (`access_bits & (1 << bit) != 0`), **or**
+  the row is in the ancestor closure of the author's boundary for that bit. The boundaries are the `removal_node_id` of
+  every non-`ACTIVE` row for `READ` (a `REMOVED` or `BANNED` row, or a former member invited again) and the
+  `room_access_boundaries` rows for the other bits, matched by bit index. Never held means no boundary, so hidden.
+- One recursive CTE over `message_parents`, seeded from both boundary sources and keyed by (account, bit), is repeated
+  in the eight renderable reads (the window pages in both directions, the call list, the thread pages and
+  summaries, `selectIsRenderable`, search) and in the two mark reads; each carries a `KEEP IN SYNC` comment, since
+  SQLDelight has no query fragments. A change of access or settings re-runs the open windows' mark reads (the room
+  fold's
+  `AccessChanged` signal).
+- Orphans from authors who lost the bit never render: the closure is rooted at a chainable boundary node, so only
+  ancestry-complete history is reachable from it. Orphans from authors who hold the bit still render.
+
+The mark reads (the marks of a page's targets and the pinned list) apply the same predicate to the winning node, and to
+the target, as the page read does.
 
 ## 5. Search
 
@@ -110,8 +185,9 @@ CREATE VIRTUAL TABLE message_fts USING fts5(
   `message_fts`; the displayed text is never touched.
 - User input is never passed to `MATCH` as FTS syntax: it is folded and split into terms at everything that is not a letter, digit or combining mark, each quoted and
   given a trailing `*`, joined with AND.
-- Results pass the same render-visibility predicate as the room pages (removed members only inside their member
-  era, rejected rows never; never-members never), per room, so hidden rows never leave the database. Rooms whose
+- Results pass the same render-visibility predicate as the room pages (per access bit: an author who lost a bit only
+  inside that bit's boundary closure, rejected rows never; never-holders never), per room, so hidden rows never leave
+  the database. Rooms whose
   genesis has not folded (`UNKNOWN`) are left out, as in the room list. Order: newest first, paged with the
   same `(created_at, message_id)` keyset cursor as the room pages, so a page never shifts as new messages arrive.
 - Only readable `TEXT` nodes have a row; events and unreadable nodes are not indexed. A new message is inserted
@@ -119,8 +195,8 @@ CREATE VIRTUAL TABLE message_fts USING fts5(
   `message_id` is `UNINDEXED` and a delete scans the table.
 - Input bounds: `limit` must be in `1..200` (SQLite reads a negative `LIMIT` as unbounded) and only the first 16
   terms of a query count, so one search cannot return or match without bound.
-- Cost: the member-era walk of the visibility rule covers only REMOVED members of rooms that hold a match, not every
-  removed member of every room.
+- Cost: the boundary walk of the visibility rule covers only the boundaries of rooms that hold a match, not every
+  boundary of every room.
 - Every platform's SQLite driver must provide FTS5 (desktop SQLCipher does; the Android and iOS drivers must be
   built with it) or the schema fails at open.
 - The index lives inside the SQLCipher database: plaintext exists only encrypted at rest.

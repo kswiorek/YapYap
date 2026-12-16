@@ -1,6 +1,7 @@
 package org.yapyap.protocol.envelopes
 
 import org.yapyap.protocol.ByteWriter
+import org.yapyap.protocol.RoomId
 
 /** Decodes [bytes] and requires the node to be a [T]. */
 internal inline fun <reified T : DagPayload> decodeNode(bytes: ByteArray): T {
@@ -10,11 +11,11 @@ internal inline fun <reified T : DagPayload> decodeNode(bytes: ByteArray): T {
 }
 
 /** The header after family and format version: `type | messageId | roomId | sender | device | prevIds | createdAt`, written independently of the codec. */
-private fun DagPayload.headerBytes(): ByteArray {
+private fun DagPayload.headerBytes(inRoom: RoomId = roomId): ByteArray {
     val header = ByteWriter(128)
     header.writeByte(payloadType.wireValue.toInt())
     header.writeMessageId(messageId)
-    header.writeUuid(roomId.value)
+    header.writeUuid(inRoom.value)
     header.writeString(senderAccountId.id)
     header.writePeerId(authorDeviceId)
     header.writeInt(prevIds.size)
@@ -31,8 +32,8 @@ internal fun DagPayload.bodyBytes(): ByteArray {
 
 /**
  * The node's header around an arbitrary [bodyVersion] and [body], as a newer writer would produce it.
- * [bodyLength] defaults to the body's size; pass another value to build a lying length, and
- * [formatVersion] another layout version.
+ * [bodyLength] defaults to the body's size; pass another value to build a lying length,
+ * [formatVersion] another layout version and [inRoom] another room than the node's own.
  */
 internal fun DagPayload.encodeNode(
     bodyVersion: Int,
@@ -40,11 +41,12 @@ internal fun DagPayload.encodeNode(
     bodyLength: Int = body.size,
     formatVersion: Int = DagPayload.FORMAT_VERSION,
     withSignature: Boolean = true,
+    inRoom: RoomId = roomId,
 ): ByteArray {
     val out = ByteWriter(256 + body.size)
     out.writeByte(family.wireValue.toInt())
     out.writeByte(formatVersion)
-    out.writeBytes(headerBytes())
+    out.writeBytes(headerBytes(inRoom))
     out.writeByte(bodyVersion)
     out.writeInt(bodyLength)
     out.writeBytes(body)

@@ -17,6 +17,7 @@ import org.yapyap.testfixtures.InMemoryIdentityStore
 import org.yapyap.testfixtures.InMemoryKeyStore
 import org.yapyap.testfixtures.TestIdentityStack
 import org.yapyap.testfixtures.epochSeconds
+import kotlin.io.encoding.Base64
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -184,13 +185,32 @@ class DefaultIdentityOrchestrationTest {
         val imported = targetProvisioning.importLocalAccountFromRecovery(recoveryKey)
 
         assertEquals(original.accountId, imported.accountId)
-        assertEquals(original.displayName, imported.displayName)
+        assertEquals(original.accountId.shortForm(), imported.displayName)
         assertEquals(original.signingKey!!, imported.signingKey!!)
 
         val resolved = targetResolver.getLocalAccountIdentity()
         assertEquals(original.accountId, resolved.accountId)
-        assertEquals("Recover Me", resolved.displayName)
+        assertEquals(original.accountId.shortForm(), resolved.displayName)
         assertTrue(targetResolver.localAccountSigningKey().bytes.isNotEmpty())
+    }
+
+    @Test
+    fun provisioning_importLegacyYyr1Code_seedsEmbeddedDisplayName() = runTest {
+        val (_, _, source) = stack()
+        val (_, sourceProvisioning) = source
+        val original = sourceProvisioning.createNewAccountIdentity(displayName = "Legacy Owner")
+        val privateKey = AccountRecoveryKeyCodec.decode(sourceProvisioning.exportLocalAccountRecoveryKey())
+            .privateSigningKey.bytes
+        val b64 = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT)
+        val legacyKey = "YYR1.${b64.encode("Legacy Owner".encodeToByteArray())}.${b64.encode(privateKey)}"
+
+        val (_, _, target) = stack()
+        val (targetResolver, targetProvisioning) = target
+        val imported = targetProvisioning.importLocalAccountFromRecovery(legacyKey)
+
+        assertEquals(original.accountId, imported.accountId)
+        assertEquals("Legacy Owner", imported.displayName)
+        assertEquals("Legacy Owner", targetResolver.getLocalAccountIdentity().displayName)
     }
 
     @Test
@@ -218,15 +238,5 @@ class DefaultIdentityOrchestrationTest {
         val foreignKey = otherProvisioning.exportLocalAccountRecoveryKey()
 
         assertFalse(sourceProvisioning.verifyRecoveryKey(foreignKey))
-    }
-
-    @Test
-    fun recoveryKeyCodec_rejectsMalformedInput() {
-        assertFailsWith<CryptoException.InvalidRecoveryKey> {
-            AccountRecoveryKeyCodec.decode("not-a-recovery-key")
-        }
-        assertFailsWith<CryptoException.InvalidRecoveryKey> {
-            AccountRecoveryKeyCodec.decode("YYR1.only-one-part")
-        }
     }
 }

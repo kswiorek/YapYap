@@ -1,6 +1,5 @@
 package org.yapyap.orchestrator.sync
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
@@ -11,9 +10,11 @@ import kotlinx.coroutines.sync.withLock
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.logging.guarded
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.IngestResult
 import org.yapyap.orchestrator.fold.global.IdentityStateChange
+import org.yapyap.orchestrator.fold.room.PublishedJoin
 import org.yapyap.orchestrator.fold.room.RoomStateChange
 import org.yapyap.orchestrator.pipeline.InboundMessagePipeline
 import org.yapyap.orchestrator.store.MessageRepository
@@ -51,6 +52,8 @@ internal class DefaultSyncCoordinator(
     private val messageCarrier: MessageCarrier,
     /** Room-fold commits: every change re-appends the room's members to its live rows. */
     private val roomChanges: Flow<RoomStateChange>,
+    /** Joins the local account published: their parents are asked of the join's candidates (they skip the pipeline). */
+    private val publishedJoins: Flow<PublishedJoin>,
     /** Global-fold commits: any identity change re-appends the global members to GLOBAL's rows. */
     private val identityChanges: Flow<IdentityStateChange>,
     private val clock: Clock = Clock.System,
@@ -84,20 +87,25 @@ internal class DefaultSyncCoordinator(
                 ping.roomFrontiers.forEach { (roomId, tips) ->
                     // One room failing must not end this collector: every later ping's
                     // frontiers would go unsynced until restart.
-                    try {
-                        requestFrontierSync(roomId, tips, ping.senderAccount)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        AppLog.error(
-                            component = LogComponent.ORCHESTRATOR,
-                            event = LogEvent.SYNC_PROCESS_FAILED,
-                            message = "Frontier sync request from ping failed",
-                            throwable = e,
-                            fields = mapOf("roomId" to roomId, "senderAccount" to ping.senderAccount),
-                        )
-                    }
+                    guarded(
+                        component = LogComponent.ORCHESTRATOR,
+                        event = LogEvent.SYNC_PROCESS_FAILED,
+                        message = "Frontier sync request from ping failed",
+                        fields = mapOf("roomId" to roomId, "senderAccount" to ping.senderAccount),
+                    ) { requestFrontierSync(roomId, tips, ping.senderAccount) }
                 }
+            }
+        }
+        // A published join is stored without passing the pipeline, so nothing else files rows for the parents it cites
+        // that this device lacks: ask its candidates, who got the join pushed, as the backup of their history push.
+        jobs += scope.launch {
+            publishedJoins.collect { join ->
+                guarded(
+                    component = LogComponent.ORCHESTRATOR,
+                    event = LogEvent.SYNC_PROCESS_FAILED,
+                    message = "Frontier sync request for a published join failed",
+                    fields = mapOf("roomId" to join.roomId),
+                ) { requestFrontierSync(join.roomId, join.parents, senderAccount = null, candidates = join.candidates) }
             }
         }
         // Candidate freshness (docs/room events.md §6): rows freeze their candidates at mint
@@ -130,11 +138,16 @@ internal class DefaultSyncCoordinator(
     // Ping-triggered frontier sync
     // ------------------------------------------------------------------
 
-    override suspend fun requestFrontierSync(roomId: RoomId, tips: List<MessageId>, senderAccount: AccountId?) {
+    override suspend fun requestFrontierSync(
+        roomId: RoomId,
+        tips: List<MessageId>,
+        senderAccount: AccountId?,
+        candidates: Set<AccountId>,
+    ) {
         syncMutex.withLock {
             for (tip in tips) {
                 if (messageRepository.findById(tip) == null) {
-                    insertSyncForTarget(roomId, tip, senderAccount)
+                    insertSyncForTarget(roomId, tip, listOfNotNull(senderAccount) + candidates)
                 }
                 // Known tip: chainable (nothing to do), orphan (holds chase parents),
                 // or quarantined (complete holds but non-VERIFIED ancestry; nothing to do).
@@ -149,14 +162,15 @@ internal class DefaultSyncCoordinator(
 
     /**
      * Ping-contradiction recovery (docs/room events.md §6): a ping advertising a room our
-     * fold says the sender's account was removed from proves that device never saw its
+     * fold says the sender's account is out of (removed, banned, or invited after membership — any
+     * non-ACTIVE row carrying a removal node) proves that device never saw its
      * removal — re-deliver the removal node so its orphan machinery mints sync rows and the
      * bounded serve gate fills the gap. Rate-governed per (account, room); self-extinguishing,
      * since a converged device stops advertising the room (shared-room ping filter).
      */
     private suspend fun rePushRemoval(roomId: RoomId, account: AccountId) {
         val row = roomRepository.memberRowOf(roomId, account) ?: return
-        if (row.status != RoomMemberStatus.REMOVED) return
+        if (row.status == RoomMemberStatus.ACTIVE) return
         val node = row.removalNodeId?.let { messageRepository.findById(it) }?.payload ?: return
         val now = clock.now()
         val key = account to roomId
@@ -230,7 +244,7 @@ internal class DefaultSyncCoordinator(
             // duplicate re-ingests return null.
             pendingSyncRepository.deleteSyncsByTarget(roomId, result.payload.messageId)
             for (missing in result.missingPrevIds) {
-                insertSyncForTarget(roomId, missing, senderAccount = authorAccount)
+                insertSyncForTarget(roomId, missing, listOf(authorAccount))
             }
         }
     }
@@ -254,27 +268,28 @@ internal class DefaultSyncCoordinator(
     // ------------------------------------------------------------------
 
     /**
-     * [senderAccount] is the account that revealed this target: the ping sender
-     * for frontier tips, the orphan's author for gap parents, null when unknown
-     * (onboarding, unresolvable ping senders).
+     * [revealers] are the accounts that revealed this target or are known to hold it: the ping sender
+     * and the caller's candidates for frontier tips, the orphan's author for gap parents, empty when
+     * unknown (onboarding, unresolvable ping senders). A new row is first asked after the sync grace, which a push may
+     * still fill.
      */
     private suspend fun insertSyncForTarget(
         roomId: RoomId,
         targetMessageId: MessageId,
-        senderAccount: AccountId?,
+        revealers: List<AccountId>,
     ) {
         val existing = pendingSyncRepository.findSyncByTarget(roomId, targetMessageId)
         if (existing != null) {
-            // Universal accumulation: the sender is always a candidate for the
-            // rows its signal re-triggers — insert-if-absent, so multi-device
+            // Universal accumulation: the revealers are always candidates for the
+            // rows their signal re-triggers — insert-if-absent, so multi-device
             // senders of one account and repeat triggers dedup naturally.
-            if (senderAccount != null) {
-                pendingSyncRepository.addCandidateAccounts(existing.syncId, listOf(senderAccount))
+            if (revealers.isNotEmpty()) {
+                pendingSyncRepository.addCandidateAccounts(existing.syncId, revealers.distinct())
             }
             return
         }
         val members = roomRepository.membersOfRoom(roomId)
-        val candidates = (members + listOfNotNull(senderAccount)).distinct()
+        val candidates = (members + revealers).distinct()
         if (candidates.isEmpty() && roomRepository.memberStatusesOfRoom(roomId).isEmpty()) {
             // Unknown room, unresolvable sender: a row could never be sent
             // (pickNextDevice over an empty candidate set is always null), so

@@ -8,7 +8,9 @@ import org.yapyap.persistence.FixtureAccountId
 import org.yapyap.persistence.FixtureDevicePeerId
 import org.yapyap.persistence.YapYapDatabase
 import org.yapyap.persistence.openMemoryDatabase
+import org.yapyap.persistence.seedAccess
 import org.yapyap.persistence.seedLocalAccountAndDevice
+import org.yapyap.persistence.seedRemovalBoundaries
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.AccountRole
 import org.yapyap.protocol.DeviceType
@@ -62,6 +64,7 @@ class MessageSearchJvmTest {
         for (id in listOf(room, otherRoom)) {
             rooms.ensureRoomExists(id, RoomType.TEXT_CHANNEL, "room")
             rooms.upsertMember(id, FixtureAccountId, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE)
+            seedAccess(db, id, FixtureAccountId)
         }
     }
 
@@ -100,7 +103,6 @@ class MessageSearchJvmTest {
         verdict: VerificationState = VerificationState.VERIFIED,
     ): DagPayload {
         messages.insert(node, isOrphaned = false, ancestryComplete = true, verificationState = verdict)
-        for (parent in node.prevIds) messages.insertParent(node.messageId, parent)
         return node
     }
 
@@ -199,6 +201,28 @@ class MessageSearchJvmTest {
     }
 
     @Test
+    fun search_unsupportedMessage_isNeverReturned() = runTest {
+        open()
+        store(text("hidden needle"), VerificationState.UNSUPPORTED)
+        val ok = store(text("honest needle"))
+
+        assertEquals(listOf(ok.messageId), search("needle"))
+    }
+
+    @Test
+    fun search_roomOfUnsupportedType_isNeverReturned() = runTest {
+        open()
+        val future = RoomId(Uuid.random())
+        rooms.ensureRoomExists(future, RoomType.UNSUPPORTED, "future")
+        rooms.upsertMember(future, FixtureAccountId, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE)
+        seedAccess(db, future, FixtureAccountId)
+        store(text("future needle", inRoom = future))
+        val ok = store(text("honest needle"))
+
+        assertEquals(listOf(ok.messageId), search("needle"))
+    }
+
+    @Test
     fun search_neverMember_isNeverReturned() = runTest {
         open()
         store(text("stranger needle", sender = AccountId("stranger")))
@@ -212,6 +236,7 @@ class MessageSearchJvmTest {
         val era = store(text("era needle", sender = removedAccount))
         val removal = store(text("removal", sender = removedAccount, parents = listOf(era.messageId)))
         rooms.upsertMember(room, removedAccount, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, removal.messageId)
+        seedRemovalBoundaries(db, room, removedAccount, removal.messageId)
         store(text("post needle", sender = removedAccount, parents = listOf(removal.messageId)))
         store(text("backdated needle", sender = removedAccount, parents = listOf(era.messageId)))
 
@@ -225,7 +250,9 @@ class MessageSearchJvmTest {
         val era = store(text("era needle", sender = removedAccount))
         val removal = store(text("removal", sender = removedAccount, parents = listOf(era.messageId)))
         rooms.upsertMember(room, removedAccount, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, removal.messageId)
+        seedRemovalBoundaries(db, room, removedAccount, removal.messageId)
         rooms.upsertMember(otherRoom, removedAccount, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE)
+        seedAccess(db, otherRoom, removedAccount)
         val elsewhere = store(text("active needle", inRoom = otherRoom, sender = removedAccount))
         // A post-removal message in `room` stays hidden even though the account is ACTIVE in `otherRoom`.
         store(text("post needle", sender = removedAccount, parents = listOf(removal.messageId)))
@@ -250,6 +277,7 @@ class MessageSearchJvmTest {
         val provisional = RoomId(Uuid.random())
         rooms.ensureRoomExists(provisional, RoomType.UNKNOWN, "unfolded")
         rooms.upsertMember(provisional, FixtureAccountId, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE)
+        seedAccess(db, provisional, FixtureAccountId)
         store(text("needle", inRoom = provisional))
 
         assertEquals(emptyList(), search("needle"))

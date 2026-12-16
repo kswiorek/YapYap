@@ -1,0 +1,17 @@
+-- Space custom roles (docs/spaces/plan-C.md C2.1). The migration runs with foreign keys off inside one
+-- transaction, followed by foreign_key_check (DatabaseInitializer). Both tables are projections of the control
+-- room's fold, replaced per space with the rest of the catalog; roles hold live roles only (a deleted role is
+-- recomputed from history on every fold run).
+
+CREATE TABLE space_roles (
+    space_id TEXT NOT NULL,
+    role_id TEXT NOT NULL,
+    PRIMARY KEY (space_id, role_id)
+);
+
+CREATE TABLE role_assignments (
+    space_id TEXT NOT NULL,
+    role_id TEXT NOT NULL,
+    account_id TEXT NOT NULL,
+    PRIMARY KEY (space_id, role_id, account_id)
+);

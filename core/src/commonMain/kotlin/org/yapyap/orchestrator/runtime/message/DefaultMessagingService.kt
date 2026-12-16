@@ -34,20 +34,27 @@ import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.dag.VerificationStateChange
 import org.yapyap.orchestrator.file.OutgoingAttachments
 import org.yapyap.orchestrator.file.PrepareResult
+import org.yapyap.orchestrator.fold.room.RoomEventProjector
+import org.yapyap.orchestrator.fold.room.RoomStateChange
 import org.yapyap.orchestrator.pipeline.InboundMessagePipeline
 import org.yapyap.orchestrator.store.CausalHoldRepository
 import org.yapyap.orchestrator.store.MessageCursor
 import org.yapyap.orchestrator.store.MessageDeliveryRepository
+import org.yapyap.orchestrator.store.MessageMark
 import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.orchestrator.store.MessageSearchQuery
 import org.yapyap.orchestrator.store.RoomRepository
+import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.DagPayloadType
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.MAX_REACTION_KEY_BYTES
 import org.yapyap.protocol.envelopes.MAX_THREAD_NAME_BYTES
 import org.yapyap.protocol.envelopes.MAX_THREAD_NAME_CHARS
+import org.yapyap.protocol.envelopes.MarkOp
 import org.yapyap.routing.router.AccountPushReport
 import org.yapyap.routing.router.MessageCarrier
 import org.yapyap.routing.router.TypingIndicatorEvent
@@ -69,10 +76,13 @@ internal class DefaultMessagingService(
     private val outgoingAttachments: OutgoingAttachments,
     /** `Call` nodes this device appended; peers' arrive through the pipeline. */
     private val localCallNodes: Flow<DagPayload.Call>,
+    private val roomEvents: RoomEventProjector,
 ) : MessagingService {
 
     private val incomingMessageEventFlow = MutableSharedFlow<IncomingMessageEvent>(replay = 0, extraBufferCapacity = 64)
     override val incomingMessageEvents = incomingMessageEventFlow.asSharedFlow()
+    private val pinsChangedFlow = MutableSharedFlow<RoomId>(replay = 0, extraBufferCapacity = 64)
+    override val pinsChanged = pinsChangedFlow.asSharedFlow()
 
     private val deliveryTracker =
         DeliveryTracker(messageCarrier, messageRepository, deliveryRepository, localIdentity)
@@ -124,6 +134,7 @@ internal class DefaultMessagingService(
     private var verificationStateSubscriptionJob: Job? = null
     private var typingSubscriptionJob: Job? = null
     private var callJob: Job? = null
+    private var roomStateJob: Job? = null
 
     fun start(scope: CoroutineScope) {
         check(subscriptionJob == null) { "MessagingService already started" }
@@ -136,6 +147,11 @@ internal class DefaultMessagingService(
                 // Call nodes go to the main chat's call log, which places them in its items too.
                 if (result.payload is DagPayload.Call) {
                     refreshCallLog(result.payload.roomId)
+                    return@collect
+                }
+                // Marks are folded into their target's item, never shown as items of their own.
+                result.payload.markTarget?.let { target ->
+                    refreshMarks(result.payload.roomId, listOf(target))
                     return@collect
                 }
                 // Single displayability gate: payloads with no display item
@@ -152,6 +168,26 @@ internal class DefaultMessagingService(
             dagEngine.verificationStateChanges.collect { change ->
                 if (change.toState == VerificationState.REJECTED) {
                     notifyWindowsRejected(change)
+                }
+                refreshMarksOfVerified(change)
+            }
+        }
+        roomStateJob = scope.launch {
+            roomEvents.stateChanges.collect { change ->
+                when (change) {
+                    // A pin verdict or an access change (bits, boundaries, settings) moves what the open windows
+                    // may show: their marks are read again.
+                    is RoomStateChange.AuthorizationChanged,
+                    is RoomStateChange.AccessChanged -> {
+                        refreshMarks(change.roomId, targets = null)
+                        pinsChangedFlow.emit(change.roomId)
+                    }
+
+                    is RoomStateChange.RoomCommitted,
+                    is RoomStateChange.MemberAdded,
+                    is RoomStateChange.MemberRemoved,
+                    is RoomStateChange.MemberRoleChanged,
+                    is RoomStateChange.SpaceChanged -> Unit
                 }
             }
         }
@@ -183,6 +219,9 @@ internal class DefaultMessagingService(
         typingSubscriptionJob?.join()
         callJob?.cancel()
         callJob = null
+        roomStateJob?.cancel()
+        roomStateJob?.join()
+        roomStateJob = null
         sends.clear()
         typingSendMutex.withLock {
             typingSendJobs.values.forEach { it.cancel() }
@@ -203,6 +242,8 @@ internal class DefaultMessagingService(
     }
 
     override suspend fun setTyping(roomId: RoomId, isTyping: Boolean) {
+        // Without WRITE the account has nothing to announce: its indicators would be dropped on arrival.
+        if (isTyping && contentRefusal(roomId, localIdentity.getLocalAccountId(), AccessBit.WRITE) != null) return
         typingSendMutex.withLock {
             val existing = typingSendJobs[roomId]
             if (isTyping) {
@@ -248,11 +289,10 @@ internal class DefaultMessagingService(
         val scope = serviceScope ?: return
         val localAccountId = localIdentity.getLocalAccountId()
         if (event.senderAccountId == localAccountId) return
-        // Typing from anyone without an ACTIVE row (removed, never-member,
-        // pre-fold) is ignored — the same boundary as the render policy, for an
-        // ephemeral signal. Outbound needs no check: announceTyping fans out via
-        // membersOfRoom, which is ACTIVE-only.
-        if (roomRepository.memberRowOf(event.roomId, event.senderAccountId)?.status != RoomMemberStatus.ACTIVE) return
+        // Typing from anyone without an ACTIVE row (removed, never-member, pre-fold) or without WRITE is
+        // ignored — the same boundary as the render policy, for an ephemeral signal (I15). Outbound needs no
+        // check on membership: announceTyping fans out via membersOfRoom, which is ACTIVE-only.
+        if (contentRefusal(event.roomId, event.senderAccountId, AccessBit.WRITE) != null) return
 
         val key = TypingKey(event.roomId, event.senderAccountId)
         // Idle-timeout at ~2x the announced cadence (tolerates one lost indicator).
@@ -293,14 +333,8 @@ internal class DefaultMessagingService(
     ): SendMessageResult {
         val scope = serviceScope ?: error("MessagingService not started")
         val localAccountId = localIdentity.getLocalAccountId()
-        if (roomRepository.memberRowOf(roomId, localAccountId)?.status == RoomMemberStatus.REMOVED) {
-            AppLog.warn(
-                component = LogComponent.MESSAGING,
-                event = LogEvent.APPEND_REFUSED,
-                message = "Text message not sent — local account removed from room",
-                fields = mapOf("roomId" to roomId),
-            )
-            return SendMessageResult.Refused(SendRefusal.NotMember)
+        refuseContent(roomId, AccessBit.WRITE, "Text message not sent")?.let {
+            return SendMessageResult.Refused(it)
         }
 
         val threadName = message.threadName?.trim()?.takeIf { it.isNotEmpty() }
@@ -502,11 +536,33 @@ internal class DefaultMessagingService(
             return TextSend.Refused(SendRefusal.HistoryIncomplete)
         }
 
-        val members = roomRepository.membersOfRoom(roomId)
-
         val item = checkNotNull(payload.toDisplayItem()) { "Text draft appended as non-displayable payload" }
         notifyWindowsNewItem(IngestResult.Inserted(payload), item)
 
+        val reports = pushToMembers(roomId, payload)
+        if (reports.isEmpty()) {
+            return TextSend.Sent(
+                payload.messageId,
+                FanoutReport(membersTotal = 0, membersQueued = 0, membersPullOnly = 0),
+            )
+        }
+
+        // The text is on its way first; per-device sealing must not delay it.
+        outgoingAttachments.startPushes(wireAttachments.map { it.fileId }, reports.map { it.first })
+
+        return TextSend.Sent(
+            payload.messageId,
+            aggregateFanout(reports.filter { it.first != localAccountId }.map { it.second }),
+        )
+    }
+
+    /**
+     * Pushes [payload] to every ACTIVE member of [roomId], in parallel. The local account's own other devices get
+     * the push too (multi-device latency); the pull path converges them regardless. Reports are paired by member
+     * so a caller can drop the self report.
+     */
+    private suspend fun pushToMembers(roomId: RoomId, payload: DagPayload): List<Pair<AccountId, AccountPushReport>> {
+        val members = roomRepository.membersOfRoom(roomId)
         if (members.isEmpty()) {
             AppLog.debug(
                 component = LogComponent.MESSAGING,
@@ -517,16 +573,9 @@ internal class DefaultMessagingService(
                     "messageId" to payload.messageId,
                 ),
             )
-            return TextSend.Sent(
-                payload.messageId,
-                FanoutReport(membersTotal = 0, membersQueued = 0, membersPullOnly = 0),
-            )
+            return emptyList()
         }
 
-        // Fan out to ALL members — the local account's own other devices get the
-        // push (multi-device latency); the pull path converges them regardless.
-        // The report counts other members only (display-side self-exclusion, like
-        // typing indicators), paired by member so the self report drops out.
         val reports = coroutineScope {
             members.map { member ->
                 async {
@@ -545,21 +594,131 @@ internal class DefaultMessagingService(
                 "memberCount" to members.size,
             ),
         )
+        return reports
+    }
 
-        // The text is on its way first; per-device sealing must not delay it.
-        outgoingAttachments.startPushes(wireAttachments, members)
+    override suspend fun react(roomId: RoomId, target: MessageId, key: String, add: Boolean): MarkResult {
+        require(key.isNotBlank()) { "reaction key must not be blank" }
+        refuseContent(roomId, AccessBit.REACT, "Reaction not sent")?.let { return MarkResult.Refused(it) }
+        if (key.encodeToByteArray().size > MAX_REACTION_KEY_BYTES) {
+            return MarkResult.Refused(SendRefusal.TooLarge)
+        }
+        val payload = try {
+            dagEngine.append(roomId, MessageDraft.Reaction(target, key, markOp(add)))
+        } catch (_: DagException.FrontierUnavailable) {
+            return MarkResult.Refused(historyIncomplete(roomId, "Reaction"))
+        }
+        refreshMarks(roomId, listOf(target))
+        pushToMembers(roomId, payload)
+        return MarkResult.Done
+    }
 
-        return TextSend.Sent(
-            payload.messageId,
-            aggregateFanout(reports.filter { it.first != localAccountId }.map { it.second }),
+    override suspend fun pin(roomId: RoomId, target: MessageId, add: Boolean): MarkResult {
+        refuseContent(roomId, AccessBit.PIN, "Pin not sent")?.let { return MarkResult.Refused(it) }
+        try {
+            roomEvents.publishPin(roomId, target, markOp(add))
+        } catch (_: DagException.FrontierUnavailable) {
+            return MarkResult.Refused(historyIncomplete(roomId, "Pin"))
+        }
+        return MarkResult.Done
+    }
+
+    private fun markOp(add: Boolean): MarkOp = if (add) MarkOp.ADD else MarkOp.REMOVE
+
+    /**
+     * Why [accountId] may not act in [roomId] with [bit], or null when it may: only an ACTIVE member holding [bit]
+     * can (the honest client's pre-check; the fold judges regardless). A control room grants nobody a content bit.
+     */
+    private suspend fun contentRefusal(roomId: RoomId, accountId: AccountId, bit: AccessBit): SendRefusal? {
+        val row = roomRepository.memberRowOf(roomId, accountId)
+        return when {
+            row?.status != RoomMemberStatus.ACTIVE -> SendRefusal.NotMember
+            bit !in row.accessBits -> SendRefusal.NotPermitted
+            else -> null
+        }
+    }
+
+    /** [contentRefusal] for the local account, logging the refusal as "[what] — ...". */
+    private suspend fun refuseContent(roomId: RoomId, bit: AccessBit, what: String): SendRefusal? {
+        val refusal = contentRefusal(roomId, localIdentity.getLocalAccountId(), bit) ?: return null
+        AppLog.warn(
+            component = LogComponent.MESSAGING,
+            event = LogEvent.APPEND_REFUSED,
+            message = "$what — local account may not do this in the room",
+            fields = mapOf("roomId" to roomId, "refusal" to refusal),
         )
+        return refusal
+    }
+
+    private fun historyIncomplete(roomId: RoomId, what: String): SendRefusal {
+        AppLog.warn(
+            component = LogComponent.MESSAGING,
+            event = LogEvent.APPEND_REFUSED,
+            message = "$what not sent — room holds messages but the chainable frontier is empty",
+            fields = mapOf("roomId" to roomId),
+        )
+        return SendRefusal.HistoryIncomplete
+    }
+
+    override suspend fun pinned(roomId: RoomId): List<MessageDisplayItem> =
+        markedItems(messageRepository.pinnedMessages(roomId).mapNotNull { it.payload.toDisplayItem() }, roomId)
+
+    /** [messageId]'s payload unless it is unknown here or hidden by the room's render policy. */
+    private suspend fun visiblePayload(messageId: MessageId): DagPayload? {
+        val payload = messageRepository.findById(messageId)?.payload ?: return null
+        return payload.takeIf { messageRepository.isRenderable(it.roomId, messageId) }
+    }
+
+    /** [items] with their marks, read with one query for the whole list. */
+    private suspend fun markedItems(items: List<MessageDisplayItem>, roomId: RoomId): List<MessageDisplayItem> {
+        val texts = items.filterIsInstance<MessageDisplayItem.Text>().map { it.messageId }
+        if (texts.isEmpty()) return items
+        val marksByTarget = messageRepository.marksOf(roomId, texts).groupBy { it.target }
+        val localAccountId = localIdentity.getLocalAccountId()
+        return items.map { item ->
+            if (item is MessageDisplayItem.Text) {
+                markedText(item, marksByTarget[item.messageId].orEmpty(), localAccountId)
+            } else {
+                item
+            }
+        }
+    }
+
+    /** [text] with the reactions and pin among [marksOnThis] (the marks on this message only, in `marksOf` order). */
+    private fun markedText(
+        text: MessageDisplayItem.Text,
+        marksOnThis: List<MessageMark>,
+        localAccountId: AccountId,
+    ): MessageDisplayItem.Text {
+        val reactions = marksOnThis
+            .filter { it.type == DagPayloadType.REACTION }
+            .groupBy { it.key }
+            .map { (key, group) ->
+                val accounts = group.map { it.author }
+                ReactionSummary(key, accounts, includesMe = localAccountId in accounts)
+            }
+        return text.copy(reactions = reactions, pinned = marksOnThis.any { it.type == DagPayloadType.PIN })
+    }
+
+    /** Re-reads the marks on [targets] (every loaded message when null) in each open window of [roomId]. */
+    private suspend fun refreshMarks(roomId: RoomId, targets: Collection<MessageId>?) {
+        val windows = windowsMapMutex.withLock { openWindows.filterKeys { it.roomId == roomId }.values.toList() }
+        windows.forEach { it.refreshMarks(targets) }
+    }
+
+    /** A reaction or pin node changed its verification state: its target's marks may have changed with it. */
+    private suspend fun refreshMarksOfVerified(change: VerificationStateChange) {
+        val hasWindows = windowsMapMutex.withLock { openWindows.keys.any { it.roomId == change.roomId } }
+        if (!hasWindows) return
+        val target = messageRepository.findById(change.messageId)?.payload?.markTarget ?: return
+        refreshMarks(change.roomId, listOf(target))
     }
 
     override suspend fun getMessage(messageId: MessageId): MessageDisplayItem? {
         // Replies and thread roots point at any id, so the render policy applies here too.
-        val payload = messageRepository.findById(messageId)?.payload ?: return null
-        if (!messageRepository.isRenderable(payload.roomId, messageId)) return null
-        return payload.toDisplayItem()
+        val payload = visiblePayload(messageId) ?: return null
+        val item = payload.toDisplayItem() ?: return null
+        return markedItems(listOf(item), payload.roomId).single()
     }
 
     override suspend fun search(
@@ -630,7 +789,9 @@ internal class DefaultMessagingService(
                 missingPrevIds = it.missingPrevIds,
             )
         }
-        window.onNewItem(item, result.closedGapMissingPrevIds, orphanGap)
+        // A reaction may have arrived before its target.
+        val marked = markedItems(listOf(item), payload.roomId).single()
+        window.onNewItem(marked, result.closedGapMissingPrevIds, orphanGap)
     }
 
     /**
@@ -723,14 +884,22 @@ internal class DefaultMessagingService(
             threadName = threadName,
         )
 
-        is DagPayload.Opaque -> MessageDisplayItem.Unreadable(
-            messageId = messageId,
-            accountId = senderAccountId,
-            timestamp = createdAt,
-        )
+            // Only an unreadable TEXT is a placeholder in the transcript; any other opaque node is not content.
+            is DagPayload.Opaque -> if (payloadType == DagPayloadType.TEXT) {
+                MessageDisplayItem.Unreadable(
+                    messageId = messageId,
+                    accountId = senderAccountId,
+                    timestamp = createdAt,
+                )
+            } else {
+                null
+            }
 
             // A call node is not a message: only a main chat shows it, through [toCallItem].
             is DagPayload.Call -> null
+
+            // Marks are never transcript items; they are folded into their target's item later.
+            is DagPayload.Reaction, is DagPayload.Pin -> null
 
         is DagPayload.GlobalEvent,
         is DagPayload.RoomEvent -> null
@@ -800,6 +969,9 @@ internal class DefaultMessagingService(
          * apply a load, never across its queries.
          */
         private val windowMutex = Mutex()
+
+        /** Serializes [refreshMarks] read-to-apply, so an older marks read never lands over a newer one. */
+        private val marksMutex = Mutex()
 
         init {
             // Load asynchronously; displayItems starts empty and populates once loaded.
@@ -930,7 +1102,7 @@ internal class DefaultMessagingService(
             if (payloads.isEmpty()) return emptyList()
             val gapsByOrphanId = causalHoldRepository.findByRoom(roomId)
                 .groupBy(keySelector = { it.orphanedMessageId }, valueTransform = { it.missingPrevId })
-            return buildDisplayList(payloads, gapsByOrphanId, threadSummaries())
+            return markedItems(buildDisplayList(payloads, gapsByOrphanId, threadSummaries()), roomId)
         }
 
         /**
@@ -966,6 +1138,28 @@ internal class DefaultMessagingService(
             windowMutex.withLock {
                 _displayItems.value = _displayItems.value.map { item ->
                     if (item is MessageDisplayItem.Text && item.messageId == threadRoot) item.copy(thread = summary) else item
+                }
+            }
+        }
+
+        /** Re-reads the marks of the loaded messages in [targets] (all of them when null) onto their items. */
+        suspend fun refreshMarks(targets: Collection<MessageId>?) = marksMutex.withLock {
+            if (closed) return@withLock
+            val ids = _displayItems.value.filterIsInstance<MessageDisplayItem.Text>()
+                .map { it.messageId }
+                .filter { targets == null || it in targets }
+                .toSet()
+            if (ids.isEmpty()) return@withLock
+            val marksByTarget = messageRepository.marksOf(roomId, ids).groupBy { it.target }
+            val localAccountId = localIdentity.getLocalAccountId()
+            windowMutex.withLock {
+                liveChanges++
+                _displayItems.value = _displayItems.value.map { item ->
+                    if (item is MessageDisplayItem.Text && item.messageId in ids) {
+                        markedText(item, marksByTarget[item.messageId].orEmpty(), localAccountId)
+                    } else {
+                        item
+                    }
                 }
             }
         }

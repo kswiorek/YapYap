@@ -6,26 +6,37 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.fold.global.IdentityStateChange
+import org.yapyap.orchestrator.metadata.MetadataSubject
+import org.yapyap.orchestrator.metadata.StoredMediaRef
+import org.yapyap.orchestrator.runtime.message.MediaSize
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.AccountRole
 import org.yapyap.protocol.DeviceType
+import org.yapyap.protocol.FileId
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.TorEndpoint
+import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.Invite
+import org.yapyap.protocol.envelopes.MediaEntry
+import org.yapyap.protocol.envelopes.MediaRef
+import org.yapyap.protocol.envelopes.MetadataEntry
 import org.yapyap.protocol.envelopes.RecoveryRequest
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
-import org.yapyap.protocol.identity.SignedPreKey
 import org.yapyap.protocol.identity.EncryptionPublicKey
+import org.yapyap.protocol.identity.SignedPreKey
 import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.routing.router.AccountReach
+import org.yapyap.testfixtures.FakeMetadataRepository
 import org.yapyap.testfixtures.InMemoryIdentityStore
 import org.yapyap.testfixtures.NoopPresence
 import kotlin.test.Test
@@ -63,6 +74,7 @@ private class FakeProjector : GlobalEventProjector {
     override suspend fun publishGrantAdmin(targetAccountId: AccountId) = Unit
     override suspend fun publishRemoveAdmin(targetAccountId: AccountId) = Unit
     override suspend fun publishRemoveAccount(targetAccountId: AccountId, successorAccountId: AccountId?) = Unit
+    override suspend fun publishUpdateAccountMetadata(entries: List<MetadataEntry>, media: List<MediaEntry>) = Unit
     override suspend fun publishSetSignedPreKey(spk: SignedPreKey) = Unit
     override suspend fun publishRemoveDevice(targetDeviceId: PeerId) = Unit
     override suspend fun activeDevicesAddedBy(authorDeviceId: PeerId): List<PeerId> = emptyList()
@@ -92,7 +104,8 @@ class DefaultIdentityServiceTest {
         val router = FakeRouter()
         val projector = FakeProjector()
         val repo = InMemoryIdentityStore()
-        val service = DefaultIdentityService(repo, router, projector, orchestratorConfig)
+        val metadata = FakeMetadataRepository()
+        val service = DefaultIdentityService(repo, router, projector, orchestratorConfig, metadata)
 
         suspend fun seedLocal(role: AccountRole = AccountRole.MEMBER) {
             repo.insertLocalAccount(accountRecord(localAccount, "Zoe"), role, provisional = false)
@@ -341,5 +354,68 @@ class DefaultIdentityServiceTest {
         val owner = fixture.service.account(ownerAccount)
         assertEquals(AccountRole.OWNER, owner?.role)
         fixture.service.stop()
+    }
+
+    @Test
+    fun profile_assemblesNameFieldsAndImages() = runTest(UnconfinedTestDispatcher()) {
+        val fixture = Fixture()
+        fixture.seedAccount(memberAccount, displayName = "Amy")
+        val subject = MetadataSubject.Account(memberAccount)
+        val avatarFile = FileId("a".repeat(64))
+        val bgFile = FileId("b".repeat(64))
+        fixture.metadata.replace(
+            subject,
+            RoomId.GLOBAL,
+            listOf(MetadataEntry("bio", "hello"), MetadataEntry("city", "Oslo")),
+            listOf(
+                StoredMediaRef(
+                    subject,
+                    RoomId.GLOBAL,
+                    "avatar",
+                    MediaRef(avatarFile, "image/png", 10L, DagPayload.PixelSize(64, 48))
+                ),
+                StoredMediaRef(subject, RoomId.GLOBAL, "bg", MediaRef(bgFile, "image/jpeg", 20L, null)),
+                StoredMediaRef(subject, RoomId.GLOBAL, "banner", MediaRef(bgFile, "image/jpeg", 20L, null)),
+            ),
+        )
+
+        assertEquals(
+            AccountProfile(
+                accountId = memberAccount,
+                displayName = "Amy",
+                fields = mapOf("bio" to "hello", "city" to "Oslo"),
+                avatar = ProfileImage(avatarFile, "image/png", 10L, MediaSize(64, 48)),
+                background = ProfileImage(bgFile, "image/jpeg", 20L, null),
+            ),
+            fixture.service.profile(memberAccount),
+        )
+    }
+
+    @Test
+    fun profile_accountWithoutMetadata_hasNameOnly() = runTest(UnconfinedTestDispatcher()) {
+        val fixture = Fixture()
+        fixture.seedAccount(memberAccount, displayName = "Amy")
+
+        assertEquals(
+            AccountProfile(memberAccount, "Amy", emptyMap(), null, null),
+            fixture.service.profile(memberAccount)
+        )
+    }
+
+    @Test
+    fun profile_unknownAccount_returnsNull() = runTest(UnconfinedTestDispatcher()) {
+        assertNull(Fixture().service.profile(ghostAccount))
+    }
+
+    @Test
+    fun profileChanges_mapsMetadataChangesOnly() = runTest(UnconfinedTestDispatcher()) {
+        val fixture = Fixture()
+        val seen = mutableListOf<AccountId>()
+        backgroundScope.launch { fixture.service.profileChanges.collect { seen += it } }
+
+        fixture.projector.stateChangesFlow.emit(IdentityStateChange.AccountAdded(memberAccount))
+        fixture.projector.stateChangesFlow.emit(IdentityStateChange.AccountMetadataChanged(adminAccount))
+
+        assertEquals(listOf(adminAccount), seen)
     }
 }

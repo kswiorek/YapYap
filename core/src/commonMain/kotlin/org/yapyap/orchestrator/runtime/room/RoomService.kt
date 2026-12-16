@@ -1,6 +1,8 @@
 package org.yapyap.orchestrator.runtime.room
 
 import kotlinx.coroutines.flow.StateFlow
+import org.yapyap.orchestrator.runtime.CreateResult
+import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
 
@@ -12,14 +14,16 @@ import org.yapyap.protocol.RoomId
  */
 public interface RoomService {
     /**
-     * Rooms the local account belongs to (GLOBAL excluded; provisional UNKNOWN
-     * rooms excluded until their genesis folds). Projection order —
+     * Every room the local account sees: the standalone rooms and the rooms of spaces it is `ACTIVE` in, each row
+     * carrying its `spaceId`, its effective `archived` and its display name. Never GLOBAL, a control room, a room
+     * claiming a space without a valid link, or a provisional UNKNOWN room (until its genesis folds). A space's
+     * members, roles and room order come from `SpaceService`. Projection order —
      * message-derived ordering (e.g. by last activity) is composed by the GUI
      * from `MessagingService.roomPreview`, which owns all message reads.
      */
     public val rooms: StateFlow<List<RoomDetails>>
 
-    /** Chat-header detail, or null for unknown rooms. */
+    /** Chat-header detail of any room, space rooms included; null for unknown rooms and control rooms. */
     public suspend fun room(roomId: RoomId): RoomDetails?
 
     /**
@@ -31,7 +35,7 @@ public interface RoomService {
      * room (empty name — the GUI renders participant names). Refusals are values;
      * infra failures throw.
      */
-    public suspend fun createRoom(name: String?, members: Set<AccountId>): CreateRoomResult
+    public suspend fun createRoom(name: String?, members: Set<AccountId>): CreateResult<RoomId, CreateRoomRefusal>
 
     /**
      * Membership ops (admin-gated unless noted). The service pre-checks against
@@ -39,15 +43,17 @@ public interface RoomService {
      * events regardless, so a revocation race degrades to a no-op publish, never
      * a fork. Infra failures throw.
      */
-    public suspend fun addMember(roomId: RoomId, target: AccountId): RoomEventOutcome
-    public suspend fun removeMember(roomId: RoomId, target: AccountId): RoomEventOutcome
-    public suspend fun grantAdmin(roomId: RoomId, target: AccountId): RoomEventOutcome
-    public suspend fun revokeAdmin(roomId: RoomId, target: AccountId): RoomEventOutcome
+    public suspend fun addMember(roomId: RoomId, target: AccountId): Outcome<RoomEventRefusal>
+    public suspend fun removeMember(roomId: RoomId, target: AccountId): Outcome<RoomEventRefusal>
+    public suspend fun grantAdmin(roomId: RoomId, target: AccountId): Outcome<RoomEventRefusal>
+    public suspend fun revokeAdmin(roomId: RoomId, target: AccountId): Outcome<RoomEventRefusal>
 
     /**
      * Own-account leave (always allowed for non-owners). The owner's own leave
      * is the handover: it requires [successorAccountId] (an ACTIVE member that
-     * is not the leaver) and atomically transfers OWNER + admin to them.
+     * is not the leaver) and atomically transfers OWNER + admin to them. A room of a space is left
+     * only by leaving the space (`SpaceService.leave`): this refuses with `RoomEventRefusal.SpaceRoom`, as do
+     * [addMember], [removeMember], [grantAdmin] and [revokeAdmin] on a room of a space.
      */
-    public suspend fun leaveRoom(roomId: RoomId, successorAccountId: AccountId? = null): RoomEventOutcome
+    public suspend fun leaveRoom(roomId: RoomId, successorAccountId: AccountId? = null): Outcome<RoomEventRefusal>
 }
