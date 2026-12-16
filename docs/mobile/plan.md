@@ -7,7 +7,8 @@ Phase 6 (touch and the soft keyboard), Phase 7 (files and sharing; QR scanning d
 and Phase 9 (the release build; its soak found WebRTC links that don't recover, since fixed in android-finish
 Phases A and B) done. This is how the codebase gets
 from "the Android and iOS targets compile" to a usable Android app (messaging, files, voice calls), with iOS
-outlined for later. Each phase is its own change
+outlined for later. What is open after the spaces merge (emulator check, review cleanup, spaces on a phone, push,
+decisions) is in `follow-ups.md`. Each phase is its own change
 that leaves the app working, and is meant to be executed in a **fresh session** from this file alone.
 
 Session-start prompt (paste it, with N filled in):

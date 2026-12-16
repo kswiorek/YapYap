@@ -1,5 +1,6 @@
 package org.yapyap.protocol.envelopes
 
+import org.yapyap.protocol.ByteWriter
 import org.yapyap.protocol.PeerId
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -47,7 +48,28 @@ class SignalHeaderCodecTest {
     }
 
     @Test
-    fun decode_rejectsTrailingBytes() {
+    fun encode_withoutExtensions_writesNoBlock() {
+        val bytes = SignalHeader(WebRtcSignalKind.ICE, WebRtcSessionId.next(), targetSession = null).encode()
+        assertEquals(1 + Uuid.SIZE_BYTES + 1, bytes.size)
+    }
+
+    @Test
+    fun decode_headerWithAnUnknownExtension_readsPastIt() {
+        val original = SignalHeader(WebRtcSignalKind.ANSWER, WebRtcSessionId.next(), WebRtcSessionId.next())
+        val writer = ByteWriter(64)
+        writer.writeBytes(original.encode())
+        WireExtensions.write(writer, emptyList(), listOf(WireExtension(7, byteArrayOf(1, 2, 3))))
+        assertEquals(original, SignalHeader.decode(writer.toByteArray()))
+    }
+
+    @Test
+    fun decode_rejectsAnEmptyExtensionBlock() {
+        val bytes = SignalHeader(WebRtcSignalKind.ICE, WebRtcSessionId.next(), targetSession = null).encode()
+        assertFailsWith<IllegalArgumentException> { SignalHeader.decode(bytes + 0 + 0) }
+    }
+
+    @Test
+    fun decode_rejectsATruncatedExtensionBlock() {
         val bytes = SignalHeader(WebRtcSignalKind.ICE, WebRtcSessionId.next(), targetSession = null).encode()
         assertFailsWith<IllegalArgumentException> { SignalHeader.decode(bytes + 0) }
     }

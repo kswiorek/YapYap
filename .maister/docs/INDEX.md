@@ -29,7 +29,9 @@ WebRTC health (session repair, reachability probe, flap backoff) is described in
 The mobile version (Android first, iOS outlined) is planned phase by phase in `docs/mobile/plan.md`: its status
 table, owner decisions, current-state notes and per-phase briefs are the starting point for any mobile work. What
 phases 1–9 left on Android (WebRTC recovery gaps, real-phone checks, battery, first release) is phased in
-`docs/mobile/android-finish.md` (phases A–K).
+`docs/mobile/android-finish.md` (phases A–K). What is open after the spaces merge (the emulator check, the cleanup
+from `docs/mobile/pragmatic-review.md`, spaces on a phone, push notifications, the call-audio and tap-target
+decisions) is in `docs/mobile/follow-ups.md`.
 
 ### Vision (`project/vision.md`)
 
@@ -433,7 +435,9 @@ overrides them.**
 **Last Generated**: 2026-11-25 — standards-discover Phase 8 (153 standards applied from discovery findings in
 config/code/docs/external analysis; three new categories added — architecture/, protocol/, build/; web-only baseline
 files backend/api.md and frontend/css.md pruned; INDEX regenerated)
-**Last Updated**: 2026-12-16 — master (spaces) merged into the mobile branch: the spaces GUI on the phone layout
+**Last Updated**: 2026-12-16 — the mobile follow-ups after the merge (`docs/mobile/follow-ups.md`, the review moved
+to `docs/mobile/`); `SignalHeader` ends in an optional `WireExtensions` block.
+2026-12-16 — master (spaces) merged into the mobile branch: the spaces GUI on the phone layout
 (dialogs on `YapModal`, `NavPanel` and the account picker sized by the width class, spaces in the Compact drawer).
 2026-12-14 — the Tor gaps found in android-finish Phases A and B backlogged (roadmap technical
 debt: a send waiting on a dial, a dead stream kept as the session link, a stale onion descriptor).

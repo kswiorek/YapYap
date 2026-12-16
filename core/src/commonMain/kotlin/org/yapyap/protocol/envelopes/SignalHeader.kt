@@ -8,6 +8,9 @@ import kotlin.uuid.Uuid
 /**
  * The SIGNAL family's routing header: the signal's [kind] and the sessions it is between ([WebRtcSignal]).
  * Signals are always direct (one hop), and the content is the ratchet frame carrying the signal's payload.
+ *
+ * The header ends in an optional [WireExtensions] block, left out when empty, so a later field is a new tag that
+ * this version reads past. A signal is never forwarded or re-encoded, so the tags it does not know are dropped.
  */
 internal data class SignalHeader(
     val kind: WebRtcSignalKind,
@@ -19,6 +22,7 @@ internal data class SignalHeader(
         writer.writeByte(kind.wireValue)
         writer.writeUuid(sourceSession.value)
         writer.writeNullableUuid(targetSession?.value)
+        WireExtensions.writeTrailing(writer, emptyList(), emptyList())
         return writer.toByteArray()
     }
 
@@ -48,6 +52,7 @@ internal data class SignalHeader(
                 sourceSession = WebRtcSessionId(reader.readUuid()),
                 targetSession = reader.readNullableUuid()?.let(::WebRtcSessionId),
             )
+            WireExtensions.readTrailing(reader)
             reader.requireFullyRead()
             return header
         }

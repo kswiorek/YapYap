@@ -140,7 +140,7 @@ BinaryEnvelope v2
 | Family    | Kind                             | Routing header                                                                   | Content                                     |
 |-----------|----------------------------------|----------------------------------------------------------------------------------|---------------------------------------------|
 | MESSAGE   | DAG node, sync request           | `origin`, `finalTarget`                                                          | `RATCHET` (origin → final target)           |
-| SIGNAL    | WebRTC signaling                 | `kind`, `sourceSession`, `targetSession` (optional)                              | `RATCHET`                                   |
+| SIGNAL    | WebRTC signaling                 | `kind`, `sourceSession`, `targetSession` (optional), extensions (optional)       | `RATCHET`                                   |
 | SYSTEM    | ACK, NACK, typing, ping, log-off | `kind` and its fields (as today's payloads)                                      | empty                                       |
 | BOOTSTRAP | intro, recovery, …               | today's bootstrap header (scheme, id); bound as AAD as today                     | today's bootstrap payload                   |
 | FILE      | OFFER                            | `kind`, `transferId`, `origin`, `finalTarget`, `chunkSize`, `byteFrom`, `byteTo` | the seal: `RATCHET` (origin → final target) |
