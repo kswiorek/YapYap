@@ -60,7 +60,8 @@ Full technology choices with versions and rationale: Kotlin 2.3.20 (KMP) + Compo
 2.6.0 (embedded Tor), ktor-client-webrtc 3.6.2 (webrtc-java 1.0.2 on the JVM), cryptography 0.6.0 (X3DH + Double
 Ratchet); SQLDelight 2.3.2 over SQLCipher
 with a keyring-held master key; Gradle 9.9.4 (daemon on the JetBrains Runtime 25) with a single version catalog;
-AGP 9.5.3 with the Android app in its own `androidApp` module (R8, signing from Gradle properties, ABI splits;
+AGP 9.1.0 (held back for IntelliJ's sync) with the Android app in its own `androidApp` module (R8, signing from Gradle
+properties, ABI splits;
 `android-release.yml` on a tag); governance tests as build gates; deliberately framework-light core.
 
 ### Architecture (`project/architecture.md`)

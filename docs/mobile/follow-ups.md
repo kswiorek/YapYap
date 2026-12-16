@@ -132,5 +132,6 @@ targets); the desktop does not change.
 - `SignalHeader` ends in an optional `WireExtensions` block (left out when empty, read past when present), so a later
   field is no longer a wire break (`docs/envelope-redesign.md` §4). A new signal kind still is: an unknown kind fails
   the decode.
-- IntelliJ IDEA's bundled Android plugin supports AGP up to 9.1, the project uses 9.5.3 (`plan.md` Phase 1b). Use
-  Android Studio for Android work, or sync IDEA with `enableAndroid=false` in `~/.gradle/gradle.properties`.
+- AGP back from 9.5.3 to 9.1.0, with `android.suppressUnsupportedCompileSdk=37.0`, because IntelliJ IDEA 2026.2's
+  bundled Android plugin syncs only up to AGP 9.1. Move back up when it knows a newer one (IDEA 2026.3 also has a
+  `gradle.ide.support.future.agp.versions` flag).

@@ -98,7 +98,10 @@ No backend framework — the core is a hand-layered network stack. Key libraries
 
 ### Android build
 
-- **Android Gradle Plugin 9.5.3**. AGP 9 forbids `com.android.application`/`com.android.library` next to the
+- **Android Gradle Plugin 9.1.0**, held below the current 9.5 so IntelliJ IDEA 2026.2 (whose Android plugin syncs up to
+  AGP 9.1) can sync with Android enabled; it is tested up to compile SDK 36, so `gradle.properties` sets
+  `android.suppressUnsupportedCompileSdk=37.0`. AGP 9 forbids `com.android.application`/`com.android.library` next to
+  the
   multiplatform plugin, so `:core` and `:composeApp` use the Android-KMP library plugin
   (`com.android.kotlin.multiplatform.library`, configured in `kotlin { android { } }`: one variant, no build types)
   and the app is its own module, `:androidApp` (`com.android.application` with AGP's built-in Kotlin): `MainActivity`,
@@ -170,7 +173,7 @@ Kotlin static typing with `explicitApi()` on `core`; layering rules are enforced
 ## Key Dependencies
 
 kotlinx coroutines 1.10.2, kotlinx-serialization 1.11.0 (**config only** — the wire protocol is hand-written binary
-codecs, not JSON/serialization), kotlinx-datetime 0.7.1, kotlinx-io 0.8.1; Android: AGP 9.5.3, compileSdk 37 (okhttp 5.5
+codecs, not JSON/serialization), kotlinx-datetime 0.7.1, kotlinx-io 0.8.1; Android: AGP 9.1.0, compileSdk 37 (okhttp 5.5
 through ktor-client-okhttp needs it), targetSdk 36, minSdk 28 (ktor-client-webrtc's floor)
 
 ## Version Management
@@ -180,7 +183,9 @@ currently **0.2.2** (pre-release)
 
 ## Migration Path
 
-Gradle 9.9.4 and AGP 9.5.3 are current (2026-12-13). Kotlin 2.3.20, CMP 1.10.3 and SQLDelight 2.3.2 were kept through
+Gradle 9.9.4 is current (2026-12-13); AGP went to 9.5.3 then and back to 9.1.0 on 2026-12-16 for the IntelliJ
+sync (back up to the newest once IntelliJ's Android plugin knows it). Kotlin 2.3.20, CMP 1.10.3 and SQLDelight 2.3.2
+were kept through
 that upgrade because they work; newer releases exist (Compose Multiplatform 1.13.0, SQLDelight 2.4.1, and a Kotlin
 Gradle Plugin 2.5 that clears a Gradle 10 deprecation) and are each their own change.
 Deliberately pending: ProGuard is disabled for the desktop release build (reflectively loaded classes, see

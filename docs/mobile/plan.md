@@ -98,9 +98,9 @@ needs 2 and 5; Phase 8 needs 3.
   give the one to drive the input focus (`XRaiseWindow`, `XSetInputFocus`) or its clicks are lost; raising a window
   reorders `XQueryTree`'s list, so find it by id. Afterwards delete the data directories and
   `secret-tool clear service org.yapyap.<ns>`.
-- **IDE.** A sync with Android enabled needs an IDE that knows AGP 9.5: the owner's Android Studio 2026.2.3 does;
-  IntelliJ IDEA 2026.2.3's Android plugin knows AGP only up to 9.1.0 and refuses the sync. Without an SDK configured,
-  IntelliJ syncs the desktop and core as before.
+- **IDE.** A sync with Android enabled needs an IDE that knows the project's AGP (9.1.0): Android Studio 2026.2.3 and
+  IntelliJ IDEA 2026.2.3 both do. IDEA's Android plugin knows AGP only up to 9.1, which is why the project is held
+  there. Without an SDK configured, IntelliJ syncs the desktop and core as before.
 - **Emulators.** AVDs `yapyap_phone` (Pixel 8) and `yapyap_tablet` (Pixel Tablet), both API 36 `google_apis`
   x86_64. Start one headless with `~/Android/Sdk/emulator/emulator -avd yapyap_tablet -no-window -no-audio
   -no-boot-anim -no-snapshot-save` (drop `-no-window` to see it). The emulator must be ≥ 37.3: 36.6.11 segfaulted at
@@ -116,7 +116,8 @@ needs 2 and 5; Phase 8 needs 3.
 
 ## Current state (2026-12-14)
 
-- The build runs Gradle 9.9.4 and AGP 9.5.3 on the JetBrains Runtime 25 (Phase 1b). `:core` and `:composeApp` are
+- The build runs Gradle 9.9.4 and AGP 9.1.0 on the JetBrains Runtime 25 (Phase 1b took AGP 9.5.3; it went back to 9.1.0
+  on 2026-12-16, the fallback below, so IntelliJ IDEA syncs with Android enabled). `:core` and `:composeApp` are
   Android-KMP libraries (`com.android.kotlin.multiplatform.library`, configured in `kotlin { android { } }`: one
   variant, no build types); the Android app is its own module, `:androidApp` (`MainActivity`, the manifest, launcher
   resources, `applicationId`, ABI filters, packaging, build types, AGP's built-in Kotlin). Android actuals and
