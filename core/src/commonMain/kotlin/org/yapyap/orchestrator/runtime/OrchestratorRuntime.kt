@@ -46,6 +46,7 @@ import org.yapyap.orchestrator.runtime.room.RoomService
 import org.yapyap.orchestrator.runtime.space.DefaultSpaceService
 import org.yapyap.orchestrator.runtime.space.SpaceService
 import org.yapyap.orchestrator.space.DefaultSpaceReconciler
+import org.yapyap.orchestrator.space.SpaceJoins
 import org.yapyap.orchestrator.space.SpaceOfferInbox
 import org.yapyap.orchestrator.space.SpaceViewReader
 import org.yapyap.orchestrator.store.CausalHoldRepository
@@ -55,7 +56,6 @@ import org.yapyap.orchestrator.store.MetadataReader
 import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.orchestrator.store.SpaceRepository
 import org.yapyap.orchestrator.sync.DefaultRoomHistoryPush
-import org.yapyap.orchestrator.sync.SyncCoordinator
 import org.yapyap.protocol.DeviceType
 import org.yapyap.routing.router.BootstrapCarrier
 import org.yapyap.routing.router.CallCarrier
@@ -121,7 +121,6 @@ internal class DefaultOrchestratorRuntime(
     cryptoProvider: CryptoProvider,
     globalEventProjector: GlobalEventProjector,
     roomEventProjector: RoomEventProjector,
-    syncCoordinator: SyncCoordinator,
     roomRepository: RoomRepository,
     spaceRepository: SpaceRepository,
     private val spaceOfferInbox: SpaceOfferInbox,
@@ -138,6 +137,8 @@ internal class DefaultOrchestratorRuntime(
 ) : OrchestratorRuntime {
 
     private val spaceViews = SpaceViewReader(roomRepository, spaceRepository, cryptoProvider)
+
+    private val spaceJoins = SpaceJoins(roomRepository, messageRepository)
 
     private val callLog = CallLogWriter(dagEngine, roomRepository, messageCarrier)
 
@@ -215,7 +216,7 @@ internal class DefaultOrchestratorRuntime(
         spaceRepository = spaceRepository,
         offerInbox = spaceOfferInbox,
         messageRepository = messageRepository,
-        syncCoordinator = syncCoordinator,
+        joins = spaceJoins,
         localIdentity = localIdentity,
         views = spaceViews,
         orchestratorConfig = orchestratorConfig,
@@ -236,7 +237,7 @@ internal class DefaultOrchestratorRuntime(
 
     override val spaces = DefaultSpaceService(
         projector = roomEventProjector,
-        syncCoordinator = syncCoordinator,
+        joins = spaceJoins,
         views = spaceViews,
         roomRepository = roomRepository,
         messageRepository = messageRepository,

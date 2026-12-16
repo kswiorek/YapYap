@@ -6,7 +6,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
@@ -32,6 +34,7 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.AccountRole
 import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.IdentityStatus
+import org.yapyap.protocol.MAX_WIRE_ID_LIST
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoleId
@@ -112,6 +115,9 @@ private class RecordingRoomRepository : RoomRepository, RoomFoldRowsSink {
         members.filter { (key, _) -> key.first == roomId }
             .map { (key, cell) -> RoomMember(key.second, cell.role, cell.status, cell.removalNodeId) }
 
+    override suspend fun memberStatusesOfRooms(roomIds: Collection<RoomId>): Map<RoomId, List<RoomMember>> =
+        roomIds.associateWith { memberStatusesOfRoom(it) }.filterValues { it.isNotEmpty() }
+
     override suspend fun memberRowOf(roomId: RoomId, accountId: AccountId): RoomMember? =
         members[roomId to accountId]
             ?.let { RoomMember(accountId, it.role, it.status, it.removalNodeId) }
@@ -140,6 +146,8 @@ private class RecordingRoomRepository : RoomRepository, RoomFoldRowsSink {
 
     override suspend fun allChatRoomIds(): List<RoomId> =
         rooms.keys.filter { it != RoomId.GLOBAL }
+
+    override suspend fun allChatRooms(): List<Room> = allChatRoomIds().mapNotNull { roomOf(it) }
 
     override suspend fun roomOf(roomId: RoomId): Room? =
         rooms[roomId]?.let { Room(roomId, it.spaceId, it.type, it.name, RoomSettings.STANDALONE) }
@@ -845,6 +853,37 @@ class DefaultRoomEventProjectorTest {
         )
         // The orphan has no genesis: nothing is committed.
         assertNull(h.roomRepo.rooms[room]?.takeIf { it.type != RoomType.UNKNOWN })
+    }
+
+    @Test
+    fun publishMemberJoin_published_emitsTheJoinOnPublishedJoins() = runTest {
+        val h = Harness()
+        h.known(ROwner, RAdmin, RMember)
+        val room = RoomId(Uuid.random())
+        h.roomRepo.ensureRoomExists(room, RoomType.UNKNOWN, "")
+        val parents = listOf(MessageId(Uuid.random()))
+        val emitted = mutableListOf<PublishedJoin>()
+        val collector = launch(UnconfinedTestDispatcher(testScheduler)) { h.projector.publishedJoins.toList(emitted) }
+
+        h.projector.publishMemberJoin(room, parents, setOf(RAdmin, RMember))
+
+        assertEquals(listOf(PublishedJoin(room, parents, setOf(RAdmin, RMember))), emitted)
+        collector.cancel()
+    }
+
+    @Test
+    fun publishMemberJoin_moreCandidatesThanTheWireHolds_capsThePushAndTheEmittedJoin() = runTest {
+        val h = Harness()
+        val room = RoomId(Uuid.random())
+        h.roomRepo.ensureRoomExists(room, RoomType.UNKNOWN, "")
+        val candidates = (0 until MAX_WIRE_ID_LIST + 5).map { AccountId("candidate-$it") }.toSet()
+        val emitted = mutableListOf<PublishedJoin>()
+        val collector = launch(UnconfinedTestDispatcher(testScheduler)) { h.projector.publishedJoins.toList(emitted) }
+
+        h.projector.publishMemberJoin(room, listOf(MessageId(Uuid.random())), candidates)
+
+        assertEquals(candidates.take(MAX_WIRE_ID_LIST).toSet(), emitted.single().candidates)
+        collector.cancel()
     }
 
     private fun avatar(name: String) = MediaEntry(

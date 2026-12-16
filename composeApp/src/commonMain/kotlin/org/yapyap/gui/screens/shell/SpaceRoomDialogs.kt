@@ -29,8 +29,6 @@ import yapyap.composeapp.generated.resources.space_category_none
 import yapyap.composeapp.generated.resources.space_category_rename
 import yapyap.composeapp.generated.resources.space_category_rename_hint
 
-private val DIALOG_MAX_WIDTH = 420.dp
-
 /**
  * Picks the category a room moves to: one of the space's [categories], none, or a name typed in. A typed name wins over
  * a picked chip. [onMove] gets the category, null for none. While [busy] the confirm button and Enter are disabled.
@@ -48,11 +46,10 @@ fun MoveToCategoryDialog(
     val category = SpaceRoomTree.normalised(typed) ?: picked
     YapFormDialog(
         title = stringResource(Res.string.space_category_move_title),
-        maxContentWidth = DIALOG_MAX_WIDTH,
         confirmLabel = stringResource(Res.string.space_category_move_confirm),
         confirmIcon = FontAwesomeIcons.Solid.FolderOpen,
         confirmEnabled = !busy,
-        onConfirm = { if (!busy) onMove(category) },
+        onConfirm = { onMove(category) },
         onDismiss = onDismiss,
     ) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -89,14 +86,12 @@ fun RenameCategoryDialog(
     onRename: (String) -> Unit,
 ) {
     var name by remember { mutableStateOf(current) }
-    val canRename = !busy && SpaceRoomTree.normalised(name) != current
     YapFormDialog(
         title = stringResource(Res.string.space_category_rename),
-        maxContentWidth = DIALOG_MAX_WIDTH,
         confirmLabel = stringResource(Res.string.common_save),
         confirmIcon = FontAwesomeIcons.Solid.Check,
-        confirmEnabled = canRename,
-        onConfirm = { if (canRename) onRename(name) },
+        confirmEnabled = !busy && SpaceRoomTree.normalised(name) != current,
+        onConfirm = { onRename(name) },
         onDismiss = onDismiss,
     ) {
         YapTextField(name, { name = it }, placeholder = stringResource(Res.string.space_category_rename_hint))

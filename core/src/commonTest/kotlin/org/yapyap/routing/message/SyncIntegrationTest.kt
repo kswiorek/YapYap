@@ -106,6 +106,7 @@ class SyncIntegrationTest {
         pendingSyncRepository = pendingRepo,
         messageCarrier = router.messages,
         roomChanges = emptyFlow(),
+        publishedJoins = emptyFlow(),
         identityChanges = emptyFlow(),
         clock = localTime,
         orchestratorConfig = MutableStateFlow(OrchestratorConfig(syncGracePeriod = Duration.ZERO)),

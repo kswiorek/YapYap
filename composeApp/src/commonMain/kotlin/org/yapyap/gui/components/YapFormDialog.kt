@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
@@ -25,29 +26,43 @@ import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.common_cancel
 import yapyap.composeapp.generated.resources.desc_close
 
+/** The content width of a form dialog unless it needs more room. */
+val FORM_DIALOG_WIDTH = 420.dp
+
+/** The content width of a dialog holding a pick list or an invitation. */
+val WIDE_DIALOG_WIDTH = 480.dp
+
+/** The content width of a profile card. */
+val PROFILE_DIALOG_WIDTH = 440.dp
+
+/** The height cap of a profile card and of the profile editor. */
+val PROFILE_DIALOG_MAX_HEIGHT = 640.dp
+
 /**
- * The shared shape of the form dialogs: a [ScrimOverlay] holding a [YapDialogCard] with a [title] and close button on
- * top, the [content] in the middle and a cancel / confirm footer. Enter fires [onConfirm] while [confirmEnabled].
+ * A [ScrimOverlay] holding a [YapDialogCard] with a [title] and close button on top and the [content] below it. Enter
+ * fires [onConfirm] while [confirmEnabled]. While not [dismissEnabled] the close button, scrim click and Esc do
+ * nothing, for work that must finish first. A null [onDismiss] is a dialog closed only by its own buttons: no close
+ * button, scrim click or Esc. A [maxHeight] caps the card, so a `weight(1f, fill = false)` child of [content] scrolls.
  */
 @Composable
-fun YapFormDialog(
+fun YapDialogFrame(
     title: String,
-    maxContentWidth: Dp,
-    confirmLabel: String,
-    confirmIcon: ImageVector,
-    confirmEnabled: Boolean,
-    onConfirm: () -> Unit,
-    onDismiss: () -> Unit,
+    onDismiss: (() -> Unit)?,
+    maxContentWidth: Dp = FORM_DIALOG_WIDTH,
+    maxHeight: Dp = Dp.Unspecified,
+    onConfirm: (() -> Unit)? = null,
+    confirmEnabled: Boolean = true,
+    dismissEnabled: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = yapColors
     ScrimOverlay(
-        onDismiss = onDismiss,
+        onDismiss = onDismiss.takeIf { dismissEnabled },
         maxContentWidth = maxContentWidth,
         onConfirm = onConfirm,
         confirmEnabled = confirmEnabled,
     ) {
-        YapDialogCard {
+        YapDialogCard(Modifier.heightIn(max = maxHeight)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 BasicText(
                     title,
@@ -56,28 +71,66 @@ fun YapFormDialog(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                YapIconButton(
-                    FontAwesomeIcons.Solid.Times,
-                    stringResource(Res.string.desc_close),
-                    onDismiss,
-                    size = 16.dp,
-                    tint = colors.textMuted,
-                    padding = 4.dp,
-                )
+                if (onDismiss != null) {
+                    YapIconButton(
+                        FontAwesomeIcons.Solid.Times,
+                        stringResource(Res.string.desc_close),
+                        onDismiss,
+                        size = 16.dp,
+                        tint = colors.textMuted,
+                        padding = 4.dp,
+                        enabled = dismissEnabled,
+                    )
+                }
             }
             Spacer(Modifier.height(12.dp))
             content()
-            Spacer(Modifier.height(12.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                YapButton(
-                    stringResource(Res.string.common_cancel),
-                    onClick = onDismiss,
-                    variant = YapButtonVariant.Secondary,
-                    icon = FontAwesomeIcons.Solid.Times,
-                )
-                Spacer(Modifier.width(8.dp))
-                YapButton(confirmLabel, onClick = onConfirm, enabled = confirmEnabled, icon = confirmIcon)
-            }
+        }
+    }
+}
+
+/** A [YapDialogFrame] with a cancel / confirm footer under the [content]. */
+@Composable
+fun YapFormDialog(
+    title: String,
+    confirmLabel: String,
+    confirmIcon: ImageVector,
+    confirmEnabled: Boolean,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+    maxContentWidth: Dp = FORM_DIALOG_WIDTH,
+    maxHeight: Dp = Dp.Unspecified,
+    confirmVariant: YapButtonVariant = YapButtonVariant.Primary,
+    dismissEnabled: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    YapDialogFrame(
+        title = title,
+        onDismiss = onDismiss,
+        maxContentWidth = maxContentWidth,
+        maxHeight = maxHeight,
+        onConfirm = onConfirm,
+        confirmEnabled = confirmEnabled,
+        dismissEnabled = dismissEnabled,
+    ) {
+        content()
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            YapButton(
+                stringResource(Res.string.common_cancel),
+                onClick = onDismiss,
+                variant = YapButtonVariant.Secondary,
+                enabled = dismissEnabled,
+                icon = FontAwesomeIcons.Solid.Times,
+            )
+            Spacer(Modifier.width(8.dp))
+            YapButton(
+                confirmLabel,
+                onClick = onConfirm,
+                enabled = confirmEnabled,
+                variant = confirmVariant,
+                icon = confirmIcon,
+            )
         }
     }
 }

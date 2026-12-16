@@ -21,7 +21,6 @@ import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.orchestrator.store.SpaceRepository
 import org.yapyap.orchestrator.store.StoredSpaceOffer
-import org.yapyap.orchestrator.sync.SyncCoordinator
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
@@ -51,7 +50,7 @@ internal class DefaultSpaceReconciler(
     /** Offers are read from the store; a used one is dismissed through the inbox so its flow follows. */
     private val offerInbox: SpaceOfferInbox,
     private val messageRepository: MessageRepository,
-    private val syncCoordinator: SyncCoordinator,
+    private val joins: SpaceJoins,
     private val localIdentity: LocalIdentity,
     private val views: SpaceViewReader,
     private val orchestratorConfig: StateFlow<OrchestratorConfig>,
@@ -98,9 +97,7 @@ internal class DefaultSpaceReconciler(
             roomChanges.collect { change -> spaceOf(change)?.let { enqueue(it) } }
         }
         jobs += scope.launch {
-            for (roomId in roomRepository.allChatRoomIds()) {
-                if (roomRepository.roomOf(roomId)?.type == RoomType.SPACE_CONTROL) enqueue(SpaceId(roomId))
-            }
+            for (roomId in roomRepository.controlRoomIds()) enqueue(SpaceId(roomId))
         }
     }
 
@@ -136,6 +133,7 @@ internal class DefaultSpaceReconciler(
         val localInSpace = control.members[local]?.status == RoomMemberStatus.ACTIVE
         val planned = HashSet<Pair<RoomId, RoomCorrection>>()
         val missingCauses = HashSet<MessageId>()
+        val offers = spaceRepository.offers().filter { it.spaceId == spaceId }
         val linked = views.linkedRooms(control)
         for (view in linked) {
             val desired = SpaceDesiredState.desiredRoom(control, view.room)
@@ -144,14 +142,14 @@ internal class DefaultSpaceReconciler(
                 val key = view.roomId to correction
                 planned += key
                 if (!actingHere && !isOwn(correction) && !graceElapsed(key, spaceId)) continue
-                execute(view, correction, head?.messageId, spaceId)
+                execute(view, correction, head?.messageId, spaceId, offers)
             }
         }
         // A correction no longer planned starts its grace afresh if it comes back.
         val linkedIds = linked.map { it.roomId }.toSet()
         firstPlanned.keys.removeAll { it.first in linkedIds && it !in planned }
         causeFirstMissing[spaceId]?.keys?.retainAll(missingCauses)
-        joinFromOffers(spaceId, control, local)
+        joinFromOffers(offers, control, local)
     }
 
     // ------------------------------------------------------------------
@@ -172,19 +170,15 @@ internal class DefaultSpaceReconciler(
         missingCauses: MutableSet<MessageId>,
     ): Boolean {
         val cause = when (correction) {
-            is RoomCorrection.Add -> view.members[correction.target]?.causeNodeId
-            is RoomCorrection.Invite -> view.members[correction.target]?.causeNodeId
-            is RoomCorrection.Remove -> view.members[correction.target]?.causeNodeId
-            is RoomCorrection.Ban -> view.members[correction.target]?.causeNodeId
-            is RoomCorrection.Unban -> view.members[correction.target]?.causeNodeId
-            is RoomCorrection.GrantAdmin -> view.members[correction.target]?.causeNodeId
-            is RoomCorrection.RevokeAdmin -> view.members[correction.target]?.causeNodeId
-            is RoomCorrection.SetExtraBits -> view.members[correction.target]?.causeNodeId
             is RoomCorrection.SetDefaultBits,
             is RoomCorrection.SetJoinPolicy,
             is RoomCorrection.SetArchived -> view.room.settings.cause
 
             RoomCorrection.Join, is RoomCorrection.Leave -> null
+
+            is RoomCorrection.Add, is RoomCorrection.Invite, is RoomCorrection.Remove, is RoomCorrection.Ban,
+            is RoomCorrection.Unban, is RoomCorrection.GrantAdmin, is RoomCorrection.RevokeAdmin,
+            is RoomCorrection.SetExtraBits -> correction.target?.let { view.members[it]?.causeNodeId }
         } ?: return false
         if (messageRepository.findById(cause) != null) return false
         missingCauses += cause
@@ -231,7 +225,13 @@ internal class DefaultSpaceReconciler(
     // Writing
     // ------------------------------------------------------------------
 
-    private suspend fun execute(view: RoomView, correction: RoomCorrection, cause: MessageId?, spaceId: SpaceId) {
+    private suspend fun execute(
+        view: RoomView,
+        correction: RoomCorrection,
+        cause: MessageId?,
+        spaceId: SpaceId,
+        offers: List<StoredSpaceOffer>,
+    ) {
         val roomId = view.roomId
         when (correction) {
             is RoomCorrection.Add -> roomEventProjector.publishMemberAdd(roomId, correction.target, cause)
@@ -260,7 +260,7 @@ internal class DefaultSpaceReconciler(
                 cause,
             )
 
-            RoomCorrection.Join -> joinHeldRoom(view, spaceId)
+            RoomCorrection.Join -> joinHeldRoom(view, offers)
         }
         AppLog.info(
             component = LogComponent.ORCHESTRATOR,
@@ -274,37 +274,28 @@ internal class DefaultSpaceReconciler(
      * The local account's own join of a room it holds: chained on the offer's parents for the room
      * when it has them, otherwise on the room's frontier here. At most one outstanding join per room.
      */
-    private suspend fun joinHeldRoom(view: RoomView, spaceId: SpaceId) {
+    private suspend fun joinHeldRoom(view: RoomView, offers: List<StoredSpaceOffer>) {
         val local = localIdentity.getLocalAccountId()
-        if (hasOutstandingJoin(view.roomId, local)) return
-        val offer = spaceRepository.offers().firstOrNull { it.spaceId == spaceId && view.roomId in it.roomParents }
+        if (joins.status(view.roomId, local) == JoinStatus.OUTSTANDING) return
+        val offer = offers.firstOrNull { view.roomId in it.roomParents }
         val parents = offer?.roomParents?.get(view.roomId)
             ?: messageRepository.findRoomFrontier(view.roomId).map { it.payload.messageId }
         if (parents.isEmpty()) return
-        joinRoom(roomEventProjector, syncCoordinator, view.roomId, parents, joinCandidates(view.roomId, offer, local))
+        roomEventProjector.publishMemberJoin(view.roomId, parents, joins.candidates(offer, view.roomId, local))
     }
 
     /**
-     * Who to push a join to and ask for its parents: the offer's candidates and the room's ACTIVE members known
-     * here, without the local account. The inviter may be offline, so any of them may serve the history.
-     */
-    private suspend fun joinCandidates(roomId: RoomId, offer: StoredSpaceOffer?, local: AccountId): Set<AccountId> =
-        (offer?.candidates.orEmpty() + roomRepository.membersOfRoom(roomId)).toSet() - local
-
-    /**
-     * Joins from the offers of [spaceId] (§C.8): once the local account has joined the control room
+     * Joins from the [offers] of the space (§C.8): once the local account has joined the control room
      * (folded, or its join still outstanding), every offered room it is not in yet gets a join chained
      * on the offer's parents — the device need not hold the room yet. An offer goes once every
      * offered room has the local account's join, is banned there, or is unlinked in a control view that has
      * reached the offer's; a room missing from the catalog until then keeps the offer, which expires by its lifetime.
      */
-    private suspend fun joinFromOffers(spaceId: SpaceId, control: ControlView, local: AccountId) {
-        val offers = spaceRepository.offers().filter { it.spaceId == spaceId }
+    private suspend fun joinFromOffers(offers: List<StoredSpaceOffer>, control: ControlView, local: AccountId) {
         if (offers.isEmpty()) return
-        val controlRow = control.members[local]
-        if (controlRow?.status == RoomMemberStatus.BANNED) return
-        val joinedSpace = controlRow?.status == RoomMemberStatus.ACTIVE || hasOutstandingJoin(spaceId.roomId, local)
-        if (!joinedSpace) return
+        if (!joins.status(control.spaceId.roomId, local).isInOrJoining) return
+        // Each room's standing is read once per pass; a join this pass writes replaces its entry.
+        val statuses = HashMap<RoomId, JoinStatus>()
         for (offer in offers) {
             var complete = true
             for ((roomId, parents) in offer.roomParents) {
@@ -313,15 +304,18 @@ internal class DefaultSpaceReconciler(
                     complete = complete && offer.controlParents.all { messageRepository.findById(it) != null }
                     continue
                 }
-                val row = roomRepository.memberRowOf(roomId, local)
-                if (row?.status == RoomMemberStatus.ACTIVE || hasOutstandingJoin(roomId, local)) continue
-                if (row?.status == RoomMemberStatus.BANNED) continue
+                when (statuses.getOrPut(roomId) { joins.status(roomId, local) }) {
+                    JoinStatus.JOINED, JoinStatus.OUTSTANDING, JoinStatus.BANNED -> continue
+                    JoinStatus.NONE -> Unit
+                }
                 if (parents.isEmpty()) {
                     complete = false
                     continue
                 }
-                joinRoom(roomEventProjector, syncCoordinator, roomId, parents, joinCandidates(roomId, offer, local))
-                complete = complete && hasOutstandingJoin(roomId, local)
+                roomEventProjector.publishMemberJoin(roomId, parents, joins.candidates(offer, roomId, local))
+                val after = joins.status(roomId, local)
+                statuses[roomId] = after
+                complete = complete && after == JoinStatus.OUTSTANDING
             }
             if (complete) offerInbox.dismiss(offer.spaceId, offer.inviter)
         }
@@ -336,7 +330,4 @@ internal class DefaultSpaceReconciler(
         messageRepository.findRoomFrontier(spaceId.roomId)
             .map { it.payload }
             .maxWithOrNull(compareBy({ it.createdAt }, { it.messageId.value.toString() }))
-
-    private suspend fun hasOutstandingJoin(roomId: RoomId, local: AccountId): Boolean =
-        hasOutstandingJoin(roomRepository, messageRepository, roomId, local)
 }

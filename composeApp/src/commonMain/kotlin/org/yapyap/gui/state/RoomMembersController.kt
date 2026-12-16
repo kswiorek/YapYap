@@ -10,9 +10,10 @@ import org.jetbrains.compose.resources.getString
 import org.yapyap.gui.copy.RefusalText
 import org.yapyap.gui.session.ToastKind
 import org.yapyap.gui.session.runGuarded
+import org.yapyap.orchestrator.runtime.CreateResult
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
-import org.yapyap.orchestrator.runtime.room.CreateRoomResult
-import org.yapyap.orchestrator.runtime.room.RoomEventOutcome
+import org.yapyap.orchestrator.runtime.Outcome
+import org.yapyap.orchestrator.runtime.room.RoomEventRefusal
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
@@ -52,8 +53,8 @@ class RoomMembersController(
                     return@launch
                 }
                 when (result) {
-                    is CreateRoomResult.Created -> onCreated(result.roomId)
-                    is CreateRoomResult.Refused ->
+                    is CreateResult.Created -> onCreated(result.value)
+                    is CreateResult.Refused ->
                         notify(RefusalText.createRoom(result.reason), ToastKind.Error)
                 }
             } finally {
@@ -70,8 +71,8 @@ class RoomMembersController(
                 return@launch
             }
             when (outcome) {
-                is RoomEventOutcome.Published -> onLeft()
-                is RoomEventOutcome.Refused -> notify(RefusalText.roomEvent(outcome.reason), ToastKind.Error)
+                is Outcome.Published -> onLeft()
+                is Outcome.Refused -> notify(RefusalText.roomEvent(outcome.reason), ToastKind.Error)
             }
         }
     }
@@ -133,13 +134,13 @@ class RoomMembersController(
     }
 
     /** Null when [op] published; otherwise the user-facing reason it did not. */
-    private suspend fun problemOf(op: suspend () -> RoomEventOutcome): String? =
+    private suspend fun problemOf(op: suspend () -> Outcome<RoomEventRefusal>): String? =
         when (val outcome = runGuarded { op() }.getOrElse { return getString(Res.string.room_action_failed) }) {
-            is RoomEventOutcome.Published -> null
-            is RoomEventOutcome.Refused -> RefusalText.roomEvent(outcome.reason)
+            is Outcome.Published -> null
+            is Outcome.Refused -> RefusalText.roomEvent(outcome.reason)
         }
 
-    private fun runOp(success: StringResource, op: suspend () -> RoomEventOutcome) {
+    private fun runOp(success: StringResource, op: suspend () -> Outcome<RoomEventRefusal>) {
         scope.launch {
             val problem = problemOf(op)
             if (problem == null) notify(getString(success), ToastKind.Success) else notify(problem, ToastKind.Error)

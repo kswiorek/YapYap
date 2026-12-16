@@ -177,3 +177,13 @@ internal data class RoomRevocationState(
     val seals: Map<AccountId, MessageId>,
     val narrowings: Map<AccessKey, Set<MessageId>>,
 )
+
+/**
+ * A `MemberJoin` the local account published: the room, the [parents] the joiner had seen (which this device may not
+ * hold), and the [candidates] the join was pushed to, who are also asked for those parents.
+ */
+internal data class PublishedJoin(
+    val roomId: RoomId,
+    val parents: List<MessageId>,
+    val candidates: Set<AccountId>,
+)

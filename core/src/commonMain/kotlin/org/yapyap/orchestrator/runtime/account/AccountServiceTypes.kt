@@ -26,15 +26,6 @@ public sealed interface ProfileImageChange {
     public data class Replace(val file: PickedFile) : ProfileImageChange
 }
 
-/** Outcome of [AccountService.updateProfile]. Refusals are values; infrastructure failures throw. */
-public sealed interface ProfileUpdateResult {
-    /** The profile event was appended and committed locally; other devices receive it by push or sync. */
-    public data object Published : ProfileUpdateResult
-
-    /** Nothing was written. */
-    public data class Refused(val reason: ProfileUpdateRefusal) : ProfileUpdateResult
-}
-
 /** Why [AccountService.updateProfile] wrote nothing. */
 public sealed interface ProfileUpdateRefusal {
     /** The display name is blank or longer than the network allows. */
@@ -46,15 +37,21 @@ public sealed interface ProfileUpdateRefusal {
     /** The fields would not all fit the network's text budget, so some would be dropped on commit. */
     public data object FieldsOverBudget : ProfileUpdateRefusal
 
-    /** An image is over the small-file limit; the GUI resizes it first. */
-    public data object ImageTooLarge : ProfileUpdateRefusal
-
-    /** An image cannot be read, or is not an image file. */
-    public data object ImageUnreadable : ProfileUpdateRefusal
-
-    /** There is not enough space to import an image. */
-    public data object NoSpace : ProfileUpdateRefusal
+    /** An image was not imported. */
+    public data class Image(val reason: ImageRefusal) : ProfileUpdateRefusal
 
     /** Onboarding is still running, or the global history is not yet complete enough to append to; try again later. */
     public data object NotReady : ProfileUpdateRefusal
+}
+
+/** Why a picture was not imported, for a profile image or a space's picture alike. */
+public sealed interface ImageRefusal {
+    /** The picture is over the small-file limit; the GUI resizes it first. */
+    public data object TooLarge : ImageRefusal
+
+    /** The picture cannot be read, or is not an image file. */
+    public data object Unreadable : ImageRefusal
+
+    /** There is not enough space to import the picture. */
+    public data object NoSpace : ImageRefusal
 }

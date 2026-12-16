@@ -1,7 +1,6 @@
 package org.yapyap.gui.screens.shell
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,7 +14,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
@@ -41,6 +39,7 @@ import kotlinx.coroutines.flow.collectLatest
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.EmptyState
+import org.yapyap.gui.components.PanelRow
 import org.yapyap.gui.components.YapAvatar
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.components.YapTextField
@@ -56,7 +55,6 @@ import org.yapyap.gui.state.QuoteCache
 import org.yapyap.gui.state.RoomAccess
 import org.yapyap.gui.state.ThreadListEntry
 import org.yapyap.gui.state.ThreadsController
-import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
@@ -161,47 +159,45 @@ private fun ThreadRow(entry: ThreadListEntry, names: Map<AccountId, String>, use
     val colors = yapColors
     val root = entry.root
     val unknown = stringResource(Res.string.room_unknown_user)
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(YapRadius.sm)).clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (root != null) {
-            YapAvatar(root.accountId, names[root.accountId] ?: unknown, size = 36.dp)
-        } else {
-            Box(
-                Modifier.size(36.dp).clip(CircleShape).background(colors.bgSurface),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    FontAwesomeIcons.Solid.Comments, null, Modifier.size(16.dp), tint = colors.textMuted,
-                )
+    PanelRow(
+        onClick,
+        leading = {
+            if (root != null) {
+                YapAvatar(root.accountId, names[root.accountId] ?: unknown, size = 36.dp)
+            } else {
+                Box(
+                    Modifier.size(36.dp).clip(CircleShape).background(colors.bgSurface),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        FontAwesomeIcons.Solid.Comments, null, Modifier.size(16.dp), tint = colors.textMuted,
+                    )
+                }
             }
-        }
-        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+        },
+    ) {
+        BasicText(
+            threadTitle(entry.summary.name, root),
+            style = yapType.bodyMdMedium.copy(color = colors.textStrong),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             BasicText(
-                threadTitle(entry.summary.name, root),
-                style = yapType.bodyMdMedium.copy(color = colors.textStrong),
+                pluralStringResource(
+                    Res.plurals.threads_message_count,
+                    entry.summary.replyCount,
+                    entry.summary.replyCount
+                ),
+                style = yapType.bodyXs.copy(color = colors.textSubtle),
+                maxLines = 1,
+            )
+            BasicText(
+                " · " + groupStampText(entry.summary.lastActivity, use24h),
+                style = yapType.bodyXs.copy(color = colors.textMuted),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                BasicText(
-                    pluralStringResource(
-                        Res.plurals.threads_message_count,
-                        entry.summary.replyCount,
-                        entry.summary.replyCount
-                    ),
-                    style = yapType.bodyXs.copy(color = colors.textSubtle),
-                    maxLines = 1,
-                )
-                BasicText(
-                    " · " + groupStampText(entry.summary.lastActivity, use24h),
-                    style = yapType.bodyXs.copy(color = colors.textMuted),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
         }
     }
 }

@@ -6,8 +6,6 @@ import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -22,7 +20,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
@@ -34,7 +31,6 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -45,7 +41,7 @@ import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.FloatingSurface
-import org.yapyap.gui.components.YapAvatar
+import org.yapyap.gui.components.PersonRow
 import org.yapyap.gui.components.YapTextField
 import org.yapyap.gui.components.isConfirmKeyPress
 import org.yapyap.gui.theme.YapRadius
@@ -186,22 +182,16 @@ private fun CandidateRow(member: AccountId, name: String, selected: Boolean, onH
     val source = remember { MutableInteractionSource() }
     val hovered by source.collectIsHoveredAsState()
     LaunchedEffect(hovered) { if (hovered) onHover() }
-    Row(
-        Modifier.fillMaxWidth().padding(horizontal = 6.dp)
+    PersonRow(
+        member,
+        name,
+        Modifier.padding(horizontal = 6.dp)
             .clip(RoundedCornerShape(YapRadius.xs))
             .background(if (selected) colors.modHover else Color.Transparent)
             .hoverable(source)
             .clickable(onClick = onPick)
             .padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        YapAvatar(member, name, size = 24.dp)
-        BasicText(
-            name,
-            style = yapType.bodySm.copy(color = colors.textDefault),
-            modifier = Modifier.padding(start = 10.dp),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
+        avatarSize = 24.dp,
+        nameStyle = yapType.bodySm,
+    )
 }

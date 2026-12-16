@@ -74,10 +74,18 @@ SELECT account_id, role FROM room_members WHERE room_id = ? AND status = 'ACTIVE
 selectMemberStatusesForRoom:
 SELECT account_id, role, status, removal_node_id, access_bits, cause_node_id, extra_bits FROM room_members WHERE room_id = ?;
 
+-- The same rows for a set of rooms in one statement (a list read over many rooms asks once, not once per room).
+selectMemberRowsForRooms:
+SELECT room_id, account_id, role, status, removal_node_id, access_bits, cause_node_id, extra_bits FROM room_members WHERE room_id IN :roomIds;
+
 -- The fold-committed row for one account: the REMOVED leg of the sync-gate
 -- trichotomy and the ping-contradiction re-push read this (never-member reads null).
 selectMemberRow:
 SELECT account_id, role, status, removal_node_id, access_bits, cause_node_id, extra_bits FROM room_members WHERE room_id = ? AND account_id = ?;
+
+-- Every chat room row in one read (GLOBAL is the global projector's).
+selectAllChatRooms:
+SELECT * FROM rooms WHERE room_id != :globalRoomId;
 
 selectRoomById:
 SELECT * FROM rooms WHERE room_id = ?;

@@ -12,8 +12,12 @@ import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.dag.VerificationStateChange
 import org.yapyap.orchestrator.fold.room.RoomStateChange
 import org.yapyap.orchestrator.metadata.MetadataSubject
+import org.yapyap.orchestrator.metadata.MetadataSubjectKind
+import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.space.SpaceViewReader
+import org.yapyap.orchestrator.store.MetadataRepository
 import org.yapyap.orchestrator.store.RoomMember
+import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.orchestrator.store.RoomSettings
 import org.yapyap.orchestrator.store.SpaceCatalog
 import org.yapyap.orchestrator.store.SpaceRepository
@@ -53,6 +57,7 @@ class DefaultRoomServiceTest {
     private val localAccount = AccountId("local-account")
     private val roomId = RoomId(Uuid.random())
     private val rooms = FakeRoomRepository()
+    private val countingRooms = MemberReadCounter(rooms)
     private val messages = FakeMessageRepository()
     private val resolver = FakeIdentityResolver(localAccountId = localAccount, localDeviceId = PeerId("local-device"))
     private val pipeline = FakeInboundMessagePipeline()
@@ -60,13 +65,14 @@ class DefaultRoomServiceTest {
     private val spaceRepository = FakeSpaceRepository()
     private val countingSpaces = CatalogReadCounter(spaceRepository)
     private val metadata = FakeMetadataRepository()
+    private val countingMetadata = MetadataReadCounter(metadata)
     private val changes = MutableSharedFlow<RoomStateChange>(extraBufferCapacity = 8)
     private val projector = object : NoopRoomEventProjector() {
         override val stateChanges: Flow<RoomStateChange> = changes
     }
     private val service = DefaultRoomService(
-        projector, rooms, messages, pipeline, dagEngine, InMemoryIdentityStore(), resolver,
-        SpaceViewReader(rooms, countingSpaces, DefaultCryptoProvider()), metadata,
+        projector, countingRooms, messages, pipeline, dagEngine, InMemoryIdentityStore(), resolver,
+        SpaceViewReader(countingRooms, countingSpaces, DefaultCryptoProvider()), countingMetadata,
     )
 
     private suspend fun seed(state: VerificationState): DagPayload {
@@ -384,6 +390,38 @@ class DefaultRoomServiceTest {
     }
 
     @Test
+    fun start_severalRoomsOfOneSpace_readTheRoomMetadataOncePerSpace() = runTest {
+        commitLinked(RoomId(Uuid.random()), RoomType.TEXT_CHANNEL)
+        commitLinked(RoomId(Uuid.random()), RoomType.TEXT_CHANNEL)
+        commitLinked(RoomId(Uuid.random()), RoomType.VOICE_CHANNEL)
+        startService()
+        countingMetadata.reads = 0
+
+        changes.emit(RoomStateChange.SpaceChanged(spaceId))
+        runCurrent()
+
+        assertEquals(1, countingMetadata.reads)
+        assertEquals(3, service.rooms.value.size)
+    }
+
+    @Test
+    fun start_severalRoomsOfOneSpace_readTheMemberRowsInOneRead() = runTest {
+        commitLinked(RoomId(Uuid.random()), RoomType.TEXT_CHANNEL)
+        commitLinked(RoomId(Uuid.random()), RoomType.TEXT_CHANNEL)
+        commitLinked(RoomId(Uuid.random()), RoomType.VOICE_CHANNEL)
+        startService()
+        countingRooms.reset()
+
+        changes.emit(RoomStateChange.SpaceChanged(spaceId))
+        runCurrent()
+
+        assertEquals(1, countingRooms.batchedReads)
+        // The one per-room read left is the control room's own member list, loaded once per space.
+        assertEquals(1, countingRooms.singleRoomReads)
+        assertEquals(3, service.rooms.value.size)
+    }
+
+    @Test
     fun start_roomClaimingAKnownSpaceWithoutTheLink_isListedAsStandalone() = runTest {
         val linked = RoomId(Uuid.random())
         val claiming = RoomId(Uuid.random())
@@ -434,14 +472,14 @@ class DefaultRoomServiceTest {
 
         val outcome = service.leaveRoom(spaceRoom)
 
-        assertEquals(RoomEventOutcome.Refused(RoomEventRefusal.SpaceRoom), outcome)
+        assertEquals(Outcome.Refused(RoomEventRefusal.SpaceRoom), outcome)
     }
 
     @Test
     fun membershipMutators_linkedSpaceRoom_areRefusedSpaceRoom() = runTest {
         val spaceRoom = RoomId(Uuid.random())
         commitLinked(spaceRoom, RoomType.TEXT_CHANNEL)
-        val refused = RoomEventOutcome.Refused(RoomEventRefusal.SpaceRoom)
+        val refused = Outcome.Refused(RoomEventRefusal.SpaceRoom)
 
         assertEquals(refused, service.addMember(spaceRoom, spaceOwner))
         assertEquals(refused, service.removeMember(spaceRoom, spaceOwner))
@@ -452,7 +490,7 @@ class DefaultRoomServiceTest {
     @Test
     fun membershipMutators_controlRoom_areRefusedSpaceRoom() = runTest {
         commitLinked(RoomId(Uuid.random()), RoomType.TEXT_CHANNEL)
-        val refused = RoomEventOutcome.Refused(RoomEventRefusal.SpaceRoom)
+        val refused = Outcome.Refused(RoomEventRefusal.SpaceRoom)
 
         assertEquals(refused, service.addMember(spaceId.roomId, spaceOwner))
         assertEquals(refused, service.removeMember(spaceId.roomId, spaceOwner))
@@ -477,5 +515,49 @@ private class CatalogReadCounter(private val delegate: FakeSpaceRepository) : Sp
     override suspend fun catalogOf(spaceId: SpaceId): SpaceCatalog {
         catalogReads++
         return delegate.catalogOf(spaceId)
+    }
+}
+
+/** Counts the metadata reads a refresh makes, whether per space or per room. */
+private class MetadataReadCounter(private val delegate: FakeMetadataRepository) : MetadataRepository by delegate {
+    var reads = 0
+
+    override suspend fun entriesOf(subject: MetadataSubject, scopeRoom: RoomId): List<MetadataEntry> {
+        reads++
+        return delegate.entriesOf(subject, scopeRoom)
+    }
+
+    override suspend fun entriesOfKind(
+        kind: MetadataSubjectKind,
+        scopeRoom: RoomId,
+    ): Map<MetadataSubject, List<MetadataEntry>> {
+        reads++
+        return delegate.entriesOfKind(kind, scopeRoom)
+    }
+}
+
+/** Counts the member reads a refresh makes: one batched read versus a read per room. */
+private class MemberReadCounter(private val delegate: FakeRoomRepository) : RoomRepository by delegate {
+    var batchedReads = 0
+    var singleRoomReads = 0
+
+    fun reset() {
+        batchedReads = 0
+        singleRoomReads = 0
+    }
+
+    override suspend fun memberStatusesOfRooms(roomIds: Collection<RoomId>): Map<RoomId, List<RoomMember>> {
+        batchedReads++
+        return delegate.memberStatusesOfRooms(roomIds)
+    }
+
+    override suspend fun memberStatusesOfRoom(roomId: RoomId): List<RoomMember> {
+        singleRoomReads++
+        return delegate.memberStatusesOfRoom(roomId)
+    }
+
+    override suspend fun memberRowOf(roomId: RoomId, accountId: AccountId): RoomMember? {
+        singleRoomReads++
+        return delegate.memberRowOf(roomId, accountId)
     }
 }

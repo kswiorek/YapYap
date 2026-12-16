@@ -26,6 +26,7 @@ import compose.icons.fontawesomeicons.solid.ExclamationTriangle
 import compose.icons.fontawesomeicons.solid.TrashAlt
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.CenterColumn
+import org.yapyap.gui.components.PAGE_CONTENT_WIDTH
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapTextField
@@ -94,7 +95,7 @@ internal fun StatusScreen(
 ) {
     CenterColumn {
         Column(
-            modifier.widthIn(max = 480.dp).fillMaxWidth(),
+            modifier.widthIn(max = PAGE_CONTENT_WIDTH).fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Icon(icon, contentDescription = null, modifier = Modifier.size(32.dp), tint = iconTint)

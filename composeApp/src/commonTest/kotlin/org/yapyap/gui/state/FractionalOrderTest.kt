@@ -12,13 +12,13 @@ import kotlin.uuid.Uuid
 class FractionalOrderTest {
     private fun role(key: String?, id: Uuid = Uuid.random()) = SpaceRoleView(
         RoleId(id),
-        if (key == null) emptyMap() else mapOf(SpaceRoles.ORDER to key),
+        if (key == null) emptyMap() else mapOf(SpaceMetadataKeys.ORDER to key),
         emptyMap(),
     )
 
     /** Applies [keys] to [roles] and returns them in the order the keys give. */
     private fun reordered(roles: List<SpaceRoleView>, keys: Map<RoleId, String>): List<SpaceRoleView> =
-        roles.map { r -> keys[r.roleId]?.let { r.copy(metadata = r.metadata + (SpaceRoles.ORDER to it)) } ?: r }
+        roles.map { r -> keys[r.roleId]?.let { r.copy(metadata = r.metadata + (SpaceMetadataKeys.ORDER to it)) } ?: r }
             .sortedWith(SpaceRoles.comparator)
 
     @Test

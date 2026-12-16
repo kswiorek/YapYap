@@ -11,10 +11,10 @@ import org.yapyap.gui.copy.RefusalText
 import org.yapyap.gui.media.ProfileImageKind
 import org.yapyap.gui.platform.LocalFile
 import org.yapyap.gui.session.runGuarded
+import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.account.AccountService
 import org.yapyap.orchestrator.runtime.account.ProfileImageChange
 import org.yapyap.orchestrator.runtime.account.ProfileUpdate
-import org.yapyap.orchestrator.runtime.account.ProfileUpdateResult
 import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.orchestrator.runtime.identity.IdentityService
 import org.yapyap.orchestrator.runtime.message.PickedFile
@@ -122,8 +122,8 @@ class ProfileEditorController(
         scope.launch {
             val result = runGuarded { account.updateProfile(buildUpdate(current.draft, otherFields)) }
             val error = when (val outcome = result.getOrNull()) {
-                ProfileUpdateResult.Published -> null
-                is ProfileUpdateResult.Refused -> RefusalText.profile(outcome.reason)
+                Outcome.Published -> null
+                is Outcome.Refused -> RefusalText.profile(outcome.reason)
                 null -> getString(Res.string.profile_save_failed)
             }
             _state.update { it.copy(busy = false, error = error) }

@@ -99,12 +99,14 @@ its author to the authorisers (the fold used to drop it). Not done: nothing.
 
 ### 7. One "create" result (H6) — done
 
-- A generic `CreateResult<out T>` (`Created(value)` / `Refused(reason)`) replaces `CreateSpaceResult`,
+- A generic `CreateResult` (`Created(value)` / `Refused(reason)`; later made generic in the refusal too, see "Second
+  review") replaces `CreateSpaceResult`,
   `CreateRoleResult` and `CreateSpaceRoomResult`.
 - One shared helper does authorise → write → handle `FrontierUnavailable` → refresh → map the outcome, for
-  `createSpace`, `createRole`, `createRoom` and `createLinkedRoom` (and `act`): `authorized` (gate) over `writing`
-  (`FrontierUnavailable` → `HistoryIncomplete`, refresh on `Created`); `act` maps `CreateResult<Unit>` to
-  `SpaceEventOutcome`. `createSpace` uses `writing` without a gate.
+  `createSpace`, `createRole`, `createRoom` and `createLinkedRoom` (and `act`): `authorized` (gate;
+  `FrontierUnavailable` → `HistoryIncomplete`, reconcile and refresh on `Created`); `act` maps `CreateResult<Unit, _>`
+  to
+  `Outcome`. `createSpace` uses the frontier helper without a gate.
 - The GUI's three near-identical `when` blocks in `SpacesController` collapse into one `create` helper; `RefusalText`
   stays the one mapping. Not done: nothing.
 
@@ -267,3 +269,77 @@ Done 11: `requestCause` deleted; the reconciler keeps `syncCoordinator` for join
 3. Decision 10 (handover), then 11 and 12.
 4. The remaining mechanical fixes, each alongside or after whatever touches the same files.
 5. Full `:core:jvmTest :composeApp:jvmTest`, lint, and a run of the app.
+
+---
+
+## Second review (pragmatic-review.md, 2026-12-16)
+
+- **One outcome shape, separate refusal vocabularies (decision 2):** `Outcome<R>` (`Published` / `Refused(reason)`) and
+  `CreateResult<T, R>` (`Created(value)` / `Refused(reason)`) in `org.yapyap.orchestrator.runtime` replace
+  `RoomEventOutcome`, `SpaceEventOutcome`, `CreateRoomResult`, the space `CreateResult` and `ProfileUpdateResult`. The
+  refusals stay each service's own contract (`RoomEventRefusal`, `SpaceEventRefusal`, `ProfileUpdateRefusal`,
+  `CreateRoomRefusal`): same-named cases mean different things (`NotAdmin` of a room vs. of a space, `NotReady` vs.
+  `HistoryIncomplete`), and a merged vocabulary would let a service return a case that cannot happen there and
+  force every GUI `when` to handle it.
+- **The frontier catch stays one per service, on purpose (decision 2):** `DagException.FrontierUnavailable` is caught
+  once in the function each service's writes already go through (`DefaultRoomService.publish`,
+  `DefaultSpaceService.authorized` and `createSpace`, `DefaultAccountService.updateProfile`), logging `APPEND_REFUSED`
+  with the room and returning that service's own "not ready" value. A shared helper only threaded each service's
+  refusal through another wrapper, and the eight other catch sites (messaging, account, admin, call log, onboarding)
+  were never shared either.
+- **Fewer wrappers in `DefaultSpaceService` (decision 3):** `authorize`, `authorized` (merged with `writing`: gate,
+  write,
+  then a reconcile pass and a refresh after a `Created`) and `act`; `actWriting` and the manual reconcile in
+  `createLinkedRoom` are gone. The pass is idempotent, so room-only actions find nothing to do. `invite` keeps its
+  mid-body `reconcile` (the offer must name the room invites that pass writes).
+- **One image pipeline, one image refusal (decision 4):** `ProfileImageImporter.publish(replacements, write)` is the
+  only
+  entry (import, write, release on any exception, confirm); `ImageRefusal` is a public GUI-API type (`runtime.account`)
+  carried by `SpaceEventRefusal.Image` and `ProfileUpdateRefusal.Image`, mapped by one
+  `RefusalText` function that takes the subject (profile or space picture).
+- **Reads batched (M-1, 3.4.4, L-4):** `RoomRepository.memberStatusesOfRooms(roomIds)` (`selectMemberRowsForRooms`, one
+  `IN` statement, grouped by room, no migration) replaces a `memberRowOf` and a `memberStatusesOfRoom` per room in
+  `DefaultRoomService.refreshRooms` and `detailsOf` (the rows are read once and handed to `SpaceViewReader.policyOf` and
+  `detailsOf`), and the per-room `membersOf` in `SpaceViewReader.linkedRooms`. `SpaceRoomMetadata.fieldsBySubject`
+  replaces
+  `fieldsByRoom` and serves rooms and roles; `DefaultSpaceService` has one `nameOf(control, spaceFields)`. The
+  read-count
+  guard test (3.4.4, M6) exists: `DefaultRoomServiceTest` counts catalog, metadata and member reads of a refresh.
+- **Offers read once per reconcile pass (M-3):** `DefaultSpaceReconciler.pass` reads the space's offers once and passes
+  them to `joinHeldRoom` and `joinFromOffers`. The `hasOutstandingJoin` wrapper (3.4.1) and the divergent `acceptOffer`
+  candidates (3.4.2, H-1) are gone: `SpaceJoins` is the one join rule and the sync coordinator follows up published
+  joins.
+- **`DefaultSyncCoordinator.start` uses `guarded`:** the ping and published-join collectors log through the shared
+  helper (same event, message and fields as before).
+- **Small items done:** `DefaultSpaceOfferInbox.receive` reads the offer list once (L-1); `ControlView`/`RoomView` share
+  `ownerOf` and `RoomCorrection.target` removed the second 12-branch match (L-5); `docs/gui-api.md` names only
+  `RoomDetails.accessBits` (L-6); the GUI account multi-pickers and person rows share `AccountPickList`, `PersonRow` and
+  `PanelRow` (M-5); the import order in `DefaultRoomServiceTest` is fixed.
+- **One `MemberRow` in the right panel (M-5):** `RightPanel.kt` defines the public `MemberRow` and `SpaceMembersPanel`
+  calls it (one definition, two call sites); the two other `MemberRow`s are private to the settings and space-management
+  member panes, with different content (device expansion, a role menu) and unrelated parameters, so they stay.
+- **Left on purpose:**
+    - The reconciler's `spaceOf` reads one indexed room row per change: caching control ids would need its own
+      invalidation.
+    - The offer inbox's "already joined" check reads only the member row; `SpaceJoins.status` would add the history scan
+      for nothing.
+    - `allChatRoomIds()` stays beside `allChatRooms()`: its callers need ids only.
+    - `requestFrontierSync` stays on the `SyncCoordinator` interface: onboarding uses it.
+    - `sendOffer` still reads the space name itself: nothing has read it already.
+    - `SpaceViewReader.defaultRoleIds` stays a cache (L-2): bounded by the spaces known, a pure hash.
+    - `MessageNotifier` keeps looking up the space name (L-3): adding it to `RoomDetails` would mix space data into the
+      room model.
+- **`GlobalEventOutcome` is `Outcome<GlobalEventRefusal>`:** the same `Published` / `Refused(reason)` shape as the
+  shared
+  `Outcome`, so the type is gone from core, the GUI, the `PublicApiSurfaceTest` whitelist and the docs
+  (`GlobalEventRefusal.kt` keeps the refusal vocabulary). `SponsorOutcome` stays: it carries `adminGranted`.
+- **`DefaultAccountService.publish`:** `removeOwnDevice`, `removeThisDevice` and `removeOwnAccount` write through one
+  private `publish` with the one `FrontierUnavailable` catch; `updateProfile` keeps its own, because its refusal type
+  differs.
+- **`DefaultRoomService.refuseMemberChange`:** `removeMember`, `grantAdmin` and `revokeAdmin` run the three pre-checks
+  (room, local admin right, target) as one function returning the first refusal.
+- **`invite` (decision 3 follow-up):** the pass after the offer finds nothing to do; its KDoc says so, and the code
+  stays (a separate path through the helpers would cost more than the idempotent pass).
+- **Also left on purpose:** the account and space media reads serve different purposes (the account republishes what it
+  keeps, the space only displays); the two `APPEND_REFUSED` warnings in `createSpace` log different failures; the other
+  frontier catches (messaging, admin, onboarding, call log) are each the only one in their service.

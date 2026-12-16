@@ -11,7 +11,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.yapyap.gui.prefs.UiPreferencesController
 import org.yapyap.media.Media
+import org.yapyap.orchestrator.runtime.CreateResult
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
+import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.account.AccountService
 import org.yapyap.orchestrator.runtime.admin.AdminService
 import org.yapyap.orchestrator.runtime.call.CallService
@@ -26,9 +28,9 @@ import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.orchestrator.runtime.message.MessagingService
 import org.yapyap.orchestrator.runtime.message.RoomPreview
 import org.yapyap.orchestrator.runtime.onboarding.OnboardingService
-import org.yapyap.orchestrator.runtime.room.CreateRoomResult
+import org.yapyap.orchestrator.runtime.room.CreateRoomRefusal
 import org.yapyap.orchestrator.runtime.room.RoomDetails
-import org.yapyap.orchestrator.runtime.room.RoomEventOutcome
+import org.yapyap.orchestrator.runtime.room.RoomEventRefusal
 import org.yapyap.orchestrator.runtime.room.RoomService
 import org.yapyap.orchestrator.runtime.space.SpaceService
 import org.yapyap.protocol.AccessBit
@@ -98,12 +100,17 @@ class RoomsControllerTest {
     private class FixedRooms(rooms: List<RoomDetails>) : RoomService {
         override val rooms = MutableStateFlow(rooms)
         override suspend fun room(roomId: RoomId): RoomDetails? = rooms.value.firstOrNull { it.roomId == roomId }
-        override suspend fun createRoom(name: String?, members: Set<AccountId>): CreateRoomResult = error(UNUSED)
-        override suspend fun addMember(roomId: RoomId, target: AccountId): RoomEventOutcome = error(UNUSED)
-        override suspend fun removeMember(roomId: RoomId, target: AccountId): RoomEventOutcome = error(UNUSED)
-        override suspend fun grantAdmin(roomId: RoomId, target: AccountId): RoomEventOutcome = error(UNUSED)
-        override suspend fun revokeAdmin(roomId: RoomId, target: AccountId): RoomEventOutcome = error(UNUSED)
-        override suspend fun leaveRoom(roomId: RoomId, successorAccountId: AccountId?): RoomEventOutcome = error(UNUSED)
+        override suspend fun createRoom(
+            name: String?,
+            members: Set<AccountId>
+        ): CreateResult<RoomId, CreateRoomRefusal> = error(UNUSED)
+
+        override suspend fun addMember(roomId: RoomId, target: AccountId): Outcome<RoomEventRefusal> = error(UNUSED)
+        override suspend fun removeMember(roomId: RoomId, target: AccountId): Outcome<RoomEventRefusal> = error(UNUSED)
+        override suspend fun grantAdmin(roomId: RoomId, target: AccountId): Outcome<RoomEventRefusal> = error(UNUSED)
+        override suspend fun revokeAdmin(roomId: RoomId, target: AccountId): Outcome<RoomEventRefusal> = error(UNUSED)
+        override suspend fun leaveRoom(roomId: RoomId, successorAccountId: AccountId?): Outcome<RoomEventRefusal> =
+            error(UNUSED)
     }
 
     private class PreviewMessaging(

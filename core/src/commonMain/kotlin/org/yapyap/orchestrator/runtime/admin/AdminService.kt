@@ -1,7 +1,8 @@
 package org.yapyap.orchestrator.runtime.admin
 
 import kotlinx.coroutines.flow.StateFlow
-import org.yapyap.orchestrator.runtime.globalevent.GlobalEventOutcome
+import org.yapyap.orchestrator.runtime.Outcome
+import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.PeerId
 
@@ -28,17 +29,17 @@ public interface AdminService {
     public val localIsAdmin: StateFlow<Boolean>
 
     /** Grant admin to an ACTIVE MEMBER account (`TargetNotEligible` otherwise). */
-    public suspend fun grantAdmin(target: AccountId): GlobalEventOutcome
+    public suspend fun grantAdmin(target: AccountId): Outcome<GlobalEventRefusal>
 
     /** Revoke admin from an ACTIVE ADMIN account; self step-down is legal.
      *  The owner is irrevocable (`OwnerIrrevocable`). */
-    public suspend fun revokeAdmin(target: AccountId): GlobalEventOutcome
+    public suspend fun revokeAdmin(target: AccountId): Outcome<GlobalEventRefusal>
 
     /** Remove (ban) another account, cascade-banning its devices. Never the
      *  local account (`SelfServiceRequired`) or the owner (`OwnerIrrevocable`). */
-    public suspend fun removeAccount(target: AccountId): GlobalEventOutcome
+    public suspend fun removeAccount(target: AccountId): Outcome<GlobalEventRefusal>
 
     /** Remove (ban) another account's device. Never the local account's
      *  devices (`SelfServiceRequired`) or the owner's (`OwnerIrrevocable`). */
-    public suspend fun removeDevice(target: PeerId): GlobalEventOutcome
+    public suspend fun removeDevice(target: PeerId): Outcome<GlobalEventRefusal>
 }

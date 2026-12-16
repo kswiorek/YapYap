@@ -26,7 +26,7 @@ import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.ConfirmDialog
 import org.yapyap.gui.components.PaneTitle
-import org.yapyap.gui.components.YapAvatar
+import org.yapyap.gui.components.PersonRow
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapIconButton
@@ -105,26 +105,19 @@ fun MembersPane(session: YapSession, runtime: OrchestratorRuntime) {
 
 @Composable
 private fun MemberRow(account: AccountView, isAdmin: Boolean, expanded: Boolean, controller: MembersController) {
-    val colors = yapColors
     Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            YapAvatar(account.accountId, account.displayName, size = 32.dp)
-            Column(Modifier.weight(1f).padding(start = 8.dp)) {
-                BasicText(account.displayName, style = yapType.bodySmMedium.copy(color = colors.textDefault))
-                BasicText(
-                    stringResource(
-                        Res.string.settings_member_line,
-                        roleLabel(account.role),
-                        statusLabel(account.status),
-                        pluralStringResource(
-                            Res.plurals.member_device_count,
-                            account.devices.size,
-                            account.devices.size
-                        ),
-                    ),
-                    style = yapType.bodyXs.copy(color = colors.textMuted),
-                )
-            }
+        PersonRow(
+            account.accountId,
+            account.displayName,
+            avatarSize = 32.dp,
+            nameStyle = yapType.bodySmMedium,
+            subtitle = stringResource(
+                Res.string.settings_member_line,
+                roleLabel(account.role),
+                statusLabel(account.status),
+                pluralStringResource(Res.plurals.member_device_count, account.devices.size, account.devices.size),
+            ),
+        ) {
             if (account.devices.isNotEmpty()) {
                 YapIconButton(
                     icon = if (expanded) FontAwesomeIcons.Solid.ChevronUp else FontAwesomeIcons.Solid.ChevronDown,

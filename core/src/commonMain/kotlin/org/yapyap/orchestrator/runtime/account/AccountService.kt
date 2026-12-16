@@ -1,6 +1,7 @@
 package org.yapyap.orchestrator.runtime.account
 
-import org.yapyap.orchestrator.runtime.globalevent.GlobalEventOutcome
+import org.yapyap.orchestrator.runtime.Outcome
+import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.PeerId
 
@@ -12,7 +13,7 @@ import org.yapyap.protocol.PeerId
  *
  * Every mutator refuses while newcomer onboarding is in flight (the fold has not
  * anchored the local device yet) and before any write — refusals are values
- * ([GlobalEventOutcome.Refused]); infrastructure failures still throw.
+ * ([Outcome.Refused]); infrastructure failures still throw.
  */
 public interface AccountService {
     /**
@@ -21,7 +22,7 @@ public interface AccountService {
      * possession of the account recovery key (else `RecoveryKeyRequired`) — removing
      * the last device without it bricks the account once the key is lost too.
      */
-    public suspend fun removeOwnDevice(deviceId: PeerId, recoveryKey: String? = null): GlobalEventOutcome
+    public suspend fun removeOwnDevice(deviceId: PeerId, recoveryKey: String? = null): Outcome<GlobalEventRefusal>
 
     /**
      * Remove this device, keeping the account. After Published this node is
@@ -30,7 +31,7 @@ public interface AccountService {
      * `Orchestrator.state` until `resetApp()`. The last-device recovery-key gate
      * applies as in [removeOwnDevice].
      */
-    public suspend fun removeThisDevice(recoveryKey: String? = null): GlobalEventOutcome
+    public suspend fun removeThisDevice(recoveryKey: String? = null): Outcome<GlobalEventRefusal>
 
     /**
      * Remove the local account entirely (leave the network). Same teardown
@@ -39,7 +40,7 @@ public interface AccountService {
      * least one ACTIVE device, never the leaver) — the removal then hands OWNER +
      * admin to the successor atomically; otherwise `InvalidSuccessor`.
      */
-    public suspend fun removeOwnAccount(successor: AccountId? = null): GlobalEventOutcome
+    public suspend fun removeOwnAccount(successor: AccountId? = null): Outcome<GlobalEventRefusal>
 
     /**
      * Still-active devices whose branch-1 `AddDevice` was authored by [deviceId],
@@ -59,5 +60,5 @@ public interface AccountService {
      * network's text budget are refused before anything is written ([ProfileUpdateRefusal]); read the
      * result back through `IdentityService.profile`.
      */
-    public suspend fun updateProfile(update: ProfileUpdate): ProfileUpdateResult
+    public suspend fun updateProfile(update: ProfileUpdate): Outcome<ProfileUpdateRefusal>
 }

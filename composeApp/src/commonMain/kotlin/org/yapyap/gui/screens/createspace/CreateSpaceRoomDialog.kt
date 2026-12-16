@@ -24,6 +24,7 @@ import org.yapyap.gui.components.YapSwitch
 import org.yapyap.gui.components.YapTextField
 import org.yapyap.gui.screens.managespace.TEXT_COLUMNS
 import org.yapyap.gui.screens.managespace.VOICE_COLUMNS
+import org.yapyap.gui.state.AccessToggles
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.protocol.AccessBit
@@ -36,10 +37,8 @@ import yapyap.composeapp.generated.resources.create_space_room_text
 import yapyap.composeapp.generated.resources.create_space_room_title
 import yapyap.composeapp.generated.resources.create_space_room_voice
 
-private val DIALOG_MAX_WIDTH = 420.dp
-
 /**
- * Creates a room in a space: a [name], a text or voice type, and the default access every member holds. Without
+ * Creates a room in a space: a name, a text or voice type, and the default access every member holds. Without
  * the visible-to-everyone switch only the admins are in the room. A voice room has no reactions or pins.
  */
 @Composable
@@ -54,19 +53,14 @@ fun CreateSpaceRoomDialog(
     var bits by remember { mutableStateOf(setOf(AccessBit.READ, AccessBit.WRITE, AccessBit.REACT)) }
     // A voice room holds READ and WRITE (listen and speak) only, which its columns reflect.
     val columns = if (type == RoomType.VOICE_CHANNEL) VOICE_COLUMNS else TEXT_COLUMNS
-    val canCreate = name.isNotBlank() && !creating
-    fun create() {
-        if (canCreate) {
-            onCreate(name.trim(), type, bits.filterTo(LinkedHashSet()) { bit -> columns.any { it.bit == bit } })
-        }
-    }
     YapFormDialog(
         title = stringResource(Res.string.create_space_room_title),
-        maxContentWidth = DIALOG_MAX_WIDTH,
         confirmLabel = stringResource(Res.string.common_create),
         confirmIcon = FontAwesomeIcons.Solid.Plus,
-        confirmEnabled = canCreate,
-        onConfirm = ::create,
+        confirmEnabled = name.isNotBlank() && !creating,
+        onConfirm = {
+            onCreate(name.trim(), type, bits.filterTo(LinkedHashSet()) { bit -> columns.any { it.bit == bit } })
+        },
         onDismiss = onDismiss,
     ) {
         YapTextField(name, { name = it }, placeholder = stringResource(Res.string.create_space_room_name_hint))
@@ -88,17 +82,10 @@ fun CreateSpaceRoomDialog(
             BitRow(
                 stringResource(column.tooltip),
                 column.bit in bits,
-                enabled = column.bit == AccessBit.READ || AccessBit.READ in bits,
-            ) { bits = toggled(bits, column.bit, it) }
+                enabled = AccessToggles.enabled(bits, column.bit),
+            ) { bits = AccessToggles.toggled(bits, column.bit, it) }
         }
     }
-}
-
-/** [bit] switched [on] or off; switching See off also clears the bits that need it. */
-private fun toggled(bits: Set<AccessBit>, bit: AccessBit, on: Boolean): Set<AccessBit> = when {
-    on -> bits + bit
-    bit == AccessBit.READ -> bits - bit - AccessBit.GRANTABLE
-    else -> bits - bit
 }
 
 @Composable

@@ -28,6 +28,7 @@ import compose.icons.fontawesomeicons.solid.UserTimes
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.ContextMenuItem
 import org.yapyap.gui.components.PaneTitle
+import org.yapyap.gui.components.PersonRow
 import org.yapyap.gui.components.YapAvatar
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
@@ -104,7 +105,7 @@ internal fun MembersPane(
     if (invited.isNotEmpty()) {
         PaneTitle(stringResource(Res.string.space_members_invited, invited.size), Modifier.padding(top = 16.dp))
         invited.forEach { member ->
-            SimpleRow(nameOf(member.accountId), member.accountId) {
+            PersonRow(member.accountId, nameOf(member.accountId), Modifier.padding(vertical = 4.dp)) {
                 if (moderator) {
                     YapButton(
                         stringResource(Res.string.space_member_resend),
@@ -128,7 +129,7 @@ internal fun MembersPane(
     if (banned.isNotEmpty()) {
         PaneTitle(stringResource(Res.string.space_members_banned, banned.size), Modifier.padding(top = 16.dp))
         banned.forEach { member ->
-            SimpleRow(nameOf(member.accountId), member.accountId) {
+            PersonRow(member.accountId, nameOf(member.accountId), Modifier.padding(vertical = 4.dp)) {
                 if (moderator) {
                     YapButton(
                         stringResource(Res.string.space_member_unban),
@@ -140,21 +141,6 @@ internal fun MembersPane(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun SimpleRow(name: String, accountId: AccountId, actions: @Composable () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        YapAvatar(accountId, name, size = 28.dp)
-        BasicText(
-            name,
-            style = yapType.bodyMd.copy(color = yapColors.textDefault),
-            modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        actions()
     }
 }
 

@@ -1,6 +1,8 @@
 package org.yapyap.orchestrator.runtime.room
 
 import kotlinx.coroutines.flow.StateFlow
+import org.yapyap.orchestrator.runtime.CreateResult
+import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
 
@@ -33,7 +35,7 @@ public interface RoomService {
      * room (empty name — the GUI renders participant names). Refusals are values;
      * infra failures throw.
      */
-    public suspend fun createRoom(name: String?, members: Set<AccountId>): CreateRoomResult
+    public suspend fun createRoom(name: String?, members: Set<AccountId>): CreateResult<RoomId, CreateRoomRefusal>
 
     /**
      * Membership ops (admin-gated unless noted). The service pre-checks against
@@ -41,10 +43,10 @@ public interface RoomService {
      * events regardless, so a revocation race degrades to a no-op publish, never
      * a fork. Infra failures throw.
      */
-    public suspend fun addMember(roomId: RoomId, target: AccountId): RoomEventOutcome
-    public suspend fun removeMember(roomId: RoomId, target: AccountId): RoomEventOutcome
-    public suspend fun grantAdmin(roomId: RoomId, target: AccountId): RoomEventOutcome
-    public suspend fun revokeAdmin(roomId: RoomId, target: AccountId): RoomEventOutcome
+    public suspend fun addMember(roomId: RoomId, target: AccountId): Outcome<RoomEventRefusal>
+    public suspend fun removeMember(roomId: RoomId, target: AccountId): Outcome<RoomEventRefusal>
+    public suspend fun grantAdmin(roomId: RoomId, target: AccountId): Outcome<RoomEventRefusal>
+    public suspend fun revokeAdmin(roomId: RoomId, target: AccountId): Outcome<RoomEventRefusal>
 
     /**
      * Own-account leave (always allowed for non-owners). The owner's own leave
@@ -53,5 +55,5 @@ public interface RoomService {
      * only by leaving the space (`SpaceService.leave`): this refuses with `RoomEventRefusal.SpaceRoom`, as do
      * [addMember], [removeMember], [grantAdmin] and [revokeAdmin] on a room of a space.
      */
-    public suspend fun leaveRoom(roomId: RoomId, successorAccountId: AccountId? = null): RoomEventOutcome
+    public suspend fun leaveRoom(roomId: RoomId, successorAccountId: AccountId? = null): Outcome<RoomEventRefusal>
 }

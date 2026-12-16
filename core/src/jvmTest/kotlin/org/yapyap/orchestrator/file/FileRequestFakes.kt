@@ -10,7 +10,6 @@ import org.yapyap.orchestrator.store.Room
 import org.yapyap.orchestrator.store.RoomMember
 import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.orchestrator.store.StoredMessage
-import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.MessageId
@@ -194,6 +193,9 @@ internal class FakeRoomRepository(
             .map { it.key.second }
 
     override suspend fun memberStatusesOfRoom(roomId: RoomId): List<RoomMember> = error("not used")
+    override suspend fun memberStatusesOfRooms(roomIds: Collection<RoomId>): Map<RoomId, List<RoomMember>> =
+        error("not used")
+
     override suspend fun memberRowOf(roomId: RoomId, accountId: AccountId): RoomMember? =
         members[roomId to accountId]?.let {
             RoomMember(accountId, RoomMemberRole.MEMBER, it.status, it.removalNodeId)
@@ -212,6 +214,7 @@ internal class FakeRoomRepository(
 
     override suspend fun removeMember(roomId: RoomId, accountId: AccountId) = error("not used")
     override suspend fun allChatRoomIds(): List<RoomId> = error("not used")
+    override suspend fun allChatRooms(): List<Room> = error("not used")
     override suspend fun roomOf(roomId: RoomId): Room? = error("not used")
 
     override suspend fun roomsOfSpace(spaceId: SpaceId): List<Room> = error("not used")

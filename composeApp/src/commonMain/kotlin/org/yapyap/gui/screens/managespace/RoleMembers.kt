@@ -1,26 +1,19 @@
 package org.yapyap.gui.screens.managespace
 
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.Times
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.PaneTitle
-import org.yapyap.gui.components.YapAvatar
+import org.yapyap.gui.components.PersonRow
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.state.RoleDraft
 import org.yapyap.gui.state.SpaceDraft
-import org.yapyap.gui.theme.yapColors
-import org.yapyap.gui.theme.yapType
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomMemberStatus
 import yapyap.composeapp.generated.resources.Res
@@ -40,7 +33,6 @@ internal fun RoleMembers(
     onDraft: (SpaceDraft) -> Unit,
     enabled: Boolean,
 ) {
-    val colors = yapColors
     val unknown = stringResource(Res.string.room_unknown_user)
     val active = remember(draft.baseline) {
         draft.baseline.members.filter { it.status == RoomMemberStatus.ACTIVE }.map { it.accountId }
@@ -50,15 +42,7 @@ internal fun RoleMembers(
     val holders = active.filter { it in role.holders }.sortedBy { nameOf(it).lowercase() }
     PaneTitle(stringResource(Res.string.space_role_members, holders.size))
     holders.forEach { member ->
-        Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            YapAvatar(member, nameOf(member), size = 24.dp)
-            BasicText(
-                nameOf(member),
-                style = yapType.bodyMd.copy(color = colors.textDefault),
-                modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+        PersonRow(member, nameOf(member), Modifier.padding(vertical = 2.dp), avatarSize = 24.dp) {
             YapIconButton(
                 FontAwesomeIcons.Solid.Times,
                 stringResource(Res.string.space_role_unassign),

@@ -3,7 +3,6 @@ package org.yapyap.gui.screens.shell
 import org.yapyap.gui.state.RoomListItem
 import org.yapyap.gui.state.SpaceListItem
 import org.yapyap.gui.state.SpaceMetadataKeys
-import org.yapyap.gui.state.SpaceRoles
 import org.yapyap.orchestrator.runtime.room.RoomDetails
 import org.yapyap.orchestrator.runtime.space.SpaceDetails
 import org.yapyap.orchestrator.runtime.space.SpaceMemberView
@@ -184,7 +183,7 @@ class ShellSelectionTest {
         RoleId(Uuid.random()),
         buildMap {
             put(SpaceMetadataKeys.NAME, name)
-            if (hoisted) put(SpaceRoles.HOIST, "true")
+            if (hoisted) put(SpaceMetadataKeys.HOIST, "true")
         },
         emptyMap(),
     )

@@ -91,14 +91,13 @@ internal class DefaultSpaceOfferInbox(
                 receivedAt = clock.now(),
             ),
         )
-        evictOverflow()
+        offerFlow.value = evictOverflow()
         AppLog.info(
             component = LogComponent.ORCHESTRATOR,
             event = LogEvent.SPACE_OFFER_RECEIVED,
             message = "Stored a space offer",
             fields = mapOf("spaceId" to offer.spaceId.roomId, "inviter" to fromAccount),
         )
-        refresh()
         return SpaceOfferVerdict.Processed
     }
 
@@ -113,9 +112,9 @@ internal class DefaultSpaceOfferInbox(
 
     /**
      * Keeps the newest [OrchestratorConfig.maxSpaceOffersPerInviter] offers of each inviter, then the newest
-     * [OrchestratorConfig.maxSpaceOffersTotal] overall.
+     * [OrchestratorConfig.maxSpaceOffersTotal] overall, and returns the offers kept, oldest first like the store.
      */
-    private suspend fun evictOverflow() {
+    private suspend fun evictOverflow(): List<StoredSpaceOffer> {
         val limits = config.value
         val newestFirst = spaceRepository.offers().asReversed()
         val perInviter = HashMap<AccountId, Int>()
@@ -126,6 +125,7 @@ internal class DefaultSpaceOfferInbox(
         }
         val evicted = (newestFirst - kept.toSet()) + kept.drop(limits.maxSpaceOffersTotal)
         for (offer in evicted) spaceRepository.deleteOffer(offer.spaceId, offer.inviter)
+        return kept.take(limits.maxSpaceOffersTotal).asReversed()
     }
 
     override suspend fun dismiss(spaceId: SpaceId, inviter: AccountId) {

@@ -1,7 +1,5 @@
 package org.yapyap.gui.screens.shell
 
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
@@ -9,9 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
@@ -19,7 +15,8 @@ import compose.icons.fontawesomeicons.solid.SignOutAlt
 import compose.icons.fontawesomeicons.solid.Times
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.ConfirmDialog
-import org.yapyap.gui.components.YapAvatar
+import org.yapyap.gui.components.PersonRow
+import org.yapyap.gui.components.WIDE_DIALOG_WIDTH
 import org.yapyap.gui.components.YapFormDialog
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.screens.managespace.MemberPicker
@@ -38,8 +35,6 @@ import yapyap.composeapp.generated.resources.space_leave_owner_body
 import yapyap.composeapp.generated.resources.space_leave_successor_clear
 import yapyap.composeapp.generated.resources.space_leave_successor_hint
 import yapyap.composeapp.generated.resources.space_leave_title
-
-private val LEAVE_MAX_WIDTH = 442.dp
 
 /**
  * Asks before the local account leaves [space]. A member confirms; the owner first picks the `ACTIVE` member who
@@ -72,7 +67,7 @@ fun LeaveSpaceDialog(
     fun nameOf(id: AccountId) = accountNames[id] ?: unknown
     YapFormDialog(
         title = stringResource(Res.string.space_leave_title, name),
-        maxContentWidth = LEAVE_MAX_WIDTH,
+        maxContentWidth = WIDE_DIALOG_WIDTH,
         confirmLabel = stringResource(Res.string.space_leave),
         confirmIcon = FontAwesomeIcons.Solid.SignOutAlt,
         confirmEnabled = chosen != null,
@@ -96,18 +91,7 @@ fun LeaveSpaceDialog(
                     placeholder = stringResource(Res.string.space_leave_successor_hint),
                 )
             } else {
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    YapAvatar(heir, nameOf(heir), size = 28.dp)
-                    BasicText(
-                        nameOf(heir),
-                        style = yapType.bodyMd.copy(color = colors.textDefault),
-                        modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                PersonRow(heir, nameOf(heir), Modifier.padding(top = 12.dp)) {
                     YapIconButton(
                         FontAwesomeIcons.Solid.Times,
                         stringResource(Res.string.space_leave_successor_clear),

@@ -37,8 +37,6 @@ import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.FakeSpaceRepository
 import org.yapyap.testfixtures.InMemoryIdentityStore
 import org.yapyap.testfixtures.NoopRoomEventProjector
-import org.yapyap.testfixtures.RecordingSyncCoordinator
-import org.yapyap.testfixtures.SyncRequest
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -136,7 +134,6 @@ private class Harness(val local: AccountId) {
     val roomRepository = FakeRoomRepository()
     val spaceRepository = FakeSpaceRepository()
     val messages = FakeMessageRepository()
-    val sync = RecordingSyncCoordinator()
     val config = MutableStateFlow(OrchestratorConfig())
     val changes = MutableSharedFlow<RoomStateChange>()
     val projector = RecordingRoomEventProjector(messages, local)
@@ -155,7 +152,7 @@ private class Harness(val local: AccountId) {
             clock
         ),
         messageRepository = messages,
-        syncCoordinator = sync,
+        joins = SpaceJoins(roomRepository, messages),
         localIdentity = FakeLocalIdentity(local),
         views = SpaceViewReader(roomRepository, spaceRepository, crypto),
         orchestratorConfig = config,
@@ -339,7 +336,7 @@ class DefaultSpaceReconcilerTest {
     }
 
     @Test
-    fun reconcile_roomMemberCauseNotHeld_writesNothingAndRequestsNoCauseSync() = runTest {
+    fun reconcile_roomMemberCauseNotHeld_writesNothingUntilTheStaleWaitElapses() = runTest {
         val h = Harness(OWNER)
         val unknownCause = MessageId(Uuid.random())
         h.space(listOf(row(OWNER, role = RoomMemberRole.OWNER)), mapOf(roomId to READ_WRITE))
@@ -349,7 +346,6 @@ class DefaultSpaceReconcilerTest {
         h.reconcile()
 
         assertEquals(emptyList(), h.projector.calls)
-        assertEquals(emptyList(), h.sync.requests, "a cited cause is an unauthenticated claim: it mints no sync")
     }
 
     @Test
@@ -418,7 +414,6 @@ class DefaultSpaceReconcilerTest {
         h.reconcile()
 
         assertEquals(listOf(Published("remove", roomId, ALICE, head, null)), h.projector.calls)
-        assertEquals(emptyList(), h.sync.requests)
     }
 
     @Test
@@ -432,7 +427,6 @@ class DefaultSpaceReconcilerTest {
         h.reconcile()
 
         assertEquals(listOf(Published("remove", roomId, ALICE, head, null)), h.projector.calls)
-        assertEquals(emptyList(), h.sync.requests)
     }
 
     @Test
@@ -539,7 +533,7 @@ class DefaultSpaceReconcilerTest {
     }
 
     @Test
-    fun reconcile_offeredRoomNotHeld_asksTheOffersCandidatesForTheMissingParentsAfterTheNormalGrace() = runTest {
+    fun reconcile_offeredRoomNotHeld_joinsOnTheOffersParentsPushedToTheOffersCandidates() = runTest {
         val h = Harness(BOB)
         val p1 = MessageId(Uuid.random())
         h.space(listOf(row(OWNER, role = RoomMemberRole.OWNER), row(BOB)), mapOf(roomId to READ_WRITE))
@@ -547,14 +541,11 @@ class DefaultSpaceReconcilerTest {
 
         h.reconcile()
 
-        assertEquals(
-            listOf(SyncRequest(roomId, listOf(p1), null, setOf(OWNER, ALICE))),
-            h.sync.requests,
-        )
+        assertEquals(listOf(Published("join", roomId, BOB, null, listOf(p1) to setOf(OWNER, ALICE))), h.projector.calls)
     }
 
     @Test
-    fun reconcile_joinHeldRoomOnTheFrontier_asksTheOfferlessJoinsParentsOfTheActiveMembers() = runTest {
+    fun reconcile_joinHeldRoomOnTheFrontier_joinsOnTheFrontierPushedToTheActiveMembers() = runTest {
         val h = Harness(BOB)
         h.space(listOf(row(OWNER, role = RoomMemberRole.OWNER), row(BOB)), mapOf(roomId to READ_WRITE))
         h.room(roomId, listOf(row(OWNER, role = RoomMemberRole.OWNER), row(ALICE), row(BOB, RoomMemberStatus.INVITED)))
@@ -563,7 +554,10 @@ class DefaultSpaceReconcilerTest {
 
         h.reconcile()
 
-        assertEquals(listOf(SyncRequest(roomId, listOf(genesis), null, setOf(OWNER, ALICE))), h.sync.requests)
+        assertEquals(
+            listOf(Published("join", roomId, BOB, null, listOf(genesis) to setOf(OWNER, ALICE))),
+            h.projector.calls,
+        )
     }
 
     @Test

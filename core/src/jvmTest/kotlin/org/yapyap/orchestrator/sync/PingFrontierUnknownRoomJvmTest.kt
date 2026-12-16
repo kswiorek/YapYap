@@ -53,6 +53,7 @@ class PingFrontierUnknownRoomJvmTest {
             pendingSyncRepository = syncs,
             messageCarrier = RecordingSyncRouter().messages,
             roomChanges = emptyFlow(),
+            publishedJoins = emptyFlow(),
             identityChanges = emptyFlow(),
             clock = FakeClock(epochSeconds(1_000L)),
             orchestratorConfig = MutableStateFlow(OrchestratorConfig()),

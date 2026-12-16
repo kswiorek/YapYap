@@ -8,9 +8,10 @@ import kotlinx.io.files.Path
 import org.jetbrains.compose.resources.getString
 import org.yapyap.gui.platform.LocalFile
 import org.yapyap.orchestrator.file.FileSource
+import org.yapyap.orchestrator.runtime.Outcome
+import org.yapyap.orchestrator.runtime.account.ImageRefusal
 import org.yapyap.orchestrator.runtime.account.ProfileImageChange
 import org.yapyap.orchestrator.runtime.account.ProfileUpdateRefusal
-import org.yapyap.orchestrator.runtime.account.ProfileUpdateResult
 import org.yapyap.orchestrator.runtime.identity.AccountAvailability
 import org.yapyap.orchestrator.runtime.identity.AccountProfile
 import org.yapyap.orchestrator.runtime.identity.AccountView
@@ -200,7 +201,7 @@ class ProfileEditorControllerTest {
     fun save_refused_showsTheRefusalAndDoesNotReportSaved() = runTest {
         val controller = loaded()
         controller.setBio("changed")
-        account.result = ProfileUpdateResult.Refused(ProfileUpdateRefusal.ImageTooLarge)
+        account.result = Outcome.Refused(ProfileUpdateRefusal.Image(ImageRefusal.TooLarge))
         var saved = false
 
         controller.save { saved = true }

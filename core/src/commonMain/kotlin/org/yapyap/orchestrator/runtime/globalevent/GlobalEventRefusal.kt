@@ -1,18 +1,6 @@
 package org.yapyap.orchestrator.runtime.globalevent
 
-/**
- * Shared outcome of GUI-facing global-event publishes (admin mutations and
- * self-service alike). Domain refusals are values; infrastructure failures
- * (transport, storage) still throw.
- */
-public sealed interface GlobalEventOutcome {
-    /** Appended to GLOBAL + broadcast; local fold already committed. */
-    public data object Published : GlobalEventOutcome
-
-    /** Refused before any write — nothing appended, nothing broadcast. */
-    public data class Refused(val reason: GlobalEventRefusal) : GlobalEventOutcome
-}
-
+/** Why a GUI-facing global-event publish was refused, the refusal of its `Outcome`. Infrastructure failures throw. */
 public sealed interface GlobalEventRefusal {
     /** Local account lacks the admin flag (incl. the revocation race). */
     public data object NotAdmin : GlobalEventRefusal

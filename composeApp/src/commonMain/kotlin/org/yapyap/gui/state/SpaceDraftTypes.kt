@@ -20,8 +20,6 @@ data class RoleDraft(
     val holders: Set<AccountId>,
 ) {
     fun bits(roomId: RoomId): Set<AccessBit> = access[roomId].orEmpty()
-
-    fun sees(roomId: RoomId): Boolean = AccessBit.READ in bits(roomId)
 }
 
 /** A role to create; [roleId] is the draft's temporary id, [fields] its metadata (name, colour, hoist, order). */

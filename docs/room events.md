@@ -644,7 +644,8 @@ dead zone, found while designing the courtesy push).
 - **Courtesy pushes (removal notice) and the history push.** `MemberRemove` and `MemberBan` push the removal node to
   the target, unconditionally and dedup-safe (the fold just excluded them from the ACTIVE fan-out, so without this they
   would never hear at all); a `MemberJoin` also goes to its candidates, and the joiner files gap rows for its parents
-  through `requestFrontierSync` (the join bypasses the inbound pipeline; the rows keep the normal grace). `createRoom`
+  through `requestFrontierSync` (the join bypasses the inbound pipeline, so the projector announces it on
+  `publishedJoins` and the sync coordinator files the rows; they keep the normal grace). `createRoom`
   needs no courtesy leg — the common
   broadcast to the genesis member list covers it. A member that joins or is added holds nothing of the room (or only
   what it held before a removal), and its membership node is an orphan that folds nothing until every ancestor has
@@ -816,7 +817,7 @@ comment. No extraction in prep — global first, `fold/graph/` stays deferred:
    `AddAdmin`/`RemoveAdmin` appends via the
    room-event projector's publish path (mirroring `DefaultGlobalEventProjector.publish`);
    `RoomService` membership ops (`addMember`/`removeMember`/`grantAdmin`/`revokeAdmin`/
-   `leaveRoom`), outcomes + refusals in `RoomServiceTypes.kt` mirroring `GlobalEventOutcome`.
+   `leaveRoom`), refusals in `RoomServiceTypes.kt`, outcomes as the shared `Outcome`.
    GUI exposure last (fold supports admins from day one; the GUI toggles come after
    membership + messaging work end-to-end).
 8. **Tests** (§9) — including the sprint-4 negative-test discipline (done-criteria d3).

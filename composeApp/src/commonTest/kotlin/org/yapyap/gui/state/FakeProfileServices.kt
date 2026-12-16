@@ -4,10 +4,11 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.account.AccountService
 import org.yapyap.orchestrator.runtime.account.ProfileUpdate
-import org.yapyap.orchestrator.runtime.account.ProfileUpdateResult
-import org.yapyap.orchestrator.runtime.globalevent.GlobalEventOutcome
+import org.yapyap.orchestrator.runtime.account.ProfileUpdateRefusal
+import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
 import org.yapyap.orchestrator.runtime.identity.AccountProfile
 import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.orchestrator.runtime.identity.IdentityService
@@ -42,15 +43,17 @@ class FakeProfileIdentityService : IdentityService {
 /** Records every [ProfileUpdate] and answers with [result]. */
 class RecordingAccountService : AccountService {
     val updates = mutableListOf<ProfileUpdate>()
-    var result: ProfileUpdateResult = ProfileUpdateResult.Published
+    var result: Outcome<ProfileUpdateRefusal> = Outcome.Published
 
-    override suspend fun updateProfile(update: ProfileUpdate): ProfileUpdateResult {
+    override suspend fun updateProfile(update: ProfileUpdate): Outcome<ProfileUpdateRefusal> {
         updates += update
         return result
     }
 
-    override suspend fun removeOwnDevice(deviceId: PeerId, recoveryKey: String?): GlobalEventOutcome = error(UNUSED)
-    override suspend fun removeThisDevice(recoveryKey: String?): GlobalEventOutcome = error(UNUSED)
-    override suspend fun removeOwnAccount(successor: AccountId?): GlobalEventOutcome = error(UNUSED)
+    override suspend fun removeOwnDevice(deviceId: PeerId, recoveryKey: String?): Outcome<GlobalEventRefusal> =
+        error(UNUSED)
+
+    override suspend fun removeThisDevice(recoveryKey: String?): Outcome<GlobalEventRefusal> = error(UNUSED)
+    override suspend fun removeOwnAccount(successor: AccountId?): Outcome<GlobalEventRefusal> = error(UNUSED)
     override suspend fun devicesAddedBy(deviceId: PeerId): List<PeerId> = error(UNUSED)
 }

@@ -1,9 +1,7 @@
 package org.yapyap.orchestrator.space
 
 import org.yapyap.orchestrator.metadata.MetadataSubject
-import org.yapyap.orchestrator.store.MetadataReader
 import org.yapyap.orchestrator.store.Room
-import org.yapyap.protocol.SpaceId
 import org.yapyap.protocol.envelopes.MetadataBounds
 import org.yapyap.protocol.envelopes.MetadataEntry
 
@@ -13,9 +11,9 @@ internal object SpaceRoomMetadata {
     fun textFields(entries: List<MetadataEntry>): Map<String, String> =
         entries.mapNotNull { entry -> entry.value?.let { entry.key to it } }.toMap()
 
-    /** The text metadata the control room of [spaceId] set on [room] (category, ordering, name, ...). */
-    suspend fun of(metadata: MetadataReader, spaceId: SpaceId, room: Room): Map<String, String> =
-        textFields(metadata.entriesOf(MetadataSubject.Room(room.roomId), spaceId.roomId))
+    /** The text metadata of every subject in [entries] (one `entriesOfKind` read of a space's rooms or roles), by subject. */
+    fun fieldsBySubject(entries: Map<MetadataSubject, List<MetadataEntry>>): Map<MetadataSubject, Map<String, String>> =
+        entries.mapValues { (_, subjectEntries) -> textFields(subjectEntries) }
 
     /** The room's display name: the control room's `name`, else the genesis name. */
     fun nameOf(fields: Map<String, String>, room: Room): String = fields[MetadataBounds.NAME_KEY] ?: room.name

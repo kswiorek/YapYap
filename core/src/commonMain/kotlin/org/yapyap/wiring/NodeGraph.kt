@@ -392,6 +392,7 @@ internal class NodeGraph(
         pendingSyncRepository = pendingSyncRepository,
         messageCarrier = router.messages,
         roomChanges = roomEventProjector.stateChanges,
+        publishedJoins = roomEventProjector.publishedJoins,
         identityChanges = globalEventProjector.stateChanges,
         orchestratorConfig = config.orchestratorConfig,
     )
@@ -489,7 +490,6 @@ internal class NodeGraph(
             cryptoProvider = crypto,
             globalEventProjector = globalEventProjector,
             roomEventProjector = roomEventProjector,
-            syncCoordinator = syncCoordinator,
             roomRepository = roomRepository,
             spaceRepository = spaceRepository,
             spaceOfferInbox = spaceOfferInbox,

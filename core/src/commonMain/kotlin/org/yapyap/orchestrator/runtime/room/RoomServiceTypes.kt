@@ -39,30 +39,12 @@ public data class RoomMemberView(
     val status: RoomMemberStatus,
 )
 
-/** Outcome of the GUI-facing room-creation flow. */
-public sealed interface CreateRoomResult {
-    public data class Created(val roomId: RoomId) : CreateRoomResult
-
-    /** Refused before any write — nothing created. */
-    public data class Refused(val reason: CreateRoomRefusal) : CreateRoomResult
-}
-
 public enum class CreateRoomRefusal {
     /** [RoomService.createRoom] called with an empty member set. */
     EMPTY_MEMBERS,
 
     /** A member has no row in the identity tables yet. */
     UNKNOWN_MEMBER,
-}
-
-/** Outcome of the GUI-facing room membership publishes.
- * Mirrors `org.yapyap.orchestrator.runtime.globalevent.GlobalEventOutcome`. */
-public sealed interface RoomEventOutcome {
-    /** Appended to the room DAG + folded + broadcast; local fold already committed. */
-    public data object Published : RoomEventOutcome
-
-    /** Refused before any write — nothing appended, nothing broadcast. */
-    public data class Refused(val reason: RoomEventRefusal) : RoomEventOutcome
 }
 
 public sealed interface RoomEventRefusal {

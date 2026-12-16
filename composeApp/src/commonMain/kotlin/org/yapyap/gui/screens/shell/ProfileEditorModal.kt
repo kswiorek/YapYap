@@ -4,8 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -26,16 +24,13 @@ import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.Check
-import compose.icons.fontawesomeicons.solid.Times
 import compose.icons.fontawesomeicons.solid.Trash
 import compose.icons.fontawesomeicons.solid.Undo
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.InlineError
-import org.yapyap.gui.components.ScrimOverlay
+import org.yapyap.gui.components.PROFILE_DIALOG_MAX_HEIGHT
 import org.yapyap.gui.components.YapAvatarImage
-import org.yapyap.gui.components.YapButton
-import org.yapyap.gui.components.YapButtonVariant
-import org.yapyap.gui.components.YapDialogCard
+import org.yapyap.gui.components.YapFormDialog
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.components.YapTextField
 import org.yapyap.gui.media.discardPreparedProfileImage
@@ -53,7 +48,6 @@ import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.orchestrator.runtime.account.ProfileImageChange
 import org.yapyap.orchestrator.runtime.identity.AccountView
 import yapyap.composeapp.generated.resources.Res
-import yapyap.composeapp.generated.resources.common_cancel
 import yapyap.composeapp.generated.resources.common_save
 import yapyap.composeapp.generated.resources.profile_avatar_remove
 import yapyap.composeapp.generated.resources.profile_banner_remove
@@ -95,105 +89,90 @@ fun ProfileEditorModal(session: YapSession, runtime: OrchestratorRuntime, local:
     val committed = rememberProfileView(local.accountId)
     val draft = state.draft
     val savedText = stringResource(Res.string.profile_saved)
-    ScrimOverlay(onDismiss = onDismiss, maxContentWidth = EDITOR_MAX_WIDTH) {
-        YapDialogCard(Modifier.heightIn(max = 640.dp)) {
-            BasicText(
-                stringResource(Res.string.profile_editor_title),
-                style = yapType.headingLg.copy(color = colors.textStrong),
-            )
-            Column(
-                Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(top = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                val banner = shownImage(draft.background, committed?.background)
-                val avatar = shownImage(draft.avatar, committed?.avatar)
-                val onAvatarClick = if (state.busy) null else controller::chooseAvatar
-                ProfileBanner(
-                    bannerBrush = seededBannerBrush(local.accountId.id),
-                    banner = banner,
-                    ringColor = colors.bgSurface,
-                    icon = { size ->
-                        YapAvatarImage(
-                            local.accountId,
-                            draft.displayName.ifBlank { local.displayName },
-                            avatar,
-                            Modifier.clip(CircleShape).clickableIf(onAvatarClick),
-                            size,
-                        )
-                    },
-                    onBannerClick = if (state.busy) null else controller::chooseBackground,
-                    bannerActions = {
-                        ImageActions(
-                            removeLabel = stringResource(Res.string.profile_banner_remove),
-                            change = draft.background,
-                            hasImage = banner != null,
-                            enabled = !state.busy,
-                            onSet = controller::setBackground,
-                            onImage = true,
-                        )
-                    },
-                    iconActions = {
-                        ImageActions(
-                            removeLabel = stringResource(Res.string.profile_avatar_remove),
-                            change = draft.avatar,
-                            hasImage = avatar != null,
-                            enabled = !state.busy,
-                            onSet = controller::setAvatar,
-                            onImage = false,
-                        )
-                    },
-                )
-                Field(stringResource(Res.string.profile_display_name)) {
-                    YapTextField(draft.displayName, controller::setDisplayName)
-                }
-                Field(stringResource(Res.string.profile_bio)) {
-                    YapTextField(
-                        draft.bio,
-                        controller::setBio,
-                        placeholder = stringResource(Res.string.profile_bio_placeholder),
-                        singleLine = false,
-                    )
-                }
-                Field(stringResource(Res.string.profile_pronouns)) {
-                    YapTextField(
-                        draft.pronouns,
-                        controller::setPronouns,
-                        placeholder = stringResource(Res.string.profile_pronouns_placeholder),
-                    )
-                }
-                Field(stringResource(Res.string.profile_links)) {
-                    YapTextField(
-                        draft.links,
-                        controller::setLinks,
-                        placeholder = stringResource(Res.string.profile_links_placeholder),
-                    )
-                }
+    YapFormDialog(
+        title = stringResource(Res.string.profile_editor_title),
+        confirmLabel = stringResource(Res.string.common_save),
+        confirmIcon = FontAwesomeIcons.Solid.Check,
+        confirmEnabled = state.canSave,
+        onConfirm = {
+            controller.save {
+                session.showToast(savedText, ToastKind.Success)
+                onDismiss()
             }
-            state.error?.let { InlineError(it, Modifier.padding(top = 12.dp)) }
-            Row(
-                Modifier.fillMaxWidth().padding(top = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                YapButton(
-                    stringResource(Res.string.common_cancel),
-                    onDismiss,
-                    variant = YapButtonVariant.Secondary,
-                    icon = FontAwesomeIcons.Solid.Times,
+        },
+        onDismiss = onDismiss,
+        maxContentWidth = EDITOR_MAX_WIDTH,
+        maxHeight = PROFILE_DIALOG_MAX_HEIGHT,
+    ) {
+        Column(
+            Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            val banner = shownImage(draft.background, committed?.background)
+            val avatar = shownImage(draft.avatar, committed?.avatar)
+            val onAvatarClick = if (state.busy) null else controller::chooseAvatar
+            ProfileBanner(
+                bannerBrush = seededBannerBrush(local.accountId.id),
+                banner = banner,
+                ringColor = colors.bgSurface,
+                icon = { size ->
+                    YapAvatarImage(
+                        local.accountId,
+                        draft.displayName.ifBlank { local.displayName },
+                        avatar,
+                        Modifier.clip(CircleShape).clickableIf(onAvatarClick),
+                        size,
+                    )
+                },
+                onBannerClick = if (state.busy) null else controller::chooseBackground,
+                bannerActions = {
+                    ImageActions(
+                        removeLabel = stringResource(Res.string.profile_banner_remove),
+                        change = draft.background,
+                        hasImage = banner != null,
+                        enabled = !state.busy,
+                        onSet = controller::setBackground,
+                        onImage = true,
+                    )
+                },
+                iconActions = {
+                    ImageActions(
+                        removeLabel = stringResource(Res.string.profile_avatar_remove),
+                        change = draft.avatar,
+                        hasImage = avatar != null,
+                        enabled = !state.busy,
+                        onSet = controller::setAvatar,
+                        onImage = false,
+                    )
+                },
+            )
+            Field(stringResource(Res.string.profile_display_name)) {
+                YapTextField(draft.displayName, controller::setDisplayName)
+            }
+            Field(stringResource(Res.string.profile_bio)) {
+                YapTextField(
+                    draft.bio,
+                    controller::setBio,
+                    placeholder = stringResource(Res.string.profile_bio_placeholder),
+                    singleLine = false,
                 )
-                YapButton(
-                    stringResource(Res.string.common_save),
-                    onClick = {
-                        controller.save {
-                            session.showToast(savedText, ToastKind.Success)
-                            onDismiss()
-                        }
-                    },
-                    enabled = state.canSave,
-                    icon = FontAwesomeIcons.Solid.Check,
+            }
+            Field(stringResource(Res.string.profile_pronouns)) {
+                YapTextField(
+                    draft.pronouns,
+                    controller::setPronouns,
+                    placeholder = stringResource(Res.string.profile_pronouns_placeholder),
+                )
+            }
+            Field(stringResource(Res.string.profile_links)) {
+                YapTextField(
+                    draft.links,
+                    controller::setLinks,
+                    placeholder = stringResource(Res.string.profile_links_placeholder),
                 )
             }
         }
+        state.error?.let { InlineError(it, Modifier.padding(top = 12.dp)) }
     }
 }
 

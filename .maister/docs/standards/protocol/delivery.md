@@ -99,7 +99,8 @@ already opened); `DEFER` — prerequisites missing (session/identity not ready).
 verdict; retry policy is owned by the outbox. The same two-valued discipline governs every boundary vocabulary in the
 core: `PeerSendOutcome` (Queued/Deferred/PermanentFailure), `InboundHandleResult` (Success/Deferred/Rejected),
 `OutboxOutcome` (Acked/Nacked/Expired), `NackAction` (REMOVE/KEEP), and the GUI-facing result enums
-(`SendMessageResult`, `CreateRoomResult`/`CreateRoomRefusal`, `UpdateResult`, `InspectInviteResult`) so callers branch
+(`SendMessageResult`, `Outcome`/`CreateResult` with each service's refusal type (`CreateRoomRefusal`,
+`RoomEventRefusal`, ...), `UpdateResult`, `InspectInviteResult`) so callers branch
 exhaustively — "deferred" is a first-class verdict rendered as pending, never a failure.
 
 Sources: docs (guide.md §6), code · confidence 92.

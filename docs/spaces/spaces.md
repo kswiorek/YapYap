@@ -182,7 +182,9 @@ does the work — "treat them like normal attachments, but on the global room":
   account's `"avatar"` and `"bg"`. `SpaceService.setSpaceMedia(spaceId, changes)` (admin) takes a map keyed by media
   key (`ProfileImageChange`: keep, remove, replace with a picked image) and imports the images through the same
   `ProfileImageImporter` as `AccountService.updateProfile` (image mime type, within the small-file limit, pinned and
-  confirmed once the `SpaceMetadataSet` is published); any well-formed key is accepted, so further media need no API
+  confirmed once the `SpaceMetadataSet` is published, released when the write throws; one `publish` call does it all and
+  a refusal is an `ImageRefusal` carried as `SpaceEventRefusal.Image` / `ProfileUpdateRefusal.Image`); any well-formed
+  key is accepted, so further media need no API
   change, and `SpaceDetails.media` lists the committed pictures by key. Push targets the control room's ACTIVE members
   after its fold commit;
   the gate leg serves a space's or room's committed media to **ACTIVE members of the control
@@ -506,9 +508,13 @@ the directory what is left to do.
 adder's devices push the target the room's history (`RoomHistoryPush`); the target's orphan gap
 rows, which name the author as candidate, are the backup. A joiner's own `MemberJoin` is an orphan stored without the
 inbound pipeline, so the joiner asks for its
-missing parents through the ordinary frontier sync (`joinRoom`: publish, then `requestFrontierSync` with the offer's
-candidates and the room's `ACTIVE` members, minus the local account): rows with the normal sync grace, the backup to the
-history push. Once members have folded the add or join, their pings carry the room's
+missing parents through the ordinary frontier sync: `RoomEventProjector.publishMemberJoin` pushes the join to the
+candidates (the offer's and the room's `ACTIVE` members, minus the local account, as `SpaceJoins.candidates` computes
+them, at most `MAX_WIRE_ID_LIST`) and announces it on `publishedJoins`; the sync coordinator collects that flow and
+calls
+`requestFrontierSync` with the same candidates: rows with the normal sync grace, the backup to the history push. Every
+join is one self-contained path, so no caller files sync rows by convention. Once members have folded the add or join,
+their pings carry the room's
 frontier (the frontier filter reads `room_members`). No probe and no new sync verb.
 
 ### C.5 The reconciler
@@ -519,7 +525,9 @@ may author:
 
 - **as a member:** joins where it should be a member (or holds a room invite) and is not, using
   the parents from the stored offer — at most one outstanding `MemberJoin` per room, so a refused join is never
-  retried in a loop. A join is outstanding while it is newer than the account's last removal and either still an
+  retried in a loop (`SpaceJoins.status` answers `JOINED`, `OUTSTANDING`, `BANNED` or `NONE` for every join decision,
+  the reconciler's and the service's). A join is outstanding while it is newer than the account's last removal and
+  either still an
   orphan or the room's chainable frontier holds only the account's own nodes; a join the fold ignored (closed policy,
   withdrawn invite) stops blocking once a node from anyone else arrives, so a fresh offer or invite is joined; leaves
   every space room once it is no longer `ACTIVE` in the space; and, as the owner of a linked room while not the

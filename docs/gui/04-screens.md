@@ -222,7 +222,7 @@ Modal (medium 602) / full-screen sheet on Compact.
 
 - Member picker: search + multi-select list of `identity.accounts` (exclude self, show role chip).
 - Create disabled while the member set is empty.
-- `CreateRoomResult.Refused(UNKNOWN_MEMBER)` → inline "That account isn't synced yet."
+- `CreateResult.Refused(UNKNOWN_MEMBER)` → inline "That account isn't synced yet."
 - After `Created`, close and navigate to the room.
 
 ---
@@ -354,7 +354,7 @@ never notifies.
   the space is read again, so the draft keeps its prepared file in `SpaceDraft.writtenMedia` (display only: not in
   `diff()`, so not dirty and not written again); the overview shows it, the file is not discarded while shown, and Reset
   (`SpaceDraft.reset`) keeps it. Picture refusals toast space-picture text (`RefusalText.space`: too large / not a valid
-  image for a space picture; `NoSpace` stays the generic "not enough space to store that image").
+  image for a space picture; `ImageRefusal.NoSpace` stays the generic "not enough space to store that image").
   While it runs `SpacesController.busy` is true: Save shows a spinner and the dialog's inputs are disabled; the other
   controller-driven actions (create space/room, invite, accept/dismiss invitation in the inbox) are disabled on it too.
   Member picker: a search field that, while focused, opens a dropdown (at most 240 dp tall, scrolling, under the field)
@@ -366,15 +366,18 @@ never notifies.
   and the held roles'): turning See off in the default role clears and disables its Write/React/Pin for that room
   (turning it on re-enables them, still off); a custom role's Write/React/Pin stay usable while it or the default role
   sees the room, otherwise they are cleared and disabled, so turning the default role's See off also clears them in
-  custom roles that do not see the room themselves.
-  Role metadata keys are GUI-owned (`SpaceRoles`): `name`, `colour` (`#RRGGBB`), `order`, `hoist` (`"true"`, key
+  custom roles that do not see the room themselves. The rule lives once in `AccessToggles` (`enabled`, `toggled`,
+  `settled`), used by the draft and by the create-room dialog.
+  Role metadata keys are GUI-owned (`SpaceMetadataKeys`): `name`, `colour` (`#RRGGBB`), `order`, `hoist` (`"true"`, key
   removed to unset). Order is a fractional index (`FractionalOrder`, also the key of room `order`): base-62 digit
   strings compared lexicographically,
   ties and missing keys by role id. A save calls `FractionalOrder.reorder(currentKeys, targetOrder)`: the existing roles
   on a
   longest run whose keys are valid and strictly increasing in the target order keep their keys, the others (and every
   new role) get fresh keys strictly between their kept neighbours', so a single move writes one key.
-- **Inviting.** The header's invite button (or the profile's) opens `SpaceInviteDialog`: a searchable multi-select of
+- **Inviting.** The header's invite button (or the profile's) opens `SpaceInviteDialog`: an `AccountMultiPicker` (search
+  field plus checklist, shared with `CreateRoomDialog` and `AddMembersDialog`; the checklist itself is
+  `AccountPickList`, which the room leave dialog's single-select successor picker also uses) of
   the known accounts that are not the local account, a member or banned. An owner/admin invites (`SpaceService.invite`:
   the invite events, then the offer; an account already invited is listed as such and gets
   its offer again); in an open space any member shares an offer instead (`shareOffer`; invited accounts are not
@@ -387,7 +390,21 @@ never notifies.
   (`leave(spaceId)`). The owner must first pick the `ACTIVE` member who takes over (`SpaceMemberRules.successors`, a
   `MemberPicker`; the chosen one shows with a clear button) and confirm only then (`leave(spaceId, successor)`); an
   owner with no other `ACTIVE` member is told to invite someone first and cannot confirm (the core would refuse with
-  `InvalidSuccessor`). After the owner's leave the handover banner above follows.
+  `InvalidSuccessor`). After the owner's leave the handover banner above follows. Plain person lists (the members pane's
+  banned rows, a role's holders, the chosen successor, the settings members list, the picker rows and `AccountPickRow`)
+  share `PersonRow`: avatar, name (with an optional subtitle) and a trailing action slot.
+  Dialogs are built on `YapDialogFrame` (scrim, card, title row with close button; a null `onDismiss` is a dialog
+  closed only by its own buttons, like the join invite; `maxHeight` caps the card so a weighted child scrolls) and
+  `YapFormDialog` (the frame plus a cancel / confirm footer; a confirm variant and a `dismissEnabled` switch for work
+  that must finish first). Enter and the confirm button are both disabled while `confirmEnabled` is false, so a dialog
+  states only its condition and its action. The profile editor is a `YapFormDialog` (width 602 dp, height 640 dp).
+  Content widths are tokens next to them: `FORM_DIALOG_WIDTH` (420 dp, the default), `WIDE_DIALOG_WIDTH` (480 dp, pick
+  lists, invitations and the owner's leave dialog) and `PROFILE_DIALOG_WIDTH` (440 dp, profile cards). The user and
+  space profile modals have no title row (a banner opens them), so they share `ProfileModalFrame` instead: scrim, card
+  and a scrolling column with the close button floating over the banner. Pages use `PAGE_CONTENT_WIDTH` (480 dp,
+  next to `CenterColumn`) for setup, reset, the voice preview and stub pages. Clickable list rows of the side and right
+  panels (pinned messages, threads, members) share `PanelRow`: a leading slot (avatar or fallback icon), a content
+  column and a trailing slot; `PanelRowDensity` picks the compact member spacing or the comfortable message spacing.
 - **Space rooms are never left (R9).** The header shows no leave button; the row menu (right click, or the
   `...` button on hover) offers mute and hide. Both are local UI preferences (`mutedRooms`, `hiddenRooms`); a
   hidden room disappears from the space pane, with a `Show N hidden` toggle and the quick switcher still

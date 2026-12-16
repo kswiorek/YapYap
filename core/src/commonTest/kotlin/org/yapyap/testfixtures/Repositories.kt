@@ -484,7 +484,7 @@ internal class FakeMessageRepository : MessageRepository {
  * In-memory [RoomRepository]. Members are provided via the [members] map
  * (roomId -> accountIds, all ACTIVE); defaults to empty when not supplied.
  * Mirrors the SQL semantics: [membersOfRoom] is ACTIVE-only, [removeMember]
- * flips to REMOVED and retains the row, [addMember] is an upsert.
+ * flips to REMOVED and retains the row, [upsertMember] is an upsert.
  */
 internal class FakeRoomRepository(
     private val members: Map<RoomId, List<AccountId>> = emptyMap(),
@@ -514,6 +514,9 @@ internal class FakeRoomRepository(
 
     override suspend fun memberStatusesOfRoom(roomId: RoomId): List<RoomMember> =
         cells.filter { (key, _) -> key.first == roomId }.values.toList()
+
+    override suspend fun memberStatusesOfRooms(roomIds: Collection<RoomId>): Map<RoomId, List<RoomMember>> =
+        roomIds.associateWith { memberStatusesOfRoom(it) }.filterValues { it.isNotEmpty() }
 
     override suspend fun memberRowOf(roomId: RoomId, accountId: AccountId): RoomMember? = cells[roomId to accountId]
 
@@ -563,6 +566,8 @@ internal class FakeRoomRepository(
 
     override suspend fun allChatRoomIds(): List<RoomId> =
         (cells.keys.map { it.first } + roomsFound).filter { it != RoomId.GLOBAL }.toSet().toList()
+
+    override suspend fun allChatRooms(): List<Room> = allChatRoomIds().mapNotNull { roomCells[it] }
 
     override suspend fun roomOf(roomId: RoomId): Room? = roomCells[roomId]
 

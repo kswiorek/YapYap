@@ -40,7 +40,7 @@ class SpaceDraftTest {
         bits: Map<RoomId, Set<AccessBit>> = emptyMap(),
         extra: Map<String, String> = emptyMap(),
         id: RoleId = RoleId(Uuid.random()),
-    ) = SpaceRoleView(id, (if (key == null) emptyMap() else mapOf(SpaceRoles.ORDER to key)) + extra, bits)
+    ) = SpaceRoleView(id, (if (key == null) emptyMap() else mapOf(SpaceMetadataKeys.ORDER to key)) + extra, bits)
 
     private fun details(
         defaultBits: Map<RoomId, Set<AccessBit>> = mapOf(general to all, lounge to all),
@@ -107,13 +107,16 @@ class SpaceDraftTest {
 
     @Test
     fun diff_roleMetadata_listsOnlyChangedKeys() {
-        val mods = role("1", extra = mapOf(SpaceMetadataKeys.NAME to "Mods", SpaceRoles.COLOUR to "#E74C3C"))
+        val mods = role("1", extra = mapOf(SpaceMetadataKeys.NAME to "Mods", SpaceMetadataKeys.COLOUR to "#E74C3C"))
         val draft = SpaceDraft.of(details(custom = arrayOf(mods)))
 
         val update = draft.coloured(mods.roleId, null).hoisted(mods.roleId, true).diff().updated.single()
 
         assertEquals(mods.roleId, update.roleId)
-        assertEquals(mapOf<String, String?>(SpaceRoles.COLOUR to null, SpaceRoles.HOIST to "true"), update.fields)
+        assertEquals(
+            mapOf<String, String?>(SpaceMetadataKeys.COLOUR to null, SpaceMetadataKeys.HOIST to "true"),
+            update.fields
+        )
     }
 
     @Test
@@ -180,9 +183,9 @@ class SpaceDraftTest {
         val creation = diff.created.single()
         assertEquals(created, creation.roleId)
         assertEquals("Mods", creation.fields[SpaceMetadataKeys.NAME])
-        assertEquals("#3498DB", creation.fields[SpaceRoles.COLOUR])
-        assertEquals("true", creation.fields[SpaceRoles.HOIST])
-        assertTrue(creation.fields.getValue(SpaceRoles.ORDER) < "V")
+        assertEquals("#3498DB", creation.fields[SpaceMetadataKeys.COLOUR])
+        assertEquals("true", creation.fields[SpaceMetadataKeys.HOIST])
+        assertTrue(creation.fields.getValue(SpaceMetadataKeys.ORDER) < "V")
         assertEquals(listOf(AccessChange(created, general, see)), diff.access)
         assertEquals(listOf(RoleHolding(created, bob)), diff.assigned)
         assertTrue(diff.updated.isEmpty())
@@ -207,8 +210,8 @@ class SpaceDraftTest {
         val update = draft.moved(a.roleId, up = false).diff().updated.single()
 
         assertEquals(a.roleId, update.roleId)
-        assertEquals(setOf(SpaceRoles.ORDER), update.fields.keys)
-        val key = update.fields.getValue(SpaceRoles.ORDER)!!
+        assertEquals(setOf(SpaceMetadataKeys.ORDER), update.fields.keys)
+        val key = update.fields.getValue(SpaceMetadataKeys.ORDER)!!
         assertTrue("3" < key && key < "5")
     }
 

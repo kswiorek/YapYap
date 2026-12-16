@@ -1,7 +1,6 @@
 package org.yapyap.gui.screens.shell
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -33,12 +32,13 @@ import compose.icons.fontawesomeicons.solid.Times
 import compose.icons.fontawesomeicons.solid.UserCog
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.gui.components.PanelRow
+import org.yapyap.gui.components.PanelRowDensity
 import org.yapyap.gui.components.StatusDot
 import org.yapyap.gui.components.YapAvatar
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapIconButton
-import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.identity.AccountView
@@ -234,47 +234,39 @@ fun MemberRow(
 ) {
     val colors = yapColors
     val name = view?.displayName ?: stringResource(Res.string.room_unknown_user)
-    Row(
-        Modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(YapRadius.sm))
-            .then(
-                if (onClick != null) {
-                    Modifier.clickable { onClick() }
-                        // Desktop right-click opens the same sheet;
-                        // touch/long-press users get it via the left-click path.
-                        .secondaryClick(onClick)
-                } else Modifier
-            )
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+    PanelRow(
+        onClick,
+        leading = {
+            Box {
+                YapAvatar(id, name, size = 32.dp)
+                StatusDot(
+                    view?.availability?.label?.let { it == AvailabilityLabel.ONLINE },
+                    Modifier.align(Alignment.BottomEnd).size(10.dp),
+                )
+            }
+        },
+        // Desktop right-click opens the same sheet;
+        // touch/long-press users get it via the left-click path.
+        modifier = if (onClick != null) Modifier.secondaryClick(onClick) else Modifier,
+        density = PanelRowDensity.Compact,
+        trailing = { role?.let { RoleChip(it) } },
     ) {
-        Box {
-            YapAvatar(id, name, size = 32.dp)
-            StatusDot(
-                view?.availability?.label?.let { it == AvailabilityLabel.ONLINE },
-                Modifier.align(Alignment.BottomEnd).size(10.dp),
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            BasicText(
+                if (isLocal) stringResource(Res.string.member_you_suffix, name) else name,
+                style = yapType.bodySmMedium.copy(color = nameColour ?: colors.textDefault),
+                modifier = Modifier.weight(1f, fill = false),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            nameBadge()
+        }
+        view?.let {
+            BasicText(
+                availabilityText(it.availability.label),
+                style = yapType.bodyXs.copy(color = colors.textMuted),
             )
         }
-        Spacer(Modifier.width(8.dp))
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                BasicText(
-                    if (isLocal) stringResource(Res.string.member_you_suffix, name) else name,
-                    style = yapType.bodySmMedium.copy(color = nameColour ?: colors.textDefault),
-                    modifier = Modifier.weight(1f, fill = false),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                nameBadge()
-            }
-            view?.let {
-                BasicText(
-                    availabilityText(it.availability.label),
-                    style = yapType.bodyXs.copy(color = colors.textMuted),
-                )
-            }
-        }
-        role?.let { RoleChip(it) }
     }
 }
 

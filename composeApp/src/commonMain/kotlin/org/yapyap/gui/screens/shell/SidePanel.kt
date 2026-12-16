@@ -1,7 +1,6 @@
 package org.yapyap.gui.screens.shell
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,7 +15,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -27,7 +25,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -38,12 +35,12 @@ import compose.icons.fontawesomeicons.solid.Times
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.EmptyState
 import org.yapyap.gui.components.PanelResizeHandle
+import org.yapyap.gui.components.PanelRow
 import org.yapyap.gui.components.SoonChip
 import org.yapyap.gui.components.YapAvatar
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.mentions.LocalReferenceNames
 import org.yapyap.gui.state.PinnedController
-import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
@@ -138,35 +135,33 @@ private fun PinnedRow(
     val name = names[item.accountId] ?: stringResource(Res.string.room_unknown_user)
     val references = LocalReferenceNames.current
     val excerpt = remember(item.text, references) { quoteExcerpt(item.text, references) }
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(YapRadius.sm)).clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 10.dp),
+    PanelRow(
+        onClick,
+        leading = { YapAvatar(item.accountId, name, size = 36.dp) },
+        verticalAlignment = Alignment.Top,
     ) {
-        YapAvatar(item.accountId, name, size = 36.dp)
-        Column(Modifier.weight(1f).padding(start = 12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                BasicText(
-                    name,
-                    style = yapType.bodyMdMedium.copy(color = colors.textStrong),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                BasicText(
-                    "  " + groupStampText(item.timestamp, use24h),
-                    style = yapType.bodyXs.copy(color = colors.textMuted),
-                    maxLines = 1,
-                )
-            }
-            if (excerpt.isNotEmpty()) {
-                BasicText(
-                    excerpt,
-                    style = yapType.bodySm.copy(color = colors.textSubtle),
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
-            }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            BasicText(
+                name,
+                style = yapType.bodyMdMedium.copy(color = colors.textStrong),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+            BasicText(
+                "  " + groupStampText(item.timestamp, use24h),
+                style = yapType.bodyXs.copy(color = colors.textMuted),
+                maxLines = 1,
+            )
+        }
+        if (excerpt.isNotEmpty()) {
+            BasicText(
+                excerpt,
+                style = yapType.bodySm.copy(color = colors.textSubtle),
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 2.dp),
+            )
         }
     }
 }

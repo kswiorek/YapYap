@@ -1,5 +1,6 @@
 package org.yapyap.orchestrator.runtime.space
 
+import org.yapyap.orchestrator.runtime.account.ImageRefusal
 import org.yapyap.orchestrator.runtime.identity.ProfileImage
 import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
@@ -80,22 +81,6 @@ public data class SpaceOfferView(
     val joining: Boolean,
 )
 
-/** Outcome of a space mutation. Domain refusals are values; infrastructure failures throw. */
-public sealed interface SpaceEventOutcome {
-    /** The control event is written and folded, and the room events the action owns follow it. */
-    public data object Published : SpaceEventOutcome
-
-    /** Refused before any write. */
-    public data class Refused(val reason: SpaceEventRefusal) : SpaceEventOutcome
-}
-
-/** Outcome of a call that creates something: the new thing's id, or the refusal before any write. */
-public sealed interface CreateResult<out T> {
-    public data class Created<out T>(val value: T) : CreateResult<T>
-
-    public data class Refused(val reason: SpaceEventRefusal) : CreateResult<Nothing>
-}
-
 public sealed interface SpaceEventRefusal {
     /** No committed control room of that space here. */
     public data object SpaceNotFound : SpaceEventRefusal
@@ -142,14 +127,8 @@ public sealed interface SpaceEventRefusal {
     /** No stored offer of that inviter for that space. */
     public data object OfferNotFound : SpaceEventRefusal
 
-    /** A picture is over the small-file limit; the GUI resizes it first. */
-    public data object ImageTooLarge : SpaceEventRefusal
-
-    /** A picture cannot be read, or is not an image file. */
-    public data object ImageUnreadable : SpaceEventRefusal
-
-    /** There is not enough space to import a picture. */
-    public data object NoSpace : SpaceEventRefusal
+    /** A picture was not imported. */
+    public data class Image(val reason: ImageRefusal) : SpaceEventRefusal
 
     /** A room frontier is unchainable: the history is still syncing. */
     public data object HistoryIncomplete : SpaceEventRefusal

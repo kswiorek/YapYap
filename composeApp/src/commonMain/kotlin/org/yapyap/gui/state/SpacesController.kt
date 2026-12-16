@@ -20,13 +20,14 @@ import org.yapyap.gui.prefs.SpaceRail
 import org.yapyap.gui.prefs.UiPreferencesController
 import org.yapyap.gui.session.ToastKind
 import org.yapyap.gui.session.runGuarded
+import org.yapyap.orchestrator.runtime.CreateResult
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
+import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.account.ProfileImageChange
 import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.orchestrator.runtime.message.PickedFile
-import org.yapyap.orchestrator.runtime.space.CreateResult
 import org.yapyap.orchestrator.runtime.space.SpaceDetails
-import org.yapyap.orchestrator.runtime.space.SpaceEventOutcome
+import org.yapyap.orchestrator.runtime.space.SpaceEventRefusal
 import org.yapyap.orchestrator.runtime.space.SpaceOfferView
 import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
@@ -49,8 +50,8 @@ import yapyap.composeapp.generated.resources.space_offer_accept_failed
 import yapyap.composeapp.generated.resources.space_offer_accepted
 import yapyap.composeapp.generated.resources.space_offer_dismiss_failed
 import yapyap.composeapp.generated.resources.space_role_failed
-import yapyap.composeapp.generated.resources.space_room_update_failed
 import yapyap.composeapp.generated.resources.space_room_create_failed
+import yapyap.composeapp.generated.resources.space_room_update_failed
 import yapyap.composeapp.generated.resources.space_update_failed
 import kotlin.uuid.Uuid
 
@@ -156,9 +157,9 @@ class SpacesController(
             return@exclusive
         }
         when (outcome) {
-            SpaceEventOutcome.Published -> notify(getString(Res.string.space_offer_accepted), ToastKind.Success)
+            Outcome.Published -> notify(getString(Res.string.space_offer_accepted), ToastKind.Success)
 
-            is SpaceEventOutcome.Refused -> notify(RefusalText.space(outcome.reason), ToastKind.Error)
+            is Outcome.Refused -> notify(RefusalText.space(outcome.reason), ToastKind.Error)
         }
     }
 
@@ -185,9 +186,9 @@ class SpacesController(
                 continue
             }
             when (outcome) {
-                SpaceEventOutcome.Published -> sent++
+                Outcome.Published -> sent++
 
-                is SpaceEventOutcome.Refused -> notify(RefusalText.space(outcome.reason), ToastKind.Error)
+                is Outcome.Refused -> notify(RefusalText.space(outcome.reason), ToastKind.Error)
             }
         }
         if (sent > 0) notify(getPluralString(Res.plurals.space_invite_sent, sent, sent), ToastKind.Success)
@@ -293,15 +294,15 @@ class SpacesController(
     }
 
     /** Runs a space mutation; a refusal ends in its toast and false, an infrastructure failure in [failure] and false. */
-    private suspend fun publish(failure: StringResource, call: suspend () -> SpaceEventOutcome): Boolean {
+    private suspend fun publish(failure: StringResource, call: suspend () -> Outcome<SpaceEventRefusal>): Boolean {
         val outcome = runGuarded { call() }.getOrElse {
             notifyFailure(failure)
             return false
         }
         return when (outcome) {
-            SpaceEventOutcome.Published -> true
+            Outcome.Published -> true
 
-            is SpaceEventOutcome.Refused -> {
+            is Outcome.Refused -> {
                 notify(RefusalText.space(outcome.reason), ToastKind.Error)
                 false
             }
@@ -309,7 +310,10 @@ class SpacesController(
     }
 
     /** Runs a create call and returns the new id; a refusal ends in its toast and null, an infrastructure failure in [failure] and null. */
-    private suspend fun <T> create(failure: StringResource, call: suspend () -> CreateResult<T>): T? {
+    private suspend fun <T> create(
+        failure: StringResource,
+        call: suspend () -> CreateResult<T, SpaceEventRefusal>
+    ): T? {
         val result = runGuarded { call() }.getOrElse {
             notifyFailure(failure)
             return null

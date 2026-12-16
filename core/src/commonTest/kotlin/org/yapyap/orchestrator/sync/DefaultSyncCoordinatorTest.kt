@@ -1,11 +1,13 @@
 package org.yapyap.orchestrator.sync
 
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.runTest
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.IngestResult
 import org.yapyap.orchestrator.dag.VerificationState
+import org.yapyap.orchestrator.fold.room.PublishedJoin
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
@@ -39,6 +41,7 @@ class DefaultSyncCoordinatorTest {
     private lateinit var pendingRepo: FakePendingSyncRepository
     private lateinit var clock: FakeClock
     private lateinit var router: RecordingSyncRouter
+    private val joins = MutableSharedFlow<PublishedJoin>(extraBufferCapacity = 8)
 
     private fun buildCoordinator(
         roomMembers: List<AccountId> = listOf(localAccount, remoteAccount),
@@ -55,6 +58,7 @@ class DefaultSyncCoordinatorTest {
             pendingSyncRepository = pendingRepo,
             messageCarrier = router.messages,
             roomChanges = emptyFlow(),
+            publishedJoins = joins,
             identityChanges = emptyFlow(),
             clock = clock,
             orchestratorConfig = MutableStateFlow(OrchestratorConfig()),
@@ -253,6 +257,24 @@ class DefaultSyncCoordinatorTest {
             setOf(missing1, missing2),
             pendingRepo.all().map { it.targetMessageId }.toSet(),
         )
+        coordinator.stop()
+    }
+
+    @Test
+    fun publishedJoin_parentsNotHeld_filesFrontierSyncRowsWithTheJoinsCandidates() = runTest {
+        val coordinator = buildCoordinator()
+        coordinator.start(this)
+        testScheduler.advanceUntilIdle()
+        val holder = AccountId("holder-account")
+        val parent1 = MessageId(Uuid.random())
+        val parent2 = MessageId(Uuid.random())
+
+        joins.emit(PublishedJoin(roomId, listOf(parent1, parent2), setOf(holder)))
+        testScheduler.advanceUntilIdle()
+
+        val rows = pendingRepo.all()
+        assertEquals(setOf(parent1, parent2), rows.map { it.targetMessageId }.toSet())
+        assertTrue(rows.all { holder in it.candidateAccounts })
         coordinator.stop()
     }
 

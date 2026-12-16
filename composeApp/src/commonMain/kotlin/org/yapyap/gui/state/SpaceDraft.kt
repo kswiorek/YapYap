@@ -91,16 +91,15 @@ data class SpaceDraft(
 
     /** Whether the switch of [bit] on [roomId] for [roleId] can be used; See always can, the rest follow the See rule. */
     fun bitEnabled(roleId: RoleId, roomId: RoomId, bit: AccessBit): Boolean {
-        if (bit == AccessBit.READ) return true
         val role = role(roleId) ?: return false
-        return role.sees(roomId) || defaultRole.sees(roomId)
+        return AccessToggles.enabled(role.bits(roomId) + defaultRole.bits(roomId), bit)
     }
 
     /** Sets [bit] of [roleId] on [roomId]; a bit its room's See rule disables cannot be turned on. */
     fun withBit(roleId: RoleId, roomId: RoomId, bit: AccessBit, on: Boolean): SpaceDraft {
         if (on && !bitEnabled(roleId, roomId, bit)) return this
         val changed = updated(roleId) {
-            val bits = if (on) it.bits(roomId) + bit else it.bits(roomId) - bit
+            val bits = AccessToggles.toggled(it.bits(roomId), bit, on, inherited = defaultRole.bits(roomId))
             it.copy(access = it.access + (roomId to bits))
         }
         return if (bit == AccessBit.READ && !on) changed.clearedWhereUnseen(roomId) else changed
@@ -108,8 +107,12 @@ data class SpaceDraft(
 
     private fun clearedWhereUnseen(roomId: RoomId): SpaceDraft {
         fun cleared(role: RoleDraft): RoleDraft =
-            if (role.sees(roomId) || defaultRole.sees(roomId)) role
-            else role.copy(access = role.access + (roomId to role.bits(roomId) - AccessBit.GRANTABLE))
+            role.copy(
+                access = role.access + (roomId to AccessToggles.settled(
+                    role.bits(roomId),
+                    defaultRole.bits(roomId)
+                ))
+            )
         return copy(defaultRole = cleared(defaultRole), roles = roles.map(::cleared))
     }
 
@@ -134,13 +137,13 @@ data class SpaceDraft(
 
         val updates = (listOf(defaultRole) + existing).mapNotNull { role ->
             val fields = changedFields(role, baselineRoles.getValue(role.roleId)).toMutableMap()
-            orderKeys[role.roleId]?.let { fields[SpaceRoles.ORDER] = it }
+            orderKeys[role.roleId]?.let { fields[SpaceMetadataKeys.ORDER] = it }
             if (fields.isEmpty()) null else RoleUpdate(role.roleId, fields)
         }
         val creations = created.map { role ->
             val fields = buildMap {
                 metadataOf(role, hoistable = true).forEach { (key, value) -> if (value != null) put(key, value) }
-                put(SpaceRoles.ORDER, orderKeys.getValue(role.roleId))
+                put(SpaceMetadataKeys.ORDER, orderKeys.getValue(role.roleId))
             }
             RoleCreation(role.roleId, fields)
         }
@@ -266,7 +269,7 @@ data class SpaceDraft(
 private fun roleDraftOf(view: SpaceRoleView, holders: Set<AccountId>) = RoleDraft(
     roleId = view.roleId,
     name = view.metadata[SpaceMetadataKeys.NAME].orEmpty(),
-    colour = view.metadata[SpaceRoles.COLOUR],
+    colour = view.metadata[SpaceMetadataKeys.COLOUR],
     hoisted = SpaceRoles.hoisted(view),
     access = view.roomBits,
     holders = holders,
@@ -275,8 +278,8 @@ private fun roleDraftOf(view: SpaceRoleView, holders: Set<AccountId>) = RoleDraf
 /** The metadata of [role] as written: absent values are null; the default role has no hoisting. */
 private fun metadataOf(role: RoleDraft, hoistable: Boolean): Map<String, String?> = buildMap {
     put(SpaceMetadataKeys.NAME, role.name.trim().ifEmpty { null })
-    put(SpaceRoles.COLOUR, role.colour)
-    if (hoistable) put(SpaceRoles.HOIST, if (role.hoisted) "true" else null)
+    put(SpaceMetadataKeys.COLOUR, role.colour)
+    if (hoistable) put(SpaceMetadataKeys.HOIST, if (role.hoisted) "true" else null)
 }
 
 /** [metadata] with [fields] written over it; a null value removes its key. */

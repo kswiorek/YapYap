@@ -4,16 +4,20 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -28,9 +32,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import compose.icons.FontAwesomeIcons
+import compose.icons.fontawesomeicons.Solid
+import compose.icons.fontawesomeicons.solid.Times
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.gui.components.PROFILE_DIALOG_MAX_HEIGHT
+import org.yapyap.gui.components.PROFILE_DIALOG_WIDTH
+import org.yapyap.gui.components.ScrimOverlay
 import org.yapyap.gui.components.YapAvatarImage
+import org.yapyap.gui.components.YapDialogCard
+import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.media.LightboxMedia
 import org.yapyap.gui.media.LocalOpenLightbox
 import org.yapyap.gui.media.LocalYapImageLoader
@@ -47,6 +59,7 @@ import org.yapyap.orchestrator.runtime.identity.AccountProfile
 import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.orchestrator.runtime.identity.ProfileImage
 import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.desc_close
 import yapyap.composeapp.generated.resources.member_device_count
 import yapyap.composeapp.generated.resources.profile_avatar_label
 import yapyap.composeapp.generated.resources.profile_banner_label
@@ -107,6 +120,27 @@ fun ProfileBanner(
                 .size(ringSize).clip(ringShape).background(ringColor).padding(PROFILE_ICON_RING),
         ) {
             icon(PROFILE_ICON_SIZE)
+        }
+    }
+}
+
+/**
+ * The modal around a profile card: a [ScrimOverlay] of [PROFILE_DIALOG_WIDTH] holding a [YapDialogCard] whose
+ * scrolling [content] starts with a banner, so the close button floats over its top-end corner instead of a title row.
+ */
+@Composable
+fun ProfileModalFrame(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    ScrimOverlay(onDismiss = onDismiss, maxContentWidth = PROFILE_DIALOG_WIDTH) {
+        YapDialogCard(Modifier.heightIn(max = PROFILE_DIALOG_MAX_HEIGHT)) {
+            Box {
+                Column(Modifier.verticalScroll(rememberScrollState()), content = content)
+                YapIconButton(
+                    FontAwesomeIcons.Solid.Times,
+                    stringResource(Res.string.desc_close),
+                    onDismiss,
+                    Modifier.align(Alignment.TopEnd).padding(4.dp),
+                )
+            }
         }
     }
 }

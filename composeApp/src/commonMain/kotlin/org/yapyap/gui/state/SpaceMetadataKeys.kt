@@ -10,4 +10,10 @@ object SpaceMetadataKeys {
 
     /** The [FractionalOrder] key of a role or of a room. */
     const val ORDER = "order"
+
+    /** `#RRGGBB`; a role's colour on chips and on the names of its holders. */
+    const val COLOUR = "colour"
+
+    /** `"true"` when a role has its own group in the members panel; the key is removed to unset. */
+    const val HOIST = "hoist"
 }

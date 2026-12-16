@@ -89,6 +89,12 @@ internal interface RoomRepository {
     suspend fun memberStatusesOfRoom(roomId: RoomId): List<RoomMember>
 
     /**
+     * [memberStatusesOfRoom] for every room of [roomIds] in one read, keyed by room; a room with no rows is absent.
+     * A caller listing many rooms reads once instead of once per room.
+     */
+    suspend fun memberStatusesOfRooms(roomIds: Collection<RoomId>): Map<RoomId, List<RoomMember>>
+
+    /**
      * The fold-committed row for [accountId] in [roomId], or null (never-member at
      * fold position, or not yet folded). The REMOVED leg of the sync-gate
      * trichotomy and the ping-contradiction re-push read this.
@@ -125,6 +131,9 @@ internal interface RoomRepository {
     /** Chat room ids (GLOBAL excluded) — the room projector's boot + GLOBAL-commit sweep. */
     suspend fun allChatRoomIds(): List<RoomId>
 
+    /** Every chat room's `rooms` row (GLOBAL excluded), in one read. */
+    suspend fun allChatRooms(): List<Room>
+
     /** The `rooms` row, or null when the room is unknown locally. */
     suspend fun roomOf(roomId: RoomId): Room?
 
@@ -159,6 +168,13 @@ internal class DefaultRoomRepository(
     override suspend fun memberStatusesOfRoom(roomId: RoomId): List<RoomMember> =
         withContext(dbDispatcher) {
             database.roomQueries.selectMemberStatusesForRoom(roomId, ::roomMemberFrom).executeAsList()
+        }
+
+    override suspend fun memberStatusesOfRooms(roomIds: Collection<RoomId>): Map<RoomId, List<RoomMember>> =
+        withContext(dbDispatcher) {
+            database.roomQueries.selectMemberRowsForRooms(roomIds) { roomId, accountId, role, status, removal, access, cause, extra ->
+                roomId to roomMemberFrom(accountId, role, status, removal, access, cause, extra)
+            }.executeAsList().groupBy({ it.first }, { it.second })
         }
 
     override suspend fun memberRowOf(roomId: RoomId, accountId: AccountId): RoomMember? =
@@ -232,6 +248,11 @@ internal class DefaultRoomRepository(
     override suspend fun allChatRoomIds(): List<RoomId> =
         withContext(dbDispatcher) {
             database.roomQueries.selectAllChatRoomIds(RoomId.GLOBAL).executeAsList()
+        }
+
+    override suspend fun allChatRooms(): List<Room> =
+        withContext(dbDispatcher) {
+            database.roomQueries.selectAllChatRooms(RoomId.GLOBAL).executeAsList().map(::roomFrom)
         }
 
     override suspend fun roomOf(roomId: RoomId): Room? =

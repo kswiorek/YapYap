@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.orchestrator.runtime.account.ImageRefusal
 import org.yapyap.orchestrator.runtime.account.ProfileUpdateRefusal
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
 import org.yapyap.orchestrator.runtime.message.SendRefusal
@@ -56,6 +57,9 @@ import yapyap.composeapp.generated.resources.refusal_sponsor_malformed_invite
 import yapyap.composeapp.generated.resources.refusal_sponsor_not_admin
 import yapyap.composeapp.generated.resources.refusal_unknown_member
 
+/** Whose picture an [ImageRefusal] is about: the copy names it. */
+private enum class ImageSubject { PROFILE_PICTURE, SPACE_PICTURE }
+
 /**
  * Single refusal→copy mapper. The backend returns typed values, never copy
  * (docs/gui/06-yapyap-mapping.md §7); the copy lives in string resources. The functions suspend
@@ -105,9 +109,7 @@ object RefusalText {
             SpaceEventRefusal.InvalidRoomType -> Res.string.refusal_space_invalid_room_type
             SpaceEventRefusal.SpaceClosed -> Res.string.refusal_space_closed
             SpaceEventRefusal.OfferNotFound -> Res.string.refusal_space_offer_not_found
-            SpaceEventRefusal.ImageTooLarge -> Res.string.refusal_space_image_too_large
-            SpaceEventRefusal.ImageUnreadable -> Res.string.refusal_space_image_unreadable
-            SpaceEventRefusal.NoSpace -> Res.string.refusal_profile_no_space
+            is SpaceEventRefusal.Image -> imageResource(r.reason, ImageSubject.SPACE_PICTURE)
             SpaceEventRefusal.HistoryIncomplete -> Res.string.refusal_not_ready
         },
     )
@@ -141,10 +143,22 @@ object RefusalText {
         ProfileUpdateRefusal.InvalidName -> Res.string.refusal_profile_invalid_name
         ProfileUpdateRefusal.InvalidFieldKey -> Res.string.refusal_profile_invalid_field_key
         ProfileUpdateRefusal.FieldsOverBudget -> Res.string.refusal_profile_fields_over_budget
-        ProfileUpdateRefusal.ImageTooLarge -> Res.string.refusal_profile_image_too_large
-        ProfileUpdateRefusal.ImageUnreadable -> Res.string.refusal_profile_image_unreadable
-        ProfileUpdateRefusal.NoSpace -> Res.string.refusal_profile_no_space
+        is ProfileUpdateRefusal.Image -> imageResource(r.reason, ImageSubject.PROFILE_PICTURE)
         ProfileUpdateRefusal.NotReady -> Res.string.refusal_not_ready
+    }
+
+    private fun imageResource(r: ImageRefusal, subject: ImageSubject): StringResource = when (r) {
+        ImageRefusal.TooLarge -> when (subject) {
+            ImageSubject.PROFILE_PICTURE -> Res.string.refusal_profile_image_too_large
+            ImageSubject.SPACE_PICTURE -> Res.string.refusal_space_image_too_large
+        }
+
+        ImageRefusal.Unreadable -> when (subject) {
+            ImageSubject.PROFILE_PICTURE -> Res.string.refusal_profile_image_unreadable
+            ImageSubject.SPACE_PICTURE -> Res.string.refusal_space_image_unreadable
+        }
+
+        ImageRefusal.NoSpace -> Res.string.refusal_profile_no_space
     }
 
     private fun sendResource(r: SendRefusal): StringResource = when (r) {

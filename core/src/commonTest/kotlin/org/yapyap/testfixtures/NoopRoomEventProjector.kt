@@ -4,6 +4,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import org.yapyap.orchestrator.dag.RoomCreatedDraft
+import org.yapyap.orchestrator.fold.room.PublishedJoin
 import org.yapyap.orchestrator.fold.room.RoomEventProjector
 import org.yapyap.orchestrator.fold.room.RoomStateChange
 import org.yapyap.protocol.AccessBit
@@ -21,6 +22,7 @@ import org.yapyap.protocol.envelopes.SettingEntry
 /** A [RoomEventProjector] that emits nothing and refuses every publish; tests override the one call they exercise. */
 internal open class NoopRoomEventProjector : RoomEventProjector {
     override val stateChanges: Flow<RoomStateChange> = emptyFlow()
+    override val publishedJoins: Flow<PublishedJoin> = emptyFlow()
     override fun start(scope: CoroutineScope, onBootProgress: (done: Int, total: Int) -> Unit) = Unit
     override suspend fun stop() = Unit
     override suspend fun publishRoomCreated(draft: RoomCreatedDraft): RoomId = error(UNUSED)

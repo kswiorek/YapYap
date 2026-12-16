@@ -23,8 +23,11 @@ internal data class ControlView(
     val settings: RoomSettings,
     val catalog: SpaceCatalog,
 ) {
-    val owner: AccountId? get() = members.values.firstOrNull { it.role == RoomMemberRole.OWNER }?.accountId
+    val owner: AccountId? get() = ownerOf(members)
 }
+
+private fun ownerOf(members: Map<AccountId, RoomMember>): AccountId? =
+    members.values.firstOrNull { it.role == RoomMemberRole.OWNER }?.accountId
 
 /** One room as its committed fold left it. */
 internal data class RoomView(
@@ -32,7 +35,7 @@ internal data class RoomView(
     val members: Map<AccountId, RoomMember>,
 ) {
     val roomId: RoomId get() = room.roomId
-    val owner: AccountId? get() = members.values.firstOrNull { it.role == RoomMemberRole.OWNER }?.accountId
+    val owner: AccountId? get() = ownerOf(members)
     fun isActiveAdmin(account: AccountId): Boolean =
         members[account]?.let { it.status == RoomMemberStatus.ACTIVE && it.role != RoomMemberRole.MEMBER } == true
 }
@@ -65,55 +68,64 @@ internal data class DesiredRoom(
 internal sealed interface RoomCorrection {
     val narrowing: Boolean
 
-    data class Add(val target: AccountId) : RoomCorrection {
+    /** The member this correction changes; null for a room setting and for the local account's own join and leave. */
+    val target: AccountId?
+
+    data class Add(override val target: AccountId) : RoomCorrection {
         override val narrowing: Boolean get() = false
     }
 
-    data class Invite(val target: AccountId) : RoomCorrection {
+    data class Invite(override val target: AccountId) : RoomCorrection {
         override val narrowing: Boolean get() = false
     }
 
     /** Removes an `ACTIVE` member or withdraws an invite. */
-    data class Remove(val target: AccountId) : RoomCorrection {
+    data class Remove(override val target: AccountId) : RoomCorrection {
         override val narrowing: Boolean get() = true
     }
 
-    data class Ban(val target: AccountId) : RoomCorrection {
+    data class Ban(override val target: AccountId) : RoomCorrection {
         override val narrowing: Boolean get() = true
     }
 
-    data class Unban(val target: AccountId) : RoomCorrection {
+    data class Unban(override val target: AccountId) : RoomCorrection {
         override val narrowing: Boolean get() = false
     }
 
-    data class GrantAdmin(val target: AccountId) : RoomCorrection {
+    data class GrantAdmin(override val target: AccountId) : RoomCorrection {
         override val narrowing: Boolean get() = false
     }
 
-    data class RevokeAdmin(val target: AccountId) : RoomCorrection {
+    data class RevokeAdmin(override val target: AccountId) : RoomCorrection {
         override val narrowing: Boolean get() = true
     }
 
-    data class SetExtraBits(val target: AccountId, val bits: Set<AccessBit>, override val narrowing: Boolean) :
+    data class SetExtraBits(override val target: AccountId, val bits: Set<AccessBit>, override val narrowing: Boolean) :
         RoomCorrection
 
-    data class SetDefaultBits(val bits: Set<AccessBit>, override val narrowing: Boolean) : RoomCorrection
+    data class SetDefaultBits(val bits: Set<AccessBit>, override val narrowing: Boolean) : RoomCorrection {
+        override val target: AccountId? get() = null
+    }
 
     data class SetJoinPolicy(val policy: JoinPolicy) : RoomCorrection {
         override val narrowing: Boolean get() = policy == JoinPolicy.CLOSED
+        override val target: AccountId? get() = null
     }
 
     data class SetArchived(val archived: Boolean) : RoomCorrection {
         override val narrowing: Boolean get() = archived
+        override val target: AccountId? get() = null
     }
 
     /** The local account's own join, pre-authorized by a room invite or an open join policy. */
     data object Join : RoomCorrection {
         override val narrowing: Boolean get() = false
+        override val target: AccountId? get() = null
     }
 
     /** The local account's own leave; as the room's owner, a handover to [successor]. */
     data class Leave(val successor: AccountId?) : RoomCorrection {
         override val narrowing: Boolean get() = true
+        override val target: AccountId? get() = null
     }
 }

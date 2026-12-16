@@ -10,20 +10,31 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.files.Path
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.RoomCreatedDraft
 import org.yapyap.orchestrator.dag.SpaceIds
 import org.yapyap.orchestrator.dag.VerificationState
+import org.yapyap.orchestrator.file.FileSource
+import org.yapyap.orchestrator.file.ProfileImageImporter
+import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.orchestrator.metadata.MetadataSubject
+import org.yapyap.orchestrator.metadata.StoredMediaRef
+import org.yapyap.orchestrator.runtime.CreateResult
+import org.yapyap.orchestrator.runtime.Outcome
+import org.yapyap.orchestrator.runtime.account.ImageRefusal
+import org.yapyap.orchestrator.runtime.account.ProfileImageChange
+import org.yapyap.orchestrator.runtime.message.MediaSize
+import org.yapyap.orchestrator.runtime.message.PickedFile
 import org.yapyap.orchestrator.space.DefaultSpaceOfferInbox
 import org.yapyap.orchestrator.space.RoomSettingEntries
 import org.yapyap.orchestrator.space.SpaceDesiredState
+import org.yapyap.orchestrator.space.SpaceJoins
 import org.yapyap.orchestrator.space.SpaceViewReader
 import org.yapyap.orchestrator.store.Room
 import org.yapyap.orchestrator.store.RoomMember
 import org.yapyap.orchestrator.store.RoomSettings
-import org.yapyap.routing.router.MessageAck
 import org.yapyap.orchestrator.store.SpaceCatalog
 import org.yapyap.orchestrator.store.StoredSpaceOffer
 import org.yapyap.protocol.AccessBit
@@ -41,11 +52,14 @@ import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.MediaEntry
+import org.yapyap.protocol.envelopes.MediaRef
 import org.yapyap.protocol.envelopes.MetadataEntry
 import org.yapyap.protocol.envelopes.RoomEventPayload
 import org.yapyap.protocol.envelopes.SettingEntry
 import org.yapyap.protocol.envelopes.SpaceOfferPayload
 import org.yapyap.protocol.identity.AccountIdentity
+import org.yapyap.routing.router.MessageAck
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeLocalIdentity
 import org.yapyap.testfixtures.FakeMessageRepository
@@ -53,22 +67,10 @@ import org.yapyap.testfixtures.FakeMetadataRepository
 import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.FakeSpaceRepository
 import org.yapyap.testfixtures.InMemoryIdentityStore
-import org.yapyap.testfixtures.RecordingSyncCoordinator
-import org.yapyap.testfixtures.SyncRequest
-import org.yapyap.testfixtures.epochSeconds
-import org.yapyap.orchestrator.file.FileSource
-import org.yapyap.orchestrator.file.ProfileImageImporter
-import org.yapyap.orchestrator.file.io.FileAccess
-import org.yapyap.orchestrator.runtime.account.ProfileImageChange
-import org.yapyap.orchestrator.runtime.message.MediaSize
-import org.yapyap.orchestrator.runtime.message.PickedFile
-import org.yapyap.orchestrator.metadata.StoredMediaRef
-import org.yapyap.protocol.envelopes.MediaEntry
-import org.yapyap.protocol.envelopes.MediaRef
 import org.yapyap.testfixtures.RecordingOutgoingAttachments
+import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.testfixtures.fileIdOfName
 import org.yapyap.testfixtures.testFileAccess
-import kotlinx.io.files.Path
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -113,7 +115,6 @@ class DefaultSpaceServiceTest {
     private val identities = InMemoryIdentityStore()
     private val journal = mutableListOf<Any>()
     private val projector = RecordingSpaceProjector(messages, local, journal)
-    private val sync = RecordingSyncCoordinator()
     private val config = MutableStateFlow(OrchestratorConfig())
     private val inbox = DefaultSpaceOfferInbox(
         spaceRepository,
@@ -141,7 +142,7 @@ class DefaultSpaceServiceTest {
 
     private val service = DefaultSpaceService(
         projector = projector,
-        syncCoordinator = sync,
+        joins = SpaceJoins(rooms, messages),
         views = SpaceViewReader(rooms, spaceRepository, crypto),
         roomRepository = rooms,
         messageRepository = messages,
@@ -274,8 +275,8 @@ class DefaultSpaceServiceTest {
     private suspend fun frontier(roomId: RoomId): List<MessageId> =
         messages.findRoomFrontier(roomId).map { it.payload.messageId }
 
-    private fun assertRefused(reason: SpaceEventRefusal, outcome: SpaceEventOutcome) {
-        assertEquals(SpaceEventOutcome.Refused(reason), outcome)
+    private fun assertRefused(reason: SpaceEventRefusal, outcome: Outcome<SpaceEventRefusal>) {
+        assertEquals(Outcome.Refused(reason), outcome)
         assertTrue(writes.isEmpty(), "a refusal writes nothing, wrote $writes")
         assertTrue(offers.isEmpty())
         assertTrue(reconciles.isEmpty(), "a refusal reconciles nothing")
@@ -356,7 +357,7 @@ class DefaultSpaceServiceTest {
         assertEquals(listOf(Write.SPACE_CREATED, Write.MEMBER_INVITE), kinds())
         assertEquals("Club", writes.first().detail)
         assertEquals(
-            listOf(Written::class, Written::class, Reconciled::class, SentOffer::class),
+            listOf(Written::class, Written::class, Reconciled::class, SentOffer::class, Reconciled::class),
             journal.map { it::class },
         )
         assertEquals(outsider, offers.single().target)
@@ -551,7 +552,7 @@ class DefaultSpaceServiceTest {
 
         val outcome = service.setRoleAccess(spaceId, chat, defaultRole(), setOf(AccessBit.READ))
 
-        assertEquals(SpaceEventOutcome.Published, outcome)
+        assertEquals(Outcome.Published, outcome)
         assertEquals(listOf(Write.SPACE_ROOM_ACCESS), kinds())
         assertEquals(spaceId.roomId, writes[0].roomId)
         assertEquals(Triple(chat, defaultRole(), setOf(AccessBit.READ)), writes[0].detail)
@@ -563,7 +564,7 @@ class DefaultSpaceServiceTest {
         seed()
         withCustomRole()
 
-        assertEquals(SpaceEventOutcome.Published, service.setRoleAccess(spaceId, staff, customRole, everyone))
+        assertEquals(Outcome.Published, service.setRoleAccess(spaceId, staff, customRole, everyone))
 
         assertEquals(Triple(staff, customRole, everyone), writes.single().detail)
         assertEquals(Reconciled(spaceId), journal.last())
@@ -591,7 +592,11 @@ class DefaultSpaceServiceTest {
             writes.single().detail,
         )
         assertEquals(spaceId.roomId, writes.single().roomId)
-        assertTrue(reconciles.isEmpty(), "a new role holds no bits, so no room changes")
+        assertEquals(
+            1,
+            reconciles.size,
+            "one idempotent pass follows the write; a new role holds no bits, so it finds nothing"
+        )
     }
 
     @Test
@@ -636,11 +641,11 @@ class DefaultSpaceServiceTest {
         withCustomRole()
 
         assertEquals(
-            SpaceEventOutcome.Published,
+            Outcome.Published,
             service.setRoleMetadata(spaceId, customRole, mapOf("hoist" to "true"))
         )
         assertEquals(
-            SpaceEventOutcome.Published,
+            Outcome.Published,
             service.setRoleMetadata(spaceId, defaultRole(), mapOf("name" to "Everyone"))
         )
 
@@ -677,7 +682,7 @@ class DefaultSpaceServiceTest {
 
         val outcome = service.assignRole(spaceId, member, customRole)
 
-        assertEquals(SpaceEventOutcome.Published, outcome)
+        assertEquals(Outcome.Published, outcome)
         assertEquals(listOf(Write.ROLE_ASSIGN), kinds())
         assertEquals(member, writes[0].target)
         assertEquals(customRole, writes[0].detail)
@@ -719,7 +724,7 @@ class DefaultSpaceServiceTest {
 
         val outcome = service.unassignRole(spaceId, member, customRole)
 
-        assertEquals(SpaceEventOutcome.Published, outcome)
+        assertEquals(Outcome.Published, outcome)
         assertEquals(listOf(Write.ROLE_UNASSIGN), kinds())
         assertEquals(member, writes[0].target)
         assertEquals(customRole, writes[0].detail)
@@ -743,7 +748,7 @@ class DefaultSpaceServiceTest {
 
         val outcome = service.deleteRole(spaceId, customRole)
 
-        assertEquals(SpaceEventOutcome.Published, outcome)
+        assertEquals(Outcome.Published, outcome)
         assertEquals(listOf(Write.ROLE_DELETED), kinds())
         assertEquals(customRole, writes[0].detail)
         assertEquals(listOf(Written::class, Reconciled::class), journal.map { it::class })
@@ -849,7 +854,7 @@ class DefaultSpaceServiceTest {
         seed()
         foldControlWrites()
 
-        assertEquals(SpaceEventOutcome.Published, service.archiveSpace(spaceId))
+        assertEquals(Outcome.Published, service.archiveSpace(spaceId))
 
         assertEquals(listOf(spaceId.roomId), writes.map { it.roomId })
         assertEquals(RoomSettingEntries.archived(true), writes[0].detail)
@@ -887,7 +892,7 @@ class DefaultSpaceServiceTest {
 
         val outcome = service.setSpaceMetadata(spaceId, mapOf("name" to "Renamed", "topic" to null))
 
-        assertEquals(SpaceEventOutcome.Published, outcome)
+        assertEquals(Outcome.Published, outcome)
         assertEquals(
             listOf(MetadataEntry("name", "Renamed"), MetadataEntry("topic", null)),
             writes.single().detail,
@@ -936,7 +941,7 @@ class DefaultSpaceServiceTest {
 
         val outcome = service.setSpaceMedia(spaceId, mapOf(SpaceMediaKeys.ICON to picture("icon.png")))
 
-        assertEquals(SpaceEventOutcome.Published, outcome)
+        assertEquals(Outcome.Published, outcome)
         val entry = projector.spaceMedia.single().single()
         assertEquals(SpaceMediaKeys.ICON, entry.key)
         assertEquals(fileIdOfName("icon.png"), entry.ref?.fileId)
@@ -950,7 +955,7 @@ class DefaultSpaceServiceTest {
 
         val outcome = service.setSpaceMedia(spaceId, mapOf(SpaceMediaKeys.BANNER to ProfileImageChange.Remove))
 
-        assertEquals(SpaceEventOutcome.Published, outcome)
+        assertEquals(Outcome.Published, outcome)
         assertEquals(listOf(MediaEntry(SpaceMediaKeys.BANNER, null)), projector.spaceMedia.single())
     }
 
@@ -969,7 +974,7 @@ class DefaultSpaceServiceTest {
 
         val outcome = service.setSpaceMedia(spaceId, mapOf("poster" to picture("poster.png")))
 
-        assertEquals(SpaceEventOutcome.Published, outcome)
+        assertEquals(Outcome.Published, outcome)
         assertEquals("poster", projector.spaceMedia.single().single().key)
     }
 
@@ -999,7 +1004,7 @@ class DefaultSpaceServiceTest {
 
         val outcome = service.setSpaceMedia(spaceId, mapOf(SpaceMediaKeys.ICON to picture("big.png", size = 5000L)))
 
-        assertRefused(SpaceEventRefusal.ImageTooLarge, outcome)
+        assertRefused(SpaceEventRefusal.Image(ImageRefusal.TooLarge), outcome)
         assertTrue(writes.isEmpty())
     }
 
@@ -1009,7 +1014,7 @@ class DefaultSpaceServiceTest {
 
         val outcome = service.setSpaceMedia(spaceId, mapOf(SpaceMediaKeys.ICON to picture("a.txt", "text/plain")))
 
-        assertRefused(SpaceEventRefusal.ImageUnreadable, outcome)
+        assertRefused(SpaceEventRefusal.Image(ImageRefusal.Unreadable), outcome)
     }
 
     @Test
@@ -1074,10 +1079,13 @@ class DefaultSpaceServiceTest {
 
         val outcome = service.invite(spaceId, outsider)
 
-        assertEquals(SpaceEventOutcome.Published, outcome)
+        assertEquals(Outcome.Published, outcome)
         assertEquals(listOf(Write.MEMBER_INVITE), kinds())
         assertEquals(spaceId.roomId, writes[0].roomId)
-        assertEquals(listOf(Written::class, Reconciled::class, SentOffer::class), journal.map { it::class })
+        assertEquals(
+            listOf(Written::class, Reconciled::class, SentOffer::class, Reconciled::class),
+            journal.map { it::class },
+        )
     }
 
     @Test
@@ -1086,9 +1094,9 @@ class DefaultSpaceServiceTest {
 
         val outcome = service.invite(spaceId, invited)
 
-        assertEquals(SpaceEventOutcome.Published, outcome)
+        assertEquals(Outcome.Published, outcome)
         assertEquals(emptyList(), kinds())
-        assertEquals(listOf(SentOffer::class), journal.map { it::class })
+        assertEquals(listOf(SentOffer::class, Reconciled::class), journal.map { it::class })
         assertEquals(invited, offers.single().target)
     }
 
@@ -1134,7 +1142,7 @@ class DefaultSpaceServiceTest {
 
         val outcome = service.shareOffer(spaceId, outsider)
 
-        assertEquals(SpaceEventOutcome.Published, outcome)
+        assertEquals(Outcome.Published, outcome)
         assertTrue(writes.isEmpty())
         val offer = offers.single().offer
         assertEquals(frontier(spaceId.roomId), offer.controlParents)
@@ -1176,30 +1184,17 @@ class DefaultSpaceServiceTest {
     }
 
     @Test
-    fun acceptOffer_storedOffer_joinsTheControlRoomOnTheOffersParentsAndCandidates() = runTest {
+    fun acceptOffer_storedOffer_joinsTheControlRoomOnTheOffersParentsAndTheSharedCandidates() = runTest {
         seed(localRole = RoomMemberRole.MEMBER, localStatus = RoomMemberStatus.INVITED)
         val offer = storeOffer()
 
         val outcome = service.acceptOffer(spaceId, admin)
 
-        assertEquals(SpaceEventOutcome.Published, outcome)
+        assertEquals(Outcome.Published, outcome)
         val join = writes.single()
         assertEquals(Write.MEMBER_JOIN, join.kind)
         assertEquals(spaceId.roomId, join.roomId)
-        assertEquals(offer.controlParents to setOf(admin), join.detail)
-    }
-
-    @Test
-    fun acceptOffer_storedOffer_asksTheOffersCandidatesForTheMissingControlParents() = runTest {
-        seed(localRole = RoomMemberRole.MEMBER, localStatus = RoomMemberStatus.INVITED)
-        val offer = storeOffer()
-
-        service.acceptOffer(spaceId, admin)
-
-        assertEquals(
-            listOf(SyncRequest(spaceId.roomId, offer.controlParents, null, setOf(admin))),
-            sync.requests,
-        )
+        assertEquals(offer.controlParents to setOf(admin, spaceOwner, member), join.detail)
     }
 
     @Test
@@ -1249,7 +1244,7 @@ class DefaultSpaceServiceTest {
 
         val outcome = service.acceptOffer(spaceId, admin)
 
-        assertEquals(SpaceEventOutcome.Published, outcome)
+        assertEquals(Outcome.Published, outcome)
         assertEquals(1, writes.count { it.kind == Write.MEMBER_JOIN })
     }
 
@@ -1285,19 +1280,19 @@ class DefaultSpaceServiceTest {
     }
 
     @Test
-    fun acceptOffer_moreCandidatesThanTheWireHolds_capsBothThePushAndTheFrontierSync() = runTest {
+    fun acceptOffer_offerCandidatesAndControlMembers_joinsPushedToTheSharedCandidateSet() = runTest {
         seed(localRole = RoomMemberRole.MEMBER, localStatus = RoomMemberStatus.INVITED)
-        val candidates = (0 until MAX_WIRE_ID_LIST + 5).map { AccountId("candidate-$it") }
+        val outsider = AccountId("outsider")
         val parents = listOf(MessageId(Uuid.random()))
         spaceRepository.upsertOffer(
-            StoredSpaceOffer(spaceId, admin, parents, emptyMap(), candidates, "Club", epochStart),
+            StoredSpaceOffer(spaceId, outsider, parents, emptyMap(), listOf(outsider, local), "Club", epochStart),
         )
 
-        service.acceptOffer(spaceId, admin)
+        service.acceptOffer(spaceId, outsider)
 
-        val expected = candidates.take(MAX_WIRE_ID_LIST).toSet()
-        assertEquals(parents to expected, writes.single().detail)
-        assertEquals(listOf(SyncRequest(spaceId.roomId, parents, null, expected)), sync.requests)
+        val (sentParents, candidates) = writes.single().detail as Pair<*, *>
+        assertEquals(parents, sentParents)
+        assertTrue(candidates is Set<*> && outsider in candidates && admin in candidates && local !in candidates)
     }
 
     @Test
@@ -1316,7 +1311,7 @@ class DefaultSpaceServiceTest {
             ),
         )
 
-        assertEquals(SpaceEventOutcome.Published, service.acceptOffer(spaceId, admin))
+        assertEquals(Outcome.Published, service.acceptOffer(spaceId, admin))
         assertTrue(writes.isEmpty())
     }
 
@@ -1365,7 +1360,7 @@ class DefaultSpaceServiceTest {
 
         val outcome = service.leave(spaceId, admin)
 
-        assertEquals(SpaceEventOutcome.Published, outcome)
+        assertEquals(Outcome.Published, outcome)
         assertEquals(List(3) { Write.MEMBER_REMOVE }, kinds())
         val control = writes.first()
         assertEquals(spaceId.roomId, control.roomId)
@@ -1441,7 +1436,7 @@ class DefaultSpaceServiceTest {
 
         val outcome = service.kick(spaceId, member)
 
-        assertEquals(SpaceEventOutcome.Published, outcome)
+        assertEquals(Outcome.Published, outcome)
         assertEquals(listOf(Written::class, Reconciled::class), journal.map { it::class })
         assertEquals(Write.MEMBER_REMOVE, writes.single().kind)
         assertEquals(spaceId.roomId, writes.single().roomId)
@@ -1582,7 +1577,7 @@ class DefaultSpaceServiceTest {
 
         val outcome = service.kick(spaceId, member)
 
-        assertEquals(SpaceEventOutcome.Refused(SpaceEventRefusal.HistoryIncomplete), outcome)
+        assertEquals(Outcome.Refused(SpaceEventRefusal.HistoryIncomplete), outcome)
         assertTrue(writes.isEmpty())
     }
 

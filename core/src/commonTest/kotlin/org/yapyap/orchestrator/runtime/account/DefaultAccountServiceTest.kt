@@ -12,15 +12,15 @@ import org.yapyap.crypto.identity.LocalSignedPreKey
 import org.yapyap.orchestrator.OnboardingState
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.DagException
-import org.yapyap.orchestrator.file.ProfileImageImporter
 import org.yapyap.orchestrator.file.FileSource
+import org.yapyap.orchestrator.file.ProfileImageImporter
 import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.fold.global.IdentityStateChange
 import org.yapyap.orchestrator.identity.IdentityReader
 import org.yapyap.orchestrator.metadata.MetadataSubject
 import org.yapyap.orchestrator.metadata.StoredMediaRef
-import org.yapyap.orchestrator.runtime.globalevent.GlobalEventOutcome
+import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
 import org.yapyap.orchestrator.runtime.message.MediaSize
 import org.yapyap.orchestrator.runtime.message.PickedFile
@@ -247,7 +247,7 @@ class DefaultAccountServiceTest {
 
         val outcome = fixture.service.removeOwnDevice(siblingDevice)
 
-        assertEquals(GlobalEventOutcome.Published, outcome)
+        assertEquals(Outcome.Published, outcome)
         assertEquals(listOf(siblingDevice), fixture.projector.removedDevices)
     }
 
@@ -258,7 +258,7 @@ class DefaultAccountServiceTest {
 
         val outcome = fixture.service.removeOwnDevice(unknownDevice)
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.TargetNotFound), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.TargetNotFound), outcome)
         assertTrue(fixture.projector.removedDevices.isEmpty())
     }
 
@@ -269,7 +269,7 @@ class DefaultAccountServiceTest {
 
         val outcome = fixture.service.removeOwnDevice(strangerDevice)
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.NotOwnDevice), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.NotOwnDevice), outcome)
         assertTrue(fixture.projector.removedDevices.isEmpty())
     }
 
@@ -281,7 +281,7 @@ class DefaultAccountServiceTest {
 
         val outcome = fixture.service.removeOwnDevice(localDevice)
 
-        assertEquals(GlobalEventOutcome.Published, outcome)
+        assertEquals(Outcome.Published, outcome)
         assertEquals(listOf(localDevice), fixture.projector.removedDevices)
     }
 
@@ -293,7 +293,7 @@ class DefaultAccountServiceTest {
 
         val outcome = fixture.service.removeOwnDevice(siblingDevice)
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.NotReady), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.NotReady), outcome)
         assertTrue(fixture.projector.removedDevices.isEmpty())
     }
 
@@ -306,7 +306,7 @@ class DefaultAccountServiceTest {
 
         val outcome = fixture.service.removeOwnDevice(siblingDevice)
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.NotReady), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.NotReady), outcome)
         assertTrue(fixture.projector.removedDevices.isEmpty())
     }
 
@@ -319,7 +319,7 @@ class DefaultAccountServiceTest {
 
         val outcome = fixture.service.removeOwnDevice(siblingDevice)
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.OnboardingActive), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.OnboardingActive), outcome)
         assertTrue(fixture.projector.removedDevices.isEmpty())
     }
 
@@ -331,7 +331,7 @@ class DefaultAccountServiceTest {
 
         val outcome = fixture.service.removeThisDevice()
 
-        assertEquals(GlobalEventOutcome.Published, outcome)
+        assertEquals(Outcome.Published, outcome)
         assertEquals(listOf(localDevice), fixture.projector.removedDevices)
     }
 
@@ -342,7 +342,7 @@ class DefaultAccountServiceTest {
 
         val outcome = fixture.service.removeThisDevice()
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.NotReady), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.NotReady), outcome)
         assertTrue(fixture.projector.removedDevices.isEmpty())
     }
 
@@ -354,7 +354,7 @@ class DefaultAccountServiceTest {
 
         val outcome = fixture.service.removeThisDevice()
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.OnboardingActive), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.OnboardingActive), outcome)
         assertTrue(fixture.projector.removedDevices.isEmpty())
     }
 
@@ -365,7 +365,7 @@ class DefaultAccountServiceTest {
 
         val outcome = fixture.service.removeOwnAccount()
 
-        assertEquals(GlobalEventOutcome.Published, outcome)
+        assertEquals(Outcome.Published, outcome)
         assertEquals(listOf(localAccount), fixture.projector.removedAccounts)
     }
 
@@ -376,7 +376,7 @@ class DefaultAccountServiceTest {
 
         val outcome = fixture.service.removeOwnAccount()
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.NotReady), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.NotReady), outcome)
         assertTrue(fixture.projector.removedAccounts.isEmpty())
     }
 
@@ -388,7 +388,7 @@ class DefaultAccountServiceTest {
 
         val outcome = fixture.service.removeOwnAccount()
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.OnboardingActive), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.OnboardingActive), outcome)
         assertTrue(fixture.projector.removedAccounts.isEmpty())
     }
 
@@ -399,7 +399,7 @@ class DefaultAccountServiceTest {
 
         val outcome = fixture.service.removeThisDevice()
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.RecoveryKeyRequired), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.RecoveryKeyRequired), outcome)
         assertTrue(fixture.projector.removedDevices.isEmpty())
     }
 
@@ -411,7 +411,7 @@ class DefaultAccountServiceTest {
 
         val outcome = fixture.service.removeThisDevice(recoveryKey = "YYR1.valid.key")
 
-        assertEquals(GlobalEventOutcome.Published, outcome)
+        assertEquals(Outcome.Published, outcome)
         assertEquals(listOf(localDevice), fixture.projector.removedDevices)
     }
 
@@ -422,7 +422,7 @@ class DefaultAccountServiceTest {
 
         val outcome = fixture.service.removeThisDevice(recoveryKey = "not-a-key")
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.RecoveryKeyRequired), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.RecoveryKeyRequired), outcome)
         assertTrue(fixture.projector.removedDevices.isEmpty())
     }
 
@@ -434,7 +434,7 @@ class DefaultAccountServiceTest {
 
         val outcome = fixture.service.removeOwnDevice(siblingDevice)
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.RecoveryKeyRequired), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.RecoveryKeyRequired), outcome)
         assertTrue(fixture.projector.removedDevices.isEmpty())
     }
 
@@ -445,7 +445,7 @@ class DefaultAccountServiceTest {
 
         val outcome = fixture.service.removeOwnAccount()
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.InvalidSuccessor), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.InvalidSuccessor), outcome)
         assertTrue(fixture.projector.removedAccounts.isEmpty())
     }
 
@@ -456,7 +456,7 @@ class DefaultAccountServiceTest {
 
         val outcome = fixture.service.removeOwnAccount(localAccount)
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.InvalidSuccessor), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.InvalidSuccessor), outcome)
         assertTrue(fixture.projector.removedAccounts.isEmpty())
     }
 
@@ -467,7 +467,7 @@ class DefaultAccountServiceTest {
 
         val outcome = fixture.service.removeOwnAccount(AccountId("ghost-account"))
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.InvalidSuccessor), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.InvalidSuccessor), outcome)
         assertTrue(fixture.projector.removedAccounts.isEmpty())
     }
 
@@ -479,7 +479,7 @@ class DefaultAccountServiceTest {
 
         val outcome = fixture.service.removeOwnAccount(successorAccount)
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.InvalidSuccessor), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.InvalidSuccessor), outcome)
         assertTrue(fixture.projector.removedAccounts.isEmpty())
     }
 
@@ -491,7 +491,7 @@ class DefaultAccountServiceTest {
 
         val outcome = fixture.service.removeOwnAccount(successorAccount)
 
-        assertEquals(GlobalEventOutcome.Published, outcome)
+        assertEquals(Outcome.Published, outcome)
         assertEquals(listOf(localAccount), fixture.projector.removedAccounts)
         assertEquals(listOf<AccountId?>(successorAccount), fixture.projector.removedSuccessors)
     }
@@ -504,7 +504,7 @@ class DefaultAccountServiceTest {
 
         val outcome = fixture.service.removeOwnAccount(successorAccount)
 
-        assertEquals(GlobalEventOutcome.Refused(GlobalEventRefusal.InvalidSuccessor), outcome)
+        assertEquals(Outcome.Refused(GlobalEventRefusal.InvalidSuccessor), outcome)
         assertTrue(fixture.projector.removedAccounts.isEmpty())
     }
 
@@ -523,7 +523,7 @@ class DefaultAccountServiceTest {
         background: ProfileImageChange = ProfileImageChange.Keep,
     ) = ProfileUpdate(displayName, fields, avatar, background)
 
-    private fun refusedWith(reason: ProfileUpdateRefusal) = ProfileUpdateResult.Refused(reason)
+    private fun refusedWith(reason: ProfileUpdateRefusal) = Outcome.Refused(reason)
 
     private val oldAvatar = MediaRef(fileIdOfName("old-avatar"), "image/png", 5L, null)
     private val oldBackground = MediaRef(fileIdOfName("old-bg"), "image/jpeg", 6L, null)
@@ -595,7 +595,7 @@ class DefaultAccountServiceTest {
         val result =
             fixture.service.updateProfile(update(displayName = "é".repeat(64), fields = mapOf("bio" to "x".repeat(17))))
 
-        assertEquals(ProfileUpdateResult.Published, result)
+        assertEquals(Outcome.Published, result)
     }
 
     @Test
@@ -604,7 +604,7 @@ class DefaultAccountServiceTest {
 
         val result = fixture.service.updateProfile(update(avatar = fixture.image("a.svg", mimeType = "image/svg+xml")))
 
-        assertEquals(refusedWith(ProfileUpdateRefusal.ImageUnreadable), result)
+        assertEquals(refusedWith(ProfileUpdateRefusal.Image(ImageRefusal.Unreadable)), result)
         assertTrue(fixture.attachments.prepareCalls.isEmpty())
     }
 
@@ -615,7 +615,7 @@ class DefaultAccountServiceTest {
         val result =
             fixture.service.updateProfile(update(avatar = fixture.image("a.pdf", mimeType = "application/pdf")))
 
-        assertEquals(refusedWith(ProfileUpdateRefusal.ImageUnreadable), result)
+        assertEquals(refusedWith(ProfileUpdateRefusal.Image(ImageRefusal.Unreadable)), result)
         assertTrue(fixture.attachments.prepareCalls.isEmpty())
     }
 
@@ -625,7 +625,7 @@ class DefaultAccountServiceTest {
 
         val result = fixture.service.updateProfile(update(avatar = fixture.image("gone.png", size = null)))
 
-        assertEquals(refusedWith(ProfileUpdateRefusal.ImageUnreadable), result)
+        assertEquals(refusedWith(ProfileUpdateRefusal.Image(ImageRefusal.Unreadable)), result)
     }
 
     @Test
@@ -634,7 +634,7 @@ class DefaultAccountServiceTest {
 
         val result = fixture.service.updateProfile(update(avatar = fixture.image("big.png", size = 1001L)))
 
-        assertEquals(refusedWith(ProfileUpdateRefusal.ImageTooLarge), result)
+        assertEquals(refusedWith(ProfileUpdateRefusal.Image(ImageRefusal.TooLarge)), result)
         assertTrue(fixture.attachments.prepareCalls.isEmpty())
     }
 
@@ -644,15 +644,18 @@ class DefaultAccountServiceTest {
         val avatar = fixture.image("a.png")
 
         fixture.attachments.refusal = SendRefusal.NoSpace
-        assertEquals(refusedWith(ProfileUpdateRefusal.NoSpace), fixture.service.updateProfile(update(avatar = avatar)))
+        assertEquals(
+            refusedWith(ProfileUpdateRefusal.Image(ImageRefusal.NoSpace)),
+            fixture.service.updateProfile(update(avatar = avatar))
+        )
         fixture.attachments.refusal = SendRefusal.FileUnreadable
         assertEquals(
-            refusedWith(ProfileUpdateRefusal.ImageUnreadable),
+            refusedWith(ProfileUpdateRefusal.Image(ImageRefusal.Unreadable)),
             fixture.service.updateProfile(update(avatar = avatar))
         )
         fixture.attachments.refusal = SendRefusal.SendFailed
         assertEquals(
-            refusedWith(ProfileUpdateRefusal.ImageUnreadable),
+            refusedWith(ProfileUpdateRefusal.Image(ImageRefusal.Unreadable)),
             fixture.service.updateProfile(update(avatar = avatar))
         )
         assertTrue(fixture.projector.published.isEmpty())
@@ -665,7 +668,7 @@ class DefaultAccountServiceTest {
 
         val result = fixture.service.updateProfile(update(fields = mapOf("bio" to "hi")))
 
-        assertEquals(ProfileUpdateResult.Published, result)
+        assertEquals(Outcome.Published, result)
         val (entries, media) = fixture.projector.published.single()
         assertEquals(listOf(MetadataEntry("name", "Zoe"), MetadataEntry("bio", "hi")), entries)
         assertEquals(
@@ -693,7 +696,7 @@ class DefaultAccountServiceTest {
 
         val result = fixture.service.updateProfile(update(avatar = fixture.image("new.png")))
 
-        assertEquals(ProfileUpdateResult.Published, result)
+        assertEquals(Outcome.Published, result)
         val media = fixture.projector.published.single().second
         assertEquals(
             setOf(

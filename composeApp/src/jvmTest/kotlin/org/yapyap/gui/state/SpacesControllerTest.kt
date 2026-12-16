@@ -12,18 +12,21 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.io.files.Path
+import org.yapyap.gui.copy.RefusalText
 import org.yapyap.gui.media.ProfileImageKind
 import org.yapyap.gui.platform.LocalFile
-import org.yapyap.gui.copy.RefusalText
 import org.yapyap.gui.prefs.RailSlot
 import org.yapyap.gui.prefs.SpaceRail
 import org.yapyap.gui.prefs.SpaceRailEntry
 import org.yapyap.gui.prefs.UiPreferencesController
 import org.yapyap.gui.session.ToastKind
 import org.yapyap.media.Media
-import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.orchestrator.file.FileSource
+import org.yapyap.orchestrator.runtime.CreateResult
+import org.yapyap.orchestrator.runtime.OrchestratorRuntime
+import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.account.AccountService
+import org.yapyap.orchestrator.runtime.account.ImageRefusal
 import org.yapyap.orchestrator.runtime.account.ProfileImageChange
 import org.yapyap.orchestrator.runtime.admin.AdminService
 import org.yapyap.orchestrator.runtime.call.CallService
@@ -40,9 +43,7 @@ import org.yapyap.orchestrator.runtime.message.PickedFile
 import org.yapyap.orchestrator.runtime.onboarding.OnboardingService
 import org.yapyap.orchestrator.runtime.room.RoomDetails
 import org.yapyap.orchestrator.runtime.room.RoomService
-import org.yapyap.orchestrator.runtime.space.CreateResult
 import org.yapyap.orchestrator.runtime.space.SpaceDetails
-import org.yapyap.orchestrator.runtime.space.SpaceEventOutcome
 import org.yapyap.orchestrator.runtime.space.SpaceEventRefusal
 import org.yapyap.orchestrator.runtime.space.SpaceMediaKeys
 import org.yapyap.orchestrator.runtime.space.SpaceMemberView
@@ -124,19 +125,23 @@ class SpacesControllerTest {
         override val spaces = MutableStateFlow(spaces)
         override val offers = MutableStateFlow(offers)
         override val handovers = MutableStateFlow<Set<SpaceId>>(emptySet())
-        var acceptOutcome: SpaceEventOutcome = SpaceEventOutcome.Published
-        var createSpaceResult: CreateResult<SpaceId> = CreateResult.Created(SpaceId(RoomId(Uuid.random())))
-        var createRoomResult: CreateResult<RoomId> = CreateResult.Created(RoomId(Uuid.random()))
+        var acceptOutcome: Outcome<SpaceEventRefusal> = Outcome.Published
+        var createSpaceResult: CreateResult<SpaceId, SpaceEventRefusal> =
+            CreateResult.Created(SpaceId(RoomId(Uuid.random())))
+        var createRoomResult: CreateResult<RoomId, SpaceEventRefusal> = CreateResult.Created(RoomId(Uuid.random()))
         val accepted = mutableListOf<Pair<SpaceId, AccountId>>()
         val dismissed = mutableListOf<Pair<SpaceId, AccountId>>()
         val createdSpaces = mutableListOf<String>()
-        var metadataOutcome: SpaceEventOutcome = SpaceEventOutcome.Published
+        var metadataOutcome: Outcome<SpaceEventRefusal> = Outcome.Published
         val metadataSets = mutableListOf<Map<String, String?>>()
         val createdRooms = mutableListOf<CreatedRoom>()
 
         class CreatedRoom(val name: String, val type: RoomType, val bits: Set<AccessBit>)
 
-        override suspend fun createSpace(name: String, invites: Set<AccountId>): CreateResult<SpaceId> {
+        override suspend fun createSpace(
+            name: String,
+            invites: Set<AccountId>
+        ): CreateResult<SpaceId, SpaceEventRefusal> {
             createdSpaces += name
             return createSpaceResult
         }
@@ -146,12 +151,12 @@ class SpacesControllerTest {
             name: String,
             type: RoomType,
             defaultRoleBits: Set<AccessBit>,
-        ): CreateResult<RoomId> {
+        ): CreateResult<RoomId, SpaceEventRefusal> {
             createdRooms += CreatedRoom(name, type, defaultRoleBits)
             return createRoomResult
         }
 
-        override suspend fun acceptOffer(spaceId: SpaceId, inviter: AccountId): SpaceEventOutcome {
+        override suspend fun acceptOffer(spaceId: SpaceId, inviter: AccountId): Outcome<SpaceEventRefusal> {
             accepted += spaceId to inviter
             return acceptOutcome
         }
@@ -160,8 +165,8 @@ class SpacesControllerTest {
             dismissed += spaceId to inviter
         }
 
-        var roleOutcome: SpaceEventOutcome = SpaceEventOutcome.Published
-        var createRoleResult: CreateResult<RoleId> = CreateResult.Created(RoleId(Uuid.random()))
+        var roleOutcome: Outcome<SpaceEventRefusal> = Outcome.Published
+        var createRoleResult: CreateResult<RoleId, SpaceEventRefusal> = CreateResult.Created(RoleId(Uuid.random()))
         val accessSets = mutableListOf<Triple<RoomId, RoleId, Set<AccessBit>>>()
         val createdRoles = mutableListOf<Map<String, String>>()
         val roleMetadataSets = mutableListOf<Pair<RoleId, Map<String, String?>>>()
@@ -180,13 +185,16 @@ class SpacesControllerTest {
             roomId: RoomId,
             roleId: RoleId,
             bits: Set<AccessBit>,
-        ): SpaceEventOutcome {
+        ): Outcome<SpaceEventRefusal> {
             calls += "access"
             accessSets += Triple(roomId, roleId, bits)
             return roleOutcome
         }
 
-        override suspend fun createRole(spaceId: SpaceId, fields: Map<String, String>): CreateResult<RoleId> {
+        override suspend fun createRole(
+            spaceId: SpaceId,
+            fields: Map<String, String>
+        ): CreateResult<RoleId, SpaceEventRefusal> {
             calls += "create"
             createdRoles += fields
             return createRoleResult
@@ -196,49 +204,64 @@ class SpacesControllerTest {
             spaceId: SpaceId,
             roleId: RoleId,
             fields: Map<String, String?>,
-        ): SpaceEventOutcome {
+        ): Outcome<SpaceEventRefusal> {
             calls += "metadata"
             roleMetadataSets += roleId to fields
             return roleOutcome
         }
 
-        override suspend fun assignRole(spaceId: SpaceId, target: AccountId, roleId: RoleId): SpaceEventOutcome {
+        override suspend fun assignRole(
+            spaceId: SpaceId,
+            target: AccountId,
+            roleId: RoleId
+        ): Outcome<SpaceEventRefusal> {
             calls += "assign"
             assigned += target to roleId
             return roleOutcome
         }
 
-        override suspend fun unassignRole(spaceId: SpaceId, target: AccountId, roleId: RoleId): SpaceEventOutcome {
+        override suspend fun unassignRole(
+            spaceId: SpaceId,
+            target: AccountId,
+            roleId: RoleId
+        ): Outcome<SpaceEventRefusal> {
             calls += "unassign"
             unassigned += target to roleId
             return roleOutcome
         }
 
-        override suspend fun deleteRole(spaceId: SpaceId, roleId: RoleId): SpaceEventOutcome {
+        override suspend fun deleteRole(spaceId: SpaceId, roleId: RoleId): Outcome<SpaceEventRefusal> {
             calls += "delete"
             deletedRoles += roleId
             return roleOutcome
         }
 
-        var roomOutcome: SpaceEventOutcome = SpaceEventOutcome.Published
+        var roomOutcome: Outcome<SpaceEventRefusal> = Outcome.Published
         val roomMetadataSets = mutableListOf<Pair<RoomId, Map<String, String?>>>()
         val roomArchives = mutableListOf<Pair<RoomId, Boolean>>()
 
-        override suspend fun setRoomArchived(spaceId: SpaceId, roomId: RoomId, archived: Boolean): SpaceEventOutcome {
+        override suspend fun setRoomArchived(
+            spaceId: SpaceId,
+            roomId: RoomId,
+            archived: Boolean
+        ): Outcome<SpaceEventRefusal> {
             roomArchives += roomId to archived
             return roomOutcome
         }
 
         val policies = mutableListOf<JoinPolicy>()
 
-        override suspend fun setJoinPolicy(spaceId: SpaceId, policy: JoinPolicy): SpaceEventOutcome {
+        override suspend fun setJoinPolicy(spaceId: SpaceId, policy: JoinPolicy): Outcome<SpaceEventRefusal> {
             calls += "policy"
             policies += policy
             return policyOutcome
         }
 
-        var policyOutcome: SpaceEventOutcome = SpaceEventOutcome.Published
-        override suspend fun setSpaceMetadata(spaceId: SpaceId, fields: Map<String, String?>): SpaceEventOutcome {
+        var policyOutcome: Outcome<SpaceEventRefusal> = Outcome.Published
+        override suspend fun setSpaceMetadata(
+            spaceId: SpaceId,
+            fields: Map<String, String?>
+        ): Outcome<SpaceEventRefusal> {
             calls += "space"
             metadataSets += fields
             metadataGate?.await()
@@ -246,12 +269,12 @@ class SpacesControllerTest {
         }
 
         val mediaSets = mutableListOf<Map<String, ProfileImageChange>>()
-        var mediaOutcome: SpaceEventOutcome = SpaceEventOutcome.Published
+        var mediaOutcome: Outcome<SpaceEventRefusal> = Outcome.Published
 
         override suspend fun setSpaceMedia(
             spaceId: SpaceId,
             changes: Map<String, ProfileImageChange>
-        ): SpaceEventOutcome {
+        ): Outcome<SpaceEventRefusal> {
             calls += "media"
             mediaSets += changes
             return mediaOutcome
@@ -261,38 +284,39 @@ class SpacesControllerTest {
             spaceId: SpaceId,
             roomId: RoomId,
             fields: Map<String, String?>,
-        ): SpaceEventOutcome {
+        ): Outcome<SpaceEventRefusal> {
             roomMetadataSets += roomId to fields
             return roomOutcome
         }
 
         /** What each membership call was asked, as "name:account" (or "name"), in order. */
         val memberCalls = mutableListOf<String>()
-        var memberOutcome: SpaceEventOutcome = SpaceEventOutcome.Published
+        var memberOutcome: Outcome<SpaceEventRefusal> = Outcome.Published
         val leaves = mutableListOf<AccountId?>()
 
-        override suspend fun archiveSpace(spaceId: SpaceId): SpaceEventOutcome = recorded("archive")
-        override suspend fun unarchiveSpace(spaceId: SpaceId): SpaceEventOutcome = recorded("unarchive")
+        override suspend fun archiveSpace(spaceId: SpaceId): Outcome<SpaceEventRefusal> = recorded("archive")
+        override suspend fun unarchiveSpace(spaceId: SpaceId): Outcome<SpaceEventRefusal> = recorded("unarchive")
 
-        private fun recorded(call: String, target: AccountId? = null): SpaceEventOutcome {
+        private fun recorded(call: String, target: AccountId? = null): Outcome<SpaceEventRefusal> {
             memberCalls += if (target == null) call else "$call:${target.id}"
             return memberOutcome
         }
-        var inviteOutcome: SpaceEventOutcome = SpaceEventOutcome.Published
+
+        var inviteOutcome: Outcome<SpaceEventRefusal> = Outcome.Published
         val invited = mutableListOf<AccountId>()
         val shared = mutableListOf<AccountId>()
 
-        override suspend fun invite(spaceId: SpaceId, target: AccountId): SpaceEventOutcome {
+        override suspend fun invite(spaceId: SpaceId, target: AccountId): Outcome<SpaceEventRefusal> {
             invited += target
             return inviteOutcome
         }
 
-        override suspend fun shareOffer(spaceId: SpaceId, target: AccountId): SpaceEventOutcome {
+        override suspend fun shareOffer(spaceId: SpaceId, target: AccountId): Outcome<SpaceEventRefusal> {
             shared += target
             return inviteOutcome
         }
 
-        override suspend fun leave(spaceId: SpaceId, successor: AccountId?): SpaceEventOutcome {
+        override suspend fun leave(spaceId: SpaceId, successor: AccountId?): Outcome<SpaceEventRefusal> {
             leaves += successor
             return memberOutcome
         }
@@ -585,7 +609,7 @@ class SpacesControllerTest {
     @Test
     fun acceptOffer_refused_toastsTheRefusalText() = runTest {
         val spaces = fakeSpaces(emptyList(), listOf(offer()))
-        spaces.acceptOutcome = SpaceEventOutcome.Refused(SpaceEventRefusal.OfferNotFound)
+        spaces.acceptOutcome = Outcome.Refused(SpaceEventRefusal.OfferNotFound)
         val h = harness(spaces, emptyList())
 
         h.controller.acceptOffer(offer())
@@ -717,7 +741,7 @@ class SpacesControllerTest {
         order: String?,
         bits: Map<RoomId, Set<AccessBit>> = emptyMap(),
         id: RoleId = RoleId(Uuid.random()),
-    ) = SpaceRoleView(id, if (order == null) emptyMap() else mapOf(SpaceRoles.ORDER to order), bits)
+    ) = SpaceRoleView(id, if (order == null) emptyMap() else mapOf(SpaceMetadataKeys.ORDER to order), bits)
 
     private val all = setOf(AccessBit.READ, AccessBit.WRITE, AccessBit.REACT, AccessBit.PIN)
 
@@ -810,7 +834,7 @@ class SpacesControllerTest {
     @Test
     fun saveSpace_pictureRefused_stopsWithTheRestOfTheDraftStillToWrite() = runTest {
         val spaces = fakeSpaces(emptyList())
-        spaces.mediaOutcome = SpaceEventOutcome.Refused(SpaceEventRefusal.ImageTooLarge)
+        spaces.mediaOutcome = Outcome.Refused(SpaceEventRefusal.Image(ImageRefusal.TooLarge))
         val h = harness(spaces, emptyList())
         val replace = ProfileImageChange.Replace(picture())
         val draft = SpaceDraft.of(rolesDetails()).withName("Chess").withMedia(SpaceMediaKeys.ICON, replace)
@@ -825,7 +849,7 @@ class SpacesControllerTest {
     @Test
     fun saveSpace_laterWriteStops_doesNotWriteTheWrittenPicturesAgain() = runTest {
         val spaces = fakeSpaces(emptyList())
-        spaces.roleOutcome = SpaceEventOutcome.Refused(SpaceEventRefusal.NotAdmin)
+        spaces.roleOutcome = Outcome.Refused(SpaceEventRefusal.NotAdmin)
         val h = harness(spaces, emptyList())
         val role = customRole("1")
         val draft = SpaceDraft.of(rolesDetails(role))
@@ -923,8 +947,8 @@ class SpacesControllerTest {
         assertTrue(saved)
         val fields = spaces.createdRoles.single()
         assertEquals("Mods", fields[SpaceMetadataKeys.NAME])
-        assertEquals("#3498DB", fields[SpaceRoles.COLOUR])
-        assertTrue(fields.getValue(SpaceRoles.ORDER) < "V")
+        assertEquals("#3498DB", fields[SpaceMetadataKeys.COLOUR])
+        assertTrue(fields.getValue(SpaceMetadataKeys.ORDER) < "V")
         assertEquals(listOf(Triple(textRoom, real, setOf(AccessBit.READ))), spaces.accessSets)
         assertEquals(listOf(bob to real), spaces.assigned)
         assertTrue(spaces.roleMetadataSets.isEmpty())
@@ -942,8 +966,8 @@ class SpacesControllerTest {
 
         val expected = mapOf<String, String?>(
             SpaceMetadataKeys.NAME to "Mods",
-            SpaceRoles.COLOUR to "#E74C3C",
-            SpaceRoles.HOIST to "true",
+            SpaceMetadataKeys.COLOUR to "#E74C3C",
+            SpaceMetadataKeys.HOIST to "true",
         )
         assertEquals(listOf(mods.roleId to expected), spaces.roleMetadataSets)
     }
@@ -960,7 +984,7 @@ class SpacesControllerTest {
         save(h, draft)
 
         val (written, fields) = spaces.roleMetadataSets.single()
-        val key = fields.getValue(SpaceRoles.ORDER)!!
+        val key = fields.getValue(SpaceMetadataKeys.ORDER)!!
         assertEquals(top.roleId, written)
         assertTrue("3" < key && key < "5")
     }
@@ -1028,7 +1052,7 @@ class SpacesControllerTest {
     @Test
     fun saveSpace_refusedWrite_stopsAndToastsTheRefusalText() = runTest {
         val spaces = fakeSpaces(emptyList())
-        spaces.roleOutcome = SpaceEventOutcome.Refused(SpaceEventRefusal.NotAdmin)
+        spaces.roleOutcome = Outcome.Refused(SpaceEventRefusal.NotAdmin)
         val h = harness(spaces, emptyList())
         val mods = customRole("1")
         val draft = SpaceDraft.of(rolesDetails(mods)).coloured(mods.roleId, "#E74C3C")
@@ -1044,7 +1068,7 @@ class SpacesControllerTest {
     @Test
     fun saveSpace_refusedSpaceUpdate_writesNothingElse() = runTest {
         val spaces = fakeSpaces(emptyList())
-        spaces.metadataOutcome = SpaceEventOutcome.Refused(SpaceEventRefusal.InvalidName)
+        spaces.metadataOutcome = Outcome.Refused(SpaceEventRefusal.InvalidName)
         val h = harness(spaces, emptyList())
         val mods = customRole("1")
         val draft = SpaceDraft.of(rolesDetails(mods)).withName("x").coloured(mods.roleId, "#E74C3C")
@@ -1077,14 +1101,14 @@ class SpacesControllerTest {
         val spaces = fakeSpaces(emptyList())
         val real = RoleId(Uuid.random())
         spaces.createRoleResult = CreateResult.Created(real)
-        spaces.roleOutcome = SpaceEventOutcome.Refused(SpaceEventRefusal.NotAdmin)
+        spaces.roleOutcome = Outcome.Refused(SpaceEventRefusal.NotAdmin)
         val h = harness(spaces, emptyList())
         val temporary = RoleId(Uuid.random())
         val draft = SpaceDraft.of(rolesDetails()).withName("Chess").withNewRole(temporary, "Mods")
             .withBit(temporary, textRoom, AccessBit.READ, true).withHolder(temporary, bob, true)
 
         val rebased = assertNotNull(saveOrStop(h, draft))
-        spaces.roleOutcome = SpaceEventOutcome.Published
+        spaces.roleOutcome = Outcome.Published
         spaces.calls.clear()
         val saved = save(h, rebased)
 
@@ -1098,7 +1122,7 @@ class SpacesControllerTest {
     @Test
     fun saveSpace_stoppedPartWay_rebasedDraftStaysDirtyWithOnlyTheUnwrittenChanges() = runTest {
         val spaces = fakeSpaces(emptyList())
-        spaces.roleOutcome = SpaceEventOutcome.Refused(SpaceEventRefusal.NotAdmin)
+        spaces.roleOutcome = Outcome.Refused(SpaceEventRefusal.NotAdmin)
         val h = harness(spaces, emptyList())
         val mods = customRole("1")
         val draft = SpaceDraft.of(rolesDetails(mods)).withName("Chess").coloured(mods.roleId, "#E74C3C")
@@ -1107,7 +1131,7 @@ class SpacesControllerTest {
 
         val diff = rebased.diff()
         assertTrue(diff.space.isEmpty())
-        assertEquals(listOf(RoleUpdate(mods.roleId, mapOf(SpaceRoles.COLOUR to "#E74C3C"))), diff.updated)
+        assertEquals(listOf(RoleUpdate(mods.roleId, mapOf(SpaceMetadataKeys.COLOUR to "#E74C3C"))), diff.updated)
     }
 
     @Test
@@ -1234,7 +1258,7 @@ class SpacesControllerTest {
     @Test
     fun invite_refused_toastsTheRefusalTextOnly() = runTest {
         val spaces = fakeSpaces(emptyList())
-        spaces.inviteOutcome = SpaceEventOutcome.Refused(SpaceEventRefusal.TargetNotEligible)
+        spaces.inviteOutcome = Outcome.Refused(SpaceEventRefusal.TargetNotEligible)
         val h = harness(spaces, emptyList())
 
         h.controller.invite(item(), setOf(bob)) { }
@@ -1296,7 +1320,7 @@ class SpacesControllerTest {
     fun placeRoom_refused_toastsTheRefusalAndStopsTheWrites() = runTest {
         val rooms = treeRooms()
         val spaces = fakeSpaces(rooms)
-        spaces.roomOutcome = SpaceEventOutcome.Refused(SpaceEventRefusal.NotAdmin)
+        spaces.roomOutcome = Outcome.Refused(SpaceEventRefusal.NotAdmin)
         val h = harness(spaces, rooms)
         awaitSpaces(h.controller)
         var settled = false
@@ -1331,7 +1355,7 @@ class SpacesControllerTest {
     fun moveRoomToCategory_refused_doesNotReportDone() = runTest {
         val rooms = treeRooms()
         val spaces = fakeSpaces(rooms)
-        spaces.roomOutcome = SpaceEventOutcome.Refused(SpaceEventRefusal.NotAdmin)
+        spaces.roomOutcome = Outcome.Refused(SpaceEventRefusal.NotAdmin)
         val h = harness(spaces, rooms)
         awaitSpaces(h.controller)
         var done = false
@@ -1373,7 +1397,7 @@ class SpacesControllerTest {
     fun setRoomArchived_refused_toastsTheRefusal() = runTest {
         val rooms = treeRooms()
         val spaces = fakeSpaces(rooms)
-        spaces.roomOutcome = SpaceEventOutcome.Refused(SpaceEventRefusal.NotAdmin)
+        spaces.roomOutcome = Outcome.Refused(SpaceEventRefusal.NotAdmin)
         val h = harness(spaces, rooms)
 
         h.controller.setRoomArchived(spaceId, textRoom, archived = false)
@@ -1436,7 +1460,7 @@ class SpacesControllerTest {
     @Test
     fun manageMember_refused_toastsTheRefusalText() = runTest {
         val spaces = fakeSpaces(emptyList())
-        spaces.memberOutcome = SpaceEventOutcome.Refused(SpaceEventRefusal.OwnerIrrevocable)
+        spaces.memberOutcome = Outcome.Refused(SpaceEventRefusal.OwnerIrrevocable)
         val h = harness(spaces, emptyList())
 
         h.controller.manageMember(spaceId, bob, MemberAction.KICK)
@@ -1451,7 +1475,7 @@ class SpacesControllerTest {
     @Test
     fun manageMember_refusedResend_doesNotToastSuccess() = runTest {
         val spaces = fakeSpaces(emptyList())
-        spaces.inviteOutcome = SpaceEventOutcome.Refused(SpaceEventRefusal.TargetNotEligible)
+        spaces.inviteOutcome = Outcome.Refused(SpaceEventRefusal.TargetNotEligible)
         val h = harness(spaces, emptyList())
 
         h.controller.manageMember(spaceId, bob, MemberAction.RESEND_OFFER)
@@ -1476,7 +1500,7 @@ class SpacesControllerTest {
     @Test
     fun setSpaceArchived_refused_toastsTheRefusalText() = runTest {
         val spaces = fakeSpaces(emptyList())
-        spaces.memberOutcome = SpaceEventOutcome.Refused(SpaceEventRefusal.NotOwner)
+        spaces.memberOutcome = Outcome.Refused(SpaceEventRefusal.NotOwner)
         val h = harness(spaces, emptyList())
 
         h.controller.setSpaceArchived(spaceId, true)
@@ -1512,7 +1536,7 @@ class SpacesControllerTest {
     @Test
     fun leaveSpace_refusedWithoutASuccessor_toastsAndDoesNotReportLeft() = runTest {
         val spaces = fakeSpaces(emptyList())
-        spaces.memberOutcome = SpaceEventOutcome.Refused(SpaceEventRefusal.InvalidSuccessor)
+        spaces.memberOutcome = Outcome.Refused(SpaceEventRefusal.InvalidSuccessor)
         val h = harness(spaces, emptyList())
         var left = false
 
@@ -1550,7 +1574,7 @@ class SpacesControllerTest {
     @Test
     fun saveSpace_refusedJoinPolicy_stopsWithItStillToWrite() = runTest {
         val spaces = fakeSpaces(emptyList())
-        spaces.policyOutcome = SpaceEventOutcome.Refused(SpaceEventRefusal.NotAdmin)
+        spaces.policyOutcome = Outcome.Refused(SpaceEventRefusal.NotAdmin)
         val h = harness(spaces, emptyList())
         val draft = SpaceDraft.of(rolesDetails()).withName("Chess").withJoinPolicy(JoinPolicy.CLOSED)
 

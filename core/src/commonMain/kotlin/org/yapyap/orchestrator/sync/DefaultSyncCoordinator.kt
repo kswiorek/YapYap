@@ -1,6 +1,5 @@
 package org.yapyap.orchestrator.sync
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
@@ -11,9 +10,11 @@ import kotlinx.coroutines.sync.withLock
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.logging.guarded
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.IngestResult
 import org.yapyap.orchestrator.fold.global.IdentityStateChange
+import org.yapyap.orchestrator.fold.room.PublishedJoin
 import org.yapyap.orchestrator.fold.room.RoomStateChange
 import org.yapyap.orchestrator.pipeline.InboundMessagePipeline
 import org.yapyap.orchestrator.store.MessageRepository
@@ -51,6 +52,8 @@ internal class DefaultSyncCoordinator(
     private val messageCarrier: MessageCarrier,
     /** Room-fold commits: every change re-appends the room's members to its live rows. */
     private val roomChanges: Flow<RoomStateChange>,
+    /** Joins the local account published: their parents are asked of the join's candidates (they skip the pipeline). */
+    private val publishedJoins: Flow<PublishedJoin>,
     /** Global-fold commits: any identity change re-appends the global members to GLOBAL's rows. */
     private val identityChanges: Flow<IdentityStateChange>,
     private val clock: Clock = Clock.System,
@@ -84,20 +87,25 @@ internal class DefaultSyncCoordinator(
                 ping.roomFrontiers.forEach { (roomId, tips) ->
                     // One room failing must not end this collector: every later ping's
                     // frontiers would go unsynced until restart.
-                    try {
-                        requestFrontierSync(roomId, tips, ping.senderAccount)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        AppLog.error(
-                            component = LogComponent.ORCHESTRATOR,
-                            event = LogEvent.SYNC_PROCESS_FAILED,
-                            message = "Frontier sync request from ping failed",
-                            throwable = e,
-                            fields = mapOf("roomId" to roomId, "senderAccount" to ping.senderAccount),
-                        )
-                    }
+                    guarded(
+                        component = LogComponent.ORCHESTRATOR,
+                        event = LogEvent.SYNC_PROCESS_FAILED,
+                        message = "Frontier sync request from ping failed",
+                        fields = mapOf("roomId" to roomId, "senderAccount" to ping.senderAccount),
+                    ) { requestFrontierSync(roomId, tips, ping.senderAccount) }
                 }
+            }
+        }
+        // A published join is stored without passing the pipeline, so nothing else files rows for the parents it cites
+        // that this device lacks: ask its candidates, who got the join pushed, as the backup of their history push.
+        jobs += scope.launch {
+            publishedJoins.collect { join ->
+                guarded(
+                    component = LogComponent.ORCHESTRATOR,
+                    event = LogEvent.SYNC_PROCESS_FAILED,
+                    message = "Frontier sync request for a published join failed",
+                    fields = mapOf("roomId" to join.roomId),
+                ) { requestFrontierSync(join.roomId, join.parents, senderAccount = null, candidates = join.candidates) }
             }
         }
         // Candidate freshness (docs/room events.md §6): rows freeze their candidates at mint

@@ -47,6 +47,7 @@ import org.yapyap.orchestrator.store.StoredMessage
 import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccessBits
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.MAX_WIRE_ID_LIST
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoleId
 import org.yapyap.protocol.RoomId
@@ -136,6 +137,13 @@ internal interface RoomEventProjector {
     val stateChanges: Flow<RoomStateChange>
 
     /**
+     * The joins [publishMemberJoin] stored, emitted once each after the node is stored and pushed. A join skips the
+     * inbound pipeline, so its missing parents file no sync rows by themselves; the sync coordinator collects this
+     * flow to ask for them (the projector cannot call it: sync is built from [stateChanges]).
+     */
+    val publishedJoins: Flow<PublishedJoin>
+
+    /**
      * Starts the boot sweep + collectors. [onBootProgress] reports the boot sweep
      * as (roomsDone, roomsTotal); later triggers don't report.
      */
@@ -188,8 +196,9 @@ internal interface RoomEventProjector {
     /**
      * The local account joins the space room [roomId] (a linked room or a control room) having seen [parents], which
      * this device need not hold. The node is pushed to every device of each of [candidates] (the joiner has no member
-     * list yet) as well as the folded members. The node is stored without passing the inbound pipeline, so its
-     * missing parents file no sync rows here: callers go through [org.yapyap.orchestrator.space.joinRoom].
+     * list yet) as well as the folded members, at most [MAX_WIRE_ID_LIST] of them. Pushing the room's history back
+     * to the joiner is primary; the node is stored without passing the inbound pipeline, so the missing parents are
+     * announced on [publishedJoins], where the sync coordinator asks the candidates for them as the backup.
      */
     suspend fun publishMemberJoin(roomId: RoomId, parents: List<MessageId>, candidates: Set<AccountId>): MessageId
 
@@ -242,6 +251,9 @@ internal class DefaultRoomEventProjector(
 
     private val changeStream = MutableSharedFlow<RoomStateChange>(extraBufferCapacity = 64)
     override val stateChanges: Flow<RoomStateChange> = changeStream.asSharedFlow()
+
+    private val joinStream = MutableSharedFlow<PublishedJoin>(extraBufferCapacity = 64)
+    override val publishedJoins: Flow<PublishedJoin> = joinStream.asSharedFlow()
 
     /** Per-room fold serialization (§5): one room's fold never blocks another's. */
     private val mapMutex = Mutex()
@@ -392,15 +404,17 @@ internal class DefaultRoomEventProjector(
         parents: List<MessageId>,
         candidates: Set<AccountId>,
     ): MessageId {
+        val asked = candidates.take(MAX_WIRE_ID_LIST).toSet()
         val node = dagEngine.appendJoin(roomId, parents)
         // An orphan joiner has no genesis to fold yet: the commit is a no-op until the history arrives.
         foldAndCommit(roomId, "publish")
-        broadcast(roomId, listOf(node), courtesies = candidates.map { it to node })
+        broadcast(roomId, listOf(node), courtesies = asked.map { it to node })
+        joinStream.emit(PublishedJoin(roomId, parents, asked))
         AppLog.info(
             component = LogComponent.ORCHESTRATOR,
             event = LogEvent.MESSAGE_APPENDED,
             message = "Room MemberJoin published",
-            fields = mapOf("roomId" to roomId, "candidates" to candidates.size, "parents" to parents.size),
+            fields = mapOf("roomId" to roomId, "candidates" to asked.size, "parents" to parents.size),
         )
         return node.messageId
     }
