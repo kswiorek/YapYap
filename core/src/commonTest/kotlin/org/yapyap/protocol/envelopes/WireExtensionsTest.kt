@@ -207,4 +207,35 @@ class WireExtensionsTest {
     fun pixelSize_zeroEdge_isRejected() {
         assertFailsWith<IllegalArgumentException> { DagPayload.PixelSize(0, 10) }
     }
+
+    @Test
+    fun writeTrailing_noEntries_writesNothing() {
+        val writer = ByteWriter(8)
+
+        WireExtensions.writeTrailing(writer, emptyList(), emptyList())
+
+        assertEquals(0, writer.toByteArray().size)
+    }
+
+    @Test
+    fun writeTrailing_withEntries_writesTheBlockAndReadTrailingReturnsThem() {
+        val entries = listOf(WireExtension(1, byteArrayOf(5)), WireExtension(9, byteArrayOf()))
+        val writer = ByteWriter(16)
+
+        WireExtensions.writeTrailing(writer, emptyList(), entries)
+
+        assertEquals(entries, WireExtensions.readTrailing(ByteReader(writer.toByteArray())))
+    }
+
+    @Test
+    fun readTrailing_exhaustedReader_returnsEmpty() {
+        assertEquals(emptyList(), WireExtensions.readTrailing(ByteReader(ByteArray(0))))
+    }
+
+    @Test
+    fun readTrailing_presentEmptyBlock_fails() {
+        assertFailsWith<IllegalArgumentException> {
+            WireExtensions.readTrailing(ByteReader(byteArrayOf(0, 0)))
+        }
+    }
 }

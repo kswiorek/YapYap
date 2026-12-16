@@ -199,7 +199,9 @@ dependencies, consistent reviews, testing standards, feature flags, changelog up
 
 Naming consistency, automatic formatting, descriptive names, focused functions, uniform indentation, no dead code, no
 backward compatibility unless required, DRY, no star imports in Kotlin (explicit per-key imports; enforced via
-.editorconfig), stores named for their type / live components for their concern (same port, same field name; names
+.editorconfig), no extension functions/properties on types we control (members or plain functions instead;
+extensions only on stdlib/Compose/third-party types), stores named for their type / live components for their concern
+(same port, same field name; names
 state their axis — Large/Small, Push/Pull, no "fetch").
 
 #### Commenting (`standards/global/commenting.md`)
@@ -431,7 +433,9 @@ overrides them.**
 **Last Generated**: 2026-11-25 — standards-discover Phase 8 (153 standards applied from discovery findings in
 config/code/docs/external analysis; three new categories added — architecture/, protocol/, build/; web-only baseline
 files backend/api.md and frontend/css.md pruned; INDEX regenerated)
-**Last Updated**: 2026-12-14 — the Tor gaps found in android-finish Phases A and B backlogged (roadmap technical
+**Last Updated**: 2026-12-16 — master (spaces) merged into the mobile branch: the spaces GUI on the phone layout
+(dialogs on `YapModal`, `NavPanel` and the account picker sized by the width class, spaces in the Compact drawer).
+2026-12-14 — the Tor gaps found in android-finish Phases A and B backlogged (roadmap technical
 debt: a send waiting on a dial, a dead stream kept as the session link, a stale onion descriptor).
 2026-12-14 — android-finish Phase B: WebRTC signals name their session, so a peer's restart no
 longer leaves a half-open link (roadmap debt item closed; webrtc-health §1, transport, envelope-redesign).
@@ -456,4 +460,6 @@ relaying (vision, roadmap); per-device-type defaults in `wiring/runtimeDefaultsF
 boundary, tech-stack); the node service and Android resources in `composeApp` (architecture). Phase 2: the core runs on
 Android (SQLCipher for Android, `jvmCommonMain`, device tests); `FileAppLogger` (logging); platform naming and the
 per-platform factory constructor (composition root)
+2026-12-11 — coding-style standard gains "No extension functions on types we control" (owner
+decision after spaces Module B)
 **Maintained by**: Documentation Manager skill

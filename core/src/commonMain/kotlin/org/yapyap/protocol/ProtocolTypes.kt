@@ -33,6 +33,49 @@ public value class RoomId(public val value: Uuid) {
     }
 }
 
+/** A space is identified by its control room: the space's id is that room's [roomId]. */
+@JvmInline
+public value class SpaceId(public val roomId: RoomId)
+
+/** A role inside a space; the default role's id is derived from the space (see `SpaceIds`). */
+@JvmInline
+public value class RoleId(public val value: Uuid)
+
+/** Whether an account can join a space without an invitation. */
+public enum class JoinPolicy {
+    OPEN,
+    CLOSED,
+}
+
+/**
+ * One access right of a room, by its bit index in the wire bit string. [READ] is membership itself; in
+ * voice rooms LISTEN is [READ] and SPEAK is [WRITE]. Storage columns hold the [mask].
+ */
+public enum class AccessBit(public val index: Int) {
+    READ(0),
+    WRITE(1),
+    REACT(2),
+    PIN(3);
+
+    internal val mask: Int get() = 1 shl index
+
+    public companion object {
+        /**
+         * The bits granted beyond [READ]: what default bits, extra bits, role access and the archive act on. They only
+         * mean something where the member sees the room; the core has no See gate, membership is the gate.
+         */
+        public val GRANTABLE: Set<AccessBit> = setOf(WRITE, REACT, PIN)
+
+        /**
+         * The storage mask of [bits]. Storage columns are `Int`, so every index stays below 31; storage only holds
+         * known [AccessBit] values, unknown wire bits never reach it.
+         */
+        internal fun maskOf(bits: Set<AccessBit>): Int = bits.fold(0) { acc, bit -> acc or bit.mask }
+
+        internal fun setOf(mask: Int): Set<AccessBit> = entries.filterTo(LinkedHashSet()) { mask and it.mask != 0 }
+    }
+}
+
 /** A DAG message, content-addressed by its author at creation and the same on every device. */
 @JvmInline
 public value class MessageId(public val value: Uuid) : Comparable<MessageId> {
@@ -107,17 +150,30 @@ public enum class RoomType(public val wireValue: Byte) {
     VOICE_CHANNEL(1),
     GLOBAL_CONTROL(2),
 
+    /** The control room of a space: its membership, roles and room links; never listed as a chat. */
+    SPACE_CONTROL(4),
+
     /**
      * Local-only provisional marker for rooms we hold messages for but whose
      * genesis has not folded yet. Never on the wire (`RoomCreated` rejects it);
      * the room projector overwrites it on genesis commit; the GUI filters it.
      */
-    UNKNOWN(3);
+    UNKNOWN(-1),
+
+    /**
+     * Local-only: a genesis named a room type this version does not know (docs/spaces/spaces.md §C.10, R19).
+     * The room folds normally; the GUI hides it behind an "update to open" entry and calls are refused there.
+     * Never written: this device builds no room of this type.
+     */
+    UNSUPPORTED(-2);
 
     internal companion object {
+        /**
+         * Decodes a room type; a value this version does not know is [UNSUPPORTED], never a failure. The
+         * local-only values have negative wire values, never written and never matched here.
+         */
         fun fromWireValue(value: Byte): RoomType =
-            entries.firstOrNull { it.wireValue == value }
-                ?: error("Unsupported room type wire value: $value")
+            entries.firstOrNull { it.wireValue >= 0 && it.wireValue == value } ?: UNSUPPORTED
     }
 }
 
@@ -128,7 +184,10 @@ public enum class RoomType(public val wireValue: Byte) {
  */
 public enum class MessagePayloadFamily(public val wireValue: Byte) {
     DAG(1),
-    SYNC(2);
+    SYNC(2),
+
+    /** A space offer: a hint to a prospective member where a space's history can be fetched. */
+    SPACE_OFFER(3);
 
     internal companion object {
         fun fromWireValue(value: Byte): MessagePayloadFamily =
@@ -142,12 +201,27 @@ public enum class DagPayloadType(public val wireValue: Byte) {
     TEXT(1),
     GLOBAL_EVENT(2),
     ROOM_EVENT(3),
-    CALL(4);
+    CALL(4),
+
+    /** One account's reaction (a key such as an emoji) added to or removed from a message. */
+    REACTION(5),
+
+    /** An admin's pin or unpin of a message in its room. */
+    PIN(6),
+
+    /**
+     * Local-only: a type byte this version does not know (docs/spaces/spaces.md §C.10, R16). Such a node decodes to
+     * [org.yapyap.protocol.envelopes.DagPayload.Opaque], whose received bytes keep the real type byte. Never written.
+     */
+    UNSUPPORTED(-1);
 
     internal companion object {
+        /**
+         * Decodes a node's type byte; one this version does not know is [UNSUPPORTED], so the node is still
+         * stored. The local-only value has a negative wire value, never written and never matched here.
+         */
         fun fromWireValue(value: Byte): DagPayloadType =
-            entries.firstOrNull { it.wireValue == value }
-                ?: error("Unsupported DAG payload type wire value: $value")
+            entries.firstOrNull { it.wireValue >= 0 && it.wireValue == value } ?: UNSUPPORTED
     }
 }
 
@@ -165,10 +239,26 @@ public enum class SyncPayloadType(public val wireValue: Byte) {
     }
 }
 
+/** The space-offer types — the second byte of a [MessagePayloadFamily.SPACE_OFFER] payload. */
+internal enum class SpaceOfferPayloadType(val wireValue: Byte) {
+    OFFER(1);
+
+    companion object {
+        /** The type for [value], or null for one this version does not know (acknowledged and dropped, R19). */
+        fun fromWireValue(value: Byte): SpaceOfferPayloadType? =
+            entries.firstOrNull { it.wireValue == value }
+    }
+}
+
 public data class AccountId(
     val id: String,
 ) {
     init {
         require(id.isNotBlank()) { "AccountId cannot be blank" }
     }
+
+    /**
+     * Placeholder display name until the first GLOBAL fold commit overwrites it (recovery from a `YYR2` code).
+     */
+    internal fun shortForm(): String = id.take(8)
 }

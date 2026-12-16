@@ -27,37 +27,34 @@ import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.crypto.signature.SignatureProvider
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.DefaultDagEngine
+import org.yapyap.orchestrator.dag.MessageAuthorization
 import org.yapyap.orchestrator.dag.MessageDraft
 import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.orchestrator.file.OutgoingAttachments
 import org.yapyap.orchestrator.file.PrepareResult
+import org.yapyap.orchestrator.fold.room.RoomStateChange
 import org.yapyap.orchestrator.pipeline.DefaultInboundMessagePipeline
 import org.yapyap.orchestrator.runtime.message.DefaultMessagingService
 import org.yapyap.orchestrator.runtime.message.FanoutReport
 import org.yapyap.orchestrator.runtime.message.IncomingMessageEvent
+import org.yapyap.orchestrator.runtime.message.MarkResult
 import org.yapyap.orchestrator.runtime.message.Message
 import org.yapyap.orchestrator.runtime.message.MessageAttachment
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.orchestrator.runtime.message.MessageSearchHit
 import org.yapyap.orchestrator.runtime.message.OutgoingSendState
 import org.yapyap.orchestrator.runtime.message.PickedFile
+import org.yapyap.orchestrator.runtime.message.ReactionSummary
 import org.yapyap.orchestrator.runtime.message.RoomMessageWindow
 import org.yapyap.orchestrator.runtime.message.SearchTerms
 import org.yapyap.orchestrator.runtime.message.SendMessageResult
 import org.yapyap.orchestrator.runtime.message.SendRefusal
-import org.yapyap.orchestrator.runtime.message.ThreadSummary
-import org.yapyap.orchestrator.store.AttachmentOrigin
 import org.yapyap.orchestrator.store.CausalHoldRepository
 import org.yapyap.orchestrator.store.Gap
-import org.yapyap.orchestrator.store.MessageCursor
-import org.yapyap.orchestrator.store.MessageProjection
-import org.yapyap.orchestrator.store.MessageRepository
-import org.yapyap.orchestrator.store.MessageSearchQuery
-import org.yapyap.orchestrator.store.Room
 import org.yapyap.orchestrator.store.RoomMember
-import org.yapyap.orchestrator.store.RoomRepository
-import org.yapyap.orchestrator.store.StoredMessage
+import org.yapyap.orchestrator.store.RoomSettings
+import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.IdentityStatus
@@ -72,7 +69,9 @@ import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.CallChange
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.MarkOp
 import org.yapyap.protocol.envelopes.RoomEventPayload
+import org.yapyap.protocol.envelopes.encodeNode
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.SignedPreKeyId
@@ -82,8 +81,11 @@ import org.yapyap.routing.router.DeviceRouteStore
 import org.yapyap.routing.router.MessageCarrier
 import org.yapyap.routing.router.TypingIndicatorEvent
 import org.yapyap.testfixtures.FakeClock
+import org.yapyap.testfixtures.FakeMessageRepository
+import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.InMemoryMessageDeliveryRepository
 import org.yapyap.testfixtures.NoopMessageCarrier
+import org.yapyap.testfixtures.NoopRoomEventProjector
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -94,6 +96,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -113,6 +116,7 @@ class DefaultMessagingServiceTest {
     private lateinit var clock: FakeClock
     private lateinit var router: RecordingRouter
     private lateinit var roomMembershipRepo: FakeRoomRepository
+    private lateinit var roomEvents: RecordingRoomEventProjector
 
     private val localAccount = AccountId("msg-local-account")
     private val remoteAccount = AccountId("msg-remote-account")
@@ -125,7 +129,8 @@ class DefaultMessagingServiceTest {
         identityResolver = FakeIdentityResolver(localAccount)
         clock = FakeClock(epochSeconds(1_000_000L))
         router = RecordingRouter()
-        roomMembershipRepo = FakeRoomRepository(mutableMapOf(roomId to listOf(localAccount, remoteAccount)))
+        roomEvents = RecordingRoomEventProjector()
+        roomMembershipRepo = FakeRoomRepository(mapOf(roomId to listOf(localAccount, remoteAccount)))
         messageRepo.roomRepository = roomMembershipRepo
         dagEngine = DefaultDagEngine(
             messageRepository = messageRepo,
@@ -172,6 +177,7 @@ class DefaultMessagingServiceTest {
             orchestratorConfig = MutableStateFlow(OrchestratorConfig()),
             outgoingAttachments = outgoingAttachments,
             localCallNodes = localCallNodes,
+            roomEvents = roomEvents,
         )
     }
 
@@ -933,8 +939,20 @@ class DefaultMessagingServiceTest {
         }
 
     @Test
-    fun sendTextMessage_toEmptyRoom_returnsSuccessWithZeroPeers() = runTest(UnconfinedTestDispatcher()) {
-        roomMembershipRepo.members[roomId] = emptyList()
+    fun sendTextMessage_toRoomOfOnlyTheLocalAccount_returnsSuccessWithZeroPeers() =
+        runTest(UnconfinedTestDispatcher()) {
+            roomMembershipRepo.commitFold(
+                roomId, "", RoomType.TEXT_CHANNEL, null, RoomSettings.STANDALONE,
+                listOf(
+                    RoomMember(
+                        localAccount,
+                        RoomMemberRole.MEMBER,
+                        RoomMemberStatus.ACTIVE,
+                        accessBits = setOf(AccessBit.READ, AccessBit.WRITE)
+                    )
+                ),
+                emptyMap(),
+            )
         val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
         val service = newService(pipeline)
         startStack(this, pipeline, service)
@@ -943,7 +961,7 @@ class DefaultMessagingServiceTest {
 
         val sent = assertIs<SendMessageResult.Sent>(result)
         assertEquals(FanoutReport(membersTotal = 0, membersQueued = 0, membersPullOnly = 0), sent.fanout)
-        assertEquals(0, router.sentTargets.size)
+            assertEquals(listOf(localAccount), router.sentTargets.toList())
     }
 
     @Test
@@ -1503,12 +1521,13 @@ class DefaultMessagingServiceTest {
         tick: Long,
         state: VerificationState = VerificationState.VERIFIED,
         threadRoot: MessageId? = null,
+        prevIds: List<MessageId> = emptyList(),
     ): DagPayload.Text {
         val msg = DagPayload.Text(
             messageId = MessageId(Uuid.random()),
             roomId = roomId,
             senderAccountId = sender,
-            prevIds = emptyList(),
+            prevIds = prevIds,
             createdAt = epochSeconds(tick),
             text = text,
             threadRoot = threadRoot,
@@ -1814,12 +1833,11 @@ class DefaultMessagingServiceTest {
                 authorSignature = byteArrayOf(0x01, 0x02, 0x03),
             )
             messageRepo.insert(lateParent, isOrphaned = false, ancestryComplete = true, verificationState = VerificationState.VERIFIED)
-            messageRepo.insertParent(lateParent.messageId, era.messageId)
             assertFalse(messageRepo.isRenderable(roomId, orphan.messageId))
             assertFalse(messageRepo.isRenderable(roomId, lateParent.messageId))
 
             // Re-add reveals everything again — nothing was lost.
-            roomMembershipRepo.statuses[roomId to remoteAccount] = RoomMemberStatus.ACTIVE
+            roomMembershipRepo.upsertMember(roomId, remoteAccount, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE, null)
             assertTrue(messageRepo.isRenderable(roomId, orphan.messageId))
             window.close()
         }
@@ -1834,25 +1852,18 @@ class DefaultMessagingServiceTest {
         // While removed, the newest visible message is the member-era one.
         assertEquals("era", ((service.roomPreview(roomId)!!.item) as MessageDisplayItem.Text).text)
 
-        roomMembershipRepo.statuses[roomId to remoteAccount] = RoomMemberStatus.ACTIVE
+        roomMembershipRepo.upsertMember(roomId, remoteAccount, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE, null)
 
         assertEquals("post removal", ((service.roomPreview(roomId)!!.item) as MessageDisplayItem.Text).text)
     }
 
-    /**
-     * Seeds a text message with explicit parent edges (the engine records edges
-     * separately from the row; direct repo inserts must do the same).
-     */
+    /** Seeds a text message whose payload names [parents] as its prevIds (the insert records the edges). */
     private suspend fun seedLinkedText(
         sender: AccountId,
         text: String,
         tick: Long,
         parents: List<MessageId>,
-    ): DagPayload.Text {
-        val msg = seedText(sender, text, tick)
-        for (parent in parents) messageRepo.insertParent(msg.messageId, parent)
-        return msg
-    }
+    ): DagPayload.Text = seedText(sender, text, tick, prevIds = parents)
 
     /**
      * Stores a removal node (a RoomEvent has no display item, like production)
@@ -1879,9 +1890,13 @@ class DefaultMessagingServiceTest {
             ancestryComplete = true,
             verificationState = VerificationState.VERIFIED,
         )
-        for (parent in parents) messageRepo.insertParent(removal.messageId, parent)
-        roomMembershipRepo.statuses[roomId to target] = RoomMemberStatus.REMOVED
-        roomMembershipRepo.removalNodes[roomId to target] = removal.messageId
+        roomMembershipRepo.upsertMember(
+            roomId,
+            target,
+            RoomMemberRole.MEMBER,
+            RoomMemberStatus.REMOVED,
+            removal.messageId
+        )
         return removal
     }
 
@@ -1934,7 +1949,7 @@ class DefaultMessagingServiceTest {
         assertNull(service.roomPreview(roomId))
 
         // GLOBAL commit lands the identity; the re-fold commits the member row.
-        roomMembershipRepo.members[roomId] = listOf(localAccount, remoteAccount, latecomer)
+        roomMembershipRepo.upsertMember(roomId, latecomer, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE, null)
 
         val preview = service.roomPreview(roomId)
         assertNotNull(preview)
@@ -1945,7 +1960,7 @@ class DefaultMessagingServiceTest {
 
     @Test
     fun sendTextMessage_fanOut_skipsRemovedMembers() = runTest(UnconfinedTestDispatcher()) {
-        roomMembershipRepo.statuses[roomId to remoteAccount] = RoomMemberStatus.REMOVED
+        roomMembershipRepo.removeMember(roomId, remoteAccount)
         val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
         val service = newService(pipeline)
         startStack(this, pipeline, service)
@@ -1963,8 +1978,13 @@ class DefaultMessagingServiceTest {
     fun sendTextMessage_removedLocalAccount_refused() = runTest(UnconfinedTestDispatcher()) {
         // A removed local account cannot append to the room — refused before any
         // write, so the sender's own messages cannot silently vanish either.
-        roomMembershipRepo.statuses[roomId to localAccount] = RoomMemberStatus.REMOVED
-        roomMembershipRepo.removalNodes[roomId to localAccount] = MessageId(Uuid.random())
+        roomMembershipRepo.upsertMember(
+            roomId,
+            localAccount,
+            RoomMemberRole.MEMBER,
+            RoomMemberStatus.REMOVED,
+            MessageId(Uuid.random())
+        )
         val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
         val service = newService(pipeline)
         startStack(this, pipeline, service)
@@ -1990,8 +2010,13 @@ class DefaultMessagingServiceTest {
 
         // A removed member's typing is ignored — never registers (its idle-timeout
         // would only fire 2h after receipt, so absence here means ignored, not expired).
-        roomMembershipRepo.statuses[roomId to remoteAccount] = RoomMemberStatus.REMOVED
-        roomMembershipRepo.removalNodes[roomId to remoteAccount] = MessageId(Uuid.random())
+        roomMembershipRepo.upsertMember(
+            roomId,
+            remoteAccount,
+            RoomMemberRole.MEMBER,
+            RoomMemberStatus.REMOVED,
+            MessageId(Uuid.random())
+        )
         router.emitTyping(TypingIndicatorEvent(remoteAccount, roomId, 3600.seconds, clock.now()))
         advanceTimeBy(1.seconds)
         assertTrue(service.typingState.value[roomId].isNullOrEmpty())
@@ -2000,6 +2025,246 @@ class DefaultMessagingServiceTest {
         router.emitTyping(TypingIndicatorEvent(AccountId("msg-stranger"), roomId, 3600.seconds, clock.now()))
         advanceTimeBy(1.seconds)
         assertTrue(service.typingState.value[roomId].isNullOrEmpty())
+    }
+
+    // --- access bits (docs/spaces/spaces.md §C.2, I15) ---------------------------------------------------
+
+    /** Commits [account]'s row of the test room with exactly [bits], as the fold would after a bit change. */
+    private suspend fun commitBits(account: AccountId, bits: Set<AccessBit>) {
+        val rows = roomMembershipRepo.memberStatusesOfRoom(roomId)
+            .map { if (it.accountId == account) it.copy(accessBits = bits) else it }
+        roomMembershipRepo.commitFold(
+            roomId,
+            "room",
+            RoomType.TEXT_CHANNEL,
+            null,
+            RoomSettings.STANDALONE,
+            rows,
+            emptyMap()
+        )
+    }
+
+    @Test
+    fun sendMessage_localWithoutWrite_isRefusedNotPermitted() = runTest(UnconfinedTestDispatcher()) {
+        commitBits(localAccount, setOf(AccessBit.READ, AccessBit.REACT))
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+
+        val result = service.sendMessage(roomId, Message("muted"))
+
+        assertEquals(SendMessageResult.Refused(SendRefusal.NotPermitted), result)
+        assertTrue(messageRepo.byId.isEmpty())
+        assertTrue(router.sentTargets.isEmpty())
+    }
+
+    @Test
+    fun sendMessage_localBanned_isRefusedNotMember() = runTest(UnconfinedTestDispatcher()) {
+        roomMembershipRepo.upsertMember(roomId, localAccount, RoomMemberRole.MEMBER, RoomMemberStatus.BANNED, null)
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+
+        val result = service.sendMessage(roomId, Message("banned"))
+
+        assertEquals(SendMessageResult.Refused(SendRefusal.NotMember), result)
+        assertTrue(messageRepo.byId.isEmpty())
+    }
+
+    @Test
+    fun sendMessage_localInvitedOnly_isRefusedNotMember() = runTest(UnconfinedTestDispatcher()) {
+        roomMembershipRepo.upsertMember(roomId, localAccount, RoomMemberRole.MEMBER, RoomMemberStatus.INVITED, null)
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+
+        val result = service.sendMessage(roomId, Message("not yet"))
+
+        assertEquals(SendMessageResult.Refused(SendRefusal.NotMember), result)
+        assertTrue(messageRepo.byId.isEmpty())
+    }
+
+    @Test
+    fun sendMessage_noLocalRow_isRefusedNotMember() = runTest(UnconfinedTestDispatcher()) {
+        roomMembershipRepo.commitFold(
+            roomId,
+            "room",
+            RoomType.TEXT_CHANNEL,
+            null,
+            RoomSettings.STANDALONE,
+            emptyList(),
+            emptyMap()
+        )
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+
+        val result = service.sendMessage(roomId, Message("stranger"))
+
+        assertEquals(SendMessageResult.Refused(SendRefusal.NotMember), result)
+        assertTrue(messageRepo.byId.isEmpty())
+    }
+
+    /** Commits the test room as a control room where [localRole] and a plain remote member hold what the fold gives: READ. */
+    private suspend fun commitControlRoom(localRole: RoomMemberRole) = roomMembershipRepo.commitFold(
+        roomId, "space", RoomType.SPACE_CONTROL, null, RoomSettings.STANDALONE,
+        listOf(
+            RoomMember(localAccount, localRole, RoomMemberStatus.ACTIVE, accessBits = setOf(AccessBit.READ)),
+            RoomMember(
+                remoteAccount,
+                RoomMemberRole.MEMBER,
+                RoomMemberStatus.ACTIVE,
+                accessBits = setOf(AccessBit.READ)
+            ),
+        ),
+        emptyMap(),
+    )
+
+    private val controlRoomRoles = listOf(RoomMemberRole.OWNER, RoomMemberRole.ADMIN, RoomMemberRole.MEMBER)
+
+    @Test
+    fun sendMessage_controlRoom_isRefusedNotPermittedForEveryRole() = runTest(UnconfinedTestDispatcher()) {
+        for (role in controlRoomRoles) {
+            commitControlRoom(role)
+            val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+            val service = newService(pipeline)
+            startStack(this, pipeline, service)
+
+            val result = service.sendMessage(roomId, Message("no content here"))
+
+            assertEquals(SendMessageResult.Refused(SendRefusal.NotPermitted), result, "role $role")
+            assertTrue(messageRepo.byId.isEmpty())
+        }
+    }
+
+    @Test
+    fun reactAndPin_controlRoom_areRefusedNotPermittedForEveryRole() = runTest(UnconfinedTestDispatcher()) {
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+        val target = MessageId(Uuid.random())
+        for (role in controlRoomRoles) {
+            commitControlRoom(role)
+
+            assertEquals(
+                MarkResult.Refused(SendRefusal.NotPermitted),
+                service.react(roomId, target, "+1", add = true),
+                "react as $role",
+            )
+            assertEquals(
+                MarkResult.Refused(SendRefusal.NotPermitted),
+                service.pin(roomId, target, add = true),
+                "pin as $role",
+            )
+        }
+        assertTrue(roomEvents.pins.isEmpty())
+    }
+
+    @Test
+    fun setTyping_controlRoom_announcesNothingForEveryRole() = runTest(UnconfinedTestDispatcher()) {
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+        for (role in controlRoomRoles) {
+            commitControlRoom(role)
+
+            service.setTyping(roomId, true)
+            advanceUntilIdle()
+
+            assertTrue(router.typingRooms.isEmpty(), "role $role")
+        }
+    }
+
+    @Test
+    fun typingIndicator_inControlRoom_isDropped() = runTest(UnconfinedTestDispatcher()) {
+        commitControlRoom(RoomMemberRole.OWNER)
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+
+        router.emitTyping(TypingIndicatorEvent(remoteAccount, roomId, 3600.seconds, clock.now()))
+        advanceTimeBy(1.seconds)
+
+        assertTrue(service.typingState.value[roomId].isNullOrEmpty())
+    }
+
+    @Test
+    fun react_localWithoutReact_isRefusedNotPermitted() = runTest(UnconfinedTestDispatcher()) {
+        commitBits(localAccount, setOf(AccessBit.READ, AccessBit.WRITE))
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+
+        val result = service.react(roomId, MessageId(Uuid.random()), "+1", add = true)
+
+        assertEquals(MarkResult.Refused(SendRefusal.NotPermitted), result)
+        assertTrue(messageRepo.byId.isEmpty())
+        assertTrue(router.sentTargets.isEmpty())
+    }
+
+    @Test
+    fun pin_memberHoldingPin_publishesThroughProjector() = runTest(UnconfinedTestDispatcher()) {
+        commitBits(localAccount, setOf(AccessBit.READ, AccessBit.PIN))
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+        val target = MessageId(Uuid.random())
+
+        val result = service.pin(roomId, target, add = true)
+
+        assertEquals(MarkResult.Done, result)
+        assertEquals(listOf(Triple(roomId, target, MarkOp.ADD)), roomEvents.pins)
+    }
+
+    @Test
+    fun setTyping_withWrite_announcesToTheRoom() = runTest(UnconfinedTestDispatcher()) {
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+
+        service.setTyping(roomId, true)
+        advanceUntilIdle()
+
+        assertEquals(listOf(roomId), router.typingRooms)
+        service.setTyping(roomId, false)
+    }
+
+    @Test
+    fun setTyping_withoutWrite_announcesNothing() = runTest(UnconfinedTestDispatcher()) {
+        commitBits(localAccount, setOf(AccessBit.READ, AccessBit.REACT))
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+
+        service.setTyping(roomId, true)
+        advanceUntilIdle()
+
+        assertTrue(router.typingRooms.isEmpty())
+    }
+
+    @Test
+    fun typingIndicator_fromSenderWithoutWrite_isDropped() = runTest(UnconfinedTestDispatcher()) {
+        commitBits(remoteAccount, setOf(AccessBit.READ, AccessBit.REACT))
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+
+        router.emitTyping(TypingIndicatorEvent(remoteAccount, roomId, 3600.seconds, clock.now()))
+        advanceTimeBy(1.seconds)
+
+        assertTrue(service.typingState.value[roomId].isNullOrEmpty())
+    }
+
+    @Test
+    fun typingIndicator_fromSenderWithWrite_isShown() = runTest(UnconfinedTestDispatcher()) {
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+
+        router.emitTyping(TypingIndicatorEvent(remoteAccount, roomId, 3600.seconds, clock.now()))
+        advanceTimeBy(1.seconds)
+
+        assertEquals(setOf(remoteAccount), service.typingState.value[roomId])
     }
 
     // --- call log lines (docs/av/design.md §6.2) ---------------------------------------------------------
@@ -2036,7 +2301,6 @@ class DefaultMessagingServiceTest {
             ancestryComplete = true,
             verificationState = VerificationState.VERIFIED,
         )
-        for (parent in prev) messageRepo.insertParent(msg.messageId, parent)
         return msg
     }
 
@@ -2067,6 +2331,64 @@ class DefaultMessagingServiceTest {
         assertEquals(CallChange.LEFT, closing.change)
         assertTrue(closing.boundary)
         assertEquals(listOf(opener, closing), window.calls.value)
+        window.close()
+    }
+
+    private suspend fun seedOpaque(node: DagPayload.Opaque) {
+        messageRepo.insert(
+            payload = node,
+            isOrphaned = false,
+            ancestryComplete = true,
+            verificationState = VerificationState.VERIFIED,
+        )
+    }
+
+    @Test
+    fun openRoom_opaqueNodeThatIsNotText_mapsToNoDisplayItem() = runTest(UnconfinedTestDispatcher()) {
+        val opaqueCall = DagPayload.decode(
+            remoteCall(CallChange.JOINED, boundary = true, tick = 10L).encodeNode(
+                bodyVersion = 2,
+                body = byteArrayOf(0, 0)
+            ),
+        )
+        assertIs<DagPayload.Opaque>(opaqueCall)
+        seedOpaque(opaqueCall)
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+
+        val window = service.openRoom(roomId, initialPageSize = 100)
+        advanceUntilIdle()
+
+        assertTrue(window.displayItems.value.isEmpty())
+        assertTrue(window.calls.value.isEmpty())
+        window.close()
+    }
+
+    @Test
+    fun openRoom_opaqueText_mapsToAnUnreadableItem() = runTest(UnconfinedTestDispatcher()) {
+        val text = DagPayload.Text(
+            messageId = MessageId(Uuid.random()),
+            roomId = roomId,
+            senderAccountId = remoteAccount,
+            prevIds = emptyList(),
+            createdAt = epochSeconds(10L),
+            text = "unused",
+            authorDeviceId = PeerId("test-device"),
+            authorSignature = byteArrayOf(0x01, 0x02, 0x03),
+        )
+        val opaqueText = DagPayload.decode(text.encodeNode(bodyVersion = 2, body = byteArrayOf(9)))
+        assertIs<DagPayload.Opaque>(opaqueText)
+        seedOpaque(opaqueText)
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+
+        val window = service.openRoom(roomId, initialPageSize = 100)
+        advanceUntilIdle()
+
+        val item = assertIs<MessageDisplayItem.Unreadable>(window.displayItems.value.single())
+        assertEquals(text.messageId, item.messageId)
         window.close()
     }
 
@@ -2173,394 +2495,233 @@ class DefaultMessagingServiceTest {
         main.close()
         thread.close()
     }
-}
 
-/* ---------- fakes (pure Kotlin, commonTest-safe) ---------- */
-
-private class FakeRoomRepository(
-    val members: MutableMap<RoomId, List<AccountId>>,
-    /** Per-(room, account) status overrides; absent entries read as ACTIVE. */
-    val statuses: MutableMap<Pair<RoomId, AccountId>, RoomMemberStatus> = mutableMapOf(),
-    /** Defining removal node per (room, account); read on REMOVED rows. */
-    val removalNodes: MutableMap<Pair<RoomId, AccountId>, MessageId> = mutableMapOf(),
-) : RoomRepository {
-    override suspend fun membersOfRoom(roomId: RoomId): List<AccountId> =
-        // Mirror the ACTIVE-only access read.
-        members[roomId].orEmpty().filter { statuses[roomId to it] != RoomMemberStatus.REMOVED }
-
-    override suspend fun memberStatusesOfRoom(roomId: RoomId): List<RoomMember> {
-        val accounts = (members[roomId].orEmpty() + statuses.keys.filter { it.first == roomId }.map { it.second })
-            .toSet()
-        return accounts.map { account ->
-            RoomMember(
-                account,
-                RoomMemberRole.MEMBER,
-                statuses[roomId to account] ?: RoomMemberStatus.ACTIVE,
-                removalNodes[roomId to account],
-            )
-        }
-    }
-
-    override suspend fun memberRowOf(roomId: RoomId, accountId: AccountId): RoomMember? {
-        // Mirror production: a committed member row exists for listed members
-        // (absent status overrides read as ACTIVE); strangers have no row.
-        if (accountId !in members[roomId].orEmpty() && (roomId to accountId) !in statuses) return null
-        return RoomMember(
-            accountId,
-            RoomMemberRole.MEMBER,
-            statuses[roomId to accountId] ?: RoomMemberStatus.ACTIVE,
-            removalNodes[roomId to accountId],
+    private suspend fun seedMark(payload: DagPayload) {
+        messageRepo.insert(
+            payload,
+            isOrphaned = false,
+            ancestryComplete = true,
+            verificationState = VerificationState.VERIFIED
         )
     }
 
-    override suspend fun roomsOfPeer(peerId: PeerId): List<RoomId> = members.keys.toList()
+    private suspend fun seedReaction(
+        sender: AccountId,
+        target: MessageId,
+        key: String,
+        tick: Long,
+        op: MarkOp = MarkOp.ADD,
+    ): DagPayload.Reaction =
+        DagPayload.Reaction(
+            messageId = MessageId(Uuid.random()),
+            roomId = roomId,
+            senderAccountId = sender,
+            authorDeviceId = PeerId("test-device"),
+            prevIds = listOf(target),
+            createdAt = epochSeconds(tick),
+            target = target,
+            key = key,
+            op = op,
+        ).also { seedMark(it) }
 
-    override suspend fun roomsOfAccount(accountId: AccountId): List<RoomId> =
-        members.filter { (room, accounts) ->
-            accountId in accounts && statuses[room to accountId] != RoomMemberStatus.REMOVED
-        }.keys.toList()
+    private suspend fun seedPin(sender: AccountId, target: MessageId, tick: Long): DagPayload.Pin =
+        DagPayload.Pin(
+            messageId = MessageId(Uuid.random()),
+            roomId = roomId,
+            senderAccountId = sender,
+            authorDeviceId = PeerId("test-device"),
+            prevIds = listOf(target),
+            createdAt = epochSeconds(tick),
+            target = target,
+            op = MarkOp.ADD,
+        ).also { seedMark(it) }
 
-    override suspend fun ensureRoomExists(roomId: RoomId, type: RoomType, name: String) = Unit
+    @Test
+    fun react_member_appendsAndFansOut() = runTest(UnconfinedTestDispatcher()) {
+        val target = seedText(remoteAccount, "hi", tick = 1L)
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
 
-    override suspend fun upsertMember(
-        roomId: RoomId,
-        accountId: AccountId,
-        role: RoomMemberRole,
-        status: RoomMemberStatus,
-        removalNodeId: MessageId?,
-    ) = Unit
+        val result = service.react(roomId, target.messageId, "+1", add = true)
 
-    override suspend fun removeMember(roomId: RoomId, accountId: AccountId) = Unit
+        assertEquals(MarkResult.Done, result)
+        val reaction =
+            messageRepo.findAllInRoom(roomId).map { it.payload }.filterIsInstance<DagPayload.Reaction>().single()
+        assertEquals(target.messageId, reaction.target)
+        assertEquals("+1", reaction.key)
+        assertEquals(MarkOp.ADD, reaction.op)
+        assertEquals(setOf(localAccount, remoteAccount), router.sentTargets.toSet())
+    }
 
-    override suspend fun allChatRoomIds(): List<RoomId> = members.keys.toList()
+    @Test
+    fun react_removedMember_isRefusedNotMember() = runTest(UnconfinedTestDispatcher()) {
+        roomMembershipRepo.removeMember(roomId, localAccount)
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
 
-    override suspend fun roomOf(roomId: RoomId): Room? = null
+        val result = service.react(roomId, MessageId(Uuid.random()), "+1", add = true)
 
-    override suspend fun mergeRoomFromGenesis(roomId: RoomId, name: String, type: RoomType, spaceId: String?) = Unit
+        assertEquals(MarkResult.Refused(SendRefusal.NotMember), result)
+        assertTrue(messageRepo.byId.isEmpty())
+        assertTrue(router.sentTargets.isEmpty())
+    }
 
-    override suspend fun removeRoomMembersNotIn(roomId: RoomId, keep: Collection<AccountId>) = Unit
+    @Test
+    fun react_keyOver64Bytes_isRefusedTooLarge() = runTest(UnconfinedTestDispatcher()) {
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+
+        val result = service.react(roomId, MessageId(Uuid.random()), "x".repeat(65), add = true)
+
+        assertEquals(MarkResult.Refused(SendRefusal.TooLarge), result)
+        assertTrue(messageRepo.byId.isEmpty())
+    }
+
+    @Test
+    fun pin_nonAdmin_isRefusedNotPermitted() = runTest(UnconfinedTestDispatcher()) {
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+
+        val result = service.pin(roomId, MessageId(Uuid.random()), add = true)
+
+        assertEquals(MarkResult.Refused(SendRefusal.NotPermitted), result)
+        assertTrue(roomEvents.pins.isEmpty())
+        assertTrue(messageRepo.byId.isEmpty())
+        assertTrue(router.sentTargets.isEmpty())
+    }
+
+    @Test
+    fun pin_admin_publishesThroughProjector() = runTest(UnconfinedTestDispatcher()) {
+        roomMembershipRepo.upsertMember(roomId, localAccount, RoomMemberRole.ADMIN, RoomMemberStatus.ACTIVE, null)
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+        val target = MessageId(Uuid.random())
+
+        val result = service.pin(roomId, target, add = false)
+
+        assertEquals(MarkResult.Done, result)
+        assertEquals(listOf(Triple(roomId, target, MarkOp.REMOVE)), roomEvents.pins)
+    }
+
+    @Test
+    fun openRoom_page_carriesReactionSummaries() = runTest(UnconfinedTestDispatcher()) {
+        val target = seedText(remoteAccount, "hi", tick = 1L)
+        seedReaction(remoteAccount, target.messageId, "+1", tick = 2L)
+        seedReaction(localAccount, target.messageId, "+1", tick = 3L)
+        seedReaction(remoteAccount, target.messageId, "heart", tick = 4L)
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+
+        val window = service.openRoom(roomId, initialPageSize = 10)
+        advanceUntilIdle()
+
+        val item = window.displayItems.value.single() as MessageDisplayItem.Text
+        assertEquals(
+            listOf(
+                ReactionSummary("+1", listOf(remoteAccount, localAccount), includesMe = true),
+                ReactionSummary("heart", listOf(remoteAccount), includesMe = false),
+            ),
+            item.reactions,
+        )
+        assertFalse(item.pinned)
+        window.close()
+    }
+
+    @Test
+    fun window_reactionIngest_updatesTargetItem() = runTest(UnconfinedTestDispatcher()) {
+        val target = seedText(localAccount, "hi", tick = 1L)
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+        val window = service.openRoom(roomId, initialPageSize = 10)
+        advanceUntilIdle()
+        assertTrue((window.displayItems.value.single() as MessageDisplayItem.Text).reactions.isEmpty())
+
+        val reaction = DagPayload.Reaction(
+            messageId = MessageId(Uuid.random()),
+            roomId = roomId,
+            senderAccountId = remoteAccount,
+            authorDeviceId = PeerId("test-device"),
+            prevIds = listOf(target.messageId),
+            createdAt = epochSeconds(1_000_500L),
+            target = target.messageId,
+            key = "+1",
+            op = MarkOp.ADD,
+            authorSignature = byteArrayOf(0x01, 0x02, 0x03),
+        )
+        router.emitIncoming(reaction)
+        advanceUntilIdle()
+
+        val items = window.displayItems.value
+        assertEquals(1, items.size)
+        assertEquals(
+            listOf(ReactionSummary("+1", listOf(remoteAccount), includesMe = false)),
+            (items.single() as MessageDisplayItem.Text).reactions,
+        )
+        window.close()
+    }
+
+    @Test
+    fun window_authorizationChanged_updatesPinnedFlag() = runTest(UnconfinedTestDispatcher()) {
+        val target = seedText(remoteAccount, "hi", tick = 1L)
+        val pin = seedPin(localAccount, target.messageId, tick = 2L)
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+        val window = service.openRoom(roomId, initialPageSize = 10)
+        advanceUntilIdle()
+        assertFalse((window.displayItems.value.single() as MessageDisplayItem.Text).pinned)
+
+        messageRepo.updateAuthorization(listOf(pin.messageId), MessageAuthorization.VALID)
+        roomEvents.stateChanges.emit(RoomStateChange.AuthorizationChanged(roomId))
+        advanceUntilIdle()
+
+        assertTrue((window.displayItems.value.single() as MessageDisplayItem.Text).pinned)
+        window.close()
+    }
+
+    @Test
+    fun pinsChanged_authorizationChanged_emitsTheRoom() = runTest(UnconfinedTestDispatcher()) {
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+        val changed = mutableListOf<RoomId>()
+        val collector = backgroundScope.launch { service.pinsChanged.collect { changed += it } }
+
+        roomEvents.stateChanges.emit(RoomStateChange.AuthorizationChanged(roomId))
+        advanceUntilIdle()
+
+        assertEquals(listOf(roomId), changed)
+        collector.cancel()
+    }
+
+    @Test
+    fun pinned_listsOnlyValidPins() = runTest(UnconfinedTestDispatcher()) {
+        val first = seedText(remoteAccount, "first", tick = 1L)
+        val second = seedText(remoteAccount, "second", tick = 2L)
+        val third = seedText(remoteAccount, "third", tick = 3L)
+        val validPin = seedPin(localAccount, third.messageId, tick = 4L)
+        seedPin(remoteAccount, second.messageId, tick = 5L)
+        val olderValidPin = seedPin(localAccount, first.messageId, tick = 6L)
+        messageRepo.updateAuthorization(listOf(validPin.messageId, olderValidPin.messageId), MessageAuthorization.VALID)
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+
+        val pinned = service.pinned(roomId)
+
+        assertEquals(listOf("third", "first"), pinned.map { (it as MessageDisplayItem.Text).text })
+        assertTrue(pinned.all { (it as MessageDisplayItem.Text).pinned })
+    }
 }
 
-private class FakeMessageRepository : MessageRepository {
-    val byId = mutableMapOf<MessageId, StoredMessage>()
-
-    private val parentIds = mutableMapOf<MessageId, MutableList<MessageId>>()
-
-    /** Wired in setup to the room membership fake (the renderable queries join membership). */
-    var roomRepository: FakeRoomRepository? = null
-
-    override suspend fun insert(
-        payload: DagPayload,
-        isOrphaned: Boolean,
-        ancestryComplete: Boolean,
-        verificationState: VerificationState,
-    ): Boolean {
-        if (byId.containsKey(payload.messageId)) {
-            // INSERT OR IGNORE semantics.
-            return true
-        }
-        byId[payload.messageId] = StoredMessage(payload, isOrphaned, verificationState, ancestryComplete)
-        return true
-    }
-
-
-    override suspend fun findMessageIdsByFileId(fileId: FileId): List<MessageId> =
-        referencingMessages(fileId).map { it.payload.messageId }
-
-    /**
-     * Mirrors `selectFileSenders` (`GROUP BY sender_account_id ORDER BY MIN(created_at), MIN(id)`):
-     * one row per sender, each column's MIN taken over that sender's messages separately.
-     */
-    override suspend fun findFileSenders(fileId: FileId): List<AccountId> =
-        referencingMessages(fileId)
-            .groupBy { it.payload.senderAccountId }
-            .entries
-            .sortedWith(
-                compareBy(
-                    { entry -> entry.value.minOf { it.payload.createdAt } },
-                    { entry -> entry.value.minOf { it.payload.messageId } },
-                )
-            )
-            .map { it.key }
-
-    override suspend fun findFileAttachment(fileId: FileId): DagPayload.Attachment? =
-        referencingMessages(fileId).firstNotNullOfOrNull { stored ->
-            referencedAttachments(stored, fileId).firstOrNull()
-        }
-
-    override suspend fun findFileOrigins(): List<AttachmentOrigin> = emptyList()
-
-    /** Messages referencing [fileId] in the SQL order: `(created_at, message_id)` ascending. */
-    private fun referencingMessages(fileId: FileId): List<StoredMessage> =
-        byId.values
-            .filter { stored -> referencedAttachments(stored, fileId).isNotEmpty() }
-            .sortedWith(compareBy({ it.payload.createdAt }, { it.payload.messageId }))
-
-    private fun referencedAttachments(stored: StoredMessage, fileId: FileId): List<DagPayload.Attachment> =
-        (stored.payload as? DagPayload.Text)?.attachments?.filter { it.fileId == fileId }.orEmpty()
-
-    override suspend fun findById(messageId: MessageId): StoredMessage? = byId[messageId]
-
-    override suspend fun findRoomFrontier(roomId: RoomId): List<StoredMessage> {
-        // Mirror selectRoomFrontier (VERIFIED-only chainability).
-        val chainable = byId.values.filter {
-            it.payload.roomId == roomId && it.ancestryComplete && it.verificationState == VerificationState.VERIFIED
-        }
-        val referenced = chainable
-            .flatMap { child -> parentIds[child.payload.messageId].orEmpty() }
-            .toSet()
-        return chainable.filter { it.payload.messageId !in referenced }
-    }
-
-    override suspend fun findParents(messageId: MessageId): List<MessageId> =
-        parentIds[messageId].orEmpty().toList()
-
-    override suspend fun isAncestorOrSelf(messageId: MessageId, of: MessageId): Boolean {
-        if (messageId == of) return true
-        val visited = HashSet<MessageId>()
-        val queue = ArrayDeque<MessageId>()
-        visited.add(of)
-        queue.add(of)
-        while (queue.isNotEmpty()) {
-            val id = queue.removeFirst()
-            val storedParents = parentIds[id]
-            val payloadParents = byId[id]?.payload?.prevIds.orEmpty()
-            val parents =
-                if (storedParents != null) (storedParents + payloadParents).toSet() else payloadParents.toSet()
-            for (parent in parents) {
-                if (parent == messageId) return true
-                if (visited.add(parent)) queue.add(parent)
-            }
-        }
-        return false
-    }
-
-    override suspend fun insertParent(messageId: MessageId, parentId: MessageId) {
-        parentIds.getOrPut(messageId) { mutableListOf() }.add(parentId)
-    }
-
-    override suspend fun findChildrenInRoom(parentId: MessageId, roomId: RoomId): List<StoredMessage> =
-        byId.values.filter { row ->
-            row.payload.roomId == roomId && parentId in parentIds[row.payload.messageId].orEmpty()
-        }
-
-    override suspend fun findMessagesInRoomPageDesc(
-        roomId: RoomId,
-        limit: Int,
-        cursor: MessageCursor?,
-    ): List<StoredMessage> {
-        val all = byId.values
-            .filter { it.payload.roomId == roomId && it.verificationState != VerificationState.REJECTED }
-            .sortedWith(
-                compareByDescending<StoredMessage> { it.payload.createdAt }
-                    .thenByDescending { it.payload.messageId }
-            )
-        val filtered = if (cursor == null) {
-            all
-        } else {
-            // Strictly older than the cursor row (both key sub-comparisons).
-            all.filter { row ->
-                val rowCreated = row.payload.createdAt
-                val rowId = row.payload.messageId
-                rowCreated < cursor.createdAt ||
-                        (rowCreated == cursor.createdAt && rowId < cursor.messageId)
-            }
-        }
-        return filtered.take(limit)
-    }
-
-    override suspend fun findAllInRoom(roomId: RoomId): List<StoredMessage> =
-        byId.values
-            .filter { it.payload.roomId == roomId }
-            .sortedWith(
-                compareByDescending<StoredMessage> { it.payload.createdAt }
-                    .thenByDescending { it.payload.messageId }
-            )
-
-    override suspend fun renderableMessagesInRoom(
-        roomId: RoomId,
-        limit: Int,
-        cursor: MessageCursor?,
-    ): List<StoredMessage> = renderablePage(roomId, threadRoot = null, limit, cursor)
-
-    override suspend fun renderableThreadMessages(
-        roomId: RoomId,
-        threadRoot: MessageId,
-        limit: Int,
-        cursor: MessageCursor?,
-    ): List<StoredMessage> = renderablePage(roomId, threadRoot, limit, cursor)
-
-    override suspend fun renderableMessagesInRoomAfter(
-        roomId: RoomId,
-        limit: Int,
-        cursor: MessageCursor,
-    ): List<StoredMessage> = renderablePageAfter(roomId, threadRoot = null, limit, cursor)
-
-    override suspend fun renderableCallNodes(roomId: RoomId): List<DagPayload.Call> =
-        renderableRows(roomId).mapNotNull { it.payload as? DagPayload.Call }
-            .sortedWith(compareBy<DagPayload.Call> { it.createdAt }.thenBy { it.messageId })
-
-    override suspend fun renderableThreadMessagesAfter(
-        roomId: RoomId,
-        threadRoot: MessageId,
-        limit: Int,
-        cursor: MessageCursor,
-    ): List<StoredMessage> = renderablePageAfter(roomId, threadRoot, limit, cursor)
-
-    override suspend fun threadSummaries(roomId: RoomId, threadRoot: MessageId?): List<ThreadSummary> =
-        renderableRows(roomId)
-            .mapNotNull { row -> (row.payload as? DagPayload.Text)?.takeIf { it.threadRoot != null } }
-            .filter { threadRoot == null || it.threadRoot == threadRoot }
-            .groupBy { it.threadRoot!! }
-            .map { (root, texts) ->
-                val ordered = texts.sortedWith(compareBy<DagPayload.Text> { it.createdAt }.thenBy { it.messageId })
-                ThreadSummary(
-                    root,
-                    ordered.firstNotNullOfOrNull { it.threadName },
-                    texts.size,
-                    ordered.last().createdAt
-                )
-            }
-            .sortedByDescending { it.lastActivity }
-
-    /** Mirrors the SQL: the main chat leaves thread messages out; a thread page holds only its own. */
-    private suspend fun renderablePage(
-        roomId: RoomId,
-        threadRoot: MessageId?,
-        limit: Int,
-        cursor: MessageCursor?,
-    ): List<StoredMessage> {
-        val all = renderableRows(roomId)
-            .filter { row -> (row.payload as? DagPayload.Text)?.threadRoot == threadRoot }
-            .sortedWith(
-                compareByDescending<StoredMessage> { it.payload.createdAt }
-                    .thenByDescending { it.payload.messageId }
-            )
-        val filtered = if (cursor == null) {
-            all
-        } else {
-            all.filter { row ->
-                val rowCreated = row.payload.createdAt
-                val rowId = row.payload.messageId
-                rowCreated < cursor.createdAt ||
-                        (rowCreated == cursor.createdAt && rowId < cursor.messageId)
-            }
-        }
-        return filtered.take(limit)
-    }
-
-    private suspend fun renderablePageAfter(
-        roomId: RoomId,
-        threadRoot: MessageId?,
-        limit: Int,
-        cursor: MessageCursor,
-    ): List<StoredMessage> =
-        renderableRows(roomId)
-            .filter { row -> (row.payload as? DagPayload.Text)?.threadRoot == threadRoot }
-            .filter { row ->
-                row.payload.createdAt > cursor.createdAt ||
-                        (row.payload.createdAt == cursor.createdAt && row.payload.messageId > cursor.messageId)
-            }
-            .sortedWith(compareBy<StoredMessage> { it.payload.createdAt }.thenBy { it.payload.messageId })
-            .take(limit)
-
-    private suspend fun renderableRows(roomId: RoomId): List<StoredMessage> =
-        byId.values.filter { row ->
-            row.payload.roomId == roomId &&
-                    row.verificationState != VerificationState.REJECTED &&
-                    isVisible(roomId, row.payload.senderAccountId, row.payload.messageId)
-        }
-
-    override suspend fun isRenderable(roomId: RoomId, messageId: MessageId): Boolean {
-        val row = byId[messageId] ?: return false
-        if (row.payload.roomId != roomId) return false
-        if (row.verificationState == VerificationState.REJECTED) return false
-        return isVisible(roomId, row.payload.senderAccountId, messageId)
-    }
-
-    private suspend fun isVisible(roomId: RoomId, sender: AccountId, messageId: MessageId): Boolean {
-        // Mirror the SQL visibility predicate: an ACTIVE row renders; a REMOVED
-        // row renders only inside its removal node's ancestor closure (the member
-        // era); no row never renders. The closure walks stored parent edges from
-        // the removal node — orphans from removed authors are unreachable from a
-        // chainable root, so no explicit orphan check is needed.
-        val rooms = roomRepository ?: error("roomRepository must be wired for renderable queries")
-        val member = rooms.memberRowOf(roomId, sender) ?: return false
-        if (member.status == RoomMemberStatus.ACTIVE) return true
-        val removalNode = member.removalNodeId ?: return false
-        val seen = HashSet<MessageId>()
-        val queue = ArrayDeque<MessageId>()
-        seen.add(removalNode)
-        queue.add(removalNode)
-        while (queue.isNotEmpty()) {
-            for (parent in parentIds[queue.removeFirst()].orEmpty()) {
-                if (seen.add(parent)) queue.add(parent)
-            }
-        }
-        return messageId in seen
-    }
-
-    /** Mirrors the SQL's visibility, terms, newest-first order and cursor; the fake does not drop accents. */
-    override suspend fun searchRenderable(
-        query: String,
-        roomId: RoomId?,
-        cursor: MessageCursor?,
-        limit: Int,
-    ): List<StoredMessage> {
-        val terms = MessageSearchQuery.terms(query)
-        if (terms.isEmpty()) return emptyList()
-        val hits = mutableListOf<StoredMessage>()
-        for (row in byId.values) {
-            val document = MessageProjection.of(row.payload).searchDocument ?: continue
-            if (roomId != null && row.payload.roomId != roomId) continue
-            if (row.verificationState == VerificationState.REJECTED) continue
-            if (!isVisible(row.payload.roomId, row.payload.senderAccountId, row.payload.messageId)) continue
-            val words = MessageSearchQuery.terms("${document.body} ${document.threadName.orEmpty()} ${document.fileNames}")
-                
-            if (terms.all { term -> words.any { it.startsWith(term) } }) hits += row
-        }
-        return hits
-            .sortedWith(compareByDescending<StoredMessage> { it.payload.createdAt }.thenByDescending { it.payload.messageId })
-            .filter { row ->
-                cursor == null || row.payload.createdAt < cursor.createdAt ||
-                        (row.payload.createdAt == cursor.createdAt && row.payload.messageId < cursor.messageId)
-            }
-            .take(limit)
-    }
-
-    override suspend fun hasMessages(roomId: RoomId): Boolean =
-        byId.values.any { it.payload.roomId == roomId }
-
-    override suspend fun updateOrphanedFlag(messageId: MessageId, isOrphaned: Boolean) {
-        val row = byId[messageId] ?: return
-        byId[messageId] = row.copy(isOrphaned = isOrphaned)
-    }
-
-    override suspend fun updateAncestryComplete(messageId: MessageId, complete: Boolean) {
-        val row = byId[messageId] ?: return
-        byId[messageId] = row.copy(ancestryComplete = complete)
-    }
-
-    override suspend fun updateVerificationState(messageId: MessageId, state: VerificationState) {
-        val row = byId[messageId] ?: return
-        byId[messageId] = row.copy(verificationState = state)
-    }
-
-    override suspend fun findPendingByAuthor(deviceId: PeerId): List<StoredMessage> =
-        byId.values
-            .filter { it.payload.authorDeviceId == deviceId && it.verificationState == VerificationState.PENDING }
-            .toList()
-
-    override suspend fun findAllPending(): List<StoredMessage> =
-        byId.values.filter { it.verificationState == VerificationState.PENDING }.toList()
-
-    override suspend fun findFoldableInRoom(roomId: RoomId): List<StoredMessage> =
-        byId.values.filter {
-            it.payload.roomId == roomId &&
-                    it.ancestryComplete &&
-                    it.verificationState == VerificationState.VERIFIED
-        }
-}
+/* ---------- fakes (pure Kotlin, commonTest-safe) ---------- */
 
 private class FakeCausalHoldRepository(
     private val messageRepo: FakeMessageRepository,
@@ -2685,15 +2846,12 @@ private class FakeOutgoingAttachments(
         released += attachments
     }
 
-    override suspend fun startPushes(
-        attachments: List<DagPayload.Attachment>,
-        members: Collection<AccountId>,
-    ) {
+    override suspend fun startPushes(fileIds: Collection<FileId>, members: Collection<AccountId>) {
         calls += "startPushes"
         onStartPushes?.invoke()
         // Like the real service, hand every attachment to the carrier; the router no-ops a
         // large file's push (pull-only) above the network's small-file limit.
-        for ((fileId, _, _, _) in attachments) {
+        for (fileId in fileIds) {
             for (m in members) pushed += fileId to m
         }
     }
@@ -2714,6 +2872,9 @@ private class RecordingRouter {
     private val _typingIndicators = MutableSharedFlow<TypingIndicatorEvent>(extraBufferCapacity = 64)
     val sentTargets = mutableListOf<AccountId>()
 
+    /** The rooms typing indicators were announced in, in order. */
+    val typingRooms = mutableListOf<RoomId>()
+
     /** Runs on every text fan-out send, so a test can record the send's place in the sequence. */
     var onSendMessage: ((AccountId) -> Unit)? = null
 
@@ -2725,6 +2886,10 @@ private class RecordingRouter {
             onSendMessage?.invoke(target)
             sentTargets.add(target)
             return super.sendMessage(target, payload)
+        }
+
+        override suspend fun sendTypingIndicator(targets: Collection<AccountId>, roomId: RoomId, interval: Duration) {
+            typingRooms.add(roomId)
         }
     }
     suspend fun emitIncoming(payload: DagPayload) {
@@ -2747,4 +2912,14 @@ private class FakeSignatureProvider : SignatureProvider {
         signedBytes: ByteArray,
         signature: ByteArray,
     ): Boolean = true
+}
+
+private class RecordingRoomEventProjector : NoopRoomEventProjector() {
+    override val stateChanges = MutableSharedFlow<RoomStateChange>(extraBufferCapacity = 64)
+    val pins = mutableListOf<Triple<RoomId, MessageId, MarkOp>>()
+
+    override suspend fun publishPin(roomId: RoomId, target: MessageId, op: MarkOp): MessageId {
+        pins += Triple(roomId, target, op)
+        return MessageId(Uuid.random())
+    }
 }

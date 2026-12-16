@@ -2,6 +2,7 @@ package org.yapyap.gui.screens.shell
 
 import org.yapyap.gui.markdown.DiscordMarkdownTransformer
 import org.yapyap.gui.mentions.ReferenceNames
+import org.yapyap.gui.state.RoomAccess
 import org.yapyap.protocol.MessageId
 
 private const val THREAD_NAME_LEAD = 40
@@ -26,9 +27,7 @@ sealed interface MessageAction {
     /** Red entry in the menu. */
     val danger: Boolean get() = false
 
-    data object AddReaction : MessageAction {
-        override val soon = true
-    }
+    data object AddReaction : MessageAction
 
     data object Reply : MessageAction
     data object CreateThread : MessageAction
@@ -45,9 +44,9 @@ sealed interface MessageAction {
         override val soon = true
     }
 
-    data object Pin : MessageAction {
-        override val soon = true
-    }
+    data object Pin : MessageAction
+
+    data object Unpin : MessageAction
 
     data object Delete : MessageAction {
         override val soon = true
@@ -55,21 +54,42 @@ sealed interface MessageAction {
     }
 }
 
-/** The actions of the toolbar that floats over a hovered message on [surface]; a search result has none. */
-fun messageToolbarActions(surface: MessageSurface): List<MessageAction> = when (surface) {
-    MessageSurface.Chat -> listOf(
-        MessageAction.AddReaction, MessageAction.Reply, MessageAction.CreateThread, MessageAction.More,
-    )
+/**
+ * The actions of the toolbar that floats over a hovered message on [surface]; a search result has none. Reacting and
+ * replying follow the room's [access].
+ */
+fun messageToolbarActions(surface: MessageSurface, access: RoomAccess): List<MessageAction> = when (surface) {
+    MessageSurface.Chat -> buildList {
+        if (access.canReact) add(MessageAction.AddReaction)
+        if (access.canWrite) {
+            add(MessageAction.Reply)
+            add(MessageAction.CreateThread)
+        }
+        add(MessageAction.More)
+    }
 
-    MessageSurface.Thread -> listOf(MessageAction.AddReaction, MessageAction.Reply, MessageAction.More)
+    MessageSurface.Thread -> buildList {
+        if (access.canReact) add(MessageAction.AddReaction)
+        if (access.canWrite) add(MessageAction.Reply)
+        add(MessageAction.More)
+    }
+
     MessageSurface.Search -> emptyList()
 }
 
 /**
  * The entries of a message's right-click menu on [surface]; null is a divider. Editing and deleting are
- * the author's alone ([own]); a message without text ([hasText] false, files only) has nothing to copy.
+ * the author's alone ([own]); a message without text ([hasText] false, files only) has nothing to copy. What the
+ * room's [access] withholds is not offered: replying and threads need `WRITE`, reacting `REACT`, pinning `PIN`.
+ * Pinning reads as unpinning while the message is [pinned].
  */
-fun messageMenuActions(surface: MessageSurface, own: Boolean, hasText: Boolean): List<MessageAction?> = buildList {
+fun messageMenuActions(
+    surface: MessageSurface,
+    own: Boolean,
+    hasText: Boolean,
+    access: RoomAccess,
+    pinned: Boolean,
+): List<MessageAction?> = buildList {
     if (surface == MessageSurface.Search) {
         add(MessageAction.Jump)
         add(null)
@@ -77,15 +97,17 @@ fun messageMenuActions(surface: MessageSurface, own: Boolean, hasText: Boolean):
         add(MessageAction.CopyId)
         return@buildList
     }
-    add(MessageAction.Reply)
-    if (surface == MessageSurface.Chat) add(MessageAction.CreateThread)
+    if (access.canWrite) {
+        add(MessageAction.Reply)
+        if (surface == MessageSurface.Chat) add(MessageAction.CreateThread)
+    }
     if (hasText) add(MessageAction.CopyText)
     add(MessageAction.CopyId)
     add(null)
-    add(MessageAction.AddReaction)
-    if (own) add(MessageAction.Edit)
-    add(MessageAction.Pin)
-    if (own) add(MessageAction.Delete)
+    if (access.canReact) add(MessageAction.AddReaction)
+    if (own && access.canWrite) add(MessageAction.Edit)
+    if (access.canPin) add(if (pinned) MessageAction.Unpin else MessageAction.Pin)
+    if (own && access.canWrite) add(MessageAction.Delete)
 }
 
 /** The message the composer is replying to, with the name shown in its bar. */

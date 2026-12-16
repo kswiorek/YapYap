@@ -7,6 +7,8 @@ import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.GlobalEventPayload
+import org.yapyap.protocol.envelopes.hasEntryShapeProblems
+import org.yapyap.protocol.envelopes.hasMediaShapeProblems
 
 /**
  * Pure fold core of the global control room (§2–§3, see docs/fold diagram.mmd).
@@ -19,8 +21,12 @@ import org.yapyap.protocol.envelopes.GlobalEventPayload
  */
 
 /**
- * One fold input node. A null [event] is a proven forgery (undecodable bytes or
- * wrong payload type) — REJECTED, poisoning structural descendants.
+ * One fold input node. An [unsupported] node is one this version cannot read (an unknown
+ * event kind, body version or node type): judged on its header and signature like any node, then
+ * UNSUPPORTED instead of folded; its descendants wait PENDING until an upgrade lets the next fold
+ * read it. Otherwise a null [event] is a proven
+ * forgery (undecodable bytes of a known kind, or a wrong payload type) — REJECTED, poisoning
+ * structural descendants.
  */
 internal data class FoldNode(
     val id: MessageId,
@@ -30,6 +36,7 @@ internal data class FoldNode(
     val authorSignature: ByteArray?,
     val signingBytes: ByteArray,
     val event: GlobalEventPayload?,
+    val unsupported: Boolean,
     /** Self-certifying id-derivation assertion, precomputed by the adapter. */
     val derivationOk: Boolean,
 )
@@ -48,6 +55,11 @@ internal data class FoldAccount(
     val status: IdentityStatus,
     /** Defining `AddAccount` node — the material source for the projector's commit. */
     val nodeId: MessageId,
+    /**
+     * The last applied `UpdateAccountMetadata` in canonical order — the source of the account's
+     * name, fields and media at commit — or null when none applied (the `AddAccount` name stands).
+     */
+    val metadataNodeId: MessageId? = null,
 )
 
 /** Chain-derived device projection (tombstones tracked separately). */
@@ -205,7 +217,7 @@ internal suspend fun replayFold(
     for (id in order) {
         val node = nodes.getValue(id)
         val event = node.event
-        if (event == null) {
+        if (event == null && !node.unsupported) {
             // Proven forgery (undecodable bytes / wrong payload type): REJECTED,
             // poisoning structural descendants.
             verdicts[id] = VerificationState.REJECTED
@@ -251,6 +263,13 @@ internal suspend fun replayFold(
         if (node.prevIds.any { it in poisoned }) {
             verdicts[id] = VerificationState.PENDING
             poisoned.add(id)
+            continue
+        }
+        // An unreadable node is judged on its readable header and signature first; an authentic one is
+        // never folded, and its descendants wait PENDING on it (the ancestor gate above). A null event
+        // reaching here is one (forgeries left above).
+        if (event == null || node.unsupported) {
+            verdicts[id] = VerificationState.UNSUPPORTED
             continue
         }
         // Author liveness is decided by the cut gate below; reaching it means live.
@@ -479,6 +498,26 @@ internal suspend fun replayFold(
                 verdicts[id] = VerificationState.VERIFIED
             }
 
+            is GlobalEventPayload.UpdateAccountMetadata -> {
+                // The subject is the author's own account, named by the node header: no target to
+                // smuggle, no seals. A ban seal already voided it above; here the author device and
+                // its account must be live and the header must name that account. Ill-formed content
+                // stays VERIFIED with no effect (authenticity-only doctrine).
+                val subject = node.senderAccountId
+                val subjectAcc = accounts[subject]
+                if (shadowAuthor == null || shadowAuthor.status != IdentityStatus.ACTIVE ||
+                    shadowAuthor.accountId != subject ||
+                    subjectAcc == null || subjectAcc.status != IdentityStatus.ACTIVE ||
+                    event.entries.hasEntryShapeProblems(allowNullValues = false) ||
+                    event.media.hasMediaShapeProblems(allowNullRefs = false)
+                ) {
+                    verdicts[id] = VerificationState.VERIFIED
+                    continue
+                }
+                accounts[subject] = subjectAcc.copy(metadataNodeId = id)
+                verdicts[id] = VerificationState.VERIFIED
+            }
+
             is GlobalEventPayload.GrantAdmin -> {
                 val targetAcc = accounts[event.targetAccountId]
                 if (!authorIsShadow || authorAccountId == null || !effectiveAdmin(authorAccountId) ||
@@ -590,6 +629,9 @@ internal suspend fun replayFold(
                 removeAccount(event.targetAccountId)
                 verdicts[id] = VerificationState.VERIFIED
             }
+
+            is GlobalEventPayload.Unknown ->
+                error("fold invariant violated: an unknown event must be marked unsupported by the adapter")
         }
     }
 

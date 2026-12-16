@@ -9,6 +9,7 @@ import org.yapyap.crypto.keys.EncryptionPrivateKey
 import org.yapyap.crypto.keys.SigningPrivateKey
 import org.yapyap.crypto.signature.AuthorshipOutcome
 import org.yapyap.crypto.signature.SignatureProvider
+import org.yapyap.orchestrator.dag.MessageAuthorization
 import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.runtime.message.ThreadSummary
 import org.yapyap.orchestrator.store.AttachmentOrigin
@@ -16,14 +17,18 @@ import org.yapyap.orchestrator.store.CausalHoldRepository
 import org.yapyap.orchestrator.store.Gap
 import org.yapyap.orchestrator.store.MessageCursor
 import org.yapyap.orchestrator.store.MessageDeliveryRepository
+import org.yapyap.orchestrator.store.MessageMark
 import org.yapyap.orchestrator.store.MessageProjection
 import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.orchestrator.store.MessageSearchQuery
 import org.yapyap.orchestrator.store.Room
 import org.yapyap.orchestrator.store.RoomMember
 import org.yapyap.orchestrator.store.RoomRepository
+import org.yapyap.orchestrator.store.RoomSettings
 import org.yapyap.orchestrator.store.StoredMessage
+import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.DagPayloadType
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.MessageId
@@ -32,8 +37,10 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.SpaceId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.MarkOp
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.SignedPreKeyId
@@ -48,6 +55,12 @@ import kotlin.uuid.Uuid
  * Extracted from [org.yapyap.orchestrator.dag.DefaultDagEngineTest] so the sync,
  * messaging and dag tests can reuse them instead of duplicating private copies.
  */
+
+private fun DagPayload.isMark(): Boolean = this is DagPayload.Reaction || this is DagPayload.Pin
+
+/** Mirrors the render predicate `verification_state NOT IN ('REJECTED', 'UNSUPPORTED')`. */
+private fun VerificationState.isHidden(): Boolean =
+    this == VerificationState.REJECTED || this == VerificationState.UNSUPPORTED
 
 internal class FakeMessageRepository : MessageRepository {
     val byId = mutableMapOf<MessageId, StoredMessage>()
@@ -70,6 +83,8 @@ internal class FakeMessageRepository : MessageRepository {
             return true
         }
         byId[payload.messageId] = StoredMessage(payload, isOrphaned, verificationState, ancestryComplete)
+        val parents = parentIds.getOrPut(payload.messageId) { mutableListOf() }
+        payload.prevIds.filter { it !in parents }.forEach { parents += it }
         (payload as? DagPayload.Text)?.attachments?.forEach {
             val rows = attachments.getOrPut(payload.messageId) { mutableListOf() }
             if (rows.none { row -> row.fileId == it.fileId }) rows += it
@@ -159,8 +174,22 @@ internal class FakeMessageRepository : MessageRepository {
         return false
     }
 
-    override suspend fun insertParent(messageId: MessageId, parentId: MessageId) {
-        parentIds.getOrPut(messageId) { mutableListOf() }.add(parentId)
+    /** Ancestor closures over the stored parent edges and the payloads' `prevIds`, as the SQL walks them. */
+    private fun closureOf(node: MessageId): Set<MessageId> {
+        val seen = HashSet<MessageId>()
+        val pending = ArrayDeque<MessageId>()
+        if (node in byId) pending.add(node)
+        while (pending.isNotEmpty()) {
+            val id = pending.removeLast()
+            if (!seen.add(id)) continue
+            pending.addAll(parentIds[id].orEmpty() + byId[id]?.payload?.prevIds.orEmpty())
+        }
+        return seen
+    }
+
+    override suspend fun findAncestorClosure(messageId: MessageId, excluding: MessageId?): List<StoredMessage> {
+        val held = excluding?.let { closureOf(it) }.orEmpty()
+        return (closureOf(messageId) - held).mapNotNull { byId[it] }
     }
 
     override suspend fun findChildrenInRoom(parentId: MessageId, roomId: RoomId): List<StoredMessage> =
@@ -168,29 +197,11 @@ internal class FakeMessageRepository : MessageRepository {
             row.payload.roomId == roomId && parentId in parentIds[row.payload.messageId].orEmpty()
         }
 
-    override suspend fun findMessagesInRoomPageDesc(
-        roomId: RoomId,
-        limit: Int,
-        cursor: MessageCursor?
-    ): List<StoredMessage> {
-        val all = byId.values
-            .filter { it.payload.roomId == roomId && it.verificationState != VerificationState.REJECTED }
-            .sortedWith(
-                compareByDescending<StoredMessage> { it.payload.createdAt }
-                    .thenByDescending { it.payload.messageId }
-            )
-        val filtered = if (cursor == null) {
-            all
-        } else {
-            all.filter { row ->
-                val rowCreated = row.payload.createdAt
-                val rowId = row.payload.messageId
-                rowCreated < cursor.createdAt ||
-                        (rowCreated == cursor.createdAt && rowId < cursor.messageId)
-            }
+    override suspend fun findRoomEventsBySender(roomId: RoomId, sender: AccountId): List<StoredMessage> =
+        byId.values.filter {
+            val payload = it.payload
+            payload is DagPayload.RoomEvent && payload.roomId == roomId && payload.senderAccountId == sender
         }
-        return filtered.take(limit)
-    }
 
     override suspend fun findAllInRoom(roomId: RoomId): List<StoredMessage> =
         byId.values
@@ -288,18 +299,22 @@ internal class FakeMessageRepository : MessageRepository {
             .take(limit)
 
     private suspend fun renderableRows(roomId: RoomId): List<StoredMessage> =
-        byId.values.filter { row ->
-            row.payload.roomId == roomId &&
-                    row.verificationState != VerificationState.REJECTED &&
-                    isVisible(roomId, row.payload.senderAccountId, row.payload.messageId)
-        }
+        byId.values.filter { row -> row.payload.roomId == roomId && isRenderableRow(row) }
 
     override suspend fun isRenderable(roomId: RoomId, messageId: MessageId): Boolean {
         val row = byId[messageId] ?: return false
-        if (row.payload.roomId != roomId) return false
-        if (row.verificationState == VerificationState.REJECTED) return false
-        return isVisible(roomId, row.payload.senderAccountId, messageId)
+        return row.payload.roomId == roomId && isRenderableRow(row)
     }
+
+    /** Mirrors the SQL render predicate: not hidden, not INVALID, not a mark, and visible by membership. */
+    private suspend fun isRenderableRow(row: StoredMessage): Boolean =
+        !row.payload.isMark() && isVisibleRow(row)
+
+    /** [isRenderableRow] without the mark exclusion: a mark counts only while its own row is visible. */
+    private suspend fun isVisibleRow(row: StoredMessage): Boolean =
+        !row.verificationState.isHidden() &&
+                row.authorization != MessageAuthorization.INVALID &&
+                isVisible(row.payload.roomId, row.payload.senderAccountId, row.payload.messageId)
 
     private suspend fun isVisible(roomId: RoomId, sender: AccountId, messageId: MessageId): Boolean {
         // Mirror the SQL visibility predicate: an ACTIVE row renders; a REMOVED
@@ -337,8 +352,7 @@ internal class FakeMessageRepository : MessageRepository {
         for (row in byId.values) {
             val document = MessageProjection.of(row.payload).searchDocument ?: continue
             if (roomId != null && row.payload.roomId != roomId) continue
-            if (row.verificationState == VerificationState.REJECTED) continue
-            if (!isVisible(row.payload.roomId, row.payload.senderAccountId, row.payload.messageId)) continue
+            if (!isRenderableRow(row)) continue
             val words = MessageSearchQuery.terms("${document.body} ${document.threadName.orEmpty()} ${document.fileNames}")
                 
             if (terms.all { term -> words.any { it.startsWith(term) } }) hits += row
@@ -378,6 +392,77 @@ internal class FakeMessageRepository : MessageRepository {
         byId[messageId] = row.copy(verificationState = state)
     }
 
+    fun updateAuthorization(messageIds: Collection<MessageId>, value: MessageAuthorization) {
+        for (id in messageIds) {
+            val row = byId[id] ?: continue
+            byId[id] = row.copy(authorization = value)
+        }
+    }
+
+    /** Mirrors `message_reactions` + `selectMarksForTargets`: the group winners, derived on read. */
+    override suspend fun marksOf(roomId: RoomId, targets: Collection<MessageId>): List<MessageMark> =
+        markWinners(roomId)
+            .filter { (mark, winner) -> mark.target in targets && winner.isRenderableWinningAdd() }
+            .map { it.first }
+
+    override suspend fun pinnedMessages(roomId: RoomId): List<StoredMessage> =
+        markWinners(roomId)
+            .filter { (mark, winner) -> mark.type == DagPayloadType.PIN && winner.isRenderableWinningAdd() }
+            .mapNotNull { (mark, _) -> byId[mark.target]?.takeIf { it.payload.roomId == roomId && isRenderableRow(it) } }
+
+    private suspend fun StoredMessage.isRenderableWinningAdd(): Boolean =
+        markOp() == MarkOp.ADD &&
+                (payload.payloadType != DagPayloadType.PIN || authorization == MessageAuthorization.VALID) &&
+                isVisibleRow(this)
+
+    private fun StoredMessage.markOp(): MarkOp? =
+        (payload as? DagPayload.Reaction)?.op ?: (payload as? DagPayload.Pin)?.op
+
+    /**
+     * Per (target, key, author) REACTION group and per target PIN group of [roomId]: the maximal node by ancestry
+     * with the highest id, the mark named for the winner's author.
+     */
+    private suspend fun markWinners(roomId: RoomId): List<Pair<MessageMark, StoredMessage>> {
+        val members = byId.values.filter {
+            it.payload.roomId == roomId && it.payload.isMark() && !it.verificationState.isHidden() &&
+                    it.authorization != MessageAuthorization.INVALID
+        }
+        val winners = members.groupBy { it.groupKey() }.values.map { group ->
+            val maximal = group.filter { node ->
+                group.none { other ->
+                    other.payload.messageId != node.payload.messageId &&
+                            isAncestorOrSelf(node.payload.messageId, other.payload.messageId)
+                }
+            }
+            maximal.maxBy { it.payload.messageId }
+        }
+        return winners
+            .map { winner ->
+                val group = winner.groupKey()
+                MessageMark(group.target, group.type, group.key, winner.payload.senderAccountId) to winner
+            }
+            .sortedWith(compareBy({ it.second.payload.createdAt }, { it.second.payload.messageId }))
+    }
+
+    /** A null [author] is a PIN group, which spans every author. */
+    private data class MarkGroupKey(
+        val author: AccountId?,
+        val type: DagPayloadType,
+        val target: MessageId,
+        val key: String
+    )
+
+    private fun StoredMessage.groupKey(): MarkGroupKey {
+        val reaction = payload as? DagPayload.Reaction
+        val pin = payload as? DagPayload.Pin
+        return MarkGroupKey(
+            payload.senderAccountId.takeIf { pin == null },
+            payload.payloadType,
+            checkNotNull(reaction?.target ?: pin?.target),
+            reaction?.key ?: "",
+        )
+    }
+
     override suspend fun findPendingByAuthor(deviceId: PeerId): List<StoredMessage> =
         byId.values
             .filter { it.payload.authorDeviceId == deviceId && it.verificationState == VerificationState.PENDING }
@@ -385,42 +470,55 @@ internal class FakeMessageRepository : MessageRepository {
 
     override suspend fun findAllPending(): List<StoredMessage> =
         byId.values.filter { it.verificationState == VerificationState.PENDING }.toList()
+
+    override suspend fun findAllUnsupportedInRooms(): List<StoredMessage> =
+        byId.values
+            .filter { it.verificationState == VerificationState.UNSUPPORTED && it.payload.roomId != RoomId.GLOBAL }
+            .toList()
+
+    override suspend fun hasUnsupported(roomId: RoomId): Boolean =
+        byId.values.any { it.payload.roomId == roomId && it.verificationState == VerificationState.UNSUPPORTED }
 }
 
 /**
  * In-memory [RoomRepository]. Members are provided via the [members] map
  * (roomId -> accountIds, all ACTIVE); defaults to empty when not supplied.
  * Mirrors the SQL semantics: [membersOfRoom] is ACTIVE-only, [removeMember]
- * flips to REMOVED and retains the row, [addMember] is an upsert.
+ * flips to REMOVED and retains the row, [upsertMember] is an upsert.
  */
 internal class FakeRoomRepository(
     private val members: Map<RoomId, List<AccountId>> = emptyMap(),
     private val devicesByAccount: Map<AccountId, List<PeerId>> = emptyMap(),
-) : RoomRepository {
-    private data class Cell(
-        var role: RoomMemberRole,
-        var status: RoomMemberStatus,
-        var removalNodeId: MessageId? = null,
-    )
-
-    private val cells: MutableMap<Pair<RoomId, AccountId>, Cell> =
+) : RoomRepository, RoomFoldRowsSink {
+    private val cells: MutableMap<Pair<RoomId, AccountId>, RoomMember> =
         members.flatMap { (room, accounts) ->
-            accounts.map { (room to it) to Cell(RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE) }
+            accounts.map {
+                (room to it) to RoomMember(
+                    it,
+                    RoomMemberRole.MEMBER,
+                    RoomMemberStatus.ACTIVE,
+                    accessBits = effectiveBits(RoomMemberRole.MEMBER),
+                )
+            }
         }.toMap().toMutableMap()
     private val roomsFound = mutableSetOf<RoomId>()
     private val roomCells = mutableMapOf<RoomId, Room>()
+
+    /** What the fold commits for an `ACTIVE` row of a standalone room: members hold the default bits, admins all. */
+    private fun effectiveBits(role: RoomMemberRole): Set<AccessBit> =
+        if (role == RoomMemberRole.MEMBER) RoomSettings.STANDALONE.defaultBits + AccessBit.READ else AccessBit.entries.toSet()
 
     override suspend fun membersOfRoom(roomId: RoomId): List<AccountId> =
         cells.filter { (key, cell) -> key.first == roomId && cell.status == RoomMemberStatus.ACTIVE }
             .map { it.key.second }
 
     override suspend fun memberStatusesOfRoom(roomId: RoomId): List<RoomMember> =
-        cells.filter { (key, _) -> key.first == roomId }
-            .map { (key, cell) -> RoomMember(key.second, cell.role, cell.status, cell.removalNodeId) }
+        cells.filter { (key, _) -> key.first == roomId }.values.toList()
 
-    override suspend fun memberRowOf(roomId: RoomId, accountId: AccountId): RoomMember? =
-        cells[roomId to accountId]
-            ?.let { RoomMember(accountId, it.role, it.status, it.removalNodeId) }
+    override suspend fun memberStatusesOfRooms(roomIds: Collection<RoomId>): Map<RoomId, List<RoomMember>> =
+        roomIds.associateWith { memberStatusesOfRoom(it) }.filterValues { it.isNotEmpty() }
+
+    override suspend fun memberRowOf(roomId: RoomId, accountId: AccountId): RoomMember? = cells[roomId to accountId]
 
     override suspend fun roomsOfPeer(peerId: PeerId): List<RoomId> {
         // Mirror selectRoomsOfPeer: REMOVED rows never grant sync access.
@@ -444,7 +542,7 @@ internal class FakeRoomRepository(
 
     override suspend fun ensureRoomExists(roomId: RoomId, type: RoomType, name: String) {
         roomsFound.add(roomId)
-        roomCells.getOrPut(roomId) { Room(roomId, null, type, name) }
+        roomCells.getOrPut(roomId) { Room(roomId, null, type, name, RoomSettings.STANDALONE) }
     }
 
     override suspend fun upsertMember(
@@ -455,27 +553,44 @@ internal class FakeRoomRepository(
         removalNodeId: MessageId?,
     ) {
         // Mirror INSERT OR REPLACE (upsert, no duplicates).
-        cells[roomId to accountId] = Cell(role, status, removalNodeId)
+        cells[roomId to accountId] = RoomMember(
+            accountId, role, status, removalNodeId,
+            accessBits = if (status == RoomMemberStatus.ACTIVE) effectiveBits(role) else emptySet(),
+        )
     }
 
     override suspend fun removeMember(roomId: RoomId, accountId: AccountId) {
         // Mirror the SQL UPDATE: flip to REMOVED, retain the row (removal-boundary source).
-        cells[roomId to accountId]?.status = RoomMemberStatus.REMOVED
+        cells[roomId to accountId]?.let { cells[roomId to accountId] = it.copy(status = RoomMemberStatus.REMOVED) }
     }
 
     override suspend fun allChatRoomIds(): List<RoomId> =
         (cells.keys.map { it.first } + roomsFound).filter { it != RoomId.GLOBAL }.toSet().toList()
 
+    override suspend fun allChatRooms(): List<Room> = allChatRoomIds().mapNotNull { roomCells[it] }
+
     override suspend fun roomOf(roomId: RoomId): Room? = roomCells[roomId]
 
-    override suspend fun mergeRoomFromGenesis(roomId: RoomId, name: String, type: RoomType, spaceId: String?) {
+    override suspend fun commitFold(
+        roomId: RoomId,
+        name: String,
+        type: RoomType,
+        spaceId: SpaceId?,
+        settings: RoomSettings,
+        members: Collection<RoomMember>,
+        boundaries: Map<Pair<AccountId, AccessBit>, MessageId>,
+    ) {
         roomsFound.add(roomId)
-        roomCells[roomId] = Room(roomId, spaceId, type, name)
+        roomCells[roomId] = Room(roomId, spaceId, type, name, settings)
+        cells.keys.removeAll { (room, _) -> room == roomId }
+        for (member in members) cells[roomId to member.accountId] = member
     }
 
-    override suspend fun removeRoomMembersNotIn(roomId: RoomId, keep: Collection<AccountId>) {
-        cells.keys.removeAll { (r, a) -> r == roomId && a !in keep }
-    }
+    override suspend fun roomsOfSpace(spaceId: SpaceId): List<Room> =
+        roomCells.values.filter { it.spaceId == spaceId }
+
+    override suspend fun controlRoomIds(): List<RoomId> =
+        roomCells.values.filter { it.type == RoomType.SPACE_CONTROL }.map { it.roomId }
 }
 
 internal class FakeCausalHoldRepository(

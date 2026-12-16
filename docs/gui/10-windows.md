@@ -77,7 +77,7 @@ Reference: the live Discord client (screenshots in `assets/screens/`, geometry f
 | W12  | **Member list**                 | side panel                | 264             | none  | ✓ close          | yes                     |
 | W13  | **Context menu**                | anchored menu             | 188–320         | none  | ✓ outside        | yes                     |
 | W14  | **Tooltip**                     | anchored                  | auto            | none  | on leave          | yes                     |
-| W15  | **Confirm dialog**              | modal                     | 442 × auto      | 72 %  | ✓ Cancel         | yes                     |
+| W15  | **Confirm dialog**              | modal                     | 480 × auto      | 72 %  | ✓ Cancel         | yes                     |
 | W16  | **Toast**                       | floating                  | ≤280            | none  | 4 s / click       | yes                     |
 | W17  | **Reset / failure**             | full screen               | fill            | —     | ✗                | yes                     |
 | W18  | **Connection banner**           | in-surface                | full width × 24 | none  | auto              | yes                     |
@@ -326,7 +326,7 @@ pointer. Max 2 lines, no wrapping of long words. 400 ms delay on first hover, th
 
 ## 11. W15 — Confirm dialog
 
-442 wide. Title 20 semibold, body 14 `#c5c6ca`, footer right-aligned `Cancel` (secondary) +
+480 wide. Title 20 semibold, body 14 `#c5c6ca`, footer right-aligned `Cancel` (secondary) +
 verb (danger/primary). Max 2 sentences; no "Are you sure?".
 
 Destructive flows that require typing the name: remove account, remove last device, reset app.

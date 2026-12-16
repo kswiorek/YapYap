@@ -75,6 +75,33 @@ internal data class OrchestratorConfig(
      * its account joins it later. On by default, since two devices in one physical room feed back.
      */
     val singleDevicePerCall: Boolean = true,
+    /**
+     * Text budget of one account metadata node (decision A2/I3): the UTF-8 bytes of keys and values the
+     * projector commits for the free-text fields; the display name never counts. Network-uniform, so every device trims the same entries.
+     */
+    val metadataBudgetBytes: Int = 2048,
+    /**
+     * How long the space reconciler waits before correcting a room after a control-room change another
+     * account authored (docs/spaces/spaces.md §C.5): the acting admin's device finishes its own action first.
+     * A local mechanic, not a network setting.
+     */
+    val reconcileGrace: Duration = 30.seconds,
+    /**
+     * How long the space reconciler holds a correction back because the control node its room row cites is not held
+     * locally (docs/spaces/spaces.md §C.5), counted from when this device first saw the node missing. A local mechanic.
+     */
+    val staleCauseWait: Duration = 5.minutes,
+    /** How long a received space offer stays in the inbox (decision I12). Network-uniform: every member expires offers alike. */
+    val spaceOfferLifetime: Duration = 48.hours,
+    /** Offers kept per inviter, newest first, so one inviter cannot fill the inbox. A device-local bound, not a network setting. */
+    val maxSpaceOffersPerInviter: Int = 8,
+    /** Offers kept over all inviters, newest first. A device-local bound, not a network setting. */
+    val maxSpaceOffersTotal: Int = 64,
+    /**
+     * Nodes a device pushes to an account that just became a member of a room (docs/room events.md §6), the newest of
+     * its history, oldest first; anything older is pulled. A local mechanic bounding one membership's burst of sends.
+     */
+    val historyPushMax: Int = 500,
 ) {
     init {
         require(maintenanceInterval > Duration.ZERO) { "maintenanceIntervalSeconds must be > 0" }
@@ -96,5 +123,12 @@ internal data class OrchestratorConfig(
         require(onboardingSessionLifetime > Duration.ZERO) { "onboardingSessionLifetime must be > 0" }
         require(callPresenceInterval > Duration.ZERO) { "callPresenceInterval must be > 0" }
         require(callRingWindow > Duration.ZERO) { "callRingWindow must be > 0" }
+        require(metadataBudgetBytes > 0) { "metadataBudgetBytes must be > 0" }
+        require(reconcileGrace >= Duration.ZERO) { "reconcileGrace must be >= 0" }
+        require(staleCauseWait > Duration.ZERO) { "staleCauseWait must be > 0" }
+        require(spaceOfferLifetime > Duration.ZERO) { "spaceOfferLifetime must be > 0" }
+        require(maxSpaceOffersPerInviter > 0) { "maxSpaceOffersPerInviter must be > 0" }
+        require(historyPushMax > 0) { "historyPushMax must be > 0" }
+        require(maxSpaceOffersTotal >= maxSpaceOffersPerInviter) { "maxSpaceOffersTotal must be >= maxSpaceOffersPerInviter" }
     }
 }

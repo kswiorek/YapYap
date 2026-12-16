@@ -75,13 +75,13 @@ object DocumentRequests {
         })
     }
 
-    /** The documents the user picks, any type, several at once; empty when they cancel. */
-    suspend fun openDocuments(): List<Uri> = withContext(Dispatchers.Main) {
+    /** The documents the user picks, of [mimeTypes] (any type by default), several at once; empty when they cancel. */
+    suspend fun openDocuments(mimeTypes: Array<String> = arrayOf("*/*")): List<Uri> = withContext(Dispatchers.Main) {
         val launcher = registered().open
         suspendCancellableCoroutine { waiting ->
             picking?.cancel()
             picking = waiting
-            launcher.launch(arrayOf("*/*"))
+            launcher.launch(mimeTypes)
         }
     }
 

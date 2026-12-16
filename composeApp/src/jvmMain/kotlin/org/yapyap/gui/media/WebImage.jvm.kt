@@ -35,8 +35,9 @@ actual fun WebImage(
     val loader = LocalYapImageLoader.current
     val scope = rememberCoroutineScope()
     var animated by remember(url) { mutableStateOf(false) }
+    val reserved = modifier.reserveImageBox(decodedImageSize(url))
     if (animated) {
-        SkiaAnimation(url, { readCached(loader, url) }, contentDescription, contentScale, onError, modifier)
+        SkiaAnimation(url, { readCached(loader, url) }, contentDescription, contentScale, onError, reserved)
         return
     }
     AsyncImage(
@@ -47,15 +48,18 @@ actual fun WebImage(
         onState = { state ->
             when (state) {
                 is AsyncImagePainter.State.Error -> onError()
-                is AsyncImagePainter.State.Success -> scope.launch {
-                    animated = runGuarded { withContext(Dispatchers.IO) { cachedMayAnimate(loader, url) } }
-                        .getOrDefault(false)
+                is AsyncImagePainter.State.Success -> {
+                    keepDecodedImageSize(url, state.painter.intrinsicSize)
+                    scope.launch {
+                        animated = runGuarded { withContext(Dispatchers.IO) { cachedMayAnimate(loader, url) } }
+                            .getOrDefault(false)
+                    }
                 }
 
                 else -> Unit
             }
         },
-        modifier = modifier,
+        modifier = reserved,
     )
 }
 

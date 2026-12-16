@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -18,6 +19,7 @@ import org.jetbrains.compose.resources.getString
 import org.yapyap.gui.prefs.UiPreferencesController
 import org.yapyap.gui.state.CallNotifier
 import org.yapyap.gui.state.MessageNotifier
+import org.yapyap.gui.state.RoomsController
 import org.yapyap.orchestrator.Orchestrator
 import org.yapyap.orchestrator.OrchestratorState
 import org.yapyap.protocol.RoomId
@@ -223,13 +225,30 @@ class YapSession(
         }
     }
 
+    private val beforeStop = MutableStateFlow<List<suspend () -> Unit>>(emptyList())
+
+    /** Runs [hook] first thing when the node stops (pending changes to publish); the result unregisters it. */
+    fun onBeforeStop(hook: suspend () -> Unit): () -> Unit {
+        beforeStop.update { it + hook }
+        return { beforeStop.update { hooks -> hooks - hook } }
+    }
+
+    private suspend fun runBeforeStop() {
+        beforeStop.value.forEach { hook -> runGuarded { hook() } }
+    }
+
     /**
      * Stops the node and keeps the session, so that [startIfStopped] boots it again (Android's
      * periodic background mode). [stillWanted] is asked under the lifecycle lock, after any boot in
      * progress, so the stop is decided on what holds when it would run.
      */
     suspend fun stopNode(stillWanted: () -> Boolean) {
-        lifecycle.withLock { if (stillWanted()) runGuarded { orchestrator?.stop() } }
+        lifecycle.withLock {
+            if (stillWanted()) {
+                runBeforeStop()
+                runGuarded { orchestrator?.stop() }
+            }
+        }
     }
 
     /**
@@ -242,7 +261,9 @@ class YapSession(
                 if (state != OrchestratorState.Running) return@collectLatest
                 val runtime = runGuarded { orch.runtime() }.getOrNull() ?: return@collectLatest
                 coroutineScope {
-                    MessageNotifier(this, runtime, this@YapSession).start()
+                    // The notifier's own room list: the shell's lives only while a window shows it.
+                    val rooms = RoomsController(this, runtime, prefsController).also { it.start() }
+                    MessageNotifier(this, runtime, this@YapSession, rooms.items).start()
                     CallNotifier(this, runtime, this@YapSession).start()
                 }
             }
@@ -257,6 +278,7 @@ class YapSession(
      * timeout and exit regardless.
      */
     suspend fun awaitStop() {
+        runBeforeStop()
         runGuarded { prefsController.flush() }
         lifecycle.withLock { runGuarded { orchestrator?.stop() } }
         scope.cancel()

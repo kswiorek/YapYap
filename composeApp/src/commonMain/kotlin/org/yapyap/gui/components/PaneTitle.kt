@@ -12,11 +12,11 @@ import org.yapyap.gui.theme.yapType
 
 /** The heading above the content of a Settings pane. */
 @Composable
-fun PaneTitle(text: String) {
+fun PaneTitle(text: String, modifier: Modifier = Modifier) {
     BasicText(
         text,
         style = yapType.headingXs.copy(color = yapColors.textStrong),
-        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+        modifier = modifier.fillMaxWidth().padding(bottom = 8.dp),
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
     )

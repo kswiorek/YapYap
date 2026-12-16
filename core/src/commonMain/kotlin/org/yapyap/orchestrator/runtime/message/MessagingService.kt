@@ -17,6 +17,9 @@ public interface MessagingService {
 
     public val incomingMessageEvents: Flow<IncomingMessageEvent>
 
+    /** Rooms whose [pinned] list may have changed: a pin or unpin there was judged by the room fold. */
+    public val pinsChanged: Flow<RoomId>
+
     /**
      * Accounts currently typing per room (roomId → typing accounts), derived from received
      * typing indicators with an idle timeout of ~2x the sender's announced cadence.
@@ -54,6 +57,18 @@ public interface MessagingService {
      * partial copies. Idempotent.
      */
     public suspend fun acknowledgeSend(sendId: Uuid)
+
+    /**
+     * Adds ([add]) or removes the local account's [key] reaction on [target]. Appends on every call (the GUI
+     * debounces). [key] must not be blank (a caller bug, thrown); one over 64 UTF-8 bytes is refused as TooLarge.
+     */
+    public suspend fun react(roomId: RoomId, target: MessageId, key: String, add: Boolean): MarkResult
+
+    /** Pins or unpins [target]; only an admin's pin counts (the room fold judges it). */
+    public suspend fun pin(roomId: RoomId, target: MessageId, add: Boolean): MarkResult
+
+    /** The room's pinned messages, oldest pin first; only messages visible here. */
+    public suspend fun pinned(roomId: RoomId): List<MessageDisplayItem>
 
     /**
      * Lookup of a single message by id, mapped to its GUI display item: a reply's quoted message,

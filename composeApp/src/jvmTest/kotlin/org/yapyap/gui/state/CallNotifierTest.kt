@@ -35,7 +35,16 @@ import kotlin.uuid.Uuid
 class CallNotifierTest {
     private val me = AccountId("me")
     private val alice = AccountId("alice")
-    private val room = RoomDetails(RoomId(Uuid.random()), "Lounge", RoomType.VOICE_CHANNEL, emptyList())
+    private val room = RoomDetails(
+        RoomId(Uuid.random()),
+        "Lounge",
+        RoomType.VOICE_CHANNEL,
+        spaceId = null,
+        archived = false,
+        members = emptyList(),
+        accessBits = emptySet(),
+        hasNewerContent = false,
+    )
 
     private val ringing = MutableStateFlow<Set<RoomId>>(emptySet())
     private val live = MutableStateFlow<Map<RoomId, RoomCall>>(emptyMap())

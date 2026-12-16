@@ -117,7 +117,8 @@ Extra rules:
 **As built** (mobile plan Phase 5, `screens/shell/CompactShell.kt`): the top bar holds the menu (the drawer), the
 app name and find (the quick switcher). The bottom navigation has four destinations: **Chats** (the room list),
 **Friends**, **Inbox** and **You**; You opens a sheet with the account, Edit profile and Settings, the desktop user
-panel's content. The drawer holds the rail's entries (Home, Friends, Inbox, New room, Sponsor a device). Members and
+panel's content. The drawer holds the rail's entries (Home, Friends, Inbox with its badge, the spaces in rail order
+with folders flattened, New room, New space, Sponsor a device); reordering spaces and folders is desktop-only. Members and
 profiles are a bottom sheet; search, pinned messages and threads cover the chat. Back (Android's, or Esc on the
 desktop) pops the chat; the drawer opens from its button only. The edge swipe is not built, by decision: Android's
 gesture navigation takes back from both screen edges, so a drawer swipe would fight it.

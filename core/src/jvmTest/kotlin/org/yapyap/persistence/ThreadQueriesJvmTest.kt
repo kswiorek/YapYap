@@ -59,6 +59,7 @@ class ThreadQueriesJvmTest {
         val rooms = DefaultRoomRepository(db)
         rooms.ensureRoomExists(room, RoomType.TEXT_CHANNEL, "threads")
         rooms.upsertMember(room, FixtureAccountId, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE)
+        seedAccess(db, room, FixtureAccountId)
         return DefaultMessageRepository(db)
     }
 

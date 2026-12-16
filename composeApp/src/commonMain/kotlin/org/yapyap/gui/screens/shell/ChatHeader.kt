@@ -73,7 +73,8 @@ fun ChatHeader(
     onOpenPinned: () -> Unit,
     onOpenMembers: () -> Unit,
     onOpenSearch: () -> Unit,
-    onLeave: () -> Unit,
+    /** Leaves the room; null hides the button (a room of a space is left by leaving the space). */
+    onLeave: (() -> Unit)?,
     onCloseView: () -> Unit,
     modifier: Modifier = Modifier,
     /** Starts or joins the room's call; null hides the button (no calls here, or already in this one). */
@@ -150,13 +151,15 @@ fun ChatHeader(
             Box(Modifier.width(1.dp).height(20.dp).background(colors.borderNormal))
             Spacer(Modifier.width(8.dp))
         }
-        YapIconButton(
-            FontAwesomeIcons.Solid.SignOutAlt,
-            stringResource(Res.string.desc_leave_room),
-            onLeave,
-            size = HEADER_ICON_SIZE,
-            tint = colors.danger,
-        )
+        onLeave?.let {
+            YapIconButton(
+                FontAwesomeIcons.Solid.SignOutAlt,
+                stringResource(Res.string.desc_leave_room),
+                it,
+                size = HEADER_ICON_SIZE,
+                tint = colors.danger,
+            )
+        }
         if (onBack == null) {
             YapIconButton(
                 FontAwesomeIcons.Solid.Times,
@@ -199,7 +202,7 @@ private fun CompactChatHeader(
     onOpenPinned: () -> Unit,
     onOpenMembers: () -> Unit,
     onOpenSearch: () -> Unit,
-    onLeave: () -> Unit,
+    onLeave: (() -> Unit)?,
     onStartCall: (() -> Unit)?,
     onBack: () -> Unit,
     modifier: Modifier,
@@ -247,22 +250,30 @@ private fun CompactChatHeader(
             {
                 openSheet { dismiss ->
                     YapActionList(
-                        listOf(
-                            ContextMenuItem(
-                                FontAwesomeIcons.Solid.CommentDots,
-                                stringResource(Res.string.desc_threads),
-                            ) { onOpenThreads() },
-                            ContextMenuItem(FontAwesomeIcons.Solid.Thumbtack, stringResource(Res.string.desc_pinned)) {
-                                onOpenPinned()
-                            },
-                            null,
-                            ContextMenuItem(
-                                FontAwesomeIcons.Solid.SignOutAlt,
-                                stringResource(Res.string.desc_leave_room),
-                                danger = true,
-                                onClick = onLeave,
-                            ),
-                        ),
+                        buildList {
+                            add(
+                                ContextMenuItem(
+                                    FontAwesomeIcons.Solid.CommentDots,
+                                    stringResource(Res.string.desc_threads),
+                                ) { onOpenThreads() },
+                            )
+                            add(
+                                ContextMenuItem(FontAwesomeIcons.Solid.Thumbtack, stringResource(Res.string.desc_pinned)) {
+                                    onOpenPinned()
+                                },
+                            )
+                            onLeave?.let {
+                                add(null)
+                                add(
+                                    ContextMenuItem(
+                                        FontAwesomeIcons.Solid.SignOutAlt,
+                                        stringResource(Res.string.desc_leave_room),
+                                        danger = true,
+                                        onClick = it,
+                                    ),
+                                )
+                            }
+                        },
                         dismiss,
                     )
                 }

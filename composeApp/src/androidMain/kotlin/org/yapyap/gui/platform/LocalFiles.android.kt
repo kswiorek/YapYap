@@ -61,6 +61,15 @@ actual suspend fun pickFiles(): List<LocalFile> {
     return withContext(Dispatchers.IO) { uris.mapNotNull { resolver.localFile(it) } }
 }
 
+/** The system document picker offering the [PICKABLE_IMAGE_EXTENSIONS] types; the first image picked. */
+actual suspend fun pickImage(): LocalFile? {
+    val uri = DocumentRequests.openDocuments(PICKABLE_IMAGE_TYPES).firstOrNull() ?: return null
+    val resolver = appContext().contentResolver
+    return withContext(Dispatchers.IO) { resolver.localFile(uri) }
+}
+
+private val PICKABLE_IMAGE_TYPES = arrayOf("image/png", "image/jpeg", "image/gif", "image/webp")
+
 @Composable
 actual fun Modifier.fileDropTarget(onHover: (Boolean) -> Unit, onDrop: (List<LocalFile>) -> Unit): Modifier = this
 

@@ -78,18 +78,25 @@ import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.window_title
 import yapyap.composeapp.generated.resources.window_title_local
 import yapyap.composeapp.generated.resources.window_title_local_namespace
+import java.awt.Component
 import java.awt.Dimension
 import java.awt.Frame
+import java.awt.GraphicsConfiguration
+import java.awt.GraphicsDevice
 import java.awt.MouseInfo
 import java.awt.Point
 import java.awt.Rectangle
 import java.awt.Toolkit
+import java.awt.event.ActionListener
 import java.awt.event.MouseEvent
 import java.awt.event.WindowAdapter
 import java.awt.event.WindowEvent
+import java.lang.reflect.Field
+import java.lang.reflect.Method
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.JFrame
 import javax.swing.SwingUtilities
+import javax.swing.Timer
 import javax.swing.WindowConstants
 import kotlin.concurrent.thread
 import kotlin.system.exitProcess
@@ -231,6 +238,81 @@ private fun openWaylandWindow(session: YapSession, cli: DesktopArgs) {
     }
     frame.contentPane.add(panel)
     frame.isVisible = true
+    // TODO [Finishing Touches]: Workaround for JBR's Wayland fractional-scaling bug (JBR-9704/JBR-10596):
+    //  newly mapped windows can keep the 1x buffer of another monitor after a transient enter/leave,
+    //  and only become sharp after being moved between monitors. Check whether the JBR version in use
+    //  still has this bug; if it is fixed, remove this call, scheduleWaylandScaleRecheck and the JVM
+    //  module flags in composeApp/build.gradle.kts.
+    scheduleWaylandScaleRecheck(frame)
+}
+
+/**
+ * JBR's WLToolkit can leave a newly mapped window on the wrong output scale: KWin briefly
+ * sends enter/leave for the other monitor during mapping, and on leave JBR does not restore
+ * the scale of the output the window actually stayed on (JBR-9704/JBR-10596). Re-apply the
+ * entered output's GraphicsConfiguration shortly after startup, using the same internal AWT
+ * path as a monitor change. No-op when already correct or if the internals are unavailable.
+ */
+private fun scheduleWaylandScaleRecheck(frame: JFrame) {
+    for (delay in intArrayOf(100, 350, 900)) {
+        Timer(delay, ActionListener {
+            if (frame.isDisplayable) runCatching { reapplyEnteredOutputScale(frame) }
+        }).apply {
+            isRepeats = false
+            start()
+        }
+    }
+}
+
+private val awtComponentAccessor: Any? by lazy {
+    runCatching {
+        Class.forName("sun.awt.AWTAccessor").getMethod("getComponentAccessor").invoke(null)
+    }.getOrNull()
+}
+
+private val componentAccessorClass: Class<*>? by lazy {
+    runCatching { Class.forName("sun.awt.AWTAccessor\$ComponentAccessor") }.getOrNull()
+}
+
+private val componentGetPeer: Method? by lazy {
+    runCatching { componentAccessorClass?.getMethod("getPeer", Component::class.java) }.getOrNull()
+}
+
+private val componentSetGraphicsConfiguration: Method? by lazy {
+    runCatching {
+        componentAccessorClass?.getMethod(
+            "setGraphicsConfiguration",
+            Component::class.java,
+            GraphicsConfiguration::class.java,
+        )
+    }.getOrNull()
+}
+
+private val wlSurfaceField: Field? by lazy {
+    runCatching {
+        Class.forName("sun.awt.wl.WLComponentPeer").getDeclaredField("wlSurface").apply {
+            isAccessible = true
+        }
+    }.getOrNull()
+}
+
+private val wlEnteredGraphicsDevice: Method? by lazy {
+    runCatching {
+        Class.forName("sun.awt.wl.WLMainSurface").getDeclaredMethod("getGraphicsDevice").apply {
+            isAccessible = true
+        }
+    }.getOrNull()
+}
+
+private fun reapplyEnteredOutputScale(frame: JFrame) {
+    val accessor = awtComponentAccessor ?: return
+    val peer = componentGetPeer?.invoke(accessor, frame) ?: return
+    val wlSurface = wlSurfaceField?.get(peer) ?: return
+    val device = wlEnteredGraphicsDevice?.invoke(wlSurface) as? GraphicsDevice ?: return
+    val configuration = device.defaultConfiguration
+    if (frame.graphicsConfiguration === configuration) return
+    componentSetGraphicsConfiguration?.invoke(accessor, frame, configuration)
+    frame.repaint()
 }
 
 /** The window's chrome (title bar, resize edges) around [App], shared by both window hosts. */

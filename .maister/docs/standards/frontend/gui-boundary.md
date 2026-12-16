@@ -42,7 +42,7 @@ import org.yapyap.routing.*                                        // build fail
 ### Service calls are suspend; refusals are values, never exceptions
 
 All runtime service calls are `suspend`; infrastructure failures throw, but domain refusals are sealed outcome values,
-never exceptions (e.g. `RoomEventOutcome.Refused`; SendRefusal values on the messaging path). GUI code must not catch
+never exceptions (e.g. `Outcome.Refused`; SendRefusal values on the messaging path). GUI code must not catch
 exceptions for domain refusals.
 
 Sources: docs (gui-api.md) · confidence 90.
@@ -50,7 +50,7 @@ Evidence:
 
 - gui-api.md: "All service calls are `suspend` (infra failures throw); domain refusals are sealed outcome values, never
   exceptions."
-- gui-api.md (rooms service): "Refusals are values (`RoomEventOutcome.Refused`); infra failures throw."
+- gui-api.md (rooms service): "Refusals are values (`Outcome.Refused`); infra failures throw."
 
 ### Flows are hot; the GUI collects in its own scope; :core leaks no dependencies
 

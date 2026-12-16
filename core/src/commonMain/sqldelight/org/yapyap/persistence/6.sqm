@@ -1,0 +1,42 @@
+-- Metadata scope is part of the row identity (docs/spaces/review H1). The migration runs with foreign keys off
+-- inside one transaction, followed by foreign_key_check (DatabaseInitializer). Both tables are rebuilt with
+-- scope_room_id in the primary key; every existing row keeps the scope it was written under.
+
+CREATE TABLE metadata_entries_new (
+    subject_kind TEXT NOT NULL,
+    subject_id TEXT NOT NULL,
+    scope_room_id TEXT NOT NULL,
+    entry_key TEXT NOT NULL,
+    entry_value TEXT NOT NULL,
+    PRIMARY KEY (subject_kind, subject_id, scope_room_id, entry_key)
+);
+
+INSERT INTO metadata_entries_new (subject_kind, subject_id, scope_room_id, entry_key, entry_value)
+SELECT subject_kind, subject_id, scope_room_id, entry_key, entry_value FROM metadata_entries;
+
+DROP TABLE metadata_entries;
+ALTER TABLE metadata_entries_new RENAME TO metadata_entries;
+
+CREATE TABLE media_refs_new (
+    subject_kind TEXT NOT NULL,
+    subject_id TEXT NOT NULL,
+    scope_room_id TEXT NOT NULL,
+    media_key TEXT NOT NULL,
+    file_id TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    total_bytes INTEGER NOT NULL,
+    pixel_width INTEGER,
+    pixel_height INTEGER,
+    PRIMARY KEY (subject_kind, subject_id, scope_room_id, media_key)
+);
+
+INSERT INTO media_refs_new (
+    subject_kind, subject_id, scope_room_id, media_key, file_id, mime_type, total_bytes, pixel_width, pixel_height
+)
+SELECT subject_kind, subject_id, scope_room_id, media_key, file_id, mime_type, total_bytes, pixel_width, pixel_height
+FROM media_refs;
+
+DROP TABLE media_refs;
+ALTER TABLE media_refs_new RENAME TO media_refs;
+
+CREATE INDEX media_refs_file_idx ON media_refs(file_id);

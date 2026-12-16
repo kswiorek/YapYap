@@ -62,13 +62,17 @@ import org.yapyap.gui.media.LightboxMedia
 import org.yapyap.gui.media.LocalOpenLightbox
 import org.yapyap.gui.media.LocalStreamWindows
 import org.yapyap.gui.media.LocalYapImageLoader
+import org.yapyap.gui.media.discardPreparedProfileImage
+import org.yapyap.gui.media.prepareProfileImage
 import org.yapyap.gui.media.yapImageLoader
+import org.yapyap.gui.platform.pickImage
 import org.yapyap.gui.mentions.LocalReferenceNames
 import org.yapyap.gui.mentions.ReferenceNames
 import org.yapyap.gui.platform.LocalPushToTalkHook
 import org.yapyap.gui.platform.askCallPermissions
 import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.prefs.LocalUiPreferences
+import org.yapyap.gui.prefs.SpaceRailEntry
 import org.yapyap.gui.screens.setup.Base64Encoder
 import org.yapyap.gui.screens.setup.NewcomerStatusBanner
 import org.yapyap.gui.screens.setup.copyToClipboard
@@ -78,12 +82,21 @@ import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.gui.state.CallController
 import org.yapyap.gui.state.CallVideoKey
+import org.yapyap.gui.state.ImageSourceCache
+import org.yapyap.gui.state.LocalImageSources
+import org.yapyap.gui.state.LocalProfileImages
+import org.yapyap.gui.state.MarkController
+import org.yapyap.gui.state.PinnedController
+import org.yapyap.gui.state.ProfileCache
 import org.yapyap.gui.state.QuoteCache
 import org.yapyap.gui.state.ReadStateStore
+import org.yapyap.gui.state.RoomAccess
 import org.yapyap.gui.state.RoomListItem
 import org.yapyap.gui.state.RoomMembersController
 import org.yapyap.gui.state.RoomsController
 import org.yapyap.gui.state.SearchController
+import org.yapyap.gui.state.SpaceRoles
+import org.yapyap.gui.state.SpacesController
 import org.yapyap.gui.state.TaskbarBadgeController
 import org.yapyap.gui.state.ThreadsController
 import org.yapyap.gui.state.roomKey
@@ -96,7 +109,6 @@ import org.yapyap.orchestrator.runtime.call.SourceKind
 import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.orchestrator.runtime.room.RoomDetails
-import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
@@ -145,6 +157,10 @@ fun MainShell(
         yapImageLoader(context, http, Path(session.dataDirectory, "gui-cache", "images"), cacheMaxBytes)
     }
     DisposableEffect(imageLoader) { onDispose { imageLoader.shutdown() } }
+    val profileImages = remember(runtime) { ProfileCache(scope, runtime.identity, runtime.files) }
+    LaunchedEffect(profileImages) { profileImages.start() }
+    val imageSources = remember(runtime) { ImageSourceCache(scope, runtime.files) }
+    LaunchedEffect(imageSources) { imageSources.start() }
     val embedPreviews = remember(http) { EmbedPreviews(http, Path(session.dataDirectory, "gui-cache")) }
     LaunchedEffect(embedPreviews) {
         val retention = session.prefsController.prefs.value.embeds.cacheRetentionDays.days
@@ -166,6 +182,8 @@ fun MainShell(
     CompositionLocalProvider(
         LocalFilesController provides filesController,
         LocalYapImageLoader provides imageLoader,
+        LocalProfileImages provides profileImages,
+        LocalImageSources provides imageSources,
         LocalEmbedPreviews provides embedPreviews,
         LocalUiPreferences provides session.prefsController,
         LocalOpenLightbox provides openLightbox,
@@ -192,6 +210,13 @@ private fun ShellContent(
     val prefs by session.prefsController.prefs.collectAsState()
     val roomsController = remember(runtime) { RoomsController(scope, runtime, session.prefsController) }
     LaunchedEffect(roomsController) { roomsController.start() }
+    // The notifications come from the session's own notifier, which runs while the node does (YapSession).
+    val spacesController = remember(runtime) {
+        SpacesController(
+            scope, runtime, session.prefsController, roomsController.items,
+            ::pickImage, ::prepareProfileImage, ::discardPreparedProfileImage,
+        ) { text, kind -> session.showToast(text, kind) }
+    }
     val taskbarBadge = remember(runtime) { TaskbarBadgeController(scope, roomsController.items, session.taskbarBadge) }
     LaunchedEffect(taskbarBadge) { taskbarBadge.start() }
     val members = remember(runtime) {
@@ -260,7 +285,14 @@ private fun ShellContent(
     val mediaStalled by calls.mediaStalled.collectAsState()
     val windows = LocalStreamWindows.current
     val ringing by calls.ringing.collectAsState()
-    val items by roomsController.items.collectAsState()
+    // The one room list: every room the shell can open, the rooms of spaces (hidden ones included) among them.
+    val allItems by roomsController.items.collectAsState()
+    val items = remember(allItems) { allItems.filter { it.details.spaceId == null } }
+    val spaces by spacesController.spaces.collectAsState()
+    val rail by spacesController.rail.collectAsState()
+    val offers by spacesController.offers.collectAsState()
+    val spacesBusy by spacesController.busy.collectAsState()
+    val handingOver by spacesController.handingOver.collectAsState()
     val accounts by runtime.identity.accounts.collectAsState(initial = emptyList())
     val local by runtime.identity.localAccount.collectAsState(initial = null)
     val localId = local?.accountId
@@ -269,10 +301,20 @@ private fun ShellContent(
     val accountMap = remember(accounts) { accounts.associateBy { it.accountId } }
 
     val unknownUser = stringResource(Res.string.room_unknown_user)
-    val roomRefs = remember(items) { items.map { RoomCandidate(it.details.roomId, it.title) } }
+    val roomRefs =
+        remember(allItems) { allItems.filter { it.openable }.map { RoomCandidate(it.details.roomId, it.title) } }
     var selectedId by remember { mutableStateOf<RoomId?>(null) }
-    val selectedItem = remember(items, selectedId) { items.firstOrNull { it.details.roomId == selectedId } }
+    val selectedItem =
+        remember(allItems, selectedId) { allItems.firstOrNull { it.openable && it.details.roomId == selectedId } }
     val selected = selectedItem?.details?.roomId
+    // A room of a space is muted or hidden, never left, and holds no calls but its own voice room's.
+    val selectedSpaceId = selectedItem?.details?.spaceId
+    val selectedSpace =
+        remember(spaces, selectedSpaceId) { spaces.firstOrNull { it.details.spaceId == selectedSpaceId } }
+    val inSpace = selectedSpaceId != null
+    val spaceRoles = remember(selectedSpace) { selectedSpace?.let { SpaceRoles.custom(it.details) }.orEmpty() }
+    val nameColours = remember(selectedSpace) { selectedSpace?.let { SpaceRoles.nameColours(it.details) }.orEmpty() }
+    val access = selectedItem?.access ?: RoomAccess.NONE_SELECTED
     val mentionMembers = remember(selectedItem, names, unknownUser) {
         selectedItem?.details?.members.orEmpty().filter { it.status == RoomMemberStatus.ACTIVE }
             .map { MentionCandidate(it.accountId, names[it.accountId] ?: unknownUser) }
@@ -296,12 +338,72 @@ private fun ShellContent(
         threadsController?.start()
         onDispose { threadsController?.dispose() }
     }
+    val marks = remember(selected) {
+        selected?.let { room ->
+            MarkController(session.scope, runtime.messaging, room) { session.showToast(it, ToastKind.Error) }
+        }
+    }
+    DisposableEffect(marks) {
+        val unregister = marks?.let { session.onBeforeStop(it::flushAll) }
+        onDispose {
+            unregister?.invoke()
+            marks?.dispose()
+        }
+    }
+    val pinnedController = remember(selected) {
+        selected?.let { room ->
+            PinnedController(scope, runtime.messaging, room) { session.showToast(it, ToastKind.Error) }
+        }
+    }
+    DisposableEffect(pinnedController) {
+        pinnedController?.start()
+        onDispose { pinnedController?.dispose() }
+    }
     val quotes = remember(runtime) { QuoteCache(scope, runtime.messaging) }
     val searchController = remember(runtime) {
         SearchController(scope, runtime.messaging) { session.showToast(it, ToastKind.Error) }
     }
     LaunchedEffect(searchController, selected) { searchController.setRoom(selected) }
-    var destination by remember { mutableStateOf(RailDestination.Home) }
+    var destination by remember { mutableStateOf<RailDestination>(RailDestination.Home) }
+    // The room last shown at Home and in each space, for this window.
+    var lastRooms by remember { mutableStateOf(emptyMap<RailDestination, RoomId>()) }
+    val spacesView = remember { SpacesViewState() }
+    // The spaces in the rail's order, folders opened in place: the Compact drawer's list.
+    val railSpaces = remember(rail, spaces) {
+        val byKey = spaces.associateBy { roomKey(it.details.spaceId.roomId) }
+        rail.entries.flatMap { entry ->
+            when (entry) {
+                is SpaceRailEntry.Space -> listOf(entry.key)
+                is SpaceRailEntry.Folder -> entry.spaces
+            }
+        }.mapNotNull(byKey::get)
+    }
+    val openSpace = (destination as? RailDestination.Space)?.let { open ->
+        spaces.firstOrNull { it.details.spaceId == open.spaceId }
+    }
+
+    /** Shows [roomId] (or nothing) in the pane that lists it. */
+    fun select(roomId: RoomId?) {
+        selectedId = roomId
+        if (roomId == null) lastRooms = lastRooms - destination else destination = destinationOf(spaces, roomId)
+    }
+
+    fun openDestination(target: RailDestination) {
+        destination = target
+        selectedId = roomToOpen(target, spaces, items, lastRooms[target])
+    }
+    // A room opened before its space is listed, or a space that went away, settles here.
+    LaunchedEffect(spaces, selectedId) {
+        val room = selectedId
+        if (room != null) {
+            val home = destinationOf(spaces, room)
+            destination = home
+            lastRooms = lastRooms + (home to room)
+        }
+    }
+    LaunchedEffect(openSpace == null, destination) {
+        if (destination is RailDestination.Space && openSpace == null) openDestination(RailDestination.Home)
+    }
     var dialog by remember { mutableStateOf<ShellDialog?>(null) }
     val widthClass = LocalWidthClass.current
     val compact = widthClass == WidthClass.Compact
@@ -319,8 +421,7 @@ private fun ShellContent(
     val roomToOpen by session.roomToOpen.collectAsState()
     LaunchedEffect(roomToOpen) {
         val roomId = roomToOpen ?: return@LaunchedEffect
-        selectedId = roomId
-        destination = RailDestination.Home
+        select(roomId)
         session.roomOpened()
     }
     // A call answered from its notification joins like the ringing dialog's Accept.
@@ -328,8 +429,7 @@ private fun ShellContent(
     LaunchedEffect(callToAnswer) {
         val roomId = callToAnswer ?: return@LaunchedEffect
         calls.join(roomId)
-        selectedId = roomId
-        destination = RailDestination.Home
+        select(roomId)
         session.callAnswered()
     }
     // Content shared from another app asks which room it goes to; that room's chat then takes it.
@@ -343,22 +443,16 @@ private fun ShellContent(
     // A stacked chat opens without its panel, which would cover it on a Compact window.
     LaunchedEffect(selected) { if (stacked) rightOverride = null }
     val showRight = rightOverride ?: docked
-    // A username click in chat opens that account's profile in the panel.
-    var profileId by remember(selected) { mutableStateOf<AccountId?>(null) }
     var panel by remember(selected) { mutableStateOf(SidePanelKind.Members) }
     var jump by remember(selected) { mutableStateOf<MessageJump?>(null) }
-    val closePanel = {
-        rightOverride = false
-        profileId = null
-    }
+    val closePanel = { rightOverride = false }
 
     // A header button opens its panel, or closes it when it is already the one showing.
     fun togglePanel(kind: SidePanelKind) {
-        if (showRight && panel == kind && (kind != SidePanelKind.Members || profileId == null)) {
+        if (showRight && panel == kind) {
             closePanel()
         } else {
             panel = kind
-            profileId = null
             rightOverride = true
         }
     }
@@ -374,21 +468,18 @@ private fun ShellContent(
             // except on a Compact window, where it would cover the message.
             open.panel?.let {
                 panel = it
-                profileId = null
                 rightOverride = !compact
             }
         } else {
             threadsController.openThread(root, null, anchor = open.item.messageId)
             panel = SidePanelKind.Threads
-            profileId = null
             rightOverride = true
         }
         pendingOpen = null
     }
     fun openMessage(roomId: RoomId, item: MessageDisplayItem.Text, panel: SidePanelKind?) {
         pendingOpen = MessageToOpen(roomId, item, panel)
-        if (roomId != selected) selectedId = roomId
-        destination = RailDestination.Home
+        if (roomId != selected || destination == RailDestination.Friends) select(roomId)
     }
     val unavailableMsg = stringResource(Res.string.chat_message_unavailable)
     var inboxOpen by remember { mutableStateOf(false) }
@@ -428,10 +519,7 @@ private fun ShellContent(
     val shellFocus = remember { FocusRequester() }
     LaunchedEffect(overlayOpen) { if (!overlayOpen) shellFocus.requestFocus() }
     fun openAdjacentRoom(step: Int) {
-        adjacentRoom(items.map { it.details.roomId }, selected, step)?.let {
-            selectedId = it
-            destination = RailDestination.Home
-        }
+        adjacentRoom(navigableRooms(destination, spaces, items, spacesView.revealed), selected, step)?.let(::select)
     }
 
     fun runShortcut(shortcut: ShellShortcut) {
@@ -443,21 +531,21 @@ private fun ShellContent(
             ShellShortcut.NextRoom -> openAdjacentRoom(1)
             ShellShortcut.MarkAllRead -> {
                 val now = Clock.System.now().toEpochMilliseconds()
-                items.forEach { store.markRead(it.details.roomId, now) }
+                allItems.forEach { store.markRead(it.details.roomId, now) }
             }
         }
     }
 
-    // The room whose chat shows: beside the room list when Expanded or Wide, stacked over it otherwise.
-    val chatItem = selectedItem?.takeIf { destination == RailDestination.Home }
+    // The room whose chat shows, with its marks: beside the room list when Expanded or Wide, stacked over it otherwise.
+    val chatItem = selectedItem?.takeIf { destination != RailDestination.Friends && marks != null }
     // Back walks the stacked shell outwards: the panel over the chat, the chat, the Compact inbox, then Friends.
     // Overlays and dialogs take it before the shell; wider windows leave it (Esc on the desktop) to them.
     val back: (() -> Unit)? = when {
         !stacked -> null
         chatItem != null && showRight -> closePanel
-        chatItem != null -> ({ selectedId = null })
+        chatItem != null -> ({ select(null) })
         compact && inboxOpen -> ({ inboxOpen = false })
-        destination == RailDestination.Friends -> ({ destination = RailDestination.Home })
+        destination == RailDestination.Friends -> ({ openDestination(RailDestination.Home) })
         else -> null
     }
     BackPressHandler(enabled = back != null) { back?.invoke() }
@@ -496,20 +584,31 @@ private fun ShellContent(
 
             val rightPanel: @Composable (RoomDetails, Modifier) -> Unit = { details, panelModifier ->
                 when (panel) {
-                    SidePanelKind.Members -> RightPanel(
-                        details = details,
-                        accounts = accountMap,
-                        localId = localId,
-                        onClose = closePanel,
-                        focusAccountId = profileId,
-                        onAddMembers = { dialog = ShellDialog.AddMembers(details.roomId) },
-                        onManageMember = { dialog = ShellDialog.ManageMember(details.roomId, it) },
-                        onCopyRoomId = {
-                            copyToClipboard(details.roomId.value.toString())
-                            session.showToast(roomCopiedMsg, ToastKind.Success)
-                        },
-                        modifier = panelModifier,
-                    )
+                    SidePanelKind.Members -> if (selectedSpace != null) {
+                        SpaceMembersPanel(
+                            members = selectedSpace.details.members,
+                            roles = spaceRoles,
+                            accounts = accountMap,
+                            localId = localId,
+                            onOpenProfile = { dialog = ShellDialog.UserProfile(it, selectedSpaceId) },
+                            onClose = closePanel,
+                            modifier = panelModifier,
+                        )
+                    } else {
+                        RightPanel(
+                            details = details,
+                            accounts = accountMap,
+                            localId = localId,
+                            onClose = closePanel,
+                            onAddMembers = { dialog = ShellDialog.AddMembers(details.roomId) },
+                            onManageMember = { dialog = ShellDialog.ManageMember(details.roomId, it) },
+                            onCopyRoomId = {
+                                copyToClipboard(details.roomId.value.toString())
+                                session.showToast(roomCopiedMsg, ToastKind.Success)
+                            },
+                            modifier = panelModifier,
+                        )
+                    }
 
                     SidePanelKind.Search -> SearchPanel(
                         controller = searchController,
@@ -520,16 +619,34 @@ private fun ShellContent(
                         roomNames = roomNames,
                         timestamps24h = prefs.chat.timestamps24h,
                         onOpen = { hit -> openMessage(hit.roomId, hit.item, SidePanelKind.Search) },
-                        onRoomRef = { room -> selectedId = room },
+                        onRoomRef = ::select,
                         onError = { message -> session.showToast(message, ToastKind.Error) },
                         onClose = closePanel,
                         modifier = panelModifier,
                     )
 
-                    SidePanelKind.Pinned -> PinnedPanel(onClose = closePanel, modifier = panelModifier)
-                    SidePanelKind.Threads -> threadsController?.let {
-                        ThreadsPanel(
+                    SidePanelKind.Pinned -> pinnedController?.let {
+                        PinnedPanel(
                             controller = it,
+                            names = names,
+                            use24h = prefs.chat.timestamps24h,
+                            onOpen = { item ->
+                                val root = item.threadRoot
+                                if (root == null) {
+                                    jump = MessageJump(item.messageId)
+                                } else {
+                                    threadsController?.openThread(root, null, item.messageId)
+                                    panel = SidePanelKind.Threads
+                                }
+                            },
+                            onClose = closePanel,
+                            modifier = panelModifier,
+                        )
+                    }
+
+                    SidePanelKind.Threads -> if (threadsController != null && marks != null) {
+                        ThreadsPanel(
+                            controller = threadsController,
                             quotes = quotes,
                             names = names,
                             availability = availability,
@@ -538,12 +655,12 @@ private fun ShellContent(
                             chatPrefs = prefs.chat,
                             maxBytes = runtime.messaging.maxTextMessageBytes,
                             maxNameChars = runtime.messaging.maxThreadNameChars,
+                            marks = marks,
+                            access = access,
                             mentionMembers = mentionMembers,
                             roomRefs = roomRefs,
-                            onAuthorClick = { account ->
-                                panel = SidePanelKind.Members; profileId = account; rightOverride = true
-                            },
-                            onRoomRef = { room -> selectedId = room },
+                            onAuthorClick = { account -> dialog = ShellDialog.UserProfile(account, selectedSpaceId) },
+                            onRoomRef = ::select,
                             onError = { message -> session.showToast(message, ToastKind.Error) },
                             onNotice = { message -> session.showToast(message, ToastKind.Info) },
                             // On a Compact window the panel covers the chat: it closes to show the message.
@@ -561,9 +678,9 @@ private fun ShellContent(
             val callBar: (@Composable () -> Unit)? = currentCall?.takeIf { voice }?.let { call ->
                 {
                     CallBar(
-                        roomTitle = items.firstOrNull { it.details.roomId == call.roomId }?.title ?: "",
+                        roomTitle = allItems.firstOrNull { it.details.roomId == call.roomId }?.title ?: "",
                         call = call,
-                        onOpenRoom = { selectedId = call.roomId },
+                        onOpenRoom = { select(call.roomId) },
                         onMute = calls::toggleMute,
                         onDeafen = calls::toggleDeafen,
                         onCamera = if (videoCalls) calls::toggleCamera else null,
@@ -572,18 +689,51 @@ private fun ShellContent(
                     )
                 }
             }
+            // The Home room list, or the open space's rooms.
             val roomList: @Composable (Modifier) -> Unit = { listModifier ->
-                RoomList(
-                    items = items,
-                    selectedId = selected,
-                    localId = localId,
-                    availability = availability,
-                    onSelect = { selectedId = it },
-                    onNewRoom = { dialog = ShellDialog.CreateRoom },
-                    onFind = { dialog = ShellDialog.QuickSwitcher },
-                    modifier = listModifier,
-                    liveCallRooms = if (voice) liveCalls.keys else emptySet(),
-                )
+                if (openSpace != null) {
+                    SpacePane(
+                        space = openSpace,
+                        selectedId = selected,
+                        liveCallRooms = if (voice) liveCalls.keys else emptySet(),
+                        busy = spacesBusy,
+                        state = spacesView,
+                        actions = SpacePaneActions(
+                            onSelect = ::select,
+                            onOpenProfile = { dialog = ShellDialog.SpaceProfile(it) },
+                            onInvite = { dialog = ShellDialog.InviteToSpace(it) },
+                            onLeave = { dialog = ShellDialog.LeaveSpace(it) },
+                            onNewRoom = { dialog = ShellDialog.CreateSpaceRoom(it) },
+                            onToggleMuted = spacesController::toggleMuted,
+                            onToggleHidden = spacesController::toggleHidden,
+                            onPlaceRoom = { roomId, slot, onSettled ->
+                                spacesController.placeRoom(openSpace, roomId, slot, onSettled)
+                            },
+                            onMoveToCategory = { roomId, category, onDone ->
+                                spacesController.moveRoomToCategory(openSpace, roomId, category, onDone)
+                            },
+                            onRenameCategory = { from, to, onDone ->
+                                spacesController.renameCategory(openSpace, from, to, onDone)
+                            },
+                            onSetArchived = { roomId, archived ->
+                                spacesController.setRoomArchived(openSpace.details.spaceId, roomId, archived)
+                            },
+                        ),
+                        modifier = listModifier,
+                    )
+                } else {
+                    RoomList(
+                        items = items,
+                        selectedId = selected,
+                        localId = localId,
+                        availability = availability,
+                        onSelect = ::select,
+                        onNewRoom = { dialog = ShellDialog.CreateRoom },
+                        onFind = { dialog = ShellDialog.QuickSwitcher },
+                        modifier = listModifier,
+                        liveCallRooms = if (voice) liveCalls.keys else emptySet(),
+                    )
+                }
             }
             val friendsPage: @Composable (Modifier) -> Unit = { pageModifier ->
                 StubPage(
@@ -596,12 +746,23 @@ private fun ShellContent(
             val rail: @Composable () -> Unit = {
                 Rail(
                     destination = destination,
-                    onHome = { destination = RailDestination.Home },
+                    spaces = spaces,
+                    rail = rail,
+                    spaceActions = SpaceRailActions(
+                        onSelect = { openDestination(RailDestination.Space(it)) },
+                        onMoveSpace = spacesController::moveSpace,
+                        onMoveFolder = spacesController::moveFolder,
+                        onStack = spacesController::stack,
+                        onToggleFolder = spacesController::toggleFolder,
+                        onStyleFolder = spacesController::styleFolder,
+                    ),
+                    onHome = { openDestination(RailDestination.Home) },
                     inboxOpen = inboxOpen,
-                    onFriends = { destination = RailDestination.Friends },
+                    inboxBadge = pendingInvitationCount(offers),
+                    onFriends = { openDestination(RailDestination.Friends) },
                     onInbox = { inboxOpen = !inboxOpen },
+                    onNewSpace = { dialog = ShellDialog.CreateSpace },
                     onSponsor = { dialog = ShellDialog.Sponsor },
-                    onNewRoom = { dialog = ShellDialog.CreateRoom },
                 )
             }
             val roomPane: @Composable (Modifier) -> Unit = { paneModifier ->
@@ -614,8 +775,8 @@ private fun ShellContent(
                     modifier = paneModifier,
                 )
             }
-            // [onBack] returns to the room list from a stacked chat.
-            val chat: @Composable (RoomListItem, (() -> Unit)?) -> Unit = { item, onBack ->
+            // [onBack] returns to the room list from a stacked chat. The marks are the selected room's.
+            val chat: @Composable (RoomListItem, MarkController, (() -> Unit)?) -> Unit = { item, roomMarks, onBack ->
                 val roomId = item.details.roomId
                 val roomType = item.details.type
                 val roomCall = liveCalls[roomId]
@@ -626,33 +787,32 @@ private fun ShellContent(
                     title = item.title,
                     localId = localId,
                     names = names,
+                    nameColours = nameColours,
                     availability = availability,
                     maxBytes = runtime.messaging.maxTextMessageBytes,
                     keepCopyMaxBytes = prefs.files.keepCopyMaxBytes,
                     onError = { session.showToast(it, ToastKind.Error) },
                     onNotice = { session.showToast(it, ToastKind.Info) },
                     lastReadAt = prefs.lastReadAt[roomKey(roomId)] ?: 0L,
-                    onRoomRef = { selectedId = it },
+                    onRoomRef = ::select,
                     activePanel = panel.takeIf { showRight },
                     onOpenThreads = { togglePanel(SidePanelKind.Threads) },
                     onOpenThread = { root, name, anchor ->
                         threadsController?.openThread(root, name, anchor)
                         panel = SidePanelKind.Threads
-                        profileId = null
                         rightOverride = true
                     },
                     onOpenPinned = { togglePanel(SidePanelKind.Pinned) },
                     onOpenMembers = { togglePanel(SidePanelKind.Members) },
                     onOpenSearch = { togglePanel(SidePanelKind.Search) },
-                    onLeave = { dialog = ShellDialog.LeaveRoom(roomId) },
-                    onCloseView = { selectedId = null },
-                    onAuthorClick = {
-                        panel = SidePanelKind.Members; profileId = it; rightOverride = true
-                    },
+                    onLeave = if (!inSpace) ({ dialog = ShellDialog.LeaveRoom(roomId) }) else null,
+                    onCloseView = { select(null) },
+                    onAuthorClick = { dialog = ShellDialog.UserProfile(it, selectedSpaceId) },
                     jumpTo = jump,
                     chatPrefs = prefs.chat,
                     mentionMembers = mentionMembers,
                     roomRefs = roomRefs,
+                    newerContent = item.details.hasNewerContent,
                     trailingOverlay = {
                         if (!docked && !compact && showRight) {
                             Box(
@@ -670,6 +830,8 @@ private fun ShellContent(
                             ) { rightPanel(item.details, Modifier) }
                         }
                     },
+                    marks = roomMarks,
+                    access = access,
                     onMarkRead = {
                         store.markRead(
                             roomId,
@@ -715,12 +877,12 @@ private fun ShellContent(
                     } else {
                         null
                     },
-                    onStartCall = if (voice && roomType == RoomType.TEXT_CHANNEL && currentCall?.roomId != roomId) {
+                    onStartCall = if (voice && !inSpace && roomType == RoomType.TEXT_CHANNEL && currentCall?.roomId != roomId) {
                         { calls.join(roomId) }
                     } else {
                         null
                     },
-                    callLines = voice && roomType == RoomType.TEXT_CHANNEL,
+                    callLines = voice && !inSpace && roomType == RoomType.TEXT_CHANNEL,
                     callLive = roomId in liveCalls,
                     initialDraft = prefs.drafts[roomKey(roomId)] ?: "",
                     modifier = Modifier.fillMaxSize(),
@@ -729,15 +891,16 @@ private fun ShellContent(
             }
             Column(Modifier.fillMaxSize()) {
                 TransportBanner(transportStatus, directLinkStatus)
+                if (handingOver) HandoverBanner()
                 NewcomerStatusBanner(
                     state = newcomerState,
                     onShowCode = pendingInvite?.let { { showInvite = true } },
                     onCancel = { dialog = ShellDialog.ConfirmCancelOnboarding },
                 )
                 when (widthClass) {
-                    WidthClass.Compact -> if (chatItem != null) {
+                    WidthClass.Compact -> if (chatItem != null && marks != null) {
                         Box(Modifier.weight(1f).fillMaxWidth()) {
-                            chat(chatItem) { selectedId = null }
+                            chat(chatItem, marks) { select(null) }
                             // Search, threads and pinned messages cover the chat (swallowing its taps); members and
                             // profiles are a sheet.
                             if (showRight && panel != SidePanelKind.Members) {
@@ -751,7 +914,15 @@ private fun ShellContent(
                         CompactTopBar(onMenu = { drawerOpen = true }, onFind = { dialog = ShellDialog.QuickSwitcher })
                         Box(Modifier.weight(1f).fillMaxWidth()) {
                             when {
-                                inboxOpen -> InboxPage(Modifier.fillMaxSize().background(colors.bgSurface))
+                                inboxOpen -> InboxPage(
+                                    offers = offers,
+                                    inviterNames = names,
+                                    use24h = prefs.chat.timestamps24h,
+                                    busy = spacesBusy,
+                                    onAcceptOffer = spacesController::acceptOffer,
+                                    onDismissOffer = spacesController::dismissOffer,
+                                    modifier = Modifier.fillMaxSize().background(colors.bgSurface),
+                                )
                                 destination == RailDestination.Friends -> friendsPage(Modifier.fillMaxSize())
                                 else -> Column(Modifier.fillMaxSize()) {
                                     roomList(Modifier.weight(1f))
@@ -771,14 +942,15 @@ private fun ShellContent(
                             },
                             onSelect = { tab ->
                                 when (tab) {
+                                    // Chats is the list last shown, Home's or a space's.
                                     CompactTab.Chats -> {
                                         inboxOpen = false
-                                        destination = RailDestination.Home
+                                        if (destination == RailDestination.Friends) openDestination(RailDestination.Home)
                                     }
 
                                     CompactTab.Friends -> {
                                         inboxOpen = false
-                                        destination = RailDestination.Friends
+                                        openDestination(RailDestination.Friends)
                                     }
 
                                     CompactTab.Inbox -> inboxOpen = true
@@ -792,8 +964,8 @@ private fun ShellContent(
                         rail()
                         when {
                             destination == RailDestination.Friends -> friendsPage(Modifier.weight(1f).fillMaxHeight())
-                            chatItem == null -> roomPane(Modifier.weight(1f))
-                            else -> Box(Modifier.weight(1f).fillMaxHeight()) { chat(chatItem) { selectedId = null } }
+                            chatItem == null || marks == null -> roomPane(Modifier.weight(1f))
+                            else -> Box(Modifier.weight(1f).fillMaxHeight()) { chat(chatItem, marks) { select(null) } }
                         }
                     }
 
@@ -801,13 +973,16 @@ private fun ShellContent(
                         rail()
                         when (destination) {
                             RailDestination.Friends -> friendsPage(Modifier.weight(1f).fillMaxHeight())
-                            RailDestination.Home -> {
+                            RailDestination.Home, is RailDestination.Space -> {
                                 roomPane(Modifier.width(ROOM_PANE_WIDTH))
                                 Box(Modifier.weight(1f).fillMaxHeight()) {
-                                    if (chatItem == null) {
-                                        NoRoomSelected(items.take(RECENT_ROOMS_SHOWN).map { it.title })
+                                    if (chatItem == null || marks == null) {
+                                        NoRoomSelected(
+                                            openSpace?.let { listOf(it.details.name) }
+                                                ?: items.take(RECENT_ROOMS_SHOWN).map { it.title },
+                                        )
                                     } else {
-                                        chat(chatItem, null)
+                                        chat(chatItem, marks, null)
                                     }
                                 }
                                 if (showRight && docked && chatItem != null) {
@@ -830,7 +1005,17 @@ private fun ShellContent(
                     }
                 }
             }
-            if (inboxOpen && !compact) InboxPopout(onDismiss = { inboxOpen = false })
+            if (inboxOpen && !compact) {
+                InboxPopout(
+                    offers = offers,
+                    inviterNames = names,
+                    use24h = prefs.chat.timestamps24h,
+                    busy = spacesBusy,
+                    onAcceptOffer = spacesController::acceptOffer,
+                    onDismissOffer = spacesController::dismissOffer,
+                    onDismiss = { inboxOpen = false },
+                )
+            }
             if (compact && chatItem != null && showRight && panel == SidePanelKind.Members) {
                 YapBottomSheet(onDismiss = closePanel) { rightPanel(chatItem.details, Modifier.fillMaxWidth()) }
             }
@@ -839,17 +1024,24 @@ private fun ShellContent(
             RailDrawer(
                 destination = destination,
                 inboxOpen = inboxOpen,
+                inboxBadge = pendingInvitationCount(offers),
+                spaces = railSpaces,
                 onHome = {
                     inboxOpen = false
-                    destination = RailDestination.Home
+                    openDestination(RailDestination.Home)
                 },
                 onFriends = {
                     inboxOpen = false
-                    destination = RailDestination.Friends
+                    openDestination(RailDestination.Friends)
                 },
                 onInbox = { inboxOpen = true },
-                onSponsor = { dialog = ShellDialog.Sponsor },
+                onSpace = {
+                    inboxOpen = false
+                    openDestination(RailDestination.Space(it))
+                },
                 onNewRoom = { dialog = ShellDialog.CreateRoom },
+                onNewSpace = { dialog = ShellDialog.CreateSpace },
+                onSponsor = { dialog = ShellDialog.Sponsor },
                 onDismiss = { drawerOpen = false },
             )
         }
@@ -938,13 +1130,12 @@ private fun ShellContent(
         if (ringingRoom != null) {
             val caller = liveCalls[ringingRoom]?.participants?.firstOrNull()?.account
             IncomingCallDialog(
-                roomTitle = items.firstOrNull { it.details.roomId == ringingRoom }?.title ?: "",
+                roomTitle = allItems.firstOrNull { it.details.roomId == ringingRoom }?.title ?: "",
                 caller = caller?.let { names[it] } ?: unknownUser,
                 callerId = caller,
                 onAccept = {
                     calls.join(ringingRoom)
-                    selectedId = ringingRoom
-                    destination = RailDestination.Home
+                    select(ringingRoom)
                 },
                 onDecline = { calls.decline(ringingRoom) },
             )
@@ -955,14 +1146,13 @@ private fun ShellContent(
             session = session,
             runtime = runtime,
             members = members,
-            items = items,
+            spacesController = spacesController,
+            items = allItems,
             accounts = accounts,
             local = local,
-            onOpenRoom = {
-                selectedId = it
-                destination = RailDestination.Home
-            },
-            onRoomLeft = { if (selectedId == it) selectedId = null },
+            spaces = spaces,
+            onOpenRoom = ::select,
+            onRoomLeft = { if (selectedId == it) select(null) },
             onOpenMessage = { roomId, messageId ->
                 // Only the message knows its thread, so it is read before it opens.
                 scope.launch {
@@ -977,15 +1167,14 @@ private fun ShellContent(
             },
             onShareTo = { roomId ->
                 session.takeShare()?.let { shareFor = roomId to it }
-                selectedId = roomId
-                destination = RailDestination.Home
+                select(roomId)
             },
             onCancelOnboardingConfirmed = cancelOnboarding,
         )
     }
 }
 
-/** The room list, drawn by [roomList] into the space it is given, with the local user's panel pinned below it. */
+/** The left pane: [roomList] (the Home room list or a space's rooms) with the call bar and the local user's panel below. */
 @Composable
 private fun RoomPane(
     roomList: @Composable (Modifier) -> Unit,

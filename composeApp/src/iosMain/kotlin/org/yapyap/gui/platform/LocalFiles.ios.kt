@@ -13,6 +13,8 @@ actual suspend fun saveFileCopy(source: FileSource, suggestedName: String, mimeT
 
 actual suspend fun pickFiles(): List<LocalFile> = unsupported()
 
+actual suspend fun pickImage(): LocalFile? = unsupported()
+
 @Composable
 actual fun Modifier.fileDropTarget(onHover: (Boolean) -> Unit, onDrop: (List<LocalFile>) -> Unit): Modifier = this
 

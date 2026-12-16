@@ -1,7 +1,6 @@
 package org.yapyap.gui.screens.shell
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,7 +14,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
@@ -40,8 +38,9 @@ import compose.icons.fontawesomeicons.solid.Times
 import kotlinx.coroutines.flow.collectLatest
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
-import org.yapyap.gui.components.Avatar
 import org.yapyap.gui.components.EmptyState
+import org.yapyap.gui.components.PanelRow
+import org.yapyap.gui.components.YapAvatar
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.components.YapTextField
 import org.yapyap.gui.composer.MentionCandidate
@@ -50,11 +49,12 @@ import org.yapyap.gui.markdown.DiscordMarkdownTransformer
 import org.yapyap.gui.mentions.LocalReferenceNames
 import org.yapyap.gui.prefs.ChatPrefs
 import org.yapyap.gui.session.runGuarded
+import org.yapyap.gui.state.MarkController
 import org.yapyap.gui.state.OpenThreadState
 import org.yapyap.gui.state.QuoteCache
+import org.yapyap.gui.state.RoomAccess
 import org.yapyap.gui.state.ThreadListEntry
 import org.yapyap.gui.state.ThreadsController
-import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
@@ -94,6 +94,8 @@ fun ThreadsPanel(
     chatPrefs: ChatPrefs,
     maxBytes: Int,
     maxNameChars: Int,
+    marks: MarkController,
+    access: RoomAccess,
     mentionMembers: List<MentionCandidate>,
     roomRefs: List<RoomCandidate>,
     onAuthorClick: (AccountId) -> Unit,
@@ -115,7 +117,17 @@ fun ThreadsPanel(
     } else {
         ThreadView(
             open, controller, quotes, names, availability, localId, roomNames, chatPrefs, maxBytes, maxNameChars,
-            mentionMembers, roomRefs, onAuthorClick, onRoomRef, onError, onNotice, onOpenInChat, onClose, modifier,
+            marks,
+            access,
+            mentionMembers,
+            roomRefs,
+            onAuthorClick,
+            onRoomRef,
+            onError,
+            onNotice,
+            onOpenInChat,
+            onClose,
+            modifier,
         )
     }
 }
@@ -147,47 +159,45 @@ private fun ThreadRow(entry: ThreadListEntry, names: Map<AccountId, String>, use
     val colors = yapColors
     val root = entry.root
     val unknown = stringResource(Res.string.room_unknown_user)
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(YapRadius.sm)).clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (root != null) {
-            Avatar(root.accountId, names[root.accountId] ?: unknown, size = 36.dp)
-        } else {
-            Box(
-                Modifier.size(36.dp).clip(CircleShape).background(colors.bgSurface),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    FontAwesomeIcons.Solid.Comments, null, Modifier.size(16.dp), tint = colors.textMuted,
-                )
+    PanelRow(
+        onClick,
+        leading = {
+            if (root != null) {
+                YapAvatar(root.accountId, names[root.accountId] ?: unknown, size = 36.dp)
+            } else {
+                Box(
+                    Modifier.size(36.dp).clip(CircleShape).background(colors.bgSurface),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        FontAwesomeIcons.Solid.Comments, null, Modifier.size(16.dp), tint = colors.textMuted,
+                    )
+                }
             }
-        }
-        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+        },
+    ) {
+        BasicText(
+            threadTitle(entry.summary.name, root),
+            style = yapType.bodyMdMedium.copy(color = colors.textStrong),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             BasicText(
-                threadTitle(entry.summary.name, root),
-                style = yapType.bodyMdMedium.copy(color = colors.textStrong),
+                pluralStringResource(
+                    Res.plurals.threads_message_count,
+                    entry.summary.replyCount,
+                    entry.summary.replyCount
+                ),
+                style = yapType.bodyXs.copy(color = colors.textSubtle),
+                maxLines = 1,
+            )
+            BasicText(
+                " · " + groupStampText(entry.summary.lastActivity, use24h),
+                style = yapType.bodyXs.copy(color = colors.textMuted),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                BasicText(
-                    pluralStringResource(
-                        Res.plurals.threads_message_count,
-                        entry.summary.replyCount,
-                        entry.summary.replyCount
-                    ),
-                    style = yapType.bodyXs.copy(color = colors.textSubtle),
-                    maxLines = 1,
-                )
-                BasicText(
-                    " · " + groupStampText(entry.summary.lastActivity, use24h),
-                    style = yapType.bodyXs.copy(color = colors.textMuted),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
         }
     }
 }
@@ -215,6 +225,8 @@ private fun ThreadView(
     chatPrefs: ChatPrefs,
     maxBytes: Int,
     maxNameChars: Int,
+    marks: MarkController,
+    access: RoomAccess,
     mentionMembers: List<MentionCandidate>,
     roomRefs: List<RoomCandidate>,
     onAuthorClick: (AccountId) -> Unit,
@@ -235,7 +247,8 @@ private fun ThreadView(
     val rootGroup = remember(open.root) { open.root?.let { ChatGroup(it.accountId, listOf(it)) } }
     val rowHeights = remember(open.rootId) { RowHeights() }
 
-    LaunchedEffect(open.rootId, open.items.size, atPresent) {
+    // Keyed on the end of the list: a page of older replies prepended by loadOlder must not pull the view down.
+    LaunchedEffect(open.rootId, open.items.lastOrNull()?.messageId, atPresent) {
         // New replies keep the view at the newest one, unless a jump is under way or the newest are not loaded.
         if (atPresent && open.scrollTarget == null) listState.scrollToEnd()
     }
@@ -274,10 +287,12 @@ private fun ThreadView(
     KeepEndOnResize(listState) { pinnedToEnd && atPresent }
 
     val quoteOf = rememberQuoteOf(quotes, listOfNotNull(open.root) + open.items)
-    val context = remember(names, availability, localId, roomNames, chatPrefs.timestamps24h, quoteOf, open.highlighted) {
+    val context = remember(
+        names, availability, localId, roomNames, chatPrefs.timestamps24h, quoteOf, open.highlighted, marks, access,
+    ) {
         MessageContext(
             names, availability, localId, roomNames, chatPrefs.timestamps24h, quoteOf,
-            surface = MessageSurface.Thread, flashed = open.highlighted,
+            surface = MessageSurface.Thread, flashed = open.highlighted, marks = marks, access = access,
         )
     }
     val callbacks = remember(open.rootId, controller, onAuthorClick, onRoomRef, onError, onNotice, onOpenInChat) {
@@ -350,7 +365,7 @@ private fun ThreadView(
             }
         },
         bottom = {
-            if (open.naming) {
+            if (open.naming && access.canWrite) {
                 YapTextField(
                     value = open.name.orEmpty(),
                     onValueChange = { controller.setName(it.take(maxNameChars)) },
@@ -358,27 +373,34 @@ private fun ThreadView(
                     placeholder = stringResource(Res.string.threads_name_placeholder),
                 )
             }
-            ChatComposer(
-                value = composer,
-                onValueChange = { composer = it },
-                title = stringResource(Res.string.threads_composer_title),
-                maxBytes = maxBytes,
-                showCharCount = chatPrefs.showCharCount,
-                sendWithEnter = chatPrefs.sendWithEnter,
-                onSend = {
-                    val sent = composer
-                    controller.send(sent, maxBytes, replyTarget?.messageId) {
-                        if (composer == sent) composer = ""
-                        replyTarget = null
-                    }
-                },
-                reply = replyTarget,
-                onCancelReply = { replyTarget = null },
-                onAttach = {},
-                members = mentionMembers,
-                rooms = roomRefs,
-                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp, top = 8.dp),
-            )
+            if (access.canWrite) {
+                ChatComposer(
+                    value = composer,
+                    onValueChange = { composer = it },
+                    title = stringResource(Res.string.threads_composer_title),
+                    maxBytes = maxBytes,
+                    showCharCount = chatPrefs.showCharCount,
+                    sendWithEnter = chatPrefs.sendWithEnter,
+                    onSend = {
+                        val sent = composer
+                        controller.send(sent, maxBytes, replyTarget?.messageId) {
+                            if (composer == sent) composer = ""
+                            replyTarget = null
+                        }
+                    },
+                    reply = replyTarget,
+                    onCancelReply = { replyTarget = null },
+                    onAttach = {},
+                    members = mentionMembers,
+                    rooms = roomRefs,
+                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp, top = 8.dp),
+                )
+            } else {
+                ReadOnlyNotice(
+                    archived = access.archived,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp, top = 8.dp),
+                )
+            }
         },
         modifier = modifier.fillMaxSize(),
     )

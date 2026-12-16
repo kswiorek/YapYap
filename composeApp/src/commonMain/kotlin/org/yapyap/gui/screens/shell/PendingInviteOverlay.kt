@@ -29,9 +29,10 @@ import compose.icons.fontawesomeicons.solid.Check
 import compose.icons.fontawesomeicons.solid.Copy
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.SoonChip
+import org.yapyap.gui.components.WIDE_DIALOG_WIDTH
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
-import org.yapyap.gui.components.YapModal
+import org.yapyap.gui.components.YapDialogFrame
 import org.yapyap.gui.screens.setup.copyToClipboard
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
@@ -49,7 +50,6 @@ import yapyap.composeapp.generated.resources.invite_syncing
 import yapyap.composeapp.generated.resources.invite_title
 import yapyap.composeapp.generated.resources.invite_waiting
 
-private val INVITE_MAX_WIDTH = 480.dp
 private val QR_SLOT_SIZE = 240.dp
 
 /** The join invite of a newcomer or added device: code, progress hint, and the cancel/copy/done actions. */
@@ -66,16 +66,15 @@ fun PendingInviteOverlay(
     var copied by remember(inviteCode) { mutableStateOf(false) }
     // Explicit buttons only: Done merely hides (the banner reopens), so neither
     // scrim-click nor Esc dismisses.
-    YapModal(onDismiss = null, maxWidth = INVITE_MAX_WIDTH) {
-        BasicText(
-            stringResource(Res.string.invite_title),
-            style = yapType.headingXl.copy(color = colors.textStrong),
-            modifier = Modifier.fillMaxWidth(),
-        )
+    YapDialogFrame(
+        title = stringResource(Res.string.invite_title),
+        onDismiss = null,
+        maxContentWidth = WIDE_DIALOG_WIDTH,
+    ) {
         BasicText(
             stringResource(Res.string.invite_body),
             style = yapType.bodySm.copy(color = colors.textSubtle),
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            modifier = Modifier.fillMaxWidth(),
         )
         // Placeholder for the QR code of the same bytes; QR codes are scanned on white in either theme.
         Box(

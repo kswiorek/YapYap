@@ -119,8 +119,8 @@
   budget; one fix is to refresh the lookups for an online peer whose dials run out too. Backlogged by the owner
   2026-12-14
 - [ ] **ArchitectureTest `knownDebt` list** — only-shrinks by design; keep shrinking it
-- [ ] **Dangling items** — unused `spaces` table; WebRTC health is done (session repair and reachability,
-  `docs/webrtc-health.md`)
+- [ ] **Dangling items** — WebRTC health is done (session repair and reachability,
+  `docs/webrtc-health.md`); the legacy `spaces` table is gone (spaces are control rooms, `docs/spaces/`)
 
 ## Future Considerations
 

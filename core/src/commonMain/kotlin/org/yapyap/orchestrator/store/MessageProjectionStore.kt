@@ -24,4 +24,10 @@ internal interface MessageProjectionStore {
      * [MessageProjection.of] and marks it [CURRENT_PROJECTION_VERSION], in one transaction.
      */
     suspend fun rewriteProjections(payloads: List<DagPayload>)
+
+    /**
+     * Recomputes `message_reactions` from scratch in one transaction: every row deleted, then every
+     * reaction/pin group's winner derived again from `messages`.
+     */
+    suspend fun rebuildMarks()
 }

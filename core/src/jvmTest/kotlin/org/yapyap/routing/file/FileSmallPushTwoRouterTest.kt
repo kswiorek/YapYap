@@ -274,6 +274,7 @@ class FileSmallPushTwoRouterTest {
                 syncAttemptStore = InMemorySyncAttemptStore(),
                 syncPayloadProvider = FakeSyncPayloadProvider(),
                 frontierSnapshotProvider = FakeFrontierSnapshotProvider(),
+                spaceOffers = null,
                 callPresenceSnapshotProvider = NoopCallPresence(),
                 fileIngest = ingest,
                 fileRequests = RefusingFilePorts(),

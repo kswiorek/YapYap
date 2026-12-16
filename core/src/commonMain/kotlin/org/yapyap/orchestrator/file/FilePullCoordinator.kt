@@ -8,14 +8,21 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.yapyap.crypto.identity.LocalIdentity
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.logging.guarded
 import org.yapyap.orchestrator.OrchestratorConfig
+import org.yapyap.orchestrator.metadata.PROFILE_IMAGE_MIME_TYPES
 import org.yapyap.orchestrator.pipeline.InboundMessagePipeline
+import org.yapyap.orchestrator.store.MetadataReader
+import org.yapyap.orchestrator.store.RoomRepository
+import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.LargeFileAbortReason
+import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.FileCancelReason
 import org.yapyap.routing.file.port.FileCarrier
@@ -35,6 +42,12 @@ import kotlin.time.TimeSource
  * The gap trigger counts time while this device runs (design §8): it tracks the last P advance
  * per file in memory on a monotonic clock started at [start], not against `updatedAt`. A long
  * sleep never fires the trigger at once.
+ *
+ * The media leg pulls the hot profile images ([MetadataReader.hotMedia]) once at [start] and after every
+ * [mediaChanges] emission. It checks size against [mediaMaxBytes] and the raster image MIME type ([PROFILE_IMAGE_MIME_TYPES]) itself:
+ * validation lives with the consumer (decision A6), not in the fold. A ref is pulled only when its scope room is
+ * GLOBAL or one where the local account is ACTIVE: a control room can write refs under its own scope only, and a
+ * member of one space is not made to fetch another's media.
  */
 internal class DefaultFilePullCoordinator(
     private val pending: PendingFilePullStore,
@@ -46,6 +59,11 @@ internal class DefaultFilePullCoordinator(
     private val pipeline: InboundMessagePipeline,
     private val receiveEvents: Flow<FileReceiveEvent>,
     private val config: StateFlow<OrchestratorConfig>,
+    private val media: MetadataReader,
+    private val rooms: RoomRepository,
+    private val localIdentity: LocalIdentity,
+    private val mediaChanges: Flow<Unit>,
+    private val mediaMaxBytes: StateFlow<Long>,
     private val clock: Clock = Clock.System,
     private val timeSource: TimeSource = TimeSource.Monotonic,
 ) : FileUserControl {
@@ -125,6 +143,16 @@ internal class DefaultFilePullCoordinator(
             }
         }
         jobs += scope.launch {
+            guarded(LogComponent.FILE, LogEvent.FILE_TASK_FAILED, "Pulling hot media at start failed") {
+                pullHotMedia()
+            }
+            mediaChanges.collect {
+                guarded(LogComponent.FILE, LogEvent.FILE_TASK_FAILED, "Pulling hot media failed") {
+                    pullHotMedia()
+                }
+            }
+        }
+        jobs += scope.launch {
             // Every active receive gets a fresh mark at start, so a long sleep never
             // fires the gap trigger at once.
             guarded(LogComponent.FILE, LogEvent.FILE_TASK_FAILED, "Seeding gap-trigger marks failed") {
@@ -163,6 +191,19 @@ internal class DefaultFilePullCoordinator(
             if (attachment.totalBytes <= config.value.autoDownloadMaxBytes) maybePull(attachment.fileId)
         }
     }
+
+    private suspend fun pullHotMedia() {
+        val local = localIdentity.getLocalAccountId()
+        for (stored in media.hotMedia()) {
+            if (!isEntitledTo(stored.scopeRoom, local)) continue
+            val ref = stored.ref
+            if (ref.totalBytes <= mediaMaxBytes.value && ref.mimeType in PROFILE_IMAGE_MIME_TYPES) maybePull(ref.fileId)
+        }
+    }
+
+    /** Account media (GLOBAL) is for every chain member; any other scope's media only for its ACTIVE members. */
+    private suspend fun isEntitledTo(scopeRoom: RoomId, local: AccountId): Boolean =
+        scopeRoom == RoomId.GLOBAL || rooms.memberRowOf(scopeRoom, local)?.status == RoomMemberStatus.ACTIVE
 
     /**
      * What this file's rows say about a pull row (Point 10): `Held` and `Receiving` need none,

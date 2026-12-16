@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -120,8 +121,12 @@ internal fun EmojiPickerPopup(onPick: (Emoji) -> Unit, onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         properties = PopupProperties(focusable = true),
     ) {
-        FloatingSurface(Modifier.width(PickerWidth).height(PickerHeight)) {
-            EmojiPicker(onPick, focusSearch = true, Modifier.fillMaxSize())
+        // A popup is its own layout hierarchy but inherits the selection registrar of a SelectionContainer
+        // around its caller (a message group): its text must not join that selection (see YapContextMenu).
+        DisableSelection {
+            FloatingSurface(Modifier.width(PickerWidth).height(PickerHeight)) {
+                EmojiPicker(onPick, focusSearch = true, Modifier.fillMaxSize())
+            }
         }
     }
 }

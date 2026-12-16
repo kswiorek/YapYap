@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -24,6 +25,7 @@ import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -63,16 +65,22 @@ import compose.icons.fontawesomeicons.solid.Pen
 import compose.icons.fontawesomeicons.solid.Reply
 import compose.icons.fontawesomeicons.solid.Thumbtack
 import compose.icons.fontawesomeicons.solid.Trash
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import org.jetbrains.compose.resources.stringResource
-import org.yapyap.gui.components.Avatar
 import org.yapyap.gui.components.ContextMenuItem
 import org.yapyap.gui.components.FloatingSurface
 import org.yapyap.gui.components.LocalOpenSheet
+import org.yapyap.gui.components.LocalWidthClass
+import org.yapyap.gui.components.WidthClass
 import org.yapyap.gui.components.SoonChip
 import org.yapyap.gui.components.StatusDot
 import org.yapyap.gui.components.YapActionList
+import org.yapyap.gui.components.YapAvatar
 import org.yapyap.gui.components.YapContextMenu
 import org.yapyap.gui.components.YapTooltip
+import org.yapyap.gui.composer.EmojiPicker
+import org.yapyap.gui.composer.EmojiPickerPopup
 import org.yapyap.gui.files.LocalFilesController
 import org.yapyap.gui.files.attachmentMenuItems
 import org.yapyap.gui.files.formatBytes
@@ -82,6 +90,8 @@ import org.yapyap.gui.mentions.LocalReferenceNames
 import org.yapyap.gui.mentions.MentionMatcher
 import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.screens.setup.copyToClipboard
+import org.yapyap.gui.state.Mark
+import org.yapyap.gui.state.MarkKey
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -103,6 +113,7 @@ import yapyap.composeapp.generated.resources.msg_action_more
 import yapyap.composeapp.generated.resources.msg_action_pin
 import yapyap.composeapp.generated.resources.msg_action_reply
 import yapyap.composeapp.generated.resources.msg_action_soon
+import yapyap.composeapp.generated.resources.msg_action_unpin
 import yapyap.composeapp.generated.resources.room_unknown_user
 import yapyap.composeapp.generated.resources.thread_default_name
 import yapyap.composeapp.generated.resources.time_am
@@ -112,6 +123,7 @@ import kotlin.time.Instant
 
 private val ToolbarButtonSize = 24.dp
 private val MenuWidthEstimate = 220.dp
+private val NoMarks: StateFlow<Map<MarkKey, Mark>> = MutableStateFlow(emptyMap())
 
 /**
  * One message as its own hover and right-click target: the author header and avatar on the first
@@ -131,7 +143,14 @@ internal fun MessageRow(
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
     var menuAt by remember { mutableStateOf<IntOffset?>(null) }
+    var pickerOpen by remember { mutableStateOf(false) }
     var width by remember { mutableIntStateOf(0) }
+    val marks = context.marks
+    val pending by remember(marks) { marks?.marks ?: NoMarks }.collectAsState()
+    val reactions = remember(item.reactions, pending, item.messageId, context.localId) {
+        reactionsWithMarks(item.reactions, pending, item.messageId, context.localId)
+    }
+    val pinned = pending[MarkKey.Pin(item.messageId)]?.desired ?: item.pinned
     val density = LocalDensity.current
     val own = item.accountId == context.localId
     val name = context.names[item.accountId] ?: stringResource(Res.string.room_unknown_user)
@@ -141,10 +160,13 @@ internal fun MessageRow(
     val mentionedMe = context.localId != null && MentionMatcher.mentionsMe(item.text, context.localId)
     val active = hovered || menuAt != null
     val surface = context.surface
-    val toolbarActions = remember(surface) { messageToolbarActions(surface) }
+    val toolbarActions = remember(surface, context.access) { messageToolbarActions(surface, context.access) }
     val hasText = item.text.isNotEmpty()
-    val menuActions = remember(surface, own, hasText) { messageMenuActions(surface, own, hasText) }
+    val menuActions = remember(surface, own, hasText, context.access, pinned) {
+        messageMenuActions(surface, own, hasText, context.access, pinned)
+    }
     val openSheet = LocalOpenSheet.current
+    val compact = LocalWidthClass.current == WidthClass.Compact
     val pressed = remember { PressedTarget() }
     // Its scope is the row's: the sheet's would end as the sheet closes, before a save dialog returns.
     val fileActions = rememberFileActions(callbacks.onError)
@@ -160,6 +182,29 @@ internal fun MessageRow(
         menuAt = IntOffset(maxOf(0, x), with(density) { 30.dp.roundToPx() })
     }
 
+    fun react(key: String, add: Boolean) {
+        val published = item.reactions.any { it.key == key && it.includesMe }
+        marks?.setReaction(item.messageId, key, add, published)
+    }
+
+    // A sheet on Compact, as the composer's emoji picker; the popup above the row elsewhere.
+    fun openReactionPicker() {
+        if (!compact) {
+            pickerOpen = true
+            return
+        }
+        openSheet { dismiss ->
+            EmojiPicker(
+                onPick = {
+                    dismiss()
+                    react(it.char, add = true)
+                },
+                focusSearch = false,
+                modifier = Modifier.fillMaxWidth().heightIn(max = EmojiSheetHeight).fillMaxHeight(),
+            )
+        }
+    }
+
     fun perform(action: MessageAction) {
         when (action) {
             MessageAction.Reply -> callbacks.onReply(ReplyTarget(item.messageId, name))
@@ -173,8 +218,10 @@ internal fun MessageRow(
             MessageAction.CopyId -> copyToClipboard(item.messageId.value.toString())
             MessageAction.Jump -> callbacks.onOpen(item)
             MessageAction.More -> openMenuFromToolbar()
-            MessageAction.AddReaction, MessageAction.Edit, MessageAction.Pin, MessageAction.Delete ->
-                callbacks.onNotice(soonText)
+            MessageAction.AddReaction -> openReactionPicker()
+            MessageAction.Pin -> marks?.setPin(item.messageId, add = true, published = item.pinned)
+            MessageAction.Unpin -> marks?.setPin(item.messageId, add = false, published = item.pinned)
+            MessageAction.Edit, MessageAction.Delete -> callbacks.onNotice(soonText)
         }
     }
 
@@ -231,7 +278,7 @@ internal fun MessageRow(
                                 val online =
                                     context.availability[item.accountId]?.let { it == AvailabilityLabel.ONLINE }
                                 Box {
-                                    Avatar(item.accountId, name, size = 40.dp)
+                                    YapAvatar(item.accountId, name, size = 40.dp)
                                     StatusDot(online, Modifier.align(Alignment.BottomEnd).size(12.dp))
                                 }
                             } else if (active) {
@@ -247,6 +294,18 @@ internal fun MessageRow(
                             item, context.names, callbacks.onRoomRef, callbacks.onError,
                             Modifier.padding(top = 2.dp, end = 24.dp), context.roomNames, context.highlight,
                         )
+                        if (marks != null && reactions.isNotEmpty()) {
+                            DisableSelection {
+                                ReactionChips(
+                                    reactions,
+                                    context.names,
+                                    onToggle = { key, add -> react(key, add) },
+                                    onAdd = ::openReactionPicker,
+                                    canReact = context.access.canReact,
+                                    modifier = Modifier.padding(top = 4.dp, end = 24.dp),
+                                )
+                            }
+                        }
                         item.thread?.takeIf { surface == MessageSurface.Chat }?.let { thread ->
                             DisableSelection {
                                 ThreadChip(
@@ -272,6 +331,15 @@ internal fun MessageRow(
         }
         menuAt?.let { at ->
             YapContextMenu(offset = at, items = menuItems(menuActions, ::perform), onDismiss = { menuAt = null })
+        }
+        if (pickerOpen) {
+            EmojiPickerPopup(
+                onPick = {
+                    react(it.char, add = true)
+                    pickerOpen = false
+                },
+                onDismiss = { pickerOpen = false },
+            )
         }
     }
 }
@@ -348,7 +416,10 @@ internal fun MessageHeader(
         BasicText(
             name,
             style = yapType.bodyMdMedium.copy(
-                color = if (context.names[accountId] == null) colors.textMuted else colors.textStrong,
+                color = when {
+                    context.names[accountId] == null -> colors.textMuted
+                    else -> context.nameColours[accountId] ?: colors.textStrong
+                },
                 textDecoration = if (nameHovered) TextDecoration.Underline else null,
             ),
             modifier = Modifier.clickable(interactionSource = nameInteraction, indication = null) {
@@ -425,7 +496,7 @@ private fun MessageAction.icon(): ImageVector = when (this) {
     MessageAction.CopyId -> FontAwesomeIcons.Solid.Hashtag
     MessageAction.Jump -> FontAwesomeIcons.Solid.ArrowRight
     MessageAction.Edit -> FontAwesomeIcons.Solid.Pen
-    MessageAction.Pin -> FontAwesomeIcons.Solid.Thumbtack
+    MessageAction.Pin, MessageAction.Unpin -> FontAwesomeIcons.Solid.Thumbtack
     MessageAction.Delete -> FontAwesomeIcons.Solid.Trash
 }
 
@@ -441,6 +512,7 @@ private fun MessageAction.label(): String = stringResource(
         MessageAction.Jump -> Res.string.msg_action_jump
         MessageAction.Edit -> Res.string.msg_action_edit
         MessageAction.Pin -> Res.string.msg_action_pin
+        MessageAction.Unpin -> Res.string.msg_action_unpin
         MessageAction.Delete -> Res.string.msg_action_delete
     },
 )

@@ -74,6 +74,9 @@ internal class FakeDescriptors : FileDescriptorReader {
     val held = mutableSetOf<FileId>()
     val deleted = mutableSetOf<FileId>()
 
+    /** Descriptors some message attachment or profile media ref names. */
+    val referenced = mutableSetOf<FileId>()
+
     /** Descriptors no message references, as the startup pass reads them. */
     val unreferenced = mutableSetOf<FileId>()
 
@@ -89,6 +92,8 @@ internal class FakeDescriptors : FileDescriptorReader {
         unreferenced.map { descriptor(it, FileDescriptorStatus.HELD) }
 
     override suspend fun stored(): List<FileDescriptor> = held.map { descriptor(it, FileDescriptorStatus.HELD) }
+
+    override suspend fun isReferenced(fileId: FileId): Boolean = fileId in referenced
 
     private fun descriptor(fileId: FileId, status: FileDescriptorStatus) = FileDescriptor(
         fileId = fileId,

@@ -16,24 +16,38 @@ import org.yapyap.gui.session.runGuarded
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
+import org.yapyap.orchestrator.runtime.message.MessagingService
 import org.yapyap.orchestrator.runtime.message.RoomPreview
 import org.yapyap.orchestrator.runtime.room.RoomDetails
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.RoomType
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.room_empty_title
 import kotlin.time.Clock
 
+/**
+ * One room of the unified list, standalone or in a space ([RoomDetails.spaceId]). Every shell surface (sidebars,
+ * notifications, the taskbar badge, the space panes) reads these rows and no other room source.
+ */
 data class RoomListItem(
     val details: RoomDetails,
     val preview: RoomPreview?,
     val pinned: Boolean,
     val muted: Boolean,
+    /** Kept out of the sidebar by the local account; a space room is never left (R9). */
+    val hidden: Boolean,
     val unread: Boolean,
     /** Honest mention signal: true = latest preview mentions me (count unknown). */
     val mentionDot: Boolean,
     val title: String,
-)
+) {
+    /** False for a room of a type this version does not know: it is listed but never opened. */
+    val openable: Boolean get() = details.type != RoomType.UNSUPPORTED
+
+    /** What the local account may do here; the core's effective archive (own or space) makes it read only. */
+    val access: RoomAccess get() = roomAccess(details.accessBits, details.archived)
+}
 
 fun roomKey(id: RoomId): String = id.value.toString()
 
@@ -46,8 +60,43 @@ fun roomTitle(details: RoomDetails, names: Map<AccountId, String>, localId: Acco
             .joinToString(", ")
     }
 
+/** A room's preview; a failed read shows the room without one, and the next message event reads it again. */
+suspend fun readPreview(messaging: MessagingService, details: RoomDetails): RoomPreview? =
+    if (details.type == RoomType.UNSUPPORTED) null
+    else runGuarded { messaging.roomPreview(details.roomId) }.getOrNull()
+
+fun roomListItem(
+    details: RoomDetails,
+    preview: RoomPreview?,
+    title: String,
+    localId: AccountId?,
+    lastReadAt: Map<String, Long>,
+    pinned: List<String>,
+    muted: List<String>,
+    hidden: List<String>,
+): RoomListItem {
+    val key = roomKey(details.roomId)
+    val lastRead = lastReadAt[key] ?: 0L
+    val ts = preview?.timestamp?.toEpochMilliseconds() ?: 0L
+    val unread = ts > lastRead && preview != null && preview.senderAccountId != localId
+    val previewText = (preview?.item as? MessageDisplayItem.Text)?.text
+    val mentionDot = previewText != null && localId != null &&
+            preview.senderAccountId != localId &&
+            MentionMatcher.mentionsMe(previewText, localId)
+    return RoomListItem(
+        details = details,
+        preview = preview,
+        pinned = key in pinned,
+        muted = key in muted,
+        hidden = key in hidden,
+        unread = unread,
+        mentionDot = mentionDot,
+        title = title,
+    )
+}
+
 /**
- * Composes the room list: projection order from `rooms.rooms`, sorted by
+ * Composes the one room list, space rooms included: projection order from `rooms.rooms`, sorted by
  * local pins → preview timestamp desc → name (docs/gui/03-ux-patterns.md §2.1).
  */
 class RoomsController(
@@ -68,7 +117,7 @@ class RoomsController(
                 prefs.prefs,
                 previewTick,
             ) { rooms, accounts, local, p, _ ->
-                buildItems(rooms, accounts, local?.accountId, p.lastReadAt, p.pinnedRooms, p.mutedRooms)
+                buildItems(rooms, accounts, local?.accountId, p.lastReadAt, p.pinnedRooms, p.mutedRooms, p.hiddenRooms)
             }.collect { _items.value = it }
         }
         scope.launch {
@@ -87,34 +136,18 @@ class RoomsController(
         lastReadAt: Map<String, Long>,
         pinned: List<String>,
         muted: List<String>,
+        hidden: List<String>,
     ): List<RoomListItem> {
         val names = accounts.associate { it.accountId to it.displayName }
         val emptyTitle = getString(Res.string.room_empty_title)
         val previews = coroutineScope {
             rooms.map { details ->
-                // A failed read shows the room without a preview; the next message event reads it again.
-                async { runGuarded { runtime.messaging.roomPreview(details.roomId) }.getOrNull() }
+                async { readPreview(runtime.messaging, details) }
             }.awaitAll()
         }
         return rooms.zip(previews) { details, preview ->
-            val key = roomKey(details.roomId)
             val title = roomTitle(details, names, localId).ifBlank { emptyTitle }
-            val lastRead = lastReadAt[key] ?: 0L
-            val ts = preview?.timestamp?.toEpochMilliseconds() ?: 0L
-            val unread = ts > lastRead && preview != null && preview.senderAccountId != localId
-            val previewText = (preview?.item as? MessageDisplayItem.Text)?.text
-            val mentionDot = previewText != null && localId != null &&
-                    preview.senderAccountId != localId &&
-                    MentionMatcher.mentionsMe(previewText, localId)
-            RoomListItem(
-                details = details,
-                preview = preview,
-                pinned = key in pinned,
-                muted = key in muted,
-                unread = unread,
-                mentionDot = mentionDot,
-                title = title,
-            )
+            roomListItem(details, preview, title, localId, lastReadAt, pinned, muted, hidden)
         }.sortedWith(
             compareByDescending<RoomListItem> { it.pinned }
                 .thenByDescending { it.preview?.timestamp?.toEpochMilliseconds() ?: Long.MIN_VALUE }

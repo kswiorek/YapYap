@@ -1,0 +1,184 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="desc_new_space">New space</string>
+    <string name="desc_new_space_room">New room in this space</string>
+    <string name="desc_space_folder">Space folder</string>
+    <string name="desc_space_profile">Space profile</string>
+    <string name="desc_space_invite">Invite people</string>
+    <string name="desc_room_menu">Room options</string>
+    <string name="space_archived">Archived</string>
+    <string name="space_handover_in_progress">Handing over your space - keep YapYap open until it reaches the others.</string>
+    <string name="space_show_hidden">Show %1$d hidden</string>
+    <string name="space_hide_hidden">Hide hidden rooms</string>
+    <string name="space_room_mute">Mute room</string>
+    <string name="space_room_unmute">Unmute room</string>
+    <string name="space_room_hide">Hide room</string>
+    <string name="space_room_unhide">Unhide room</string>
+
+    <string name="space_room_move_category">Move to category…</string>
+    <string name="space_room_archive">Archive room</string>
+    <string name="space_room_unarchive">Unarchive room</string>
+    <string name="space_category_rename">Rename category</string>
+    <string name="space_category_options">Category options</string>
+    <string name="space_category_move_title">Move to category</string>
+    <string name="space_category_move_confirm">Move</string>
+    <string name="space_category_none">No category</string>
+    <string name="space_category_new_hint">Or type a new category</string>
+    <string name="space_category_rename_hint">Category name</string>
+    <string name="space_room_update_failed">Couldn\'t update the room.</string>
+    <string name="space_pane_empty">No rooms to show.</string>
+
+    <string name="space_members_members">Members — %1$d</string>
+    <string name="space_members_role_group">%1$s — %2$d</string>
+    <string name="space_member_owner_badge">Owner</string>
+    <string name="space_member_admin_badge">Admin</string>
+
+    <string name="space_overview_counts">%1$s · %2$s</string>
+    <plurals name="space_overview_members">
+        <item quantity="one">%1$d member</item>
+        <item quantity="other">%1$d members</item>
+    </plurals>
+    <plurals name="space_overview_rooms">
+        <item quantity="one">%1$d room</item>
+        <item quantity="other">%1$d rooms</item>
+    </plurals>
+    <string name="space_overview_no_description">No description</string>
+    <string name="space_overview_archived">This space is archived and read-only.</string>
+    <string name="space_manage">Manage space</string>
+    <string name="manage_space_title">Manage space</string>
+    <string name="manage_space_name_hint">Space name</string>
+    <string name="manage_space_description_hint">Description (optional)</string>
+    <string name="manage_space_nav_space">Space</string>
+    <string name="manage_space_nav_roles">Roles</string>
+    <string name="manage_space_overview">Overview</string>
+    <string name="manage_space_icon_remove">Remove icon</string>
+    <string name="manage_space_banner_remove">Remove banner</string>
+    <string name="space_folder_rename">Rename folder</string>
+    <string name="space_folder_rename_hint">Folder name</string>
+    <string name="space_folder_colour_default">Default colour</string>
+    <string name="space_folder_colour_option">Colour %1$s</string>
+    <string name="manage_space_unsaved">Unsaved changes</string>
+    <string name="manage_space_display">Display</string>
+    <string name="manage_space_permissions">Permissions</string>
+    <string name="space_update_failed">Couldn\'t save the space.</string>
+
+    <string name="space_invite">Invite people</string>
+    <string name="space_invite_title">Invite to %1$s</string>
+    <string name="space_invite_search">Search people</string>
+    <string name="space_invite_empty">No one left to invite.</string>
+    <string name="space_invite_invited">Invited — sends the offer again</string>
+    <string name="space_invite_confirm">Send invitations</string>
+    <string name="space_invite_failed">Couldn\'t send an invitation.</string>
+    <plurals name="space_invite_sent">
+        <item quantity="one">Invitation sent.</item>
+        <item quantity="other">%1$d invitations sent.</item>
+    </plurals>
+
+    <string name="space_offer_text">%1$s invited you to %2$s</string>
+    <string name="space_offer_unnamed">a space</string>
+    <string name="space_offer_accept">Join space</string>
+    <string name="space_offer_dismiss">Dismiss invitation</string>
+    <string name="space_offer_joining">Joining…</string>
+    <string name="inbox_tab_invitations">Invitations</string>
+    <string name="inbox_invitations_headline">No invitations</string>
+    <string name="inbox_invitations_body">Invitations to spaces will be listed here.</string>
+    <string name="space_offer_accepted">Joined the space.</string>
+    <string name="space_offer_accept_failed">Couldn\'t join the space.</string>
+    <string name="space_offer_dismiss_failed">Couldn\'t dismiss the invitation.</string>
+
+    <string name="room_read_only">You can read this room but not write in it.</string>
+    <string name="room_read_only_archived">This room is archived and read-only.</string>
+
+    <string name="create_space_title">Create a space</string>
+    <string name="create_space_name_hint">Space name</string>
+    <string name="space_create_failed">Couldn\'t create the space.</string>
+
+    <string name="create_space_room_title">Create a room</string>
+    <string name="create_space_room_name_hint">Room name</string>
+    <string name="create_space_room_text">Text</string>
+    <string name="create_space_room_voice">Voice</string>
+    <string name="create_space_room_access">Everyone in the space</string>
+    <string name="create_space_room_visible">Sees this room</string>
+    <string name="create_space_room_write">Can write</string>
+    <string name="create_space_room_speak">Can speak</string>
+    <string name="create_space_room_react">Can react</string>
+    <string name="create_space_room_pin">Can pin messages</string>
+    <string name="space_room_create_failed">Couldn\'t create the room.</string>
+
+    <string name="space_role_failed">Couldn\'t update the role.</string>
+    <string name="space_role_default_name">Everyone</string>
+    <string name="space_role_unnamed">Role</string>
+    <string name="space_role_new">New role</string>
+    <string name="space_role_new_name">New role</string>
+    <string name="space_role_name_hint">Role name</string>
+    <string name="space_role_default_hint">Every member of the space holds this role.</string>
+    <string name="space_role_colour">Colour</string>
+    <string name="space_role_colour_none">No colour</string>
+    <string name="space_role_hoist">Show members separately</string>
+    <string name="space_role_hoist_desc">List members with this role under its own heading in the member list, instead of with everyone else.</string>
+    <string name="space_role_no_rooms">The space has no rooms yet.</string>
+    <string name="space_role_members">Members — %1$d</string>
+    <string name="space_role_add_member">Add a member</string>
+    <string name="space_role_no_candidates">No one to add.</string>
+    <string name="space_role_unknown_room">Unknown room</string>
+    <string name="space_role_move_up">Move up</string>
+    <string name="space_role_move_down">Move down</string>
+    <string name="space_role_unassign">Remove from role</string>
+    <string name="space_role_delete">Delete role</string>
+    <string name="space_role_delete_title">Delete this role?</string>
+    <string name="space_role_delete_desc">Its members and its access to every room go with it once you save.</string>
+    <string name="space_role_delete_confirm">The role, its members and its access to every room are removed once you save.</string>
+    <string name="space_access_see">See</string>
+    <string name="space_access_write">Write</string>
+    <string name="space_access_react">React</string>
+    <string name="space_access_pin">Pin</string>
+    <string name="space_access_listen">Listen</string>
+    <string name="space_access_speak">Speak</string>
+    <string name="manage_space_discard_title">Discard changes?</string>
+    <string name="manage_space_discard_body">Your changes to this space have not been saved.</string>
+    <string name="manage_space_discard_confirm">Discard</string>
+
+    <string name="manage_space_nav_membership">Membership</string>
+    <string name="manage_space_members">Members</string>
+    <string name="space_members_invited">Invited — %1$d</string>
+    <string name="space_members_banned">Banned — %1$d</string>
+    <string name="space_members_none">No other members yet.</string>
+    <string name="space_member_you">You</string>
+    <string name="space_member_actions">Member actions</string>
+    <string name="space_member_kick">Kick</string>
+    <string name="space_member_ban">Ban</string>
+    <string name="space_member_unban">Unban</string>
+    <string name="space_member_grant_admin">Make admin</string>
+    <string name="space_member_revoke_admin">Remove admin</string>
+    <string name="space_member_resend">Resend offer</string>
+    <string name="space_member_withdraw">Withdraw</string>
+    <string name="space_member_resent">Offer sent again.</string>
+    <string name="space_member_failed">Couldn\'t update the member.</string>
+    <string name="space_member_kick_title">Kick %1$s?</string>
+    <string name="space_member_kick_body">%1$s is removed from the space and its rooms. They can be invited again.</string>
+    <string name="space_member_ban_title">Ban %1$s?</string>
+    <string name="space_member_ban_body">%1$s is removed from the space and its rooms and cannot rejoin until unbanned.</string>
+
+    <string name="manage_space_join_open">Open — any member can share an invite</string>
+    <string name="manage_space_join_open_desc">Otherwise only admins can invite people.</string>
+    <string name="manage_space_archive">Archive space</string>
+    <string name="manage_space_archive_desc">Makes every room read-only. Members can still be managed, and the space can be unarchived.</string>
+    <string name="manage_space_archive_title">Archive this space?</string>
+    <string name="manage_space_archive_body">Every room becomes read-only until the space is unarchived.</string>
+    <string name="manage_space_unarchive">Unarchive space</string>
+    <string name="manage_space_unarchive_desc">The space is archived and its rooms are read-only.</string>
+    <string name="manage_space_unarchive_title">Unarchive this space?</string>
+    <string name="manage_space_unarchive_body">The rooms become writable again for everyone who may write in them.</string>
+
+    <string name="space_menu">Space menu</string>
+    <string name="space_leave">Leave space</string>
+    <string name="space_leave_title">Leave %1$s?</string>
+    <string name="space_leave_body">You leave the space and its rooms. You can rejoin only if someone invites you again.</string>
+    <string name="space_leave_owner_body">You own this space. Choose the member who takes over as owner, then leave.</string>
+    <string name="space_leave_alone_body">You are the only member of this space. Invite someone first so there is a member to take over as owner, then leave.</string>
+    <string name="space_leave_successor_hint">Search for the new owner</string>
+    <string name="space_leave_successor_clear">Choose someone else</string>
+    <string name="space_leave_failed">Couldn\'t leave the space.</string>
+    <string name="refusal_space_image_too_large">That image is too large for a space picture.</string>
+    <string name="refusal_space_image_unreadable">That file is not a valid image. Choose a PNG, JPEG, GIF or WebP picture for the space.</string>
+</resources>

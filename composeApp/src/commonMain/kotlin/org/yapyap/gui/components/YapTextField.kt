@@ -35,6 +35,8 @@ fun YapTextField(
     visualTransformation: VisualTransformation = VisualTransformation.None,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     isError: Boolean = false,
+    /** Off while the value is being saved: the text stays visible but cannot be edited. */
+    enabled: Boolean = true,
 ) {
     val colors = yapColors
     val interaction = remember { MutableInteractionSource() }
@@ -47,6 +49,7 @@ fun YapTextField(
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
+        enabled = enabled,
         modifier = modifier
             .clip(RoundedCornerShape(YapRadius.sm))
             .background(colors.bgApp.copy(alpha = 0.6f))

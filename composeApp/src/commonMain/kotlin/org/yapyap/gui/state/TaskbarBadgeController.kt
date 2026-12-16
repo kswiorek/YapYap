@@ -9,11 +9,11 @@ import org.yapyap.gui.session.TaskbarBadge
 import org.yapyap.gui.session.TaskbarBadgeState
 
 /**
- * The badge for a room list: rooms with a mention win (count of them), otherwise any unread room
- * shows a dot. Muted rooms are ignored, matching the notifier, which stays silent for them.
+ * The badge for the unified room list: rooms with a mention win (count of them), otherwise any unread room shows a
+ * dot. Muted and hidden rooms are ignored, matching the notifier, which stays silent for them.
  */
 fun taskbarBadgeFor(items: List<RoomListItem>): TaskbarBadgeState {
-    val audible = items.filterNot { it.muted }
+    val audible = items.filterNot { it.hidden || it.muted }
     val mentioned = audible.count { it.mentionDot }
     return when {
         mentioned > 0 -> TaskbarBadgeState.Count(mentioned)
@@ -31,7 +31,9 @@ class TaskbarBadgeController(
     fun start() {
         scope.launch {
             try {
-                items.map(::taskbarBadgeFor).distinctUntilChanged().collect { badge.show(it) }
+                items.map(::taskbarBadgeFor)
+                    .distinctUntilChanged()
+                    .collect { badge.show(it) }
             } finally {
                 badge.show(TaskbarBadgeState.None)
             }

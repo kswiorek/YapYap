@@ -33,6 +33,7 @@ import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.CenterColumn
 import org.yapyap.gui.components.InlineError
+import org.yapyap.gui.components.PAGE_CONTENT_WIDTH
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapMark
 import org.yapyap.gui.components.YapTextField
@@ -89,7 +90,7 @@ fun SetupScreen(session: YapSession) {
     var choice by remember { mutableStateOf(Choice.Genesis) }
 
     CenterColumn {
-        Column(Modifier.widthIn(max = 480.dp).fillMaxWidth()) {
+        Column(Modifier.widthIn(max = PAGE_CONTENT_WIDTH).fillMaxWidth()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 YapMark(size = 28.dp)
                 BasicText(

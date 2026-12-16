@@ -4,20 +4,26 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.SpaceId
 import org.yapyap.protocol.envelopes.CallChange
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.GlobalEventPayload
+import org.yapyap.protocol.envelopes.MarkOp
 import org.yapyap.protocol.envelopes.RoomEventPayload
-import kotlin.uuid.Uuid
+import org.yapyap.protocol.envelopes.SettingEntry
 
 /**
- * A stored message's authorship verdict, assigned by the DAG engine from crypto's
- * [org.yapyap.crypto.signature.AuthorshipOutcome]. PENDING (author not known yet) is
- * re-verified when the author's device becomes known.
+ * A stored message's verdict, assigned by the DAG engine (rooms) or the global fold (GLOBAL).
+ * PENDING (author not known yet) is re-verified when the author's device becomes known.
+ * UNSUPPORTED is a node the fold may read but this version cannot (an unknown event kind, an
+ * unknown body version of an event, an unknown node type; docs/spaces/spaces.md §C.10): stored,
+ * advertised and served, never folded and never chainable, and judged again after an upgrade.
+ * REJECTED is sticky: a proven forgery, or malformed bytes of a kind and version this device knows.
  */
 public enum class VerificationState {
     VERIFIED,
     PENDING,
+    UNSUPPORTED,
     REJECTED,
 }
 
@@ -29,6 +35,16 @@ public enum class VerificationState {
 public enum class DecodeState {
     DECODED,
     UNREADABLE,
+}
+
+/**
+ * The room fold's verdict on a PIN node (docs/spaces/spaces.md R12): whether its author was allowed to pin.
+ * Pins only; an unjudged node has no value (`null`) and a pin without a verdict does not count, so there is no
+ * UNRESOLVED. An INVALID node never renders and never takes part in a reaction/pin group.
+ */
+public enum class MessageAuthorization {
+    VALID,
+    INVALID,
 }
 
 internal sealed interface MessageDraft {
@@ -51,6 +67,12 @@ internal sealed interface MessageDraft {
 
     /** This device's own join to or leave from the room's call (docs/av/design.md §6.1). */
     data class Call(val change: CallChange, val boundary: Boolean) : MessageDraft
+
+    /** This account's reaction [key] added to or removed from [target]. */
+    data class Reaction(val target: MessageId, val key: String, val op: MarkOp) : MessageDraft
+
+    /** An admin's pin or unpin of [target]. */
+    data class Pin(val target: MessageId, val op: MarkOp) : MessageDraft
 }
 
 /**
@@ -62,11 +84,21 @@ internal data class RoomCreatedDraft(
     val memberAccountIds: Set<AccountId>,
     val roomName: String,
     val roomType: RoomType,
-    val spaceId: Uuid? = null,
+    val spaceId: SpaceId? = null,
+    /** The room's owner, who must be among [memberAccountIds]; null means the author. */
+    val owner: AccountId? = null,
+    /** The room's initial settings. */
+    val settings: List<SettingEntry> = emptyList(),
+    /** Accounts banned from the start. */
+    val bans: List<AccountId> = emptyList(),
 ) {
     init {
         require(roomType != RoomType.GLOBAL_CONTROL) { "chat rooms must not use GLOBAL_CONTROL" }
         require(roomType != RoomType.UNKNOWN) { "room type UNKNOWN is local-only" }
+        require(roomType != RoomType.UNSUPPORTED) { "room type UNSUPPORTED is local-only" }
+        require(owner == null || (spaceId != null && owner in memberAccountIds)) {
+            "a foreign owner is named only for a space room, and must be an initial member"
+        }
     }
 }
 

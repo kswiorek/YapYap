@@ -6,6 +6,7 @@ import org.yapyap.orchestrator.identity.DefaultIdentityStore
 import org.yapyap.orchestrator.store.DefaultMessageRepository
 import org.yapyap.orchestrator.store.DefaultRoomRepository
 import org.yapyap.orchestrator.store.RoomMember
+import org.yapyap.orchestrator.store.RoomSettings
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.AccountRole
 import org.yapyap.protocol.DeviceType
@@ -15,6 +16,7 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.SpaceId
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.AfterTest
@@ -28,7 +30,7 @@ import kotlin.uuid.Uuid
 /**
  * SQL contract for the room fold's storage boundary (docs/room events.md §4–§5):
  * the foldable filter is exactly `VERIFIED` ∧ stored flag, the chat-room sweep
- * excludes GLOBAL, the genesis merge is a targeted update, and the member-table
+ * excludes GLOBAL, the fold commit's room row is a targeted update, and the member-table
  * FKs are enforced — which is what makes projection deferral load-bearing.
  */
 class RoomFoldQueriesJvmTest {
@@ -118,61 +120,63 @@ class RoomFoldQueriesJvmTest {
     }
 
     @Test
-    fun mergeRoomFromGenesis_overwrites_provisional_row() = runTest {
+    fun commitFold_overwrites_provisional_row() = runTest {
         connection = openMemoryDatabase()
         val db = connection!!.database
         val rooms = DefaultRoomRepository(db)
         val room = RoomId(Uuid.random())
         rooms.ensureRoomExists(room, RoomType.UNKNOWN, "")
 
-        rooms.mergeRoomFromGenesis(room, "real name", RoomType.TEXT_CHANNEL, spaceId = null)
+        rooms.commitFoldNow(
+            room,
+            "real name",
+            RoomType.TEXT_CHANNEL,
+            null,
+            RoomSettings.STANDALONE,
+            emptyList(),
+            emptyMap()
+        )
 
         val row = db.roomQueries.selectRoomById(room).executeAsOne()
         assertEquals("real name", row.name)
         assertEquals(RoomType.TEXT_CHANNEL, row.type)
         assertNull(row.space_id)
-        // Re-merge is idempotent; a null space preserves the local value.
-        rooms.mergeRoomFromGenesis(room, "real name", RoomType.TEXT_CHANNEL, spaceId = null)
+        // A second commit is idempotent.
+        rooms.commitFoldNow(
+            room,
+            "real name",
+            RoomType.TEXT_CHANNEL,
+            null,
+            RoomSettings.STANDALONE,
+            emptyList(),
+            emptyMap()
+        )
         assertEquals("real name", db.roomQueries.selectRoomById(room).executeAsOne().name)
     }
 
     @Test
-    fun mergeRoomFromGenesis_defers_unknown_space_without_throwing() = runTest {
+    fun commitFold_keeps_unknown_space_claim_without_throwing() = runTest {
         connection = openMemoryDatabase()
         val db = connection!!.database
         val rooms = DefaultRoomRepository(db)
         val room = RoomId(Uuid.random())
+        val claim = SpaceId(RoomId(Uuid.random()))
         rooms.ensureRoomExists(room, RoomType.UNKNOWN, "")
 
-        // No spaces row exists: the space write defers (FK), the name/type merge lands.
-        rooms.mergeRoomFromGenesis(room, "spaced", RoomType.TEXT_CHANNEL, spaceId = "no-such-space")
+        // The claim has no FK: it is checked at read by the link rule, so an unknown space commits.
+        rooms.commitFoldNow(
+            room,
+            "spaced",
+            RoomType.TEXT_CHANNEL,
+            claim,
+            RoomSettings.STANDALONE,
+            emptyList(),
+            emptyMap()
+        )
 
         val row = db.roomQueries.selectRoomById(room).executeAsOne()
         assertEquals("spaced", row.name)
-        assertNull(row.space_id)
-    }
-
-    @Test
-    fun removeRoomMembersNotIn_converges_to_keep_set() = runTest {
-        connection = openMemoryDatabase()
-        val db = connection!!.database
-        seedLocalAccountAndDevice(db, FixtureAccountId, FixtureDevicePeerId)
-        val rooms = DefaultRoomRepository(db)
-        val room = RoomId(Uuid.random())
-        rooms.ensureRoomExists(room, RoomType.TEXT_CHANNEL, "members")
-        val gone = AccountId("gone-account")
-        DefaultIdentityStore(db, DeviceType.DESKTOP).upsertChainAccount(
-            gone, null, AccountRole.MEMBER, IdentityStatus.ACTIVE, "gone",
-        )
-        rooms.upsertMember(room, FixtureAccountId, RoomMemberRole.MEMBER)
-        rooms.upsertMember(room, gone, RoomMemberRole.MEMBER)
-
-        rooms.removeRoomMembersNotIn(room, listOf(FixtureAccountId))
-        assertEquals(listOf(FixtureAccountId), rooms.membersOfRoom(room))
-
-        // Empty keep set takes the delete-all path (NOT IN () would be invalid SQL).
-        rooms.removeRoomMembersNotIn(room, emptyList())
-        assertEquals(emptyList(), rooms.membersOfRoom(room))
+        assertEquals(claim, row.space_id)
     }
 
     @Test

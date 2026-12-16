@@ -15,16 +15,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import org.yapyap.gui.theme.yapColors
 
+/** The widest a page's content column grows: setup, reset, voice preview and stub pages. */
+val PAGE_CONTENT_WIDTH = 480.dp
+
 @Composable
 fun CenterColumn(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    // Full-screen centred `max-width: 480px` column with scroll: short windows
+    // Full-screen centred page-width column with scroll: short windows
     // scroll instead of clipping, wide windows don't stretch.
     Box(
         modifier.fillMaxSize().background(yapColors.bgApp).padding(24.dp),
         contentAlignment = Alignment.Center,
     ) {
         Column(
-            Modifier.fillMaxWidth().widthIn(max = 480.dp)
+            Modifier.fillMaxWidth().widthIn(max = PAGE_CONTENT_WIDTH)
                 .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) { content() }

@@ -4,8 +4,7 @@ import dev.onvoid.webrtc.media.audio.CustomAudioSource
 import dev.onvoid.webrtc.media.video.CustomVideoSource
 import dev.onvoid.webrtc.media.video.NativeI420Buffer
 import dev.onvoid.webrtc.media.video.VideoFrame
-import io.ktor.client.webrtc.media.JvmAudioTrack
-import io.ktor.client.webrtc.media.JvmVideoTrack
+import io.ktor.client.webrtc.media.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -16,9 +15,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -29,13 +28,14 @@ import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.files.SystemTemporaryDirectory
 import org.yapyap.crypto.e2ee.testTransportLimits
+import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.logging.AppLog
 import org.yapyap.media.AudioOptions
 import org.yapyap.media.CallMedia
 import org.yapyap.media.DefaultMedia
 import org.yapyap.media.JvmMediaNative
-import org.yapyap.media.MediaDeviceId
 import org.yapyap.media.MediaConfig
+import org.yapyap.media.MediaDeviceId
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.fold.room.RoomStateChange
@@ -46,6 +46,7 @@ import org.yapyap.orchestrator.runtime.call.LocalCallState
 import org.yapyap.orchestrator.runtime.call.PublishRefusal
 import org.yapyap.orchestrator.runtime.call.PublishResult
 import org.yapyap.orchestrator.runtime.call.SourceKind
+import org.yapyap.orchestrator.space.SpaceViewReader
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
@@ -80,6 +81,7 @@ import org.yapyap.routing.router.TrackingPacketOutbox
 import org.yapyap.routing.router.testTorPeers
 import org.yapyap.testfixtures.FakeLocalIdentity
 import org.yapyap.testfixtures.FakeRoomRepository
+import org.yapyap.testfixtures.FakeSpaceRepository
 import org.yapyap.testfixtures.PrintingAppLogger
 import org.yapyap.transport.tor.backend.KmpTorBackend
 import org.yapyap.transport.tor.backend.TorBackendConfig
@@ -593,6 +595,7 @@ class CallAudioLiveIntegrationTest {
             localIdentity = FakeLocalIdentity(account),
             config = config,
             clock = clock,
+            spaceViews = SpaceViewReader(roomRepository, FakeSpaceRepository(), DefaultCryptoProvider()),
         )
         return Node(
             torDir = torDir,
@@ -643,6 +646,7 @@ class CallAudioLiveIntegrationTest {
             syncAttemptStore = InMemorySyncAttemptStore(),
             syncPayloadProvider = FakeSyncPayloadProvider(),
             frontierSnapshotProvider = FakeFrontierSnapshotProvider(),
+            spaceOffers = null,
             callPresenceSnapshotProvider = callPresence,
             fileIngest = RefusingFilePorts(),
             fileRequests = RefusingFilePorts(),

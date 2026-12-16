@@ -15,6 +15,7 @@ import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MessageHeader
 import org.yapyap.protocol.envelopes.MessagePayload
+import org.yapyap.protocol.envelopes.SpaceOfferPayload
 import org.yapyap.routing.link.LinkKeeper
 import org.yapyap.routing.outbound.OutboxProcessor
 import org.yapyap.routing.router.AccountPushReport
@@ -33,6 +34,18 @@ internal class OutboundMessenger(
     suspend fun sendMessage(
         target: AccountId,
         payload: DagPayload,
+    ): AccountPushReport = pushToAccount(target, payload, OutboxTag.Message(payload.messageId))
+
+    /** Pushes a space offer through the same outbox path as a message, untagged: nobody waits for its outcome. */
+    suspend fun sendSpaceOffer(
+        target: AccountId,
+        offer: SpaceOfferPayload.Offer,
+    ): AccountPushReport = pushToAccount(target, offer, tag = null)
+
+    private suspend fun pushToAccount(
+        target: AccountId,
+        payload: MessagePayload,
+        tag: OutboxTag?,
     ): AccountPushReport {
         val peers = ctx.devices.getAllPeerDevicesForAccount(target)
             .filter { it != ctx.localDeviceId }   // skip originating device only
@@ -66,9 +79,11 @@ internal class OutboundMessenger(
         val outcomes = coroutineScope {
             peers.map { peer ->
                 async {
-                    sendMessageToPeer(
+                    sendToPeer(
                         target = peer,
                         payload = payload,
+                        tag = tag,
+                        supplementRelays = true,
                     )
                 }
             }.awaitAll()
@@ -102,6 +117,13 @@ internal class OutboundMessenger(
         target: PeerId,
         payload: DagPayload,
         supplementRelays: Boolean = true,
+    ): PeerSendOutcome = sendToPeer(target, payload, OutboxTag.Message(payload.messageId), supplementRelays)
+
+    private suspend fun sendToPeer(
+        target: PeerId,
+        payload: MessagePayload,
+        tag: OutboxTag?,
+        supplementRelays: Boolean,
     ): PeerSendOutcome {
         // Knock the WebRTC keeper even when protection below fails: a deferred message still
         // benefits from a session that is opening while its crypto session lands. The knock is
@@ -137,7 +159,7 @@ internal class OutboundMessenger(
             binaryEnvelope,
             nextRetryAt,
             relayBackup = if (supplementRelays) RelayBackup.PENDING else RelayBackup.NONE,
-            tag = OutboxTag.Message(payload.messageId),
+            tag = tag,
         )
         AppLog.debug(
             component = LogComponent.ROUTER,

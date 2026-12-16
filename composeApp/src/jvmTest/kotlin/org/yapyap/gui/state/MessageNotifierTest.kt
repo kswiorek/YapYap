@@ -20,13 +20,19 @@ import org.yapyap.orchestrator.runtime.message.IncomingMessageEvent
 import org.yapyap.orchestrator.runtime.message.MessageAttachment
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.orchestrator.runtime.room.RoomDetails
+import org.yapyap.orchestrator.runtime.space.SpaceDetails
+import org.yapyap.orchestrator.runtime.space.SpaceMemberView
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.AccountRole
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.IdentityStatus
+import org.yapyap.protocol.JoinPolicy
 import org.yapyap.protocol.MessageId
+import org.yapyap.protocol.RoleId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomType
+import org.yapyap.protocol.SpaceId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -39,7 +45,79 @@ import kotlin.uuid.Uuid
 class MessageNotifierTest {
     private val me = AccountId("me")
     private val alice = AccountId("alice")
-    private val room = RoomDetails(RoomId(Uuid.random()), "General", RoomType.TEXT_CHANNEL, emptyList())
+    private val room =
+        RoomDetails(
+            RoomId(Uuid.random()),
+            "General",
+            RoomType.TEXT_CHANNEL,
+            spaceId = null,
+            archived = false,
+            members = emptyList(),
+            accessBits = emptySet(),
+            hasNewerContent = false
+        )
+
+    private val unsupportedRoom =
+        RoomDetails(
+            RoomId(Uuid.random()),
+            "Future",
+            RoomType.UNSUPPORTED,
+            spaceId = null,
+            archived = false,
+            members = emptyList(),
+            accessBits = emptySet(),
+            hasNewerContent = false
+        )
+
+    private val space = SpaceDetails(
+        spaceId = SpaceId(RoomId(Uuid.random())),
+        name = "Club",
+        archived = false,
+        joinPolicy = JoinPolicy.OPEN,
+        localRole = RoomMemberRole.MEMBER,
+        defaultRoleId = RoleId(Uuid.random()),
+        roles = emptyList(),
+        metadata = emptyMap(),
+        media = emptyMap(),
+        members = emptyList<SpaceMemberView>(),
+        rooms = emptyList(),
+    )
+
+    private val spaceRoom =
+        RoomDetails(
+            RoomId(Uuid.random()),
+            "Lobby",
+            RoomType.TEXT_CHANNEL,
+            spaceId = space.spaceId,
+            archived = false,
+            members = emptyList(),
+            accessBits = emptySet(),
+            hasNewerContent = false
+        )
+
+    /** A room the core does not list (a control room, or a room with a broken space link): not in the room list. */
+    private val unlistedRoom =
+        RoomDetails(
+            RoomId(Uuid.random()),
+            "Unlisted",
+            RoomType.TEXT_CHANNEL,
+            spaceId = null,
+            archived = false,
+            members = emptyList(),
+            accessBits = emptySet(),
+            hasNewerContent = false
+        )
+
+    private fun listed(details: RoomDetails) = RoomListItem(
+        details = details,
+        preview = null,
+        pinned = false,
+        muted = false,
+        hidden = false,
+        unread = false,
+        mentionDot = false,
+        title = details.name,
+    )
 
     private val events = MutableSharedFlow<IncomingMessageEvent>()
     private val prefs = MutableStateFlow(UiPreferences.DEFAULT)
@@ -94,7 +172,8 @@ class MessageNotifierTest {
             events = events,
             accounts = MutableStateFlow(accounts),
             localAccount = MutableStateFlow(accounts.first()),
-            rooms = MutableStateFlow(listOf(room)),
+            rooms = MutableStateFlow(listOf(room, unsupportedRoom, spaceRoom).map(::listed)),
+            spaces = MutableStateFlow(listOf(space)),
             prefs = prefs,
             windowFocused = focused,
             sink = sink,
@@ -107,11 +186,12 @@ class MessageNotifierTest {
         from: AccountId = alice,
         text: String = "hello",
         attachments: List<MessageAttachment> = emptyList(),
+        inRoom: RoomDetails = room,
     ) {
         val id = MessageId(Uuid.random())
         events.emit(
             IncomingMessageEvent(
-                room.roomId,
+                inRoom.roomId,
                 from,
                 MessageDisplayItem.Text(id, from, Instant.fromEpochMilliseconds(0), text, attachments),
             ),
@@ -138,11 +218,49 @@ class MessageNotifierTest {
     }
 
     @Test
+    fun message_inRoomOfUnsupportedType_isSkipped() = runTest {
+        start()
+        deliver(inRoom = unsupportedRoom)
+        assertNothingNotifiedBeforeProbe()
+    }
+
+    @Test
+    fun message_inRoomNotInTheRoomList_isSkipped() = runTest {
+        start()
+        deliver(inRoom = unlistedRoom)
+        assertNothingNotifiedBeforeProbe()
+    }
+
+    @Test
     fun message_inMutedRoom_isSkipped() = runTest {
         prefs.value = prefs.value.copy(mutedRooms = listOf(roomKey(room.roomId)))
         start()
         deliver()
         assertNothingNotifiedBeforeProbe()
+    }
+
+    @Test
+    fun message_inHiddenSpaceRoom_isSkipped() = runTest {
+        prefs.value = prefs.value.copy(hiddenRooms = listOf(roomKey(spaceRoom.roomId)))
+        start()
+        deliver(inRoom = spaceRoom)
+        assertNothingNotifiedBeforeProbe()
+    }
+
+    @Test
+    fun message_inMutedSpaceRoom_isSkipped() = runTest {
+        prefs.value = prefs.value.copy(mutedRooms = listOf(roomKey(spaceRoom.roomId)))
+        start()
+        deliver(inRoom = spaceRoom)
+        assertNothingNotifiedBeforeProbe()
+    }
+
+    @Test
+    fun message_inSpaceRoom_titlesWithSpaceAndRoomName() = runTest {
+        start()
+        deliver(inRoom = spaceRoom)
+        val title = nextNotification().title
+        assertTrue("Alice" in title && "Club" in title && "Lobby" in title, title)
     }
 
     @Test

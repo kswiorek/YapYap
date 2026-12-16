@@ -1,11 +1,13 @@
 package org.yapyap.orchestrator.sync
 
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.test.runTest
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.IngestResult
 import org.yapyap.orchestrator.dag.VerificationState
+import org.yapyap.orchestrator.fold.room.PublishedJoin
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
@@ -39,6 +41,7 @@ class DefaultSyncCoordinatorTest {
     private lateinit var pendingRepo: FakePendingSyncRepository
     private lateinit var clock: FakeClock
     private lateinit var router: RecordingSyncRouter
+    private val joins = MutableSharedFlow<PublishedJoin>(extraBufferCapacity = 8)
 
     private fun buildCoordinator(
         roomMembers: List<AccountId> = listOf(localAccount, remoteAccount),
@@ -55,6 +58,7 @@ class DefaultSyncCoordinatorTest {
             pendingSyncRepository = pendingRepo,
             messageCarrier = router.messages,
             roomChanges = emptyFlow(),
+            publishedJoins = joins,
             identityChanges = emptyFlow(),
             clock = clock,
             orchestratorConfig = MutableStateFlow(OrchestratorConfig()),
@@ -149,6 +153,56 @@ class DefaultSyncCoordinatorTest {
     }
 
     @Test
+    fun requestFrontierSync_withCandidates_addsThemToFiledAndExistingRows() = runTest {
+        val coordinator = buildCoordinator()
+        val holder = AccountId("holder-account")
+        val later = AccountId("later-account")
+        val tip = MessageId(Uuid.random())
+
+        coordinator.requestFrontierSync(roomId, listOf(tip), candidates = setOf(holder))
+        assertEquals(listOf(localAccount, remoteAccount, holder), pendingRepo.all().single().candidateAccounts)
+
+        // A repeat re-triggers the same row and still accumulates (insert-if-absent).
+        coordinator.requestFrontierSync(roomId, listOf(tip), candidates = setOf(holder, later))
+        assertEquals(
+            listOf(localAccount, remoteAccount, holder, later),
+            pendingRepo.all().single().candidateAccounts,
+        )
+    }
+
+    @Test
+    fun requestFrontierSync_noSenderWithCandidates_mintsRowsForUnheldTipsOnlyAfterTheGrace() = runTest {
+        val coordinator = buildCoordinator()
+        val holder = AccountId("holder-account")
+        val held = textMsg(roomId, prevIds = emptyList())
+        messageRepo.insert(
+            held,
+            isOrphaned = false,
+            ancestryComplete = true,
+            verificationState = VerificationState.VERIFIED
+        )
+        val unheld = MessageId(Uuid.random())
+
+        coordinator.requestFrontierSync(roomId, listOf(held.messageId, unheld), null, setOf(holder))
+
+        val row = pendingRepo.all().single()
+        assertEquals(unheld, row.targetMessageId)
+        assertEquals(listOf(localAccount, remoteAccount, holder), row.candidateAccounts)
+        assertEquals(listOf(row.syncId to epochSeconds(1_000L + 60L)), router.started)
+    }
+
+    @Test
+    fun requestFrontierSync_candidatesInUnknownRoom_mintRowWithoutSender() = runTest {
+        val coordinator = buildCoordinator()
+        val unknownRoom = RoomId(Uuid.random())
+        val holder = AccountId("holder-account")
+
+        coordinator.requestFrontierSync(unknownRoom, listOf(MessageId(Uuid.random())), candidates = setOf(holder))
+
+        assertEquals(listOf(holder), pendingRepo.all().single().candidateAccounts)
+    }
+
+    @Test
     fun requestFrontierSync_multipleMembers_allMembersAreCandidates() = runTest {
         // Own devices are valid sync candidates: the local account stays in.
         val thirdAccount = AccountId("third-account")
@@ -203,6 +257,24 @@ class DefaultSyncCoordinatorTest {
             setOf(missing1, missing2),
             pendingRepo.all().map { it.targetMessageId }.toSet(),
         )
+        coordinator.stop()
+    }
+
+    @Test
+    fun publishedJoin_parentsNotHeld_filesFrontierSyncRowsWithTheJoinsCandidates() = runTest {
+        val coordinator = buildCoordinator()
+        coordinator.start(this)
+        testScheduler.advanceUntilIdle()
+        val holder = AccountId("holder-account")
+        val parent1 = MessageId(Uuid.random())
+        val parent2 = MessageId(Uuid.random())
+
+        joins.emit(PublishedJoin(roomId, listOf(parent1, parent2), setOf(holder)))
+        testScheduler.advanceUntilIdle()
+
+        val rows = pendingRepo.all()
+        assertEquals(setOf(parent1, parent2), rows.map { it.targetMessageId }.toSet())
+        assertTrue(rows.all { holder in it.candidateAccounts })
         coordinator.stop()
     }
 

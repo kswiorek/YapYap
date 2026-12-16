@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,8 +19,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -38,6 +42,7 @@ import compose.icons.fontawesomeicons.solid.Bell
 import compose.icons.fontawesomeicons.solid.Cog
 import compose.icons.fontawesomeicons.solid.Comments
 import compose.icons.fontawesomeicons.solid.Home
+import compose.icons.fontawesomeicons.solid.LayerGroup
 import compose.icons.fontawesomeicons.solid.Pen
 import compose.icons.fontawesomeicons.solid.Plus
 import compose.icons.fontawesomeicons.solid.PlusCircle
@@ -45,17 +50,20 @@ import compose.icons.fontawesomeicons.solid.Search
 import compose.icons.fontawesomeicons.solid.UserCircle
 import compose.icons.fontawesomeicons.solid.Users
 import org.jetbrains.compose.resources.stringResource
-import org.yapyap.gui.components.Avatar
 import org.yapyap.gui.components.ScrimOverlay
 import org.yapyap.gui.components.StatusDot
+import org.yapyap.gui.components.YapAvatar
 import org.yapyap.gui.components.YapBottomSheet
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.components.YapLogo
+import org.yapyap.gui.components.YapSpaceIcon
+import org.yapyap.gui.state.SpaceListItem
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
+import org.yapyap.protocol.SpaceId
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.app_name
 import yapyap.composeapp.generated.resources.desc_edit_profile
@@ -64,6 +72,7 @@ import yapyap.composeapp.generated.resources.desc_friends
 import yapyap.composeapp.generated.resources.desc_home
 import yapyap.composeapp.generated.resources.desc_inbox
 import yapyap.composeapp.generated.resources.desc_new_room
+import yapyap.composeapp.generated.resources.desc_new_space
 import yapyap.composeapp.generated.resources.desc_open_menu
 import yapyap.composeapp.generated.resources.desc_settings
 import yapyap.composeapp.generated.resources.desc_sponsor
@@ -145,7 +154,7 @@ fun CompactNavBar(local: AccountView?, selected: CompactTab, onSelect: (CompactT
                             Icon(FontAwesomeIcons.Solid.UserCircle, null, Modifier.size(20.dp), tint)
                         } else {
                             Box {
-                                Avatar(local.accountId, local.displayName, size = 24.dp)
+                                YapAvatar(local.accountId, local.displayName, size = 24.dp)
                                 StatusDot(
                                     local.availability.label == AvailabilityLabel.ONLINE,
                                     Modifier.align(Alignment.BottomEnd).size(9.dp),
@@ -174,17 +183,23 @@ fun CompactNavBar(local: AccountView?, selected: CompactTab, onSelect: (CompactT
 
 /**
  * The rail as a drawer from the left edge (the Compact shell, docs/gui/02-layout-and-adaptive.md §2): the same
- * destinations and actions as [Rail], labelled. A pick, a scrim tap, Esc or a back event closes it.
+ * destinations and actions as [Rail], labelled, with the [spaces] in the rail's order (folders opened in place; the
+ * rail's drag reordering stays on wider windows). A pick, a scrim tap, Esc or a back event closes it.
  */
 @Composable
 fun RailDrawer(
     destination: RailDestination,
     inboxOpen: Boolean,
+    /** Invitations not yet accepted, counted beside the inbox. */
+    inboxBadge: Int,
+    spaces: List<SpaceListItem>,
     onHome: () -> Unit,
     onFriends: () -> Unit,
     onInbox: () -> Unit,
-    onSponsor: () -> Unit,
+    onSpace: (SpaceId) -> Unit,
     onNewRoom: () -> Unit,
+    onNewSpace: () -> Unit,
+    onSponsor: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val colors = yapColors
@@ -221,34 +236,58 @@ fun RailDrawer(
                         FontAwesomeIcons.Solid.Home,
                         stringResource(Res.string.desc_home),
                         home,
-                        pick(onHome),
+                        onClick = pick(onHome),
                     )
                     DrawerRow(
                         FontAwesomeIcons.Solid.Users,
                         stringResource(Res.string.desc_friends),
                         friends,
-                        pick(onFriends),
+                        onClick = pick(onFriends),
                     )
                     DrawerRow(
                         FontAwesomeIcons.Solid.Bell,
                         stringResource(Res.string.desc_inbox),
                         inboxOpen,
-                        pick(onInbox),
+                        badge = inboxBadge,
+                        onClick = pick(onInbox),
                     )
                     Box(
                         Modifier.padding(vertical = 8.dp).fillMaxWidth().height(1.dp).background(colors.borderNormal),
                     )
+                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                        spaces.forEach { space ->
+                            val spaceId = space.details.spaceId
+                            DrawerRow(
+                                leading = { YapSpaceIcon(space.details, size = 28.dp) },
+                                label = space.details.name,
+                                selected = (destination as? RailDestination.Space)?.spaceId == spaceId && !inboxOpen,
+                                onClick = pick { onSpace(spaceId) },
+                            )
+                        }
+                    }
+                    if (spaces.isNotEmpty()) {
+                        Box(
+                            Modifier.padding(vertical = 8.dp).fillMaxWidth().height(1.dp)
+                                .background(colors.borderNormal),
+                        )
+                    }
                     DrawerRow(
                         FontAwesomeIcons.Solid.Plus,
                         stringResource(Res.string.desc_new_room),
                         false,
-                        pick(onNewRoom),
+                        onClick = pick(onNewRoom),
+                    )
+                    DrawerRow(
+                        FontAwesomeIcons.Solid.LayerGroup,
+                        stringResource(Res.string.desc_new_space),
+                        false,
+                        onClick = pick(onNewSpace),
                     )
                     DrawerRow(
                         FontAwesomeIcons.Solid.PlusCircle,
                         stringResource(Res.string.desc_sponsor),
                         false,
-                        pick(onSponsor),
+                        onClick = pick(onSponsor),
                     )
                 }
             }
@@ -270,7 +309,7 @@ fun YouSheet(local: AccountView?, onEditProfile: () -> Unit, onSettings: () -> U
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box {
-                    Avatar(local.accountId, local.displayName, size = 48.dp)
+                    YapAvatar(local.accountId, local.displayName, size = 48.dp)
                     StatusDot(
                         local.availability.label == AvailabilityLabel.ONLINE,
                         Modifier.align(Alignment.BottomEnd).size(14.dp),
@@ -309,7 +348,25 @@ fun YouSheet(local: AccountView?, onEditProfile: () -> Unit, onSettings: () -> U
 }
 
 @Composable
-private fun DrawerRow(icon: ImageVector, label: String, selected: Boolean, onClick: () -> Unit) {
+private fun DrawerRow(icon: ImageVector, label: String, selected: Boolean, badge: Int = 0, onClick: () -> Unit) {
+    val colors = yapColors
+    DrawerRow(
+        leading = { Icon(icon, null, Modifier.size(20.dp), if (selected) colors.textStrong else colors.iconDefault) },
+        label = label,
+        selected = selected,
+        onClick = onClick,
+        badge = badge,
+    )
+}
+
+@Composable
+private fun DrawerRow(
+    leading: @Composable () -> Unit,
+    label: String,
+    selected: Boolean,
+    badge: Int = 0,
+    onClick: () -> Unit,
+) {
     val colors = yapColors
     Row(
         Modifier.fillMaxWidth().height(ROW_HEIGHT)
@@ -319,13 +376,27 @@ private fun DrawerRow(icon: ImageVector, label: String, selected: Boolean, onCli
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, null, Modifier.size(20.dp), if (selected) colors.textStrong else colors.iconDefault)
+        leading()
         Spacer(Modifier.width(16.dp))
         BasicText(
             label,
             style = yapType.bodyMdMedium.copy(color = if (selected) colors.textStrong else colors.textDefault),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
         )
+        if (badge > 0) {
+            Box(
+                Modifier.defaultMinSize(minWidth = 20.dp, minHeight = 20.dp)
+                    .clip(CircleShape).background(colors.danger)
+                    .padding(horizontal = 6.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                BasicText(
+                    if (badge > MENTION_CAP) "$MENTION_CAP+" else badge.toString(),
+                    style = yapType.bodyXs.copy(color = colors.textStrong),
+                )
+            }
+        }
     }
 }

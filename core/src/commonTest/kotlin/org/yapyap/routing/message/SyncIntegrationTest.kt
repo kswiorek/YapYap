@@ -106,6 +106,7 @@ class SyncIntegrationTest {
         pendingSyncRepository = pendingRepo,
         messageCarrier = router.messages,
         roomChanges = emptyFlow(),
+        publishedJoins = emptyFlow(),
         identityChanges = emptyFlow(),
         clock = localTime,
         orchestratorConfig = MutableStateFlow(OrchestratorConfig(syncGracePeriod = Duration.ZERO)),
@@ -142,9 +143,6 @@ class SyncIntegrationTest {
             ancestryComplete = ancestryComplete,
             verificationState = VerificationState.VERIFIED,
         )
-        for (parentId in msg.prevIds) {
-            repo.insertParent(msg.messageId, parentId)
-        }
     }
 
     private suspend fun awaitPendingSyncCount(count: Int) {
@@ -168,6 +166,7 @@ class SyncIntegrationTest {
             systemSender = stack.systemSender,
             syncAttemptStore = InMemorySyncAttemptStore(),
             syncProvider = provider,
+            spaceOffers = null,
             peerPolicy = DefaultSyncPeerPolicy(stack.ctx),
             maxIdlePoll = MutableStateFlow(1.seconds),
             torLinkKeeper = stack.torLinkKeeper,

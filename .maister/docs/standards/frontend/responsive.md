@@ -53,7 +53,9 @@ Evidence:
 
 - `MainShell`, `YapModal`, `SettingsModal`, `CreateRoomDialog`, `AddMembersDialog` and `ProfileEditorModal` read
   `LocalWidthClass`; it replaced `MainShell`'s `WIDE_BREAKPOINT` and `SettingsModal`'s own `COMPACT_WIDTH`.
-- Create room, add members, the quick switcher, the profile editor, sponsor and the invite overlay are `YapModal`s;
+- `YapDialogFrame` (under `YapFormDialog`) is built on `YapModal`, so create room, add members, the profile editor,
+  sponsor, the invite overlay and the spaces' form dialogs go full screen on Compact, as does the quick switcher;
+  `NavPanel` (settings, manage space) fills the window there and pushes its pages;
   `RecoveryKeyModal`, `ConfirmDialog`, `MemberActionDialog`, `LeaveRoomDialog`, `IncomingCallDialog` and
   `ScreenPickerDialog` use `YapDialogCard` directly.
 - `WidthClassTest` pins the class boundaries.

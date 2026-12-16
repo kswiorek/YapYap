@@ -18,6 +18,8 @@ import org.yapyap.protocol.envelopes.DagPayload
  * A row whose bytes do not decode is left as it is (store-don't-drop) and counted: one summary log per run
  * gives the count and the first few ids. It stays below the current version, so the scan pages by message id
  * and moves past it instead of asking for it again; a batch with nothing to rewrite opens no transaction.
+ * A run that rewrote any row then rebuilds the reaction/pin winners ([MessageProjectionStore.rebuildMarks]),
+ * the backstop for groups whose projected target or key were not known before.
  */
 internal class MessageReprojector(
     private val store: MessageProjectionStore,
@@ -59,6 +61,7 @@ internal class MessageReprojector(
             rewritten += decoded.size
             after = page.last().messageId
         }
+        if (rewritten > 0) store.rebuildMarks()
         if (skipped > 0) {
             AppLog.warn(
                 component = LogComponent.ORCHESTRATOR,

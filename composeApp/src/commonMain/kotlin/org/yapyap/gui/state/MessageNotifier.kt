@@ -15,39 +15,48 @@ import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.orchestrator.runtime.message.IncomingMessageEvent
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
-import org.yapyap.orchestrator.runtime.room.RoomDetails
+import org.yapyap.orchestrator.runtime.space.SpaceDetails
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.chat_unreadable_message
 import yapyap.composeapp.generated.resources.files_unknown_sender
 import yapyap.composeapp.generated.resources.mention_unknown_room
 import yapyap.composeapp.generated.resources.notify_sent_file
+import yapyap.composeapp.generated.resources.notify_space_room
 import yapyap.composeapp.generated.resources.notify_title
-import yapyap.composeapp.generated.resources.room_empty_title
 import yapyap.composeapp.generated.resources.room_unknown_user
 
 /**
- * Raises a system notification for each incoming message from someone else, unless the room is
- * muted, desktop notifications are off, or the window has focus (and "notify when focused" is off).
- * The bundled sound plays with each raised notification, only while the sound preference is on; with
- * it off, the notification is raised silent. One per running node: [YapSession] starts it.
+ * Raises a system notification for each incoming message from someone else, unless the room is not in the unified
+ * room list [rooms] (control rooms, unlisted rooms and rooms with a broken space link never are), muted, hidden (a
+ * space room kept out of the sidebar) or of a type this version cannot open, desktop notifications are off, or the
+ * window has focus (and "notify when focused" is off).
+ * The bundled sound plays with each raised notification, only while the sound preference is on; with it off, the
+ * notification is raised silent. One per running node: [YapSession] starts it.
  */
 class MessageNotifier(
     private val scope: CoroutineScope,
     private val events: Flow<IncomingMessageEvent>,
     private val accounts: StateFlow<List<AccountView>>,
     private val localAccount: StateFlow<AccountView?>,
-    private val rooms: StateFlow<List<RoomDetails>>,
+    private val rooms: StateFlow<List<RoomListItem>>,
+    private val spaces: StateFlow<List<SpaceDetails>>,
     private val prefs: StateFlow<UiPreferences>,
     private val windowFocused: StateFlow<Boolean>,
     private val sink: NotificationSink,
     private val sound: NotificationSound,
 ) {
-    constructor(scope: CoroutineScope, runtime: OrchestratorRuntime, session: YapSession) : this(
+    constructor(
+        scope: CoroutineScope,
+        runtime: OrchestratorRuntime,
+        session: YapSession,
+        rooms: StateFlow<List<RoomListItem>>,
+    ) : this(
         scope = scope,
         events = runtime.messaging.incomingMessageEvents,
         accounts = runtime.identity.accounts,
         localAccount = runtime.identity.localAccount,
-        rooms = runtime.rooms.rooms,
+        rooms = rooms,
+        spaces = runtime.spaces.spaces,
         prefs = session.prefsController.prefs,
         windowFocused = session.windowFocused,
         sink = session.notificationSink,
@@ -63,20 +72,24 @@ class MessageNotifier(
         val current = prefs.value
         val audible = current.notifications.desktopNotifications &&
                 roomKey(event.roomId) !in current.mutedRooms &&
+                roomKey(event.roomId) !in current.hiddenRooms &&
                 (!windowFocused.value || current.notifications.notifyWhenFocused)
         if (event.senderAccountId == localId || !audible) return
+        // Only rooms of the unified list call for attention: a control room, an unlisted room and a room with a broken
+        // link are not in it, and a room of a type this version does not know is never opened.
+        val room = rooms.value.firstOrNull { it.details.roomId == event.roomId }?.takeIf { it.openable } ?: return
         val names = accounts.value.associate { it.accountId to it.displayName }
-        val roomTitles = rooms.value.associate { it.roomId to roomTitle(it, names, localId) }
+        val roomTitles = rooms.value.associate { it.details.roomId to it.title }
         val references = ReferenceNames(
             names, roomTitles, getString(Res.string.room_unknown_user), getString(Res.string.mention_unknown_room),
         )
         val body = bodyOf(event.item, references) ?: return
         val sender = names[event.senderAccountId] ?: getString(Res.string.files_unknown_sender)
-        val room = roomTitles[event.roomId].orEmpty()
-            .ifBlank { getString(Res.string.room_empty_title) }
+        val spaceName = room.details.spaceId?.let { id -> spaces.value.firstOrNull { it.spaceId == id }?.name }
+        val title = spaceName?.let { getString(Res.string.notify_space_room, it, room.title) } ?: room.title
         // Requested before the notification is raised, so the sound is already requested when its text is seen.
         if (current.notifications.sound) sound.play()
-        sink.notify(event.roomId, getString(Res.string.notify_title, sender, room), body, !current.notifications.sound)
+        sink.notify(event.roomId, getString(Res.string.notify_title, sender, title), body, !current.notifications.sound)
     }
 
     private suspend fun bodyOf(item: MessageDisplayItem, references: ReferenceNames): String? = when (item) {

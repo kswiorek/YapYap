@@ -70,6 +70,30 @@ class EmbedPreviewsTest {
     }
 
     @Test
+    fun cached_afterPreview_holdsItUntilCleared() = runTest {
+        val previews = previews { respond("", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/png")) }
+        val url = "https://a.example/x.png"
+        assertEquals(null, previews.cached(url))
+
+        previews.preview(url)
+        assertEquals(EmbedPreview.Image(url), previews.cached(url))
+
+        previews.clear()
+        assertEquals(null, previews.cached(url))
+    }
+
+    @Test
+    fun sweep_oldPreview_leavesTheSessionCache() = runTest {
+        val previews = previews { respond("", HttpStatusCode.OK, headersOf(HttpHeaders.ContentType, "image/png")) }
+        previews.preview("https://a.example/old.png")
+        clock.current += 40.days
+
+        previews.sweep(30.days, RecordingDiskCache())
+
+        assertEquals(null, previews.cached("https://a.example/old.png"))
+    }
+
+    @Test
     fun preview_htmlWithOg_returnsPage() = runTest {
         val previews =
             previews { respond("<head><meta property=\"og:title\" content=\"Hi\"></head>", HttpStatusCode.OK, html) }

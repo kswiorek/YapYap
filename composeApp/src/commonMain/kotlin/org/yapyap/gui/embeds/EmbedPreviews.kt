@@ -46,6 +46,7 @@ val LocalEmbedPreviews = staticCompositionLocalOf<EmbedPreviews> { error("No emb
 private data class Sidecar(val storedAtMillis: Long, val preview: EmbedPreview)
 
 private const val MAX_HTML_BYTES = 512 * 1024
+private const val RESOLVED_CACHE_SIZE = 256
 private const val HEAD_END = "</head>"
 private val failureRetryAfter = 1.hours
 private val json = Json { ignoreUnknownKeys = true }
@@ -62,10 +63,30 @@ class EmbedPreviews(
 ) {
     private val metaDirectory = Path(cacheRoot, "embed-meta")
 
+    /**
+     * The previews read this session, newest last: a card composed again (a row scrolled back in) starts
+     * from its preview instead of a skeleton that grows under the scroll. Touched only on the UI thread, by
+     * composition ([cached]) and the cards' effects that call [preview].
+     */
+    private val resolved = LinkedHashMap<String, Sidecar>()
+
+    /** [url]'s preview when this session already holds a current one; null when it must be read. */
+    fun cached(url: String): EmbedPreview? = resolved[url]?.takeUnless { it.isStale() }?.preview
+
+    private fun keepResolved(url: String, sidecar: Sidecar) {
+        resolved.remove(url)
+        resolved[url] = sidecar
+        while (resolved.size > RESOLVED_CACHE_SIZE) resolved.remove(resolved.keys.first())
+    }
+
     /** The preview of [url]: from its sidecar when one is current, else read from the web and stored. */
     suspend fun preview(url: String): EmbedPreview {
+        cached(url)?.let { return it }
         val stored = readSidecar(sidecarPath(url))
-        if (stored != null && !stored.isStale()) return stored.preview
+        if (stored != null && !stored.isStale()) {
+            keepResolved(url, stored)
+            return stored.preview
+        }
         val preview = try {
             readFromWeb(url)
         } catch (e: CancellationException) {
@@ -74,24 +95,35 @@ class EmbedPreviews(
             EmbedPreview.None
         }
         writeSidecar(url, preview)
+        keepResolved(url, Sidecar(clock.now().toEpochMilliseconds(), preview))
         return preview
     }
 
     /** Deletes every stored preview; with Coil's disk cache cleared too, nothing of them remains. */
-    suspend fun clear() = withContext(Dispatchers.Default) {
+    suspend fun clear() {
+        resolved.clear()
+        clearStored()
+    }
+
+    private suspend fun clearStored() = withContext(Dispatchers.Default) {
         if (SystemFileSystem.exists(metaDirectory)) {
             SystemFileSystem.list(metaDirectory).forEach { SystemFileSystem.delete(it) }
         }
     }
 
     /**
-     * Deletes the stored previews older than [retention], and the Coil entries of the images
+     * Deletes the previews older than [retention], held in memory or stored, and the Coil entries of the images
      * they name from [imageCache], which has no age limit of its own (§6.5). An unreadable
      * sidecar is deleted too.
      */
-    suspend fun sweep(retention: Duration, imageCache: DiskCache) = withContext(Dispatchers.Default) {
-        if (!SystemFileSystem.exists(metaDirectory)) return@withContext
+    suspend fun sweep(retention: Duration, imageCache: DiskCache) {
         val oldest = clock.now() - retention
+        resolved.values.removeAll { Instant.fromEpochMilliseconds(it.storedAtMillis) < oldest }
+        sweepStored(oldest, imageCache)
+    }
+
+    private suspend fun sweepStored(oldest: Instant, imageCache: DiskCache) = withContext(Dispatchers.Default) {
+        if (!SystemFileSystem.exists(metaDirectory)) return@withContext
         for (path in SystemFileSystem.list(metaDirectory)) {
             val sidecar = readSidecarBlocking(path)
             if (sidecar != null && Instant.fromEpochMilliseconds(sidecar.storedAtMillis) >= oldest) continue

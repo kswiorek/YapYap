@@ -15,6 +15,7 @@ import org.yapyap.orchestrator.file.FileReceiveReader
 import org.yapyap.orchestrator.file.FileUserControl
 import org.yapyap.orchestrator.file.OutgoingAttachments
 import org.yapyap.orchestrator.file.PendingFilePullReader
+import org.yapyap.orchestrator.file.ProfileImageImporter
 import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.fold.room.RoomEventProjector
@@ -42,10 +43,19 @@ import org.yapyap.orchestrator.runtime.onboarding.DefaultOnboardingService
 import org.yapyap.orchestrator.runtime.onboarding.OnboardingService
 import org.yapyap.orchestrator.runtime.room.DefaultRoomService
 import org.yapyap.orchestrator.runtime.room.RoomService
+import org.yapyap.orchestrator.runtime.space.DefaultSpaceService
+import org.yapyap.orchestrator.runtime.space.SpaceService
+import org.yapyap.orchestrator.space.DefaultSpaceReconciler
+import org.yapyap.orchestrator.space.SpaceJoins
+import org.yapyap.orchestrator.space.SpaceOfferInbox
+import org.yapyap.orchestrator.space.SpaceViewReader
 import org.yapyap.orchestrator.store.CausalHoldRepository
 import org.yapyap.orchestrator.store.MessageDeliveryRepository
 import org.yapyap.orchestrator.store.MessageRepository
+import org.yapyap.orchestrator.store.MetadataReader
 import org.yapyap.orchestrator.store.RoomRepository
+import org.yapyap.orchestrator.store.SpaceRepository
+import org.yapyap.orchestrator.sync.DefaultRoomHistoryPush
 import org.yapyap.protocol.DeviceType
 import org.yapyap.routing.router.BootstrapCarrier
 import org.yapyap.routing.router.CallCarrier
@@ -78,6 +88,9 @@ public interface OrchestratorRuntime {
     /** Calls: who is in each room's call, the call this device is in, ringing, join and leave. */
     public val calls: CallService
 
+    /** Spaces: their rooms, members and policy, invitations and offers. */
+    public val spaces: SpaceService
+
     /** Media devices (and, with the media work, local sources and remote streams). */
     public val media: Media
     // sync added in a later sprint
@@ -109,6 +122,8 @@ internal class DefaultOrchestratorRuntime(
     globalEventProjector: GlobalEventProjector,
     roomEventProjector: RoomEventProjector,
     roomRepository: RoomRepository,
+    spaceRepository: SpaceRepository,
+    private val spaceOfferInbox: SpaceOfferInbox,
     localDeviceType: DeviceType,
     outgoingAttachments: OutgoingAttachments,
     fileReceives: FileReceiveReader,
@@ -117,7 +132,13 @@ internal class DefaultOrchestratorRuntime(
     fileChanges: List<FileChanges>,
     fileControl: FileUserControl,
     fileAccess: FileAccess,
+    metadata: MetadataReader,
+    smallFileMaxBytes: StateFlow<Long>,
 ) : OrchestratorRuntime {
+
+    private val spaceViews = SpaceViewReader(roomRepository, spaceRepository, cryptoProvider)
+
+    private val spaceJoins = SpaceJoins(roomRepository, messageRepository)
 
     private val callLog = CallLogWriter(dagEngine, roomRepository, messageCarrier)
 
@@ -131,6 +152,7 @@ internal class DefaultOrchestratorRuntime(
         localIdentity = localIdentity,
         config = orchestratorConfig,
         clock = clock,
+        spaceViews = spaceViews,
     )
 
     override val messaging = DefaultMessagingService(
@@ -147,6 +169,7 @@ internal class DefaultOrchestratorRuntime(
         orchestratorConfig = orchestratorConfig,
         outgoingAttachments = outgoingAttachments,
         localCallNodes = callLog.appended,
+        roomEvents = roomEventProjector,
     )
 
     override val files = DefaultFileTransferService(
@@ -176,8 +199,57 @@ internal class DefaultOrchestratorRuntime(
     override val rooms = DefaultRoomService(
         projector = roomEventProjector,
         roomRepository = roomRepository,
+        messageRepository = messageRepository,
+        pipeline = pipeline,
+        dagEngine = dagEngine,
         identityReader = identityReader,
         localIdentity = localIdentity,
+        spaceViews = spaceViews,
+        metadata = metadata,
+    )
+
+    // Started after the room projector, whose boot sweep (control rooms first) runs asynchronously: the boot pass may
+    // see pre-sweep rows and then does nothing harmful, and the sweep's RoomCommitted emissions enqueue passes again.
+    private val spaceReconciler = DefaultSpaceReconciler(
+        roomEventProjector = roomEventProjector,
+        roomRepository = roomRepository,
+        spaceRepository = spaceRepository,
+        offerInbox = spaceOfferInbox,
+        messageRepository = messageRepository,
+        joins = spaceJoins,
+        localIdentity = localIdentity,
+        views = spaceViews,
+        orchestratorConfig = orchestratorConfig,
+        roomChanges = roomEventProjector.stateChanges,
+        clock = clock,
+    )
+
+    private val roomHistoryPush = DefaultRoomHistoryPush(
+        roomChanges = roomEventProjector.stateChanges,
+        roomRepository = roomRepository,
+        messageRepository = messageRepository,
+        messageCarrier = messageCarrier,
+        localIdentity = localIdentity,
+        config = orchestratorConfig,
+    )
+
+    private val imageImporter = ProfileImageImporter(outgoingAttachments, fileAccess, smallFileMaxBytes)
+
+    override val spaces = DefaultSpaceService(
+        projector = roomEventProjector,
+        joins = spaceJoins,
+        views = spaceViews,
+        roomRepository = roomRepository,
+        messageRepository = messageRepository,
+        spaceRepository = spaceRepository,
+        metadata = metadata,
+        offerInbox = spaceOfferInbox,
+        messageCarrier = messageCarrier,
+        identityReader = identityReader,
+        localIdentity = localIdentity,
+        orchestratorConfig = orchestratorConfig,
+        spaceReconciler = spaceReconciler,
+        imageImporter = imageImporter,
     )
 
     // Stateless (no StateFlow of its own, nothing to collect): no start/stop.
@@ -187,6 +259,9 @@ internal class DefaultOrchestratorRuntime(
         identityReader = identityReader,
         identityProvisioning = identityProvisioning,
         onboardingState = onboardingProvider.state,
+        metadata = metadata,
+        imageImporter = imageImporter,
+        orchestratorConfig = orchestratorConfig,
     )
 
     // Stateful in one field (the live localIsAdmin flag off the projector's
@@ -204,6 +279,7 @@ internal class DefaultOrchestratorRuntime(
         presence = presence,
         projector = globalEventProjector,
         orchestratorConfig = orchestratorConfig,
+        metadata = metadata,
     )
 
     fun start(scope: CoroutineScope) {
@@ -212,6 +288,10 @@ internal class DefaultOrchestratorRuntime(
         rooms.start(scope)
         admin.start(scope)
         identity.start(scope)
+        spaceOfferInbox.start(scope)
+        spaceReconciler.start(scope)
+        roomHistoryPush.start(scope)
+        spaces.start(scope)
     }
 
     suspend fun stop() {
@@ -220,5 +300,9 @@ internal class DefaultOrchestratorRuntime(
         rooms.stop()
         admin.stop()
         identity.stop()
+        spaces.stop()
+        spaceReconciler.stop()
+        roomHistoryPush.stop()
+        spaceOfferInbox.stop()
     }
 }

@@ -18,7 +18,7 @@ import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
 /**
- * The causal-history family: chat text, a room event or a global event. Every node shares the
+ * The causal-history family: chat text, a room event, a global event, a reaction or a pin. Every node shares the
  * common header; [payloadType] is its own wire byte after the [FORMAT_VERSION] byte.
  *
  * Wire layout (docs/message-storage.md §2):
@@ -43,6 +43,18 @@ internal sealed interface DagPayload : MessagePayload {
     val roomId: RoomId
     val senderAccountId: AccountId
     val authorDeviceId: PeerId
+
+    /** The message a reaction or pin node marks; null for every other payload. */
+    val markTarget: MessageId?
+        get() = when (this) {
+            is Reaction -> target
+            is Pin -> target
+            is Text,
+            is Opaque,
+            is Call,
+            is GlobalEvent,
+            is RoomEvent -> null
+        }
 
     /**
      * Causal parents of this message. Empty for the DAG root (genesis) only; every other
@@ -90,8 +102,8 @@ internal sealed interface DagPayload : MessagePayload {
         const val LAYOUT_OVERHEAD_BYTES: Int = 1 + 1 + 4
 
         /**
-         * A `TEXT` node whose body version is unknown becomes an [Opaque]
-         * node; an unknown body version of an event node fails decode.
+         * A node this device cannot read becomes an [Opaque] node: an unknown body version of any
+         * type, or an unknown type byte ([DagPayloadType.UNSUPPORTED]).
          */
         fun decode(bytes: ByteArray): DagPayload {
             val frame = DagFrame.read(bytes)
@@ -100,6 +112,9 @@ internal sealed interface DagPayload : MessagePayload {
                 DagPayloadType.GLOBAL_EVENT -> GlobalEvent.decode(frame)
                 DagPayloadType.ROOM_EVENT -> RoomEvent.decode(frame)
                 DagPayloadType.CALL -> Call.decode(frame)
+                DagPayloadType.REACTION -> Reaction.decode(frame)
+                DagPayloadType.PIN -> Pin.decode(frame)
+                DagPayloadType.UNSUPPORTED -> Opaque.decode(frame)
             }
         }
     }
@@ -197,9 +212,6 @@ internal sealed interface DagPayload : MessagePayload {
                 return MessageId(Uuid.fromByteArray(value))
             }
 
-            /** Body versions this device reads; a newer one makes the node an [Opaque]. */
-            private fun readsBodyVersion(version: Int): Boolean = version == CURRENT_BODY_VERSION
-
             internal fun decode(frame: DagFrame): DagPayload {
                 if (!readsBodyVersion(frame.bodyVersion)) return Opaque.decode(frame)
                 val body = readBodyV1(frame.body)
@@ -282,9 +294,12 @@ internal sealed interface DagPayload : MessagePayload {
     }
 
     /**
-     * A `TEXT` node whose body version this device does not know (docs/message-storage.md §2). Its
-     * header is readable, so it is stored, verified, placed in the DAG, advertised and served like any
-     * other node; folds ignore it like [Text], and the GUI shows it as a message from a newer version.
+     * A node whose body this device cannot read: an unknown body version of a known type, or an unknown
+     * type ([DagPayloadType.UNSUPPORTED]). Its header is readable, so its content stays `VERIFIED` and
+     * chainable: it is stored, verified, placed in the DAG, advertised and served like any other node.
+     * [foldRelevant] says whether a fold may need the body: such a node gets the `UNSUPPORTED` verdict
+     * from the engine / global fold instead of being ignored. Only a `TEXT` node shows the
+     * "newer version" placeholder in the GUI.
      * It exists only decoded: [encode] and [signedBytes] are the received bytes, and it is never
      * re-signed ([withSignature] throws). Equality is received-bytes equality: unlike the field-equal
      * node types, its fields are only the readable header, so the bytes are the only complete identity it has.
@@ -296,12 +311,26 @@ internal sealed interface DagPayload : MessagePayload {
         override val authorDeviceId: PeerId,
         override val prevIds: List<MessageId>,
         override val createdAt: Instant,
+        override val payloadType: DagPayloadType,
         val bodyVersion: Int,
         override val authorSignature: ByteArray?,
         receivedBytes: ByteArray,
         signedLength: Int,
     ) : DagPayload {
-        override val payloadType: DagPayloadType = DagPayloadType.TEXT
+        /**
+         * Whether the fold of this node's DAG may read the body. `TEXT`, `CALL` and `REACTION` content is never
+         * read; `PIN` is read (the room fold reads pins). An event is read only in its own DAG (`GLOBAL_EVENT` in
+         * GLOBAL, `ROOM_EVENT` in a room) — elsewhere it is judged by its header alone, as when readable; an
+         * unknown type may be read anywhere.
+         */
+        val foldRelevant: Boolean
+            get() = when (payloadType) {
+                DagPayloadType.TEXT, DagPayloadType.CALL, DagPayloadType.REACTION -> false
+                DagPayloadType.PIN -> true
+                DagPayloadType.GLOBAL_EVENT -> roomId == RoomId.GLOBAL
+                DagPayloadType.ROOM_EVENT -> roomId != RoomId.GLOBAL
+                DagPayloadType.UNSUPPORTED -> true
+            }
 
         private val received = ReceivedBytes(receivedBytes, signedLength)
 
@@ -326,6 +355,7 @@ internal sealed interface DagPayload : MessagePayload {
                     authorDeviceId = header.authorDeviceId,
                     prevIds = header.prevIds,
                     createdAt = header.createdAt,
+                    payloadType = frame.type,
                     bodyVersion = frame.bodyVersion,
                     authorSignature = tail.signature,
                     receivedBytes = frame.bytes,
@@ -483,7 +513,8 @@ internal sealed interface DagPayload : MessagePayload {
         override fun encodeForAuthorSigning(): ByteArray = encodeNode(eventBodyBytes(eventBytes), withSignature = false)
 
         companion object {
-            internal fun decode(frame: DagFrame): GlobalEvent {
+            internal fun decode(frame: DagFrame): DagPayload {
+                if (!readsBodyVersion(frame.bodyVersion)) return Opaque.decode(frame)
                 val eventBytes = readEventBody(frame)
                 val tail = frame.readTail()
                 val header = frame.header
@@ -617,7 +648,8 @@ internal sealed interface DagPayload : MessagePayload {
                 return writer.toByteArray()
             }
 
-            internal fun decode(frame: DagFrame): RoomEvent {
+            internal fun decode(frame: DagFrame): DagPayload {
+                if (!readsBodyVersion(frame.bodyVersion)) return Opaque.decode(frame)
                 val eventBytes = readEventBody(frame)
                 val tail = frame.readTail()
                 val header = frame.header
@@ -714,10 +746,8 @@ internal sealed interface DagPayload : MessagePayload {
         }
 
         companion object {
-            internal fun decode(frame: DagFrame): Call {
-                require(frame.bodyVersion == DagPayload.CURRENT_BODY_VERSION) {
-                    "Unsupported ${frame.type.name} body version ${frame.bodyVersion}"
-                }
+            internal fun decode(frame: DagFrame): DagPayload {
+                if (!readsBodyVersion(frame.bodyVersion)) return Opaque.decode(frame)
                 val flags = frame.body.readByte().toInt() and 0xFF
                 require((flags and 0xFC) == 0) { "Unsupported CALL body flags $flags" }
                 val change = if ((flags and 0x01) != 0) CallChange.LEFT else CallChange.JOINED
@@ -733,6 +763,223 @@ internal sealed interface DagPayload : MessagePayload {
                     createdAt = header.createdAt,
                     change = change,
                     boundary = boundary,
+                    authorSignature = tail.signature,
+                ).also { it.received = ReceivedBytes(frame.bytes, tail.signedLength) }
+            }
+        }
+    }
+
+    /**
+     * One account's reaction [key] (an emoji today) on [target], added or removed by [op]. [target] is a display
+     * hint exactly like [Text.replyTo]: it is never checked against the room, may not have arrived yet, and
+     * creates no causal hold. [unknownExtensions] are kept verbatim so the node encodes back to its signed bytes.
+     */
+    data class Reaction(
+        override val messageId: MessageId,
+        override val roomId: RoomId,
+        override val senderAccountId: AccountId,
+        override val authorDeviceId: PeerId,
+        override val prevIds: List<MessageId>,
+        override val createdAt: Instant,
+        val target: MessageId,
+        val key: String,
+        val op: MarkOp,
+        val unknownExtensions: List<WireExtension> = emptyList(),
+        override val authorSignature: ByteArray? = null,
+    ) : DagPayload {
+        init {
+            if (authorSignature != null) {
+                require(authorSignature.isNotEmpty()) { "authorSignature must not be empty" }
+            }
+            requireValidReactionKey(key)
+        }
+
+        override val payloadType: DagPayloadType = DagPayloadType.REACTION
+
+        /** Set only by [decode]; deliberately outside the constructor so `copy` drops it. */
+        private var received: ReceivedBytes? = null
+
+        override fun withSignature(signature: ByteArray): Reaction = copy(authorSignature = signature)
+
+        override fun encode(): ByteArray = received?.bytes?.copyOf() ?: encodeNode(bodyBytes(), withSignature = true)
+
+        override fun signedBytes(): ByteArray = received?.signedBytes() ?: encodeForAuthorSigning()
+
+        override fun encodeForAuthorSigning(): ByteArray = encodeNode(bodyBytes(), withSignature = false)
+
+        /** Body version 1: target, key, op, extension block. */
+        private fun bodyBytes(): ByteArray {
+            val writer = ByteWriter(64 + key.length)
+            writer.writeMessageId(target)
+            writer.writeString(key)
+            writer.writeByte(op.wireValue)
+            WireExtensions.write(writer, emptyList(), unknownExtensions)
+            return writer.toByteArray()
+        }
+
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other == null || this::class != other::class) return false
+
+            other as Reaction
+
+            if (createdAt != other.createdAt) return false
+            if (messageId != other.messageId) return false
+            if (roomId != other.roomId) return false
+            if (senderAccountId != other.senderAccountId) return false
+            if (authorDeviceId != other.authorDeviceId) return false
+            if (prevIds != other.prevIds) return false
+            if (target != other.target) return false
+            if (key != other.key) return false
+            if (op != other.op) return false
+            if (unknownExtensions != other.unknownExtensions) return false
+            if (!authorSignature.contentEquals(other.authorSignature)) return false
+            if (payloadType != other.payloadType) return false
+
+            return true
+        }
+
+        override fun hashCode(): Int {
+            var result = createdAt.hashCode()
+            result = 31 * result + messageId.hashCode()
+            result = 31 * result + roomId.hashCode()
+            result = 31 * result + senderAccountId.hashCode()
+            result = 31 * result + authorDeviceId.hashCode()
+            result = 31 * result + prevIds.hashCode()
+            result = 31 * result + target.hashCode()
+            result = 31 * result + key.hashCode()
+            result = 31 * result + op.hashCode()
+            result = 31 * result + unknownExtensions.hashCode()
+            result = 31 * result + (authorSignature?.contentHashCode() ?: 0)
+            result = 31 * result + payloadType.hashCode()
+            return result
+        }
+
+        companion object {
+            internal fun decode(frame: DagFrame): DagPayload {
+                if (!readsBodyVersion(frame.bodyVersion)) return Opaque.decode(frame)
+                val target = frame.body.readMessageId()
+                val key = frame.body.readBoundedString(MAX_REACTION_KEY_BYTES)
+                val op = MarkOp.fromWireValue(frame.body.readByte())
+                val extensions = WireExtensions.read(frame.body)
+                val tail = frame.readTail()
+                val header = frame.header
+                return Reaction(
+                    messageId = header.messageId,
+                    roomId = header.roomId,
+                    senderAccountId = header.senderAccountId,
+                    authorDeviceId = header.authorDeviceId,
+                    prevIds = header.prevIds,
+                    createdAt = header.createdAt,
+                    target = target,
+                    key = key,
+                    op = op,
+                    unknownExtensions = extensions,
+                    authorSignature = tail.signature,
+                ).also { it.received = ReceivedBytes(frame.bytes, tail.signedLength) }
+            }
+        }
+    }
+
+    /**
+     * An admin's pin or unpin of [target] (added or removed by [op]). Pins are an admin-gated room act, validated
+     * by the room fold, so a reserved reaction key could never stand in for one. [target] is a display hint like
+     * [Text.replyTo]: never checked against the room, may not have arrived yet, and creates no causal hold.
+     */
+    data class Pin(
+        override val messageId: MessageId,
+        override val roomId: RoomId,
+        override val senderAccountId: AccountId,
+        override val authorDeviceId: PeerId,
+        override val prevIds: List<MessageId>,
+        override val createdAt: Instant,
+        val target: MessageId,
+        val op: MarkOp,
+        val unknownExtensions: List<WireExtension> = emptyList(),
+        override val authorSignature: ByteArray? = null,
+    ) : DagPayload {
+        init {
+            if (authorSignature != null) {
+                require(authorSignature.isNotEmpty()) { "authorSignature must not be empty" }
+            }
+        }
+
+        override val payloadType: DagPayloadType = DagPayloadType.PIN
+
+        /** Set only by [decode]; deliberately outside the constructor so `copy` drops it. */
+        private var received: ReceivedBytes? = null
+
+        override fun withSignature(signature: ByteArray): Pin = copy(authorSignature = signature)
+
+        override fun encode(): ByteArray = received?.bytes?.copyOf() ?: encodeNode(bodyBytes(), withSignature = true)
+
+        override fun signedBytes(): ByteArray = received?.signedBytes() ?: encodeForAuthorSigning()
+
+        override fun encodeForAuthorSigning(): ByteArray = encodeNode(bodyBytes(), withSignature = false)
+
+        /** Body version 1: target, op, extension block. */
+        private fun bodyBytes(): ByteArray {
+            val writer = ByteWriter(32)
+            writer.writeMessageId(target)
+            writer.writeByte(op.wireValue)
+            WireExtensions.write(writer, emptyList(), unknownExtensions)
+            return writer.toByteArray()
+        }
+
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other == null || this::class != other::class) return false
+
+            other as Pin
+
+            if (createdAt != other.createdAt) return false
+            if (messageId != other.messageId) return false
+            if (roomId != other.roomId) return false
+            if (senderAccountId != other.senderAccountId) return false
+            if (authorDeviceId != other.authorDeviceId) return false
+            if (prevIds != other.prevIds) return false
+            if (target != other.target) return false
+            if (op != other.op) return false
+            if (unknownExtensions != other.unknownExtensions) return false
+            if (!authorSignature.contentEquals(other.authorSignature)) return false
+            if (payloadType != other.payloadType) return false
+
+            return true
+        }
+
+        override fun hashCode(): Int {
+            var result = createdAt.hashCode()
+            result = 31 * result + messageId.hashCode()
+            result = 31 * result + roomId.hashCode()
+            result = 31 * result + senderAccountId.hashCode()
+            result = 31 * result + authorDeviceId.hashCode()
+            result = 31 * result + prevIds.hashCode()
+            result = 31 * result + target.hashCode()
+            result = 31 * result + op.hashCode()
+            result = 31 * result + unknownExtensions.hashCode()
+            result = 31 * result + (authorSignature?.contentHashCode() ?: 0)
+            result = 31 * result + payloadType.hashCode()
+            return result
+        }
+
+        companion object {
+            internal fun decode(frame: DagFrame): DagPayload {
+                if (!readsBodyVersion(frame.bodyVersion)) return Opaque.decode(frame)
+                val target = frame.body.readMessageId()
+                val op = MarkOp.fromWireValue(frame.body.readByte())
+                val extensions = WireExtensions.read(frame.body)
+                val tail = frame.readTail()
+                val header = frame.header
+                return Pin(
+                    messageId = header.messageId,
+                    roomId = header.roomId,
+                    senderAccountId = header.senderAccountId,
+                    authorDeviceId = header.authorDeviceId,
+                    prevIds = header.prevIds,
+                    createdAt = header.createdAt,
+                    target = target,
+                    op = op,
+                    unknownExtensions = extensions,
                     authorSignature = tail.signature,
                 ).also { it.received = ReceivedBytes(frame.bytes, tail.signedLength) }
             }
@@ -818,13 +1065,11 @@ private fun eventBodyBytes(eventBytes: ByteArray): ByteArray {
     return writer.toByteArray()
 }
 
-/** Reads an event node's body; a body version this device does not know fails decode. */
-private fun readEventBody(frame: DagFrame): ByteArray {
-    require(frame.bodyVersion == DagPayload.CURRENT_BODY_VERSION) {
-        "Unsupported ${frame.type.name} body version ${frame.bodyVersion}"
-    }
-    return frame.body.readByteArray()
-}
+/** Body versions this device reads; any other makes the node an [DagPayload.Opaque]. */
+private fun readsBodyVersion(version: Int): Boolean = version == DagPayload.CURRENT_BODY_VERSION
+
+/** Reads an event node's body (body version 1). */
+private fun readEventBody(frame: DagFrame): ByteArray = frame.body.readByteArray()
 
 /**
  * Writes this node with the current format and body version: everything up to the signature field,

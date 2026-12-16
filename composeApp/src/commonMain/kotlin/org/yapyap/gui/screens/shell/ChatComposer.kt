@@ -86,7 +86,7 @@ import yapyap.composeapp.generated.resources.reply_replying_to
 private const val OVERFLOW_SLACK_BYTES = 512
 
 /** The emoji sheet on a Compact window is at most this tall (a sheet stops at 85 % of the window anyway). */
-private val EmojiSheetHeight = 420.dp
+internal val EmojiSheetHeight = 420.dp
 
 /** One line of the composer: the buttons fill this height so their icons centre on the first line. */
 private val LineHeight = 24.dp

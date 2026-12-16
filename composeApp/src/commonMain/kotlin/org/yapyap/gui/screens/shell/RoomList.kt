@@ -36,10 +36,10 @@ import compose.icons.fontawesomeicons.solid.Plus
 import compose.icons.fontawesomeicons.solid.VolumeUp
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
-import org.yapyap.gui.components.Avatar
 import org.yapyap.gui.components.LocalWidthClass
 import org.yapyap.gui.components.StatusDot
 import org.yapyap.gui.components.WidthClass
+import org.yapyap.gui.components.YapAvatar
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapIconButton
@@ -66,6 +66,7 @@ import yapyap.composeapp.generated.resources.roomlist_member_count
 import yapyap.composeapp.generated.resources.roomlist_mention_badge
 import yapyap.composeapp.generated.resources.roomlist_search_hint
 import yapyap.composeapp.generated.resources.roomlist_sent_file
+import yapyap.composeapp.generated.resources.roomlist_unsupported
 
 private const val PREVIEW_MAX_CHARS = 80
 private const val SEARCH_FIELD_BG_ALPHA = 0.4f
@@ -75,7 +76,10 @@ private val COMPACT_ROW_HEIGHT = 64.dp
 private val COMPACT_AVATAR = 40.dp
 private val AVATAR = 32.dp
 
-/** The room list pane: search entry, header with a new-room button, and one row per room; touch-sized on Compact. */
+/**
+ * The Home room list pane: search entry, then the standalone rooms under a header with a new-room button; touch-sized
+ * on Compact.
+ */
 @Composable
 fun RoomList(
     items: List<RoomListItem>,
@@ -110,39 +114,45 @@ fun RoomList(
                 style = yapType.bodySm.copy(color = colors.textMuted),
             )
         }
-        Row(
-            Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BasicText(
-                stringResource(Res.string.roomlist_dm).uppercase(),
-                style = yapType.headingXs.copy(color = colors.textMuted),
-                modifier = Modifier.weight(1f),
-            )
-            YapIconButton(
-                FontAwesomeIcons.Solid.Plus,
-                stringResource(Res.string.desc_new_room),
-                onNewRoom,
-                size = 16.dp,
-                tint = colors.textMuted,
-                padding = if (compact) 16.dp else 4.dp,
-            )
-        }
-        if (items.isEmpty()) {
-            BasicText(
-                stringResource(Res.string.roomlist_empty_title),
-                style = yapType.headingSm.copy(color = colors.textSubtle),
-                modifier = Modifier.padding(16.dp),
-            )
-            YapButton(
-                stringResource(Res.string.roomlist_empty_action),
-                onClick = onNewRoom,
-                variant = YapButtonVariant.Secondary,
-                modifier = Modifier.padding(horizontal = 8.dp),
-                icon = FontAwesomeIcons.Solid.Plus,
-            )
-        } else {
-            LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+        LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
+            item(key = "dm-header") {
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BasicText(
+                        stringResource(Res.string.roomlist_dm).uppercase(),
+                        style = yapType.headingXs.copy(color = colors.textMuted),
+                        modifier = Modifier.weight(1f),
+                    )
+                    YapIconButton(
+                        FontAwesomeIcons.Solid.Plus,
+                        stringResource(Res.string.desc_new_room),
+                        onNewRoom,
+                        size = 16.dp,
+                        tint = colors.textMuted,
+                        padding = if (compact) 16.dp else 4.dp,
+                    )
+                }
+            }
+            if (items.isEmpty()) {
+                item(key = "dm-empty") {
+                    Column {
+                        BasicText(
+                            stringResource(Res.string.roomlist_empty_title),
+                            style = yapType.headingSm.copy(color = colors.textSubtle),
+                            modifier = Modifier.padding(16.dp),
+                        )
+                        YapButton(
+                            stringResource(Res.string.roomlist_empty_action),
+                            onClick = onNewRoom,
+                            variant = YapButtonVariant.Secondary,
+                            modifier = Modifier.padding(horizontal = 8.dp),
+                            icon = FontAwesomeIcons.Solid.Plus,
+                        )
+                    }
+                }
+            } else {
                 items(items, key = { roomKey(it.details.roomId) }) { item ->
                     RoomRow(
                         item = item,
@@ -185,7 +195,7 @@ private fun RoomRow(
             .heightIn(min = if (compact) COMPACT_ROW_HEIGHT else 0.dp)
             .clip(RoundedCornerShape(YapRadius.sm))
             .background(bg)
-            .clickable(interactionSource = interaction, indication = null) { onClick() }
+            .clickable(interactionSource = interaction, indication = null, enabled = item.openable) { onClick() }
             .padding(horizontal = 8.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -200,7 +210,7 @@ private fun RoomRow(
             GroupAvatar(item.title, avatar)
         } else {
             Box {
-                Avatar(otherId, item.title, size = avatar)
+                YapAvatar(otherId, item.title, size = avatar)
                 val online = availability[otherId]?.let { it == AvailabilityLabel.ONLINE }
                 StatusDot(online, Modifier.align(Alignment.BottomEnd).size(12.dp))
             }
@@ -219,7 +229,9 @@ private fun RoomRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            val previewText = when (val p = item.preview?.item) {
+            val previewText = if (!item.openable) {
+                stringResource(Res.string.roomlist_unsupported)
+            } else when (val p = item.preview?.item) {
                 is MessageDisplayItem.Text -> p.attachments.firstOrNull()
                     ?.takeIf { p.text.isEmpty() }
                     ?.let { stringResource(Res.string.roomlist_sent_file, it.fileName) }

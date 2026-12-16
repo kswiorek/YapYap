@@ -1,7 +1,6 @@
 package org.yapyap.gui.screens.setup
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,13 +21,11 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
-import compose.icons.fontawesomeicons.solid.Times
 import compose.icons.fontawesomeicons.solid.UserPlus
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.InlineError
-import org.yapyap.gui.components.YapButton
-import org.yapyap.gui.components.YapButtonVariant
-import org.yapyap.gui.components.YapModal
+import org.yapyap.gui.components.WIDE_DIALOG_WIDTH
+import org.yapyap.gui.components.YapFormDialog
 import org.yapyap.gui.components.YapSwitch
 import org.yapyap.gui.components.YapTextField
 import org.yapyap.gui.session.ToastKind
@@ -39,7 +36,6 @@ import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.protocol.DeviceType
 import yapyap.composeapp.generated.resources.Res
-import yapyap.composeapp.generated.resources.common_cancel
 import yapyap.composeapp.generated.resources.sponsor_bad_shape
 import yapyap.composeapp.generated.resources.sponsor_body
 import yapyap.composeapp.generated.resources.sponsor_button
@@ -87,21 +83,18 @@ fun SponsorDialog(
         onDismiss()
     }
 
-    YapModal(
-        onDismiss = if (working) null else onDismiss,
-        maxWidth = 480.dp,
-        onConfirm = ::submit,
+    YapFormDialog(
+        title = stringResource(Res.string.sponsor_title),
+        maxContentWidth = WIDE_DIALOG_WIDTH,
+        confirmLabel =
+            if (working) stringResource(Res.string.sponsor_working) else stringResource(Res.string.sponsor_button),
+        confirmIcon = FontAwesomeIcons.Solid.UserPlus,
         confirmEnabled = canSubmit,
+        onConfirm = ::submit,
+        onDismiss = onDismiss,
+        dismissEnabled = !working,
     ) {
-        BasicText(
-            stringResource(Res.string.sponsor_title),
-            style = yapType.headingXl.copy(color = yapColors.textStrong),
-        )
-        BasicText(
-            stringResource(Res.string.sponsor_body),
-            style = yapType.bodySm.copy(color = yapColors.textSubtle),
-            modifier = Modifier.padding(top = 8.dp),
-        )
+        BasicText(stringResource(Res.string.sponsor_body), style = yapType.bodySm.copy(color = yapColors.textSubtle))
         YapTextField(
             value = code,
             onValueChange = {
@@ -122,23 +115,6 @@ fun SponsorDialog(
             }
 
             is SponsorUiState.Submitting -> InvitePreview(s.invite, s.grantAdmin, controller::setGrantAdmin)
-        }
-        Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.End) {
-            YapButton(
-                stringResource(Res.string.common_cancel),
-                onClick = onDismiss,
-                variant = YapButtonVariant.Secondary,
-                enabled = !working,
-                modifier = Modifier.padding(end = 8.dp),
-                icon = FontAwesomeIcons.Solid.Times,
-            )
-            YapButton(
-                if (state is SponsorUiState.Submitting) stringResource(Res.string.sponsor_working)
-                else stringResource(Res.string.sponsor_button),
-                onClick = ::submit,
-                enabled = canSubmit,
-                icon = FontAwesomeIcons.Solid.UserPlus,
-            )
         }
     }
 }

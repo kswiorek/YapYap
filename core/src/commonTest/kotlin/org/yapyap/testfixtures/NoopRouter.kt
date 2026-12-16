@@ -12,6 +12,7 @@ import org.yapyap.protocol.SyncId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.BootstrapPayload
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.SpaceOfferPayload
 import org.yapyap.routing.file.port.FileCarrier
 import org.yapyap.routing.router.AccountPushReport
 import org.yapyap.routing.router.AccountReach
@@ -36,6 +37,9 @@ internal open class NoopMessageCarrier : MessageCarrier {
     override val deliveries: Flow<MessageAck> = emptyFlow()
     override val typingIndicators: Flow<TypingIndicatorEvent> = MutableSharedFlow()
     override val frontiers: Flow<PingFrontiers> = emptyFlow()
+
+    override suspend fun sendSpaceOffer(target: AccountId, offer: SpaceOfferPayload.Offer): AccountPushReport =
+        AccountPushReport(devicesTotal = 1, devicesQueued = 1, devicesDeferred = 0, devicesFailed = 0)
 
     override suspend fun sendMessage(target: AccountId, payload: DagPayload): AccountPushReport =
         AccountPushReport(devicesTotal = 1, devicesQueued = 1, devicesDeferred = 0, devicesFailed = 0)

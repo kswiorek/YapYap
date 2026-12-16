@@ -1,17 +1,19 @@
 package org.yapyap.gui.screens.shell
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -39,28 +41,46 @@ import compose.icons.fontawesomeicons.solid.Users
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.YapLogo
 import org.yapyap.gui.components.YapTooltip
+import org.yapyap.gui.prefs.SpaceRail
+import org.yapyap.gui.state.SpaceListItem
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
+import org.yapyap.protocol.SpaceId
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.desc_friends
 import yapyap.composeapp.generated.resources.desc_home
 import yapyap.composeapp.generated.resources.desc_inbox
-import yapyap.composeapp.generated.resources.desc_new_room
+import yapyap.composeapp.generated.resources.desc_new_space
 import yapyap.composeapp.generated.resources.desc_sponsor
 import yapyap.composeapp.generated.resources.shell_no_room_title
 
-enum class RailDestination { Home, Friends }
+/** What the rail has open: Home, Friends or one space. */
+sealed interface RailDestination {
+    data object Home : RailDestination
 
-/** The 72 dp icon rail: destinations on top, then the new-room and sponsor actions. */
+    data object Friends : RailDestination
+
+    data class Space(val spaceId: SpaceId) : RailDestination
+}
+
+/**
+ * The 72 dp icon rail: Home, Friends and Inbox on top, the spaces in a scrolling region of their own, then the
+ * add-space and sponsor buttons.
+ */
 @Composable
 fun Rail(
     destination: RailDestination,
+    spaces: List<SpaceListItem>,
+    rail: SpaceRail,
+    spaceActions: SpaceRailActions,
     onHome: () -> Unit,
     inboxOpen: Boolean,
+    /** Invitations not yet accepted; a badge on the bell while above zero. */
+    inboxBadge: Int,
     onFriends: () -> Unit,
     onInbox: () -> Unit,
+    onNewSpace: () -> Unit,
     onSponsor: () -> Unit,
-    onNewRoom: () -> Unit,
 ) {
     Column(
         Modifier.width(72.dp).fillMaxHeight().background(yapColors.bgApp).padding(vertical = 8.dp),
@@ -78,16 +98,22 @@ fun Rail(
             onFriends,
             stringResource(Res.string.desc_friends),
         )
-        RailItem(FontAwesomeIcons.Solid.Bell, inboxOpen, onInbox, stringResource(Res.string.desc_inbox))
-        Spacer(Modifier.height(16.dp))
-        RailItem(FontAwesomeIcons.Solid.Plus, false, onNewRoom, stringResource(Res.string.desc_new_room))
+        RailItem(FontAwesomeIcons.Solid.Bell, inboxOpen, onInbox, stringResource(Res.string.desc_inbox), inboxBadge)
+        Box(Modifier.padding(vertical = 8.dp).width(32.dp).height(2.dp).background(yapColors.borderNormal))
+        SpaceRailColumn(
+            rail = rail,
+            spaces = spaces,
+            selected = (destination as? RailDestination.Space)?.spaceId,
+            actions = spaceActions,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        )
+        RailItem(FontAwesomeIcons.Solid.Plus, false, onNewSpace, stringResource(Res.string.desc_new_space))
         RailItem(FontAwesomeIcons.Solid.PlusCircle, false, onSponsor, stringResource(Res.string.desc_sponsor))
-        Spacer(Modifier.weight(1f))
     }
 }
 
 @Composable
-private fun RailItem(icon: ImageVector, selected: Boolean, onClick: () -> Unit, description: String) {
+private fun RailItem(icon: ImageVector, selected: Boolean, onClick: () -> Unit, description: String, badge: Int = 0) {
     val colors = yapColors
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
@@ -103,9 +129,9 @@ private fun RailItem(icon: ImageVector, selected: Boolean, onClick: () -> Unit, 
         )
         Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
             YapTooltip(description) {
+                // Only the inner circle is clipped, so the badge can hang over its edge.
                 Box(
-                    Modifier.size(40.dp).clip(CircleShape)
-                        .background(if (selected) colors.brand else if (hovered) colors.modHover else colors.bgRaised)
+                    Modifier.size(40.dp)
                         .clickable(
                             interactionSource = interaction,
                             indication = null,
@@ -114,7 +140,26 @@ private fun RailItem(icon: ImageVector, selected: Boolean, onClick: () -> Unit, 
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
+                    Box(
+                        Modifier.matchParentSize().clip(CircleShape)
+                            .background(if (selected) colors.brand else if (hovered) colors.modHover else colors.bgRaised),
+                    )
                     Icon(icon, description, Modifier.size(20.dp), colors.textStrong)
+                    if (badge > 0) {
+                        Box(
+                            Modifier.align(Alignment.BottomEnd).offset(4.dp, 4.dp)
+                                .defaultMinSize(minWidth = 20.dp, minHeight = 20.dp)
+                                .clip(CircleShape).background(colors.danger)
+                                .border(3.dp, colors.bgApp, CircleShape)
+                                .padding(horizontal = 4.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            BasicText(
+                                if (badge > MENTION_CAP) "$MENTION_CAP+" else badge.toString(),
+                                style = yapType.bodyXs.copy(color = colors.textStrong),
+                            )
+                        }
+                    }
                 }
             }
         }
