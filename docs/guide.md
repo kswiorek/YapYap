@@ -10,8 +10,8 @@ internals), [`e2ee.md`](e2ee.md) (sessions and ratchets), [`envelope-redesign.md
 (file transfer design), [`webrtc-health.md`](webrtc-health.md) (WebRTC session repair and reachability),
 [`global events.md`](global%20events.md)
 (accounts,
-devices, admin chain), [`room events.md`](room%20events.md) (rooms and membership), [`gui-api.md`](gui-api.md)
-(what the GUI may use).
+devices, admin chain), [`room events.md`](room%20events.md) (rooms and membership), [`friends.md`](friends.md)
+(friends, DMs and room placement), [`gui-api.md`](gui-api.md) (what the GUI may use).
 
 
 ## 1. What YapYap is
@@ -469,6 +469,9 @@ Not done yet:
   activity ([`av/plan.md`](av/plan.md) 3.14–3.17; their two-node checks by hand are left). Android has voice
   calls (mobile plan Phase 8) without video, screen share or a voice detector (the capabilities are off there);
   iOS media is not built, so its call UI is knowingly inert until it is.
+- Friends and DMs: designed in [`friends.md`](friends.md) (one frozen `DIRECT` room per account pair with a
+  pair-derived id, per-account relation states inside it, read-side room placement into Main / Others / Blocked); not
+  built yet.
 - Mobile: the core runs on Android (Keystore-backed keyring, SQLCipher for Android, a network monitor on the default
   network's callback; CI keeps the app building), so a desktop and an Android device onboard each other and message
   over Tor, and over a direct WebRTC link once one is up (a large file came over one in mobile plan Phase 7). The
