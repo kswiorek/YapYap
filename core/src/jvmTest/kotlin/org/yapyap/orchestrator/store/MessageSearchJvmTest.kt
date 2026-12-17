@@ -22,6 +22,7 @@ import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.MessageAttachment
 import org.yapyap.protocol.envelopes.encodeNode
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.AfterTest
@@ -68,7 +69,7 @@ class MessageSearchJvmTest {
         }
     }
 
-    private fun attachment(name: String) = DagPayload.Attachment(
+    private fun attachment(name: String) = MessageAttachment(
         fileId = FileId(name.padEnd(64, 'a').take(64).lowercase().map { if (it in "0123456789abcdef") it else 'a' }.joinToString("")),
         fileName = name,
         mimeType = null,
@@ -79,7 +80,7 @@ class MessageSearchJvmTest {
         body: String,
         inRoom: RoomId = room,
         sender: AccountId = FixtureAccountId,
-        attachments: List<DagPayload.Attachment> = emptyList(),
+        attachments: List<MessageAttachment> = emptyList(),
         threadRoot: MessageId? = null,
         threadName: String? = null,
         parents: List<MessageId> = emptyList(),
@@ -300,8 +301,8 @@ class MessageSearchJvmTest {
         val stored = (1L..5L).map { store(text("needle", at = it)) }.reversed()
 
         val first = messages.searchRenderable("needle", null, null, 2)
-        val second = messages.searchRenderable("needle", null, first.last().cursor(), 2)
-        val third = messages.searchRenderable("needle", null, second.last().cursor(), 2)
+        val second = messages.searchRenderable("needle", null, first.last().cursor, 2)
+        val third = messages.searchRenderable("needle", null, second.last().cursor, 2)
 
         assertEquals(stored.map { it.messageId }, (first + second + third).map { it.payload.messageId })
         assertEquals(1, third.size)
@@ -314,8 +315,6 @@ class MessageSearchJvmTest {
 
         assertEquals(emptyList(), search("needle", after = MessageCursor(only.createdAt, only.messageId)))
     }
-
-    private fun StoredMessage.cursor() = MessageCursor(payload.createdAt, payload.messageId)
 
     @Test
     fun search_maliciousInput_neverThrowsAndNeverMatchesSyntax() = runTest {

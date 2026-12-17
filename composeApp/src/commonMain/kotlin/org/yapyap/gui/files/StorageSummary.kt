@@ -1,6 +1,5 @@
 package org.yapyap.gui.files
 
-import org.yapyap.gui.media.isImage
 import org.yapyap.gui.media.mediaKind
 import org.yapyap.orchestrator.file.FileStorage
 import org.yapyap.orchestrator.runtime.file.FileState

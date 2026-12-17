@@ -27,7 +27,6 @@ import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.FileCancelReason
 import org.yapyap.routing.file.port.FileCarrier
 import org.yapyap.routing.file.port.FileEvent
-import org.yapyap.routing.file.port.FileFailureReason
 import org.yapyap.routing.file.port.FileReceiveEnd
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -136,7 +135,7 @@ internal class DefaultFilePullCoordinator(
                         progressGuard.withLock { gapMarks.remove(event.fileId) }
                         answerTransferAuthors(
                             event.fileId,
-                            FileReceiveEnd.Cancelled(event.reason.toCancelReason()),
+                            FileReceiveEnd.Cancelled(event.reason),
                         )
                     }
                 }
@@ -159,7 +158,7 @@ internal class DefaultFilePullCoordinator(
                 val active = receives.active()
                 progressGuard.withLock {
                     for (row in active) {
-                        gapMarks[row.fileId] = GapMark(timeSource.markNow(), row.contiguousBytes)
+                        gapMarks[row.manifest.fileId] = GapMark(timeSource.markNow(), row.contiguousBytes)
                     }
                 }
             }
@@ -285,35 +284,35 @@ internal class DefaultFilePullCoordinator(
         val active = receives.active()
         // Receives that ended without a Ready or Failed event (declined) leave their
         // marks behind: only active receives keep one.
-        val activeIds = active.map { it.fileId }.toSet()
+        val activeIds = active.map { it.manifest.fileId }.toSet()
         progressGuard.withLock { gapMarks.keys.retainAll(activeIds) }
         for (row in active) {
             if (row.status != FileReceiveStatus.IN_FLIGHT) continue
             // A receive with no mark yet (an accepted OFFER that never sent a byte) starts its
             // gap window now.
             val mark = progressGuard.withLock {
-                gapMarks.getOrPut(row.fileId) { GapMark(timeSource.markNow(), row.contiguousBytes) }
+                gapMarks.getOrPut(row.manifest.fileId) { GapMark(timeSource.markNow(), row.contiguousBytes) }
             }
             if (mark.at.elapsedNow() < stallAfter) continue
-            if (control.markStalled(row.fileId, now)) {
+            if (control.markStalled(row.manifest.fileId, now)) {
                 // A large pull ends; for a small file there is no large fetch and this is a no-op.
-                fileCarrier.abortLargeFile(row.fileId, LargeFileAbortReason.STALLED)
+                fileCarrier.abortLargeFile(row.manifest.fileId, LargeFileAbortReason.STALLED)
                 // A fresh stall re-opens the pull at once, even one that ran out of holders
                 // before. Later sweeps re-arm it like any pending row, so routing's backoff holds.
-                pending.upsertPending(row.fileId, now)
-                fileCarrier.startFilePull(row.fileId, immediate = true)
+                pending.upsertPending(row.manifest.fileId, now)
+                fileCarrier.startFilePull(row.manifest.fileId, immediate = true)
             }
             progressGuard.withLock {
-                gapMarks[row.fileId] = GapMark(timeSource.markNow(), row.contiguousBytes)
+                gapMarks[row.manifest.fileId] = GapMark(timeSource.markNow(), row.contiguousBytes)
             }
         }
         // Stalled by a block mismatch: nothing asked for it yet. A PENDING row is re-armed by the
         // first loop; an UNAVAILABLE one (every holder declined) stays terminal until a new
         // message or the user re-opens it.
         for (row in active) {
-            if (row.status != FileReceiveStatus.STALLED || pending.find(row.fileId) != null) continue
-            pending.upsertPending(row.fileId, now)
-            fileCarrier.startFilePull(row.fileId, immediate = true)
+            if (row.status != FileReceiveStatus.STALLED || pending.find(row.manifest.fileId) != null) continue
+            pending.upsertPending(row.manifest.fileId, now)
+            fileCarrier.startFilePull(row.manifest.fileId, immediate = true)
         }
     }
 
@@ -368,13 +367,3 @@ private data class GapMark(
     val at: TimeMark,
     val contiguousBytes: Long,
 )
-
-private fun FileFailureReason.toCancelReason(): FileCancelReason = when (this) {
-    FileFailureReason.DECLINED -> FileCancelReason.DECLINED
-    FileFailureReason.NO_SPACE -> FileCancelReason.NO_SPACE
-    FileFailureReason.EXPIRED,
-    FileFailureReason.CANCELLED,
-    FileFailureReason.ENDED,
-    FileFailureReason.FAILED,
-        -> FileCancelReason.ABORT
-}

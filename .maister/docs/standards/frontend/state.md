@@ -55,7 +55,7 @@ Evidence:
 - `composeApp/src/androidMain/kotlin/org/yapyap/gui/platform/DocumentRequests.kt`: the bridge (`register`,
   `openDocuments`, `createDocument`).
 - `androidApp/src/main/kotlin/org/yapyap/MainActivity.kt` registers the bridge in `onCreate`:
-  `DocumentRequests.register(this) { session.receiveShare(it) }`.
+  `DocumentRequests.register(this) { ShareIntents.offer(session, it) }`.
 - A pick made while the activity was recreated was lost with a `CompletableDeferred` and arrives with the cancellable
   continuation (checked on the emulator by switching dark mode mid-pick).
 

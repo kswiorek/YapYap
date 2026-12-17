@@ -66,12 +66,18 @@ class SignedPreKeyPublisherTest {
     private val crypto = DefaultCryptoProvider()
     private val account = AccountId("local-account")
 
-    private class Rig(
+    private inner class Rig(
         val store: InMemoryIdentityStore,
         val rotation: RecordingSignedPreKeyRotation,
         val projector: RecordingSetSignedPreKeyProjector,
         val publisher: SignedPreKeyPublisher,
-    )
+    ) {
+        suspend fun insertLocalDevice(provisional: Boolean): DeviceIdentity {
+            val device = buildAttestedDeviceIdentity(crypto, "local")
+            store.insertLocalDevice(account, device, provisional)
+            return device
+        }
+    }
 
     private suspend fun rig(due: Boolean = true): Rig {
         val store = InMemoryIdentityStore()
@@ -79,12 +85,6 @@ class SignedPreKeyPublisherTest {
         if (due) rotation.due = buildAttestedDeviceIdentity(crypto, "due").signedPreKey
         val projector = RecordingSetSignedPreKeyProjector()
         return Rig(store, rotation, projector, SignedPreKeyPublisher(rotation, projector, store))
-    }
-
-    private suspend fun Rig.insertLocalDevice(provisional: Boolean): DeviceIdentity {
-        val device = buildAttestedDeviceIdentity(crypto, "local")
-        store.insertLocalDevice(account, device, provisional)
-        return device
     }
 
     @Test

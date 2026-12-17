@@ -13,8 +13,8 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TransferId
 import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.FileHeader
+import org.yapyap.protocol.envelopes.FileManifest
 import org.yapyap.routing.file.port.FileEvent
-import org.yapyap.routing.file.port.FileManifest
 import org.yapyap.routing.file.port.PlaintextRead
 import org.yapyap.routing.file.port.PlaintextStream
 import org.yapyap.routing.file.seal.SealRegistry
@@ -68,10 +68,53 @@ internal class SealTransferHarness(
     val totalBytes: Long,
     val chunkSize: Int,
     val ctx: RoutingContext,
-)
+) {
+    /** Currently queued outbox rows as (envelope, tag) pairs. */
+    suspend fun sent(): List<Pair<BinaryEnvelope, OutboxTag?>> = outbox.sent()
 
-/** Currently queued outbox rows as (envelope, tag) pairs. */
-internal suspend fun SealTransferHarness.sent(): List<Pair<BinaryEnvelope, OutboxTag?>> = outbox.sent()
+    /** Chunk indices of currently queued FILE_TRANSFER rows, in queue order. */
+    suspend fun chunkIndices(): List<Int> = sent().mapNotNull { (env, _) ->
+        (FileHeader.decode(env.routingHeader) as? FileHeader.Chunk)?.chunkIndex
+    }
+
+    /** Offer envelopes currently queued. */
+    suspend fun offerHeaders(): List<FileHeader.Offer> = sent().mapNotNull { (env, _) ->
+        FileHeader.decode(env.routingHeader) as? FileHeader.Offer
+    }
+
+    /** Live outgoing transfers to [device]. */
+    suspend fun transfersFor(device: PeerId): List<OutgoingTransfer> =
+        sealStore.byFile(fixtureFileId).flatMap { transferStore.bySeal(it.sealId) }
+            .filter { it.peer == device && it.status.isLive }
+
+    /** All transfers of the fixture file (live and ended). */
+    suspend fun allTransfers(): List<OutgoingTransfer> =
+        sealStore.byFile(fixtureFileId).flatMap { transferStore.bySeal(it.sealId) }
+
+    suspend fun offerPacketOf(transferId: TransferId): Uuid {
+        withTimeout(5_000.milliseconds) {
+            while (transferStore.find(transferId)?.offerPacketId == null) {
+                kotlinx.coroutines.delay(10.milliseconds)
+            }
+        }
+        return requireNotNull(transferStore.find(transferId)?.offerPacketId)
+    }
+
+    suspend fun ackOffer(transferId: TransferId, target: PeerId): OutboxOutcome.Acked =
+        OutboxOutcome.Acked(OutboxTag.FileTransfer(transferId), target, offerPacketOf(transferId))
+
+    suspend fun awaitStatus(transferId: TransferId, vararg want: FileTransferStatus) {
+        withTimeout(5.seconds) {
+            while (transferStore.find(transferId)?.status !in want) kotlinx.coroutines.delay(10.milliseconds)
+        }
+    }
+
+    suspend fun awaitOffers(count: Int) {
+        withTimeout(5_000.milliseconds) {
+            while (offerHeaders().size < count) kotlinx.coroutines.delay(10.milliseconds)
+        }
+    }
+}
 
 internal fun sealTransferHarness(
     totalBytes: Long = 1024L * 1024,
@@ -186,49 +229,6 @@ internal fun sealTransferHarness(
         chunkSize = chunkSize,
         ctx = ctx,
     )
-}
-
-/** Chunk indices of currently queued FILE_TRANSFER rows, in queue order. */
-internal suspend fun SealTransferHarness.chunkIndices(): List<Int> = sent().mapNotNull { (env, _) ->
-    (FileHeader.decode(env.routingHeader) as? FileHeader.Chunk)?.chunkIndex
-}
-
-/** Offer envelopes currently queued. */
-internal suspend fun SealTransferHarness.offerHeaders(): List<FileHeader.Offer> = sent().mapNotNull { (env, _) ->
-    FileHeader.decode(env.routingHeader) as? FileHeader.Offer
-}
-
-/** Live outgoing transfers to [device]. */
-internal suspend fun SealTransferHarness.transfersFor(device: PeerId): List<OutgoingTransfer> =
-    sealStore.byFile(fixtureFileId).flatMap { transferStore.bySeal(it.sealId) }
-        .filter { it.peer == device && it.status.isLive }
-
-/** All transfers of the fixture file (live and ended). */
-internal suspend fun SealTransferHarness.allTransfers(): List<OutgoingTransfer> =
-    sealStore.byFile(fixtureFileId).flatMap { transferStore.bySeal(it.sealId) }
-
-internal suspend fun SealTransferHarness.offerPacketOf(transferId: TransferId): Uuid {
-    withTimeout(5_000.milliseconds) {
-        while (transferStore.find(transferId)?.offerPacketId == null) {
-            kotlinx.coroutines.delay(10.milliseconds)
-        }
-    }
-    return requireNotNull(transferStore.find(transferId)?.offerPacketId)
-}
-
-internal suspend fun SealTransferHarness.ackOffer(transferId: TransferId, target: PeerId): OutboxOutcome.Acked =
-    OutboxOutcome.Acked(OutboxTag.FileTransfer(transferId), target, offerPacketOf(transferId))
-
-internal suspend fun SealTransferHarness.awaitStatus(transferId: TransferId, vararg want: FileTransferStatus) {
-    withTimeout(5.seconds) {
-        while (transferStore.find(transferId)?.status !in want) kotlinx.coroutines.delay(10.milliseconds)
-    }
-}
-
-internal suspend fun SealTransferHarness.awaitOffers(count: Int) {
-    withTimeout(5_000.milliseconds) {
-        while (offerHeaders().size < count) kotlinx.coroutines.delay(10.milliseconds)
-    }
 }
 
 /** Hands [outcome] to its transfer's session, as [FileService] routes a FILE_TRANSFER outcome. */

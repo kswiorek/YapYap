@@ -36,7 +36,6 @@ import org.yapyap.transport.TransportException
 import org.yapyap.transport.network.NetworkChange
 import org.yapyap.transport.network.NetworkMonitor
 import org.yapyap.transport.network.NetworkState
-import org.yapyap.transport.session.isTerminal
 import org.yapyap.transport.webrtc.backend.DefaultWebRtcBackend
 import org.yapyap.transport.webrtc.backend.WebRtcBackendConfig
 import org.yapyap.transport.webrtc.transport.DefaultWebRtcTransport
@@ -50,8 +49,8 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.hours
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds

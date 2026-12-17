@@ -11,7 +11,6 @@ import org.yapyap.routing.file.inbound.TransferSink
 import org.yapyap.routing.router.InboundHandleResult
 import org.yapyap.routing.router.InboundSideEffect
 import org.yapyap.routing.router.RoutingContext
-import org.yapyap.routing.router.isKnownNonBanned
 import org.yapyap.routing.store.FileIncomingStore
 import org.yapyap.routing.store.IncomingTransfer
 

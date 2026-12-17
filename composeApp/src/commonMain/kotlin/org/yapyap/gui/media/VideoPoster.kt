@@ -152,7 +152,7 @@ private fun FirstFrameCapture(source: FileSource, onCaptured: (ImageBitmap) -> U
     LaunchedEffect(state) {
         captureLock.withLock {
             state.volume = 0f
-            state.openUri(source.playerUri(), InitialPlayerState.PLAY)
+            state.openUri(source.location, InitialPlayerState.PLAY)
             // An error is reported by the effect below; this only has to release the lock.
             val frame = withTimeoutOrNull(FRAME_WAIT) {
                 var image: ImageBitmap? = null

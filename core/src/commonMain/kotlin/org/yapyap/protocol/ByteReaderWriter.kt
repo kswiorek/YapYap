@@ -139,6 +139,14 @@ internal class ByteReader(private val bytes: ByteArray) {
         return bytes
     }
 
+    /** Reads a value written by [ByteWriter.writeNullable]: marker 0 is null, marker 1 is followed by the value. */
+    fun <T : Any> readNullable(read: () -> T): T? =
+        when (val marker = readUnsignedByte()) {
+            0 -> null
+            1 -> read()
+            else -> error("invalid nullable marker: $marker")
+        }
+
     fun readNullableByteArray(maxSize: Int = Int.MAX_VALUE): ByteArray? {
         return when (val marker = readUnsignedByte()) {
             0 -> null
@@ -245,6 +253,16 @@ internal class ByteWriter(initialCapacity: Int) {
         require(value.size in 0..maxSize) { "byte array size ${value.size} exceeds max $maxSize" }
         writeInt(value.size)
         writeBytes(value)
+    }
+
+    /** Writes a 0 marker for null, otherwise a 1 marker followed by what [write] emits for the value. */
+    fun <T : Any> writeNullable(value: T?, write: (T) -> Unit) {
+        if (value == null) {
+            writeByte(0)
+        } else {
+            writeByte(1)
+            write(value)
+        }
     }
 
     fun writeNullableByteArray(value: ByteArray?) {

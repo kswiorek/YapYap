@@ -277,7 +277,7 @@ class GlobalEventPayloadCodecTest {
                 MetadataEntry("site", "example.org"),
             ),
             media = listOf(
-                MediaEntry("avatar", MediaRef(fileA, "image/png", 2048L, DagPayload.PixelSize(64, 64))),
+                MediaEntry("avatar", MediaRef(fileA, "image/png", 2048L, MediaSize(64, 64))),
                 MediaEntry("bg", MediaRef(fileB, "image/jpeg", 4096L, null)),
             ),
         )
@@ -300,7 +300,7 @@ class GlobalEventPayloadCodecTest {
                         fileId = fileA,
                         mimeType = "image/webp",
                         totalBytes = 10L,
-                        pixelSize = DagPayload.PixelSize(8, 9),
+                        pixelSize = MediaSize(8, 9),
                         unknownExtensions = listOf(unknownRefExtension),
                     ),
                 ),

@@ -15,7 +15,6 @@ import org.yapyap.orchestrator.identity.IdentityReader
 import org.yapyap.orchestrator.metadata.MetadataSubject
 import org.yapyap.orchestrator.metadata.MetadataTextProblem
 import org.yapyap.orchestrator.metadata.metadataTextProblem
-import org.yapyap.orchestrator.onboarding.isWaitingOnboarding
 import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
 import org.yapyap.orchestrator.store.MetadataReader
@@ -53,7 +52,7 @@ internal class DefaultAccountService(
     override suspend fun removeOwnDevice(deviceId: PeerId, recoveryKey: String?): Outcome<GlobalEventRefusal> {
         // 1. Onboarding: the fold has not anchored the local device yet — a removal now
         //    would be ignored (unresolvable author) or garbage (detached root). Fail fast.
-        if (isOnboardingActive()) return Outcome.Refused(GlobalEventRefusal.OnboardingActive)
+        if (onboardingState.value.inProgress) return Outcome.Refused(GlobalEventRefusal.OnboardingActive)
         // 2. The local device goes down the self-removal path (different post-condition:
         //    this node becomes chain-dead), never the sibling path.
         if (deviceId == localIdentity.getLocalDeviceId()) return removeThisDevice(recoveryKey)
@@ -81,7 +80,7 @@ internal class DefaultAccountService(
     }
 
     override suspend fun removeThisDevice(recoveryKey: String?): Outcome<GlobalEventRefusal> {
-        if (isOnboardingActive()) return Outcome.Refused(GlobalEventRefusal.OnboardingActive)
+        if (onboardingState.value.inProgress) return Outcome.Refused(GlobalEventRefusal.OnboardingActive)
         val localDeviceId = localIdentity.getLocalDeviceId()
         // Unanchored local device (still provisional): the fold has no AddDevice for us,
         // so the removal would be ignored.
@@ -97,7 +96,7 @@ internal class DefaultAccountService(
     }
 
     override suspend fun removeOwnAccount(successor: AccountId?): Outcome<GlobalEventRefusal> {
-        if (isOnboardingActive()) return Outcome.Refused(GlobalEventRefusal.OnboardingActive)
+        if (onboardingState.value.inProgress) return Outcome.Refused(GlobalEventRefusal.OnboardingActive)
         // Device-anchored implies account-anchored: the fold commits AddAccount and
         // AddDevice together, so one provisional predicate covers both.
         if (identityReader.isDeviceProvisional(localIdentity.getLocalDeviceId())) {
@@ -131,7 +130,7 @@ internal class DefaultAccountService(
         projector.activeDevicesAddedBy(deviceId)
 
     override suspend fun updateProfile(update: ProfileUpdate): Outcome<ProfileUpdateRefusal> {
-        if (isOnboardingActive()) return Outcome.Refused(ProfileUpdateRefusal.NotReady)
+        if (onboardingState.value.inProgress) return Outcome.Refused(ProfileUpdateRefusal.NotReady)
         val entries = listOf(MetadataEntry(MetadataBounds.NAME_KEY, update.displayName)) +
                 update.fields.map { (key, value) -> MetadataEntry(key, value) }
         validateText(entries)?.let { return Outcome.Refused(it) }
@@ -200,6 +199,4 @@ internal class DefaultAccountService(
         return identityReader.getAllPeerDevicesForAccount(successor)
             .any { !identityReader.isDeviceProvisional(it) }
     }
-
-    private fun isOnboardingActive(): Boolean = onboardingState.value.isWaitingOnboarding()
 }

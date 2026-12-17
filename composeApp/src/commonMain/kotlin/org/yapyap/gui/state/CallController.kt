@@ -17,15 +17,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.getString
 import org.yapyap.gui.media.Video
-import org.yapyap.gui.media.show
 import org.yapyap.gui.prefs.StreamAudio
 import org.yapyap.gui.prefs.StreamQuality
 import org.yapyap.gui.prefs.UiPreferencesController
-import org.yapyap.gui.prefs.audioOptions
-import org.yapyap.gui.prefs.streamFormat
-import org.yapyap.gui.prefs.voiceGate
-import org.yapyap.gui.prefs.streamQuality
-import org.yapyap.gui.prefs.videoSettings
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.media.AudioApp
 import org.yapyap.media.AudioAppId
@@ -44,10 +38,10 @@ import org.yapyap.orchestrator.runtime.call.JoinRefusal
 import org.yapyap.orchestrator.runtime.call.JoinResult
 import org.yapyap.orchestrator.runtime.call.PublishResult
 import org.yapyap.orchestrator.runtime.call.RoomCall
-import org.yapyap.orchestrator.runtime.call.SourceKind
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.envelopes.SourceKind
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.call_camera_failed
 import yapyap.composeapp.generated.resources.call_camera_gone
@@ -362,7 +356,7 @@ class CallController(
                 )
             }
         }
-        val format = quality?.format() ?: prefs.prefs.value.voice.streamFormat()
+        val format = quality?.format() ?: prefs.prefs.value.voice.streamQuality().format()
         when (val opened = media.open(device, format)) {
             is OpenResult.Opened -> if (calls.publish(SourceKind.SCREEN, opened.source) is PublishResult.Refused) {
                 media.close(opened.source)
@@ -438,7 +432,7 @@ class CallController(
     }
 
     /** Sends a camera or screen's frames, ours (a self-view) or received, to a renderer: `Media.showVideo`. */
-    fun showVideo(video: Video, frames: (VideoFrame) -> Unit): VideoSubscription? = media.show(video, frames)
+    fun showVideo(video: Video, frames: (VideoFrame) -> Unit): VideoSubscription? = video.subscribe(media, frames)
 
     /**
      * Each level update decides, and once more after the hold, so a ring goes out when the levels stop changing. Our

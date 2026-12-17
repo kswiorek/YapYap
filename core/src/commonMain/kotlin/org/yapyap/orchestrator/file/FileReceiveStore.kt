@@ -11,6 +11,7 @@ import org.yapyap.persistence.File_receives
 import org.yapyap.persistence.YapYapDatabase
 import org.yapyap.persistence.databaseDispatcher
 import org.yapyap.protocol.FileId
+import org.yapyap.protocol.envelopes.FileManifest
 import kotlin.time.Instant
 
 /**
@@ -34,24 +35,12 @@ public enum class FileReceiveStatus {
     NO_SPACE,
 }
 
-/**
- * The block info a receive row always has: it starts from an OFFER's manifest. Plain class on
- * purpose: identity by design, never value-compared (rows are compared by `fileId`).
- */
-internal class ReceiveManifest(
-    val blockSize: Int,
-    val blockHashes: List<ByteArray>,
-)
-
 internal data class FileReceiveRow(
-    val fileId: FileId,
+    /** The OFFER's manifest the row started from. */
+    val manifest: FileManifest,
     val status: FileReceiveStatus,
-    val totalBytes: Long,
     /** P: the coverage checkpoint; every block below P is verified. */
     val contiguousBytes: Long,
-    val manifest: ReceiveManifest,
-    val fileName: String,
-    val mimeType: String?,
     val hashMismatches: Int,
     val createdAt: Instant,
     val updatedAt: Instant,
@@ -151,19 +140,19 @@ internal class DefaultFileReceiveStore(
 
     override suspend fun upsert(row: FileReceiveRow): Unit = withContext(dbDispatcher) {
         queries.insertFileReceive(
-            file_id = row.fileId,
+            file_id = row.manifest.fileId,
             status = row.status,
-            total_bytes = row.totalBytes,
+            total_bytes = row.manifest.totalBytes,
             contiguous_bytes = row.contiguousBytes,
             block_size = row.manifest.blockSize.toLong(),
             block_hashes = encodeBlockHashes(row.manifest.blockHashes),
-            file_name = row.fileName,
-            mime_type = row.mimeType,
+            file_name = row.manifest.fileName,
+            mime_type = row.manifest.mimeType,
             hash_mismatches = row.hashMismatches.toLong(),
             created_at = row.createdAt,
             updated_at = row.updatedAt,
         )
-        feed.tryEmit(row.fileId)
+        feed.tryEmit(row.manifest.fileId)
     }
 
     override suspend fun find(fileId: FileId): FileReceiveRow? = withContext(dbDispatcher) {
@@ -296,13 +285,16 @@ internal class DefaultFileReceiveStore(
     }
 
     private fun File_receives.toRow(): FileReceiveRow = FileReceiveRow(
-        fileId = file_id,
+        manifest = FileManifest(
+            file_id,
+            total_bytes,
+            block_size.toInt(),
+            decodeBlockHashes(block_hashes),
+            file_name,
+            mime_type
+        ),
         status = status,
-        totalBytes = total_bytes,
         contiguousBytes = contiguous_bytes,
-        manifest = ReceiveManifest(block_size.toInt(), decodeBlockHashes(block_hashes)),
-        fileName = file_name,
-        mimeType = mime_type,
         hashMismatches = hash_mismatches.toInt(),
         createdAt = created_at,
         updatedAt = updated_at,

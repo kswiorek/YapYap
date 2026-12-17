@@ -8,8 +8,8 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.RoleId
 import org.yapyap.protocol.RoomId
-import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MediaRef
+import org.yapyap.protocol.envelopes.MediaSize
 import org.yapyap.protocol.envelopes.MetadataEntry
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -42,7 +42,7 @@ class MetadataRepositoryJvmTest {
         subject: MetadataSubject,
         key: String,
         file: FileId,
-        pixelSize: DagPayload.PixelSize? = null,
+        pixelSize: MediaSize? = null,
         scope: RoomId = RoomId.GLOBAL,
     ) = StoredMediaRef(
         subject = subject,
@@ -154,7 +154,7 @@ class MetadataRepositoryJvmTest {
     fun pixelSize_roundTrips_whenPresentAndWhenAbsent() = runTest {
         connection = openMemoryDatabase()
         val repo = DefaultMetadataRepository(connection!!.database)
-        val sized = DagPayload.PixelSize(width = 640, height = 480)
+        val sized = MediaSize(width = 640, height = 480)
         repo.replace(
             alice,
             RoomId.GLOBAL,

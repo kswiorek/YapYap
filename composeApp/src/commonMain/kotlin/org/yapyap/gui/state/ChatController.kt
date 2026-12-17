@@ -424,4 +424,3 @@ class ChatController(
     }
 }
 
-private fun AttachedFile.toPicked() = PickedFile(file.name, file.mimeType, file.source, keepCopy, mediaSize)

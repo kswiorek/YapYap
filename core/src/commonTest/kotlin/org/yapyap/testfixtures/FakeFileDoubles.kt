@@ -13,12 +13,12 @@ import org.yapyap.orchestrator.file.FileStorage
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.envelopes.FileManifest
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.routing.file.port.FileAppendResult
 import org.yapyap.routing.file.port.FileCoverage
 import org.yapyap.routing.file.port.FileIngestResult
-import org.yapyap.routing.file.port.FileManifest
 import org.yapyap.routing.file.port.FileOfferVerdict
 import org.yapyap.routing.file.port.FilePlaintextSource
 import org.yapyap.routing.file.port.PlaintextStream
@@ -96,12 +96,7 @@ internal class FakeDescriptors : FileDescriptorReader {
     override suspend fun isReferenced(fileId: FileId): Boolean = fileId in referenced
 
     private fun descriptor(fileId: FileId, status: FileDescriptorStatus) = FileDescriptor(
-        fileId = fileId,
-        fileName = "f",
-        mimeType = null,
-        totalBytes = 10L,
-        blockSize = 1024 * 1024,
-        blockHashes = emptyList(),
+        manifest = FileManifest(fileId, 10L, 1024 * 1024, emptyList(), "f", null),
         storage = FileStorage.COPY,
         source = FileSource.LocalPath(Path("/tmp/f")),
         status = status,

@@ -113,23 +113,25 @@ class FileEnvelopeCodecTest {
     @Test
     fun fileSeal_encodeDecode_roundTrip() {
         val original = FileSeal(
-            fileId = fileId,
-            totalBytes = 999L,
-            blockSize = 1024 * 1024,
-            blockHashes = listOf(ByteArray(32) { it.toByte() }),
-            fileName = "doc.bin",
-            mimeType = "application/octet-stream",
+            manifest = FileManifest(
+                fileId,
+                999L,
+                1024 * 1024,
+                listOf(ByteArray(32) { it.toByte() }),
+                "doc.bin",
+                "application/octet-stream"
+            ),
             key = SealKey(ByteArray(32) { 9 }),
         )
         val decoded = FileSeal.decode(original.encode())
-        assertEquals(original.fileId, decoded.fileId)
-        assertEquals(original.totalBytes, decoded.totalBytes)
-        assertEquals(original.blockSize, decoded.blockSize)
-        assertEquals(original.fileName, decoded.fileName)
-        assertEquals(original.mimeType, decoded.mimeType)
+        assertEquals(original.manifest.fileId, decoded.manifest.fileId)
+        assertEquals(original.manifest.totalBytes, decoded.manifest.totalBytes)
+        assertEquals(original.manifest.blockSize, decoded.manifest.blockSize)
+        assertEquals(original.manifest.fileName, decoded.manifest.fileName)
+        assertEquals(original.manifest.mimeType, decoded.manifest.mimeType)
         assertEquals(original.key, decoded.key)
-        assertEquals(original.blockHashes.size, decoded.blockHashes.size)
-        original.blockHashes.zip(decoded.blockHashes).forEach { (a, b) -> assertContentEquals(a, b) }
+        assertEquals(original.manifest.blockHashes.size, decoded.manifest.blockHashes.size)
+        original.manifest.blockHashes.zip(decoded.manifest.blockHashes).forEach { (a, b) -> assertContentEquals(a, b) }
     }
 
     @Test
@@ -158,12 +160,7 @@ class FileEnvelopeCodecTest {
         val request = FileRequest(fileId, 0L, emptyList()).encode()
         assertTrue(request.decodeToString().contains(fileId.value))
         val sealed = FileSeal(
-            fileId = fileId,
-            totalBytes = 10L,
-            blockSize = 1024 * 1024,
-            blockHashes = emptyList(),
-            fileName = "a",
-            mimeType = null,
+            manifest = FileManifest(fileId, 10L, 1024 * 1024, emptyList(), "a", null),
             key = SealKey(ByteArray(32)),
         ).encode()
         assertTrue(sealed.decodeToString().contains(fileId.value))

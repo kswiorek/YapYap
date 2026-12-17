@@ -1,7 +1,7 @@
 package org.yapyap.gui.files
 
 import androidx.compose.ui.unit.dp
-import org.yapyap.orchestrator.runtime.message.MediaSize
+import org.yapyap.protocol.envelopes.MediaSize
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -43,7 +43,7 @@ class InlineMediaBoxTest {
 
     @Test
     fun aspect_isWidthOverHeight() {
-        assertEquals(1.5f, MediaSize(300, 200).aspect(), TOLERANCE)
+        assertEquals(1.5f, MediaSize(300, 200).aspect, TOLERANCE)
     }
 
     private companion object {

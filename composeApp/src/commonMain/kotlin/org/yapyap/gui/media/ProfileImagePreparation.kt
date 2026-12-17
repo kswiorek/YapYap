@@ -1,8 +1,8 @@
 package org.yapyap.gui.media
 
 import org.yapyap.gui.platform.LocalFile
-import org.yapyap.orchestrator.runtime.message.MediaSize
 import org.yapyap.orchestrator.runtime.message.PickedFile
+import org.yapyap.protocol.envelopes.MediaSize
 import kotlin.math.min
 import kotlin.math.roundToInt
 

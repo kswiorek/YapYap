@@ -1,9 +1,8 @@
 package org.yapyap.transport.tor.backend
 
 /**
- * Backend-local onion publish state. Internal: the orchestrator maps this to
- * the public [org.yapyap.orchestrator.LocalTransportStatus] so no layer below
- * the orchestrator imports orchestrator vocabulary.
+ * Backend-local onion publish state. Internal: the router folds this into
+ * its `LocalTransportStatus`, so transport types stop at the router.
  */
 internal enum class TorPublishState {
     PUBLISHING,

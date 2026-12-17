@@ -73,7 +73,7 @@ class FilePullProcessorTest {
         ): PeerId? = nextDevice
     }
 
-    private class Harness(
+    private inner class Harness(
         val ctx: RoutingContext,
         val outbox: TrackingPacketOutbox,
         val outboxProcessor: OutboxProcessor,
@@ -89,6 +89,24 @@ class FilePullProcessorTest {
             delay(millis.milliseconds)
             job.cancel()
             scope.cancel()
+        }
+
+        suspend fun request(): Uuid {
+            processor.start(fileId, immediate = true)
+            runFor()
+            val row = attempts.findById(fileId)
+            return assertNotNull(row?.requestPacketId, "attempt must record its REQUEST's packet id")
+        }
+
+        fun queuedRequest(): Pair<BinaryEnvelope, OutboxTag> {
+            val queued = outbox.enqueued.single()
+            val tag = outbox.tagOf(queued.packetId)
+            assertNotNull(tag)
+            assertEquals(OutboxTag.FileRequest, tag)
+            assertEquals(holderDevice, queued.target)
+            assertEquals(PacketType.FILE, queued.packetType)
+            assertTrue(queued.dispositionRequested)
+            return queued to tag
         }
     }
 
@@ -190,24 +208,6 @@ class FilePullProcessorTest {
             largeFiles = idleLargeFiles(ctx, clock, routerConfig, events),
         )
         return Harness(ctx, outbox, outboxProcessor, attempts, events, processor, policy, gate)
-    }
-
-    private suspend fun Harness.request(): Uuid {
-        processor.start(fileId, immediate = true)
-        runFor()
-        val row = attempts.findById(fileId)
-        return assertNotNull(row?.requestPacketId, "attempt must record its REQUEST's packet id")
-    }
-
-    private fun Harness.queuedRequest(): Pair<BinaryEnvelope, OutboxTag> {
-        val queued = outbox.enqueued.single()
-        val tag = outbox.tagOf(queued.packetId)
-        assertNotNull(tag)
-        assertEquals(OutboxTag.FileRequest, tag)
-        assertEquals(holderDevice, queued.target)
-        assertEquals(PacketType.FILE, queued.packetType)
-        assertTrue(queued.dispositionRequested)
-        return queued to tag
     }
 
     @Test

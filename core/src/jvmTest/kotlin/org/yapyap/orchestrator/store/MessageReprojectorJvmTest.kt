@@ -15,6 +15,7 @@ import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MarkOp
+import org.yapyap.protocol.envelopes.MessageAttachment
 import org.yapyap.protocol.envelopes.encodeNode
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.AfterTest
@@ -40,7 +41,7 @@ class MessageReprojectorJvmTest {
         return connection!!.database.also { seedRoom(it, roomId, name = "reproject") }
     }
 
-    private fun attachment(name: String) = DagPayload.Attachment(
+    private fun attachment(name: String) = MessageAttachment(
         fileId = FileId("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
         fileName = name,
         mimeType = "text/plain",
@@ -49,7 +50,7 @@ class MessageReprojectorJvmTest {
 
     private fun text(
         text: String,
-        attachments: List<DagPayload.Attachment> = emptyList(),
+        attachments: List<MessageAttachment> = emptyList(),
         threadRoot: MessageId? = null,
         messageId: MessageId = MessageId(Uuid.random()),
     ) = DagPayload.Text(

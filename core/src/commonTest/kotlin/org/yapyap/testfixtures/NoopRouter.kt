@@ -20,8 +20,8 @@ import org.yapyap.routing.router.BootstrapAck
 import org.yapyap.routing.router.BootstrapCarrier
 import org.yapyap.routing.router.BootstrapPacketEvent
 import org.yapyap.routing.router.CallCarrier
-import org.yapyap.routing.router.DirectReach
-import org.yapyap.routing.router.LocalLinkStatus
+import org.yapyap.routing.router.DirectLinkStatus
+import org.yapyap.routing.router.LocalTransportStatus
 import org.yapyap.routing.router.MessageAck
 import org.yapyap.routing.router.MessageCarrier
 import org.yapyap.routing.router.PingFrontiers
@@ -67,8 +67,9 @@ internal open class NoopBootstrapCarrier : BootstrapCarrier {
 /** [Presence] with nobody online. */
 internal open class NoopPresence : Presence {
     override val onlineAccounts: Flow<Set<AccountId>> = emptyFlow()
-    override val localLinkStatus: StateFlow<LocalLinkStatus> = MutableStateFlow(LocalLinkStatus.WarmingUp)
-    override val directReach: StateFlow<DirectReach> = MutableStateFlow(DirectReach.UNKNOWN)
+    override val localTransportStatus: StateFlow<LocalTransportStatus> =
+        MutableStateFlow(LocalTransportStatus.WarmingUp)
+    override val directLinkStatus: StateFlow<DirectLinkStatus> = MutableStateFlow(DirectLinkStatus.UNKNOWN)
     override suspend fun accountReach(accounts: Collection<AccountId>): Map<AccountId, AccountReach> = emptyMap()
     override fun localTorEndpoint(): TorEndpoint = TorEndpoint("local.onion", 80)
     override suspend fun announceOnline() = Unit

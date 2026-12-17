@@ -137,7 +137,7 @@ fun PendingInviteOverlay(
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (newcomerState.isCancellable()) {
+            if (newcomerState.inProgress) {
                 YapButton(
                     stringResource(Res.string.invite_cancel_onboarding),
                     onClick = onCancelOnboarding,
@@ -163,17 +163,4 @@ fun PendingInviteOverlay(
             )
         }
     }
-}
-
-private fun OnboardingState.isCancellable(): Boolean = when (this) {
-    OnboardingState.AWAITING_INTRO,
-    OnboardingState.REQUEST_SENT,
-    OnboardingState.REQUEST_DELIVERED,
-    OnboardingState.SYNCING,
-        -> true
-
-    OnboardingState.IDLE,
-    OnboardingState.COMPLETE,
-    OnboardingState.TIMED_OUT,
-        -> false
 }

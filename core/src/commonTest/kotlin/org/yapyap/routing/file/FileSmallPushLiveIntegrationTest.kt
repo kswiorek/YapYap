@@ -58,7 +58,7 @@ import org.yapyap.routing.router.FakeSyncPayloadProvider
 import org.yapyap.routing.router.FileLimits
 import org.yapyap.routing.router.InMemoryPacketDeduplicator
 import org.yapyap.routing.router.InMemorySyncAttemptStore
-import org.yapyap.routing.router.LocalLinkStatus
+import org.yapyap.routing.router.LocalTransportStatus
 import org.yapyap.routing.router.NoopCallPresence
 import org.yapyap.routing.router.RefusingFilePorts
 import org.yapyap.routing.router.RouterConfig
@@ -334,8 +334,8 @@ class FileSmallPushLiveIntegrationTest {
             bobEngine.start(engineScope)
             try {
                 withTimeout(5.minutes) {
-                    aliceRouter.presence.localLinkStatus.first { it == LocalLinkStatus.Online }
-                    bobRouter.presence.localLinkStatus.first { it == LocalLinkStatus.Online }
+                    aliceRouter.presence.localTransportStatus.first { it == LocalTransportStatus.Online }
+                    bobRouter.presence.localTransportStatus.first { it == LocalTransportStatus.Online }
                 }
                 aliceTorMap[bobPeer.device.deviceId] =
                     bobIdentity.resolveTorEndpointForDevice(bobPeer.device.deviceId)!!
@@ -358,7 +358,7 @@ class FileSmallPushLiveIntegrationTest {
                     mimeType = "application/octet-stream",
                     keepCopy = true,
                 )
-                val fileId = descriptor.fileId
+                val fileId = descriptor.manifest.fileId
                 // The harness runs no orchestrator: Bob's ingest creates the pull row admission asks for.
                 bobPulls.upsertPending(fileId, clock.now())
 
@@ -376,10 +376,10 @@ class FileSmallPushLiveIntegrationTest {
                     latest
                 }
                 val snapshot = assertNotNull(bobReceives.find(fileId), "receive must reach READY")
-                assertEquals(fileId, snapshot.fileId)
+                assertEquals(fileId, snapshot.manifest.fileId)
                 assertEquals(FileReceiveStatus.READY, snapshot.status)
-                assertEquals(descriptor.totalBytes, snapshot.totalBytes)
-                assertEquals(descriptor.totalBytes, snapshot.contiguousBytes)
+                assertEquals(descriptor.manifest.totalBytes, snapshot.manifest.totalBytes)
+                assertEquals(descriptor.manifest.totalBytes, snapshot.contiguousBytes)
 
                 // New wiring (R1.4): no coordinator in this harness, answer authors directly.
                 bobRouter.files.endIncoming(fileId, FileReceiveEnd.Ready)

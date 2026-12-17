@@ -184,10 +184,10 @@ class FilePlaintextSourceJvmTest {
         val descriptor = f.store.importHeld(
             FileSource.LocalPath(src), "big.bin", "application/octet-stream", keepCopy = false,
         )
-        assertEquals(total, descriptor.totalBytes)
+        assertEquals(total, descriptor.manifest.totalBytes)
         counting.reset()
         val source = DefaultFilePlaintextSource(f.descriptors, f.store, counting, crypto)
-        val stream = assertNotNull(source.open(descriptor.fileId, 0))
+        val stream = assertNotNull(source.open(descriptor.manifest.fileId, 0))
         var served = 0L
         var maxChunk = 0
         try {
@@ -234,7 +234,7 @@ class FilePlaintextSourceJvmTest {
         val source = DefaultFilePlaintextSource(f.descriptors, f.store, access, crypto)
         // Start mid-block: the re-hash covers the whole block, the serve hands out the suffix.
         val offset = blockSize / 2L
-        val stream = assertNotNull(source.open(descriptor.fileId, offset))
+        val stream = assertNotNull(source.open(descriptor.manifest.fileId, offset))
         try {
             val (collected, terminal) = drain(stream, 128 * 1024)
             assertTrue(terminal is PlaintextRead.Eof, "expected EOF but was $terminal")
@@ -269,7 +269,7 @@ class FilePlaintextSourceJvmTest {
             raf.write(0x01)
         }
         val source = DefaultFilePlaintextSource(f.descriptors, f.store, access, crypto)
-        val stream = assertNotNull(source.open(descriptor.fileId, 0))
+        val stream = assertNotNull(source.open(descriptor.manifest.fileId, 0))
         try {
             val (collected, terminal) = drain(stream, 128 * 1024)
             check(terminal is PlaintextRead.SourceLost) { "expected SourceLost but was $terminal" }
@@ -282,7 +282,7 @@ class FilePlaintextSourceJvmTest {
         }
         assertEquals(
             FileDescriptorStatus.SOURCE_LOST,
-            f.descriptors.findById(descriptor.fileId)?.status,
+            f.descriptors.findById(descriptor.manifest.fileId)?.status,
         )
     }
 
@@ -307,7 +307,7 @@ class FilePlaintextSourceJvmTest {
             blockSize = blockSize.toLong(),
         )
         val source = DefaultFilePlaintextSource(f.descriptors, f.store, flip, crypto)
-        val stream = assertNotNull(source.open(descriptor.fileId, 0))
+        val stream = assertNotNull(source.open(descriptor.manifest.fileId, 0))
         try {
             val (collected, terminal) = drain(stream, 128 * 1024)
             check(terminal is PlaintextRead.SourceLost) { "expected SourceLost but was $terminal" }
@@ -320,7 +320,7 @@ class FilePlaintextSourceJvmTest {
         }
         assertEquals(
             FileDescriptorStatus.SOURCE_LOST,
-            f.descriptors.findById(descriptor.fileId)?.status,
+            f.descriptors.findById(descriptor.manifest.fileId)?.status,
         )
     }
 
@@ -338,7 +338,7 @@ class FilePlaintextSourceJvmTest {
         counting.reset()
         val source = DefaultFilePlaintextSource(f.descriptors, f.store, counting, crypto)
         // 1 MiB exceeds the 256 KiB internal buffer: reads still work, nothing unbounded happens.
-        val stream = assertNotNull(source.open(descriptor.fileId, 0))
+        val stream = assertNotNull(source.open(descriptor.manifest.fileId, 0))
         val parts = mutableListOf<ByteArray>()
         var total = 0
         var maxChunk = 0

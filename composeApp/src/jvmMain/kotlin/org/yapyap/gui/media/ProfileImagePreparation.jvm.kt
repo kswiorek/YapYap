@@ -17,8 +17,8 @@ import org.jetbrains.skia.Surface
 import org.yapyap.gui.platform.LocalFile
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.orchestrator.file.FileSource
-import org.yapyap.orchestrator.runtime.message.MediaSize
 import org.yapyap.orchestrator.runtime.message.PickedFile
+import org.yapyap.protocol.envelopes.MediaSize
 import java.io.File
 
 /** The largest file read for resizing, and the most pixels a picture may have, so a hostile file cannot exhaust memory. */

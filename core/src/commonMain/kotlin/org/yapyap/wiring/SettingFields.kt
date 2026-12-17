@@ -1,9 +1,6 @@
 package org.yapyap.wiring
 
-import net.peanuuutz.tomlkt.Toml
-import net.peanuuutz.tomlkt.TomlTable
-import net.peanuuutz.tomlkt.getLiteralOrNull
-import net.peanuuutz.tomlkt.getTableOrNull
+import net.peanuuutz.tomlkt.TomlLiteral
 import net.peanuuutz.tomlkt.toBoolean
 import net.peanuuutz.tomlkt.toLong
 import org.yapyap.config.ConfigValue
@@ -49,6 +46,12 @@ internal sealed class Field(
     abstract fun read(cfg: RuntimeConfig): ConfigValue
     abstract fun write(cfg: RuntimeConfig, value: ConfigValue): WriteResult
     abstract fun setting(value: ConfigValue): Setting
+
+    /** [value] as the plain TOML value stored under [id] in the settings file. */
+    abstract fun toToml(value: ConfigValue): Any
+
+    /** The value this field reads from a TOML literal of the settings file. */
+    abstract fun fromToml(literal: TomlLiteral): ConfigValue
 }
 
 internal class NumberField(
@@ -83,6 +86,10 @@ internal class NumberField(
         value = (value as ConfigValue.Number).value,
         unit = unit, min = min, max = max,
     )
+
+    override fun toToml(value: ConfigValue): Any = (value as ConfigValue.Number).value
+
+    override fun fromToml(literal: TomlLiteral): ConfigValue = ConfigValue.Number(literal.toLong())
 }
 
 internal class TextField(
@@ -115,6 +122,10 @@ internal class TextField(
         value = (value as ConfigValue.Text).value,
         isSecret = isSecret,
     )
+
+    override fun toToml(value: ConfigValue): Any = (value as ConfigValue.Text).value
+
+    override fun fromToml(literal: TomlLiteral): ConfigValue = ConfigValue.Text(literal.toString())
 }
 
 internal class ToggleField(
@@ -145,6 +156,10 @@ internal class ToggleField(
         editable = editable,
         value = (value as ConfigValue.Toggle).value,
     )
+
+    override fun toToml(value: ConfigValue): Any = (value as ConfigValue.Toggle).value
+
+    override fun fromToml(literal: TomlLiteral): ConfigValue = ConfigValue.Toggle(literal.toBoolean())
 }
 
 internal class PeriodField(
@@ -174,6 +189,10 @@ internal class PeriodField(
         editable = editable,
         value = (value as ConfigValue.Period).value,
     )
+
+    override fun toToml(value: ConfigValue): Any = (value as ConfigValue.Period).value.toString()
+
+    override fun fromToml(literal: TomlLiteral): ConfigValue = ConfigValue.Period(Duration.parse(literal.toString()))
 }
 
 // ---------------------------------------------------------------------------
@@ -181,36 +200,6 @@ internal class PeriodField(
 // ---------------------------------------------------------------------------
 
 internal typealias Overrides = Map<String, ConfigValue>
-
-internal fun Overrides.toTomlText(): String {
-    val grouped: Map<String, Map<String, Any>> = FIELDS
-        .filter { it.source == FieldSource.USER }
-        .groupBy { it.group }
-        .mapValues { (_, fields) ->
-            fields.mapNotNull { f -> this[f.id]?.let { f.id to it.raw } }.toMap()
-        }
-    return Toml.encodeToString(TomlTable.serializer(), TomlTable(grouped))
-}
-
-internal fun TomlTable.toOverrides(): Overrides = buildMap {
-    for (field in FIELDS.filter { it.source == FieldSource.USER }) {
-        val literal = getTableOrNull(field.group)?.getLiteralOrNull(field.id) ?: continue
-        when (field) {
-            is NumberField -> put(field.id, ConfigValue.Number(literal.toLong()))
-            is TextField -> put(field.id, ConfigValue.Text(literal.toString()))
-            is ToggleField -> put(field.id, ConfigValue.Toggle(literal.toBoolean()))
-            is PeriodField -> put(field.id, ConfigValue.Period(Duration.parse(literal.toString())))
-        }
-    }
-}
-
-private val ConfigValue.raw: Any
-    get() = when (this) {
-        is ConfigValue.Number -> value
-        is ConfigValue.Text -> value
-        is ConfigValue.Toggle -> value
-        is ConfigValue.Period -> value.toString()
-    }
 
 // ---------------------------------------------------------------------------
 // Generic derivation / projection, driven by the registry.

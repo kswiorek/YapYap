@@ -8,6 +8,7 @@ import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.MessageAttachment
 import org.yapyap.testfixtures.FakeCausalHoldRepository
 import org.yapyap.testfixtures.FakeIdentityResolver
 import org.yapyap.testfixtures.FakeMessageRepository
@@ -44,7 +45,7 @@ class MessageAttachmentsIndexTest {
         )
     }
 
-    private fun attachment(i: Int) = DagPayload.Attachment(
+    private fun attachment(i: Int) = MessageAttachment(
         fileId = FileId("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b8" + "0123456789abcdef"[i % 16] + "0123456789abcdef"[(i / 16) % 16]),
         fileName = "file-$i.bin",
         mimeType = null,
@@ -108,7 +109,7 @@ class MessageAttachmentsIndexTest {
         val early = AccountId("z-early")
         val late = AccountId("a-late")
         val shared = attachment(0)
-        fun text(sender: AccountId, tick: Long, att: DagPayload.Attachment) = DagPayload.Text(
+        fun text(sender: AccountId, tick: Long, att: MessageAttachment) = DagPayload.Text(
             messageId = MessageId(Uuid.random()),
             roomId = roomId,
             senderAccountId = sender,

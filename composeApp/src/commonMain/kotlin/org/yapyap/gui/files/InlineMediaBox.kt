@@ -3,7 +3,7 @@ package org.yapyap.gui.files
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
-import org.yapyap.orchestrator.runtime.message.MediaSize
+import org.yapyap.protocol.envelopes.MediaSize
 import kotlin.math.min
 
 /**
@@ -17,6 +17,3 @@ fun reservedImageBox(size: MediaSize, density: Float, maxWidth: Dp, maxHeight: D
     val scale = min(1f, min(maxWidth.value / width, maxHeight.value / height))
     return DpSize((width * scale).dp, (height * scale).dp)
 }
-
-/** Width / height of [size], the shape a video box takes until its header is read. */
-fun MediaSize.aspect(): Float = width.toFloat() / height

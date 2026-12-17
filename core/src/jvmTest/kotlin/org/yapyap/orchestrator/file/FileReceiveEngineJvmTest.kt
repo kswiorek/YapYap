@@ -23,9 +23,9 @@ import org.yapyap.persistence.YapYapDatabase
 import org.yapyap.persistence.openMemoryDatabase
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.blockSizeFor
+import org.yapyap.protocol.envelopes.FileManifest
 import org.yapyap.routing.file.port.FileAppendResult
 import org.yapyap.routing.file.port.FileIngestResult
-import org.yapyap.routing.file.port.FileManifest
 import org.yapyap.routing.file.port.FileOfferVerdict
 import org.yapyap.routing.file.port.FileRefusalReason
 import org.yapyap.testfixtures.FakeClock
@@ -50,7 +50,7 @@ import kotlin.uuid.Uuid
 private class RecordedEnds {
     val all = mutableListOf<FileReceiveEvent>()
     val readyCalls: List<FileId> get() = all.filterIsInstance<FileReceiveEvent.Ready>().map { it.fileId }
-    val cancels: List<Pair<FileId, org.yapyap.routing.file.port.FileFailureReason>>
+    val cancels: List<Pair<FileId, org.yapyap.protocol.envelopes.FileCancelReason>>
         get() = all.filterIsInstance<FileReceiveEvent.Failed>().map { it.fileId to it.reason }
 }
 
@@ -997,7 +997,7 @@ class FileReceiveEngineJvmTest {
         )
         assertEquals(FileReceiveStatus.NO_SPACE, h.receives.find(fileId)?.status)
         assertNull(h.files.fileSize(h.paths.part(fileId)))
-        assertEquals(listOf(fileId to org.yapyap.routing.file.port.FileFailureReason.NO_SPACE), h.ends.cancels)
+        assertEquals(listOf(fileId to org.yapyap.protocol.envelopes.FileCancelReason.NO_SPACE), h.ends.cancels)
     }
 
     @Test

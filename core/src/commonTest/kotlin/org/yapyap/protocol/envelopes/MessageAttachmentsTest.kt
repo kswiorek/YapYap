@@ -19,7 +19,7 @@ class MessageAttachmentsTest {
     private val authorAccountId = AccountId("author-account")
 
     private fun text(
-        attachments: List<DagPayload.Attachment> = emptyList(),
+        attachments: List<MessageAttachment> = emptyList(),
         text: String = "hello",
     ) = DagPayload.Text(
         messageId = MessageId(Uuid.random()),
@@ -33,7 +33,7 @@ class MessageAttachmentsTest {
         authorSignature = byteArrayOf(0x01, 0x02, 0x03),
     )
 
-    private fun attachment(i: Int) = DagPayload.Attachment(
+    private fun attachment(i: Int) = MessageAttachment(
         fileId = FileId("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
         fileName = "file-$i.bin",
         mimeType = "application/octet-stream",
@@ -73,7 +73,7 @@ class MessageAttachmentsTest {
             "encodedSizeFor must match the encoder's output",
         )
         assertEquals(
-            DagPayload.Attachment.encodedSizeFor(attachment.fileName, attachment.mimeType, hasPixelSize = false),
+            MessageAttachment.encodedSizeFor(attachment.fileName, attachment.mimeType, hasPixelSize = false),
             attachment.encodedSize(),
         )
     }
@@ -116,7 +116,7 @@ class MessageAttachmentsTest {
     @Test
     fun attachment_rejectsBlankFileName() {
         assertFailsWith<IllegalArgumentException> {
-            DagPayload.Attachment(
+            MessageAttachment(
                 fileId = FileId("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
                 fileName = "",
                 mimeType = null,

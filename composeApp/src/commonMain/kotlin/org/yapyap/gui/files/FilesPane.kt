@@ -47,7 +47,6 @@ import org.yapyap.gui.components.PaneTitle
 import org.yapyap.gui.components.YapChipChoice
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.media.LocalYapImageLoader
-import org.yapyap.gui.media.isImage
 import org.yapyap.gui.media.mediaKind
 import org.yapyap.gui.screens.settings.SettingsDialog
 import org.yapyap.gui.screens.shell.monthRes

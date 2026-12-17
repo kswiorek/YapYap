@@ -10,19 +10,22 @@ import org.yapyap.protocol.RemoteStreamId
 
 /** A camera or screen to show: one of our sources, or a stream we receive. */
 sealed interface Video {
-    data class Local(val source: LocalSourceId) : Video
+    /** Starts this video's frames going to [frames] until the subscription closes: [Media.showVideo]. */
+    fun subscribe(media: Media, frames: (VideoFrame) -> Unit): VideoSubscription?
 
-    data class Remote(val stream: RemoteStreamId) : Video
+    data class Local(val source: LocalSourceId) : Video {
+        override fun subscribe(media: Media, frames: (VideoFrame) -> Unit): VideoSubscription? =
+            media.showVideo(source, frames)
+    }
+
+    data class Remote(val stream: RemoteStreamId) : Video {
+        override fun subscribe(media: Media, frames: (VideoFrame) -> Unit): VideoSubscription? =
+            media.showVideo(stream, frames)
+    }
 }
 
 /** Starts a video's frames going to a callback, until the subscription closes: `Media.showVideo`. */
 typealias ShowVideo = (Video, (VideoFrame) -> Unit) -> VideoSubscription?
-
-/** [ShowVideo] over [Media]. */
-fun Media.show(video: Video, frames: (VideoFrame) -> Unit): VideoSubscription? = when (video) {
-    is Video.Local -> showVideo(video.source, frames)
-    is Video.Remote -> showVideo(video.stream, frames)
-}
 
 /**
  * Shows [video]'s frames (docs/av/design.md §8.5), [cropped] to fill the view (a camera) or fitted whole inside it

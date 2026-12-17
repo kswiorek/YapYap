@@ -28,8 +28,9 @@ import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.blockSizeFor
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.FileManifest
 import org.yapyap.protocol.envelopes.MediaRef
-import org.yapyap.routing.file.port.FileManifest
+import org.yapyap.protocol.envelopes.MessageAttachment
 import org.yapyap.routing.file.port.PlaintextRead
 import org.yapyap.testfixtures.TestFileIds
 import org.yapyap.testfixtures.epochSeconds
@@ -94,10 +95,10 @@ class FileStoreJvmTest {
         val descriptor = store.importHeld(FileSource.LocalPath(original), "photo.bin", null, keepCopy = true)
         assertEquals(FileStorage.COPY, descriptor.storage)
         files.delete(original)
-        val resolved = assertNotNull(descriptors.findById(descriptor.fileId))
+        val resolved = assertNotNull(descriptors.findById(descriptor.manifest.fileId))
         assertTrue(files.exists((resolved.source as FileSource.LocalPath).path))
         val source = DefaultFilePlaintextSource(descriptors, store, files, crypto)
-        val got = readExact(source, descriptor.fileId, 0, 4096)
+        val got = readExact(source, descriptor.manifest.fileId, 0, 4096)
         assertEquals(4096, got.size)
     }
 
@@ -121,8 +122,11 @@ class FileStoreJvmTest {
             raf.write(0xFF)
         }
         val source = DefaultFilePlaintextSource(descriptors, store, files, crypto)
-        assertEquals(1, expectSourceLost(source, descriptor.fileId, editAt - 100, 4096))
-        assertEquals(FileDescriptorStatus.SOURCE_LOST, assertNotNull(descriptors.findById(descriptor.fileId)).status)
+        assertEquals(1, expectSourceLost(source, descriptor.manifest.fileId, editAt - 100, 4096))
+        assertEquals(
+            FileDescriptorStatus.SOURCE_LOST,
+            assertNotNull(descriptors.findById(descriptor.manifest.fileId)).status
+        )
     }
 
     @Test
@@ -137,14 +141,15 @@ class FileStoreJvmTest {
         val copyPath = (copy.source as FileSource.LocalPath).path
         assertTrue(files.exists(copyPath))
 
-        store.markDeleted(copy.fileId)
+        store.markDeleted(copy.manifest.fileId)
 
-        val marker = assertNotNull(descriptors.findById(copy.fileId), "the descriptor stays as the delete marker")
+        val marker =
+            assertNotNull(descriptors.findById(copy.manifest.fileId), "the descriptor stays as the delete marker")
         assertEquals(FileDescriptorStatus.DELETED, marker.status)
-        assertEquals(copy.totalBytes, marker.totalBytes, "the metadata and block list are kept")
-        assertEquals(copy.blockHashes.size, marker.blockHashes.size)
+        assertEquals(copy.manifest.totalBytes, marker.manifest.totalBytes, "the metadata and block list are kept")
+        assertEquals(copy.manifest.blockHashes.size, marker.manifest.blockHashes.size)
         assertFalse(files.exists(copyPath), "a copy's bytes are gone after a deliberate delete")
-        assertEquals(listOf(copy.fileId), descriptors.deleted().map { it.fileId })
+        assertEquals(listOf(copy.manifest.fileId), descriptors.deleted().map { it.manifest.fileId })
     }
 
     @Test
@@ -158,9 +163,9 @@ class FileStoreJvmTest {
         val reference = store.importHeld(FileSource.LocalPath(original), "mine.dat", null, keepCopy = false)
         assertEquals(FileStorage.REFERENCE, reference.storage)
 
-        store.markDeleted(reference.fileId)
+        store.markDeleted(reference.manifest.fileId)
 
-        assertEquals(FileDescriptorStatus.DELETED, descriptors.findById(reference.fileId)?.status)
+        assertEquals(FileDescriptorStatus.DELETED, descriptors.findById(reference.manifest.fileId)?.status)
         assertTrue(files.exists(original), "the user's original is never deleted")
     }
 
@@ -174,14 +179,14 @@ class FileStoreJvmTest {
         val bytes = ByteArray(100_000) { (it % 71).toByte() }
         val original = writeSource(work, "again.bin", bytes)
         val deleted = store.importHeld(FileSource.LocalPath(original), "again.bin", null, keepCopy = false)
-        store.markDeleted(deleted.fileId)
-        assertEquals(FileDescriptorStatus.DELETED, descriptors.findById(deleted.fileId)?.status)
+        store.markDeleted(deleted.manifest.fileId)
+        assertEquals(FileDescriptorStatus.DELETED, descriptors.findById(deleted.manifest.fileId)?.status)
 
         // Sending the same bytes again re-holds the descriptor, exactly like a SOURCE_LOST one.
         val again = store.importHeld(FileSource.LocalPath(original), "again.bin", null, keepCopy = false)
 
-        assertEquals(deleted.fileId, again.fileId)
-        assertEquals(FileDescriptorStatus.HELD, descriptors.findById(deleted.fileId)?.status)
+        assertEquals(deleted.manifest.fileId, again.manifest.fileId)
+        assertEquals(FileDescriptorStatus.HELD, descriptors.findById(deleted.manifest.fileId)?.status)
         assertTrue(descriptors.deleted().isEmpty())
     }
 
@@ -212,14 +217,14 @@ class FileStoreJvmTest {
         // The store copy is lost: serving finds it gone.
         files.delete((copy.source as FileSource.LocalPath).path)
         val source = DefaultFilePlaintextSource(descriptors, store, files, crypto)
-        assertEquals(0, expectSourceLost(source, copy.fileId, 0, 4096))
+        assertEquals(0, expectSourceLost(source, copy.manifest.fileId, 0, 4096))
         // Re-sent without keeping a copy: the user's file becomes the reference.
         val again = store.importHeld(FileSource.LocalPath(original), "pic.bin", null, keepCopy = false)
         assertEquals(FileStorage.REFERENCE, again.storage)
         assertEquals(original.toString(), (again.source as FileSource.LocalPath).path.toString())
-        assertEquals(FileStorage.REFERENCE, descriptors.findById(copy.fileId)?.storage)
+        assertEquals(FileStorage.REFERENCE, descriptors.findById(copy.manifest.fileId)?.storage)
         assertTrue(files.exists(original), "the user's own file is never deleted by the store")
-        val served = readExact(source, copy.fileId, 0, 4096)
+        val served = readExact(source, copy.manifest.fileId, 0, 4096)
         assertEquals(4096, served.size)
     }
 
@@ -235,12 +240,12 @@ class FileStoreJvmTest {
         val copy = store.importHeld(FileSource.LocalPath(original), "doc.bin", null, keepCopy = true)
         files.delete((copy.source as FileSource.LocalPath).path)
         val source = DefaultFilePlaintextSource(descriptors, store, files, crypto)
-        assertEquals(0, expectSourceLost(source, copy.fileId, 0, 4096))
+        assertEquals(0, expectSourceLost(source, copy.manifest.fileId, 0, 4096))
         val again = store.importHeld(FileSource.LocalPath(original), "doc.bin", null, keepCopy = true)
         assertEquals(FileDescriptorStatus.HELD, again.status)
         assertTrue(files.exists((again.source as FileSource.LocalPath).path))
-        check(readExact(source, copy.fileId, 0, 4096).size == 4096)
-        assertEquals(listOf(copy.fileId.value), storeFileNames(storeDir))
+        check(readExact(source, copy.manifest.fileId, 0, 4096).size == 4096)
+        assertEquals(listOf(copy.manifest.fileId.value), storeFileNames(storeDir))
     }
 
     @Test
@@ -259,8 +264,8 @@ class FileStoreJvmTest {
         val first = store.importHeld(FileSource.LocalPath(original), "a.bin", null, keepCopy = true)
         val second = store.import(FileSource.LocalPath(original), "a.bin", null, keepCopy = true)
         assertIs<ImportResult.Imported>(second)
-        assertEquals(first.fileId, second.descriptor.fileId, "an already-held copy is returned as is")
-        assertEquals(listOf(first.fileId.value), storeFileNames(storeDir))
+        assertEquals(first.manifest.fileId, second.descriptor.manifest.fileId, "an already-held copy is returned as is")
+        assertEquals(listOf(first.manifest.fileId.value), storeFileNames(storeDir))
     }
 
     @Test
@@ -407,15 +412,15 @@ class FileStoreJvmTest {
             raf.write(0xFF)
         }
         val source = DefaultFilePlaintextSource(descriptors, store, files, crypto)
-        assertEquals(1, expectSourceLost(source, descriptor.fileId, 1_500_000L - 100, 4096))
-        assertEquals(FileDescriptorStatus.SOURCE_LOST, descriptors.findById(descriptor.fileId)?.status)
+        assertEquals(1, expectSourceLost(source, descriptor.manifest.fileId, 1_500_000L - 100, 4096))
+        assertEquals(FileDescriptorStatus.SOURCE_LOST, descriptors.findById(descriptor.manifest.fileId)?.status)
         // Restore the original bytes and re-import: a matching hash goes back to HELD.
         files.delete(original)
         writeSource(work, "orig.bin", bytes)
         val again = store.importHeld(FileSource.LocalPath(original), "orig.bin", null, keepCopy = false)
         assertEquals(FileDescriptorStatus.HELD, again.status)
-        assertEquals(descriptor.fileId, again.fileId)
-        val served = readExact(source, descriptor.fileId, 1_500_000L - 100, 4096)
+        assertEquals(descriptor.manifest.fileId, again.manifest.fileId)
+        val served = readExact(source, descriptor.manifest.fileId, 1_500_000L - 100, 4096)
         assertEquals(bytes.copyOfRange(1_500_000 - 100, 1_500_000 - 100 + 4096).toList(), served.toList())
     }
 
@@ -432,7 +437,7 @@ class FileStoreJvmTest {
         val ref = store.importHeld(FileSource.LocalPath(original), "up.bin", null, keepCopy = false)
         assertEquals(FileStorage.REFERENCE, ref.storage)
         val upgraded = store.importHeld(FileSource.LocalPath(original), "up.bin", null, keepCopy = true)
-        assertEquals(ref.fileId, upgraded.fileId)
+        assertEquals(ref.manifest.fileId, upgraded.manifest.fileId)
         assertEquals(FileStorage.COPY, upgraded.storage)
         assertTrue(
             files.exists((upgraded.source as FileSource.LocalPath).path),
@@ -483,8 +488,8 @@ class FileStoreJvmTest {
         assertEquals(FileStorage.COPY, descriptor.storage)
         assertEquals(FileDescriptorStatus.HELD, descriptor.status)
         assertEquals(FileSource.LocalPath(final), descriptor.source)
-        assertEquals(manifest.totalBytes, descriptor.totalBytes)
-        assertEquals(manifest.fileName, descriptor.fileName)
+        assertEquals(manifest.totalBytes, descriptor.manifest.totalBytes)
+        assertEquals(manifest.fileName, descriptor.manifest.fileName)
 
         // Crash repair is idempotent: a missing .part with the final file present completes.
         assertTrue(store.adoptReceived(part, manifest))
@@ -504,7 +509,7 @@ class FileStoreJvmTest {
         // The user's own file, held in place as a REFERENCE.
         val original = writeSource(work, "up.bin", bytes)
         val reference = store.importHeld(FileSource.LocalPath(original), "up.bin", null, keepCopy = false)
-        assertEquals(manifest.fileId, reference.fileId)
+        assertEquals(manifest.fileId, reference.manifest.fileId)
         assertEquals(FileStorage.REFERENCE, reference.storage)
 
         // The same bytes arrive over the wire: adopting replaces the reference with a store COPY.
@@ -534,9 +539,9 @@ class FileStoreJvmTest {
         val manifest = manifestFor(bytes, blockSize, "late.bin")
         val original = writeSource(work, "late.bin", bytes)
         val copy = store.importHeld(FileSource.LocalPath(original), "late.bin", null, keepCopy = true)
-        assertEquals(manifest.fileId, copy.fileId)
-        store.markDeleted(copy.fileId)
-        assertEquals(FileDescriptorStatus.DELETED, descriptors.findById(copy.fileId)?.status)
+        assertEquals(manifest.fileId, copy.manifest.fileId)
+        store.markDeleted(copy.manifest.fileId)
+        assertEquals(FileDescriptorStatus.DELETED, descriptors.findById(copy.manifest.fileId)?.status)
         // A receive racing the user's delete left its .part behind.
         val part = Path(work.toString(), "${manifest.fileId.value}.part")
         files.openAppendWriter(part, null).use {
@@ -547,7 +552,7 @@ class FileStoreJvmTest {
         assertFalse(store.adoptReceived(part, manifest), "a receive must not un-delete the file")
         assertEquals(
             FileDescriptorStatus.DELETED,
-            descriptors.findById(copy.fileId)?.status,
+            descriptors.findById(copy.manifest.fileId)?.status,
             "adoption never re-holds a DELETED marker as HELD",
         )
         assertNull(
@@ -556,11 +561,11 @@ class FileStoreJvmTest {
         )
 
         // The user's download click clears the marker; the same .part then adopts normally.
-        store.clearDeleted(copy.fileId)
-        assertNull(descriptors.findById(copy.fileId))
+        store.clearDeleted(copy.manifest.fileId)
+        assertNull(descriptors.findById(copy.manifest.fileId))
 
         assertTrue(store.adoptReceived(part, manifest))
-        val adopted = assertNotNull(descriptors.findById(copy.fileId))
+        val adopted = assertNotNull(descriptors.findById(copy.manifest.fileId))
         assertEquals(FileDescriptorStatus.HELD, adopted.status)
         assertEquals(FileStorage.COPY, adopted.storage)
         assertFalse(files.exists(part), "the .part is renamed into the store")
@@ -575,16 +580,16 @@ class FileStoreJvmTest {
         val store = DefaultFileStore(descriptors, crypto, files, storeDir, TickClock())
         val original = writeSource(work, "gone.bin", ByteArray(120_000) { (it % 73).toByte() })
         val copy = store.importHeld(FileSource.LocalPath(original), "gone.bin", null, keepCopy = true)
-        store.markDeleted(copy.fileId)
+        store.markDeleted(copy.manifest.fileId)
 
-        store.markSourceLost(copy.fileId)
+        store.markSourceLost(copy.manifest.fileId)
 
         assertEquals(
             FileDescriptorStatus.DELETED,
-            descriptors.findById(copy.fileId)?.status,
+            descriptors.findById(copy.manifest.fileId)?.status,
             "a DELETED marker must never turn back into merely missing",
         )
-        assertEquals(listOf(copy.fileId), descriptors.deleted().map { it.fileId })
+        assertEquals(listOf(copy.manifest.fileId), descriptors.deleted().map { it.manifest.fileId })
     }
 
     @Test
@@ -598,25 +603,25 @@ class FileStoreJvmTest {
         val original = writeSource(work, "marker.bin", bytes)
         val copy = store.importHeld(FileSource.LocalPath(original), "marker.bin", null, keepCopy = true)
         val copyPath = (copy.source as FileSource.LocalPath).path
-        store.markDeleted(copy.fileId)
+        store.markDeleted(copy.manifest.fileId)
         // A crash after the marker but before the bytes deletion left the copy behind.
         files.openAppendWriter(copyPath, null).use {
             it.write(bytes)
             it.flushAndSync()
         }
 
-        store.delete(copy.fileId)
+        store.delete(copy.manifest.fileId)
 
         assertEquals(
             FileDescriptorStatus.DELETED,
-            descriptors.findById(copy.fileId)?.status,
+            descriptors.findById(copy.manifest.fileId)?.status,
             "a send release must not erase the user's delete marker",
         )
         assertTrue(files.exists(copyPath), "the no-op leaves the bytes for recovery to retry")
 
-        store.clearDeleted(copy.fileId)
+        store.clearDeleted(copy.manifest.fileId)
 
-        assertNull(descriptors.findById(copy.fileId), "the user's download click removes the marker")
+        assertNull(descriptors.findById(copy.manifest.fileId), "the user's download click removes the marker")
         assertFalse(files.exists(copyPath), "and the leftover copy bytes with it")
     }
 
@@ -632,9 +637,9 @@ class FileStoreJvmTest {
         val copyPath = (copy.source as FileSource.LocalPath).path
         assertTrue(files.exists(copyPath))
 
-        store.delete(copy.fileId)
+        store.delete(copy.manifest.fileId)
 
-        assertNull(descriptors.findById(copy.fileId), "the descriptor goes last, so a failed delete retries")
+        assertNull(descriptors.findById(copy.manifest.fileId), "the descriptor goes last, so a failed delete retries")
         assertFalse(files.exists(copyPath), "a copy's bytes are the store's to delete")
     }
 
@@ -649,9 +654,9 @@ class FileStoreJvmTest {
         val reference = store.importHeld(FileSource.LocalPath(original), "orig.dat", null, keepCopy = false)
         assertEquals(FileStorage.REFERENCE, reference.storage)
 
-        store.delete(reference.fileId)
+        store.delete(reference.manifest.fileId)
 
-        assertNull(descriptors.findById(reference.fileId))
+        assertNull(descriptors.findById(reference.manifest.fileId))
         assertTrue(files.exists(original), "the user's original is never deleted")
     }
 
@@ -674,18 +679,18 @@ class FileStoreJvmTest {
         val copyPath = (copy.source as FileSource.LocalPath).path
         assertTrue(files.exists(copyPath))
 
-        assertFailsWith<IOException> { store.delete(copy.fileId) }
+        assertFailsWith<IOException> { store.delete(copy.manifest.fileId) }
 
         // The descriptor goes SOURCE_LOST first, so the failed delete leaves a retryable row, not a
         // HELD one pointing at bytes that may be gone.
-        val kept = assertNotNull(descriptors.findById(copy.fileId), "the descriptor is the retry marker")
+        val kept = assertNotNull(descriptors.findById(copy.manifest.fileId), "the descriptor is the retry marker")
         assertEquals(FileDescriptorStatus.SOURCE_LOST, kept.status)
         assertTrue(files.exists(copyPath), "the bytes were not removed")
 
         failing = false
-        DefaultFileStore(descriptors, crypto, files, storeDir, TickClock()).delete(copy.fileId)
+        DefaultFileStore(descriptors, crypto, files, storeDir, TickClock()).delete(copy.manifest.fileId)
 
-        assertNull(descriptors.findById(copy.fileId), "the retry removes the descriptor")
+        assertNull(descriptors.findById(copy.manifest.fileId), "the retry removes the descriptor")
         assertFalse(files.exists(copyPath), "and the bytes")
     }
 
@@ -707,7 +712,7 @@ class FileStoreJvmTest {
         store.deleteOrphanCopies()
 
         val names = storeFileNames(storeDir)
-        assertTrue(kept.fileId.value in names, "a referenced copy survives")
+        assertTrue(kept.manifest.fileId.value in names, "a referenced copy survives")
         assertFalse(orphan.value in names, "a descriptor-less copy is deleted")
         assertTrue("kept.bin" in names, "a name the store never writes is not the sweep's business")
     }
@@ -736,13 +741,18 @@ class FileStoreJvmTest {
             scopeRoom = RoomId.GLOBAL,
             entries = emptyList(),
             media = listOf(
-                StoredMediaRef(account, RoomId.GLOBAL, "avatar", MediaRef(avatar.fileId, "image/png", 10L, null)),
+                StoredMediaRef(
+                    account,
+                    RoomId.GLOBAL,
+                    "avatar",
+                    MediaRef(avatar.manifest.fileId, "image/png", 10L, null)
+                ),
             ),
         )
 
-        assertEquals(listOf(loose.fileId), descriptors.unreferenced().map { it.fileId })
-        assertTrue(descriptors.isReferenced(avatar.fileId))
-        assertFalse(descriptors.isReferenced(loose.fileId))
+        assertEquals(listOf(loose.manifest.fileId), descriptors.unreferenced().map { it.manifest.fileId })
+        assertTrue(descriptors.isReferenced(avatar.manifest.fileId))
+        assertFalse(descriptors.isReferenced(loose.manifest.fileId))
     }
 
     @Test
@@ -775,8 +785,8 @@ class FileStoreJvmTest {
                 createdAt = epochSeconds(1L),
                 text = "see attached",
                 attachments = listOf(
-                    DagPayload.Attachment(
-                        fileId = attached.fileId,
+                    MessageAttachment(
+                        fileId = attached.manifest.fileId,
                         fileName = "attached.bin",
                         mimeType = null,
                         totalBytes = 10L,
@@ -788,9 +798,9 @@ class FileStoreJvmTest {
             verificationState = VerificationState.VERIFIED,
         )
 
-        assertTrue(descriptors.isReferenced(attached.fileId))
-        assertFalse(descriptors.isReferenced(loose.fileId))
-        assertEquals(listOf(loose.fileId), descriptors.unreferenced().map { it.fileId })
+        assertTrue(descriptors.isReferenced(attached.manifest.fileId))
+        assertFalse(descriptors.isReferenced(loose.manifest.fileId))
+        assertEquals(listOf(loose.manifest.fileId), descriptors.unreferenced().map { it.manifest.fileId })
     }
 
     private suspend fun manifestFor(bytes: ByteArray, blockSize: Int, fileName: String): FileManifest {

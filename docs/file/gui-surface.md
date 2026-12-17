@@ -25,7 +25,7 @@ Already done and unchanged: `downloadFile`, `cancelDownload`, `deleteFile`, the 
 
 ## 2. What is missing today
 
-- `DagPayload.Text.attachments` never reaches the GUI: `toDisplayItem` (DefaultMessagingService.kt:588) maps
+- `DagPayload.Text.attachments` never reaches the GUI: the payload-to-display mapping (`MessageDisplayItem.of`) maps
   only the text. `MessageDisplayItem.File` is never built (and carries `fileId` as a `String`).
 - The per-file state is spread over two calls (`receiveState`, `localFile`) and misses the pull row (requesting / no
   holder online) entirely.
@@ -165,8 +165,7 @@ shape [`orchestrator-cleanup.md`](orchestrator-cleanup.md) §2.14 removed from t
 
 - **Writers.** `reserve` (an OFFER that does not fit) and `declineIfNoSpace` (a receive that stopped fitting)
   write NO_SPACE; `decline` (from `cancelDownload`) keeps writing DECLINED. `declineRow` takes the status it
-  writes, and its `Failed` event carries `FileFailureReason.NO_SPACE` for the no-space case (that reason exists
-  and is unused today).
+  writes, and its `Failed` event carries `FileCancelReason.NO_SPACE` for the no-space case.
 - **Behaves like DECLINED everywhere else.** It is terminal (`TERMINAL` in the engine); admission refuses it,
   so a late relay copy is refused; `pullNeed` reads it as `Ended`, so the pull row drops and nothing re-asks by
   itself; `downloadFile` clears it through `reopen` like DECLINED and FAILED. Freeing space does not resume it:

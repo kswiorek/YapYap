@@ -17,7 +17,6 @@ import org.yapyap.orchestrator.runtime.identity.AccountAvailability
 import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.orchestrator.runtime.message.IncomingMessageEvent
-import org.yapyap.orchestrator.runtime.message.MessageAttachment
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.orchestrator.runtime.room.RoomDetails
 import org.yapyap.orchestrator.runtime.space.SpaceDetails
@@ -33,6 +32,7 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
+import org.yapyap.protocol.envelopes.MessageAttachment
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse

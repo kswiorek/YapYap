@@ -13,8 +13,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -72,20 +72,20 @@ import org.yapyap.gui.components.ContextMenuItem
 import org.yapyap.gui.components.FloatingSurface
 import org.yapyap.gui.components.LocalOpenSheet
 import org.yapyap.gui.components.LocalWidthClass
-import org.yapyap.gui.components.WidthClass
 import org.yapyap.gui.components.SoonChip
 import org.yapyap.gui.components.StatusDot
+import org.yapyap.gui.components.WidthClass
 import org.yapyap.gui.components.YapActionList
 import org.yapyap.gui.components.YapAvatar
 import org.yapyap.gui.components.YapContextMenu
 import org.yapyap.gui.components.YapTooltip
 import org.yapyap.gui.composer.EmojiPicker
 import org.yapyap.gui.composer.EmojiPickerPopup
+import org.yapyap.gui.embeds.hidePreviewsAction
 import org.yapyap.gui.files.LocalFilesController
 import org.yapyap.gui.files.attachmentMenuItems
 import org.yapyap.gui.files.formatBytes
 import org.yapyap.gui.files.rememberFileActions
-import org.yapyap.gui.embeds.hidePreviewsAction
 import org.yapyap.gui.mentions.LocalReferenceNames
 import org.yapyap.gui.mentions.MentionMatcher
 import org.yapyap.gui.platform.touchInput
@@ -95,11 +95,11 @@ import org.yapyap.gui.state.MarkKey
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
-import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.orchestrator.runtime.file.FileState
-import org.yapyap.orchestrator.runtime.message.MessageAttachment
+import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.envelopes.MessageAttachment
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.embed_hide_all
 import yapyap.composeapp.generated.resources.msg_action_add_reaction
@@ -350,8 +350,8 @@ private fun menuItems(actions: List<MessageAction?>, perform: (MessageAction) ->
     actions.map { action ->
         action?.let {
             ContextMenuItem(
-                it.icon(),
-                it.label(),
+                actionIcon(it),
+                actionLabel(it),
                 danger = it.danger,
                 trailing = if (it.soon) ({ SoonChip() }) else null,
                 onClick = { perform(it) },
@@ -468,7 +468,7 @@ private fun ToolbarButton(action: MessageAction, onAction: (MessageAction) -> Un
     val colors = yapColors
     val hover = remember { MutableInteractionSource() }
     val hovered by hover.collectIsHoveredAsState()
-    YapTooltip(action.label()) {
+    YapTooltip(actionLabel(action)) {
         Box(
             Modifier.size(ToolbarButtonSize)
                 .clip(RoundedCornerShape(YapRadius.xs))
@@ -478,8 +478,8 @@ private fun ToolbarButton(action: MessageAction, onAction: (MessageAction) -> Un
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                action.icon(),
-                action.label(),
+                actionIcon(action),
+                actionLabel(action),
                 Modifier.size(14.dp),
                 if (hovered) colors.iconHover else colors.iconDefault
             )
@@ -487,7 +487,7 @@ private fun ToolbarButton(action: MessageAction, onAction: (MessageAction) -> Un
     }
 }
 
-private fun MessageAction.icon(): ImageVector = when (this) {
+private fun actionIcon(action: MessageAction): ImageVector = when (action) {
     MessageAction.AddReaction -> FontAwesomeIcons.Regular.Smile
     MessageAction.Reply -> FontAwesomeIcons.Solid.Reply
     MessageAction.CreateThread -> FontAwesomeIcons.Solid.Comments
@@ -501,8 +501,8 @@ private fun MessageAction.icon(): ImageVector = when (this) {
 }
 
 @Composable
-private fun MessageAction.label(): String = stringResource(
-    when (this) {
+private fun actionLabel(action: MessageAction): String = stringResource(
+    when (action) {
         MessageAction.AddReaction -> Res.string.msg_action_add_reaction
         MessageAction.Reply -> Res.string.msg_action_reply
         MessageAction.CreateThread -> Res.string.msg_action_create_thread

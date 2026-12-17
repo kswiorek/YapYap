@@ -177,8 +177,8 @@ class DefaultRouterLiveIntegrationTest {
             // the FakeClock the outbox never retries — wait until both onions
             // are actually dialable, as a real peer would be.
             withTimeout(5.minutes) {
-                aliceRouter.presence.localLinkStatus.first { it == LocalLinkStatus.Online }
-                bobRouter.presence.localLinkStatus.first { it == LocalLinkStatus.Online }
+                aliceRouter.presence.localTransportStatus.first { it == LocalTransportStatus.Online }
+                bobRouter.presence.localTransportStatus.first { it == LocalTransportStatus.Online }
             }
 
             aliceTorMap[bobPeer] = bobIdentity.resolveTorEndpointForDevice(bobPeer)!!
@@ -318,8 +318,8 @@ class DefaultRouterLiveIntegrationTest {
             bobRouter.start()
             aliceRouter.start()
             withTimeout(5.minutes) {
-                aliceRouter.presence.localLinkStatus.first { it == LocalLinkStatus.Online }
-                bobRouter.presence.localLinkStatus.first { it == LocalLinkStatus.Online }
+                aliceRouter.presence.localTransportStatus.first { it == LocalTransportStatus.Online }
+                bobRouter.presence.localTransportStatus.first { it == LocalTransportStatus.Online }
             }
 
             aliceTorMap[bobPeer] = bobIdentity.resolveTorEndpointForDevice(bobPeer)!!

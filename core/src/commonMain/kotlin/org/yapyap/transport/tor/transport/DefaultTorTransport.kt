@@ -1,11 +1,28 @@
 package org.yapyap.transport.tor.transport
 
-import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.InternalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.internal.SynchronizedObject
 import kotlinx.coroutines.internal.synchronized
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
@@ -16,7 +33,17 @@ import org.yapyap.transport.session.SessionPhase
 import org.yapyap.transport.tor.TorIncomingEnvelope
 import org.yapyap.transport.tor.TorLinkId
 import org.yapyap.transport.tor.TorSessionState
-import org.yapyap.transport.tor.backend.*
+import org.yapyap.transport.tor.backend.TorBackend
+import org.yapyap.transport.tor.backend.TorBackendConfig
+import org.yapyap.transport.tor.backend.TorDuplex
+import org.yapyap.transport.tor.backend.TorHealth
+import org.yapyap.transport.tor.backend.TorInboundStream
+import org.yapyap.transport.tor.backend.TorPublishState
+import org.yapyap.transport.tor.backend.TorRecoveryStep
+import org.yapyap.transport.tor.backend.TorStreamRecordType
+import org.yapyap.transport.tor.backend.onionMatches
+import org.yapyap.transport.tor.backend.readTorStreamRecord
+import org.yapyap.transport.tor.backend.writeTorStreamRecord
 import kotlin.concurrent.Volatile
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
@@ -127,6 +154,10 @@ internal class DefaultTorTransport(
                 val far = remote.onionAddress.lowercase()
                 return if (outbound) local < far else far < local
             }
+
+        /** Open, a session to [endpoint], and (when we dialed it) already accepted by the far end. */
+        fun isUsableFor(endpoint: TorEndpoint): Boolean =
+            !closed && sessionKey == endpoint && (!outbound || accepted.isCompleted)
     }
 
     override suspend fun start(): TorEndpoint {
@@ -459,9 +490,6 @@ internal class DefaultTorTransport(
         val theirs = usable.filter { !it.outbound && it.dialedByLower }
         return if (theirs.isNotEmpty()) ours else emptyList()
     }
-
-    private fun Link.isUsableFor(endpoint: TorEndpoint): Boolean =
-        !closed && sessionKey == endpoint && (!outbound || accepted.isCompleted)
 
     private fun sessionLinkLocked(endpoint: TorEndpoint): Link? =
         links.values.filter { it.isUsableFor(endpoint) }

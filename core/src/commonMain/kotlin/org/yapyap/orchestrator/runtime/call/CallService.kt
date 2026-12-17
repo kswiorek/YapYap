@@ -8,6 +8,7 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.envelopes.SourceKind
 
 /**
  * Calls as the GUI sees them (docs/av/design.md §12.2): every live call this device can see, the one it is

@@ -1,7 +1,7 @@
 package org.yapyap.gui.media
 
 import org.yapyap.orchestrator.file.FileSource
-import org.yapyap.orchestrator.runtime.message.MediaSize
+import org.yapyap.protocol.envelopes.MediaSize
 
 /**
  * How a video's picture is stored and shown. [frameWidth] and [frameHeight] are the decoded frame's

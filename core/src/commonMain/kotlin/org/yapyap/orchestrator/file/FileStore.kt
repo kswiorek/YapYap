@@ -14,7 +14,7 @@ import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.orchestrator.file.io.PositionedHandle
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.blockSizeFor
-import org.yapyap.routing.file.port.FileManifest
+import org.yapyap.protocol.envelopes.FileManifest
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
@@ -206,12 +206,7 @@ internal class DefaultFileStore(
         val now = clock.now()
         descriptors.upsert(
             FileDescriptor(
-                fileId = manifest.fileId,
-                fileName = manifest.fileName,
-                mimeType = manifest.mimeType,
-                totalBytes = manifest.totalBytes,
-                blockSize = manifest.blockSize,
-                blockHashes = manifest.blockHashes,
+                manifest = manifest,
                 storage = FileStorage.COPY,
                 source = FileSource.LocalPath(final),
                 status = FileDescriptorStatus.HELD,
@@ -337,12 +332,7 @@ internal class DefaultFileStore(
             existing: FileDescriptor?,
             now: Instant,
         ) = FileDescriptor(
-            fileId = fileId,
-            fileName = fileName,
-            mimeType = mimeType,
-            totalBytes = totalBytes,
-            blockSize = blockSize,
-            blockHashes = hashes,
+            manifest = FileManifest(fileId, totalBytes, blockSize, hashes, fileName, mimeType),
             storage = storage,
             source = source,
             status = FileDescriptorStatus.HELD,

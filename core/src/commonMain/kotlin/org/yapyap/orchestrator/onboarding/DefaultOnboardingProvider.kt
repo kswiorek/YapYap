@@ -226,7 +226,7 @@ internal class DefaultOnboardingProvider(
     /** Burn the secret and surface TIMED_OUT once the persisted deadline passes. */
     private suspend fun onTimeout() {
         val current = _state.value
-        if (!current.isWaitingOnboarding()) return
+        if (!current.inProgress) return
         val session = sessionStore.session() ?: return
         if (clock.now() < session.deadline) {
             // Stale timer (deadline was extended after this arm); re-arm against the new instant.
@@ -284,7 +284,7 @@ internal class DefaultOnboardingProvider(
     private suspend fun onIdentityStateChange(change: IdentityStateChange) {
         if (change !is IdentityStateChange.DeviceAdded) return
         val current = _state.value
-        if (!current.isWaitingOnboarding()) return
+        if (!current.inProgress) return
         val localDeviceId = identityReader.getLocalDeviceIdentity()?.deviceId ?: return
         if (change.deviceId != localDeviceId) return
         timeoutJob?.cancel()
@@ -297,10 +297,3 @@ internal class DefaultOnboardingProvider(
         )
     }
 }
-
-/** An onboarding session is in progress (the timeout applies, our Add event may still land). */
-internal fun OnboardingState.isWaitingOnboarding(): Boolean =
-    this == OnboardingState.AWAITING_INTRO ||
-            this == OnboardingState.REQUEST_SENT ||
-            this == OnboardingState.REQUEST_DELIVERED ||
-            this == OnboardingState.SYNCING

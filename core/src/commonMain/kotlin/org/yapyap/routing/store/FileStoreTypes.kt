@@ -8,6 +8,7 @@ import org.yapyap.protocol.SealKey
 import org.yapyap.protocol.TransferId
 import org.yapyap.protocol.envelopes.FileSeal
 import org.yapyap.protocol.envelopes.TransferShape
+import org.yapyap.routing.candidate.CandidateWaiting
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
@@ -164,4 +165,12 @@ internal data class FilePullAttempt(
     /** In-flight REQUEST's packet id for outcome correlation, else null. */
     val requestPacketId: Uuid?,
     val pullClass: FilePullClass,
-)
+) {
+    /** The wait the ACK set, when both its device and deadline are present. */
+    val waiting: CandidateWaiting?
+        get() {
+            val device = waitingDevice ?: return null
+            val until = waitingUntil ?: return null
+            return CandidateWaiting(device, until)
+        }
+}

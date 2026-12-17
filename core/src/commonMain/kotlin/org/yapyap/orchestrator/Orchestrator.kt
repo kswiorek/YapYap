@@ -2,6 +2,8 @@ package org.yapyap.orchestrator
 
 import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
+import org.yapyap.routing.router.DirectLinkStatus
+import org.yapyap.routing.router.LocalTransportStatus
 
 
 public interface Orchestrator {

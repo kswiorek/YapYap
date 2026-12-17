@@ -15,7 +15,7 @@ import org.yapyap.gui.components.ContextMenuItem
 import org.yapyap.gui.platform.openFile
 import org.yapyap.gui.platform.saveFileCopy
 import org.yapyap.orchestrator.file.FileSource
-import org.yapyap.orchestrator.runtime.message.MessageAttachment
+import org.yapyap.protocol.envelopes.MessageAttachment
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.attachment_open
 import yapyap.composeapp.generated.resources.attachment_open_failed

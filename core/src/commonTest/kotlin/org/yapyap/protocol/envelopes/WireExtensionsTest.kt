@@ -20,7 +20,7 @@ class WireExtensionsTest {
         replyTo: MessageId? = null,
         threadRoot: MessageId? = null,
         threadName: String? = null,
-        attachments: List<DagPayload.Attachment> = emptyList(),
+        attachments: List<MessageAttachment> = emptyList(),
         unknown: List<WireExtension> = emptyList(),
     ) = DagPayload.Text(
         messageId = MessageId(Uuid.random()),
@@ -38,13 +38,13 @@ class WireExtensionsTest {
         authorSignature = byteArrayOf(0x01, 0x02, 0x03),
     )
 
-    private fun attachment(pixelSize: DagPayload.PixelSize? = null, unknown: List<WireExtension> = emptyList()) =
-        DagPayload.Attachment(
+    private fun attachment(pixelSize: MediaSize? = null, unknown: List<WireExtension> = emptyList()) =
+        MessageAttachment(
             fileId = FileId("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
             fileName = "photo.png",
             mimeType = "image/png",
             totalBytes = 1234L,
-            pixelSize = pixelSize,
+            mediaSize = pixelSize,
             unknownExtensions = unknown,
         )
 
@@ -168,14 +168,14 @@ class WireExtensionsTest {
 
     @Test
     fun attachment_pixelSize_roundTrips() {
-        val original = text(attachments = listOf(attachment(DagPayload.PixelSize(1920, 1080)), attachment()))
+        val original = text(attachments = listOf(attachment(MediaSize(1920, 1080)), attachment()))
         assertEquals(original, decodeNode<DagPayload.Text>(original.encode()))
     }
 
     @Test
     fun attachment_unknownTags_roundTripByteForByte() {
         val original = text(
-            attachments = listOf(attachment(DagPayload.PixelSize(640, 480), listOf(WireExtension(9, byteArrayOf(1))))),
+            attachments = listOf(attachment(MediaSize(640, 480), listOf(WireExtension(9, byteArrayOf(1))))),
         )
         val bytes = original.encode()
         assertContentEquals(bytes, decodeNode<DagPayload.Text>(bytes).encode())
@@ -183,12 +183,12 @@ class WireExtensionsTest {
 
     @Test
     fun attachment_encodedSizeFor_matchesTheEncoderOutput() {
-        listOf(null, DagPayload.PixelSize(3, 4)).forEach { size ->
+        listOf(null, MediaSize(3, 4)).forEach { size ->
             val a = attachment(size)
             val writer = ByteWriter(256)
             a.encode(writer)
             assertEquals(writer.toByteArray().size, a.encodedSize())
-            assertEquals(a.encodedSize(), DagPayload.Attachment.encodedSizeFor(a.fileName, a.mimeType, size != null))
+            assertEquals(a.encodedSize(), MessageAttachment.encodedSizeFor(a.fileName, a.mimeType, size != null))
         }
     }
 
@@ -199,13 +199,13 @@ class WireExtensionsTest {
         writer.writeString("a.png")
         writer.writeNullableString(null)
         writer.writeLong(1L)
-        writer.writeBytes(block(DagPayload.Attachment.TAG_PIXEL_SIZE to byteArrayOf(0, 0, 0, 1)))
-        assertFailsWith<IllegalArgumentException> { DagPayload.Attachment.decode(ByteReader(writer.toByteArray())) }
+        writer.writeBytes(block(MessageAttachment.TAG_PIXEL_SIZE to byteArrayOf(0, 0, 0, 1)))
+        assertFailsWith<IllegalArgumentException> { MessageAttachment.decode(ByteReader(writer.toByteArray())) }
     }
 
     @Test
     fun pixelSize_zeroEdge_isRejected() {
-        assertFailsWith<IllegalArgumentException> { DagPayload.PixelSize(0, 10) }
+        assertFailsWith<IllegalArgumentException> { MediaSize(0, 10) }
     }
 
     @Test

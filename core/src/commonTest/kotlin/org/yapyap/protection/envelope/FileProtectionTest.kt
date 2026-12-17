@@ -45,8 +45,8 @@ class FileProtectionTest {
         val sealed = pair.sender.seal(seal, pair.targetPeer)
         val opened = pair.receiver.openSeal(sealed, pair.sourcePeer)
         assertContentEquals(seal.encode(), opened.encode())
-        assertEquals(seal.fileId, opened.fileId)
-        assertEquals(seal.fileName, opened.fileName)
+        assertEquals(seal.manifest.fileId, opened.manifest.fileId)
+        assertEquals(seal.manifest.fileName, opened.manifest.fileName)
         assertEquals(seal.key, opened.key)
     }
 
@@ -162,7 +162,8 @@ class FileProtectionTest {
         val pair = sampleFileProtectionPair(crypto)
         val key = pair.sender.generateSealKey()
         assertFailsWith<IllegalArgumentException> {
-            org.yapyap.protection.sampleFileSeal(key).copyForTest(fileName = "")
+            val valid = org.yapyap.protection.sampleFileSeal(key)
+            org.yapyap.protocol.envelopes.FileSeal(valid.manifest.copy(fileName = ""), valid.key)
         }
     }
 
@@ -225,16 +226,3 @@ class FileProtectionTest {
         }
     }
 }
-
-/** Test-only copy helper: [FileSeal] exposes no copy, so rebuild it with one field changed. */
-private fun org.yapyap.protocol.envelopes.FileSeal.copyForTest(
-    fileName: String = this.fileName,
-): org.yapyap.protocol.envelopes.FileSeal = org.yapyap.protocol.envelopes.FileSeal(
-    fileId = fileId,
-    totalBytes = totalBytes,
-    blockSize = blockSize,
-    blockHashes = blockHashes,
-    fileName = fileName,
-    mimeType = mimeType,
-    key = key,
-)

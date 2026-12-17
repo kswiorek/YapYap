@@ -9,7 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import org.yapyap.orchestrator.runtime.message.MediaSize
+import org.yapyap.protocol.envelopes.MediaSize
 
 /**
  * Pixel sizes of images as decoded, kept per process and keyed by what each image is drawn from (a file
@@ -42,5 +42,5 @@ fun Modifier.reserveImageBox(size: MediaSize?): Modifier {
     val density = LocalDensity.current.density
     return widthIn(max = (size.width / density).dp)
         .heightIn(max = (size.height / density).dp)
-        .aspectRatio(size.width.toFloat() / size.height)
+        .aspectRatio(size.aspect)
 }

@@ -42,27 +42,48 @@ internal data class CallFlags(
 }
 
 /**
- * What a media source is in a call. Sent as its track's own id, which the receiver reads from the remote
- * description's `a=msid` (the received track may carry another id), so it tells a camera from a screen without
- * any extra signal (docs/av/design.md §7.3, §13.1).
+ * A media source a participant can send, and what it is in a call. Sent as its track's own id
+ * ([trackId]), which the receiver reads from the remote description's `a=msid` (the received track may carry
+ * another id), so it tells a camera from a screen without any extra signal (docs/av/design.md §7.3, §13.1).
  */
-internal enum class MediaRole(val trackId: String) {
+public enum class SourceKind(internal val trackId: String) {
     MIC("mic"),
     CAMERA("camera"),
     SCREEN("screen"),
 
-    /** A screen share's sound: sent and watched with its [SCREEN]. */
+    /** A screen share's sound: published after its [SCREEN] and gone with it, sent to whoever watches the screen. */
     SCREEN_AUDIO("screen-audio");
 
-    companion object {
-        /** The role a received track's id names; null for an id no role uses. */
-        fun ofTrackId(trackId: String): MediaRole? = entries.firstOrNull { it.trackId == trackId }
+    /** The watchable source this goes with (a screen's sound with its screen); the microphone is none. */
+    internal val watched: WatchedSource
+        get() = when (this) {
+            CAMERA -> WatchedSource.CAMERA
+            SCREEN, SCREEN_AUDIO -> WatchedSource.SCREEN
+            MIC -> throw IllegalArgumentException("The microphone opens with join; it is not published or watched")
+        }
+
+    public companion object {
+        /** The kind a received track's id names; null for an id no kind uses. */
+        internal fun ofTrackId(trackId: String): SourceKind? = entries.firstOrNull { it.trackId == trackId }
+
+        /**
+         * The source a received track was sent as, by its [trackId] (docs/av/design.md §7.3); audio without a
+         * known id is the microphone, the one audio source a device sends. Null for video no kind names.
+         */
+        internal fun ofTrack(trackId: String, audio: Boolean): SourceKind? =
+            ofTrackId(trackId) ?: MIC.takeIf { audio }
     }
 }
 
 internal enum class WatchedSource(val bit: Int) {
     CAMERA(0x01),
     SCREEN(0x02);
+
+    val kind: SourceKind
+        get() = when (this) {
+            CAMERA -> SourceKind.CAMERA
+            SCREEN -> SourceKind.SCREEN
+        }
 }
 
 internal data class CallWatch(

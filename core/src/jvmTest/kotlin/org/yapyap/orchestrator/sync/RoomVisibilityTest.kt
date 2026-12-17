@@ -24,6 +24,7 @@ import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SyncId
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.MessageAttachment
 import org.yapyap.protocol.envelopes.SyncPayload
 import org.yapyap.routing.message.FakePendingSyncRepository
 import org.yapyap.testfixtures.FakeCoverage
@@ -54,7 +55,7 @@ class RoomVisibilityTest {
         sender: AccountId,
         tick: Long,
         parents: List<MessageId> = emptyList(),
-        attachments: List<DagPayload.Attachment> = emptyList(),
+        attachments: List<MessageAttachment> = emptyList(),
     ): DagPayload.Text = DagPayload.Text(
         messageId = MessageId(Uuid.random()),
         roomId = roomId,

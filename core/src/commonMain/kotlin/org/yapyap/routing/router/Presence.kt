@@ -24,16 +24,15 @@ internal interface Presence {
 
     /**
      * This device's own connectivity, folded from the transports' health (network, Tor bootstrap,
-     * onion publication, automatic recovery). Device-local; the orchestrator lifts it to the public
-     * transport status. Transport types stop here.
+     * onion publication, automatic recovery). Device-local. Transport types stop here.
      */
-    val localLinkStatus: StateFlow<LocalLinkStatus>
+    val localTransportStatus: StateFlow<LocalTransportStatus>
 
     /**
      * Whether this device can hold direct (WebRTC) links on its current network, from the WebRTC
-     * transport's reachability probe. Device-local; the orchestrator lifts it to its public status.
+     * transport's reachability probe. Device-local.
      */
-    val directReach: StateFlow<DirectReach>
+    val directLinkStatus: StateFlow<DirectLinkStatus>
 
     /**
      * Our own onion endpoint, as Tor published it on [Router.start]. The orchestrator puts it in

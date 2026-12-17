@@ -1,6 +1,6 @@
 package org.yapyap.media
 
-import org.yapyap.protocol.envelopes.MediaRole
+import org.yapyap.protocol.envelopes.SourceKind
 import org.yapyap.transport.webrtc.types.SenderDegradation
 import org.yapyap.transport.webrtc.types.SenderEncoding
 import kotlin.math.roundToInt
@@ -14,13 +14,13 @@ private val HARDWARE_PREFERENCE = listOf(VideoCodec.AV1, VideoCodec.H264)
  * a screen); and the upload budget of [settings], if any.
  */
 internal fun senderEncoding(
-    role: MediaRole,
+    role: SourceKind,
     format: VideoFormat,
     settings: VideoSettings,
     hardware: Set<VideoCodec>,
 ): SenderEncoding {
-    require(role == MediaRole.CAMERA || role == MediaRole.SCREEN) { "$role is not a video source" }
-    val camera = role == MediaRole.CAMERA
+    require(role == SourceKind.CAMERA || role == SourceKind.SCREEN) { "$role is not a video source" }
+    val camera = role == SourceKind.CAMERA
     val codec = (if (camera) settings.cameraCodec else settings.screenCodec)
         ?: HARDWARE_PREFERENCE.firstOrNull { it in hardware }
         ?: if (camera) VideoCodec.VP8 else VideoCodec.VP9

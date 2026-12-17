@@ -50,13 +50,35 @@ class OutboxStaleLookupTest {
     private val nowSeconds = 10_000L
     private val now = epochSeconds(nowSeconds)
 
-    private class Setup(
+    private inner class Setup(
         val tor: RecordingTorTransport,
         val outbox: TrackingPacketOutbox,
         val processor: OutboxProcessor,
         val registry: PeerAvailabilityRegistry,
         val clock: FakeClock,
-    )
+    ) {
+        suspend fun enqueueDue() {
+            outbox.enqueue(
+                envelope = BinaryEnvelope(
+                    packetId = Uuid.random(),
+                    packetType = PacketType.MESSAGE,
+                    dispositionRequested = true,
+                    createdAt = now,
+                    expiresAt = epochSeconds(nowSeconds + 3_600),
+                    source = localPeer,
+                    target = remotePeer,
+                    routingHeader = byteArrayOf(1, 2, 3),
+                    content = ByteArray(0),
+                    signature = ByteArray(BinaryEnvelope.SIGNATURE_BYTES),
+                ),
+                nextRetryAt = now,
+            )
+        }
+
+        fun failNextWithNotFound() {
+            tor.nextSendError = TransportException.TorException.OnionNotFound("peer.onion")
+        }
+    }
 
     private suspend fun setup(peerOnline: () -> Boolean): Setup {
         val tor = RecordingTorTransport()
@@ -107,28 +129,6 @@ class OutboxStaleLookupTest {
             relaySelection = NoRelaySelection,
         )
         return Setup(tor, outbox, processor, registry, clock)
-    }
-
-    private suspend fun Setup.enqueueDue() {
-        outbox.enqueue(
-            envelope = BinaryEnvelope(
-                packetId = Uuid.random(),
-                packetType = PacketType.MESSAGE,
-                dispositionRequested = true,
-                createdAt = now,
-                expiresAt = epochSeconds(nowSeconds + 3_600),
-                source = localPeer,
-                target = remotePeer,
-                routingHeader = byteArrayOf(1, 2, 3),
-                content = ByteArray(0),
-                signature = ByteArray(BinaryEnvelope.SIGNATURE_BYTES),
-            ),
-            nextRetryAt = now,
-        )
-    }
-
-    private fun Setup.failNextWithNotFound() {
-        tor.nextSendError = TransportException.TorException.OnionNotFound("peer.onion")
     }
 
     @Test

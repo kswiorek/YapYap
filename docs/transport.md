@@ -82,10 +82,10 @@ kept open in the background, and sends only use connections that are already ope
 - The transport publishes its own onion endpoint as `localTorEndpoint` (null before `start`, cleared on
   `stop`); the router's `Presence.localTorEndpoint()` reads it there instead of caching a second copy.
 - Status path to the GUI: `TorHealth` (incl. `NoNetwork` from the monitor), `TorPublishState` and the current
-  `TorRecoveryStep` go from the transport to the router, which folds them into one `Router.localLinkStatus`
-  (`LocalLinkStatus`, in `routing/router/LocalLinkStatus.kt`: precedence, recovery steps, and which bootstrap
-  `REASON` codes mean "relays unreachable"). The orchestrator maps that state for state to the public
-  `LocalTransportStatus`. Tor types stop at the router. Tor's stall reason travels as problem detail, never as
+  `TorRecoveryStep` go from the transport to the router, which folds them into one `Presence.localTransportStatus`
+  (`LocalTransportStatus`, in `routing/router/LocalTransportStatus.kt`: precedence, recovery steps, and which bootstrap
+  `REASON` codes mean "relays unreachable"). It is the public type itself: the orchestrator and the GUI use it as is, no
+  mapping. Tor types stop at the router. Tor's stall reason travels as problem detail, never as
   headline.
 
 ### Recovery
@@ -159,7 +159,7 @@ kept open in the background, and sends only use connections that are already ope
   `answerTimeout` (40 s), or is refused, fails, so the next open sends a fresh one. A reachability probe (a throwaway
   connection that only gathers candidates) reports which candidate kinds this network yields
   (`WebRtcTransport.reachability`), on start, on network changes and every 10 min; the router folds it into
-  `DirectReach`. `WebRtcStatsParser` reads the engine's statistics; nothing polls them yet. See
+  `DirectLinkStatus`. `WebRtcStatsParser` reads the engine's statistics; nothing polls them yet. See
   [`webrtc-health.md`](webrtc-health.md).
 - Media ([`av/design.md`](av/design.md) §7.3, §8.1) rides the same connection. The backend never holds a track
   itself: it asks its `MediaTracks` port (implemented by the media service) for a local track by `LocalSourceId`

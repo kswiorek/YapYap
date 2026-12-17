@@ -22,18 +22,12 @@ import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.ChevronDown
 import compose.icons.fontawesomeicons.solid.ChevronUp
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.gui.copy.TransportText
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
-import org.yapyap.orchestrator.DirectLinkStatus
-import org.yapyap.orchestrator.LocalTransportStatus
-import org.yapyap.orchestrator.RecoveryAction
-import org.yapyap.orchestrator.TransportProblem
-import org.yapyap.orchestrator.TransportProblemKind
+import org.yapyap.routing.router.DirectLinkStatus
+import org.yapyap.routing.router.LocalTransportStatus
 import yapyap.composeapp.generated.resources.Res
-import yapyap.composeapp.generated.resources.transport_action_reconnecting
-import yapyap.composeapp.generated.resources.transport_action_refreshing
-import yapyap.composeapp.generated.resources.transport_action_resetting
-import yapyap.composeapp.generated.resources.transport_action_restarting
 import yapyap.composeapp.generated.resources.transport_auto_hint
 import yapyap.composeapp.generated.resources.transport_connecting
 import yapyap.composeapp.generated.resources.transport_details
@@ -45,8 +39,6 @@ import yapyap.composeapp.generated.resources.transport_hide
 import yapyap.composeapp.generated.resources.transport_no_network
 import yapyap.composeapp.generated.resources.transport_no_network_hint
 import yapyap.composeapp.generated.resources.transport_pending_hint
-import yapyap.composeapp.generated.resources.transport_problem_other
-import yapyap.composeapp.generated.resources.transport_problem_relays
 import yapyap.composeapp.generated.resources.transport_reconnecting
 import yapyap.composeapp.generated.resources.transport_recovering
 import yapyap.composeapp.generated.resources.transport_recovering_progress
@@ -109,7 +101,7 @@ fun TransportBanner(status: LocalTransportStatus, directLink: DirectLinkStatus) 
         )
 
         is LocalTransportStatus.Recovering -> {
-            val action = status.action.describeText()
+            val action = TransportText.action(status.action)
             val progress = status.progress
             Triple(
                 if (progress != null) stringResource(Res.string.transport_recovering_progress, action, progress)
@@ -131,16 +123,7 @@ fun TransportBanner(status: LocalTransportStatus, directLink: DirectLinkStatus) 
             true,
         )
     }
-    val problem = when (status) {
-        is LocalTransportStatus.Connecting -> status.problem
-        is LocalTransportStatus.Recovering -> status.problem
-        LocalTransportStatus.Online,
-        LocalTransportStatus.NoNetwork,
-        LocalTransportStatus.Reconnecting,
-        LocalTransportStatus.WarmingUp,
-        LocalTransportStatus.Degraded,
-            -> null
-    }
+    val problem = status.problemOrNull()
     var showDetails by remember(problem) { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().background(colors.bgSurfaceHigh)
@@ -159,7 +142,7 @@ fun TransportBanner(status: LocalTransportStatus, directLink: DirectLinkStatus) 
             )
             if (problem != null && showDetails) {
                 BasicText(
-                    problem.describeText(),
+                    TransportText.problem(problem),
                     style = yapType.bodyXs.copy(color = colors.textMuted),
                     modifier = Modifier.padding(top = 4.dp),
                 )
@@ -184,18 +167,4 @@ fun TransportBanner(status: LocalTransportStatus, directLink: DirectLinkStatus) 
             }
         }
     }
-}
-
-@Composable
-private fun RecoveryAction.describeText(): String = when (this) {
-    RecoveryAction.RECONNECTING -> stringResource(Res.string.transport_action_reconnecting)
-    RecoveryAction.RESTARTING -> stringResource(Res.string.transport_action_restarting)
-    RecoveryAction.REFRESHING_DIRECTORY -> stringResource(Res.string.transport_action_refreshing)
-    RecoveryAction.RESETTING_ENTRY_RELAYS -> stringResource(Res.string.transport_action_resetting)
-}
-
-@Composable
-private fun TransportProblem.describeText(): String = when (kind) {
-    TransportProblemKind.RELAYS_UNREACHABLE -> stringResource(Res.string.transport_problem_relays, detail)
-    TransportProblemKind.OTHER -> stringResource(Res.string.transport_problem_other, detail)
 }

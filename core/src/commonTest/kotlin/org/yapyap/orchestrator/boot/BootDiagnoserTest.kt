@@ -130,6 +130,17 @@ class BootDiagnoserTest {
                 status = IdentityStatus.ACTIVE,
             )
         }
+
+        /** The data directory was deleted while the OS keyring kept the identity keys. */
+        suspend fun leaveKeysWithoutRows() {
+            val crypto = DefaultCryptoProvider()
+            keyStore.putKey(KeySlot.DatabaseMasterKey, ByteArray(32) { 1 })
+            keyStore.putKey(KeySlot.DeviceSigningPrivate, crypto.generateSigningKeyPair().privateKey.bytes)
+            keyStore.putKey(KeySlot.DeviceEncryptionPrivate, crypto.generateEncryptionKeyPair().privateKey.bytes)
+            val account = crypto.generateSigningKeyPair()
+            keyStore.putKey(KeySlot.AccountSigningPrivate, account.privateKey.bytes)
+            keyStore.putKey(KeySlot.AccountSigningPublic, account.publicKey.bytes)
+        }
     }
 
     private val realAccount = AccountId("a".repeat(64))
@@ -186,17 +197,6 @@ class BootDiagnoserTest {
         val fixture = Fixture()
 
         assertEquals(BootDiagnosis.SetupRequired, fixture.diagnoser.diagnose())
-    }
-
-    /** The data directory was deleted while the OS keyring kept the identity keys. */
-    private suspend fun Fixture.leaveKeysWithoutRows() {
-        val crypto = DefaultCryptoProvider()
-        keyStore.putKey(KeySlot.DatabaseMasterKey, ByteArray(32) { 1 })
-        keyStore.putKey(KeySlot.DeviceSigningPrivate, crypto.generateSigningKeyPair().privateKey.bytes)
-        keyStore.putKey(KeySlot.DeviceEncryptionPrivate, crypto.generateEncryptionKeyPair().privateKey.bytes)
-        val account = crypto.generateSigningKeyPair()
-        keyStore.putKey(KeySlot.AccountSigningPrivate, account.privateKey.bytes)
-        keyStore.putKey(KeySlot.AccountSigningPublic, account.publicKey.bytes)
     }
 
     @Test

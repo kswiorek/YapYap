@@ -6,9 +6,9 @@ import org.yapyap.protocol.PacketType
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.FileHeader
+import org.yapyap.protocol.envelopes.FileManifest
 import org.yapyap.protocol.envelopes.FileRequest
 import org.yapyap.protocol.envelopes.PacketNackReason
-import org.yapyap.routing.file.port.FileManifest
 import org.yapyap.routing.router.InboundHandleResult
 import org.yapyap.routing.store.FileSealKind
 import kotlin.test.Test

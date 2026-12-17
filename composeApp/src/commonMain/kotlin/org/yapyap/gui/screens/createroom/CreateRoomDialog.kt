@@ -18,7 +18,7 @@ import org.yapyap.gui.components.AccountMultiPicker
 import org.yapyap.gui.components.WIDE_DIALOG_WIDTH
 import org.yapyap.gui.components.YapFormDialog
 import org.yapyap.gui.components.YapTextField
-import org.yapyap.gui.screens.shell.accountRoleText
+import org.yapyap.gui.copy.AccountText
 import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.protocol.AccountId
 import yapyap.composeapp.generated.resources.Res
@@ -65,7 +65,7 @@ fun CreateRoomDialog(
                 else stringResource(Res.string.create_no_match, query)
             },
             modifier = Modifier.padding(top = 8.dp),
-            subtitle = { accountRoleText(it.role) },
+            subtitle = { AccountText.role(it.role) },
         )
     }
 }

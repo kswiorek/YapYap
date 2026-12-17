@@ -25,7 +25,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.yapyap.protocol.PeerId
-import org.yapyap.protocol.envelopes.MediaRole
+import org.yapyap.protocol.envelopes.SourceKind
 import org.yapyap.transport.webrtc.backend.DefaultWebRtcBackend
 import org.yapyap.transport.webrtc.backend.WebRtcBackendConfig
 import org.yapyap.transport.webrtc.transport.DefaultWebRtcTransport
@@ -141,21 +141,21 @@ class MediaTrackIntegrationTest {
         withTimeout(60.seconds) {
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
             val peers = TwoPeers(scope)
-            val camera = SyntheticVideo(peers.alice.native.factory, MediaRole.CAMERA.trackId)
-            val screen = SyntheticVideo(peers.bob.native.factory, MediaRole.SCREEN.trackId)
+            val camera = SyntheticVideo(peers.alice.native.factory, SourceKind.CAMERA.trackId)
+            val screen = SyntheticVideo(peers.bob.native.factory, SourceKind.SCREEN.trackId)
             try {
                 peers.connect()
                 // Alice's camera is negotiated first, so bob ends up with a video transceiver that has no sender
                 // track of its own (the one libwebrtc created while answering alice's offer).
                 peers.alice.backend.attachTrack(bobPeer, peers.alice.media.addLocal(camera.track))
                 val cameraAtBob = assertIs<WebRtcRemoteStreamEvent.Added>(peers.nextEvent())
-                assertEquals(MediaRole.CAMERA.trackId, cameraAtBob.trackId)
+                assertEquals(SourceKind.CAMERA.trackId, cameraAtBob.trackId)
 
                 // Bob's screen is the first video bob sends: its role must reach alice unchanged. addTrack would
                 // reuse that empty transceiver and inherit its random sender id, hiding the role.
                 peers.bob.backend.attachTrack(alicePeer, peers.bob.media.addLocal(screen.track))
                 val screenAtAlice = assertIs<WebRtcRemoteStreamEvent.Added>(peers.nextAliceEvent())
-                assertEquals(MediaRole.SCREEN.trackId, screenAtAlice.trackId)
+                assertEquals(SourceKind.SCREEN.trackId, screenAtAlice.trackId)
             } finally {
                 withContext(NonCancellable) {
                     peers.close()

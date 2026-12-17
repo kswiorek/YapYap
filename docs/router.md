@@ -9,7 +9,7 @@ interface in `routing/router` (files: `routing/file/port`):
 |--------------------|------------------------------------------------------------------------------------------------------------------------------------|
 | `MessageCarrier`   | `sendMessage`, `incomingMessages`, `deliveries`, `sendTypingIndicator`, `typingIndicators`, `frontiers`, `startSync`, `reopenSync` |
 | `BootstrapCarrier` | `sendBootstrap`, `bootstrapPackets`, `deliveries`                                                                                  |
-| `Presence`         | `onlineAccounts`, `accountReach`, `localLinkStatus`, `localTorEndpoint`, `announceOnline`                                          |
+| `Presence`         | `onlineAccounts`, `accountReach`, `localTransportStatus`, `directLinkStatus`, `localTorEndpoint`, `announceOnline`                 |
 | `FileCarrier`      | `pushFile`, `cancelFile`, `sendState`, `startFilePull`, `abortLargeFile`, `endIncoming`, `fileEvents`                              |
 | `CallCarrier`      | `sendPresence`, `inbound`, `setOutgoingMedia`, `inboundStreams`, `connections`, `audioLevels`                                      |
 
@@ -34,7 +34,7 @@ routing/
   router/                 Router + one interface per service; DefaultRouter (composition +
                           lifecycle); RouterConfig, TransportLimits, FileLimits, RoutingTypes
                           (context + vocabulary), RouterLifecycle, OutcomeMailbox,
-                          LocalLinkStatus, DirectReach
+                          LocalTransportStatus, DirectLinkStatus (public, folded here)
   inbound/                InboundEnvelopeHandler, InboundEnvelopeProcessor, and the two
                           kernel-owned family handlers: SystemInboundHandler, SignalInboundHandler
   outbound/               EnvelopeDispatcher, OutboxProcessor (incl. relay copies), RetryLoop,
@@ -69,7 +69,7 @@ sending device under an opaque `CallHandle` it mints (with the device's identity
 the snapshot the orchestrator supplies through `routing/call/port/CallPresenceSnapshotProvider`. It never
 interprets the room. Its media part (`CallMediaRouter`) keeps the orchestrator's outgoing routes applied on the WebRTC
 sessions (`setOutgoingMedia`), and tags every stream the transport receives with the sending device's handle
-and its role (`MediaRole`: mic, camera or screen, from the sender's track id; video with no known role is
+and its role (`SourceKind`: mic, camera or screen, from the sender's track id; video with no known role is
 ignored) (`inboundStreams`), so the orchestrator can tell whose stream it is without learning the device's address. It
 also
 reports, per handle, how the session carrying that device's media stands (`connections`: connecting, connected, or
@@ -234,7 +234,7 @@ Subscribes to `webRtcTransport.outgoingSignals` in its own `runIn(scope)`.
 - own the transport subscriptions (inbound collectors, disposition scope, WebRTC signaler) and
   route tagged outbox outcomes to the owning `OutcomeConsumer`'s mailbox (each declares the tag
   kinds it owns). Every service is a `RouterService` (`runIn`); presence starts before the transports so
-  `localLinkStatus` mirrors Tor's bootstrap, the others once the transports are up
+  `localTransportStatus` mirrors Tor's bootstrap, the others once the transports are up
 - expose the services (`sendMessage` to `OutboundMessenger`, files to `FileService` (which is the `FileCarrier`))
 - read the Tor endpoint from `TorTransport.localTorEndpoint`; it caches no copy
 - file-transfer sizes arrive as the composition root's `FileLimits` piece (chained from the

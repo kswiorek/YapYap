@@ -41,6 +41,7 @@ import org.yapyap.protocol.SpaceId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MarkOp
+import org.yapyap.protocol.envelopes.MessageAttachment
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.SignedPreKeyId
@@ -67,7 +68,7 @@ internal class FakeMessageRepository : MessageRepository {
     private val parentIds = mutableMapOf<MessageId, MutableList<MessageId>>()
 
     /** `message_attachments` columns as the DAG insert writes them (payload stays source of truth). */
-    private val attachments = mutableMapOf<MessageId, MutableList<DagPayload.Attachment>>()
+    private val attachments = mutableMapOf<MessageId, MutableList<MessageAttachment>>()
 
     /** Wired by tests exercising the removal-boundary render queries. */
     var roomRepository: FakeRoomRepository? = null
@@ -113,7 +114,7 @@ internal class FakeMessageRepository : MessageRepository {
             .map { it.key }
 
     /** Mirrors `selectFileAttachment`: the earliest message's attachment row, no payload decode. */
-    override suspend fun findFileAttachment(fileId: FileId): DagPayload.Attachment? =
+    override suspend fun findFileAttachment(fileId: FileId): MessageAttachment? =
         referencingMessages(fileId).firstNotNullOfOrNull { stored ->
             attachments[stored.payload.messageId]?.firstOrNull { it.fileId == fileId }
         }

@@ -5,6 +5,8 @@ import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.envelopes.SourceKind
+import org.yapyap.routing.router.PeerConnectionState
 import kotlin.time.Instant
 
 /** A call as every member sees it: participants merged per account, the earliest join first. */
@@ -45,16 +47,6 @@ public data class CallPeer(
     val streams: Map<SourceKind, RemoteStreamId>,
 )
 
-/** The direct connection that carries a peer's media. Never a reason the call itself fails (§12.4.8). */
-public enum class PeerConnectionState {
-    /** Not connected yet; the core keeps trying. */
-    CONNECTING,
-    CONNECTED,
-
-    /** Connecting timed out; the core keeps trying, and the GUI may show its network warning. */
-    FAILED,
-}
-
 /**
  * Audio levels in the current call, 0.0 (silence) to 1.0 (full scale), about 4× a second: [self] is our
  * microphone as captured, [peers] each peer device's received audio. What counts as speaking is the GUI's call.
@@ -79,16 +71,6 @@ public data class SelfCallState(
     val published: Map<SourceKind, LocalSourceId>,
     val watching: Map<AccountId, Set<SourceKind>>,
 )
-
-/** A media source a participant can send. */
-public enum class SourceKind {
-    MIC,
-    CAMERA,
-    SCREEN,
-
-    /** A screen share's sound: published after its [SCREEN] and gone with it, sent to whoever watches the screen. */
-    SCREEN_AUDIO,
-}
 
 public sealed interface PublishResult {
     public data object Published : PublishResult

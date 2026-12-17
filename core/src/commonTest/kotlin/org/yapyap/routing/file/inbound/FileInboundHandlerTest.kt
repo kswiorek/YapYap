@@ -14,6 +14,7 @@ import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.FileCancelReason
 import org.yapyap.protocol.envelopes.FileEnvelopeKind
 import org.yapyap.protocol.envelopes.FileHeader
+import org.yapyap.protocol.envelopes.FileManifest
 import org.yapyap.protocol.envelopes.FileSeal
 import org.yapyap.protocol.envelopes.PacketNackReason
 import org.yapyap.protocol.envelopes.TransferShape
@@ -63,7 +64,7 @@ class FileInboundHandlerTest {
         ports = ports,
         plaintext = plaintext ?: ScriptedPlaintext(describeImpl = { id ->
             if (id == fileId) {
-                org.yapyap.routing.file.port.FileManifest(
+                org.yapyap.protocol.envelopes.FileManifest(
                     fileId = fileId,
                     totalBytes = fileTotal,
                     blockSize = 1024 * 1024,
@@ -79,12 +80,14 @@ class FileInboundHandlerTest {
         totalBytes: Long = fileTotal,
         key: SealKey = SealKey(ByteArray(32) { it.toByte() }),
     ) = FileSeal(
-        fileId = fileId,
-        totalBytes = totalBytes,
-        blockSize = 1024 * 1024,
-        blockHashes = listOf(ByteArray(32) { 1 }),
-        fileName = "photo.jpg",
-        mimeType = "image/jpeg",
+        manifest = FileManifest(
+            fileId,
+            totalBytes,
+            1024 * 1024,
+            listOf(ByteArray(32) { 1 }),
+            "photo.jpg",
+            "image/jpeg"
+        ),
         key = key,
     )
 

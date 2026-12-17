@@ -42,29 +42,29 @@ internal class DefaultFileTransferService(
             origin.fileId to FileOrigin(origin.messageId, origin.roomId, origin.senderAccountId, origin.createdAt)
         }
         val stored = descriptors.stored()
-        val held = stored.mapTo(HashSet()) { it.fileId }
+        val held = stored.mapTo(HashSet()) { it.manifest.fileId }
         val fromDescriptors = stored.map { descriptor ->
             StoredFile(
-                fileId = descriptor.fileId,
-                fileName = descriptor.fileName,
-                mimeType = descriptor.mimeType,
-                totalBytes = descriptor.totalBytes,
+                fileId = descriptor.manifest.fileId,
+                fileName = descriptor.manifest.fileName,
+                mimeType = descriptor.manifest.mimeType,
+                totalBytes = descriptor.manifest.totalBytes,
                 storage = descriptor.storage,
                 createdAt = descriptor.createdAt,
-                origin = origins[descriptor.fileId],
-                state = state(descriptor.fileId, descriptor, receives.find(descriptor.fileId)),
+                origin = origins[descriptor.manifest.fileId],
+                state = state(descriptor.manifest.fileId, descriptor, receives.find(descriptor.manifest.fileId)),
             )
         }
-        val arriving = receives.active().filter { it.fileId !in held }.map { row ->
+        val arriving = receives.active().filter { it.manifest.fileId !in held }.map { row ->
             StoredFile(
-                fileId = row.fileId,
-                fileName = row.fileName,
-                mimeType = row.mimeType,
-                totalBytes = row.totalBytes,
+                fileId = row.manifest.fileId,
+                fileName = row.manifest.fileName,
+                mimeType = row.manifest.mimeType,
+                totalBytes = row.manifest.totalBytes,
                 storage = null,
                 createdAt = row.createdAt,
-                origin = origins[row.fileId],
-                state = state(row.fileId, null, row),
+                origin = origins[row.manifest.fileId],
+                state = state(row.manifest.fileId, null, row),
             )
         }
         return (fromDescriptors + arriving).sortedByDescending { it.createdAt }
@@ -88,7 +88,7 @@ internal class DefaultFileTransferService(
         if (receive != null && receive.status in ARRIVING) {
             return FileState.Receiving(
                 receivedBytes = receive.contiguousBytes,
-                totalBytes = receive.totalBytes,
+                totalBytes = receive.manifest.totalBytes,
                 stalled = receive.status == FileReceiveStatus.STALLED,
             )
         }

@@ -353,7 +353,7 @@ class FileSmallPushTwoRouterTest {
                     mimeType = "application/octet-stream",
                     keepCopy = true,
                 )
-                val fileId = descriptor.fileId
+                val fileId = descriptor.manifest.fileId
 
                 // The harness runs no orchestrator: Bob's ingest decision (≤ autoDownloadMaxBytes)
                 // creates the pull row the OFFER's admission asks for.
@@ -368,10 +368,10 @@ class FileSmallPushTwoRouterTest {
                     latest
                 }
                 val snapshot = assertNotNull(bobReceives.find(fileId), "receive must reach READY")
-                assertEquals(fileId, snapshot.fileId)
+                assertEquals(fileId, snapshot.manifest.fileId)
                 assertEquals(FileReceiveStatus.READY, snapshot.status)
-                assertEquals(descriptor.totalBytes, snapshot.totalBytes)
-                assertEquals(descriptor.totalBytes, snapshot.contiguousBytes)
+                assertEquals(descriptor.manifest.totalBytes, snapshot.manifest.totalBytes)
+                assertEquals(descriptor.manifest.totalBytes, snapshot.contiguousBytes)
 
                 // New wiring (R1.4): the router no longer collects the engine's ends flow.
                 // The orchestrator's coordinator calls endIncoming on READY; the test

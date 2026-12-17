@@ -179,14 +179,15 @@ impossible on their network.
   means two STUN servers saw different ports (this needs two STUN servers, as the defaults are). It runs on
   start, on every network change and every `reachabilityProbeInterval` (10 min), and the latest result is
   `WebRtcTransport.reachability` (null until the first probe ends).
-- **Router reach value** (`DirectReach`, `Presence.directReach`): the best kind of link the probe allows. A
+- **Router reach value** (`DirectLinkStatus`, `Presence.directLinkStatus`): the best kind of link the probe allows. A
   stable public mapping is `DIRECT`; else a relay is `RELAYED_ONLY`; else a symmetric NAT or host-only is
-  `DIRECT_RESTRICTED` (peers on the same network, or ones that are themselves open, still connect); no
+  `RESTRICTED` (peers on the same network, or ones that are themselves open, still connect); no
   candidate at all is `UNAVAILABLE`; not probed yet is `UNKNOWN`.
 - **Keeper readiness:** `webRtcLinkKeeper.ready = torReady && reach != UNAVAILABLE` (signaling rides Tor).
   `UNKNOWN` counts as ready: the probe only ever takes readiness away.
-- **Public status:** the orchestrator lifts the reach value to `Orchestrator.directLinkStatus`
-  (`DirectLinkStatus`: `UNKNOWN`, `DIRECT`, `RESTRICTED`, `RELAYED_ONLY`, `UNAVAILABLE`) beside
+- **Public status:** the orchestrator exposes the same value as `Orchestrator.directLinkStatus`
+  (`DirectLinkStatus`, a public type of `routing.router`: `UNKNOWN`, `DIRECT`, `RESTRICTED`, `RELAYED_ONLY`,
+  `UNAVAILABLE`) beside
   `transportStatus`. While Tor is online the GUI's transport banner warns on `UNAVAILABLE` (large files wait,
   since they only travel over direct links) and notes `RESTRICTED`.
 - **Flap backoff** (`LinkKeeper`, both transports): a link that drops after staying up for `stableLinkAfter`

@@ -44,6 +44,7 @@ import org.yapyap.orchestrator.store.MessageMark
 import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.orchestrator.store.MessageSearchQuery
 import org.yapyap.orchestrator.store.RoomRepository
+import org.yapyap.orchestrator.store.StoredMessage
 import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.DagPayloadType
@@ -55,6 +56,7 @@ import org.yapyap.protocol.envelopes.MAX_REACTION_KEY_BYTES
 import org.yapyap.protocol.envelopes.MAX_THREAD_NAME_BYTES
 import org.yapyap.protocol.envelopes.MAX_THREAD_NAME_CHARS
 import org.yapyap.protocol.envelopes.MarkOp
+import org.yapyap.protocol.envelopes.MessageAttachment
 import org.yapyap.routing.router.AccountPushReport
 import org.yapyap.routing.router.MessageCarrier
 import org.yapyap.routing.router.TypingIndicatorEvent
@@ -156,7 +158,7 @@ internal class DefaultMessagingService(
                 }
                 // Single displayability gate: payloads with no display item
                 // (control-plane events) stop here.
-                val item = result.payload.toDisplayItem() ?: return@collect
+                val item = MessageDisplayItem.of(result.payload) ?: return@collect
                 // Removal-boundary display policy (docs/room events.md §3), enforced
                 // in SQL: hidden rows never reach the window or the notification event.
                 if (!messageRepository.isRenderable(result.payload.roomId, result.payload.messageId)) return@collect
@@ -517,7 +519,7 @@ internal class DefaultMessagingService(
     private suspend fun sendText(
         roomId: RoomId,
         content: String,
-        wireAttachments: List<DagPayload.Attachment>,
+        wireAttachments: List<MessageAttachment>,
         links: TextLinks,
         localAccountId: AccountId,
     ): TextSend {
@@ -536,7 +538,7 @@ internal class DefaultMessagingService(
             return TextSend.Refused(SendRefusal.HistoryIncomplete)
         }
 
-        val item = checkNotNull(payload.toDisplayItem()) { "Text draft appended as non-displayable payload" }
+        val item = checkNotNull(MessageDisplayItem.of(payload)) { "Text draft appended as non-displayable payload" }
         notifyWindowsNewItem(IngestResult.Inserted(payload), item)
 
         val reports = pushToMembers(roomId, payload)
@@ -661,7 +663,7 @@ internal class DefaultMessagingService(
     }
 
     override suspend fun pinned(roomId: RoomId): List<MessageDisplayItem> =
-        markedItems(messageRepository.pinnedMessages(roomId).mapNotNull { it.payload.toDisplayItem() }, roomId)
+        markedItems(messageRepository.pinnedMessages(roomId).mapNotNull { MessageDisplayItem.of(it.payload) }, roomId)
 
     /** [messageId]'s payload unless it is unknown here or hidden by the room's render policy. */
     private suspend fun visiblePayload(messageId: MessageId): DagPayload? {
@@ -717,7 +719,7 @@ internal class DefaultMessagingService(
     override suspend fun getMessage(messageId: MessageId): MessageDisplayItem? {
         // Replies and thread roots point at any id, so the render policy applies here too.
         val payload = visiblePayload(messageId) ?: return null
-        val item = payload.toDisplayItem() ?: return null
+        val item = MessageDisplayItem.of(payload) ?: return null
         return markedItems(listOf(item), payload.roomId).single()
     }
 
@@ -731,15 +733,15 @@ internal class DefaultMessagingService(
         val rows = messageRepository.searchRenderable(
             query = query,
             roomId = roomId,
-            cursor = after?.let { MessageCursor(it.createdAt, it.messageId) },
+            cursor = after?.position,
             limit = limit,
         )
         val hits = rows.mapNotNull { stored ->
-            val item = stored.payload.toDisplayItem() as? MessageDisplayItem.Text ?: return@mapNotNull null
+            val item = MessageDisplayItem.of(stored.payload) as? MessageDisplayItem.Text ?: return@mapNotNull null
             MessageSearchHit(stored.payload.roomId, item)
         }
         // A full page may have more behind it; the cursor sits on the last row SQL returned, hit or not.
-        val next = rows.takeIf { it.size == limit }?.last()?.payload?.let { SearchCursor(it.createdAt, it.messageId) }
+        val next = rows.takeIf { it.size == limit }?.last()?.cursor?.let { SearchCursor(it.createdAt, it.messageId) }
         return MessageSearchPage(hits, next, SearchTerms.of(query))
     }
 
@@ -832,7 +834,7 @@ internal class DefaultMessagingService(
         // re-pull — no re-evaluation is needed here.
         for (row in messageRepository.renderableMessagesInRoom(roomId, scanLimit)) {
             val msg = row.payload
-            val item = msg.toDisplayItem() ?: continue
+            val item = MessageDisplayItem.of(msg) ?: continue
             return RoomPreview(
                 messageId = msg.messageId,
                 senderAccountId = msg.senderAccountId,
@@ -856,63 +858,6 @@ internal class DefaultMessagingService(
             membersPullOnly = reports.size - queued,
         )
     }
-
-    /**
-     * Single displayability decision point: maps a payload to its GUI display
-     * item, or null when the payload is not chat-transcript content
-     * (control-plane events). Exhaustive on purpose — a new payload type must
-     * be handled here explicitly.
-     */
-    private fun DagPayload.toDisplayItem(): MessageDisplayItem? =
-        when (this) {
-        is DagPayload.Text -> MessageDisplayItem.Text(
-            messageId = messageId,
-            accountId = senderAccountId,
-            timestamp = createdAt,
-            text = text,
-            attachments = attachments.map {
-                MessageAttachment(
-                    fileId = it.fileId,
-                    fileName = it.fileName,
-                    mimeType = it.mimeType,
-                    totalBytes = it.totalBytes,
-                    mediaSize = it.pixelSize?.let { size -> MediaSize(size.width, size.height) },
-                )
-            },
-            replyTo = replyTo,
-            threadRoot = threadRoot,
-            threadName = threadName,
-        )
-
-            // Only an unreadable TEXT is a placeholder in the transcript; any other opaque node is not content.
-            is DagPayload.Opaque -> if (payloadType == DagPayloadType.TEXT) {
-                MessageDisplayItem.Unreadable(
-                    messageId = messageId,
-                    accountId = senderAccountId,
-                    timestamp = createdAt,
-                )
-            } else {
-                null
-            }
-
-            // A call node is not a message: only a main chat shows it, through [toCallItem].
-            is DagPayload.Call -> null
-
-            // Marks are never transcript items; they are folded into their target's item later.
-            is DagPayload.Reaction, is DagPayload.Pin -> null
-
-        is DagPayload.GlobalEvent,
-        is DagPayload.RoomEvent -> null
-        }
-
-    private fun DagPayload.Call.toCallItem() = MessageDisplayItem.Call(
-        messageId = messageId,
-        accountId = senderAccountId,
-        timestamp = createdAt,
-        device = authorDeviceId,
-        change = change,
-        boundary = boundary,
-    )
 
     /** Re-reads [roomId]'s call log into its open main chat: call lines are not threaded. */
     private suspend fun refreshCallLog(roomId: RoomId) {
@@ -986,33 +931,33 @@ internal class DefaultMessagingService(
          * False, with the window untouched, when [anchor] is not a message of this window.
          */
         private suspend fun reload(anchor: MessageId?, pageSize: Int): Boolean {
-            val anchorPayload = anchor?.let { anchorPayloadOrNull(it) ?: return false }
+            val anchorMessage = anchor?.let { anchorMessageOrNull(it) ?: return false }
             val half = maxOf(pageSize / 2, 1)
             do {
                 val (gen, changes) = windowMutex.withLock { ++generation to liveChanges }
-                val older: List<DagPayload>
-                val newer: List<DagPayload>
+                val older: List<StoredMessage>
+                val newer: List<StoredMessage>
                 val hasMoreOlder: Boolean
                 val hasMoreNewer: Boolean
-                if (anchorPayload == null) {
+                if (anchorMessage == null) {
                     older = loadOlderPage(pageSize, cursor = null)
                     newer = emptyList()
                     hasMoreOlder = older.size >= pageSize
                     hasMoreNewer = false
                 } else {
-                    older = loadOlderPage(half, anchorPayload.cursor())
-                    newer = loadNewerPage(half, anchorPayload.cursor())
+                    older = loadOlderPage(half, anchorMessage.cursor)
+                    newer = loadNewerPage(half, anchorMessage.cursor)
                     hasMoreOlder = older.size >= half
                     hasMoreNewer = newer.size >= half
                 }
                 // Display order: oldest -> newest.
-                val payloads = older.asReversed() + listOfNotNull(anchorPayload) + newer
-                val items = buildItems(payloads)
+                val messages = older.asReversed() + listOfNotNull(anchorMessage) + newer
+                val items = buildItems(messages)
                 val stale = windowMutex.withLock {
                     if (gen != generation) return true
                     if (!hasMoreNewer && liveChanges != changes) return@withLock true
-                    oldestCursor = payloads.firstOrNull()?.cursor()
-                    newestCursor = payloads.lastOrNull()?.cursor()
+                    oldestCursor = messages.firstOrNull()?.cursor
+                    newestCursor = messages.lastOrNull()?.cursor
                     _hasMoreOlder.value = hasMoreOlder
                     _hasMoreNewer.value = hasMoreNewer
                     _displayItems.value = items
@@ -1022,12 +967,13 @@ internal class DefaultMessagingService(
             return true
         }
 
-        /** The anchor's payload when it is a displayed, renderable message of exactly this window, else null. */
-        private suspend fun anchorPayloadOrNull(anchor: MessageId): DagPayload? {
-            val payload = messageRepository.findById(anchor)?.payload ?: return null
+        /** The anchor when it is a displayed, renderable message of exactly this window, else null. */
+        private suspend fun anchorMessageOrNull(anchor: MessageId): StoredMessage? {
+            val stored = messageRepository.findById(anchor) ?: return null
+            val payload = stored.payload
             val inWindow = payload.roomId == roomId && (payload as? DagPayload.Text)?.threadRoot == key.threadRoot
-            val shown = payload.toDisplayItem() != null && messageRepository.isRenderable(roomId, anchor)
-            return payload.takeIf { inWindow && shown }
+            val shown = MessageDisplayItem.of(payload) != null && messageRepository.isRenderable(roomId, anchor)
+            return stored.takeIf { inWindow && shown }
         }
 
         override suspend fun jumpTo(anchor: MessageId?, pageSize: Int): Boolean = !closed && reload(anchor, pageSize)
@@ -1041,7 +987,7 @@ internal class DefaultMessagingService(
             val items = buildItems(page.asReversed())
             return windowMutex.withLock {
                 if (gen != generation) return@withLock 0
-                page.lastOrNull()?.let { oldestCursor = it.cursor() }
+                page.lastOrNull()?.let { oldestCursor = it.cursor }
                 _hasMoreOlder.value = page.size >= pageSize
                 _displayItems.value = items + _displayItems.value
                 page.size
@@ -1059,7 +1005,7 @@ internal class DefaultMessagingService(
                 val items = buildItems(page)
                 val again = windowMutex.withLock {
                     if (gen != generation) return loaded
-                    page.lastOrNull()?.let { newestCursor = it.cursor() }
+                    page.lastOrNull()?.let { newestCursor = it.cursor }
                     _displayItems.value += items
                     loaded += page.size
                     val atPresent = page.size < pageSize
@@ -1076,33 +1022,31 @@ internal class DefaultMessagingService(
          * The page strictly below [cursor] (or the latest page), newest first. The page is renderable-first
          * (docs/room events.md §3): hidden rows never leave the DB, so the cursor always sits on a rendered row.
          */
-        private suspend fun loadOlderPage(limit: Int, cursor: MessageCursor?): List<DagPayload> {
+        private suspend fun loadOlderPage(limit: Int, cursor: MessageCursor?): List<StoredMessage> {
             val rows = if (key.threadRoot == null) {
                 messageRepository.renderableMessagesInRoom(roomId, limit, cursor)
             } else {
                 messageRepository.renderableThreadMessages(roomId, key.threadRoot, limit, cursor)
             }
-            return rows.map { it.payload }
+            return rows
         }
 
         /** The page strictly above [cursor], oldest first. */
-        private suspend fun loadNewerPage(limit: Int, cursor: MessageCursor): List<DagPayload> {
+        private suspend fun loadNewerPage(limit: Int, cursor: MessageCursor): List<StoredMessage> {
             val rows = if (key.threadRoot == null) {
                 messageRepository.renderableMessagesInRoomAfter(roomId, limit, cursor)
             } else {
                 messageRepository.renderableThreadMessagesAfter(roomId, key.threadRoot, limit, cursor)
             }
-            return rows.map { it.payload }
+            return rows
         }
 
-        private fun DagPayload.cursor() = MessageCursor(createdAt = createdAt, messageId = messageId)
-
-        /** Display items (oldest -> newest) for [payloads], with their orphan gaps and thread summaries. */
-        private suspend fun buildItems(payloads: List<DagPayload>): List<MessageDisplayItem> {
-            if (payloads.isEmpty()) return emptyList()
+        /** Display items (oldest -> newest) for [messages], with their orphan gaps and thread summaries. */
+        private suspend fun buildItems(messages: List<StoredMessage>): List<MessageDisplayItem> {
+            if (messages.isEmpty()) return emptyList()
             val gapsByOrphanId = causalHoldRepository.findByRoom(roomId)
                 .groupBy(keySelector = { it.orphanedMessageId }, valueTransform = { it.missingPrevId })
-            return markedItems(buildDisplayList(payloads, gapsByOrphanId, threadSummaries()), roomId)
+            return markedItems(buildDisplayList(messages.map { it.payload }, gapsByOrphanId, threadSummaries()), roomId)
         }
 
         /**
@@ -1111,18 +1055,19 @@ internal class DefaultMessagingService(
          */
         suspend fun refreshCalls() {
             if (closed || key.threadRoot != null) return
-            val log = messageRepository.renderableCallNodes(roomId).map { it.toCallItem() }
+            val log = messageRepository.renderableCallNodes(roomId).map { MessageDisplayItem.Call.of(it) }
             windowMutex.withLock {
                 liveChanges++
                 _calls.value = log
                 val lower = oldestCursor
                 val upper = if (_hasMoreNewer.value) newestCursor else null
                 val lines = log.filter { line ->
-                    (lower == null || !line.isDisplayBefore(lower)) && (upper == null || !line.isDisplayAfter(upper))
+                    val position = cursorOf(line)
+                    (lower == null || position >= lower) && (upper == null || position <= upper)
                 }
                 // Stable sort: an orphan's gap shares its message's key and stays right before it.
                 _displayItems.value = (_displayItems.value.filterNot { it is MessageDisplayItem.Call } + lines)
-                    .sortedWith { x, y -> if (x.isDisplayAfter(y)) 1 else if (y.isDisplayAfter(x)) -1 else 0 }
+                    .sortedBy { cursorOf(it) }
             }
         }
 
@@ -1184,7 +1129,8 @@ internal class DefaultMessagingService(
                 liveChanges++
                 val current = _displayItems.value.toMutableList()
                 // Past the loaded range the message is read by loadNewer, not inserted here.
-                val beyondLoaded = _hasMoreNewer.value && current.lastOrNull()?.let { item.isDisplayAfter(it) } == true
+                val beyondLoaded =
+                    _hasMoreNewer.value && current.lastOrNull()?.let { cursorOf(item) > cursorOf(it) } == true
 
                 if (closedGapMissingPrevIds.isNotEmpty()) {
                     val closedSet = closedGapMissingPrevIds.toSet()
@@ -1206,7 +1152,7 @@ internal class DefaultMessagingService(
                 // Composite order (timestamp, messageId) matches the DB display-order index.
                 // messageId is the primary key, so the pair is unique among display items.
                 // An orphan's gap goes right before it: what's missing is its predecessor.
-                val insertIdx = current.indexOfFirst { it.isDisplayAfter(item) }
+                val insertIdx = current.indexOfFirst { cursorOf(it) > cursorOf(item) }
                 val toInsert = listOfNotNull(orphanGap, item)
                 when {
                     beyondLoaded -> Unit
@@ -1227,24 +1173,8 @@ internal class DefaultMessagingService(
             }
         }
 
-        /** Whether `this` sorts strictly before / after [cursor] in the composite display order. */
-        private fun MessageDisplayItem.isDisplayBefore(cursor: MessageCursor): Boolean =
-            if (timestamp != cursor.createdAt) timestamp < cursor.createdAt else messageId < cursor.messageId
-
-        private fun MessageDisplayItem.isDisplayAfter(cursor: MessageCursor): Boolean =
-            if (timestamp != cursor.createdAt) timestamp > cursor.createdAt else messageId > cursor.messageId
-
-        private fun MessageDisplayItem.withThread(summary: ThreadSummary?): MessageDisplayItem =
-            if (summary != null && this is MessageDisplayItem.Text) copy(thread = summary) else this
-
-        /**
-         * True if `this` is strictly newer than [other] per the composite display order
-         * `(createdAt, messageId)`.
-         */
-        private fun MessageDisplayItem.isDisplayAfter(other: MessageDisplayItem): Boolean {
-            if (timestamp != other.timestamp) return timestamp > other.timestamp
-            return messageId > other.messageId
-        }
+        /** [item]'s place in the composite display order `(createdAt, messageId)`. */
+        private fun cursorOf(item: MessageDisplayItem) = MessageCursor(item.timestamp, item.messageId)
 
         private fun buildDisplayList(
             messages: List<DagPayload>,
@@ -1254,9 +1184,11 @@ internal class DefaultMessagingService(
             val items = mutableListOf<MessageDisplayItem>()
             for (msg in messages) {
                 val item = if (msg is DagPayload.Call) {
-                    msg.toCallItem()
+                    MessageDisplayItem.Call.of(msg)
                 } else {
-                    msg.toDisplayItem()?.withThread(summaries[msg.messageId]) ?: continue
+                    val displayed = MessageDisplayItem.of(msg) ?: continue
+                    val summary = summaries[msg.messageId]
+                    if (summary != null && displayed is MessageDisplayItem.Text) displayed.copy(thread = summary) else displayed
                 }
                 // An orphan's gap goes right before it: what's missing is its predecessor.
                 val orphanedGap = gapsByOrphanId[msg.messageId]

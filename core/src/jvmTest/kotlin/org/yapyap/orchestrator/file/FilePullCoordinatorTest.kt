@@ -34,7 +34,9 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.FileManifest
 import org.yapyap.protocol.envelopes.MediaRef
+import org.yapyap.protocol.envelopes.MessageAttachment
 import org.yapyap.routing.file.port.FileCarrier
 import org.yapyap.routing.file.port.FileEvent
 import org.yapyap.testfixtures.FakeClock
@@ -159,8 +161,8 @@ class FilePullCoordinatorTest {
         messageId: MessageId,
         sender: AccountId,
         room: RoomId = roomId,
-        attachments: List<DagPayload.Attachment> = listOf(
-            DagPayload.Attachment(fileId, "img.jpg", "image/jpeg", 1_000L)
+        attachments: List<MessageAttachment> = listOf(
+            MessageAttachment(fileId, "img.jpg", "image/jpeg", 1_000L)
         ),
         createdAt: Instant = now,
     ) = DagPayload.Text(
@@ -206,10 +208,12 @@ class FilePullCoordinatorTest {
         h.messages.attachments[fileId] = listOf(mid)
         h.receives.upsert(
             FileReceiveRow(
-                fileId = fileId, status = FileReceiveStatus.READY, totalBytes = 1_000L,
-                contiguousBytes = 1_000L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
-                fileName = "img.jpg", mimeType = "image/jpeg", hashMismatches = 0,
-                createdAt = now, updatedAt = now,
+                manifest = FileManifest(fileId, 1_000L, 1024 * 1024, emptyList(), "img.jpg", "image/jpeg"),
+                status = FileReceiveStatus.READY,
+                contiguousBytes = 1_000L,
+                hashMismatches = 0,
+                createdAt = now,
+                updatedAt = now,
             )
         )
         h.coordinator.start(this)
@@ -227,7 +231,7 @@ class FilePullCoordinatorTest {
     fun largeAttachment_belowAutoDownload_triggersRequest() = runTest {
         val h = harness()
         val mid = MessageId(Uuid.random())
-        val big = DagPayload.Attachment(fileId, "big.bin", null, 100L * 1024 * 1024)
+        val big = MessageAttachment(fileId, "big.bin", null, 100L * 1024 * 1024)
         val payload = textMessage(mid, senderAccount).copy(attachments = listOf(big))
         h.messages.seed(payload)
         h.messages.attachments[fileId] = listOf(mid)
@@ -250,7 +254,7 @@ class FilePullCoordinatorTest {
     fun largeAttachment_aboveAutoDownload_leavesNoRowAndNoRequest() = runTest {
         val h = harness()
         val mid = MessageId(Uuid.random())
-        val huge = DagPayload.Attachment(fileId, "huge.bin", "application/octet-stream", 300L * 1024 * 1024)
+        val huge = MessageAttachment(fileId, "huge.bin", "application/octet-stream", 300L * 1024 * 1024)
         val payload = textMessage(mid, senderAccount).copy(attachments = listOf(huge))
         h.messages.seed(payload)
         h.messages.attachments[fileId] = listOf(mid)
@@ -348,10 +352,12 @@ class FilePullCoordinatorTest {
         val h = harness()
         h.receives.upsert(
             FileReceiveRow(
-                fileId = fileId, status = FileReceiveStatus.IN_FLIGHT, totalBytes = 100L * 1024 * 1024,
-                contiguousBytes = 100L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
-                fileName = "big.bin", mimeType = null, hashMismatches = 0,
-                createdAt = now, updatedAt = now - 601.seconds,
+                manifest = FileManifest(fileId, 100L * 1024 * 1024, 1024 * 1024, emptyList(), "big.bin", null),
+                status = FileReceiveStatus.IN_FLIGHT,
+                contiguousBytes = 100L,
+                hashMismatches = 0,
+                createdAt = now,
+                updatedAt = now - 601.seconds,
             )
         )
         h.coordinator.start(this)
@@ -370,9 +376,10 @@ class FilePullCoordinatorTest {
         val h = harness()
         h.receives.upsert(
             FileReceiveRow(
-                fileId = fileId, status = FileReceiveStatus.IN_FLIGHT, totalBytes = 1_000L,
-                contiguousBytes = 100L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
-                fileName = "img.jpg", mimeType = "image/jpeg", hashMismatches = 0,
+                manifest = FileManifest(fileId, 1_000L, 1024 * 1024, emptyList(), "img.jpg", "image/jpeg"),
+                status = FileReceiveStatus.IN_FLIGHT,
+                contiguousBytes = 100L,
+                hashMismatches = 0,
                 // Silent for longer than fileStallTimeout (10 min): the gap trigger fires.
                 createdAt = now - 11.minutes, updatedAt = now - 11.minutes,
             )
@@ -396,10 +403,12 @@ class FilePullCoordinatorTest {
         val h = harness()
         h.receives.upsert(
             FileReceiveRow(
-                fileId = fileId, status = FileReceiveStatus.IN_FLIGHT, totalBytes = 1_000L,
-                contiguousBytes = 100L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
-                fileName = "img.jpg", mimeType = "image/jpeg", hashMismatches = 0,
-                createdAt = now, updatedAt = now,
+                manifest = FileManifest(fileId, 1_000L, 1024 * 1024, emptyList(), "img.jpg", "image/jpeg"),
+                status = FileReceiveStatus.IN_FLIGHT,
+                contiguousBytes = 100L,
+                hashMismatches = 0,
+                createdAt = now,
+                updatedAt = now,
             )
         )
         h.coordinator.start(this)
@@ -415,10 +424,12 @@ class FilePullCoordinatorTest {
         val h = harness()
         h.receives.upsert(
             FileReceiveRow(
-                fileId = fileId, status = FileReceiveStatus.STALLED, totalBytes = 1_000L,
-                contiguousBytes = 100L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
-                fileName = "img.jpg", mimeType = "image/jpeg", hashMismatches = 1,
-                createdAt = now, updatedAt = now,
+                manifest = FileManifest(fileId, 1_000L, 1024 * 1024, emptyList(), "img.jpg", "image/jpeg"),
+                status = FileReceiveStatus.STALLED,
+                contiguousBytes = 100L,
+                hashMismatches = 1,
+                createdAt = now,
+                updatedAt = now,
             )
         )
         h.coordinator.start(this)
@@ -437,10 +448,12 @@ class FilePullCoordinatorTest {
         val h = harness()
         h.receives.upsert(
             FileReceiveRow(
-                fileId = fileId, status = FileReceiveStatus.STALLED, totalBytes = 1_000L,
-                contiguousBytes = 100L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
-                fileName = "img.jpg", mimeType = "image/jpeg", hashMismatches = 1,
-                createdAt = now, updatedAt = now,
+                manifest = FileManifest(fileId, 1_000L, 1024 * 1024, emptyList(), "img.jpg", "image/jpeg"),
+                status = FileReceiveStatus.STALLED,
+                contiguousBytes = 100L,
+                hashMismatches = 1,
+                createdAt = now,
+                updatedAt = now,
             )
         )
         h.pending.upsertPending(fileId, now)
@@ -462,10 +475,12 @@ class FilePullCoordinatorTest {
         val h = harness()
         h.receives.upsert(
             FileReceiveRow(
-                fileId = fileId, status = FileReceiveStatus.STALLED, totalBytes = 1_000L,
-                contiguousBytes = 100L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
-                fileName = "img.jpg", mimeType = "image/jpeg", hashMismatches = 1,
-                createdAt = now, updatedAt = now,
+                manifest = FileManifest(fileId, 1_000L, 1024 * 1024, emptyList(), "img.jpg", "image/jpeg"),
+                status = FileReceiveStatus.STALLED,
+                contiguousBytes = 100L,
+                hashMismatches = 1,
+                createdAt = now,
+                updatedAt = now,
             )
         )
         // Every holder declined: UNAVAILABLE is terminal until a new message or the user re-opens.
@@ -486,10 +501,12 @@ class FilePullCoordinatorTest {
         val h = harness()
         h.receives.upsert(
             FileReceiveRow(
-                fileId = fileId, status = FileReceiveStatus.IN_FLIGHT, totalBytes = 1_000L,
-                contiguousBytes = 100L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
-                fileName = "img.jpg", mimeType = "image/jpeg", hashMismatches = 0,
-                createdAt = now, updatedAt = now,
+                manifest = FileManifest(fileId, 1_000L, 1024 * 1024, emptyList(), "img.jpg", "image/jpeg"),
+                status = FileReceiveStatus.IN_FLIGHT,
+                contiguousBytes = 100L,
+                hashMismatches = 0,
+                createdAt = now,
+                updatedAt = now,
             )
         )
         h.pending.upsertPending(fileId, now)
@@ -514,10 +531,12 @@ class FilePullCoordinatorTest {
         // An OFFER accepted while running: IN_FLIGHT, and no chunk (so no Progress) ever arrives.
         h.receives.upsert(
             FileReceiveRow(
-                fileId = fileId, status = FileReceiveStatus.IN_FLIGHT, totalBytes = 1_000L,
-                contiguousBytes = 0L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
-                fileName = "img.jpg", mimeType = "image/jpeg", hashMismatches = 0,
-                createdAt = now, updatedAt = now,
+                manifest = FileManifest(fileId, 1_000L, 1024 * 1024, emptyList(), "img.jpg", "image/jpeg"),
+                status = FileReceiveStatus.IN_FLIGHT,
+                contiguousBytes = 0L,
+                hashMismatches = 0,
+                createdAt = now,
+                updatedAt = now,
             )
         )
         advanceTimeBy(61.seconds)
@@ -538,9 +557,10 @@ class FilePullCoordinatorTest {
         val h = harness()
         h.receives.upsert(
             FileReceiveRow(
-                fileId = fileId, status = FileReceiveStatus.IN_FLIGHT, totalBytes = 1_000L,
-                contiguousBytes = 100L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
-                fileName = "img.jpg", mimeType = "image/jpeg", hashMismatches = 0,
+                manifest = FileManifest(fileId, 1_000L, 1024 * 1024, emptyList(), "img.jpg", "image/jpeg"),
+                status = FileReceiveStatus.IN_FLIGHT,
+                contiguousBytes = 100L,
+                hashMismatches = 0,
                 // Last written long past the stall timeout: a check keyed on updatedAt would fire.
                 createdAt = now - 11.minutes, updatedAt = now - 11.minutes,
             )
@@ -565,10 +585,12 @@ class FilePullCoordinatorTest {
         val h = harness()
         h.receives.upsert(
             FileReceiveRow(
-                fileId = fileId, status = FileReceiveStatus.IN_FLIGHT, totalBytes = 10_000L,
-                contiguousBytes = 0L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
-                fileName = "img.jpg", mimeType = "image/jpeg", hashMismatches = 0,
-                createdAt = now, updatedAt = now,
+                manifest = FileManifest(fileId, 10_000L, 1024 * 1024, emptyList(), "img.jpg", "image/jpeg"),
+                status = FileReceiveStatus.IN_FLIGHT,
+                contiguousBytes = 0L,
+                hashMismatches = 0,
+                createdAt = now,
+                updatedAt = now,
             )
         )
         h.pending.upsertPending(fileId, now)
@@ -593,10 +615,12 @@ class FilePullCoordinatorTest {
         // Simulate a NO_SPACE row (as the engine records on a full volume).
         h.receives.upsert(
             FileReceiveRow(
-                fileId = fileId, status = FileReceiveStatus.NO_SPACE, totalBytes = 1_000L,
-                contiguousBytes = 0L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
-                fileName = "img.jpg", mimeType = "image/jpeg", hashMismatches = 0,
-                createdAt = now, updatedAt = now,
+                manifest = FileManifest(fileId, 1_000L, 1024 * 1024, emptyList(), "img.jpg", "image/jpeg"),
+                status = FileReceiveStatus.NO_SPACE,
+                contiguousBytes = 0L,
+                hashMismatches = 0,
+                createdAt = now,
+                updatedAt = now,
             )
         )
         h.coordinator.start(this)

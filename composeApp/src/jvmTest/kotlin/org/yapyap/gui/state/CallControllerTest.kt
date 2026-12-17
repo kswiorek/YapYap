@@ -17,8 +17,6 @@ import org.yapyap.gui.prefs.VoiceDetection
 import org.yapyap.gui.prefs.VoicePrefs
 import org.yapyap.gui.prefs.loudnessLevel
 import org.yapyap.gui.prefs.loudnessPosition
-import org.yapyap.gui.prefs.videoSettings
-import org.yapyap.gui.prefs.voiceGate
 import org.yapyap.media.AudioApp
 import org.yapyap.media.AudioAppId
 import org.yapyap.media.AudioOptions
@@ -42,16 +40,16 @@ import org.yapyap.orchestrator.runtime.call.CallPeer
 import org.yapyap.orchestrator.runtime.call.CallService
 import org.yapyap.orchestrator.runtime.call.CurrentCall
 import org.yapyap.orchestrator.runtime.call.JoinResult
-import org.yapyap.orchestrator.runtime.call.PeerConnectionState
 import org.yapyap.orchestrator.runtime.call.PublishResult
 import org.yapyap.orchestrator.runtime.call.RoomCall
 import org.yapyap.orchestrator.runtime.call.SelfCallState
-import org.yapyap.orchestrator.runtime.call.SourceKind
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.envelopes.SourceKind
+import org.yapyap.routing.router.PeerConnectionState
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith

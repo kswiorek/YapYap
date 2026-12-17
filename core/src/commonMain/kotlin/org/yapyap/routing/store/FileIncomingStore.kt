@@ -60,7 +60,7 @@ internal class DefaultFileIncomingStore(
             queries.insertFileIncomingSeal(
                 seal.sealId,
                 seal.origin,
-                seal.seal.fileId,
+                seal.seal.manifest.fileId,
                 seal.seal.encode(),
                 seal.expiresAt
             )

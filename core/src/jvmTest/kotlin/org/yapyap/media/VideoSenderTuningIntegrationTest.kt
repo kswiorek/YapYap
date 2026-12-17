@@ -7,9 +7,8 @@ import dev.onvoid.webrtc.media.audio.HeadlessAudioDeviceModule
 import dev.onvoid.webrtc.media.video.CustomVideoSource
 import dev.onvoid.webrtc.media.video.NativeI420Buffer
 import dev.onvoid.webrtc.media.video.VideoFrame
-import io.ktor.client.webrtc.WebRtcPeerConnection
-import io.ktor.client.webrtc.getNative
-import io.ktor.client.webrtc.media.JvmVideoTrack
+import io.ktor.client.webrtc.*
+import io.ktor.client.webrtc.media.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -32,7 +31,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
-import org.yapyap.protocol.envelopes.MediaRole
+import org.yapyap.protocol.envelopes.SourceKind
 import org.yapyap.transport.webrtc.backend.DefaultWebRtcBackend
 import org.yapyap.transport.webrtc.backend.WebRtcBackendConfig
 import org.yapyap.transport.webrtc.port.MediaTracks
@@ -282,7 +281,7 @@ private class VideoMesh(private val scope: CoroutineScope, private val peers: Li
  */
 private class SyntheticCamera(factory: PeerConnectionFactory) {
     private val source = CustomVideoSource()
-    private val nativeTrack = factory.createVideoTrack(MediaRole.CAMERA.trackId, source)
+    private val nativeTrack = factory.createVideoTrack(SourceKind.CAMERA.trackId, source)
     val track = JvmVideoTrack(nativeTrack, onDispose = {})
     private var pusher: Job? = null
 

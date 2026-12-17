@@ -201,7 +201,7 @@ needs 2 and 5; Phase 8 needs 3.
   `WindowInsets.safeDrawing` (system bars, cutout and the keyboard), so the app shrinks above the keyboard. A message
   list at its newest message stays there when it shrinks (`KeepEndOnResize`, `screens/shell/MessagePane.kt`).
 - `NotificationSink.notify(roomId, title, body, silent)`: Android posts one notification per room (tag = room id)
-  on the `messages` channel, and a tap sends an `OPEN_ROOM` intent that `openRoomFrom` turns into
+  on the `messages` channel, and a tap sends an `OPEN_ROOM` intent that `RoomIntents.open` turns into
   `YapSession.openRoom`; the shell opens `roomToOpen`. Android-only resources (notification icon, channel names) live
   in `composeApp/src/androidMain/res` (`org.yapyap.composeapp.R`).
 - `NetworkStateTracker` (in `transport/network/NetworkMonitor.kt`) is pure change detection; `PollingNetworkMonitor`
@@ -615,7 +615,8 @@ as notifications; tapping one opens its room; rotation keeps Tor up; after a reb
   desktop plays its own sound through `NotificationSound`); on Android `silent` makes the in-app sound switch work.
   `AndroidNotificationSink` posts one notification per room on the `messages` channel (importance high), replaced by
   the room's next message (tag = room id). A tap sends an `OPEN_ROOM` intent with the room in its data URI (so each
-  room keeps its own pending intent) and `NEW_TASK | CLEAR_TOP | SINGLE_TOP`; `openRoomFrom` ignores other intents and
+  room keeps its own pending intent) and `NEW_TASK | CLEAR_TOP | SINGLE_TOP`; `RoomIntents.open` ignores other intents
+  and
   ones replayed from recents. No calls channel yet: Phase 8 adds it with the ringing notification.
 - **`NodeService`** (`specialUse`, with the subtype property; a quiet ongoing notification on the `node` channel,
   importance low). `YapYapApplication` starts it when the node is Running and stops it when the node settles anywhere
@@ -1081,7 +1082,7 @@ enough for echo cancellation).
   service type and `CallDeclineReceiver`.
 - **Ringing (step 4).** While the window is not focused (the in-app dialog rings otherwise), a call-style
   notification on the `calls` channel (high importance, the ringtone, insistent) with a full-screen intent. Answer
-  opens the app and joins (`answerCallFrom`, `YapSession.answerCall`; the shell joins and opens the room), Decline
+  opens the app and joins (`CallIntents.answer`, `YapSession.answerCall`; the shell joins and opens the room), Decline
   declines in a broadcast without opening the app, a tap opens the room. No activity shows over the lock screen and
   Telecom's `ConnectionService` stays deferred: on a locked phone the system shows its call alert, and Answer asks to
   unlock first.

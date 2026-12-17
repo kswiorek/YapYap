@@ -22,6 +22,8 @@ import org.yapyap.orchestrator.boot.Vault
 import org.yapyap.orchestrator.boot.acquireDataDirLock
 import org.yapyap.orchestrator.boot.readDataDirLockHolder
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
+import org.yapyap.routing.router.DirectLinkStatus
+import org.yapyap.routing.router.LocalTransportStatus
 
 /**
  * The orchestrator's lifecycle: boot diagnosis, setup, start/stop, self-ban and reset. Every
@@ -40,7 +42,9 @@ internal class DefaultOrchestrator(
     private val _onboardingState = MutableStateFlow(OnboardingState.IDLE)
     override val onboardingState: StateFlow<OnboardingState> = _onboardingState.asStateFlow()
 
-    private val _transportStatus = MutableStateFlow<LocalTransportStatus>(INITIAL_TRANSPORT_STATUS)
+    /** Before the first start and after a wipe: nothing connected yet. */
+    private val notConnected: LocalTransportStatus = LocalTransportStatus.Connecting(progress = 0, problem = null)
+    private val _transportStatus = MutableStateFlow(notConnected)
     override val transportStatus: StateFlow<LocalTransportStatus> = _transportStatus.asStateFlow()
 
     private val _directLinkStatus = MutableStateFlow(DirectLinkStatus.UNKNOWN)
@@ -223,7 +227,7 @@ internal class DefaultOrchestrator(
         runCatching { dataDirLock?.close() }
         dataDirLock = null
         _onboardingState.value = OnboardingState.IDLE
-        _transportStatus.value = INITIAL_TRANSPORT_STATUS
+        _transportStatus.value = notConnected
         _directLinkStatus.value = DirectLinkStatus.UNKNOWN
         // Land in Stopped, not SetupRequired: the wiped vault is gone, and only start() can
         // reopen the directory (it recreates the schema and re-diagnoses into SetupRequired).

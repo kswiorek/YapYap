@@ -1,6 +1,7 @@
 package org.yapyap.routing.file.port
 
 import org.yapyap.protocol.FileId
+import org.yapyap.protocol.envelopes.FileManifest
 
 /**
  * Synchronous ingest port into the orchestrator's receive engine (design §8), declared by routing

@@ -24,6 +24,7 @@ import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.StatusDot
 import org.yapyap.gui.components.YapAvatar
 import org.yapyap.gui.components.YapIconButton
+import org.yapyap.gui.copy.AccountText
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.identity.AccountView
@@ -64,7 +65,7 @@ fun UserPanel(
                     overflow = TextOverflow.Ellipsis,
                 )
                 BasicText(
-                    availabilityText(local.availability.label),
+                    AccountText.availability(local.availability.label),
                     style = yapType.bodyXs.copy(color = colors.textMuted),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

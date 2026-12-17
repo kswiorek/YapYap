@@ -40,7 +40,7 @@ class SyncRetryProcessorTest {
     private val roomId = RoomId(Uuid.random())
     private val now = epochSeconds(10_000L)
 
-    private class Harness(
+    private inner class Harness(
         val stack: SyncRoutingStack,
         val pending: FakePendingSyncRepository,
         val attempts: InMemorySyncAttemptStore,
@@ -52,6 +52,18 @@ class SyncRetryProcessorTest {
             delay(millis)
             job.cancel()
             scope.cancel()
+        }
+
+        suspend fun pendingSync(): SyncId {
+            val syncId = SyncId(Uuid.random())
+            pending.insertSync(
+                syncId,
+                roomId,
+                targetMessageId = MessageId(Uuid.random()),
+                candidateAccounts = listOf(remoteAccount)
+            )
+            processor.start(syncId, firstAttemptAt = now)
+            return syncId
         }
     }
 
@@ -85,18 +97,6 @@ class SyncRetryProcessorTest {
             linkKeeper = stack.torLinkKeeper,
         )
         return Harness(stack, pending, attempts, processor)
-    }
-
-    private suspend fun Harness.pendingSync(): SyncId {
-        val syncId = SyncId(Uuid.random())
-        pending.insertSync(
-            syncId,
-            roomId,
-            targetMessageId = MessageId(Uuid.random()),
-            candidateAccounts = listOf(remoteAccount)
-        )
-        processor.start(syncId, firstAttemptAt = now)
-        return syncId
     }
 
     @Test

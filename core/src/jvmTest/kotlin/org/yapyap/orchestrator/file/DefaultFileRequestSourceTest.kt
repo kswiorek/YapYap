@@ -23,7 +23,9 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.FileManifest
 import org.yapyap.protocol.envelopes.MediaRef
+import org.yapyap.protocol.envelopes.MessageAttachment
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeLocalIdentity
 import org.yapyap.testfixtures.FakeMetadataRepository
@@ -103,8 +105,8 @@ class DefaultFileRequestSourceTest {
     private fun textMessage(
         messageId: MessageId,
         sender: AccountId,
-        attachments: List<DagPayload.Attachment> = listOf(
-            DagPayload.Attachment(
+        attachments: List<MessageAttachment> = listOf(
+            MessageAttachment(
                 fileId,
                 "img.jpg",
                 "image/jpeg",
@@ -133,10 +135,11 @@ class DefaultFileRequestSourceTest {
     private suspend fun upsertHeld(h: Harness, totalBytes: Long, fileId: FileId = this.fileId) {
         h.descriptors.upsert(
             FileDescriptor(
-                fileId = fileId, fileName = "img.jpg", mimeType = "image/jpeg",
-                totalBytes = totalBytes, blockSize = 1024 * 1024, blockHashes = emptyList(),
-                storage = FileStorage.COPY, source = FileSource.LocalPath(Path("/tmp/img.jpg")),
-                status = FileDescriptorStatus.HELD, createdAt = now,
+                manifest = FileManifest(fileId, totalBytes, 1024 * 1024, emptyList(), "img.jpg", "image/jpeg"),
+                storage = FileStorage.COPY,
+                source = FileSource.LocalPath(Path("/tmp/img.jpg")),
+                status = FileDescriptorStatus.HELD,
+                createdAt = now,
             )
         )
     }
@@ -146,7 +149,7 @@ class DefaultFileRequestSourceTest {
         val h = harness()
         assertNull(h.source.requestTotalBytes(fileId))
         val mid = MessageId(Uuid.random())
-        val big = DagPayload.Attachment(fileId, "big.bin", null, 100L * 1024 * 1024)
+        val big = MessageAttachment(fileId, "big.bin", null, 100L * 1024 * 1024)
         val payload = textMessage(mid, senderAccount).copy(attachments = listOf(big))
         h.messages.seed(payload)
         h.messages.attachments[fileId] = listOf(mid)
@@ -155,10 +158,12 @@ class DefaultFileRequestSourceTest {
         // The attachment's mirrored row wins over any receive row for the same file.
         h.receives.upsert(
             FileReceiveRow(
-                fileId = fileId, status = FileReceiveStatus.IN_FLIGHT, totalBytes = 7L,
-                contiguousBytes = 0L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
-                fileName = "img.jpg", mimeType = null, hashMismatches = 0,
-                createdAt = now, updatedAt = now,
+                manifest = FileManifest(fileId, 7L, 1024 * 1024, emptyList(), "img.jpg", null),
+                status = FileReceiveStatus.IN_FLIGHT,
+                contiguousBytes = 0L,
+                hashMismatches = 0,
+                createdAt = now,
+                updatedAt = now,
             )
         )
         assertEquals(100L * 1024 * 1024, h.source.requestTotalBytes(fileId))
@@ -167,10 +172,12 @@ class DefaultFileRequestSourceTest {
         val receiveOnly = FileId("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
         h.receives.upsert(
             FileReceiveRow(
-                fileId = receiveOnly, status = FileReceiveStatus.IN_FLIGHT, totalBytes = 42L,
-                contiguousBytes = 0L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
-                fileName = "only.bin", mimeType = null, hashMismatches = 0,
-                createdAt = now, updatedAt = now,
+                manifest = FileManifest(receiveOnly, 42L, 1024 * 1024, emptyList(), "only.bin", null),
+                status = FileReceiveStatus.IN_FLIGHT,
+                contiguousBytes = 0L,
+                hashMismatches = 0,
+                createdAt = now,
+                updatedAt = now,
             )
         )
         assertEquals(42L, h.source.requestTotalBytes(receiveOnly))
@@ -281,10 +288,12 @@ class DefaultFileRequestSourceTest {
         val h = harness()
         h.receives.upsert(
             FileReceiveRow(
-                fileId = fileId, status = FileReceiveStatus.IN_FLIGHT, totalBytes = 1_000L,
-                contiguousBytes = 100L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
-                fileName = "img.jpg", mimeType = null, hashMismatches = 0,
-                createdAt = now, updatedAt = now,
+                manifest = FileManifest(fileId, 1_000L, 1024 * 1024, emptyList(), "img.jpg", null),
+                status = FileReceiveStatus.IN_FLIGHT,
+                contiguousBytes = 100L,
+                hashMismatches = 0,
+                createdAt = now,
+                updatedAt = now,
             )
         )
         h.receives.stageChunks(

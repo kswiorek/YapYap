@@ -4,13 +4,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.orchestrator.BootProgress
-import org.yapyap.orchestrator.DirectLinkStatus
-import org.yapyap.orchestrator.LocalTransportStatus
 import org.yapyap.orchestrator.OnboardingState
 import org.yapyap.orchestrator.ResetReason
 import org.yapyap.orchestrator.onboarding.LocalSetup
 import org.yapyap.orchestrator.onboarding.LocalSetupPreparer
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
+import org.yapyap.routing.router.DirectLinkStatus
+import org.yapyap.routing.router.LocalTransportStatus
 
 /**
  * What the orchestrator's lifecycle needs from the composition root. The orchestrator

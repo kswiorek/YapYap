@@ -106,15 +106,6 @@ class DefaultRouterE2eeIntegrationTest {
         )
     }
 
-    private suspend fun E2eeTwoRouterFixture.use(block: suspend (E2eeTwoRouterFixture) -> Unit) {
-        try {
-            block(this)
-        } finally {
-            runCatching { aliceRouter.stop() }
-            runCatching { bobRouter.stop() }
-        }
-    }
-
     private suspend fun buildE2eeTwoRouterFixture(): E2eeTwoRouterFixture {
         val crypto = DefaultCryptoProvider()
         val alicePeer = buildTestPeerIdentity(crypto, "router-e2ee-alice")
@@ -165,6 +156,15 @@ class DefaultRouterE2eeIntegrationTest {
     ) {
         fun deliverAliceToBob(binaryEnvelope: org.yapyap.protocol.envelopes.BinaryEnvelope) {
             bobTor.tryEmitIncoming(TorIncomingEnvelope(aliceTor.advertisedEndpoint, binaryEnvelope))
+        }
+
+        suspend fun use(block: suspend (E2eeTwoRouterFixture) -> Unit) {
+            try {
+                block(this)
+            } finally {
+                runCatching { aliceRouter.stop() }
+                runCatching { bobRouter.stop() }
+            }
         }
     }
 }

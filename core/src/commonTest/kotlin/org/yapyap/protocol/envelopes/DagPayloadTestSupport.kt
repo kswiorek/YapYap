@@ -24,12 +24,6 @@ private fun DagPayload.headerBytes(inRoom: RoomId = roomId): ByteArray {
     return header.toByteArray()
 }
 
-/** The node's body bytes (body version 1), sliced out of its encoding. */
-internal fun DagPayload.bodyBytes(): ByteArray {
-    val unsigned = encodeForAuthorSigning()
-    return unsigned.copyOfRange(2 + headerBytes().size + BODY_VERSION_AND_LENGTH_BYTES, unsigned.size)
-}
-
 /**
  * The node's header around an arbitrary [bodyVersion] and [body], as a newer writer would produce it.
  * [bodyLength] defaults to the body's size; pass another value to build a lying length,
@@ -53,5 +47,3 @@ internal fun DagPayload.encodeNode(
     if (withSignature) out.writeNullableByteArray(authorSignature)
     return out.toByteArray()
 }
-
-private const val BODY_VERSION_AND_LENGTH_BYTES = 1 + 4

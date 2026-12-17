@@ -10,6 +10,7 @@ import org.yapyap.persistence.File_descriptors
 import org.yapyap.persistence.YapYapDatabase
 import org.yapyap.persistence.databaseDispatcher
 import org.yapyap.protocol.FileId
+import org.yapyap.protocol.envelopes.FileManifest
 
 internal fun encodeBlockHashes(hashes: List<ByteArray>): ByteArray {
     hashes.forEach { require(it.size == 32) { "block hash must be 32 bytes" } }
@@ -26,12 +27,7 @@ internal fun decodeBlockHashes(blob: ByteArray): List<ByteArray> {
 private const val PATH_KIND_PATH = "PATH"
 private const val PATH_KIND_CONTENT_URI = "CONTENT_URI"
 
-private fun FileSource.storedPath(): String = when (this) {
-    is FileSource.LocalPath -> path.toString()
-    is FileSource.ContentUri -> uri
-}
-
-private fun FileSource.storedKind(): String = when (this) {
+private fun storedKind(source: FileSource): String = when (source) {
     is FileSource.LocalPath -> PATH_KIND_PATH
     is FileSource.ContentUri -> PATH_KIND_CONTENT_URI
 }
@@ -88,19 +84,19 @@ internal class DefaultFileDescriptorStore(
 
     override suspend fun upsert(descriptor: FileDescriptor): Unit = withContext(dbDispatcher) {
         queries.insertFileDescriptor(
-            file_id = descriptor.fileId,
-            file_name = descriptor.fileName,
-            mime_type = descriptor.mimeType,
-            total_bytes = descriptor.totalBytes,
-            block_size = descriptor.blockSize.toLong(),
-            block_hashes = encodeBlockHashes(descriptor.blockHashes),
+            file_id = descriptor.manifest.fileId,
+            file_name = descriptor.manifest.fileName,
+            mime_type = descriptor.manifest.mimeType,
+            total_bytes = descriptor.manifest.totalBytes,
+            block_size = descriptor.manifest.blockSize.toLong(),
+            block_hashes = encodeBlockHashes(descriptor.manifest.blockHashes),
             storage = descriptor.storage,
-            path = descriptor.source.storedPath(),
-            path_kind = descriptor.source.storedKind(),
+            path = descriptor.source.location,
+            path_kind = storedKind(descriptor.source),
             status = descriptor.status,
             created_at = descriptor.createdAt,
         )
-        feed.tryEmit(descriptor.fileId)
+        feed.tryEmit(descriptor.manifest.fileId)
     }
 
     override suspend fun findById(fileId: FileId): FileDescriptor? = withContext(dbDispatcher) {
@@ -140,26 +136,28 @@ internal class DefaultFileDescriptorStore(
 
     override suspend fun markHeld(descriptor: FileDescriptor): Unit = withContext(dbDispatcher) {
         queries.updateFileDescriptorHeld(
-            file_name = descriptor.fileName,
-            mime_type = descriptor.mimeType,
-            total_bytes = descriptor.totalBytes,
-            block_size = descriptor.blockSize.toLong(),
-            block_hashes = encodeBlockHashes(descriptor.blockHashes),
+            file_name = descriptor.manifest.fileName,
+            mime_type = descriptor.manifest.mimeType,
+            total_bytes = descriptor.manifest.totalBytes,
+            block_size = descriptor.manifest.blockSize.toLong(),
+            block_hashes = encodeBlockHashes(descriptor.manifest.blockHashes),
             storage = descriptor.storage,
-            path = descriptor.source.storedPath(),
-            path_kind = descriptor.source.storedKind(),
-            file_id = descriptor.fileId,
+            path = descriptor.source.location,
+            path_kind = storedKind(descriptor.source),
+            file_id = descriptor.manifest.fileId,
         )
-        feed.tryEmit(descriptor.fileId)
+        feed.tryEmit(descriptor.manifest.fileId)
     }
 
     private fun File_descriptors.toDescriptor(): FileDescriptor = FileDescriptor(
-        fileId = file_id,
-        fileName = file_name,
-        mimeType = mime_type,
-        totalBytes = total_bytes,
-        blockSize = block_size.toInt(),
-        blockHashes = decodeBlockHashes(block_hashes),
+        manifest = FileManifest(
+            file_id,
+            total_bytes,
+            block_size.toInt(),
+            decodeBlockHashes(block_hashes),
+            file_name,
+            mime_type
+        ),
         storage = storage,
         source = fileSource(path, path_kind),
         status = status,

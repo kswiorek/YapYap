@@ -13,8 +13,8 @@ import org.yapyap.protocol.FileId
 import org.yapyap.protocol.RoleId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.SpaceId
-import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MediaRef
+import org.yapyap.protocol.envelopes.MediaSize
 import org.yapyap.protocol.envelopes.MetadataBounds
 import org.yapyap.protocol.envelopes.MetadataEntry
 import kotlin.uuid.Uuid
@@ -153,9 +153,9 @@ internal class DefaultMetadataRepository(
     }
 
     /** Both dimensions or neither: a row with one of them is corrupt. */
-    private fun pixelSizeOf(width: Long?, height: Long?): DagPayload.PixelSize? = when {
+    private fun pixelSizeOf(width: Long?, height: Long?): MediaSize? = when {
         width == null && height == null -> null
-        width != null && height != null -> DagPayload.PixelSize(width.toInt(), height.toInt())
+        width != null && height != null -> MediaSize(width.toInt(), height.toInt())
         else -> error("media_refs row has one pixel dimension and not the other")
     }
 }

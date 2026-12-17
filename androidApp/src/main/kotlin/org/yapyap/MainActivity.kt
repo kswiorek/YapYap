@@ -18,10 +18,10 @@ import androidx.compose.ui.tooling.preview.Preview
 import org.yapyap.gui.platform.DocumentRequests
 import org.yapyap.gui.platform.PermissionRequests
 import org.yapyap.gui.prefs.BackgroundMode
+import org.yapyap.gui.session.CallIntents
+import org.yapyap.gui.session.RoomIntents
+import org.yapyap.gui.session.ShareIntents
 import org.yapyap.gui.session.YapSession
-import org.yapyap.gui.session.answerCallFrom
-import org.yapyap.gui.session.openRoomFrom
-import org.yapyap.gui.session.receiveShare
 
 private const val BACKGROUND_PREFS = "background"
 private const val BATTERY_EXEMPTION_ASKED = "batteryExemptionAsked"
@@ -40,12 +40,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        DocumentRequests.register(this) { session.receiveShare(it) }
+        DocumentRequests.register(this) { ShareIntents.offer(session, it) }
         PermissionRequests.register(this)
         if (savedInstanceState == null) {
-            session.openRoomFrom(intent)
-            session.answerCallFrom(intent)
-            session.receiveShare(intent)
+            RoomIntents.open(session, intent)
+            CallIntents.answer(session, intent)
+            ShareIntents.receive(session, intent)
             askBackgroundPermissions()
         }
         setContent {
@@ -55,9 +55,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        session.openRoomFrom(intent)
-        session.answerCallFrom(intent)
-        session.receiveShare(intent)
+        RoomIntents.open(session, intent)
+        CallIntents.answer(session, intent)
+        ShareIntents.receive(session, intent)
     }
 
     override fun onResume() {

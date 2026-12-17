@@ -36,7 +36,7 @@ class UiPreferencesControllerTest {
         assertEquals(0, writes.size)
         advanceTimeBy(2.milliseconds)
         assertEquals(1, writes.size)
-        assertEquals(120, decodeUiPreferences(writes.single()).appearance.uiZoom)
+        assertEquals(120, UiPreferences.decode(writes.single()).appearance.uiZoom)
     }
 
     @Test

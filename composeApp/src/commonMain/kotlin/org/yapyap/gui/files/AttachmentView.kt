@@ -58,8 +58,8 @@ import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.file.FileSource
-import org.yapyap.orchestrator.runtime.message.MessageAttachment
 import org.yapyap.orchestrator.runtime.message.SearchTerms
+import org.yapyap.protocol.envelopes.MessageAttachment
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.attachment_cancel
 import yapyap.composeapp.generated.resources.attachment_download
@@ -155,7 +155,7 @@ private fun InlineMedia(
     val reserved = knownSize?.let { size ->
         boxed.size(reservedImageBox(size, density, InlineImageMaxWidth, InlineImageMaxHeight))
     } ?: boxed
-    val fallbackAspect = attachment.mediaSize?.aspect()
+    val fallbackAspect = attachment.mediaSize?.aspect
     val openFull = { startAt: Float ->
         val media = LightboxMedia(attachment.fileName, attachment.mimeType, attachment.totalBytes, source, kind, startAt)
         openLightbox(media)

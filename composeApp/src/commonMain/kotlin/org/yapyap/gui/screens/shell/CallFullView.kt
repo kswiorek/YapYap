@@ -47,7 +47,7 @@ import org.yapyap.gui.state.CallVideoKey
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
-import org.yapyap.orchestrator.runtime.call.SourceKind
+import org.yapyap.protocol.envelopes.SourceKind
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.call_share_stop_watching
 import yapyap.composeapp.generated.resources.call_share_waiting

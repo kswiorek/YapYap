@@ -1,6 +1,6 @@
 package org.yapyap.gui.media
 
-import org.yapyap.orchestrator.runtime.message.MediaSize
+import org.yapyap.protocol.envelopes.MediaSize
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull

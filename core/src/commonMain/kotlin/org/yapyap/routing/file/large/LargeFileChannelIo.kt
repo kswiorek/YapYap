@@ -7,7 +7,7 @@ import org.yapyap.logging.guarded
 import org.yapyap.protocol.LargeFileAbortReason
 import org.yapyap.protocol.LargeFileDeclineReason
 import org.yapyap.protocol.LargeFileFrame
-import org.yapyap.routing.file.port.FileManifest
+import org.yapyap.protocol.envelopes.FileManifest
 import org.yapyap.transport.webrtc.transport.WebRtcTransport
 import org.yapyap.transport.webrtc.types.FileChannelId
 

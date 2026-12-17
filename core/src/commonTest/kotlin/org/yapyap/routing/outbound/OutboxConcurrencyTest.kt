@@ -79,13 +79,18 @@ class OutboxConcurrencyTest {
         }
     }
 
-    private class Harness(
+    private inner class Harness(
         val tor: RecordingTorTransport,
         val outbox: CountingOutbox,
         val clock: FakeClock,
         val processor: OutboxProcessor,
         val slowGate: CompletableDeferred<Unit>,
-    )
+    ) {
+        suspend fun enqueue(target: PeerId, targetEndpoint: TorEndpoint? = null) =
+            processor.enqueueAndWake(envelope(target), clock.now(), targetEndpoint = targetEndpoint)
+
+        fun sendsTo(endpoint: TorEndpoint) = tor.sends.count { it.first == endpoint }
+    }
 
     private suspend fun TestScope.harness(
         online: (PeerId) -> Boolean = { true },
@@ -159,11 +164,6 @@ class OutboxConcurrencyTest {
         content = ByteArray(0),
         signature = ByteArray(BinaryEnvelope.SIGNATURE_BYTES),
     )
-
-    private suspend fun Harness.enqueue(target: PeerId, targetEndpoint: TorEndpoint? = null) =
-        processor.enqueueAndWake(envelope(target), clock.now(), targetEndpoint = targetEndpoint)
-
-    private fun Harness.sendsTo(endpoint: TorEndpoint) = tor.sends.count { it.first == endpoint }
 
     @Test
     fun slowSend_doesNotDelayEntriesQueuedBehindIt() = runTest {

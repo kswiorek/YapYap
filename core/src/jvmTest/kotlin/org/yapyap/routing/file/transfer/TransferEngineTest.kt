@@ -10,14 +10,8 @@ import org.yapyap.protocol.TransferId
 import org.yapyap.protocol.envelopes.FileCancelReason
 import org.yapyap.protocol.envelopes.FileHeader
 import org.yapyap.protocol.envelopes.PacketNackReason
-import org.yapyap.routing.file.ackOffer
-import org.yapyap.routing.file.allTransfers
-import org.yapyap.routing.file.awaitOffers
-import org.yapyap.routing.file.awaitStatus
-import org.yapyap.routing.file.chunkIndices
 import org.yapyap.routing.file.fixtureAccount
 import org.yapyap.routing.file.fixtureFileId
-import org.yapyap.routing.file.offerPacketOf
 import org.yapyap.routing.file.onOutcome
 import org.yapyap.routing.file.peerA
 import org.yapyap.routing.file.peerB
@@ -26,8 +20,6 @@ import org.yapyap.routing.file.port.FileFailureReason
 import org.yapyap.routing.file.relay1
 import org.yapyap.routing.file.relay2
 import org.yapyap.routing.file.sealTransferHarness
-import org.yapyap.routing.file.sent
-import org.yapyap.routing.file.transfersFor
 import org.yapyap.routing.policy.RelaySelectionPolicy
 import org.yapyap.routing.router.OutboxOutcome
 import org.yapyap.routing.store.FileTransferStatus

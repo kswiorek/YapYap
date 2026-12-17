@@ -100,13 +100,13 @@ internal sealed interface CallInbound {
     ) : CallInbound
 }
 
-/** How the direct session to a device in a call stands, for its media. */
-internal enum class CallConnection {
-    /** No session yet, or one being set up. */
+/** The direct connection that carries a peer's media. Never a reason the call itself fails (§12.4.8). */
+public enum class PeerConnectionState {
+    /** Not connected yet (no session, or one being set up); the core keeps trying. */
     CONNECTING,
     CONNECTED,
 
-    /** Opening a session timed out; the router keeps trying, and a connect clears it. */
+    /** Connecting timed out; the core keeps trying, and a connect clears it. The GUI may show its network warning. */
     FAILED,
 }
 
@@ -251,18 +251,25 @@ internal interface DeviceDirectory {
 
     /** The endpoint the device declared (chain AddDevice or intro), or null when the device is unknown. */
     suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint?
-}
 
-/**
- * Relay admission (docs/envelope-redesign.md §3.2): a device we know, whose own status and whose
- * account's status are both not BANNED. A relay stores only what such an origin sent it, for such
- * a final target.
- */
-internal suspend fun DeviceDirectory.isKnownNonBanned(device: PeerId): Boolean {
-    val deviceStatus = getDeviceStatus(device) ?: return false
-    if (deviceStatus == IdentityStatus.BANNED) return false
-    val account = getAccountIdForDevice(device) ?: return true
-    return getAccountStatus(account) != IdentityStatus.BANNED
+    /**
+     * Relay admission (docs/envelope-redesign.md §3.2): a device we know, whose own status and whose
+     * account's status are both not BANNED. A relay stores only what such an origin sent it, for such
+     * a final target.
+     */
+    suspend fun isKnownNonBanned(device: PeerId): Boolean {
+        val deviceStatus = getDeviceStatus(device) ?: return false
+        if (deviceStatus == IdentityStatus.BANNED) return false
+        val account = getAccountIdForDevice(device) ?: return true
+        return getAccountStatus(account) != IdentityStatus.BANNED
+    }
+
+    /** A device with an account, itself ACTIVE (not removed or revoked), whose account is not BANNED. */
+    suspend fun isActive(device: PeerId): Boolean {
+        val account = getAccountIdForDevice(device) ?: return false
+        if (getDeviceStatus(device) != IdentityStatus.ACTIVE) return false
+        return getAccountStatus(account) != IdentityStatus.BANNED
+    }
 }
 
 /** Where devices can be reached: the router's own state about peers (it is the only writer). */

@@ -43,6 +43,7 @@ import org.yapyap.gui.components.ScrimOverlay
 import org.yapyap.gui.components.YapAvatarImage
 import org.yapyap.gui.components.YapDialogCard
 import org.yapyap.gui.components.YapIconButton
+import org.yapyap.gui.copy.AccountText
 import org.yapyap.gui.media.LightboxMedia
 import org.yapyap.gui.media.LocalOpenLightbox
 import org.yapyap.gui.media.LocalYapImageLoader
@@ -207,7 +208,7 @@ fun ProfileDetails(account: AccountView, modifier: Modifier = Modifier, trailing
             )
         }
         BasicText(
-            availabilityText(account.availability.label),
+            AccountText.availability(account.availability.label),
             style = yapType.bodySm.copy(color = colors.textDefault),
             modifier = Modifier.padding(top = 2.dp),
         )

@@ -71,7 +71,7 @@ class EmbedPreviews(
     private val resolved = LinkedHashMap<String, Sidecar>()
 
     /** [url]'s preview when this session already holds a current one; null when it must be read. */
-    fun cached(url: String): EmbedPreview? = resolved[url]?.takeUnless { it.isStale() }?.preview
+    fun cached(url: String): EmbedPreview? = resolved[url]?.takeUnless(::isStale)?.preview
 
     private fun keepResolved(url: String, sidecar: Sidecar) {
         resolved.remove(url)
@@ -83,7 +83,7 @@ class EmbedPreviews(
     suspend fun preview(url: String): EmbedPreview {
         cached(url)?.let { return it }
         val stored = readSidecar(sidecarPath(url))
-        if (stored != null && !stored.isStale()) {
+        if (stored != null && !isStale(stored)) {
             keepResolved(url, stored)
             return stored.preview
         }
@@ -168,8 +168,8 @@ class EmbedPreviews(
     }
 
     /** A failure is retried after an hour; a page stored before [PagePreview.playerCard] existed is read again once. */
-    private fun Sidecar.isStale(): Boolean = when (preview) {
-        EmbedPreview.None -> clock.now() - Instant.fromEpochMilliseconds(storedAtMillis) >= failureRetryAfter
+    private fun isStale(sidecar: Sidecar): Boolean = when (val preview = sidecar.preview) {
+        EmbedPreview.None -> clock.now() - Instant.fromEpochMilliseconds(sidecar.storedAtMillis) >= failureRetryAfter
         is EmbedPreview.Page -> preview.page.playerCard == null
         is EmbedPreview.Image -> false
     }

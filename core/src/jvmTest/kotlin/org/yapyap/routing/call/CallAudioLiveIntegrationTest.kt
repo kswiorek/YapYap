@@ -45,7 +45,6 @@ import org.yapyap.orchestrator.runtime.call.JoinResult
 import org.yapyap.orchestrator.runtime.call.LocalCallState
 import org.yapyap.orchestrator.runtime.call.PublishRefusal
 import org.yapyap.orchestrator.runtime.call.PublishResult
-import org.yapyap.orchestrator.runtime.call.SourceKind
 import org.yapyap.orchestrator.space.SpaceViewReader
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.LocalSourceId
@@ -54,7 +53,7 @@ import org.yapyap.protocol.RemoteStreamId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.TorEndpoint
-import org.yapyap.protocol.envelopes.MediaRole
+import org.yapyap.protocol.envelopes.SourceKind
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SigningPublicKey
@@ -72,7 +71,7 @@ import org.yapyap.routing.router.InMemoryFileSealStore
 import org.yapyap.routing.router.InMemoryFileTransferStore
 import org.yapyap.routing.router.InMemoryPacketDeduplicator
 import org.yapyap.routing.router.InMemorySyncAttemptStore
-import org.yapyap.routing.router.LocalLinkStatus
+import org.yapyap.routing.router.LocalTransportStatus
 import org.yapyap.routing.router.PassthroughFakeEnvelopeProtectionService
 import org.yapyap.routing.router.RefusingFilePorts
 import org.yapyap.routing.router.RouterConfig
@@ -148,7 +147,7 @@ class CallAudioLiveIntegrationTest {
                 )
                 println("CallAudioLiveIntegrationTest: alice's mic reached bob after ${pair.bobJoinedAt.elapsedNow()}")
                 // Both sides send audio, so a receiver's own transceiver may take the m-line: the role still arrives.
-                assertEquals(MediaRole.MIC.trackId, micAtBob.trackId, "bob reads alice's track id from the SDP")
+                assertEquals(SourceKind.MIC.trackId, micAtBob.trackId, "bob reads alice's track id from the SDP")
                 val bobReceivesAlice = assertNotNull(bobNode.media.remoteTrack(micAtBob.stream))
                 // Enabling runs on the media queue, after the call service sees the stream.
                 awaitTrue(
@@ -160,7 +159,7 @@ class CallAudioLiveIntegrationTest {
                     withTimeoutOrNull(60.seconds) { aliceEvents.awaitMicFrom(BOB_DEVICE) },
                     "alice received no microphone from bob within 60 s",
                 )
-                assertEquals(MediaRole.MIC.trackId, micAtAlice.trackId, "alice reads bob's track id from the SDP")
+                assertEquals(SourceKind.MIC.trackId, micAtAlice.trackId, "alice reads bob's track id from the SDP")
                 val aliceReceivesBob = assertNotNull(aliceNode.media.remoteTrack(micAtAlice.stream))
                 awaitTrue(
                     "alice's track from bob enabled while alice is in the call",
@@ -206,7 +205,7 @@ class CallAudioLiveIntegrationTest {
             try {
                 // Step 2: alice publishes a synthetic camera, pushing moving frames until it is unpublished.
                 val source = CustomVideoSource()
-                val cameraLocal = addSyntheticVideo(aliceNode, MediaRole.CAMERA.trackId, source)
+                val cameraLocal = addSyntheticVideo(aliceNode, SourceKind.CAMERA.trackId, source)
                 pushing = frameScope.launch { pushMovingFrames(source) }
 
                 // Step 3: publishing the open camera is accepted.
@@ -216,11 +215,11 @@ class CallAudioLiveIntegrationTest {
                 bobNode.service.watch(ALICE_ACCOUNT, SourceKind.CAMERA)
                 val cameraAtBob = assertNotNull(
                     withTimeoutOrNull(60.seconds) {
-                        pair.bobEvents.awaitVideoFrom(ALICE_DEVICE, MediaRole.CAMERA.trackId)
+                        pair.bobEvents.awaitVideoFrom(ALICE_DEVICE, SourceKind.CAMERA.trackId)
                     },
                     "bob received no camera from alice within 60 s",
                 )
-                assertEquals(MediaRole.CAMERA.trackId, cameraAtBob.trackId, "bob reads alice's camera track id")
+                assertEquals(SourceKind.CAMERA.trackId, cameraAtBob.trackId, "bob reads alice's camera track id")
                 val bobCamera = assertNotNull(bobNode.media.remoteTrack(cameraAtBob.stream))
                 awaitTrue("alice's camera listed for bob's call", 10.seconds) {
                     bobNode.service.current.value?.peers?.any {
@@ -283,7 +282,7 @@ class CallAudioLiveIntegrationTest {
             try {
                 // Step 2: alice shares a synthetic screen, pushing moving frames until it is unpublished.
                 val source = CustomVideoSource()
-                val screenLocal = addSyntheticVideo(aliceNode, MediaRole.SCREEN.trackId, source)
+                val screenLocal = addSyntheticVideo(aliceNode, SourceKind.SCREEN.trackId, source)
                 pushing = frameScope.launch { pushMovingFrames(source) }
 
                 // Step 3: publishing the open screen is accepted, and bob sees it streaming (not a camera).
@@ -301,7 +300,7 @@ class CallAudioLiveIntegrationTest {
                 bobNode.service.watch(ALICE_ACCOUNT, SourceKind.SCREEN)
                 val screenAtBob = assertNotNull(
                     withTimeoutOrNull(60.seconds) {
-                        pair.bobEvents.awaitVideoFrom(ALICE_DEVICE, MediaRole.SCREEN.trackId)
+                        pair.bobEvents.awaitVideoFrom(ALICE_DEVICE, SourceKind.SCREEN.trackId)
                     },
                     "bob received no screen from alice within 60 s",
                 )
@@ -350,7 +349,7 @@ class CallAudioLiveIntegrationTest {
 
                 // Step 9: a new share reaches bob, still a screen: it takes the old sender over, keeping the role.
                 val secondSource = CustomVideoSource()
-                val secondLocal = addSyntheticVideo(aliceNode, MediaRole.SCREEN.trackId, secondSource)
+                val secondLocal = addSyntheticVideo(aliceNode, SourceKind.SCREEN.trackId, secondSource)
                 pushing = frameScope.launch { pushMovingFrames(secondSource) }
                 assertEquals(PublishResult.Published, aliceNode.service.publish(SourceKind.SCREEN, secondLocal))
                 awaitTrue("alice's second screen listed for bob's call", 30.seconds) {
@@ -387,10 +386,10 @@ class CallAudioLiveIntegrationTest {
             try {
                 // Step 2: alice shares a synthetic screen with a synthetic tone as its sound.
                 val screen = CustomVideoSource()
-                val screenLocal = addSyntheticVideo(aliceNode, MediaRole.SCREEN.trackId, screen)
+                val screenLocal = addSyntheticVideo(aliceNode, SourceKind.SCREEN.trackId, screen)
                 pushing += pushScope.launch { pushMovingFrames(screen) }
                 val sound = CustomAudioSource()
-                val soundLocal = addSyntheticAudio(aliceNode, MediaRole.SCREEN_AUDIO.trackId, sound)
+                val soundLocal = addSyntheticAudio(aliceNode, SourceKind.SCREEN_AUDIO.trackId, sound)
                 pushing += pushScope.launch { pushTone(sound) }
 
                 // Step 3: the sound is refused before its screen, and published with it.
@@ -408,7 +407,7 @@ class CallAudioLiveIntegrationTest {
                         pair.bobEvents.awaitStreamFrom(
                             ALICE_DEVICE,
                             WebRtcMediaKind.AUDIO,
-                            MediaRole.SCREEN_AUDIO.trackId
+                            SourceKind.SCREEN_AUDIO.trackId
                         )
                     },
                     "bob received no screen sound from alice within 60 s",
@@ -495,8 +494,8 @@ class CallAudioLiveIntegrationTest {
             bobNode.service.start(serviceScope)
             bobNode.router.start()
             aliceNode.router.start()
-            aliceNode.router.presence.localLinkStatus.first { it == LocalLinkStatus.Online }
-            bobNode.router.presence.localLinkStatus.first { it == LocalLinkStatus.Online }
+            aliceNode.router.presence.localTransportStatus.first { it == LocalTransportStatus.Online }
+            bobNode.router.presence.localTransportStatus.first { it == LocalTransportStatus.Online }
 
             aliceNode.torMap[BOB_DEVICE] = bobNode.identity.resolveTorEndpointForDevice(BOB_DEVICE)!!
             bobNode.torMap[ALICE_DEVICE] = aliceNode.identity.resolveTorEndpointForDevice(ALICE_DEVICE)!!
@@ -703,6 +702,20 @@ private class Node(
         runCatching { media.stop() }
         runCatching { deleteRecursively(torDir) }
     }
+
+    /** The packets this node received of [stream] from [peer], as the transport counts them now; 0 before any. */
+    suspend fun packetsReceived(peer: PeerId, stream: RemoteStreamId): Long =
+        webRtc.stats(peer)?.inbound?.firstOrNull { it.stream == stream }?.packetsReceived ?: 0
+
+    /** This node's view of [account] in [room]'s call, or null when it is not listed there. */
+    fun participant(room: RoomId, account: AccountId): CallParticipant? =
+        service.calls.value[room]?.participants?.firstOrNull { it.account == account }
+
+    /** Sends this node's video packets to [peer] as the transport counts them now, summed over every video sender. */
+    suspend fun videoPacketsSent(peer: PeerId): Long {
+        val stats = assertNotNull(webRtc.stats(peer), "no transport stats toward $peer")
+        return stats.outbound.filter { it.kind == WebRtcMediaKind.VIDEO }.sumOf { it.packetsSent }
+    }
 }
 
 /**
@@ -772,10 +785,6 @@ private suspend fun Channel<WebRtcRemoteStreamEvent>.awaitStreamFrom(
     }
 }
 
-/** The packets this node received of [stream] from [peer], as the transport counts them now; 0 before any. */
-private suspend fun Node.packetsReceived(peer: PeerId, stream: RemoteStreamId): Long =
-    webRtc.stats(peer)?.inbound?.firstOrNull { it.stream == stream }?.packetsReceived ?: 0
-
 /** Adds [source] to [node]'s media as an audio track named [trackId]; the track is disposed with the source. */
 private fun addSyntheticAudio(node: Node, trackId: String, source: CustomAudioSource): LocalSourceId {
     val track = node.native.factory.createAudioTrack(trackId, source)
@@ -806,10 +815,6 @@ private suspend fun pushTone(source: CustomAudioSource) {
 
 private const val TONE_FRAMES = 480
 
-/** This node's view of [account] in [room]'s call, or null when it is not listed there. */
-private fun Node.participant(room: RoomId, account: AccountId): CallParticipant? =
-    service.calls.value[room]?.participants?.firstOrNull { it.account == account }
-
 /** Adds [source] to [node]'s media as a video track named [trackId]; the track is disposed with the source. */
 private fun addSyntheticVideo(node: Node, trackId: String, source: CustomVideoSource): LocalSourceId {
     val track = node.native.factory.createVideoTrack(trackId, source)
@@ -837,12 +842,6 @@ private fun countFrames(media: DefaultMedia, stream: RemoteStreamId): AtomicInte
         "no video behind $stream",
     )
     return frames
-}
-
-/** Sends this node's video packets to [peer] as the transport counts them now, summed over every video sender. */
-private suspend fun Node.videoPacketsSent(peer: PeerId): Long {
-    val stats = assertNotNull(webRtc.stats(peer), "no transport stats toward $peer")
-    return stats.outbound.filter { it.kind == WebRtcMediaKind.VIDEO }.sumOf { it.packetsSent }
 }
 
 private const val CAMERA_WIDTH = 320

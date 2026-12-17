@@ -28,7 +28,7 @@ class UiPreferencesController(
     private val debounce: Duration = 250.milliseconds,
 ) {
     private val _prefs = MutableStateFlow(
-        readFile()?.let { decodeUiPreferences(it) } ?: UiPreferences.DEFAULT,
+        readFile()?.let { UiPreferences.decode(it) } ?: UiPreferences.DEFAULT,
     )
     val prefs: StateFlow<UiPreferences> = _prefs.asStateFlow()
 

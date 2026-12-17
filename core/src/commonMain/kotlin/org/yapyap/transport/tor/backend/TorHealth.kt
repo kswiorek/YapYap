@@ -30,6 +30,31 @@ internal sealed interface TorHealth {
      * only the monitor reporting the network back does.
      */
     data object NoNetwork : TorHealth
+
+    /**
+     * Next health after a `BOOTSTRAP` status event. A NOTICE at the same progress
+     * keeps an already-reported problem (Tor interleaves both); only progress clears it.
+     */
+    fun afterBootstrapEvent(event: TorStatusEvent): TorHealth {
+        if (event.action != "BOOTSTRAP" || this == NoNetwork) return this
+        val progress = event.args["PROGRESS"]?.toIntOrNull() ?: return this
+        if (progress >= 100) return if (this == NetworkDown) this else Ready
+        val previous = this as? Bootstrapping
+        val problem = event.bootstrapProblem
+            ?: previous?.problem?.takeIf { previous.progress == progress }
+        return Bootstrapping(progress, problem)
+    }
+
+    /**
+     * Next health after a `NETWORK_LIVENESS` event. Only meaningful once
+     * bootstrapped: during bootstrap the [Bootstrapping.problem] already
+     * says why Tor can't reach the network.
+     */
+    fun afterLiveness(up: Boolean): TorHealth = when {
+        !up && this == Ready -> NetworkDown
+        up && this == NetworkDown -> Ready
+        else -> this
+    }
 }
 
 /**
@@ -52,7 +77,19 @@ internal data class TorStatusEvent(
     val severity: String,
     val action: String,
     val args: Map<String, String>,
-)
+) {
+    /** Tor's explanation of a stalled bootstrap, when this is a `WARN BOOTSTRAP` event. */
+    val bootstrapProblem: TorBootstrapProblem?
+        get() {
+            if (action != "BOOTSTRAP" || severity != "WARN") return null
+            return TorBootstrapProblem(
+                reason = args["REASON"] ?: "UNKNOWN",
+                warning = args["WARNING"],
+                count = args["COUNT"]?.toIntOrNull(),
+                hostAddr = args["HOSTADDR"],
+            )
+        }
+}
 
 /**
  * Parses a status event line, with or without the leading `650 STATUS_CLIENT`
@@ -79,41 +116,6 @@ internal fun parseNetworkLiveness(data: String): Boolean? =
         "DOWN" -> false
         else -> null
     }
-
-internal fun TorStatusEvent.toBootstrapProblem(): TorBootstrapProblem? {
-    if (action != "BOOTSTRAP" || severity != "WARN") return null
-    return TorBootstrapProblem(
-        reason = args["REASON"] ?: "UNKNOWN",
-        warning = args["WARNING"],
-        count = args["COUNT"]?.toIntOrNull(),
-        hostAddr = args["HOSTADDR"],
-    )
-}
-
-/**
- * Next health after a `BOOTSTRAP` status event. A NOTICE at the same progress
- * keeps an already-reported problem (Tor interleaves both); only progress clears it.
- */
-internal fun TorHealth.afterBootstrapEvent(event: TorStatusEvent): TorHealth {
-    if (event.action != "BOOTSTRAP" || this == TorHealth.NoNetwork) return this
-    val progress = event.args["PROGRESS"]?.toIntOrNull() ?: return this
-    if (progress >= 100) return if (this == TorHealth.NetworkDown) this else TorHealth.Ready
-    val previous = this as? TorHealth.Bootstrapping
-    val problem = event.toBootstrapProblem()
-        ?: previous?.problem?.takeIf { previous.progress == progress }
-    return TorHealth.Bootstrapping(progress, problem)
-}
-
-/**
- * Next health after a `NETWORK_LIVENESS` event. Only meaningful once
- * bootstrapped: during bootstrap the [TorHealth.Bootstrapping.problem] already
- * says why Tor can't reach the network.
- */
-internal fun TorHealth.afterLiveness(up: Boolean): TorHealth = when {
-    !up && this == TorHealth.Ready -> TorHealth.NetworkDown
-    up && this == TorHealth.NetworkDown -> TorHealth.Ready
-    else -> this
-}
 
 private fun tokenizeTorLine(data: String): List<String> {
     val tokens = mutableListOf<String>()

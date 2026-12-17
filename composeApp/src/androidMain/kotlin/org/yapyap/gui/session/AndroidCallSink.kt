@@ -26,14 +26,12 @@ import org.yapyap.protocol.RoomId
 
 private const val CALLS_CHANNEL = "calls"
 private const val CALL_NOTIFICATION_ID = 2
-private const val ACTION_ANSWER_CALL = "org.yapyap.action.ANSWER_CALL"
-private const val ACTION_DECLINE_CALL = "org.yapyap.action.DECLINE_CALL"
 
 /**
  * Android's side of calls.
  *
  * - **Ringing:** a call-style notification on the calls channel, which rings with the ringtone until the call stops
- *   ringing. Answer opens the app and joins ([answerCallFrom]); Decline declines without opening it
+ *   ringing. Answer opens the app and joins ([CallIntents.answer]); Decline declines without opening it
  *   ([CallDeclineReceiver]); tapping it opens the room, where the in-app dialog rings. It asks to show full screen,
  *   which a locked phone turns into the lock screen's call alert; answering unlocks first. Without the notification
  *   permission (Android 13+) nothing rings outside the app.
@@ -97,7 +95,7 @@ class AndroidCallSink(context: Context) : CallSink {
         }
         if (!context.mayPostNotifications()) return
         val caller = Person.Builder().setName(call.caller).build()
-        val open = context.openRoomIntent(call.roomId)
+        val open = RoomIntents.openIntent(context, call.roomId)
         val notification = NotificationCompat.Builder(context, CALLS_CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(context.getString(R.string.call_ringing_title, call.caller))
@@ -105,8 +103,8 @@ class AndroidCallSink(context: Context) : CallSink {
             .setStyle(
                 NotificationCompat.CallStyle.forIncomingCall(
                     caller,
-                    declineIntent(call.roomId),
-                    context.launcherIntent(ACTION_ANSWER_CALL, call.roomId),
+                    CallIntents.declineIntent(context, call.roomId),
+                    CallIntents.answerIntent(context, call.roomId),
                 ),
             )
             .setCategory(NotificationCompat.CATEGORY_CALL)
@@ -164,26 +162,34 @@ class AndroidCallSink(context: Context) : CallSink {
         if (!hold && proximity.isHeld) proximity.release(PowerManager.RELEASE_FLAG_WAIT_FOR_NO_PROXIMITY)
     }
 
-    private fun declineIntent(roomId: RoomId): PendingIntent = PendingIntent.getBroadcast(
-        context,
-        0,
-        Intent(ACTION_DECLINE_CALL, roomUri(roomId)).setClass(context, CallDeclineReceiver::class.java),
-        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-    )
-
     /** Takes the ringing notification away at once, before the call stops ringing. */
     fun stopRinging() {
         notifications.cancel(CALL_NOTIFICATION_ID)
     }
 }
 
-/** Joins the call a ringing notification's Answer names; any other intent, or one replayed from recents, is ignored. */
-fun YapSession.answerCallFrom(intent: Intent) {
-    if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
-    intent.roomFor(ACTION_ANSWER_CALL)?.let(::answerCall)
-}
+/** The intents of a ringing call's notification buttons, and their reading back by the app and [CallDeclineReceiver]. */
+object CallIntents {
+    private const val ACTION_ANSWER_CALL = "org.yapyap.action.ANSWER_CALL"
+    private const val ACTION_DECLINE_CALL = "org.yapyap.action.DECLINE_CALL"
 
-/** Declines the call a ringing notification's Decline names. */
-fun YapSession.declineCallFrom(intent: Intent) {
-    intent.roomFor(ACTION_DECLINE_CALL)?.let(::declineCall)
+    internal fun answerIntent(context: Context, roomId: RoomId): PendingIntent =
+        RoomIntents.launcherIntent(context, ACTION_ANSWER_CALL, roomId)
+
+    internal fun declineIntent(context: Context, roomId: RoomId): PendingIntent = PendingIntent.getBroadcast(
+        context,
+        0,
+        Intent(ACTION_DECLINE_CALL, RoomIntents.roomUri(roomId)).setClass(context, CallDeclineReceiver::class.java),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    /** Joins the call a ringing notification's Answer names; any other intent, or one replayed from recents, is ignored. */
+    fun answer(session: YapSession, intent: Intent) {
+        RoomIntents.roomFrom(intent, ACTION_ANSWER_CALL)?.let(session::answerCall)
+    }
+
+    /** Declines the call a ringing notification's Decline names. */
+    fun decline(session: YapSession, intent: Intent) {
+        RoomIntents.roomFrom(intent, ACTION_DECLINE_CALL)?.let(session::declineCall)
+    }
 }

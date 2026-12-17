@@ -1,6 +1,7 @@
 package org.yapyap.routing.file.port
 
 import org.yapyap.protocol.FileId
+import org.yapyap.protocol.envelopes.FileManifest
 
 /**
  * Plaintext source for file serves (design §6, §9, §11). Declared by routing, implemented

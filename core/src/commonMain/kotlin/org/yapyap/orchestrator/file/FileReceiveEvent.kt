@@ -1,7 +1,7 @@
 package org.yapyap.orchestrator.file
 
 import org.yapyap.protocol.FileId
-import org.yapyap.routing.file.port.FileFailureReason
+import org.yapyap.protocol.envelopes.FileCancelReason
 
 /** What the receive engine reports about a file it receives, on its own flow. */
 internal sealed interface FileReceiveEvent {
@@ -20,6 +20,6 @@ internal sealed interface FileReceiveEvent {
     /** The receive of [fileId] failed for [reason] and is never retried automatically. */
     data class Failed(
         override val fileId: FileId,
-        val reason: FileFailureReason,
+        val reason: FileCancelReason,
     ) : FileReceiveEvent
 }

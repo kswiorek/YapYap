@@ -9,6 +9,7 @@ import org.yapyap.protocol.envelopes.CallChange
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.GlobalEventPayload
 import org.yapyap.protocol.envelopes.MarkOp
+import org.yapyap.protocol.envelopes.MessageAttachment
 import org.yapyap.protocol.envelopes.RoomEventPayload
 import org.yapyap.protocol.envelopes.SettingEntry
 
@@ -50,7 +51,7 @@ public enum class MessageAuthorization {
 internal sealed interface MessageDraft {
     data class Text(
         val text: String,
-        val attachments: List<DagPayload.Attachment> = emptyList(),
+        val attachments: List<MessageAttachment> = emptyList(),
         val replyTo: MessageId? = null,
         val threadRoot: MessageId? = null,
         val threadName: String? = null,

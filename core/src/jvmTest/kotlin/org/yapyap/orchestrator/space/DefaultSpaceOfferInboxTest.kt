@@ -67,12 +67,18 @@ class DefaultSpaceOfferInboxTest {
         nameHint = hint,
     )
 
-    private class Fixture(
+    private inner class Fixture(
         val inbox: DefaultSpaceOfferInbox,
         val repository: DefaultSpaceRepository,
         val rooms: DefaultRoomRepository,
         val identity: DefaultIdentityStore,
-    )
+    ) {
+        suspend fun account(id: String, status: IdentityStatus = IdentityStatus.ACTIVE): AccountId {
+            val account = AccountId(id)
+            identity.upsertChainAccount(account, null, AccountRole.MEMBER, status, id)
+            return account
+        }
+    }
 
     private fun fixture(config: OrchestratorConfig = OrchestratorConfig()): Fixture {
         val db: YapYapDatabase = openMemoryDatabase().also { connection = it }.database
@@ -88,12 +94,6 @@ class DefaultSpaceOfferInboxTest {
             clock = clock,
         )
         return Fixture(inbox, repository, rooms, identity)
-    }
-
-    private suspend fun Fixture.account(id: String, status: IdentityStatus = IdentityStatus.ACTIVE): AccountId {
-        val account = AccountId(id)
-        identity.upsertChainAccount(account, null, AccountRole.MEMBER, status, id)
-        return account
     }
 
     @Test

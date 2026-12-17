@@ -12,14 +12,14 @@ import org.yapyap.protocol.ByteWriter
  * value. Tags are strictly ascending, which makes the encoding canonical: decoding and encoding
  * again gives the same bytes, so a signature over a record survives fields its reader does not know.
  */
-internal class WireExtension(val tag: Int, val value: ByteArray) {
+public class WireExtension internal constructor(public val tag: Int, public val value: ByteArray) {
     init {
         require(tag in 0..MAX_U16) { "extension tag $tag out of range" }
         require(value.size <= MAX_U16) { "extension $tag value of ${value.size} bytes exceeds $MAX_U16" }
     }
 
     /** Bytes this entry takes in a block: tag, length and value. */
-    val encodedSize: Int get() = ENTRY_OVERHEAD_BYTES + value.size
+    internal val encodedSize: Int get() = ENTRY_OVERHEAD_BYTES + value.size
 
     override fun equals(other: Any?): Boolean =
         other is WireExtension && tag == other.tag && value.contentEquals(other.value)
@@ -28,7 +28,7 @@ internal class WireExtension(val tag: Int, val value: ByteArray) {
 
     override fun toString(): String = "WireExtension(tag=$tag, ${value.size} bytes)"
 
-    companion object {
+    internal companion object {
         const val MAX_U16: Int = 0xffff
 
         /** An empty block: just its entry count. */

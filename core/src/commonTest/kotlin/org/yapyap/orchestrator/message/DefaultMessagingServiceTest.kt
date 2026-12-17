@@ -40,7 +40,6 @@ import org.yapyap.orchestrator.runtime.message.FanoutReport
 import org.yapyap.orchestrator.runtime.message.IncomingMessageEvent
 import org.yapyap.orchestrator.runtime.message.MarkResult
 import org.yapyap.orchestrator.runtime.message.Message
-import org.yapyap.orchestrator.runtime.message.MessageAttachment
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.orchestrator.runtime.message.MessageSearchHit
 import org.yapyap.orchestrator.runtime.message.OutgoingSendState
@@ -70,6 +69,7 @@ import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.CallChange
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MarkOp
+import org.yapyap.protocol.envelopes.MessageAttachment
 import org.yapyap.protocol.envelopes.RoomEventPayload
 import org.yapyap.protocol.envelopes.encodeNode
 import org.yapyap.protocol.identity.AccountIdentity
@@ -352,7 +352,7 @@ class DefaultMessagingServiceTest {
         val picked = PickedFile("f.bin", null, FileSource.LocalPath(Path("/tmp/f.bin")), keepCopy = true)
         val text = "ten bytes!"
         val attachmentBytes =
-            DagPayload.Attachment.encodedSizeFor(picked.fileName, picked.mimeType, hasPixelSize = false)
+            MessageAttachment.encodedSizeFor(picked.fileName, picked.mimeType, hasPixelSize = false)
         val outgoingAttachments = FakeOutgoingAttachments()
         val service = newService(
             pipeline,
@@ -376,7 +376,7 @@ class DefaultMessagingServiceTest {
         val picked = PickedFile("f.bin", null, FileSource.LocalPath(Path("/tmp/f.bin")), keepCopy = true)
         val text = "ten bytes!"
         val attachmentBytes =
-            DagPayload.Attachment.encodedSizeFor(picked.fileName, picked.mimeType, hasPixelSize = false)
+            MessageAttachment.encodedSizeFor(picked.fileName, picked.mimeType, hasPixelSize = false)
         val outgoingAttachments = FakeOutgoingAttachments()
         val service = newService(
             pipeline,
@@ -423,7 +423,7 @@ class DefaultMessagingServiceTest {
             // Valid attachment metadata (within the shared caps) that is much longer than the pick.
             val storedName = "n".repeat(MAX_FILE_NAME_CHARS - ".bin".length) + ".bin"
             val storedMime = "a".repeat(MAX_MIME_TYPE_CHARS)
-            val stored = DagPayload.Attachment(
+            val stored = MessageAttachment(
                 FileId("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
                 storedName,
                 storedMime,
@@ -431,7 +431,7 @@ class DefaultMessagingServiceTest {
             )
             val text = "ok"
             val budget = text.encodeToByteArray().size +
-                    DagPayload.Attachment.encodedSizeFor(picked.fileName, picked.mimeType, hasPixelSize = false)
+                    MessageAttachment.encodedSizeFor(picked.fileName, picked.mimeType, hasPixelSize = false)
             // The premise: the estimate fits exactly, the stored metadata does not.
             assertTrue(
                 text.encodeToByteArray().size + stored.encodedSize() > budget,
@@ -2808,8 +2808,8 @@ private class FakeOutgoingAttachments(
     var onStartPushes: (() -> Unit)? = null,
 ) : OutgoingAttachments {
     val pushed = mutableListOf<Pair<FileId, AccountId>>()
-    val released = mutableListOf<List<DagPayload.Attachment>>()
-    val confirmed = mutableListOf<List<DagPayload.Attachment>>()
+    val released = mutableListOf<List<MessageAttachment>>()
+    val confirmed = mutableListOf<List<MessageAttachment>>()
 
     /** Every interface call: the service owns neither the startup pass nor a tmp cleanup job. */
     val calls = mutableListOf<String>()
@@ -2823,7 +2823,7 @@ private class FakeOutgoingAttachments(
     }
 
     override fun estimatedEncodedBytes(files: List<PickedFile>): Int =
-        files.sumOf { file -> DagPayload.Attachment.encodedSizeFor(file.fileName, file.mimeType, hasPixelSize = false) }
+        files.sumOf { file -> MessageAttachment.encodedSizeFor(file.fileName, file.mimeType, hasPixelSize = false) }
 
     override suspend fun prepare(
         files: List<PickedFile>,
@@ -2841,7 +2841,7 @@ private class FakeOutgoingAttachments(
         }
     }
 
-    override suspend fun release(attachments: List<DagPayload.Attachment>) {
+    override suspend fun release(attachments: List<MessageAttachment>) {
         calls += "release"
         released += attachments
     }
@@ -2856,13 +2856,13 @@ private class FakeOutgoingAttachments(
         }
     }
 
-    override suspend fun confirm(attachments: List<DagPayload.Attachment>) {
+    override suspend fun confirm(attachments: List<MessageAttachment>) {
         calls += "confirm"
         confirmed += attachments
     }
 }
 
-private fun preparedAttachment(picked: PickedFile, totalBytes: Long = 1024L) = DagPayload.Attachment(
+private fun preparedAttachment(picked: PickedFile, totalBytes: Long = 1024L) = MessageAttachment(
     FileId("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
     picked.fileName, picked.mimeType, totalBytes,
 )

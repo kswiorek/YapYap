@@ -5,7 +5,7 @@ import org.yapyap.protocol.LargeFileAbortReason
 import org.yapyap.protocol.LargeFileDeclineReason
 import org.yapyap.protocol.LargeFileFrame
 import org.yapyap.protocol.PeerId
-import org.yapyap.routing.file.port.FileManifest
+import org.yapyap.protocol.envelopes.FileManifest
 import org.yapyap.routing.store.OutgoingTransfer
 import org.yapyap.transport.webrtc.types.FileChannelId
 import kotlin.concurrent.Volatile

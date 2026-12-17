@@ -100,7 +100,7 @@ fun VideoPlayer(
     val currentOnError by rememberUpdatedState(onError)
     RememberVideoShape(source)
     LaunchedEffect(state) {
-        state.openUri(source.playerUri(), InitialPlayerState.PLAY)
+        state.openUri(source.location, InitialPlayerState.PLAY)
         snapshotFlow { state.hasMedia }.first { it }
         if (startAt > 0f) state.seekTo(startAt)
         // The player reads the video's size once, as it opens; when the decoder had not reported it
@@ -108,7 +108,7 @@ fun VideoPlayer(
         val frame = videoShape(source)?.frameAspect ?: return@LaunchedEffect
         if (abs(state.aspectRatio - frame) / frame > SHAPE_TOLERANCE) {
             val position = state.sliderPos
-            state.openUri(source.playerUri(), InitialPlayerState.PLAY)
+            state.openUri(source.location, InitialPlayerState.PLAY)
             snapshotFlow { state.hasMedia }.first { it }
             if (position > 0f) state.seekTo(position)
         }

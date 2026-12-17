@@ -30,17 +30,16 @@ import org.yapyap.orchestrator.file.FileReceiveStatus
 import org.yapyap.orchestrator.file.FileReceiveStore
 import org.yapyap.orchestrator.file.FileStore
 import org.yapyap.orchestrator.file.PendingFilePullReader
-import org.yapyap.orchestrator.file.ReceiveManifest
 import org.yapyap.orchestrator.file.StagedRange
 import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.protocol.FileId
+import org.yapyap.protocol.envelopes.FileCancelReason
+import org.yapyap.protocol.envelopes.FileManifest
 import org.yapyap.protocol.envelopes.FileRequest
 import org.yapyap.routing.file.port.FileAppendResult
 import org.yapyap.routing.file.port.FileCoverage
-import org.yapyap.routing.file.port.FileFailureReason
 import org.yapyap.routing.file.port.FileIngestPort
 import org.yapyap.routing.file.port.FileIngestResult
-import org.yapyap.routing.file.port.FileManifest
 import org.yapyap.routing.file.port.FileOfferVerdict
 import org.yapyap.routing.file.port.FileRefusalReason
 import kotlin.concurrent.Volatile
@@ -201,7 +200,7 @@ internal class ReceiveEngine(
                 row.contiguousBytes,
                 receives.stagedRefsByFile(fileId),
                 FileRequest.MAX_MISSING_RANGES,
-                row.totalBytes,
+                row.manifest.totalBytes,
             )
         }
     }
@@ -260,14 +259,14 @@ internal class ReceiveEngine(
                 LogComponent.FILE,
                 LogEvent.FILE_TASK_FAILED,
                 "Checkpoint failed; will retry",
-                mapOf("fileId" to listed.fileId),
+                mapOf("fileId" to listed.manifest.fileId),
             ) {
-                withFile(listed.fileId) { out ->
-                    val row = receives.find(listed.fileId) ?: return@withFile
+                withFile(listed.manifest.fileId) { out ->
+                    val row = receives.find(listed.manifest.fileId) ?: return@withFile
                     if (row.status !in ACTIVE) return@withFile
-                    if (row.contiguousBytes >= row.totalBytes) {
+                    if (row.contiguousBytes >= row.manifest.totalBytes) {
                         completeRow(row, now, out)
-                    } else if (receives.stagedBytes(row.fileId) > 0) {
+                    } else if (receives.stagedBytes(row.manifest.fileId) > 0) {
                         drainRow(row, now, out)
                     } else {
                         // No staged rows: a fetch file whose `.part` grew past P.
@@ -292,39 +291,39 @@ internal class ReceiveEngine(
      */
     private suspend fun recover(now: Instant) {
         for (deleted in descriptors.deleted()) {
-            withFile(deleted.fileId) { _ ->
+            withFile(deleted.manifest.fileId) { _ ->
                 // A download click may have re-held or removed the marker since the query.
-                if (descriptors.findById(deleted.fileId)?.status != FileDescriptorStatus.DELETED) {
+                if (descriptors.findById(deleted.manifest.fileId)?.status != FileDescriptorStatus.DELETED) {
                     return@withFile
                 }
-                writer.close(paths.part(deleted.fileId))
-                files.delete(paths.part(deleted.fileId))
-                receives.deleteWithStaged(deleted.fileId)
-                fileStore.markDeleted(deleted.fileId)
+                writer.close(paths.part(deleted.manifest.fileId))
+                files.delete(paths.part(deleted.manifest.fileId))
+                receives.deleteWithStaged(deleted.manifest.fileId)
+                fileStore.markDeleted(deleted.manifest.fileId)
             }
         }
         for (listed in receives.active()) {
-            withFile(listed.fileId) { _ ->
-                val row = receives.find(listed.fileId) ?: return@withFile
+            withFile(listed.manifest.fileId) { _ ->
+                val row = receives.find(listed.manifest.fileId) ?: return@withFile
                 if (row.status in ACTIVE) recoverPart(row, now)
             }
         }
         for (listed in receives.all().filter { it.status in TERMINAL }) {
-            withFile(listed.fileId) { _ ->
-                val part = paths.part(listed.fileId)
+            withFile(listed.manifest.fileId) { _ ->
+                val part = paths.part(listed.manifest.fileId)
                 writer.close(part)
                 if (files.exists(part)) files.delete(part)
-                if (receives.stagedBytes(listed.fileId) > 0) receives.deleteStagedByFile(listed.fileId)
+                if (receives.stagedBytes(listed.manifest.fileId) > 0) receives.deleteStagedByFile(listed.manifest.fileId)
             }
         }
         deleteOrphanParts()
         for (listed in receives.ready()) {
-            withFile(listed.fileId) { out ->
-                if (descriptors.findById(listed.fileId) == null) {
-                    writer.close(paths.part(listed.fileId))
-                    fileStore.adoptReceived(paths.part(listed.fileId), receiveManifest(listed))
+            withFile(listed.manifest.fileId) { out ->
+                if (descriptors.findById(listed.manifest.fileId) == null) {
+                    writer.close(paths.part(listed.manifest.fileId))
+                    fileStore.adoptReceived(paths.part(listed.manifest.fileId), listed.manifest)
                 }
-                out += FileReceiveEvent.Ready(listed.fileId)
+                out += FileReceiveEvent.Ready(listed.manifest.fileId)
             }
         }
         fileStore.deleteOrphanCopies()
@@ -337,7 +336,7 @@ internal class ReceiveEngine(
      * engine writes `incoming/`, so this never races a receive.
      */
     private suspend fun deleteOrphanParts() {
-        val active = receives.active().map { it.fileId.value }.toSet()
+        val active = receives.active().map { it.manifest.fileId.value }.toSet()
         for (name in files.listFileNames(paths.incomingDir)) {
             if (!name.endsWith(PART_SUFFIX)) continue
             if (name.removeSuffix(PART_SUFFIX) in active) continue
@@ -348,11 +347,11 @@ internal class ReceiveEngine(
     private suspend fun recoverPart(row: FileReceiveRow, now: Instant) {
         // Crash after the READY rename: the final file holds every byte; adopting is idempotent and
         // the checkpoint then completes the row.
-        if (row.contiguousBytes >= row.totalBytes) {
-            writer.close(paths.part(row.fileId))
-            if (fileStore.adoptReceived(paths.part(row.fileId), receiveManifest(row))) return
+        if (row.contiguousBytes >= row.manifest.totalBytes) {
+            writer.close(paths.part(row.manifest.fileId))
+            if (fileStore.adoptReceived(paths.part(row.manifest.fileId), row.manifest)) return
         }
-        val part = paths.part(row.fileId)
+        val part = paths.part(row.manifest.fileId)
         val size = files.fileSize(part)
         when {
             size == null -> {
@@ -360,14 +359,14 @@ internal class ReceiveEngine(
                     component = LogComponent.FILE,
                     event = LogEvent.FILE_TASK_FAILED,
                     message = "Receive .part missing at restart; re-fetching its prefix",
-                    fields = mapOf("fileId" to row.fileId),
+                    fields = mapOf("fileId" to row.manifest.fileId),
                 )
                 createEmptyPart(row, now)
             }
 
             size > row.contiguousBytes -> writer.truncateTo(part, row.contiguousBytes)
             size < row.contiguousBytes -> receives.updateProgress(
-                row.fileId, size, row.hashMismatches, FileReceiveStatus.IN_FLIGHT, now,
+                row.manifest.fileId, size, row.hashMismatches, FileReceiveStatus.IN_FLIGHT, now,
             )
         }
     }
@@ -408,13 +407,13 @@ internal class ReceiveEngine(
 
                 existing == null -> spaceMutex.withLock { reserve(offer) }
 
-                existing.totalBytes != offer.totalBytes || !validBlockList ->
+                existing.manifest.totalBytes != offer.totalBytes || !validBlockList ->
                     FileOfferVerdict.Refuse(FileRefusalReason.INVALID_OFFER)
 
                 else -> {
-                    val adopted = if (existing.contiguousBytes >= existing.totalBytes) {
+                    val adopted = if (existing.contiguousBytes >= existing.manifest.totalBytes) {
                         writer.close(paths.part(offer.fileId))
-                        fileStore.adoptReceived(paths.part(offer.fileId), receiveManifest(existing))
+                        fileStore.adoptReceived(paths.part(offer.fileId), existing.manifest)
                     } else {
                         false
                     }
@@ -436,7 +435,7 @@ internal class ReceiveEngine(
     private suspend fun reserve(offer: FileManifest): FileOfferVerdict {
         val now = clock.now()
         val reserved = receives.active()
-            .sumOf { maxOf(0L, it.totalBytes - it.contiguousBytes) }
+            .sumOf { maxOf(0L, it.manifest.totalBytes - it.contiguousBytes) }
         files.createDirectories(paths.incomingDir)
         if (files.freeSpaceBytes(paths.incomingDir) - reserved < offer.totalBytes) {
             receives.upsert(offeredRow(offer, FileReceiveStatus.NO_SPACE, now))
@@ -467,7 +466,7 @@ internal class ReceiveEngine(
         val now = clock.now()
         val row = receives.find(fileId) ?: return@withFile FileIngestResult.Refused
         val p = row.contiguousBytes
-        val total = row.totalBytes
+        val total = row.manifest.totalBytes
         when (row.status) {
             FileReceiveStatus.READY -> return@withFile FileIngestResult.Duplicate(p, total)
             in TERMINAL -> return@withFile FileIngestResult.Refused
@@ -541,14 +540,14 @@ internal class ReceiveEngine(
         now: Instant,
         out: MutableList<FileReceiveEvent>,
     ) {
-        receives.updateStatus(row.fileId, status, now)
-        receives.deleteStagedByFile(row.fileId)
-        writer.close(paths.part(row.fileId))
-        files.delete(paths.part(row.fileId))
+        receives.updateStatus(row.manifest.fileId, status, now)
+        receives.deleteStagedByFile(row.manifest.fileId)
+        writer.close(paths.part(row.manifest.fileId))
+        files.delete(paths.part(row.manifest.fileId))
         if (row.status in ACTIVE) {
             val reason =
-                if (status == FileReceiveStatus.NO_SPACE) FileFailureReason.NO_SPACE else FileFailureReason.DECLINED
-            out += FileReceiveEvent.Failed(row.fileId, reason)
+                if (status == FileReceiveStatus.NO_SPACE) FileCancelReason.NO_SPACE else FileCancelReason.DECLINED
+            out += FileReceiveEvent.Failed(row.manifest.fileId, reason)
         }
     }
 
@@ -567,7 +566,7 @@ internal class ReceiveEngine(
                 !in ACTIVE -> return@withFile FileAppendResult.Ended
                 else -> Unit
             }
-            val total = row.totalBytes
+            val total = row.manifest.totalBytes
             if (total == 0L) {
                 require(offset == 0L) { "fetch offset $offset != uncommitted end 0" }
                 if (!completeRow(row, now, out)) return@withFile FileAppendResult.Ended
@@ -578,9 +577,9 @@ internal class ReceiveEngine(
                 // A completed receive whose `.part` is gone is already in the store: a crash between
                 // `adoptReceived` and `markReady` leaves exactly this state. Completing is idempotent;
                 // rewinding P here would wedge a HELD file as "receiving 0%".
-                if (row.contiguousBytes >= row.totalBytes) {
+                if (row.contiguousBytes >= row.manifest.totalBytes) {
                     writer.close(part)
-                    if (fileStore.adoptReceived(part, receiveManifest(row))) {
+                    if (fileStore.adoptReceived(part, row.manifest)) {
                         finishReady(row, now, out)
                         return@withFile FileAppendResult.Ready
                     }
@@ -625,9 +624,9 @@ internal class ReceiveEngine(
      * checkpoints have not moved yet. Caller holds the file lock.
      */
     private suspend fun commitFetchPrefix(row: FileReceiveRow, out: MutableList<FileReceiveEvent>) {
-        val size = files.fileSize(paths.part(row.fileId)) ?: return
+        val size = files.fileSize(paths.part(row.manifest.fileId)) ?: return
         if (size <= row.contiguousBytes) return
-        val newP = minOf(size, row.totalBytes)
+        val newP = minOf(size, row.manifest.totalBytes)
         commitPrefix(row.copy(status = FileReceiveStatus.IN_FLIGHT), newP, out)
     }
 
@@ -637,9 +636,9 @@ internal class ReceiveEngine(
      */
     private suspend fun drainRow(row: FileReceiveRow, now: Instant, out: MutableList<FileReceiveEvent>): DrainOutcome {
         val p = row.contiguousBytes
-        val plan = Coverage.drainPlan(p, receives.stagedRefsByFile(row.fileId))
+        val plan = Coverage.drainPlan(p, receives.stagedRefsByFile(row.manifest.fileId))
         if (plan.newP == p) return DrainOutcome.NothingDrainable
-        val staged = receives.stagedOverlapping(row.fileId, p, plan.newP)
+        val staged = receives.stagedOverlapping(row.manifest.fileId, p, plan.newP)
         val bytes = ByteArray((plan.newP - p).toInt())
         var cursor = p
         for (range in staged) {
@@ -656,7 +655,7 @@ internal class ReceiveEngine(
         // a drain that cannot fit ends the receive as no space, like the fetch path, instead of
         // failing on every checkpoint while chunks keep arriving.
         if (!declineIfNoSpace(row, bytes.size.toLong(), now, out)) return DrainOutcome.NoSpace
-        writer.appendAt(paths.part(row.fileId), p, bytes, sync = false)
+        writer.appendAt(paths.part(row.manifest.fileId), p, bytes, sync = false)
         return commitPrefix(row, plan.newP, out)
     }
 
@@ -673,14 +672,14 @@ internal class ReceiveEngine(
         val blockSize = row.manifest.blockSize
         val blockHashes = row.manifest.blockHashes
         val now = clock.now()
-        val part = paths.part(row.fileId)
+        val part = paths.part(row.manifest.fileId)
         writer.sync(part)
         val bad = firstBadBlock(part, row, newP, blockSize, blockHashes)
         if (bad != null) return mismatch(row, bad, blockSize, now, out)
-        if (newP >= row.totalBytes) {
+        if (newP >= row.manifest.totalBytes) {
             // P first, then the rename: a crash in between finds P = total and the checkpoint
             // finishes the rename, instead of finding P short with no `.part` and re-fetching.
-            receives.updateProgress(row.fileId, newP, row.hashMismatches, row.status, now)
+            receives.updateProgress(row.manifest.fileId, newP, row.hashMismatches, row.status, now)
             return if (completeRow(row.copy(contiguousBytes = newP), now, out)) {
                 DrainOutcome.Completed
             } else {
@@ -688,8 +687,8 @@ internal class ReceiveEngine(
             }
         }
         // commitDrain moves P and drops the staged rows below it in one transaction.
-        receives.commitDrain(row.fileId, newP, row.hashMismatches, row.status, now)
-        out += FileReceiveEvent.Progress(row.fileId, newP, row.totalBytes)
+        receives.commitDrain(row.manifest.fileId, newP, row.hashMismatches, row.status, now)
+        out += FileReceiveEvent.Progress(row.manifest.fileId, newP, row.manifest.totalBytes)
         return DrainOutcome.Advanced(newP)
     }
 
@@ -710,7 +709,7 @@ internal class ReceiveEngine(
             component = LogComponent.FILE,
             event = LogEvent.FILE_RECEIVE_FAILED,
             message = "File receive declined: no space",
-            fields = mapOf("fileId" to row.fileId),
+            fields = mapOf("fileId" to row.manifest.fileId),
         )
         return false
     }
@@ -724,14 +723,14 @@ internal class ReceiveEngine(
         blockHashes: List<ByteArray>,
     ): Int? {
         val first = (row.contiguousBytes / blockSize).toInt()
-        val lastComplete = if (newP >= row.totalBytes) {
-            ((row.totalBytes - 1) / blockSize).toInt()
+        val lastComplete = if (newP >= row.manifest.totalBytes) {
+            ((row.manifest.totalBytes - 1) / blockSize).toInt()
         } else {
             (newP / blockSize).toInt() - 1
         }
         return when (
             val check = writer.verifyBlocks(
-                part, first, lastComplete, blockSize, row.totalBytes, blockHashes,
+                part, first, lastComplete, blockSize, row.manifest.totalBytes, blockHashes,
             )
         ) {
             BlockCheck.Verified -> null
@@ -753,26 +752,26 @@ internal class ReceiveEngine(
     ): DrainOutcome {
         val blockStart = blockIndex.toLong() * blockSize
         // Truncate before the commit: if it fails nothing is committed and the next drain redoes it.
-        writer.truncateTo(paths.part(row.fileId), blockStart)
+        writer.truncateTo(paths.part(row.manifest.fileId), blockStart)
         val mismatches = row.hashMismatches + 1
         val failed = mismatches >= config.value.fileHashRetryLimit
         val status = if (failed) FileReceiveStatus.FAILED else FileReceiveStatus.STALLED
-        receives.commitMismatch(row.fileId, blockStart, mismatches, status, now)
+        receives.commitMismatch(row.manifest.fileId, blockStart, mismatches, status, now)
         AppLog.warn(
             component = LogComponent.FILE,
             event = LogEvent.FILE_BLOCK_MISMATCH,
             message = "File block failed its hash",
-            fields = mapOf("fileId" to row.fileId, "block" to blockIndex, "mismatches" to mismatches),
+            fields = mapOf("fileId" to row.manifest.fileId, "block" to blockIndex, "mismatches" to mismatches),
         )
         if (!failed) return DrainOutcome.Mismatched(blockIndex, blockStart)
-        writer.close(paths.part(row.fileId))
-        files.delete(paths.part(row.fileId))
-        out += FileReceiveEvent.Failed(row.fileId, FileFailureReason.FAILED)
+        writer.close(paths.part(row.manifest.fileId))
+        files.delete(paths.part(row.manifest.fileId))
+        out += FileReceiveEvent.Failed(row.manifest.fileId, FileCancelReason.ABORT)
         AppLog.info(
             component = LogComponent.FILE,
             event = LogEvent.FILE_RECEIVE_FAILED,
             message = "File receive failed: hash retry limit",
-            fields = mapOf("fileId" to row.fileId),
+            fields = mapOf("fileId" to row.manifest.fileId),
         )
         return DrainOutcome.Failed(blockIndex)
     }
@@ -785,12 +784,12 @@ internal class ReceiveEngine(
      * concurrent user delete marked the descriptor; the row is left for deleteReceived/recovery.
      */
     private suspend fun completeRow(row: FileReceiveRow, now: Instant, out: MutableList<FileReceiveEvent>): Boolean {
-        writer.close(paths.part(row.fileId))
-        val adopted = fileStore.adoptReceived(paths.part(row.fileId), receiveManifest(row))
+        writer.close(paths.part(row.manifest.fileId))
+        val adopted = fileStore.adoptReceived(paths.part(row.manifest.fileId), row.manifest)
         if (!adopted) {
             // A DELETED descriptor abandoned the receive; deleteReceived/recovery drops the row.
-            check(descriptors.findById(row.fileId)?.status == FileDescriptorStatus.DELETED) {
-                "receive ${row.fileId} has neither its .part nor its final file"
+            check(descriptors.findById(row.manifest.fileId)?.status == FileDescriptorStatus.DELETED) {
+                "receive ${row.manifest.fileId} has neither its .part nor its final file"
             }
             return false
         }
@@ -800,13 +799,13 @@ internal class ReceiveEngine(
 
     /** The bytes are already adopted into the store: mark READY and announce it. */
     private suspend fun finishReady(row: FileReceiveRow, now: Instant, out: MutableList<FileReceiveEvent>) {
-        receives.markReady(row.fileId, row.totalBytes, row.hashMismatches, now)
-        out += FileReceiveEvent.Ready(row.fileId)
+        receives.markReady(row.manifest.fileId, row.manifest.totalBytes, row.hashMismatches, now)
+        out += FileReceiveEvent.Ready(row.manifest.fileId)
         AppLog.info(
             component = LogComponent.FILE,
             event = LogEvent.FILE_RECEIVE_READY,
             message = "File receive READY",
-            fields = mapOf("fileId" to row.fileId),
+            fields = mapOf("fileId" to row.manifest.fileId),
         )
     }
 
@@ -818,13 +817,13 @@ internal class ReceiveEngine(
      */
     private suspend fun forgetLostReady(row: FileReceiveRow): FileReceiveRow? {
         if (row.status != FileReceiveStatus.READY || !recovered) return row
-        if (descriptors.findById(row.fileId)?.status == FileDescriptorStatus.HELD) return row
-        receives.deleteWithStaged(row.fileId)
+        if (descriptors.findById(row.manifest.fileId)?.status == FileDescriptorStatus.HELD) return row
+        receives.deleteWithStaged(row.manifest.fileId)
         AppLog.info(
             component = LogComponent.FILE,
             event = LogEvent.FILE_RECEIVE_FAILED,
             message = "Received file no longer held; receiving it again",
-            fields = mapOf("fileId" to row.fileId),
+            fields = mapOf("fileId" to row.manifest.fileId),
         )
         return null
     }
@@ -832,8 +831,8 @@ internal class ReceiveEngine(
     /** A missing `.part` of an active receive: recreate it and rewind P to 0, keeping staged rows. */
     private suspend fun createEmptyPart(row: FileReceiveRow, now: Instant) {
         files.createDirectories(paths.incomingDir)
-        files.openAppendWriter(paths.part(row.fileId), null).use { it.flushAndSync() }
-        receives.updateProgress(row.fileId, 0L, row.hashMismatches, FileReceiveStatus.IN_FLIGHT, now)
+        files.openAppendWriter(paths.part(row.manifest.fileId), null).use { it.flushAndSync() }
+        receives.updateProgress(row.manifest.fileId, 0L, row.hashMismatches, FileReceiveStatus.IN_FLIGHT, now)
     }
 
     // -- Locking --------------------------------------------------------------------
@@ -877,24 +876,11 @@ internal class ReceiveEngine(
     // -- Rows -----------------------------------------------------------------------
 
     private fun offeredRow(offer: FileManifest, status: FileReceiveStatus, now: Instant) = FileReceiveRow(
-        fileId = offer.fileId,
+        manifest = offer,
         status = status,
-        totalBytes = offer.totalBytes,
         contiguousBytes = 0L,
-        manifest = ReceiveManifest(offer.blockSize, offer.blockHashes),
-        fileName = offer.fileName,
-        mimeType = offer.mimeType,
         hashMismatches = 0,
         createdAt = now,
         updatedAt = now,
-    )
-
-    private fun receiveManifest(row: FileReceiveRow) = FileManifest(
-        fileId = row.fileId,
-        totalBytes = row.totalBytes,
-        blockSize = row.manifest.blockSize,
-        blockHashes = row.manifest.blockHashes,
-        fileName = row.fileName,
-        mimeType = row.mimeType,
     )
 }

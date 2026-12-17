@@ -24,7 +24,6 @@ import org.yapyap.wiring.NumberField
 import org.yapyap.wiring.Overrides
 import org.yapyap.wiring.PeriodField
 import org.yapyap.wiring.RuntimeConfig
-import org.yapyap.wiring.toTomlText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -217,7 +216,7 @@ class ConfigServiceTest {
             val field = userNumberField()
             val newValue = defaultNumber(field) + 1
             val overrides: Overrides = mapOf(field.id to ConfigValue.Number(newValue))
-            writeFile(userFile, overrides.toTomlText())
+            writeFile(userFile, ConfigStore.tomlText(overrides))
 
             store.onUserSettingsFileChanged()
             awaitNumber(service, field.id, newValue)

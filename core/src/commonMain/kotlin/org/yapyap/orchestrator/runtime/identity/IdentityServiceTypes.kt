@@ -1,6 +1,5 @@
 package org.yapyap.orchestrator.runtime.identity
 
-import org.yapyap.orchestrator.runtime.message.MediaSize
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.AccountRole
 import org.yapyap.protocol.DeviceType
@@ -9,6 +8,7 @@ import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.MediaRef
+import org.yapyap.protocol.envelopes.MediaSize
 import kotlin.time.Instant
 
 /** GUI-facing snapshot of one known account and its devices. */
@@ -77,5 +77,5 @@ internal fun profileImageOf(ref: MediaRef): ProfileImage = ProfileImage(
     fileId = ref.fileId,
     mimeType = ref.mimeType,
     totalBytes = ref.totalBytes,
-    pixelSize = ref.pixelSize?.let { MediaSize(it.width, it.height) },
+    pixelSize = ref.pixelSize,
 )

@@ -19,6 +19,7 @@ import org.yapyap.protocol.SealKey
 import org.yapyap.protocol.TransferId
 import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.FileHeader
+import org.yapyap.protocol.envelopes.FileManifest
 import org.yapyap.protocol.envelopes.FileSeal
 import org.yapyap.protocol.envelopes.PacketNackReason
 import org.yapyap.protocol.envelopes.TransferShape
@@ -100,14 +101,78 @@ class FileRelayTest {
             get() = outbox.enqueued
                 .filter { outbox.contains(it.packetId) }
                 .map { env -> env to outbox.tagOf(env.packetId) }
-    }
 
-    private suspend fun Harness.awaitForwardGone(hopId: TransferId) {
-        withTimeout(5_000.milliseconds) { while (incoming.relayHop(hopId) != null) delay(10.milliseconds) }
-    }
+        suspend fun awaitForwardGone(hopId: TransferId) {
+            withTimeout(5_000.milliseconds) { while (incoming.relayHop(hopId) != null) delay(10.milliseconds) }
+        }
 
-    private suspend fun Harness.awaitSentSize(size: Int) {
-        withTimeout(5_000.milliseconds) { while (sent.size < size) delay(10.milliseconds) }
+        suspend fun awaitSentSize(size: Int) {
+            withTimeout(5_000.milliseconds) { while (sent.size < size) delay(10.milliseconds) }
+        }
+
+        suspend fun depositOffer(
+            transferId: TransferId = TransferId(Uuid.random()),
+            total: Long = totalBytes,
+            shape: TransferShape = TransferShape(chunkSize, 0, total),
+            key: SealKey = SealKey(ByteArray(32) { it.toByte() }),
+            origin: PeerId = authorId,
+            finalTarget: PeerId = targetId,
+            source: PeerId = origin,
+        ): BinaryEnvelope {
+            val sealBytes = ctx.envelopeProtections.file.seal(seal(key, total), finalTarget)
+            return BinaryEnvelope(
+                packetId = Uuid.random(),
+                packetType = PacketType.FILE,
+                dispositionRequested = true,
+                createdAt = now,
+                expiresAt = now + 2.days,
+                source = source,
+                target = relayId,
+                routingHeader = FileHeader.Offer(transferId, origin, finalTarget, shape).encode(),
+                content = sealBytes,
+                signature = ByteArray(BinaryEnvelope.SIGNATURE_BYTES),
+            )
+        }
+
+        suspend fun depositChunk(
+            transferId: TransferId,
+            chunkIndex: Int,
+            shape: TransferShape = TransferShape(chunkSize, 0, totalBytes),
+            key: SealKey = SealKey(ByteArray(32) { it.toByte() }),
+            plaintextBytes: Int = -1,
+            source: PeerId = authorId,
+        ): BinaryEnvelope {
+            val plainLen = if (plaintextBytes < 0) shape.chunkLength(chunkIndex) else plaintextBytes
+            val sealId = ctx.envelopeProtections.hop.contentId(
+                ctx.envelopeProtections.file.seal(seal(key), targetId)
+            )
+            val ciphertext = ctx.envelopeProtections.file.encryptChunk(
+                sealId, key, shape.chunkOffset(chunkIndex), ByteArray(plainLen) { chunkIndex.toByte() },
+            )
+            return BinaryEnvelope(
+                packetId = Uuid.random(),
+                packetType = PacketType.FILE,
+                dispositionRequested = true,
+                createdAt = now,
+                expiresAt = now + 2.days,
+                source = source,
+                target = relayId,
+                routingHeader = FileHeader.Chunk(transferId, chunkIndex).encode(),
+                content = ciphertext,
+                signature = ByteArray(BinaryEnvelope.SIGNATURE_BYTES),
+            )
+        }
+
+        suspend fun depositWhole(
+            transferId: TransferId = TransferId(Uuid.random()),
+        ): TransferId {
+            assertIs<InboundHandleResult.Success>(handler.handle(depositOffer(transferId)))
+            for (i in 0 until 3) {
+                assertIs<InboundHandleResult.Success>(handler.handle(depositChunk(transferId, i)))
+            }
+            assertEquals(true, incoming.relayHop(transferId)?.isWhole, "expected a whole hop")
+            return transferId
+        }
     }
 
     private fun harness(
@@ -189,78 +254,9 @@ class FileRelayTest {
         key: SealKey = SealKey(ByteArray(32) { it.toByte() }),
         total: Long = totalBytes,
     ) = FileSeal(
-        fileId = fileId,
-        totalBytes = total,
-        blockSize = 1024 * 1024,
-        blockHashes = listOf(ByteArray(32) { 1 }),
-        fileName = "photo.jpg",
-        mimeType = "image/jpeg",
+        manifest = FileManifest(fileId, total, 1024 * 1024, listOf(ByteArray(32) { 1 }), "photo.jpg", "image/jpeg"),
         key = key,
     )
-
-    private suspend fun Harness.depositOffer(
-        transferId: TransferId = TransferId(Uuid.random()),
-        total: Long = totalBytes,
-        shape: TransferShape = TransferShape(chunkSize, 0, total),
-        key: SealKey = SealKey(ByteArray(32) { it.toByte() }),
-        origin: PeerId = authorId,
-        finalTarget: PeerId = targetId,
-        source: PeerId = origin,
-    ): BinaryEnvelope {
-        val sealBytes = ctx.envelopeProtections.file.seal(seal(key, total), finalTarget)
-        return BinaryEnvelope(
-            packetId = Uuid.random(),
-            packetType = PacketType.FILE,
-            dispositionRequested = true,
-            createdAt = now,
-            expiresAt = now + 2.days,
-            source = source,
-            target = relayId,
-            routingHeader = FileHeader.Offer(transferId, origin, finalTarget, shape).encode(),
-            content = sealBytes,
-            signature = ByteArray(BinaryEnvelope.SIGNATURE_BYTES),
-        )
-    }
-
-    private suspend fun Harness.depositChunk(
-        transferId: TransferId,
-        chunkIndex: Int,
-        shape: TransferShape = TransferShape(chunkSize, 0, totalBytes),
-        key: SealKey = SealKey(ByteArray(32) { it.toByte() }),
-        plaintextBytes: Int = -1,
-        source: PeerId = authorId,
-    ): BinaryEnvelope {
-        val plainLen = if (plaintextBytes < 0) shape.chunkLength(chunkIndex) else plaintextBytes
-        val sealId = ctx.envelopeProtections.hop.contentId(
-            ctx.envelopeProtections.file.seal(seal(key), targetId)
-        )
-        val ciphertext = ctx.envelopeProtections.file.encryptChunk(
-            sealId, key, shape.chunkOffset(chunkIndex), ByteArray(plainLen) { chunkIndex.toByte() },
-        )
-        return BinaryEnvelope(
-            packetId = Uuid.random(),
-            packetType = PacketType.FILE,
-            dispositionRequested = true,
-            createdAt = now,
-            expiresAt = now + 2.days,
-            source = source,
-            target = relayId,
-            routingHeader = FileHeader.Chunk(transferId, chunkIndex).encode(),
-            content = ciphertext,
-            signature = ByteArray(BinaryEnvelope.SIGNATURE_BYTES),
-        )
-    }
-
-    private suspend fun Harness.depositWhole(
-        transferId: TransferId = TransferId(Uuid.random()),
-    ): TransferId {
-        assertIs<InboundHandleResult.Success>(handler.handle(depositOffer(transferId)))
-        for (i in 0 until 3) {
-            assertIs<InboundHandleResult.Success>(handler.handle(depositChunk(transferId, i)))
-        }
-        assertEquals(true, incoming.relayHop(transferId)?.isWhole, "expected a whole hop")
-        return transferId
-    }
 
     @Test
     fun concurrentForwardStarts_sendOneMarker() = runTest {

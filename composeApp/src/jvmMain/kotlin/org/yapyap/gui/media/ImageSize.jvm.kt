@@ -4,7 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.orchestrator.file.FileSource
-import org.yapyap.orchestrator.runtime.message.MediaSize
+import org.yapyap.protocol.envelopes.MediaSize
 import java.io.RandomAccessFile
 
 actual suspend fun readImageSize(source: FileSource): MediaSize? = when (source) {

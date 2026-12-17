@@ -31,7 +31,10 @@ public data class RoomDetails(
     val accessBits: Set<AccessBit>,
     /** True while the room holds a node this version cannot read; the GUI shows an "update" notice. */
     val hasNewerContent: Boolean,
-)
+) {
+    /** A named room or one with more than two members is a group; anything else is a direct chat. */
+    public val isGroup: Boolean get() = members.size > 2 || name.isNotBlank()
+}
 
 public data class RoomMemberView(
     val accountId: AccountId,

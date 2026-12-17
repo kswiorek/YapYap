@@ -18,7 +18,6 @@ import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.capabilities.LocalCapabilities
 import org.yapyap.gui.prefs.EmbedPrefs
 import org.yapyap.gui.prefs.LocalUiPreferences
-import org.yapyap.gui.prefs.withDismissed
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.protocol.MessageId
@@ -27,9 +26,6 @@ import yapyap.composeapp.generated.resources.embed_more
 
 /** The embeds to draw for one message and how many were held back by the per-message cap. */
 data class EmbedSelection(val shown: List<EmbedCandidate>, val hiddenCount: Int)
-
-/** The key a dismissed embed is stored under in [EmbedPrefs.dismissed]. */
-fun dismissalKey(messageKey: String, linkIndex: Int): String = "$messageKey:$linkIndex"
 
 /**
  * Picks the embeds to load for a message (docs/gui/07-implementation-plan.md §7b): none when
@@ -42,7 +38,7 @@ fun selectEmbeds(
     expanded: Boolean,
 ): EmbedSelection {
     if (!prefs.previewsEnabled) return EmbedSelection(emptyList(), 0)
-    val remaining = candidates.filter { dismissalKey(messageKey, it.linkIndex) !in prefs.dismissed }
+    val remaining = candidates.filter { !prefs.isDismissed(messageKey, it.linkIndex) }
     if (expanded) return EmbedSelection(remaining, 0)
     return EmbedSelection(remaining.take(prefs.maxPerMessage), (remaining.size - prefs.maxPerMessage).coerceAtLeast(0))
 }
@@ -64,7 +60,7 @@ fun hidePreviewsAction(messageId: MessageId, text: String): (() -> Unit)? {
     return {
         preferences.update { current ->
             val embeds = shown.fold(current.embeds) { acc, candidate ->
-                acc.withDismissed(dismissalKey(messageKey, candidate.linkIndex))
+                acc.withDismissed(messageKey, candidate.linkIndex)
             }
             current.copy(embeds = embeds)
         }
@@ -87,7 +83,7 @@ fun MessageEmbeds(messageId: MessageId, text: String, modifier: Modifier = Modif
             key(candidate.linkIndex) {
                 EmbedCard(candidate.url, gifPagesAsGifs = prefs.embeds.gifPagesAsGifs, onDismiss = {
                     preferences.update {
-                        it.copy(embeds = it.embeds.withDismissed(dismissalKey(messageKey, candidate.linkIndex)))
+                        it.copy(embeds = it.embeds.withDismissed(messageKey, candidate.linkIndex))
                     }
                 })
             }

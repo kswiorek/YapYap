@@ -23,12 +23,12 @@ import org.yapyap.protocol.ContentId
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TransferId
+import org.yapyap.protocol.envelopes.FileManifest
 import org.yapyap.protocol.envelopes.FileSeal
 import org.yapyap.protocol.envelopes.TransferShape
 import org.yapyap.routing.file.TransferEvent
 import org.yapyap.routing.file.port.FileEvent
 import org.yapyap.routing.file.port.FileFailureReason
-import org.yapyap.routing.file.port.FileManifest
 import org.yapyap.routing.file.port.FilePlaintextSource
 import org.yapyap.routing.file.port.FileSendState
 import org.yapyap.routing.file.port.FileSendStatus
@@ -441,15 +441,7 @@ internal class SealRegistry(
         val key = protection.generateSealKey()
         val sealBytes = try {
             protection.seal(
-                FileSeal(
-                    fileId = manifest.fileId,
-                    totalBytes = manifest.totalBytes,
-                    blockSize = manifest.blockSize,
-                    blockHashes = manifest.blockHashes,
-                    fileName = manifest.fileName,
-                    mimeType = manifest.mimeType,
-                    key = key,
-                ),
+                FileSeal(manifest, key),
                 device,
             )
         } catch (e: CancellationException) {

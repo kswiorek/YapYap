@@ -398,7 +398,7 @@ otherwise by mtime. Size stays Coil's LRU. This is §7b's "~80 lines of GC".
   §3.4), `VideoShape` (`VideoShape`, the `ByteSource` reads, `containerShape` for MP4/MOV and WebM/MKV, and the
   `expect` `readVideoShape`; the desktop actual is `VideoShape.jvm.kt`, §3.4), `WebImage` (the link-embed image,
   `expect`, with `isAnimatedSignature` and `ANIMATED_SIGNATURE_BYTES`; the desktop actual is `WebImage.jvm.kt`, §2),
-  `VideoSupport` (`videoPlaybackAvailable`, `playerUri`) and
+  `VideoSupport` (`videoPlaybackAvailable`) and
   `PlatformDecoders` (`addPlatformDecoders`).
 - `gui/screens/settings/`: `SettingsOverlay` (`SettingsDialog`, the overlay-level dialog slot of §5.2).
 - `gui/files/`: `FilesController` (`LocalFilesController`), `AttachmentView` (inline image and file card,

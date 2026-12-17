@@ -118,20 +118,6 @@ internal enum class FileSendStatus {
     CANCELLED,
 }
 
-/**
- * What a file is, without its bytes or keys: the fields a seal and PULL_OK
- * carry. Routing builds one from an opened seal for the receiver's check, and the plaintext source
- * describes a held file with one for the sender.
- */
-internal data class FileManifest(
-    val fileId: FileId,
-    val totalBytes: Long,
-    val blockSize: Int,
-    val blockHashes: List<ByteArray>,
-    val fileName: String,
-    val mimeType: String?,
-)
-
 /** Durable held coverage of one file: the contiguous prefix in bytes plus the missing ranges beyond it. */
 internal data class FileCoverage(
     val contiguousBytes: Long,

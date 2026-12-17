@@ -15,7 +15,6 @@ import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.fold.global.IdentityStateChange
 import org.yapyap.orchestrator.metadata.MetadataSubject
 import org.yapyap.orchestrator.metadata.StoredMediaRef
-import org.yapyap.orchestrator.runtime.message.MediaSize
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.AccountRole
 import org.yapyap.protocol.DeviceType
@@ -24,10 +23,10 @@ import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.TorEndpoint
-import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.Invite
 import org.yapyap.protocol.envelopes.MediaEntry
 import org.yapyap.protocol.envelopes.MediaRef
+import org.yapyap.protocol.envelopes.MediaSize
 import org.yapyap.protocol.envelopes.MetadataEntry
 import org.yapyap.protocol.envelopes.RecoveryRequest
 import org.yapyap.protocol.identity.AccountIdentity
@@ -372,7 +371,7 @@ class DefaultIdentityServiceTest {
                     subject,
                     RoomId.GLOBAL,
                     "avatar",
-                    MediaRef(avatarFile, "image/png", 10L, DagPayload.PixelSize(64, 48))
+                    MediaRef(avatarFile, "image/png", 10L, MediaSize(64, 48))
                 ),
                 StoredMediaRef(subject, RoomId.GLOBAL, "bg", MediaRef(bgFile, "image/jpeg", 20L, null)),
                 StoredMediaRef(subject, RoomId.GLOBAL, "banner", MediaRef(bgFile, "image/jpeg", 20L, null)),

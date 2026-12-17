@@ -34,14 +34,14 @@ internal object MetadataBounds {
 internal data class MetadataEntry(val key: String, val value: String?)
 
 /**
- * A file that stands for a metadata value: [DagPayload.Attachment] without the file name. Its encoding
+ * A file that stands for a metadata value: [MessageAttachment] without the file name. Its encoding
  * mirrors `Attachment` field for field, but it is a separate wire type with its own extension tags.
  */
 internal data class MediaRef(
     val fileId: FileId,
     val mimeType: String,
     val totalBytes: Long,
-    val pixelSize: DagPayload.PixelSize?,
+    val pixelSize: MediaSize?,
     /** Fields from a newer writer that this version does not know, kept so the ref encodes back unchanged. */
     val unknownExtensions: List<WireExtension> = emptyList(),
 ) {
@@ -84,7 +84,7 @@ internal data class MediaRef(
             val pixelSize = extensions.firstOrNull { it.tag == TAG_PIXEL_SIZE }?.let {
                 require(it.value.size == PIXEL_SIZE_BYTES) { "pixel size must be $PIXEL_SIZE_BYTES bytes" }
                 val size = ByteReader(it.value)
-                DagPayload.PixelSize(size.readInt(), size.readInt())
+                MediaSize(size.readInt(), size.readInt())
             }
             return MediaRef(
                 fileId = fileId,

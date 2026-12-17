@@ -25,7 +25,6 @@ import org.yapyap.orchestrator.runtime.CreateResult
 import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.account.ImageRefusal
 import org.yapyap.orchestrator.runtime.account.ProfileImageChange
-import org.yapyap.orchestrator.runtime.message.MediaSize
 import org.yapyap.orchestrator.runtime.message.PickedFile
 import org.yapyap.orchestrator.space.DefaultSpaceOfferInbox
 import org.yapyap.orchestrator.space.RoomSettingEntries
@@ -54,6 +53,7 @@ import org.yapyap.protocol.SpaceId
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MediaEntry
 import org.yapyap.protocol.envelopes.MediaRef
+import org.yapyap.protocol.envelopes.MediaSize
 import org.yapyap.protocol.envelopes.MetadataEntry
 import org.yapyap.protocol.envelopes.RoomEventPayload
 import org.yapyap.protocol.envelopes.SettingEntry
@@ -801,7 +801,7 @@ class DefaultSpaceServiceTest {
         runTest(UnconfinedTestDispatcher()) {
             seed()
             val subject = MetadataSubject.Space(spaceId)
-            val ref = MediaRef(fileIdOfName("icon.png"), "image/png", 120L, DagPayload.PixelSize(8, 6))
+            val ref = MediaRef(fileIdOfName("icon.png"), "image/png", 120L, MediaSize(8, 6))
             metadata.replace(
                 subject, spaceId.roomId, emptyList(),
                 listOf(StoredMediaRef(subject, spaceId.roomId, SpaceMediaKeys.ICON, ref)),

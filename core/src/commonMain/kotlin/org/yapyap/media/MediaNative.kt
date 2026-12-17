@@ -1,7 +1,6 @@
 package org.yapyap.media
 
-import io.ktor.client.webrtc.WebRtcEngine
-import io.ktor.client.webrtc.WebRtcMedia
+import io.ktor.client.webrtc.*
 import kotlinx.coroutines.flow.Flow
 import kotlin.time.Duration
 
@@ -20,7 +19,7 @@ internal interface MediaNative : AutoCloseable {
     fun devices(): Flow<List<MediaDevice>>
 
     /**
-     * Opens the default microphone as a local audio track whose id is [org.yapyap.protocol.envelopes.MediaRole.MIC]'s,
+     * Opens the default microphone as a local audio track whose id is [org.yapyap.protocol.envelopes.SourceKind.MIC]'s,
      * built on the engine's factory. Closing the track releases its native object. Throws when there is no
      * microphone or it cannot be opened.
      */
@@ -31,7 +30,7 @@ internal interface MediaNative : AutoCloseable {
 
     /**
      * Opens [device], a camera from [devices] or a screen or window from [screens], as a local video track on the
-     * engine's factory, whose id is the role's ([org.yapyap.protocol.envelopes.MediaRole.CAMERA] or `SCREEN`), with
+     * engine's factory, whose id is the role's ([org.yapyap.protocol.envelopes.SourceKind.CAMERA] or `SCREEN`), with
      * the role's content hint (motion for a camera, detail for a screen): a camera at its closest format at or below
      * [format], a screen at most [format]'s size and frame rate.
      * Closing the track stops the capture. A screen behind the system's picker (Wayland) returns once the user picked
@@ -48,7 +47,7 @@ internal interface MediaNative : AutoCloseable {
 
     /**
      * Opens the desktop's sound as [target] says, as a local audio track on the engine's factory whose id is
-     * [org.yapyap.protocol.envelopes.MediaRole.SCREEN_AUDIO]'s. The audio module records only the microphone, so
+     * [org.yapyap.protocol.envelopes.SourceKind.SCREEN_AUDIO]'s. The audio module records only the microphone, so
      * this is our own capture pushed into the track. Closing the track stops the capture. Blocks on the audio
      * system; throws where the platform cannot capture desktop sound, or when it fails.
      */

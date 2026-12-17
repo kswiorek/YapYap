@@ -118,7 +118,9 @@ leak its dependencies).
 Entry points: `OrchestratorFactory` and its dev option `LoopbackTransport` (both in `org.yapyap.wiring`, which
 picks the backends), and from the `org.yapyap.orchestrator` root package `Orchestrator`, `OrchestratorState`,
 `BootProgress`, `BootPhase`, `NodeMode`, `SetupIntent`, `SetupResult`, `BootstrapEndpoint`, `OnboardingState`,
-`ResetReason` and the transport-status types: `Orchestrator.transportStatus` (`LocalTransportStatus`, the Tor side) and
+`ResetReason` and the transport-status types: `Orchestrator.transportStatus` (`LocalTransportStatus`, the Tor side; with
+`TransportProblem`, `TransportProblemKind` and `RecoveryAction` it lives in `org.yapyap.routing.router`, where the
+router folds it) and
 `Orchestrator.directLinkStatus` (`DirectLinkStatus`: whether direct WebRTC connections can form on this network; large
 files only travel over direct connections, messages never depend on it). Both are device-local, also available to
 headless relays. Then the `runtime.*` service
@@ -140,7 +142,11 @@ The GUI reuses these core types; it does not mirror them in a GUI package. Share
 mean the same to both sides, and a new enum value should break the GUI's `when`. Add a separate API type only
 when the two sides really differ (the GUI needs a value the core doesn't have, or must not see one the core
 has). The GUI never imports from orchestrator sub-packages: a type the GUI needs lives in the root package or
-under `runtime`. Nothing in the list names a transport except the dev-only `LoopbackTransport`, which the
+under `runtime`, or is a lower-layer type used as it is (`org.yapyap.routing.router`: the transport-status types and
+`PeerConnectionState`; `org.yapyap.protocol.envelopes`: `SourceKind`, `MediaSize`, `MessageAttachment`, `CallChange`;
+also `media`),
+not a copy of it in the orchestrator. Nothing in the list names a transport except the dev-only `LoopbackTransport`,
+which the
 composition root consumes.
 
 Notes:

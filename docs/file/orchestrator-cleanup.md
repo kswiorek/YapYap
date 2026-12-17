@@ -400,6 +400,10 @@ in `logging`; the sweep itself is deferred (§6).
 
 ### 2.14 Point 14 — a receive always has its block info
 
+> Later change: `ReceiveManifest` is gone. `FileManifest` (the six file facts) moved to `protocol/envelopes`, next to
+> `FileSeal`, and the seal, `FileDescriptor` and `FileReceiveRow` each hold one `manifest: FileManifest` instead of the
+> same fields flat (the wire encoding of the seal is unchanged). Only the PULL_OK frame stays flat: it has no fileId.
+
 `FileReceiveRow.blockSize` and `blockHashes` were separately nullable, null together only on a DECLINED row
 created from an attachment without an OFFER. 2.1.2 deletes those rows: every receive row now starts from an
 OFFER (or a large pull's manifest), so the block info becomes one **non-null** `manifest: ReceiveManifest`
@@ -520,7 +524,7 @@ Gate: `FilePullCoordinatorTest`, the request-source tests.
 | `PreparingSend.hashedBytes/totalBytes/error`                                  | `files: List<OutgoingFile>`, `state: OutgoingSendState`              |
 | `routing/file/FileGuard.kt` `fileGuarded`                                     | `logging` `guarded`                                                  |
 | `PartWriter.writeAt`                                                          | `appendAt(…, sync = false)`                                          |
-| `FileReceiveRow.blockSize` + `blockHashes`                                    | `manifest: ReceiveManifest` (non-null)                               |
+| `FileReceiveRow.blockSize` + `blockHashes`                                    | `manifest: FileManifest` (non-null; see the note under 2.14)         |
 
 Unchanged on purpose: `FileRequestSource` / `DefaultFileRequestSource`, `FileHeader.Request` (Point 16).
 

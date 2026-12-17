@@ -37,7 +37,7 @@ import kotlinx.coroutines.withContext
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
-import org.yapyap.protocol.envelopes.MediaRole
+import org.yapyap.protocol.envelopes.SourceKind
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import kotlin.time.Duration
@@ -105,7 +105,7 @@ internal class JvmMediaNative(
                 highpassFilter = true
             }
         )
-        val track = factory.createAudioTrack(MediaRole.MIC.trackId, source)
+        val track = factory.createAudioTrack(SourceKind.MIC.trackId, source)
         JvmAudioTrack(track, onDispose = { release(track) })
     }
 
@@ -153,7 +153,7 @@ internal class JvmMediaNative(
             source.setVideoCaptureDevice(camera)
             source.setVideoCaptureCapability(captureFormat(camera, format))
             source.start()
-            val track = factory.createVideoTrack(MediaRole.CAMERA.trackId, source)
+            val track = factory.createVideoTrack(SourceKind.CAMERA.trackId, source)
                 .apply { setContentHint(VideoContentHint.MOTION) }
             return JvmVideoTrack(track, onDispose = {
                 release(track)
@@ -186,7 +186,7 @@ internal class JvmMediaNative(
                 source.setFrameRate(format.frameRate)
                 format.maxSize?.let { source.setMaxFrameSize(it.width, it.height) }
                 source.start()
-                val track = factory.createVideoTrack(MediaRole.SCREEN.trackId, source)
+                val track = factory.createVideoTrack(SourceKind.SCREEN.trackId, source)
                     .apply { setContentHint(VideoContentHint.DETAIL) }
                 JvmVideoTrack(track, onDispose = {
                     release(track)
@@ -263,7 +263,7 @@ internal class JvmMediaNative(
         val capture = desktopAudio
             ?: throw UnsupportedOperationException("No desktop sound capture on ${System.getProperty("os.name")}")
         val source = CustomAudioSource()
-        val track = factory.createAudioTrack(MediaRole.SCREEN_AUDIO.trackId, source)
+        val track = factory.createAudioTrack(SourceKind.SCREEN_AUDIO.trackId, source)
         val running = try {
             // The source guards its sinks itself, so senders may take or drop the track while it pushes.
             capture.start(target, ProcessHandle.current()) { block ->

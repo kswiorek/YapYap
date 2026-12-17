@@ -28,7 +28,6 @@ import org.yapyap.orchestrator.file.FileReceiveStatus
 import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.orchestrator.file.FileStorage
 import org.yapyap.orchestrator.file.PendingFilePullStatus
-import org.yapyap.orchestrator.file.ReceiveManifest
 import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.orchestrator.file.io.NioFileAccess
 import org.yapyap.orchestrator.file.receive.ReceiveEngine
@@ -45,6 +44,8 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.FileManifest
+import org.yapyap.protocol.envelopes.MessageAttachment
 import org.yapyap.routing.file.port.FileCarrier
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeLocalIdentity
@@ -157,17 +158,21 @@ class FileTransferServiceTest {
     }
 
     private fun readyRow() = FileReceiveRow(
-        fileId = fileId, status = FileReceiveStatus.READY, totalBytes = 1_000L,
-        contiguousBytes = 1_000L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
-        fileName = "a.bin", mimeType = null, hashMismatches = 0,
-        createdAt = now, updatedAt = now,
+        manifest = FileManifest(fileId, 1_000L, 1024 * 1024, emptyList(), "a.bin", null),
+        status = FileReceiveStatus.READY,
+        contiguousBytes = 1_000L,
+        hashMismatches = 0,
+        createdAt = now,
+        updatedAt = now,
     )
 
     private fun declinedRow() = FileReceiveRow(
-        fileId = fileId, status = FileReceiveStatus.DECLINED, totalBytes = 300L * 1024 * 1024,
-        contiguousBytes = 0L, manifest = ReceiveManifest(1024 * 1024, emptyList()),
-        fileName = "huge.bin", mimeType = null, hashMismatches = 0,
-        createdAt = now, updatedAt = now,
+        manifest = FileManifest(fileId, 300L * 1024 * 1024, 1024 * 1024, emptyList(), "huge.bin", null),
+        status = FileReceiveStatus.DECLINED,
+        contiguousBytes = 0L,
+        hashMismatches = 0,
+        createdAt = now,
+        updatedAt = now,
     )
 
     private fun receiveRow(
@@ -176,10 +181,12 @@ class FileTransferServiceTest {
         id: FileId = fileId,
         createdAt: kotlin.time.Instant = now,
     ) = FileReceiveRow(
-        fileId = id, status = status, totalBytes = 1_000L,
-        contiguousBytes = contiguousBytes, manifest = ReceiveManifest(1024 * 1024, emptyList()),
-        fileName = "a.bin", mimeType = null, hashMismatches = 0,
-        createdAt = createdAt, updatedAt = createdAt,
+        manifest = FileManifest(id, 1_000L, 1024 * 1024, emptyList(), "a.bin", null),
+        status = status,
+        contiguousBytes = contiguousBytes,
+        hashMismatches = 0,
+        createdAt = createdAt,
+        updatedAt = createdAt,
     )
 
     private fun heldDescriptor(source: FileSource) = descriptor(source, FileDescriptorStatus.HELD)
@@ -190,9 +197,10 @@ class FileTransferServiceTest {
         id: FileId = fileId,
         createdAt: kotlin.time.Instant = now,
     ) = FileDescriptor(
-        fileId = id, fileName = "a.bin", mimeType = null, totalBytes = 1_000L,
-        blockSize = 1024 * 1024, blockHashes = emptyList(),
-        storage = FileStorage.REFERENCE, source = source, status = status,
+        manifest = FileManifest(id, 1_000L, 1024 * 1024, emptyList(), "a.bin", null),
+        storage = FileStorage.REFERENCE,
+        source = source,
+        status = status,
         createdAt = createdAt,
     )
 
@@ -450,7 +458,7 @@ class FileTransferServiceTest {
                 prevIds = emptyList(),
                 createdAt = at,
                 text = "",
-                attachments = listOf(DagPayload.Attachment(fileId, "a.bin", null, 1_000L)),
+                attachments = listOf(MessageAttachment(fileId, "a.bin", null, 1_000L)),
                 authorSignature = byteArrayOf(0x01),
             ),
             isOrphaned = false,

@@ -5,6 +5,7 @@ import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.orchestrator.OrchestratorConfig
+import org.yapyap.orchestrator.store.MessageCursor
 import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.orchestrator.store.PendingSyncRepository
 import org.yapyap.protocol.AccountId
@@ -118,8 +119,8 @@ internal class DefaultSyncPayloadProvider(
             }
         }
         val ready = ArrayDeque<MessageId>()
-        for (id in collected.keys.sortedWith(compareBy({ collected.getValue(it).createdAt }, { it }))) {
-            if (id !in pendingParents) ready.add(id)
+        for (payload in collected.values.sortedBy { MessageCursor(it.createdAt, it.messageId) }) {
+            if (payload.messageId !in pendingParents) ready.add(payload.messageId)
         }
         val ordered = ArrayList<DagPayload>(collected.size)
         while (ready.isNotEmpty()) {
@@ -136,7 +137,7 @@ internal class DefaultSyncPayloadProvider(
             val emitted = ordered.mapTo(HashSet()) { it.messageId }
             collected.values
                 .filter { it.messageId !in emitted }
-                .sortedWith(compareBy({ it.createdAt }, { it.messageId }))
+                .sortedBy { MessageCursor(it.createdAt, it.messageId) }
                 .forEach { ordered += it }
         }
         return ordered

@@ -68,7 +68,6 @@ import org.yapyap.gui.components.YapContextMenu
 import org.yapyap.gui.components.YapSwitch
 import org.yapyap.gui.media.Video
 import org.yapyap.gui.media.VideoView
-import org.yapyap.gui.media.show
 import org.yapyap.gui.platform.LocalPushToTalkHook
 import org.yapyap.gui.platform.askCallPermissions
 import org.yapyap.gui.platform.touchInput
@@ -78,11 +77,8 @@ import org.yapyap.gui.prefs.InputMode
 import org.yapyap.gui.prefs.StreamAudio
 import org.yapyap.gui.prefs.VoiceDetection
 import org.yapyap.gui.prefs.VoicePrefs
-import org.yapyap.gui.prefs.audioOptions
-import org.yapyap.gui.prefs.checksLoudness
 import org.yapyap.gui.prefs.loudnessLevel
 import org.yapyap.gui.prefs.loudnessPosition
-import org.yapyap.gui.prefs.voiceGate
 import org.yapyap.gui.screens.shell.outputLabel
 import org.yapyap.gui.session.ToastKind
 import org.yapyap.gui.session.YapSession
@@ -570,7 +566,12 @@ private fun CameraTestSection(session: YapSession, runtime: OrchestratorRuntime,
                 .clip(RoundedCornerShape(YapRadius.md))
                 .background(Color.Black),
         ) {
-            VideoView(Video.Local(running), runtime.media::show, mirrored = true, Modifier.fillMaxSize())
+            VideoView(
+                Video.Local(running),
+                { video, frames -> video.subscribe(runtime.media, frames) },
+                mirrored = true,
+                Modifier.fillMaxSize()
+            )
         }
     }
 }

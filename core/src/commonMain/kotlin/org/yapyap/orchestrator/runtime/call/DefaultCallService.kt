@@ -41,13 +41,13 @@ import org.yapyap.protocol.envelopes.CallChange
 import org.yapyap.protocol.envelopes.CallFlags
 import org.yapyap.protocol.envelopes.CallPresenceState
 import org.yapyap.protocol.envelopes.CallWatch
-import org.yapyap.protocol.envelopes.MediaRole
+import org.yapyap.protocol.envelopes.SourceKind
 import org.yapyap.protocol.envelopes.WatchedSource
 import org.yapyap.routing.router.CallAudioLevels
 import org.yapyap.routing.router.CallCarrier
-import org.yapyap.routing.router.CallConnection
 import org.yapyap.routing.router.CallHandle
 import org.yapyap.routing.router.CallInbound
+import org.yapyap.routing.router.PeerConnectionState
 import kotlin.concurrent.Volatile
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
@@ -719,7 +719,7 @@ internal class DefaultCallService(
         val routes = mutableMapOf<LocalSourceId, Set<CallHandle>>()
         mic?.let { if (inCall.isNotEmpty()) routes[it] = inCall.keys.toSet() }
         for ((kind, source) in published) {
-            val targets = inCall.filterValues { it.watches(local, kind.watched) }.keys
+            val targets = inCall.filterValues { isWatching(it.watching, local, kind.watched) }.keys
             if (targets.isNotEmpty()) routes[source] = targets
         }
         return routes
@@ -733,8 +733,8 @@ internal class DefaultCallService(
             CallPeer(
                 account = remote.account,
                 device = remote.device,
-                connection = connections[handle]?.toPublic() ?: PeerConnectionState.CONNECTING,
-                streams = inbound[handle].orEmpty().entries.associate { (stream, role) -> role.kind to stream },
+                connection = connections[handle] ?: PeerConnectionState.CONNECTING,
+                streams = inbound[handle].orEmpty().entries.associate { (stream, kind) -> kind to stream },
             )
         }
     }
@@ -766,11 +766,15 @@ internal class DefaultCallService(
             val remote = inCall[handle]
             streams.map { (stream, role) ->
                 stream to (own != null && remote != null && when (role) {
-                    MediaRole.MIC -> !own.flags.deafened && !userMutedLocked(remote) && remote.account !in silenced
-                    MediaRole.CAMERA -> own.watches(remote.account, WatchedSource.CAMERA)
-                    MediaRole.SCREEN -> own.watches(remote.account, WatchedSource.SCREEN)
-                    MediaRole.SCREEN_AUDIO -> !own.flags.deafened && !userMutedLocked(remote) &&
-                            remote.account !in silenced && own.watches(remote.account, WatchedSource.SCREEN)
+                    SourceKind.MIC -> !own.flags.deafened && !userMutedLocked(remote) && remote.account !in silenced
+                    SourceKind.CAMERA -> isWatching(own.watching, remote.account, WatchedSource.CAMERA)
+                    SourceKind.SCREEN -> isWatching(own.watching, remote.account, WatchedSource.SCREEN)
+                    SourceKind.SCREEN_AUDIO -> !own.flags.deafened && !userMutedLocked(remote) &&
+                            remote.account !in silenced && isWatching(
+                        own.watching,
+                        remote.account,
+                        WatchedSource.SCREEN
+                    )
                 })
             }
         }.toMap()
@@ -783,9 +787,9 @@ internal class DefaultCallService(
             val remote = inCall[handle]
             streams.mapNotNull { (stream, role) ->
                 val volume = when (role) {
-                    MediaRole.MIC -> remote?.let { userVolumeLocked(it) }
-                    MediaRole.SCREEN_AUDIO -> remote?.let { streamVolume[it.account] ?: 1.0 }
-                    MediaRole.CAMERA, MediaRole.SCREEN -> null
+                    SourceKind.MIC -> remote?.let { userVolumeLocked(it) }
+                    SourceKind.SCREEN_AUDIO -> remote?.let { streamVolume[it.account] ?: 1.0 }
+                    SourceKind.CAMERA, SourceKind.SCREEN -> null
                 }
                 volume?.let { stream to it }
             }
@@ -797,10 +801,7 @@ internal class DefaultCallService(
         streamVolumes.putAll(volumes)
     }
 
-    private fun Remote.watches(account: AccountId, source: WatchedSource): Boolean =
-        watching.any { it.account == account && source in it.sources }
-
-    private fun OwnCall.watches(account: AccountId, source: WatchedSource): Boolean =
+    private fun isWatching(watching: List<CallWatch>, account: AccountId, source: WatchedSource): Boolean =
         watching.any { it.account == account && source in it.sources }
 
     private fun userMutedLocked(remote: Remote): Boolean =
@@ -843,40 +844,10 @@ internal class DefaultCallService(
 
     private fun watchersOf(account: AccountId, devices: List<Device>): Map<SourceKind, Set<AccountId>> =
         WatchedSource.entries.associate { source ->
-            source.kind to devices.filter { device ->
-                device.watching.any { it.account == account && source in it.sources }
-            }.map { it.account }.toSet()
+            source.kind to devices.filter { isWatching(it.watching, account, source) }.map { it.account }.toSet()
         }.filterValues { it.isNotEmpty() }
 
     private companion object {
         const val EXPIRY_FACTOR = 2.5
-
-        fun CallConnection.toPublic(): PeerConnectionState = when (this) {
-            CallConnection.CONNECTING -> PeerConnectionState.CONNECTING
-            CallConnection.CONNECTED -> PeerConnectionState.CONNECTED
-            CallConnection.FAILED -> PeerConnectionState.FAILED
-        }
-
-        val MediaRole.kind: SourceKind
-            get() = when (this) {
-                MediaRole.MIC -> SourceKind.MIC
-                MediaRole.CAMERA -> SourceKind.CAMERA
-                MediaRole.SCREEN -> SourceKind.SCREEN
-                MediaRole.SCREEN_AUDIO -> SourceKind.SCREEN_AUDIO
-            }
-
-        /** The watchable source [this] goes with (a screen's sound with its screen); the microphone is none. */
-        val SourceKind.watched: WatchedSource
-            get() = when (this) {
-                SourceKind.CAMERA -> WatchedSource.CAMERA
-                SourceKind.SCREEN, SourceKind.SCREEN_AUDIO -> WatchedSource.SCREEN
-                SourceKind.MIC -> throw IllegalArgumentException("The microphone opens with join; it is not published or watched")
-            }
-
-        val WatchedSource.kind: SourceKind
-            get() = when (this) {
-                WatchedSource.CAMERA -> SourceKind.CAMERA
-                WatchedSource.SCREEN -> SourceKind.SCREEN
-            }
     }
 }

@@ -32,6 +32,7 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.SealKey
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.FileManifest
 import org.yapyap.protocol.envelopes.FileRequest
 import org.yapyap.protocol.envelopes.FileSeal
 import org.yapyap.protocol.envelopes.PacketNackReason
@@ -99,12 +100,14 @@ internal fun samplePacketNackPayload(
 
 internal fun sampleFileSeal(key: SealKey): FileSeal =
     FileSeal(
-        fileId = FileId("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
-        totalBytes = 1000L,
-        blockSize = 1024 * 1024,
-        blockHashes = listOf(ByteArray(32) { 1 }),
-        fileName = "photo.jpg",
-        mimeType = "image/jpeg",
+        manifest = FileManifest(
+            FileId("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+            1000L,
+            1024 * 1024,
+            listOf(ByteArray(32) { 1 }),
+            "photo.jpg",
+            "image/jpeg"
+        ),
         key = key,
     )
 

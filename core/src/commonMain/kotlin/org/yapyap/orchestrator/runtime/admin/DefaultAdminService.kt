@@ -11,7 +11,6 @@ import org.yapyap.orchestrator.OnboardingState
 import org.yapyap.orchestrator.dag.DagException
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.identity.IdentityReader
-import org.yapyap.orchestrator.onboarding.isWaitingOnboarding
 import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
 import org.yapyap.protocol.AccountId
@@ -136,7 +135,7 @@ internal class DefaultAdminService(
 
     /** Shared preamble: onboarding in flight → unanchored local device → not admin. */
     private suspend fun commonRefusal(): Outcome<GlobalEventRefusal>? {
-        if (isOnboardingActive()) return Outcome.Refused(GlobalEventRefusal.OnboardingActive)
+        if (onboardingState.value.inProgress) return Outcome.Refused(GlobalEventRefusal.OnboardingActive)
         if (identityReader.isDeviceProvisional(localIdentity.getLocalDeviceId())) {
             return Outcome.Refused(GlobalEventRefusal.NotReady)
         }
@@ -158,6 +157,4 @@ internal class DefaultAdminService(
     private suspend fun refreshLocalIsAdmin() {
         _localIsAdmin.value = identityReader.isLocalAccountAdmin()
     }
-
-    private fun isOnboardingActive(): Boolean = onboardingState.value.isWaitingOnboarding()
 }

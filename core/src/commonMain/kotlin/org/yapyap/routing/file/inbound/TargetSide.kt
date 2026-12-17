@@ -14,12 +14,12 @@ import org.yapyap.protocol.FileId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.FileHeader
+import org.yapyap.protocol.envelopes.FileManifest
 import org.yapyap.protocol.envelopes.PacketNackReason
 import org.yapyap.routing.file.FilePackets
 import org.yapyap.routing.file.FilePullProcessor
 import org.yapyap.routing.file.port.FileIngestPort
 import org.yapyap.routing.file.port.FileIngestResult
-import org.yapyap.routing.file.port.FileManifest
 import org.yapyap.routing.file.port.FileOfferVerdict
 import org.yapyap.routing.file.port.FileReceiveEnd
 import org.yapyap.routing.file.port.FileRequestSource
@@ -59,8 +59,8 @@ internal class TargetSide(
             is SealLookup.Refused -> return lookup.result
         }
         // Transfers always run to the end of the file; any other range is not one we can place.
-        if (header.shape.byteTo != seal.seal.totalBytes) return declined()
-        val manifest = seal.manifest()
+        if (header.shape.byteTo != seal.seal.manifest.totalBytes) return declined()
+        val manifest = seal.seal.manifest
         return when (val verdict = ingest.checkOffer(manifest)) {
             FileOfferVerdict.Accept -> accept(env, header, seal, manifest)
             FileOfferVerdict.AlreadyReady -> alreadyReady(env, header, seal, manifest)
@@ -152,15 +152,6 @@ internal class TargetSide(
         return SealLookup.Found(stored)
     }
 
-    private fun IncomingSeal.manifest() = FileManifest(
-        fileId = seal.fileId,
-        totalBytes = seal.totalBytes,
-        blockSize = seal.blockSize,
-        blockHashes = seal.blockHashes,
-        fileName = seal.fileName,
-        mimeType = seal.mimeType,
-    )
-
     private sealed interface SealLookup {
         class Found(val seal: IncomingSeal) : SealLookup
         class Refused(val result: InboundHandleResult) : SealLookup
@@ -176,7 +167,7 @@ internal class TargetSide(
         } catch (e: ProtectionException) {
             return inboundResultForProtectionFailure(e)
         }
-        val contiguous = when (val result = ingest.ingest(seal.seal.fileId, offset, plaintext)) {
+        val contiguous = when (val result = ingest.ingest(seal.seal.manifest.fileId, offset, plaintext)) {
             is FileIngestResult.Staged -> result.contiguousBytes
             is FileIngestResult.Ready -> result.contiguousBytes
             is FileIngestResult.Duplicate -> result.contiguousBytes

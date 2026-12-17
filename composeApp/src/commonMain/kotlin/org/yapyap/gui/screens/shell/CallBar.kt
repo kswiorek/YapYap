@@ -17,7 +17,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,7 +38,7 @@ import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.call.CurrentCall
-import org.yapyap.orchestrator.runtime.call.PeerConnectionState
+import org.yapyap.routing.router.PeerConnectionState
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.call_connected
 import yapyap.composeapp.generated.resources.call_connecting

@@ -15,6 +15,9 @@ import kotlinx.io.writeString
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import net.peanuuutz.tomlkt.Toml
+import net.peanuuutz.tomlkt.TomlTable
+import net.peanuuutz.tomlkt.getLiteralOrNull
+import net.peanuuutz.tomlkt.getTableOrNull
 import org.yapyap.config.ConfigFileWatcher
 import org.yapyap.config.ConfigValue
 import org.yapyap.config.Setting
@@ -121,7 +124,7 @@ internal class ConfigStore(
         refusalOf(id, _userOverrides.value + _networkOverrides.value, next + _networkOverrides.value, defaults)
             ?.let { return@withLock UpdateResult.Failure(it) }
 
-        writeFile(userSettingsFile, next.toTomlText())
+        writeFile(userSettingsFile, tomlText(next))
         _userOverrides.value = next
         rederiveAndCommit()
         UpdateResult.Success
@@ -200,7 +203,7 @@ internal class ConfigStore(
     private fun readUserOverrides(file: Path): Overrides? =
         readText(file)?.let { text ->
             try {
-                Toml.parseToTomlTable(text).toOverrides()
+                overridesFrom(Toml.parseToTomlTable(text))
             } catch (e: Exception) {
                 logReadError(file, e)
                 null
@@ -223,6 +226,27 @@ internal class ConfigStore(
         SystemFileSystem.sink(file).use { sink ->
             sink.write(buffer, buffer.size)
             sink.flush()
+        }
+    }
+
+    companion object {
+        /** The user overrides as the grouped TOML text of the settings file, one table per field group. */
+        fun tomlText(overrides: Overrides): String {
+            val grouped: Map<String, Map<String, Any>> = FIELDS
+                .filter { it.source == FieldSource.USER }
+                .groupBy { it.group }
+                .mapValues { (_, fields) ->
+                    fields.mapNotNull { f -> overrides[f.id]?.let { f.id to f.toToml(it) } }.toMap()
+                }
+            return Toml.encodeToString(TomlTable.serializer(), TomlTable(grouped))
+        }
+
+        /** The user overrides a parsed settings file holds; absent keys are left out. */
+        fun overridesFrom(table: TomlTable): Overrides = buildMap {
+            for (field in FIELDS.filter { it.source == FieldSource.USER }) {
+                val literal = table.getTableOrNull(field.group)?.getLiteralOrNull(field.id) ?: continue
+                put(field.id, field.fromToml(literal))
+            }
         }
     }
 }

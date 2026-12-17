@@ -23,9 +23,7 @@ import org.yapyap.media.DefaultMedia
 import org.yapyap.media.MediaConfig
 import org.yapyap.orchestrator.BootPhase
 import org.yapyap.orchestrator.BootProgress
-import org.yapyap.orchestrator.DirectLinkStatus
 import org.yapyap.orchestrator.LocalIdentityWatch
-import org.yapyap.orchestrator.LocalTransportStatus
 import org.yapyap.orchestrator.NodeMode
 import org.yapyap.orchestrator.OnboardingState
 import org.yapyap.orchestrator.TransportStatusMonitor
@@ -80,6 +78,8 @@ import org.yapyap.protection.service.EnvelopeProtections
 import org.yapyap.protocol.PeerId
 import org.yapyap.routing.link.TorPeerSessions
 import org.yapyap.routing.router.DefaultRouter
+import org.yapyap.routing.router.DirectLinkStatus
+import org.yapyap.routing.router.LocalTransportStatus
 import org.yapyap.routing.router.RoutingContext
 import org.yapyap.routing.store.DefaultDeviceRouteStore
 import org.yapyap.routing.store.DefaultFileIncomingStore

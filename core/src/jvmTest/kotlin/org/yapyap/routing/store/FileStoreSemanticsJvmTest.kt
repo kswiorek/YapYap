@@ -13,6 +13,8 @@ import org.yapyap.protocol.SealKey
 import org.yapyap.protocol.SyncId
 import org.yapyap.protocol.TransferId
 import org.yapyap.protocol.envelopes.BinaryEnvelope
+import org.yapyap.protocol.envelopes.FileManifest
+import org.yapyap.protocol.envelopes.FileSeal
 import org.yapyap.protocol.envelopes.TransferShape
 import org.yapyap.routing.candidate.CandidateWaiting
 import org.yapyap.testfixtures.epochSeconds
@@ -299,13 +301,8 @@ class FileStoreSemanticsJvmTest {
             IncomingSeal(
                 sealId = sealId,
                 origin = device,
-                seal = org.yapyap.protocol.envelopes.FileSeal(
-                    fileId = fileId,
-                    totalBytes = 1000L,
-                    blockSize = 1024,
-                    blockHashes = listOf(ByteArray(32)),
-                    fileName = "f",
-                    mimeType = null,
+                seal = FileSeal(
+                    manifest = FileManifest(fileId, 1000L, 1024, listOf(ByteArray(32)), "f", null),
                     key = SealKey(ByteArray(32)),
                 ),
                 expiresAt = now + 2.days,

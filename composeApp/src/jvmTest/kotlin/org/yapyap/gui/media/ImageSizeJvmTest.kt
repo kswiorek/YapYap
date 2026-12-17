@@ -3,7 +3,7 @@ package org.yapyap.gui.media
 import kotlinx.coroutines.runBlocking
 import kotlinx.io.files.Path
 import org.yapyap.orchestrator.file.FileSource
-import org.yapyap.orchestrator.runtime.message.MediaSize
+import org.yapyap.protocol.envelopes.MediaSize
 import java.awt.image.BufferedImage
 import java.io.File
 import javax.imageio.ImageIO

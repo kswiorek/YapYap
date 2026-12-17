@@ -8,9 +8,9 @@ import org.yapyap.orchestrator.metadata.PROFILE_IMAGE_MIME_TYPES
 import org.yapyap.orchestrator.runtime.account.ImageRefusal
 import org.yapyap.orchestrator.runtime.message.PickedFile
 import org.yapyap.orchestrator.runtime.message.SendRefusal
-import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MediaEntry
 import org.yapyap.protocol.envelopes.MediaRef
+import org.yapyap.protocol.envelopes.MessageAttachment
 
 /**
  * Turns picked image files into stored files and the [MediaEntry] values that name them: the shared import of
@@ -69,12 +69,12 @@ internal class ProfileImageImporter(
                 releasePinned(prepared)
                 return ImageImport.Refused(ImageRefusal.Unreadable)
             }
-            MediaEntry(key, MediaRef(attachment.fileId, mimeType, attachment.totalBytes, attachment.pixelSize))
+            MediaEntry(key, MediaRef(attachment.fileId, mimeType, attachment.totalBytes, attachment.mediaSize))
         }
         return ImageImport.Done(prepared, entries)
     }
 
-    private suspend fun releasePinned(prepared: List<DagPayload.Attachment>) =
+    private suspend fun releasePinned(prepared: List<MessageAttachment>) =
         withContext(NonCancellable) { attachments.release(prepared) }
 
     private suspend fun refusalOf(file: PickedFile): ImageRefusal? {
@@ -87,7 +87,7 @@ internal class ProfileImageImporter(
 /** The outcome of [ProfileImageImporter]'s import step. */
 private sealed interface ImageImport {
     /** Every file is pinned; [entries] name them in the order of the files given. */
-    class Done(val prepared: List<DagPayload.Attachment>, val entries: List<MediaEntry>) : ImageImport
+    class Done(val prepared: List<MessageAttachment>, val entries: List<MediaEntry>) : ImageImport
 
     class Refused(val reason: ImageRefusal) : ImageImport
 }

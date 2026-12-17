@@ -38,6 +38,8 @@ data class UiPreferences(
     val drafts: Map<String, String> = emptyMap(),
     val schemaVersion: Int = CURRENT_SCHEMA,
 ) {
+    fun encode(): String = json.encodeToString(serializer(), this)
+
     companion object {
         const val CURRENT_SCHEMA = 1
         val DEFAULT = UiPreferences()
@@ -47,17 +49,14 @@ data class UiPreferences(
             encodeDefaults = true
             coerceInputValues = true
         }
+
+        /** A file that does not parse, or comes from a newer schema, yields the defaults: nothing here is worth failing startup. */
+        fun decode(raw: String): UiPreferences =
+            runCatching { json.decodeFromString(serializer(), raw) }
+                .getOrDefault(DEFAULT)
+                .let { if (it.schemaVersion > CURRENT_SCHEMA) DEFAULT else it }
     }
 }
-
-fun UiPreferences.encode(): String =
-    UiPreferences.json.encodeToString(UiPreferences.serializer(), this)
-
-/** A file that does not parse, or comes from a newer schema, yields the defaults: nothing here is worth failing startup. */
-fun decodeUiPreferences(raw: String): UiPreferences =
-    runCatching { UiPreferences.json.decodeFromString(UiPreferences.serializer(), raw) }
-        .getOrDefault(UiPreferences.DEFAULT)
-        .let { if (it.schemaVersion > UiPreferences.CURRENT_SCHEMA) UiPreferences.DEFAULT else it }
 
 @Serializable
 enum class ThemeMode {
@@ -135,15 +134,21 @@ data class EmbedPrefs(
     /** Receiver-side dismissals: "messageIdHex:linkIndex" keys, LRU-bounded. */
     val dismissed: List<String> = emptyList(),
 ) {
+    fun isDismissed(messageKey: String, linkIndex: Int): Boolean = dismissalKey(messageKey, linkIndex) in dismissed
+
+    /** Receiver-side embed dismissal (07-implementation-plan.md §7b). Appends the link's key, LRU-bounded. */
+    fun withDismissed(messageKey: String, linkIndex: Int): EmbedPrefs {
+        val key = dismissalKey(messageKey, linkIndex)
+        val next = (listOf(key) + dismissed.filter { it != key }).take(DISMISSED_CAP)
+        return copy(dismissed = next)
+    }
+
     companion object {
         const val DISMISSED_CAP = 512
-    }
-}
 
-/** Receiver-side embed dismissal (07-implementation-plan.md §7b). Appends [key], LRU-bounded. */
-fun EmbedPrefs.withDismissed(key: String): EmbedPrefs {
-    val next = (listOf(key) + dismissed.filter { it != key }).take(EmbedPrefs.DISMISSED_CAP)
-    return copy(dismissed = next)
+        /** The key a dismissed embed is stored under in [dismissed]. */
+        fun dismissalKey(messageKey: String, linkIndex: Int): String = "$messageKey:$linkIndex"
+    }
 }
 
 @Serializable
@@ -221,7 +226,41 @@ data class VoicePrefs(
     val screenCodec: CodecChoice = CodecChoice.AUTO,
     /** The most one video source sends in total, in megabits a second; null is no cap. */
     val uploadBudgetMbps: Int? = null,
-)
+) {
+    /** The saved default screen share quality. */
+    fun streamQuality(): StreamQuality = StreamQuality(streamResolution, streamFrameRate)
+
+    /** The video the core is handed: the preferred codecs and the upload cap. */
+    fun videoSettings(): VideoSettings = VideoSettings(
+        cameraCodec = cameraCodec.codec,
+        screenCodec = screenCodec.codec,
+        uploadBudget = uploadBudgetMbps?.let { Bitrate(it * BITS_PER_MEGABIT) },
+    )
+
+    /**
+     * When the microphone sends. Push to talk needs a key; without one it falls back to plain voice activity so the
+     * microphone still works.
+     */
+    fun voiceGate(): VoiceGate = when {
+        inputMode == InputMode.PUSH_TO_TALK && pushToTalkKey != null -> VoiceGate.PushToTalk
+        inputMode == InputMode.PUSH_TO_TALK -> VoiceGate.VoiceActivity()
+        else -> when (voiceDetection) {
+            VoiceDetection.VOICE -> VoiceGate.VoiceActivity()
+            VoiceDetection.LOUDNESS -> VoiceGate.VoiceActivity(
+                voice = false,
+                loudness = loudnessLevel(loudnessThreshold)
+            )
+
+            VoiceDetection.BOTH -> VoiceGate.VoiceActivity(voice = true, loudness = loudnessLevel(loudnessThreshold))
+        }
+    }
+
+    /** Whether voice activity checks loudness, so its threshold (and a live level beside it) matters. */
+    fun checksLoudness(): Boolean = inputMode == InputMode.VOICE_ACTIVITY && voiceDetection != VoiceDetection.VOICE
+
+    /** The processing options the core opens the microphone with. */
+    fun audioOptions(): AudioOptions = AudioOptions(echoCancellation, noiseSuppression, autoGainControl)
+}
 
 /** The screen share's largest frame size, saved by name; [SOURCE] keeps the screen's own size. */
 @Serializable
@@ -258,9 +297,6 @@ data class StreamQuality(val resolution: StreamResolution, val frameRate: Stream
     fun format(): VideoFormat = VideoFormat(resolution.size, frameRate.fps)
 }
 
-/** The saved default screen share quality. */
-fun VoicePrefs.streamQuality(): StreamQuality = StreamQuality(streamResolution, streamFrameRate)
-
 /** A codec the settings prefer, saved by name; [AUTO] leaves the choice to the GPU (null). */
 @Serializable
 enum class CodecChoice(val codec: VideoCodec?) {
@@ -279,34 +315,6 @@ enum class CodecChoice(val codec: VideoCodec?) {
     @SerialName("av1")
     AV1(VideoCodec.AV1),
 }
-
-/** The video the core is handed: the preferred codecs and the upload cap. */
-fun VoicePrefs.videoSettings(): VideoSettings = VideoSettings(
-    cameraCodec = cameraCodec.codec,
-    screenCodec = screenCodec.codec,
-    uploadBudget = uploadBudgetMbps?.let { Bitrate(it * BITS_PER_MEGABIT) },
-)
-
-/** The capture format a screen share opens at by default. */
-fun VoicePrefs.streamFormat(): VideoFormat = streamQuality().format()
-
-/**
- * When the microphone sends. Push to talk needs a key; without one it falls back to plain voice activity so the
- * microphone still works.
- */
-fun VoicePrefs.voiceGate(): VoiceGate = when {
-    inputMode == InputMode.PUSH_TO_TALK && pushToTalkKey != null -> VoiceGate.PushToTalk
-    inputMode == InputMode.PUSH_TO_TALK -> VoiceGate.VoiceActivity()
-    else -> when (voiceDetection) {
-        VoiceDetection.VOICE -> VoiceGate.VoiceActivity()
-        VoiceDetection.LOUDNESS -> VoiceGate.VoiceActivity(voice = false, loudness = loudnessLevel(loudnessThreshold))
-        VoiceDetection.BOTH -> VoiceGate.VoiceActivity(voice = true, loudness = loudnessLevel(loudnessThreshold))
-    }
-}
-
-/** Whether voice activity checks loudness, so its threshold (and a live level beside it) matters. */
-fun VoicePrefs.checksLoudness(): Boolean =
-    inputMode == InputMode.VOICE_ACTIVITY && voiceDetection != VoiceDetection.VOICE
 
 /**
  * The microphone level (0..1, linear as the core reports it) at slider [position] 0..1: [LOUDNESS_FLOOR_DB] to 0 dB,
@@ -346,6 +354,3 @@ enum class CameraQuality(val format: VideoFormat) {
     @SerialName("hd")
     HD(VideoFormat.CAMERA_720P),
 }
-
-/** The processing options the core opens the microphone with. */
-fun VoicePrefs.audioOptions(): AudioOptions = AudioOptions(echoCancellation, noiseSuppression, autoGainControl)

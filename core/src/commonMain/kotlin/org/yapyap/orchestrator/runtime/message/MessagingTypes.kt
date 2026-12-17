@@ -2,12 +2,16 @@ package org.yapyap.orchestrator.runtime.message
 
 import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.orchestrator.file.FileSource
+import org.yapyap.orchestrator.store.MessageCursor
 import org.yapyap.protocol.AccountId
-import org.yapyap.protocol.FileId
+import org.yapyap.protocol.DagPayloadType
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.CallChange
+import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.MediaSize
+import org.yapyap.protocol.envelopes.MessageAttachment
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
@@ -76,7 +80,57 @@ public sealed interface MessageDisplayItem {
         val device: PeerId,
         val change: CallChange,
         val boundary: Boolean,
-    ) : MessageDisplayItem
+    ) : MessageDisplayItem {
+        internal companion object {
+            fun of(node: DagPayload.Call): Call = Call(
+                messageId = node.messageId,
+                accountId = node.senderAccountId,
+                timestamp = node.createdAt,
+                device = node.authorDeviceId,
+                change = node.change,
+                boundary = node.boundary,
+            )
+        }
+    }
+
+    public companion object {
+        /**
+         * Single displayability decision point: maps a payload to its GUI display item, or null when the payload
+         * is not chat-transcript content (control-plane events). A call node is not a message: only a main chat
+         * shows it, through [Call.of]. Exhaustive on purpose: a new payload type must be handled here explicitly.
+         */
+        internal fun of(payload: DagPayload): MessageDisplayItem? =
+            when (payload) {
+                is DagPayload.Text -> Text(
+                    messageId = payload.messageId,
+                    accountId = payload.senderAccountId,
+                    timestamp = payload.createdAt,
+                    text = payload.text,
+                    attachments = payload.attachments,
+                    replyTo = payload.replyTo,
+                    threadRoot = payload.threadRoot,
+                    threadName = payload.threadName,
+                )
+
+                // Only an unreadable TEXT is a placeholder in the transcript; any other opaque node is not content.
+                is DagPayload.Opaque -> if (payload.payloadType == DagPayloadType.TEXT) {
+                    Unreadable(
+                        messageId = payload.messageId,
+                        accountId = payload.senderAccountId,
+                        timestamp = payload.createdAt,
+                    )
+                } else {
+                    null
+                }
+
+                is DagPayload.Call,
+                    // Marks are never transcript items; they are folded into their target's item later.
+                is DagPayload.Reaction,
+                is DagPayload.Pin,
+                is DagPayload.GlobalEvent,
+                is DagPayload.RoomEvent -> null
+            }
+    }
 }
 
 /**
@@ -110,29 +164,8 @@ public data class MessageSearchPage(
 )
 
 /** Where a search page ended: the last row's position, passed back to [MessagingService.search] as is. */
-public class SearchCursor(
-    internal val createdAt: Instant,
-    internal val messageId: MessageId,
-)
-
-/**
- * One file attached to a message: what the message itself says about it (design §3.1), never
- * local state.
- */
-public data class MessageAttachment(
-    val fileId: FileId,
-    val fileName: String,
-    val mimeType: String?,
-    val totalBytes: Long,
-    /** The picture's size as shown, when the sender gave it (images and videos). */
-    val mediaSize: MediaSize? = null,
-)
-
-/** A picture's width and height in pixels as shown; a rotated video's are already swapped. */
-public data class MediaSize(val width: Int, val height: Int) {
-    init {
-        require(width > 0 && height > 0) { "media size ${width}x$height must be positive" }
-    }
+public class SearchCursor(createdAt: Instant, messageId: MessageId) {
+    internal val position: MessageCursor = MessageCursor(createdAt, messageId)
 }
 
 /**

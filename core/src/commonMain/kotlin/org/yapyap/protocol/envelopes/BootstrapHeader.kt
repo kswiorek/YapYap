@@ -1,6 +1,5 @@
 package org.yapyap.protocol.envelopes
 
-import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.ByteReader
 import org.yapyap.protocol.ByteWriter
 import org.yapyap.protocol.DeviceType
@@ -9,11 +8,6 @@ import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
-import org.yapyap.protocol.identity.EncryptionPublicKey
-import org.yapyap.protocol.identity.SignedPreKey
-import org.yapyap.protocol.identity.SignedPreKeyId
-import org.yapyap.protocol.identity.SigningPublicKey
-import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
 /**
@@ -171,7 +165,7 @@ internal data class Intro(
 
     override fun encode(): ByteArray {
         val writer = ByteWriter(256)
-        writer.writeBootstrapPayloadPrefix(kind, version, account, device, deviceType, torEndpoint)
+        BootstrapPayloadPrefix(version, account, device, deviceType, torEndpoint).encode(writer, kind)
         writer.writeInt(dagHeadTipIds.size)
         dagHeadTipIds.forEach { writer.writeMessageId(it) }
         return writer.toByteArray()
@@ -202,7 +196,7 @@ internal data class Intro(
 
     companion object {
         fun decode(reader: ByteReader): Intro {
-            val prefix = reader.readBootstrapPayloadPrefix()
+            val prefix = BootstrapPayloadPrefix.decode(reader)
             val dagHeadTipIds = reader.readMessageIdList(MAX_WIRE_ID_LIST)
             reader.requireFullyRead()
             return Intro(
@@ -262,7 +256,7 @@ internal class Invite(
 
     override fun encode(): ByteArray {
         val writer = ByteWriter(256)
-        writer.writeBootstrapPayloadPrefix(kind, version, account, device, deviceType, torEndpoint)
+        BootstrapPayloadPrefix(version, account, device, deviceType, torEndpoint).encode(writer, kind)
         writer.writeNullableByteArray(sharedSecret)
         writer.writeNullableByteArray(accountKeySignature)
         return writer.toByteArray()
@@ -308,7 +302,7 @@ internal class Invite(
         }
 
         internal fun decode(reader: ByteReader): Invite {
-            val prefix = reader.readBootstrapPayloadPrefix()
+            val prefix = BootstrapPayloadPrefix.decode(reader)
             val sharedSecret = reader.readNullableByteArray()
                 ?: error("INVITE requires a sharedSecret")
             val accountKeySignature = reader.readNullableByteArray()
@@ -364,7 +358,7 @@ internal data class RecoveryRequest(
 
     override fun encode(): ByteArray {
         val writer = ByteWriter(256)
-        writer.writeBootstrapPayloadPrefix(kind, version, account, device, deviceType, torEndpoint)
+        BootstrapPayloadPrefix(version, account, device, deviceType, torEndpoint).encode(writer, kind)
         writer.writeNullableByteArray(sharedSecret)
         writer.writeNullableByteArray(accountSignature)
         return writer.toByteArray()
@@ -397,7 +391,7 @@ internal data class RecoveryRequest(
 
     companion object {
         fun decode(reader: ByteReader): RecoveryRequest {
-            val prefix = reader.readBootstrapPayloadPrefix()
+            val prefix = BootstrapPayloadPrefix.decode(reader)
             val sharedSecret = reader.readNullableByteArray()
                 ?: error("RECOVERY_REQUEST requires a sharedSecret")
             val accountSignature = reader.readNullableByteArray()
@@ -416,48 +410,6 @@ internal data class RecoveryRequest(
     }
 }
 
-/* ------------------------------ identity record codecs ------------------------------ */
-
-private const val SIGNED_PREKEY_WIRE_VERSION: Byte = 1
-
-private fun ByteWriter.writeAccountIdentity(account: AccountIdentity) {
-    writeString(account.accountId.id)
-    writeString(account.displayName)
-    if (account.signingKey == null) {
-        writeByte(0)
-    } else {
-        writeByte(1)
-        writeKey(SIGNING_KEY_TAG, account.signingKey.bytes)
-    }
-}
-
-private fun ByteReader.readAccountIdentity(): AccountIdentity {
-    val accountId = AccountId(readString())
-    val displayName = readString()
-    val signingKey = when (val marker = readUnsignedByte()) {
-        0 -> null
-        1 -> SigningPublicKey(readKey(SIGNING_KEY_TAG))
-        else -> error("invalid nullable identity public key marker: $marker")
-    }
-    return AccountIdentity(accountId, displayName, signingKey)
-}
-
-private fun ByteWriter.writeNullableAccountIdentity(account: AccountIdentity?) {
-    if (account == null) {
-        writeByte(0)
-    } else {
-        writeByte(1)
-        writeAccountIdentity(account)
-    }
-}
-
-private fun ByteReader.readNullableAccountIdentity(): AccountIdentity? =
-    when (val marker = readUnsignedByte()) {
-        0 -> null
-        1 -> readAccountIdentity()
-        else -> error("invalid nullable account identity marker: $marker")
-    }
-
 /* ------------------------------ shared payload prefix codec ------------------------------ */
 
 private const val PAYLOAD_VERSION: Byte = 1
@@ -468,133 +420,35 @@ private data class BootstrapPayloadPrefix(
     val device: DeviceIdentity,
     val deviceType: DeviceType,
     val torEndpoint: TorEndpoint,
-)
-
-/** Writes the fields common to every [BootstrapPayload] subtype (kind byte + identity + onion). */
-private fun ByteWriter.writeBootstrapPayloadPrefix(
-    kind: BootstrapPayloadKind,
-    version: Int,
-    account: AccountIdentity?,
-    device: DeviceIdentity,
-    deviceType: DeviceType,
-    torEndpoint: TorEndpoint,
 ) {
-    writeByte(kind.wireValue)
-    writeByte(version)
-    writeNullableAccountIdentity(account)
-    writeDeviceIdentity(device)
-    writeByte(deviceType.wireValue)
-    writeString(torEndpoint.onionAddress)
-    writeInt(torEndpoint.port)
-}
-
-/**
- * Reads the shared prefix (the top-level [BootstrapPayload.decode] already consumed the kind byte).
- * Returns the common fields; each subtype then reads and validates its own trailing fields.
- */
-private fun ByteReader.readBootstrapPayloadPrefix(): BootstrapPayloadPrefix {
-    val version = readByte().toInt() and 0xff
-    require(version == PAYLOAD_VERSION.toInt()) { "Unsupported bootstrap payload version: $version" }
-    val account = readNullableAccountIdentity()
-    val device = readDeviceIdentity()
-    val deviceType = DeviceType.fromWireValue(readByte())
-    val onionAddress = readString()
-    val port = readInt()
-    return BootstrapPayloadPrefix(version, account, device, deviceType, TorEndpoint(onionAddress, port))
-}
-
-private fun ByteWriter.writeDeviceIdentity(device: DeviceIdentity) {
-    writePeerId(device.deviceId)
-    writeKey(SIGNING_KEY_TAG, device.signingKey.bytes)
-    writeKey(ENCRYPTION_KEY_TAG, device.encryptionKey.bytes)
-    writeNullableSignedPreKey(device.signedPreKey)
-}
-
-private fun ByteReader.readDeviceIdentity(): DeviceIdentity {
-    val deviceId = readPeerId()
-    val signingKey = SigningPublicKey(readKey(SIGNING_KEY_TAG))
-    val encryptionKey = EncryptionPublicKey(readKey(ENCRYPTION_KEY_TAG))
-    val signedPreKey = readNullableSignedPreKey()
-    return DeviceIdentity(
-        deviceId = deviceId,
-        signingKey = signingKey,
-        encryptionKey = encryptionKey,
-        signedPreKey = signedPreKey,
-    )
-}
-
-/** Identity keys are tagged on the wire (signing = 0, encryption = 1); a mismatched tag is a malformed payload. */
-private const val SIGNING_KEY_TAG = 0
-private const val ENCRYPTION_KEY_TAG = 1
-
-private fun ByteWriter.writeKey(tag: Int, bytes: ByteArray) {
-    writeByte(tag)
-    writeByteArray(bytes)
-}
-
-private fun ByteReader.readKey(expectedTag: Int): ByteArray {
-    val tag = readUnsignedByte()
-    require(tag == expectedTag) { "Unexpected identity key tag: $tag (expected $expectedTag)" }
-    return readByteArray()
-}
-
-/**
- * Public-only SPK serialization. The trailing active flag and creation time are kept for wire
- * compatibility: always written as active / unknown, ignored on read.
- */
-private fun ByteWriter.writeSignedPreKey(spk: SignedPreKey) {
-    writeByte(SIGNED_PREKEY_WIRE_VERSION.toInt())
-    writeString(spk.id.value)
-    writeByteArray(spk.publicKey.bytes)
-    writeByteArray(spk.signature)
-    writePeerId(spk.deviceId)
-    writeByte(1)
-    writeNullableEpochSeconds(null)
-}
-
-private fun ByteReader.readSignedPreKey(): SignedPreKey {
-    val version = readByte().toInt() and 0xff
-    require(version == SIGNED_PREKEY_WIRE_VERSION.toInt()) { "Unsupported signed prekey wire version: $version" }
-    val id = SignedPreKeyId(readString())
-    val publicKey = EncryptionPublicKey(readByteArray())
-    val signature = readByteArray()
-    val deviceId = readPeerId()
-    readByte()
-    readNullableInstant()
-    return SignedPreKey(id = id, deviceId = deviceId, publicKey = publicKey, signature = signature)
-}
-
-private fun ByteWriter.writeNullableSignedPreKey(spk: SignedPreKey?) {
-    if (spk == null) {
-        writeByte(0)
-    } else {
-        writeByte(1)
-        writeSignedPreKey(spk)
-    }
-}
-
-private fun ByteReader.readNullableSignedPreKey(): SignedPreKey? =
-    when (val marker = readUnsignedByte()) {
-        0 -> null
-        1 -> readSignedPreKey()
-        else -> error("invalid nullable signed prekey marker: $marker")
+    /** Writes the fields common to every [BootstrapPayload] subtype (kind byte + identity + onion). */
+    fun encode(writer: ByteWriter, kind: BootstrapPayloadKind) {
+        writer.writeByte(kind.wireValue)
+        writer.writeByte(version)
+        writer.writeNullable(account) { it.encode(writer) }
+        device.encode(writer)
+        writer.writeByte(deviceType.wireValue)
+        writer.writeString(torEndpoint.onionAddress)
+        writer.writeInt(torEndpoint.port)
     }
 
-private fun ByteWriter.writeNullableEpochSeconds(value: Instant?) {
-    if (value == null) {
-        writeByte(0)
-    } else {
-        writeByte(1)
-        writeLong(value.epochSeconds)
+    companion object {
+        /**
+         * Reads the shared prefix (the top-level [BootstrapPayload.decode] already consumed the kind byte).
+         * Returns the common fields; each subtype then reads and validates its own trailing fields.
+         */
+        fun decode(reader: ByteReader): BootstrapPayloadPrefix {
+            val version = reader.readUnsignedByte()
+            require(version == PAYLOAD_VERSION.toInt()) { "Unsupported bootstrap payload version: $version" }
+            val account = reader.readNullable { AccountIdentity.decode(reader) }
+            val device = DeviceIdentity.decode(reader)
+            val deviceType = DeviceType.fromWireValue(reader.readByte())
+            val onionAddress = reader.readString()
+            val port = reader.readInt()
+            return BootstrapPayloadPrefix(version, account, device, deviceType, TorEndpoint(onionAddress, port))
+        }
     }
 }
-
-private fun ByteReader.readNullableInstant(): Instant? =
-    when (val marker = readUnsignedByte()) {
-        0 -> null
-        1 -> Instant.fromEpochSeconds(readLong())
-        else -> error("invalid nullable instant marker: $marker")
-    }
 
 /* ------------------------------ deep equality for [BootstrapPayload] ------------------------------ */
 

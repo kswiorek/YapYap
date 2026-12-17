@@ -9,11 +9,8 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import io.ktor.client.webrtc.AndroidWebRtc
-import io.ktor.client.webrtc.WebRtcEngine
-import io.ktor.client.webrtc.WebRtcMedia
-import io.ktor.client.webrtc.media.AndroidAudioTrack
-import io.ktor.client.webrtc.media.getNative
+import io.ktor.client.webrtc.*
+import io.ktor.client.webrtc.media.*
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -24,7 +21,7 @@ import org.webrtc.audio.JavaAudioDeviceModule
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
-import org.yapyap.protocol.envelopes.MediaRole
+import org.yapyap.protocol.envelopes.SourceKind
 import kotlin.time.Duration
 
 /**
@@ -99,7 +96,7 @@ internal class AndroidMediaNative(context: Context) : MediaNative {
             mandatory += MediaConstraints.KeyValuePair("googHighpassFilter", "true")
         }
         val source = factory.createAudioSource(constraints)
-        val track = factory.createAudioTrack(MediaRole.MIC.trackId, source)
+        val track = factory.createAudioTrack(SourceKind.MIC.trackId, source)
         // Closing releases our reference to the track, then the source's; a sender still holding them keeps its own.
         return AndroidAudioTrack(track, onDispose = { source.dispose() })
     }

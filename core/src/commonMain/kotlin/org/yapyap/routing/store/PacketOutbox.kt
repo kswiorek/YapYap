@@ -190,6 +190,10 @@ internal sealed interface OutboxTag {
             Bootstrap, FileRequest -> null
         }
 
+    /** Tag queries match on the id; a tag without one correlates by packet id instead. */
+    fun requireColumnId(): Uuid =
+        requireNotNull(columnId) { "$kind tags carry no id; query their packets by packet id" }
+
     companion object {
         /** The tag stored as [kindCode] and [id]; null for an untagged row or an unknown kind. */
         fun fromColumns(kindCode: Long?, id: Uuid?): OutboxTag? {

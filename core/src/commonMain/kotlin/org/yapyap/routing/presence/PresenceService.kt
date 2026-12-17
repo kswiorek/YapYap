@@ -14,20 +14,20 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.routing.link.LinkKeeper
 import org.yapyap.routing.router.AccountReach
-import org.yapyap.routing.router.DirectReach
-import org.yapyap.routing.router.LocalLinkStatus
+import org.yapyap.routing.router.DirectLinkStatus
+import org.yapyap.routing.router.LocalTransportStatus
 import org.yapyap.routing.router.Presence
 import org.yapyap.routing.router.RouterLifecycle
 import org.yapyap.routing.router.RouterService
 import org.yapyap.routing.router.RoutingContext
-import org.yapyap.routing.router.directReach
-import org.yapyap.routing.router.localLinkStatus
+import org.yapyap.routing.router.directLinkStatus
+import org.yapyap.routing.router.localTransportStatus
 import org.yapyap.routing.store.PeerAvailabilityStore
 import kotlin.time.Instant
 
 /**
  * Presence, both directions: what other accounts look like to us ([onlineAccounts],
- * [accountReach], [localLinkStatus]) and us telling them what we look like ([announceOnline]).
+ * [accountReach], [localTransportStatus]) and us telling them what we look like ([announceOnline]).
  * The device-level registry stays internal; the orchestrator only ever sees accounts.
  */
 internal class PresenceService(
@@ -48,18 +48,18 @@ internal class PresenceService(
             .map { online -> online.mapNotNull { ctx.devices.getAccountIdForDevice(it) }.toSet() }
             .distinctUntilChanged()
 
-    private val localLinkStatusFlow = MutableStateFlow(
-        localLinkStatus(
+    private val localTransportStatusFlow = MutableStateFlow(
+        localTransportStatus(
             ctx.torTransport.health.value,
             ctx.torTransport.publishState.value,
             ctx.torTransport.recovery.value,
         ),
     )
 
-    override val localLinkStatus: StateFlow<LocalLinkStatus> = localLinkStatusFlow.asStateFlow()
+    override val localTransportStatus: StateFlow<LocalTransportStatus> = localTransportStatusFlow.asStateFlow()
 
-    private val directReachFlow = MutableStateFlow(directReach(ctx.webRtcTransport.reachability.value))
-    override val directReach: StateFlow<DirectReach> = directReachFlow.asStateFlow()
+    private val directLinkStatusFlow = MutableStateFlow(directLinkStatus(ctx.webRtcTransport.reachability.value))
+    override val directLinkStatus: StateFlow<DirectLinkStatus> = directLinkStatusFlow.asStateFlow()
 
     override fun runIn(scope: CoroutineScope): List<Job> = listOf(
         scope.launch {
@@ -67,11 +67,11 @@ internal class PresenceService(
                 ctx.torTransport.health,
                 ctx.torTransport.publishState,
                 ctx.torTransport.recovery,
-                ::localLinkStatus,
-            ).collect { localLinkStatusFlow.value = it }
+                ::localTransportStatus,
+            ).collect { localTransportStatusFlow.value = it }
         },
         scope.launch {
-            ctx.webRtcTransport.reachability.collect { directReachFlow.value = directReach(it) }
+            ctx.webRtcTransport.reachability.collect { directLinkStatusFlow.value = directLinkStatus(it) }
         },
     )
 

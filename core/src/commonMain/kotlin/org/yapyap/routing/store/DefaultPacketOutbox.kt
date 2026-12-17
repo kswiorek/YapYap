@@ -213,10 +213,6 @@ internal class DefaultPacketOutbox(
             queries.isQueued(packetId).executeAsOne()
         }
 
-    /** Tag queries match on the id; a tag without one correlates by packet id instead. */
-    private fun OutboxTag.requireColumnId(): Uuid =
-        requireNotNull(columnId) { "$kind tags carry no id; query their packets by packet id" }
-
     override suspend fun earliestPendingRetryAt(): Instant? =
         withContext(dbDispatcher) {
             queries.getEarliestRetryAt().executeAsOneOrNull()

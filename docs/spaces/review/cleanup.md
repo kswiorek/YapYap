@@ -343,3 +343,31 @@ Done 11: `requestCause` deleted; the reconciler keeps `syncCoordinator` for join
 - **Also left on purpose:** the account and space media reads serve different purposes (the account republishes what it
   keeps, the space only displays); the two `APPEND_REFUSED` warnings in `createSpace` log different failures; the other
   frontier catches (messaging, admin, onboarding, call log) are each the only one in their service.
+
+## Twin types and extensions (2026-12-17)
+
+An audit of every extension on a type we control and every `when` or constructor that copies one type into a
+same-shaped twin (owner request after `TransportStatusMapping.kt`).
+
+- **Twin types merged into the lower layer's public type:** `LocalTransportStatus`, `TransportProblem`,
+  `TransportProblemKind`, `RecoveryAction`, `DirectLinkStatus` and `PeerConnectionState` (routing), `SourceKind`,
+  `MediaSize` and `MessageAttachment` (protocol). The orchestrator copies (`TransportStatusMapping.kt`,
+  `CallConnection`, `MediaRole`, `DagPayload.PixelSize`, the runtime `MessageAttachment`) and their mappers are gone.
+  `WireExtension` is public with an internal constructor, because `MessageAttachment.copy` carries its unknown fields.
+- **Codecs on their types:** the identity keys, `AccountIdentity`, `DeviceIdentity`, `SignedPreKey` and the bootstrap
+  prefix encode and decode themselves; `writeNullable`/`readNullable` replace four copies. `DagPayload` encodes on the
+  interface over `bodyBytes()`. `FileSeal`, `FileDescriptor` and `FileReceiveRow` hold one `FileManifest`.
+- **Extensions became members** where the logic belongs to the type, and the copies of the same logic point at them:
+  `OnboardingState.inProgress` (four copies; `MainShell` keeps its own "done or never started" check),
+  `MessageCursor` ordering, `RoomDetails.isGroup`, `MediaSize.aspect`, `FileSource.location`, `DeviceDirectory`
+  (`isKnownNonBanned`, `isActive`), `PeerState`, `SessionPhase`, `TorHealth`, `Link`, `OutboxTag`,
+  `FilePullAttempt.waiting`, the settings fields' TOML codec, the GUI's `VoicePrefs`/`EmbedPrefs`/`UiPreferences`,
+  `Video.subscribe`, `MediaKind.isImage`, `AttachedFile.toPicked`. Display strings went to `copy/` (`TransportText`,
+  `AccountText`); Android intents to one object per concern (`RoomIntents`, `CallIntents`, `ShareIntents`) with one
+  room lookup and one replay guard.
+- **Kept:** extensions on SQLDelight rows and on third-party, platform, Compose and stdlib types; `FileSource.localFile`
+  (JVM glue); private helpers that need their owner's state (`isStale`, `isWatching`, `iceServers`). The ban checks in
+  `InboundEnvelopeProcessor`, `CryptoMaintenance` and `BootDiagnoser` each check something different, so they stay.
+  `FileFailureReason` is not a twin of `FileCancelReason` (six routing outcomes against the GUI's reasons).
+- **Tests:** extensions on a test's own harness became members; extensions on production types in tests stay until the
+  tests are rewritten.

@@ -7,14 +7,14 @@ import org.yapyap.orchestrator.runtime.message.PickedFile
 import org.yapyap.orchestrator.runtime.message.SendRefusal
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
-import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.MessageAttachment
 
 /** Imports succeed with one fixed-size attachment per file unless [refusal] is set; records the pin lifecycle and the pushes started. */
 internal class RecordingOutgoingAttachments : OutgoingAttachments {
     var refusal: SendRefusal? = null
     val prepareCalls = mutableListOf<List<PickedFile>>()
-    val released = mutableListOf<DagPayload.Attachment>()
-    val confirmed = mutableListOf<DagPayload.Attachment>()
+    val released = mutableListOf<MessageAttachment>()
+    val confirmed = mutableListOf<MessageAttachment>()
     val pushes = mutableListOf<Pair<FileId, AccountId>>()
 
     override fun start(scope: CoroutineScope) = Unit
@@ -27,22 +27,22 @@ internal class RecordingOutgoingAttachments : OutgoingAttachments {
         prepareCalls += files
         return files.mapIndexed { index, file ->
             refusal?.let { PrepareResult.Refused(it) } ?: PrepareResult.Prepared(
-                DagPayload.Attachment(
+                MessageAttachment(
                     fileId = fileIdOfName(file.fileName),
                     fileName = file.fileName,
                     mimeType = file.mimeType,
                     totalBytes = 100L + index,
-                    pixelSize = file.mediaSize?.let { DagPayload.PixelSize(it.width, it.height) },
+                    mediaSize = file.mediaSize,
                 ),
             )
         }
     }
 
-    override suspend fun release(attachments: List<DagPayload.Attachment>) {
+    override suspend fun release(attachments: List<MessageAttachment>) {
         released += attachments
     }
 
-    override suspend fun confirm(attachments: List<DagPayload.Attachment>) {
+    override suspend fun confirm(attachments: List<MessageAttachment>) {
         confirmed += attachments
     }
 

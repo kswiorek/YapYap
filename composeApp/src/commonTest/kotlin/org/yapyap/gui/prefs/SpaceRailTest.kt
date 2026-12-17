@@ -154,6 +154,6 @@ class SpaceRailTest {
     fun decode_savedRail_roundTrips() {
         val prefs = UiPreferences(spaceRail = rail(space("a"), folder("f", "b", "c", expanded = true)))
 
-        assertEquals(prefs, decodeUiPreferences(prefs.encode()))
+        assertEquals(prefs, UiPreferences.decode(prefs.encode()))
     }
 }

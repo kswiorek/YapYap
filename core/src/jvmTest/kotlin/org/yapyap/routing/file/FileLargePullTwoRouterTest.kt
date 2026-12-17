@@ -72,6 +72,7 @@ import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.blockSizeFor
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.MessageAttachment
 import org.yapyap.routing.file.port.FileEvent
 import org.yapyap.routing.presence.FakePeerAvailabilityStore
 import org.yapyap.routing.router.DefaultRouter
@@ -319,7 +320,7 @@ class FileLargePullTwoRouterTest {
         )
     }
 
-    private data class Mesh(
+    private inner class Mesh(
         val alice: Node,
         val bob: Node,
         val alicePeer: TestPeerIdentity,
@@ -328,49 +329,157 @@ class FileLargePullTwoRouterTest {
         val jobs: MutableList<Job>,
         val fetchFromOffsets: MutableList<Long>,
         var simulateSession: Boolean,
-    )
-
-    private fun Mesh.pumpTor(): Job = scope.launch {
-        var aDelivered = 0
-        var bDelivered = 0
-        while (true) {
-            delay(20.milliseconds)
-            val aSends = alice.tor.sendsExcludingHeartbeat().toList()
-            while (aDelivered < aSends.size) {
-                val (_, env) = aSends[aDelivered++]
-                bob.tor.tryEmitIncoming(TorIncomingEnvelope(alice.tor.advertisedEndpoint, env))
-            }
-            val bSends = bob.tor.sendsExcludingHeartbeat().toList()
-            while (bDelivered < bSends.size) {
-                val (_, env) = bSends[bDelivered++]
-                alice.tor.tryEmitIncoming(TorIncomingEnvelope(bob.tor.advertisedEndpoint, env))
+    ) {
+        fun pumpTor(): Job = scope.launch {
+            var aDelivered = 0
+            var bDelivered = 0
+            while (true) {
+                delay(20.milliseconds)
+                val aSends = alice.tor.sendsExcludingHeartbeat().toList()
+                while (aDelivered < aSends.size) {
+                    val (_, env) = aSends[aDelivered++]
+                    bob.tor.tryEmitIncoming(TorIncomingEnvelope(alice.tor.advertisedEndpoint, env))
+                }
+                val bSends = bob.tor.sendsExcludingHeartbeat().toList()
+                while (bDelivered < bSends.size) {
+                    val (_, env) = bSends[bDelivered++]
+                    alice.tor.tryEmitIncoming(TorIncomingEnvelope(bob.tor.advertisedEndpoint, env))
+                }
             }
         }
-    }
 
-    /**
-     * Delivers file frames and channel closes between the two transports. Frames and closes run on
-     * separate coroutines of the multi-threaded mesh scope, as the backend's separate frame and
-     * event flows do, so a close can overtake frames sent before it. Frames of one channel stay in
-     * order (the backend's guarantee).
-     */
-    private fun Mesh.pumpFiles(): Job = scope.launch {
-        launch { forwardFrames(alice.webRtc, alicePeer.device.deviceId, bob.webRtc) }
-        launch { forwardFrames(bob.webRtc, bobPeer.device.deviceId, alice.webRtc) }
-        launch { forwardCloses(alice.webRtc, alicePeer.device.deviceId, bob.webRtc) }
-        launch { forwardCloses(bob.webRtc, bobPeer.device.deviceId, alice.webRtc) }
-    }
+        /**
+         * Delivers file frames and channel closes between the two transports. Frames and closes run on
+         * separate coroutines of the multi-threaded mesh scope, as the backend's separate frame and
+         * event flows do, so a close can overtake frames sent before it. Frames of one channel stay in
+         * order (the backend's guarantee).
+         */
+        fun pumpFiles(): Job = scope.launch {
+            launch { forwardFrames(alice.webRtc, alicePeer.device.deviceId, bob.webRtc) }
+            launch { forwardFrames(bob.webRtc, bobPeer.device.deviceId, alice.webRtc) }
+            launch { forwardCloses(alice.webRtc, alicePeer.device.deviceId, bob.webRtc) }
+            launch { forwardCloses(bob.webRtc, bobPeer.device.deviceId, alice.webRtc) }
+        }
 
-    private suspend fun Mesh.forwardFrames(
-        from: RecordingWebRtcTransport,
-        fromDevice: PeerId,
-        to: RecordingWebRtcTransport
-    ) {
-        for ((channel, payload) in from.sentFileFrames) {
-            val frame = LargeFileFrame.decode(payload)
-            if (frame is LargeFileFrame.Pull) fetchFromOffsets += frame.fromOffset
-            val incoming = WebRtcFileFrame(FileChannelId(peer = fromDevice, label = channel.label), payload)
-            while (!to.tryEmitFileFrame(incoming)) delay(2.milliseconds)
+        suspend fun forwardFrames(
+            from: RecordingWebRtcTransport,
+            fromDevice: PeerId,
+            to: RecordingWebRtcTransport
+        ) {
+            for ((channel, payload) in from.sentFileFrames) {
+                val frame = LargeFileFrame.decode(payload)
+                if (frame is LargeFileFrame.Pull) fetchFromOffsets += frame.fromOffset
+                val incoming = WebRtcFileFrame(FileChannelId(peer = fromDevice, label = channel.label), payload)
+                while (!to.tryEmitFileFrame(incoming)) delay(2.milliseconds)
+            }
+        }
+
+        fun simulateSessions(): Job = scope.launch {
+            val simulated = mutableSetOf<PeerId>()
+            while (true) {
+                delay(10.milliseconds)
+                if (!simulateSession) continue
+                for (peer in bob.webRtc.openSessionCalls.toList()) {
+                    if (simulated.add(peer)) {
+                        bob.webRtc.setSessionState(WebRtcSessionState(peer, SessionPhase.CONNECTED))
+                        bob.webRtc.simulateEnvelopeChannelOpen(peer)
+                    }
+                }
+            }
+        }
+
+        fun advanceClock(): Job = scope.launch {
+            while (true) {
+                delay(50.milliseconds)
+                // Both nodes share one clock: advance it once per tick (twice ran it at 4x real time).
+                alice.clock.advanceBy(100.milliseconds)
+                if (bob.clock !== alice.clock) bob.clock.advanceBy(100.milliseconds)
+            }
+        }
+
+        suspend fun start() {
+            alice.router.start()
+            bob.router.start()
+            val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            alice.engine.start(engineScope)
+            bob.engine.start(engineScope)
+            jobs += engineScope.coroutineContext[Job]!!
+            alice.coordinator.start(scope)
+            bob.coordinator.start(scope)
+            jobs += pumpTor()
+            jobs += pumpFiles()
+            jobs += simulateSessions()
+            jobs += advanceClock()
+        }
+
+        fun stop() {
+            jobs.forEach { runCatching { it.cancel() } }
+        }
+
+        suspend fun publishLargeFile(): DagPayload.Text {
+            val sourceBytes = ByteArray(fileBytesTotal.toInt()) { (it * 7).toByte() }
+            val sourcePath = Path(alice.work.toString(), "big.bin")
+            NioFileAccess().openAppendWriter(sourcePath, null).use {
+                it.write(sourceBytes)
+                it.flushAndSync()
+            }
+            val descriptor = alice.fileStore.importHeld(
+                source = FileSource.LocalPath(sourcePath),
+                fileName = fileName,
+                mimeType = mimeType,
+                keepCopy = true,
+            )
+            val mid = Uuid.random()
+            val payload = DagPayload.Text(
+                messageId = MessageId(mid),
+                roomId = roomId,
+                senderAccountId = aliceAccount,
+                authorDeviceId = alicePeer.device.deviceId,
+                prevIds = emptyList(),
+                createdAt = alice.clock.now(),
+                text = "big",
+                attachments = listOf(
+                    MessageAttachment(descriptor.manifest.fileId, fileName, mimeType, descriptor.manifest.totalBytes)
+                ),
+            )
+            for (node in listOf(alice, bob)) {
+                for (account in listOf(aliceAccount, bobAccount)) {
+                    node.db.identityQueries.putAccount(
+                        account, null, false, AccountRole.MEMBER, IdentityStatus.ACTIVE, "test", false,
+                    )
+                }
+                node.rooms.ensureRoomExists(roomId, RoomType.TEXT_CHANNEL, "r")
+                node.messages.insert(
+                    payload, isOrphaned = false, ancestryComplete = true,
+                    verificationState = VerificationState.VERIFIED,
+                )
+            }
+            // Holder serves the requester's account; requester resolves the holder.
+            alice.rooms.upsertMember(roomId, bobAccount, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE)
+            alice.rooms.upsertMember(roomId, aliceAccount, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE)
+            return payload
+        }
+
+        fun torFilePackets(): List<PacketType> =
+            (alice.tor.sendsExcludingHeartbeat().map { it.second } +
+                    bob.tor.sendsExcludingHeartbeat().map { it.second })
+                .map { it.packetType }
+
+        /** Every tag either side ever enqueued, including rows long since delivered or removed. */
+        fun outboxFileTags(): List<OutboxTag> = alice.outbox.enqueuedTags + bob.outbox.enqueuedTags
+
+        suspend fun teardown() {
+            stop()
+            runCatching { alice.router.stop() }
+            runCatching { bob.router.stop() }
+            fun deleteRecursively(path: Path) {
+                if (SystemFileSystem.metadataOrNull(path)?.isDirectory == true) {
+                    SystemFileSystem.list(path).forEach { deleteRecursively(it) }
+                }
+                SystemFileSystem.delete(path, mustExist = false)
+            }
+            runCatching { deleteRecursively(alice.work) }
+            runCatching { deleteRecursively(bob.work) }
         }
     }
 
@@ -389,29 +498,6 @@ class FileLargePullTwoRouterTest {
                     )
                 )
             )
-        }
-    }
-
-    private fun Mesh.simulateSessions(): Job = scope.launch {
-        val simulated = mutableSetOf<PeerId>()
-        while (true) {
-            delay(10.milliseconds)
-            if (!simulateSession) continue
-            for (peer in bob.webRtc.openSessionCalls.toList()) {
-                if (simulated.add(peer)) {
-                    bob.webRtc.setSessionState(WebRtcSessionState(peer, SessionPhase.CONNECTED))
-                    bob.webRtc.simulateEnvelopeChannelOpen(peer)
-                }
-            }
-        }
-    }
-
-    private fun Mesh.advanceClock(): Job = scope.launch {
-        while (true) {
-            delay(50.milliseconds)
-            // Both nodes share one clock: advance it once per tick (twice ran it at 4x real time).
-            alice.clock.advanceBy(100.milliseconds)
-            if (bob.clock !== alice.clock) bob.clock.advanceBy(100.milliseconds)
         }
     }
 
@@ -459,77 +545,6 @@ class FileLargePullTwoRouterTest {
         )
         return mesh
     }
-
-    private suspend fun Mesh.start() {
-        alice.router.start()
-        bob.router.start()
-        val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        alice.engine.start(engineScope)
-        bob.engine.start(engineScope)
-        jobs += engineScope.coroutineContext[Job]!!
-        alice.coordinator.start(scope)
-        bob.coordinator.start(scope)
-        jobs += pumpTor()
-        jobs += pumpFiles()
-        jobs += simulateSessions()
-        jobs += advanceClock()
-    }
-
-    private fun Mesh.stop() {
-        jobs.forEach { runCatching { it.cancel() } }
-    }
-
-    private suspend fun Mesh.publishLargeFile(): DagPayload.Text {
-        val sourceBytes = ByteArray(fileBytesTotal.toInt()) { (it * 7).toByte() }
-        val sourcePath = Path(alice.work.toString(), "big.bin")
-        NioFileAccess().openAppendWriter(sourcePath, null).use {
-            it.write(sourceBytes)
-            it.flushAndSync()
-        }
-        val descriptor = alice.fileStore.importHeld(
-            source = FileSource.LocalPath(sourcePath),
-            fileName = fileName,
-            mimeType = mimeType,
-            keepCopy = true,
-        )
-        val mid = Uuid.random()
-        val payload = DagPayload.Text(
-            messageId = MessageId(mid),
-            roomId = roomId,
-            senderAccountId = aliceAccount,
-            authorDeviceId = alicePeer.device.deviceId,
-            prevIds = emptyList(),
-            createdAt = alice.clock.now(),
-            text = "big",
-            attachments = listOf(
-                DagPayload.Attachment(descriptor.fileId, fileName, mimeType, descriptor.totalBytes)
-            ),
-        )
-        for (node in listOf(alice, bob)) {
-            for (account in listOf(aliceAccount, bobAccount)) {
-                node.db.identityQueries.putAccount(
-                    account, null, false, AccountRole.MEMBER, IdentityStatus.ACTIVE, "test", false,
-                )
-            }
-            node.rooms.ensureRoomExists(roomId, RoomType.TEXT_CHANNEL, "r")
-            node.messages.insert(
-                payload, isOrphaned = false, ancestryComplete = true,
-                verificationState = VerificationState.VERIFIED,
-            )
-        }
-        // Holder serves the requester's account; requester resolves the holder.
-        alice.rooms.upsertMember(roomId, bobAccount, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE)
-        alice.rooms.upsertMember(roomId, aliceAccount, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE)
-        return payload
-    }
-
-    private fun Mesh.torFilePackets(): List<PacketType> =
-        (alice.tor.sendsExcludingHeartbeat().map { it.second } +
-                bob.tor.sendsExcludingHeartbeat().map { it.second })
-            .map { it.packetType }
-
-    /** Every tag either side ever enqueued, including rows long since delivered or removed. */
-    private fun Mesh.outboxFileTags(): List<OutboxTag> = alice.outbox.enqueuedTags + bob.outbox.enqueuedTags
 
     private suspend fun readFinal(node: Node, fileId: FileId, size: Int): ByteArray {
         val path = Path(node.work.toString(), "store", fileId.value)
@@ -595,20 +610,6 @@ class FileLargePullTwoRouterTest {
             runCatching { deleteRecursively(mesh.alice.work) }
             runCatching { deleteRecursively(mesh.bob.work) }
         }
-    }
-
-    private suspend fun Mesh.teardown() {
-        stop()
-        runCatching { alice.router.stop() }
-        runCatching { bob.router.stop() }
-        fun deleteRecursively(path: Path) {
-            if (SystemFileSystem.metadataOrNull(path)?.isDirectory == true) {
-                SystemFileSystem.list(path).forEach { deleteRecursively(it) }
-            }
-            SystemFileSystem.delete(path, mustExist = false)
-        }
-        runCatching { deleteRecursively(alice.work) }
-        runCatching { deleteRecursively(bob.work) }
     }
 
     @Test
@@ -759,7 +760,7 @@ class FileLargePullTwoRouterTest {
                 createdAt = defaultMesh.alice.clock.now(),
                 text = "big64",
                 attachments = listOf(
-                    DagPayload.Attachment(descriptor.fileId, fileName, mimeType, descriptor.totalBytes)
+                    MessageAttachment(descriptor.manifest.fileId, fileName, mimeType, descriptor.manifest.totalBytes)
                 ),
             )
             for (node in listOf(defaultMesh.alice, defaultMesh.bob)) {
@@ -779,18 +780,18 @@ class FileLargePullTwoRouterTest {
             defaultMesh.bob.pipeline.emit(IngestResult.Inserted(payload))
             try {
                 withTimeout(120.seconds) {
-                    while (defaultMesh.bob.receives.find(descriptor.fileId)?.status != FileReceiveStatus.READY) delay(
+                    while (defaultMesh.bob.receives.find(descriptor.manifest.fileId)?.status != FileReceiveStatus.READY) delay(
                         200
                     )
                 }
             } catch (e: TimeoutCancellationException) {
-                val row = defaultMesh.bob.receives.find(descriptor.fileId)
+                val row = defaultMesh.bob.receives.find(descriptor.manifest.fileId)
                 throw AssertionError(
                     "64 MB fetch did not complete: status=${row?.status} P=${row?.contiguousBytes} " +
-                            "staged=${defaultMesh.bob.receives.stagedRefsByFile(descriptor.fileId).size}"
+                            "staged=${defaultMesh.bob.receives.stagedRefsByFile(descriptor.manifest.fileId).size}"
                 )
             }
-            val stored = readFinal(defaultMesh.bob, descriptor.fileId, size.toInt())
+            val stored = readFinal(defaultMesh.bob, descriptor.manifest.fileId, size.toInt())
             assertContentEquals(sourceBytes, stored)
             // The large path never touches Tor payloads or the outbox.
             assertTrue(defaultMesh.torFilePackets().none { it == PacketType.FILE })
@@ -858,7 +859,14 @@ class FileLargePullTwoRouterTest {
                 prevIds = emptyList(),
                 createdAt = mesh.alice.clock.now(),
                 text = "big-b",
-                attachments = listOf(DagPayload.Attachment(descB.fileId, "b.bin", mimeType, descB.totalBytes)),
+                attachments = listOf(
+                    MessageAttachment(
+                        descB.manifest.fileId,
+                        "b.bin",
+                        mimeType,
+                        descB.manifest.totalBytes
+                    )
+                ),
             )
             for (node in listOf(mesh.alice, mesh.bob)) {
                 node.messages.insert(
@@ -870,14 +878,14 @@ class FileLargePullTwoRouterTest {
             mesh.bob.pipeline.emit(IngestResult.Inserted(payloadB))
             withTimeout(120.seconds) {
                 while (mesh.bob.receives.find(fileA)?.status != FileReceiveStatus.READY ||
-                    mesh.bob.receives.find(descB.fileId)?.status != FileReceiveStatus.READY
+                    mesh.bob.receives.find(descB.manifest.fileId)?.status != FileReceiveStatus.READY
                 ) delay(200.milliseconds)
             }
             assertContentEquals(
                 ByteArray(fileBytesTotal.toInt()) { (it * 7).toByte() },
                 readFinal(mesh.bob, fileA, fileBytesTotal.toInt()),
             )
-            assertContentEquals(bytesB, readFinal(mesh.bob, descB.fileId, fileBytesTotal.toInt()))
+            assertContentEquals(bytesB, readFinal(mesh.bob, descB.manifest.fileId, fileBytesTotal.toInt()))
         } finally {
             mesh.teardown()
         }

@@ -78,118 +78,6 @@ public data class SetupResult(
     val recoveryKey: String?,
 )
 
-/**
- * Local transport status: whether this device can talk to the network, and
- * whether our own onion address is dialable by others yet. Device-local (no
- * peer involved), so it is safe to surface on the [Orchestrator] itself —
- * including to headless relays, which have no runtime services.
- *
- * Messages sent in any state but [Online] are not lost: they wait in the
- * outbox and the peers' pull path, and go out once connected.
- */
-public sealed interface LocalTransportStatus {
-    /** The device has no usable network connection. */
-    public data object NoNetwork : LocalTransportStatus
-
-    /**
-     * Tor is connecting to the network ([progress] 0–99 %). [problem] is set
-     * while Tor reports trouble reaching relays; it often clears on its own, so
-     * it is detail, not a verdict.
-     */
-    public data class Connecting(
-        val progress: Int,
-        val problem: TransportProblem?,
-    ) : LocalTransportStatus
-
-    /** Tor was connected but lost the network; it reconnects on its own. */
-    public data object Reconnecting : LocalTransportStatus
-
-    /**
-     * Tor got stuck while the network is fine and is being fixed automatically
-     * ([action] is the current step). [progress] is Tor's bootstrap percentage
-     * while it reconnects, null once it is up again and only our address is
-     * being re-proven.
-     */
-    public data class Recovering(
-        val action: RecoveryAction,
-        val progress: Int?,
-        val problem: TransportProblem?,
-    ) : LocalTransportStatus
-
-    /**
-     * Tor is connected, but our address isn't proven dialable yet: a fresh
-     * descriptor (after every start or network change) takes a while to
-     * propagate. Outbound bootstrap dials ride the slow retry path meanwhile.
-     */
-    public data object WarmingUp : LocalTransportStatus
-
-    /** Connected and our address is dialable. */
-    public data object Online : LocalTransportStatus
-
-    /**
-     * Connected, but our address could not be proven dialable within the
-     * budget. Still retrying underneath, so this can resolve to [Online].
-     */
-    public data object Degraded : LocalTransportStatus
-}
-
-/**
- * Whether this device can hold direct connections (WebRTC) on its current network, from a local
- * reachability check. Device-local, like [LocalTransportStatus]. Messages never depend on it (they
- * also travel through Tor and relays); large files do, since they only travel over direct connections.
- */
-public enum class DirectLinkStatus {
-    /** Not checked yet. */
-    UNKNOWN,
-
-    /** Direct connections are likely with anyone. */
-    DIRECT,
-
-    /**
-     * Direct connections only with some peers: those on the same network, or peers that are
-     * themselves reachable.
-     */
-    RESTRICTED,
-
-    /** Direct connections can only go through a relay. */
-    RELAYED_ONLY,
-
-    /**
-     * No direct connection can form on this network. Large files, which only travel over direct
-     * connections, can't transfer until it changes.
-     */
-    UNAVAILABLE,
-}
-
-/** Why Tor is having trouble connecting. [detail] is diagnostic text (reason, relay address), not user copy. */
-public data class TransportProblem(
-    val kind: TransportProblemKind,
-    val detail: String,
-)
-
-/** What automatic recovery is doing, cheapest first. None of it changes our address. */
-public enum class RecoveryAction {
-    /** Dropping and re-making Tor's network connections. */
-    RECONNECTING,
-
-    /** Restarting Tor. */
-    RESTARTING,
-
-    /** Restarting Tor with a fresh copy of the network directory. */
-    REFRESHING_DIRECTORY,
-
-    /** Restarting Tor with newly chosen entry relays (rare; at most once a day). */
-    RESETTING_ENTRY_RELAYS,
-}
-
-public enum class TransportProblemKind {
-    /** Tor can't reach the relays it tries (refused, no route, timeouts): a blocked or broken network. */
-    RELAYS_UNREACHABLE,
-
-    /** Anything else Tor reported. */
-    OTHER,
-}
-
 /** Why boot stopped and the GUI must offer a reset. */
 public enum class ResetReason {
     INCONSISTENT_STORAGE,
@@ -229,4 +117,20 @@ public enum class OnboardingState {
      * `resetApp()` plus a fresh setup.
      */
     TIMED_OUT,
+    ;
+
+    /** An onboarding session is running: the timeout applies and our own Add event may still land. */
+    public val inProgress: Boolean
+        get() = when (this) {
+            AWAITING_INTRO,
+            REQUEST_SENT,
+            REQUEST_DELIVERED,
+            SYNCING,
+                -> true
+
+            IDLE,
+            COMPLETE,
+            TIMED_OUT,
+                -> false
+        }
 }

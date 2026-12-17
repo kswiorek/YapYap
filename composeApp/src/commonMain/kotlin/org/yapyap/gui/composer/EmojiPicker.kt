@@ -88,7 +88,7 @@ private sealed interface GridEntry {
     data class Cell(val emoji: Emoji) : GridEntry
 }
 
-private fun EmojiCategory.title(): StringResource = when (this) {
+private fun categoryTitle(category: EmojiCategory): StringResource = when (category) {
     EmojiCategory.SMILEYS -> Res.string.emoji_cat_smileys
     EmojiCategory.PEOPLE -> Res.string.emoji_cat_people
     EmojiCategory.ANIMALS -> Res.string.emoji_cat_animals
@@ -99,7 +99,7 @@ private fun EmojiCategory.title(): StringResource = when (this) {
     EmojiCategory.SYMBOLS -> Res.string.emoji_cat_symbols
 }
 
-private fun EmojiCategory.icon(): ImageVector = when (this) {
+private fun categoryIcon(category: EmojiCategory): ImageVector = when (category) {
     EmojiCategory.SMILEYS -> FontAwesomeIcons.Regular.Smile
     EmojiCategory.PEOPLE -> FontAwesomeIcons.Solid.ThumbsUp
     EmojiCategory.ANIMALS -> FontAwesomeIcons.Solid.Paw
@@ -175,7 +175,7 @@ internal fun EmojiPicker(onPick: (Emoji) -> Unit, focusSearch: Boolean, modifier
                                 key = "h:${entry.category}",
                                 span = { GridItemSpan(maxLineSpan) }) {
                                 BasicText(
-                                    stringResource(entry.category.title()).uppercase(),
+                                    stringResource(categoryTitle(entry.category)).uppercase(),
                                     style = yapType.bodyXsMedium.copy(color = colors.textMuted),
                                     modifier = Modifier.padding(start = 6.dp, top = 8.dp, bottom = 4.dp),
                                 )
@@ -246,7 +246,7 @@ private fun CategoryTabs(onSelect: (EmojiCategory) -> Unit) {
         EmojiCategory.entries.forEach { category ->
             val source = remember { MutableInteractionSource() }
             val hover by source.collectIsHoveredAsState()
-            val title = stringResource(category.title())
+            val title = stringResource(categoryTitle(category))
             YapTooltip(title) {
                 Box(
                     Modifier.size(34.dp).clip(RoundedCornerShape(YapRadius.xs))
@@ -256,7 +256,7 @@ private fun CategoryTabs(onSelect: (EmojiCategory) -> Unit) {
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        category.icon(),
+                        categoryIcon(category),
                         title,
                         Modifier.size(16.dp),
                         if (hover) colors.iconHover else colors.iconDefault

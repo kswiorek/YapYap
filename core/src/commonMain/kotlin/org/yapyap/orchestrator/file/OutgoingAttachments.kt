@@ -27,7 +27,7 @@ import org.yapyap.protocol.MAX_FILE_NAME_BYTES
 import org.yapyap.protocol.MAX_FILE_NAME_CHARS
 import org.yapyap.protocol.MAX_MIME_TYPE_BYTES
 import org.yapyap.protocol.MAX_MIME_TYPE_CHARS
-import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.MessageAttachment
 import org.yapyap.routing.file.port.FileCarrier
 
 /**
@@ -60,10 +60,10 @@ internal interface OutgoingAttachments {
     ): List<PrepareResult>
 
     /** The DAG append failed: unpin the attachments and delete what no message references. */
-    suspend fun release(attachments: List<DagPayload.Attachment>)
+    suspend fun release(attachments: List<MessageAttachment>)
 
     /** The DAG append succeeded: [attachments] are now referenced, so the unpin no longer deletes. */
-    suspend fun confirm(attachments: List<DagPayload.Attachment>)
+    suspend fun confirm(attachments: List<MessageAttachment>)
 
     /**
      * Starts a push of every file in [fileIds] to every account in [members], each (file, member) pair its
@@ -74,7 +74,7 @@ internal interface OutgoingAttachments {
 }
 
 internal sealed interface PrepareResult {
-    data class Prepared(val attachment: DagPayload.Attachment) : PrepareResult
+    data class Prepared(val attachment: MessageAttachment) : PrepareResult
     data class Refused(val refusal: SendRefusal) : PrepareResult
 }
 
@@ -111,8 +111,8 @@ internal class DefaultOutgoingAttachments(
                 LogComponent.FILE,
                 LogEvent.FILE_TASK_FAILED,
                 "Failed to delete an unreferenced imported file",
-                mapOf("fileId" to descriptor.fileId),
-            ) { fileStore.delete(descriptor.fileId) }
+                mapOf("fileId" to descriptor.manifest.fileId),
+            ) { fileStore.delete(descriptor.manifest.fileId) }
         }
         // Only a completed pass closes the gate: cancellation leaves it for the next prepare.
         startup.complete(Unit)
@@ -120,7 +120,7 @@ internal class DefaultOutgoingAttachments(
 
     override fun estimatedEncodedBytes(files: List<PickedFile>): Int =
         files.sumOf {
-            DagPayload.Attachment.encodedSizeFor(
+            MessageAttachment.encodedSizeFor(
                 displayFileName(it.fileName),
                 displayMimeType(it.mimeType),
                 hasPixelSize = it.mediaSize != null,
@@ -133,7 +133,7 @@ internal class DefaultOutgoingAttachments(
     ): List<PrepareResult> {
         runStartupPass()
         val preparedGuard = Mutex()
-        val prepared = mutableListOf<DagPayload.Attachment>()
+        val prepared = mutableListOf<MessageAttachment>()
         val deferred = mutableListOf<Deferred<PrepareResult>>()
         return try {
             coroutineScope {
@@ -174,7 +174,7 @@ internal class DefaultOutgoingAttachments(
     private suspend fun releasePrepared(
         deferred: List<Deferred<PrepareResult>>,
         preparedGuard: Mutex,
-        prepared: MutableList<DagPayload.Attachment>,
+        prepared: MutableList<MessageAttachment>,
     ) = withContext(NonCancellable) {
         deferred.forEach { it.join() }
         release(preparedGuard.withLock { prepared.toList() })
@@ -187,7 +187,7 @@ internal class DefaultOutgoingAttachments(
     private suspend fun importPinned(
         picked: PickedFile,
         onBytes: (Long, Long) -> Unit,
-        onPinned: suspend (DagPayload.Attachment) -> Unit,
+        onPinned: suspend (MessageAttachment) -> Unit,
     ): PrepareResult {
         val totalBytes = access.size(picked.source) ?: return PrepareResult.Refused(SendRefusal.FileUnreadable)
         repeat(2) {
@@ -207,22 +207,22 @@ internal class DefaultOutgoingAttachments(
                 ImportResult.NoSpace -> return PrepareResult.Refused(SendRefusal.NoSpace)
                 is ImportResult.Imported -> imported.descriptor
             }
-            val attachment = DagPayload.Attachment(
-                fileId = descriptor.fileId,
-                fileName = descriptor.fileName,
-                mimeType = descriptor.mimeType,
-                totalBytes = descriptor.totalBytes,
-                pixelSize = picked.mediaSize?.let { DagPayload.PixelSize(it.width, it.height) },
+            val attachment = MessageAttachment(
+                fileId = descriptor.manifest.fileId,
+                fileName = descriptor.manifest.fileName,
+                mimeType = descriptor.manifest.mimeType,
+                totalBytes = descriptor.manifest.totalBytes,
+                mediaSize = picked.mediaSize,
             )
             // Pin, re-check and record atomically with respect to cancellation: once pinned, the
             // attachment must be in the cleanup list before the child can be cancelled.
             val kept = withContext(NonCancellable) {
-                pins.pin(descriptor.fileId)
-                if (descriptors.findById(descriptor.fileId) != null) {
+                pins.pin(descriptor.manifest.fileId)
+                if (descriptors.findById(descriptor.manifest.fileId) != null) {
                     onPinned(attachment)
                     true
                 } else {
-                    pins.unpin(descriptor.fileId)
+                    pins.unpin(descriptor.manifest.fileId)
                     false
                 }
             }
@@ -231,7 +231,7 @@ internal class DefaultOutgoingAttachments(
         return PrepareResult.Refused(SendRefusal.SendFailed)
     }
 
-    override suspend fun release(attachments: List<DagPayload.Attachment>) {
+    override suspend fun release(attachments: List<MessageAttachment>) {
         for (attachment in attachments) {
             pins.unpin(attachment.fileId) {
                 // A message or a profile may already reference the same bytes (an earlier send of this file).
@@ -249,7 +249,7 @@ internal class DefaultOutgoingAttachments(
         }
     }
 
-    override suspend fun confirm(attachments: List<DagPayload.Attachment>) {
+    override suspend fun confirm(attachments: List<MessageAttachment>) {
         for ((fileId) in attachments) pins.unpin(fileId)
     }
 

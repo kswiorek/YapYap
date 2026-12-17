@@ -8,6 +8,7 @@ import org.yapyap.protocol.FileId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.MessageAttachment
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -35,13 +36,13 @@ class MessageAttachmentsMetadataJvmTest {
     private fun fileId(c: Char) = FileId(c.toString().repeat(64))
 
     private fun attachment(c: Char, name: String, mimeType: String?, totalBytes: Long) =
-        DagPayload.Attachment(fileId = fileId(c), fileName = name, mimeType = mimeType, totalBytes = totalBytes)
+        MessageAttachment(fileId = fileId(c), fileName = name, mimeType = mimeType, totalBytes = totalBytes)
 
     private fun text(
         roomId: RoomId,
         sender: AccountId,
         tick: Long,
-        attachments: List<DagPayload.Attachment>,
+        attachments: List<MessageAttachment>,
         messageId: MessageId = MessageId(Uuid.random()),
     ): DagPayload.Text = DagPayload.Text(
         messageId = messageId,

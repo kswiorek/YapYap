@@ -51,6 +51,7 @@ import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.TransferId
 import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.FileManifest
 import org.yapyap.protocol.envelopes.FileRequest
 import org.yapyap.protocol.envelopes.FileSeal
 import org.yapyap.protocol.envelopes.MessagePayload
@@ -66,12 +67,10 @@ import org.yapyap.protocol.identity.SignedPreKeyId
 import org.yapyap.routing.call.port.CallPresenceSnapshotProvider
 import org.yapyap.routing.candidate.CandidateEntry
 import org.yapyap.routing.candidate.CandidateLedger
-import org.yapyap.routing.candidate.CandidateWaiting
 import org.yapyap.routing.file.port.FileAppendResult
 import org.yapyap.routing.file.port.FileCoverage
 import org.yapyap.routing.file.port.FileIngestPort
 import org.yapyap.routing.file.port.FileIngestResult
-import org.yapyap.routing.file.port.FileManifest
 import org.yapyap.routing.file.port.FileOfferVerdict
 import org.yapyap.routing.file.port.FilePlaintextSource
 import org.yapyap.routing.file.port.FileRefusalReason
@@ -616,7 +615,7 @@ internal class InMemoryFilePullAttemptStore : FilePullAttemptStore {
 
             override suspend fun findDue(now: Instant, limit: Int): List<CandidateEntry<FileId>> =
                 this@InMemoryFilePullAttemptStore.findDue(now, limit, pullClass).map { row ->
-                    val waiting = if (pullClass == FilePullClass.SMALL) row.waitingState() else null
+                    val waiting = if (pullClass == FilePullClass.SMALL) row.waiting else null
                     CandidateEntry(row.fileId, row.attempts, row.declinedDevices, waiting)
                 }
 
@@ -646,12 +645,6 @@ internal class InMemoryFilePullAttemptStore : FilePullAttemptStore {
 
             override suspend fun clearWaiting(id: FileId) {
                 if (pullClass == FilePullClass.SMALL) this@InMemoryFilePullAttemptStore.clearWaiting(id)
-            }
-
-            private fun FilePullAttempt.waitingState(): CandidateWaiting? {
-                val device = waitingDevice ?: return null
-                val until = waitingUntil ?: return null
-                return CandidateWaiting(device, until)
             }
         }
 
@@ -705,7 +698,7 @@ internal class InMemoryFileIncomingStore : FileIncomingStore {
     override suspend fun findSeal(sealId: ContentId): IncomingSeal? = mutex.withLock { seals[sealId] }
 
     override suspend fun sealsByFile(fileId: FileId): List<IncomingSeal> = mutex.withLock {
-        seals.values.filter { it.seal.fileId == fileId }
+        seals.values.filter { it.seal.manifest.fileId == fileId }
     }
 
     override suspend fun insertTransfer(transfer: IncomingTransfer): Boolean = mutex.withLock {
@@ -720,7 +713,7 @@ internal class InMemoryFileIncomingStore : FileIncomingStore {
     }
 
     override suspend fun transfersByFile(fileId: FileId): List<IncomingTransfer> = mutex.withLock {
-        val sealIds = seals.values.filter { it.seal.fileId == fileId }.map { it.sealId }.toSet()
+        val sealIds = seals.values.filter { it.seal.manifest.fileId == fileId }.map { it.sealId }.toSet()
         transfers.values.filter { it.sealId in sealIds }
     }
 

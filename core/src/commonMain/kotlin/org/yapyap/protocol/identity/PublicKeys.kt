@@ -1,5 +1,7 @@
 package org.yapyap.protocol.identity
 
+import org.yapyap.protocol.ByteReader
+import org.yapyap.protocol.ByteWriter
 import kotlin.jvm.JvmInline
 
 /**
@@ -21,11 +23,43 @@ public sealed class PublicKey(internal val bytes: ByteArray) {
 /** Ed25519 public key. */
 public class SigningPublicKey internal constructor(bytes: ByteArray) : PublicKey(bytes) {
     override fun toString(): String = "SigningPublicKey(${bytes.hexPrefix()})"
+
+    /** Writes the key behind its wire tag (signing = 0); a reader expecting another type rejects it. */
+    internal fun encode(writer: ByteWriter) {
+        writer.writeByte(WIRE_TAG)
+        writer.writeByteArray(bytes)
+    }
+
+    internal companion object {
+        private const val WIRE_TAG = 0
+
+        fun decode(reader: ByteReader): SigningPublicKey {
+            val tag = reader.readUnsignedByte()
+            require(tag == WIRE_TAG) { "Unexpected identity key tag: $tag (expected $WIRE_TAG)" }
+            return SigningPublicKey(reader.readByteArray())
+        }
+    }
 }
 
 /** X25519 public key. */
 public class EncryptionPublicKey internal constructor(bytes: ByteArray) : PublicKey(bytes) {
     override fun toString(): String = "EncryptionPublicKey(${bytes.hexPrefix()})"
+
+    /** Writes the key behind its wire tag (encryption = 1); a reader expecting another type rejects it. */
+    internal fun encode(writer: ByteWriter) {
+        writer.writeByte(WIRE_TAG)
+        writer.writeByteArray(bytes)
+    }
+
+    internal companion object {
+        private const val WIRE_TAG = 1
+
+        fun decode(reader: ByteReader): EncryptionPublicKey {
+            val tag = reader.readUnsignedByte()
+            require(tag == WIRE_TAG) { "Unexpected identity key tag: $tag (expected $WIRE_TAG)" }
+            return EncryptionPublicKey(reader.readByteArray())
+        }
+    }
 }
 
 /** Signed-prekey id (`yapyap:spk-<hex>`, wire-visible in X3DH). */

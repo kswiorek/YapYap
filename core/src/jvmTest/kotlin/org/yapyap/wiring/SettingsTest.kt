@@ -36,13 +36,13 @@ class SettingsTest {
             numberField.id to ConfigValue.Number(4096L),
             periodField.id to ConfigValue.Period(60.seconds),
         )
-        val text = overrides.toTomlText()
+        val text = ConfigStore.tomlText(overrides)
 
         val tables = listOf(numberField.group, periodField.group)
         assertTrue(tables.all { "[$it]" in text }, "expected tables $tables, got:\n$text")
         assertTrue("[numbers]" !in text, "unexpected type-partition, got:\n$text")
 
-        assertEquals(overrides, Toml.parseToTomlTable(text).toOverrides())
+        assertEquals(overrides, ConfigStore.overridesFrom(Toml.parseToTomlTable(text)))
     }
 
     @Test
@@ -58,7 +58,11 @@ class SettingsTest {
         for (field in FIELDS.filterIsInstance<NumberField>().filter { it.source == FieldSource.USER }) {
             val newValue = defaultNumber(field) + 1
             val overrides: Overrides = mapOf(field.id to ConfigValue.Number(newValue))
-            assertEquals(overrides, Toml.parseToTomlTable(overrides.toTomlText()).toOverrides(), field.id)
+            assertEquals(
+                overrides,
+                ConfigStore.overridesFrom(Toml.parseToTomlTable(ConfigStore.tomlText(overrides))),
+                field.id
+            )
             assertEquals(ConfigValue.Number(newValue), field.read(derive(overrides, RuntimeConfig())), field.id)
         }
     }

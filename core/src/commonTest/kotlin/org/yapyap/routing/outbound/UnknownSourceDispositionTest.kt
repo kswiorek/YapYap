@@ -47,12 +47,23 @@ class UnknownSourceDispositionTest {
     private val sponsorTor = TorEndpoint("sponsor.onion", 80)
     private val now = 10_000L
 
-    private class Setup(
+    private inner class Setup(
         val router: DefaultRouter,
         val tor: RecordingTorTransport,
         val outbox: TrackingPacketOutbox,
         val delivered: MutableList<PeerId>,
-    )
+    ) {
+        suspend fun deliver(envelope: TorIncomingEnvelope) = coroutineScope {
+            router.start()
+            val collector = launch(start = CoroutineStart.UNDISPATCHED) {
+                router.bootstrap.deliveries.collect { d -> delivered += d.target }
+            }
+            tor.tryEmitIncoming(envelope)
+            delay(400.milliseconds)
+            collector.cancel()
+            router.stop()
+        }
+    }
 
     /** A router that knows no peers, with one queued packet of [type] to [target] (not due yet). */
     private suspend fun setup(type: PacketType = PacketType.BOOTSTRAP, target: PeerId = sponsor): Pair<Setup, Uuid> {
@@ -117,17 +128,6 @@ class UnknownSourceDispositionTest {
                 signature = ByteArray(BinaryEnvelope.SIGNATURE_BYTES),
             ),
         )
-    }
-
-    private suspend fun Setup.deliver(envelope: TorIncomingEnvelope) = coroutineScope {
-        router.start()
-        val collector = launch(start = CoroutineStart.UNDISPATCHED) {
-            router.bootstrap.deliveries.collect { d -> delivered += d.target }
-        }
-        tor.tryEmitIncoming(envelope)
-        delay(400.milliseconds)
-        collector.cancel()
-        router.stop()
     }
 
     @Test

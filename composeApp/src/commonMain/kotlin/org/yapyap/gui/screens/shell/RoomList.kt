@@ -188,7 +188,7 @@ private fun RoomRow(
         hovered -> colors.modHover
         else -> Color.Transparent
     }
-    val isGroup = item.details.isGroup()
+    val isGroup = item.details.isGroup
     Row(
         Modifier
             .fillMaxWidth()

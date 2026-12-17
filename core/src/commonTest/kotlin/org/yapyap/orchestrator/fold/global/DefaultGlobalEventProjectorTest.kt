@@ -398,6 +398,54 @@ private class Harness(
 
     suspend fun verdictOf(messageId: MessageId): VerificationState? =
         messageRepo.findById(messageId)?.verificationState
+
+    suspend fun secondAdminAccount(): Pair<TestAccount, TestDevice> {
+        val account = newAccount(crypto, "admin-b")
+        val device = newDevice(crypto, account, "device-b")
+        become(oldPhone, admin = true)
+        tickTo(11_000L)
+        projector.publishSponsoredNewAccount(
+            inviteFor(device, account, bindingSig(crypto, account, device)),
+            grantAdmin = true,
+        )
+        return account to device
+    }
+
+    /**
+     * Sponsors a plain member account (ACTIVE account + ACTIVE device, no admin).
+     * Resets the harness signer to the old phone; the caller owns the clock (tick
+     * before calling — the append stamps `clock.now()`).
+     */
+    suspend fun sponsoredMember(name: String): Pair<TestAccount, TestDevice> {
+        val account = newAccount(crypto, name)
+        val device = newDevice(crypto, account, "$name-device")
+        become(oldPhone, admin = true)
+        projector.publishSponsoredNewAccount(
+            inviteFor(device, account, bindingSig(crypto, account, device)),
+            grantAdmin = false,
+        )
+        return account to device
+    }
+
+    suspend fun removeAccountNodes(target: AccountId): List<MessageId> =
+        messageRepo.findAllInRoom(RoomId.GLOBAL).mapNotNull { row ->
+            val event = (row.payload as? DagPayload.GlobalEvent)?.decodeEvent()
+            if (event is GlobalEventPayload.RemoveAccount && event.targetAccountId == target) {
+                row.payload.messageId
+            } else {
+                null
+            }
+        }
+
+    suspend fun publishMetadata(
+        entries: List<MetadataEntry>,
+        media: List<MediaEntry> = emptyList(),
+        at: Long = 11_000L,
+    ) {
+        become(oldPhone, admin = false)
+        tickTo(at)
+        projector.publishUpdateAccountMetadata(entries, media)
+    }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -1402,18 +1450,6 @@ class DefaultGlobalEventProjectorTest {
     }
 
 
-    private suspend fun Harness.secondAdminAccount(): Pair<TestAccount, TestDevice> {
-        val account = newAccount(crypto, "admin-b")
-        val device = newDevice(crypto, account, "device-b")
-        become(oldPhone, admin = true)
-        tickTo(11_000L)
-        projector.publishSponsoredNewAccount(
-            inviteFor(device, account, bindingSig(crypto, account, device)),
-            grantAdmin = true,
-        )
-        return account to device
-    }
-
     @Test
     fun counter_ban_against_owner_device_kills_attacker_only() = runTest {
         val h = newHarness()
@@ -1726,32 +1762,6 @@ class DefaultGlobalEventProjectorTest {
         assertEquals(h.account.accountId, h.identityRepo.getOwnerAccountId())
         assertTrue(h.seen.none { it is IdentityStateChange.OwnerTransferred })
     }
-
-    /**
-     * Sponsors a plain member account (ACTIVE account + ACTIVE device, no admin).
-     * Resets the harness signer to the old phone; the caller owns the clock (tick
-     * before calling — the append stamps `clock.now()`).
-     */
-    private suspend fun Harness.sponsoredMember(name: String): Pair<TestAccount, TestDevice> {
-        val account = newAccount(crypto, name)
-        val device = newDevice(crypto, account, "$name-device")
-        become(oldPhone, admin = true)
-        projector.publishSponsoredNewAccount(
-            inviteFor(device, account, bindingSig(crypto, account, device)),
-            grantAdmin = false,
-        )
-        return account to device
-    }
-
-    private suspend fun Harness.removeAccountNodes(target: AccountId): List<MessageId> =
-        messageRepo.findAllInRoom(RoomId.GLOBAL).mapNotNull { row ->
-            val event = (row.payload as? DagPayload.GlobalEvent)?.decodeEvent()
-            if (event is GlobalEventPayload.RemoveAccount && event.targetAccountId == target) {
-                row.payload.messageId
-            } else {
-                null
-            }
-        }
 
     @Test
     fun owner_handover_transfers_owner_and_removes_leaver() = runTest {
@@ -2700,16 +2710,6 @@ class DefaultGlobalEventProjectorTest {
     }
 
     private fun avatarRef(): MediaRef = MediaRef(FileId("c".repeat(64)), "image/png", 100L, null)
-
-    private suspend fun Harness.publishMetadata(
-        entries: List<MetadataEntry>,
-        media: List<MediaEntry> = emptyList(),
-        at: Long = 11_000L,
-    ) {
-        become(oldPhone, admin = false)
-        tickTo(at)
-        projector.publishUpdateAccountMetadata(entries, media)
-    }
 
     @Test
     fun commit_metadataNode_writesNameEntriesAndMedia() = runTest {

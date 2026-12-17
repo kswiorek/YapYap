@@ -59,6 +59,16 @@ class OutboxRelayBackupTest {
     ) {
         /** Relay copies made so far (copies target the relay; the direct targets the peer). */
         val backedUp: List<BinaryEnvelope> get() = outbox.enqueued.filter { it.target == relay }
+
+        suspend fun enqueue(envelope: BinaryEnvelope, backup: RelayBackup = RelayBackup.PENDING) =
+            processor.enqueueAndWake(
+                envelope,
+                clock.now(),
+                relayBackup = backup,
+                // Relay copies are keyed by the row's tag kind: an untagged row names nobody
+                // waiting on its outcome, so it never owes a backup.
+                tag = OutboxTag.Message(MessageId(Uuid.random())),
+            )
     }
 
     private fun TestScope.harness(linked: Boolean = true): Harness {
@@ -100,16 +110,6 @@ class OutboxRelayBackupTest {
         content = ByteArray(0),
         signature = ByteArray(BinaryEnvelope.SIGNATURE_BYTES),
     )
-
-    private suspend fun Harness.enqueue(envelope: BinaryEnvelope, backup: RelayBackup = RelayBackup.PENDING) =
-        processor.enqueueAndWake(
-            envelope,
-            clock.now(),
-            relayBackup = backup,
-            // Relay copies are keyed by the row's tag kind: an untagged row names nobody
-            // waiting on its outcome, so it never owes a backup.
-            tag = OutboxTag.Message(MessageId(Uuid.random())),
-        )
 
     @Test
     fun acknowledgedInTime_relaysCarryNothing() = runTest {

@@ -483,14 +483,14 @@ class FileRelayThreeRouterTest {
                     mimeType = "application/octet-stream",
                     keepCopy = true,
                 )
-                val fileId = descriptor.fileId
+                val fileId = descriptor.manifest.fileId
                 // The harness runs no orchestrator: Bob's ingest creates the pull row admission asks for.
                 bobPulls.upsertPending(fileId, clock.now())
 
                 aliceRouter.files.pushFile(fileId, bobAccount)
 
                 // Target offline: the sender deposits, both relays take the full suffix.
-                val expectedChunks = ((descriptor.totalBytes - 1) / chunkSize + 1).toInt()
+                val expectedChunks = ((descriptor.manifest.totalBytes - 1) / chunkSize + 1).toInt()
                 withTimeout(120.seconds) {
                     var n = 0
                     while (
@@ -524,9 +524,9 @@ class FileRelayThreeRouterTest {
                     latest
                 }
                 val snapshot = assertNotNull(bobReceives.find(fileId), "receive must reach READY")
-                assertEquals(fileId, snapshot.fileId)
-                assertEquals(descriptor.totalBytes, snapshot.totalBytes)
-                assertEquals(descriptor.totalBytes, snapshot.contiguousBytes)
+                assertEquals(fileId, snapshot.manifest.fileId)
+                assertEquals(descriptor.manifest.totalBytes, snapshot.manifest.totalBytes)
+                assertEquals(descriptor.manifest.totalBytes, snapshot.contiguousBytes)
 
                 // New wiring (R1.4): no coordinator in this harness, answer authors directly.
                 // This sends COMPLETE to the direct author and both relay forwards.

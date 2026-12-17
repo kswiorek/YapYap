@@ -25,7 +25,6 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.transport.session.SessionPhase
 import org.yapyap.transport.session.SessionStatus
 import org.yapyap.transport.session.SessionTransport
-import org.yapyap.transport.session.isTerminal
 import kotlin.concurrent.Volatile
 import kotlin.math.pow
 import kotlin.random.Random
@@ -105,6 +104,28 @@ internal class LinkKeeper(
 
         /** When the link we last saw up came up; null while it is down or not yet seen up. */
         var connectedAt: Instant? = null
+
+        fun clearBackoff() {
+            failures = 0
+            nextAttemptAt = Instant.DISTANT_PAST
+        }
+
+        fun recordFailure(wait: Duration, now: Instant) {
+            failures++
+            nextAttemptAt = now + wait
+        }
+
+        /** Whether the link we last saw up has stayed up for [stableLinkAfter]. */
+        fun isStable(now: Instant, stableLinkAfter: Duration): Boolean {
+            val upSince = connectedAt ?: return false
+            return now - upSince >= stableLinkAfter
+        }
+
+        /** Notes a link we see up; failures survive until it has stayed up for [stableLinkAfter]. */
+        fun seenConnected(now: Instant, stableLinkAfter: Duration) {
+            if (connectedAt == null) connectedAt = now
+            else if (isStable(now, stableLinkAfter)) clearBackoff()
+        }
     }
 
     private val lock = Mutex()
@@ -229,32 +250,15 @@ internal class LinkKeeper(
         lock.withLock {
             val state = peers[peer] ?: return@withLock
             val now = clock.now()
-            val upSince = state.connectedAt
+            val wasStable = state.connectedAt == null || state.isStable(now, config.value.stableLinkAfter)
             state.connectedAt = null
-            if (upSince == null || now - upSince >= config.value.stableLinkAfter) {
+            if (wasStable) {
                 state.clearBackoff()
             } else {
                 state.recordFailure(backoff(state.failures + 1), now)
             }
         }
         wakeups.trySend(Unit)
-    }
-
-    private fun PeerState.clearBackoff() {
-        failures = 0
-        nextAttemptAt = Instant.DISTANT_PAST
-    }
-
-    private fun PeerState.recordFailure(wait: Duration, now: Instant) {
-        failures++
-        nextAttemptAt = now + wait
-    }
-
-    /** Notes a link we see up; failures survive until it has stayed up for `stableLinkAfter`. */
-    private fun PeerState.seenConnected(now: Instant) {
-        val upSince = connectedAt
-        if (upSince == null) connectedAt = now
-        else if (now - upSince >= config.value.stableLinkAfter) clearBackoff()
     }
 
     /** Starts every due open; returns when the next backed-off peer becomes due (null: none). */
@@ -270,7 +274,7 @@ internal class LinkKeeper(
                 when {
                     state.opening -> false
                     sessions.hasSession(peer) -> {
-                        state.seenConnected(now)
+                        state.seenConnected(now, config.value.stableLinkAfter)
                         false
                     }
 
@@ -293,7 +297,11 @@ internal class LinkKeeper(
     private suspend fun open(peer: PeerId) {
         if (sessions.hasSession(peer)) {
             // Came up on its own meanwhile (e.g. the peer dialed us): nothing opened, nothing to report.
-            lock.withLock { peers[peer]?.apply { seenConnected(clock.now()); opening = false } }
+            lock.withLock {
+                peers[peer]?.apply {
+                    seenConnected(clock.now(), config.value.stableLinkAfter); opening = false
+                }
+            }
             return
         }
         var outcome: SessionStatus? = null

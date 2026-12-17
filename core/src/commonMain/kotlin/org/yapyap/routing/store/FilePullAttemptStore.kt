@@ -8,7 +8,6 @@ import org.yapyap.protocol.FileId
 import org.yapyap.protocol.PeerId
 import org.yapyap.routing.candidate.CandidateEntry
 import org.yapyap.routing.candidate.CandidateLedger
-import org.yapyap.routing.candidate.CandidateWaiting
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
@@ -186,7 +185,7 @@ private class FilePullCandidateLedger(
 
     override suspend fun findDue(now: Instant, limit: Int): List<CandidateEntry<FileId>> =
         store.findDue(now, limit, pullClass).map { row ->
-            val waiting = if (pullClass == FilePullClass.SMALL) row.waitingState() else null
+            val waiting = if (pullClass == FilePullClass.SMALL) row.waiting else null
             CandidateEntry(row.fileId, row.attempts, row.declinedDevices, waiting)
         }
 
@@ -208,11 +207,5 @@ private class FilePullCandidateLedger(
 
     override suspend fun clearWaiting(id: FileId) {
         if (pullClass == FilePullClass.SMALL) store.clearWaiting(id)
-    }
-
-    private fun FilePullAttempt.waitingState(): CandidateWaiting? {
-        val device = waitingDevice ?: return null
-        val until = waitingUntil ?: return null
-        return CandidateWaiting(device, until)
     }
 }

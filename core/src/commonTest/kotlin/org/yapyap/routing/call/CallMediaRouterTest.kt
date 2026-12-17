@@ -13,17 +13,17 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RemoteStreamId
-import org.yapyap.protocol.envelopes.MediaRole
+import org.yapyap.protocol.envelopes.SourceKind
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.routing.link.LinkKeeper
 import org.yapyap.routing.router.CallAudioLevels
-import org.yapyap.routing.router.CallConnection
 import org.yapyap.routing.router.CallHandle
 import org.yapyap.routing.router.FakeIdentityResolverForRouter
 import org.yapyap.routing.router.FileLimits
 import org.yapyap.routing.router.PassthroughFakeEnvelopeProtectionService
+import org.yapyap.routing.router.PeerConnectionState
 import org.yapyap.routing.router.RouterConfig
 import org.yapyap.routing.router.RoutingContext
 import org.yapyap.routing.router.testTorPeers
@@ -214,7 +214,7 @@ class CallMediaRouterTest {
 
         val handle = s.handles.handleOf(peerDevice)
         awaitUntil { s.router.inboundStreams.value.isNotEmpty() }
-        assertEquals(mapOf(handle to mapOf(stream to MediaRole.MIC)), s.router.inboundStreams.value)
+        assertEquals(mapOf(handle to mapOf(stream to SourceKind.MIC)), s.router.inboundStreams.value)
     }
 
     @Test
@@ -243,7 +243,7 @@ class CallMediaRouterTest {
         s.webRtc.emitRemoteStream(WebRtcRemoteStreamEvent.Ended(peerDevice, video))
 
         awaitUntil { s.router.inboundStreams.value[handle]?.size == 1 }
-        assertEquals(mapOf(handle to mapOf(audio to MediaRole.MIC)), s.router.inboundStreams.value)
+        assertEquals(mapOf(handle to mapOf(audio to SourceKind.MIC)), s.router.inboundStreams.value)
     }
 
     @Test
@@ -252,12 +252,12 @@ class CallMediaRouterTest {
         val stream = RemoteStreamId(Uuid.random())
 
         s.webRtc.emitRemoteStream(
-            WebRtcRemoteStreamEvent.Added(peerDevice, stream, WebRtcMediaKind.VIDEO, MediaRole.CAMERA.trackId),
+            WebRtcRemoteStreamEvent.Added(peerDevice, stream, WebRtcMediaKind.VIDEO, SourceKind.CAMERA.trackId),
         )
 
         val handle = s.handles.handleOf(peerDevice)
         awaitUntil { s.router.inboundStreams.value.isNotEmpty() }
-        assertEquals(mapOf(handle to mapOf(stream to MediaRole.CAMERA)), s.router.inboundStreams.value)
+        assertEquals(mapOf(handle to mapOf(stream to SourceKind.CAMERA)), s.router.inboundStreams.value)
     }
 
     @Test
@@ -266,12 +266,12 @@ class CallMediaRouterTest {
         val stream = RemoteStreamId(Uuid.random())
 
         s.webRtc.emitRemoteStream(
-            WebRtcRemoteStreamEvent.Added(peerDevice, stream, WebRtcMediaKind.VIDEO, MediaRole.SCREEN.trackId),
+            WebRtcRemoteStreamEvent.Added(peerDevice, stream, WebRtcMediaKind.VIDEO, SourceKind.SCREEN.trackId),
         )
 
         val handle = s.handles.handleOf(peerDevice)
         awaitUntil { s.router.inboundStreams.value.isNotEmpty() }
-        assertEquals(mapOf(handle to mapOf(stream to MediaRole.SCREEN)), s.router.inboundStreams.value)
+        assertEquals(mapOf(handle to mapOf(stream to SourceKind.SCREEN)), s.router.inboundStreams.value)
     }
 
     @Test
@@ -285,7 +285,7 @@ class CallMediaRouterTest {
 
         val handle = s.handles.handleOf(peerDevice)
         awaitUntil { s.router.inboundStreams.value.isNotEmpty() }
-        assertEquals(mapOf(handle to mapOf(stream to MediaRole.MIC)), s.router.inboundStreams.value)
+        assertEquals(mapOf(handle to mapOf(stream to SourceKind.MIC)), s.router.inboundStreams.value)
     }
 
     @Test
@@ -303,7 +303,7 @@ class CallMediaRouterTest {
         val handle = s.handles.handleOf(peerDevice)
         awaitUntil { s.router.inboundStreams.value.isNotEmpty() }
 
-        assertEquals(mapOf(handle to mapOf(audio to MediaRole.MIC)), s.router.inboundStreams.value)
+        assertEquals(mapOf(handle to mapOf(audio to SourceKind.MIC)), s.router.inboundStreams.value)
     }
 
     // --- connections and audio levels ----------------------------------------------------------------------
@@ -313,11 +313,11 @@ class CallMediaRouterTest {
         s.router.runIn(scope)
         val handle = s.handles.handleOf(peerDevice)
         s.router.setRoutes(mapOf(source to setOf(handle)))
-        awaitUntil { s.router.connections.value[handle] == CallConnection.CONNECTING }
+        awaitUntil { s.router.connections.value[handle] == PeerConnectionState.CONNECTING }
 
         s.webRtc.setSessionState(connected(peerDevice))
 
-        awaitUntil { s.router.connections.value[handle] == CallConnection.CONNECTED }
+        awaitUntil { s.router.connections.value[handle] == PeerConnectionState.CONNECTED }
     }
 
     @Test
@@ -328,7 +328,7 @@ class CallMediaRouterTest {
         val handle = s.handles.handleOf(peerDevice)
         s.router.setRoutes(mapOf(source to setOf(handle)))
 
-        awaitUntil { s.router.connections.value[handle] == CallConnection.FAILED }
+        awaitUntil { s.router.connections.value[handle] == PeerConnectionState.FAILED }
     }
 
     @Test

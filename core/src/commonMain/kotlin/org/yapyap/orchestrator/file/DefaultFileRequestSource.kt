@@ -58,6 +58,6 @@ internal class DefaultFileRequestSource(
 
     override suspend fun requestTotalBytes(fileId: FileId): Long? =
         messages.findFileAttachment(fileId)?.totalBytes
-            ?: receives.find(fileId)?.totalBytes
+            ?: receives.find(fileId)?.manifest?.totalBytes
             ?: media.mediaByFile(fileId).firstOrNull()?.ref?.totalBytes
 }

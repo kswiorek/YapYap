@@ -12,11 +12,11 @@ enum class MediaKind {
     Video,
 
     /** Anything else: a file card. */
-    Other,
-}
+    Other;
 
-/** Still images and GIFs: what the files page's thumbnails and its Images filter cover. */
-val MediaKind.isImage: Boolean get() = this == MediaKind.Image || this == MediaKind.Animated
+    /** Still images and GIFs: what the files page's thumbnails and its Images filter cover. */
+    val isImage: Boolean get() = this == Image || this == Animated
+}
 
 private val INLINE_IMAGE_TYPES = setOf("image/png", "image/jpeg", "image/webp", "image/bmp")
 private val ANIMATED_TYPES = setOf("image/gif")

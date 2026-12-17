@@ -10,11 +10,11 @@ import org.yapyap.logging.guarded
 import org.yapyap.protocol.FileId
 import org.yapyap.protocol.LargeFileAbortReason
 import org.yapyap.protocol.LargeFileFrame
+import org.yapyap.protocol.envelopes.FileManifest
 import org.yapyap.routing.file.HolderSession
 import org.yapyap.routing.file.LargeFileAdmission
 import org.yapyap.routing.file.LargeFileServeClaim
 import org.yapyap.routing.file.port.FileEvent
-import org.yapyap.routing.file.port.FileManifest
 import org.yapyap.routing.file.port.FilePlaintextSource
 import org.yapyap.routing.file.port.PlaintextRead
 import org.yapyap.routing.file.port.PlaintextStream

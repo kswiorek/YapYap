@@ -35,10 +35,11 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.blockSizeFor
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.FileCancelReason
+import org.yapyap.protocol.envelopes.FileManifest
 import org.yapyap.protocol.envelopes.MediaRef
+import org.yapyap.protocol.envelopes.MessageAttachment
 import org.yapyap.routing.file.port.FileAppendResult
 import org.yapyap.routing.file.port.FileEvent
-import org.yapyap.routing.file.port.FileManifest
 import org.yapyap.routing.file.port.FileOfferVerdict
 import org.yapyap.routing.file.port.FileReceiveEnd
 import org.yapyap.routing.file.port.FileRefusalReason
@@ -270,9 +271,9 @@ class FileDeleteAndAdmissionJvmTest {
         val source = writeSource(h, "gate.bin", bytes)
         val held = h.fileStore.importHeld(FileSource.LocalPath(source), "gate.bin", null, keepCopy = true)
 
-        h.coordinator.deleteFile(held.fileId)
+        h.coordinator.deleteFile(held.manifest.fileId)
 
-        val marker = assertNotNull(h.descriptors.findById(held.fileId), "the delete leaves a marker")
+        val marker = assertNotNull(h.descriptors.findById(held.manifest.fileId), "the delete leaves a marker")
         assertEquals(FileDescriptorStatus.DELETED, marker.status)
         assertFalse(files.exists((held.source as FileSource.LocalPath).path), "the copy's bytes go")
         assertEquals(
@@ -281,10 +282,10 @@ class FileDeleteAndAdmissionJvmTest {
             "a deleted file is never mistaken for a missing one",
         )
 
-        h.coordinator.downloadFile(held.fileId)
+        h.coordinator.downloadFile(held.manifest.fileId)
 
-        assertNull(h.descriptors.findById(held.fileId), "downloadFile removes the DELETED marker")
-        assertEquals(PendingFilePullStatus.PENDING, h.pulls.find(held.fileId)?.status)
+        assertNull(h.descriptors.findById(held.manifest.fileId), "downloadFile removes the DELETED marker")
+        assertEquals(PendingFilePullStatus.PENDING, h.pulls.find(held.manifest.fileId)?.status)
         assertIs<FileOfferVerdict.Accept>(h.engine.checkOffer(manifest))
     }
 
@@ -296,9 +297,9 @@ class FileDeleteAndAdmissionJvmTest {
         val copy = h.fileStore.importHeld(FileSource.LocalPath(copySource), "copy.bin", null, keepCopy = true)
         val copyPath = (copy.source as FileSource.LocalPath).path
 
-        h.coordinator.deleteFile(copy.fileId)
+        h.coordinator.deleteFile(copy.manifest.fileId)
 
-        assertEquals(FileDescriptorStatus.DELETED, h.descriptors.findById(copy.fileId)?.status)
+        assertEquals(FileDescriptorStatus.DELETED, h.descriptors.findById(copy.manifest.fileId)?.status)
         assertFalse(files.exists(copyPath), "a COPY loses its bytes on delete")
 
         val referenceBytes = bytesFor(4096, seed = 1)
@@ -307,9 +308,9 @@ class FileDeleteAndAdmissionJvmTest {
             h.fileStore.importHeld(FileSource.LocalPath(referenceSource), "mine.bin", null, keepCopy = false)
         assertEquals(FileStorage.REFERENCE, reference.storage)
 
-        h.coordinator.deleteFile(reference.fileId)
+        h.coordinator.deleteFile(reference.manifest.fileId)
 
-        assertEquals(FileDescriptorStatus.DELETED, h.descriptors.findById(reference.fileId)?.status)
+        assertEquals(FileDescriptorStatus.DELETED, h.descriptors.findById(reference.manifest.fileId)?.status)
         assertTrue(files.exists(referenceSource), "a REFERENCE's original is never deleted")
     }
 
@@ -324,7 +325,7 @@ class FileDeleteAndAdmissionJvmTest {
             null,
             keepCopy = true,
         )
-        assertEquals(held.fileId, manifest.fileId)
+        assertEquals(held.manifest.fileId, manifest.fileId)
         // The same file is arriving: a live receive row, its `.part` and a staged chunk must go too.
         h.receives.upsert(receiveRow(manifest, FileReceiveStatus.IN_FLIGHT))
         h.receives.stageChunks(
@@ -337,15 +338,15 @@ class FileDeleteAndAdmissionJvmTest {
             .use { it.write(ByteArray(100)); it.flushAndSync() }
         h.pulls.upsertPending(manifest.fileId, h.clock.now())
 
-        h.coordinator.deleteFile(held.fileId)
+        h.coordinator.deleteFile(held.manifest.fileId)
 
-        assertEquals(listOf(held.fileId), h.carrier.aborted, "a live large pull is aborted")
+        assertEquals(listOf(held.manifest.fileId), h.carrier.aborted, "a live large pull is aborted")
         val expectedEnds: List<Pair<FileId, FileReceiveEnd>> =
-            listOf(held.fileId to FileReceiveEnd.Cancelled(FileCancelReason.DECLINED))
+            listOf(held.manifest.fileId to FileReceiveEnd.Cancelled(FileCancelReason.DECLINED))
         assertEquals(expectedEnds, h.carrier.ends, "the senders free their transfers")
-        assertNull(h.pulls.find(held.fileId), "the pull row drops")
-        assertNull(h.receives.find(held.fileId), "the live receive row drops")
-        assertTrue(h.receives.stagedRefsByFile(held.fileId).isEmpty(), "its staged rows drop")
+        assertNull(h.pulls.find(held.manifest.fileId), "the pull row drops")
+        assertNull(h.receives.find(held.manifest.fileId), "the live receive row drops")
+        assertTrue(h.receives.stagedRefsByFile(held.manifest.fileId).isEmpty(), "its staged rows drop")
         assertNull(files.fileSize(part(h, manifest.fileId)), "and its .part")
     }
 
@@ -369,7 +370,7 @@ class FileDeleteAndAdmissionJvmTest {
             null,
             keepCopy = true,
         )
-        assertEquals(manifest.fileId, held.fileId)
+        assertEquals(manifest.fileId, held.manifest.fileId)
         assertEquals(copyPath, (held.source as FileSource.LocalPath).path)
         h.receives.upsert(receiveRow(manifest, FileReceiveStatus.IN_FLIGHT))
         h.receives.stageChunks(
@@ -381,20 +382,20 @@ class FileDeleteAndAdmissionJvmTest {
         files.openAppendWriter(part(h, manifest.fileId), null)
             .use { it.write(ByteArray(100)); it.flushAndSync() }
 
-        h.coordinator.deleteFile(held.fileId)
+        h.coordinator.deleteFile(held.manifest.fileId)
 
         assertEquals(
             FileDescriptorStatus.DELETED,
-            h.descriptors.findById(held.fileId)?.status,
+            h.descriptors.findById(held.manifest.fileId)?.status,
             "the marker is written before the bytes, so a disk error cannot leave it HELD",
         )
         assertTrue(files.exists(copyPath), "the failed deletion leaves the bytes for the startup repair")
-        assertEquals(listOf(held.fileId), h.carrier.aborted, "the transfer is still aborted")
+        assertEquals(listOf(held.manifest.fileId), h.carrier.aborted, "the transfer is still aborted")
         val expectedEnds: List<Pair<FileId, FileReceiveEnd>> =
-            listOf(held.fileId to FileReceiveEnd.Cancelled(FileCancelReason.DECLINED))
+            listOf(held.manifest.fileId to FileReceiveEnd.Cancelled(FileCancelReason.DECLINED))
         assertEquals(expectedEnds, h.carrier.ends, "the authors are still answered")
-        assertNull(h.receives.find(held.fileId), "the receive row is still dropped")
-        assertTrue(h.receives.stagedRefsByFile(held.fileId).isEmpty(), "and its staged rows")
+        assertNull(h.receives.find(held.manifest.fileId), "the receive row is still dropped")
+        assertTrue(h.receives.stagedRefsByFile(held.manifest.fileId).isEmpty(), "and its staged rows")
         assertNull(files.fileSize(part(h, manifest.fileId)), "and its .part")
     }
 
@@ -422,12 +423,14 @@ class FileDeleteAndAdmissionJvmTest {
         // The crash left the copy's bytes, a receive row, its .part and a staged chunk behind.
         h.descriptors.upsert(
             FileDescriptor(
-                fileId = manifest.fileId,
-                fileName = "deleted.bin",
-                mimeType = null,
-                totalBytes = manifest.totalBytes,
-                blockSize = manifest.blockSize,
-                blockHashes = manifest.blockHashes,
+                manifest = FileManifest(
+                    manifest.fileId,
+                    manifest.totalBytes,
+                    manifest.blockSize,
+                    manifest.blockHashes,
+                    "deleted.bin",
+                    null
+                ),
                 storage = FileStorage.COPY,
                 source = FileSource.LocalPath(storePath),
                 status = FileDescriptorStatus.DELETED,
@@ -519,12 +522,14 @@ class FileDeleteAndAdmissionJvmTest {
         val deleted = manifestFor(bytesFor(total.toInt(), seed = 6))
         h.descriptors.upsert(
             FileDescriptor(
-                fileId = deleted.fileId,
-                fileName = "deleted.bin",
-                mimeType = null,
-                totalBytes = total,
-                blockSize = deleted.blockSize,
-                blockHashes = deleted.blockHashes,
+                manifest = FileManifest(
+                    deleted.fileId,
+                    total,
+                    deleted.blockSize,
+                    deleted.blockHashes,
+                    "deleted.bin",
+                    null
+                ),
                 storage = FileStorage.COPY,
                 source = FileSource.LocalPath(Path("/nowhere/gone.bin")),
                 status = FileDescriptorStatus.DELETED,
@@ -588,13 +593,16 @@ class FileDeleteAndAdmissionJvmTest {
     }
 
     private fun receiveRow(manifest: FileManifest, status: FileReceiveStatus) = FileReceiveRow(
-        fileId = manifest.fileId,
+        manifest = FileManifest(
+            manifest.fileId,
+            manifest.totalBytes,
+            manifest.blockSize,
+            manifest.blockHashes,
+            manifest.fileName,
+            manifest.mimeType
+        ),
         status = status,
-        totalBytes = manifest.totalBytes,
         contiguousBytes = 0L,
-        manifest = ReceiveManifest(manifest.blockSize, manifest.blockHashes),
-        fileName = manifest.fileName,
-        mimeType = manifest.mimeType,
         hashMismatches = 0,
         createdAt = epochSeconds(10_000L),
         updatedAt = epochSeconds(10_000L),
@@ -618,7 +626,7 @@ class FileDeleteAndAdmissionJvmTest {
         createdAt = epochSeconds(10_000L),
         text = "here",
         attachments = listOf(
-            DagPayload.Attachment(manifest.fileId, manifest.fileName, manifest.mimeType, totalBytes)
+            MessageAttachment(manifest.fileId, manifest.fileName, manifest.mimeType, totalBytes)
         ),
     )
 

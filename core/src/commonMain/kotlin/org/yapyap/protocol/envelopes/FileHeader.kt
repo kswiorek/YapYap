@@ -292,44 +292,54 @@ internal data class TransferShape(
 }
 
 /**
- * A file sealed for one target device — the plaintext of an OFFER's content. File facts only:
- * the identity and block list, display metadata, and the [key] every chunk of this seal is
- * encrypted under. Made once per (file, target device) per push and carried unchanged by every
- * transfer of it (docs/envelope-redesign.md §5.2).
+ * What a file is, without its bytes or keys: identity, block list and display metadata. A seal
+ * carries one, PULL_OK carries its fields flat, and the sender's plaintext source, the file
+ * descriptor and the receive row each hold one.
  */
-internal class FileSeal(
+internal data class FileManifest(
     val fileId: FileId,
     val totalBytes: Long,
     val blockSize: Int,
     val blockHashes: List<ByteArray>,
     val fileName: String,
     val mimeType: String?,
+)
+
+/**
+ * A file sealed for one target device — the plaintext of an OFFER's content. File facts only:
+ * the [manifest] and the [key] every chunk of this seal is
+ * encrypted under. Made once per (file, target device) per push and carried unchanged by every
+ * transfer of it (docs/envelope-redesign.md §5.2).
+ */
+internal class FileSeal(
+    val manifest: FileManifest,
     val key: SealKey,
 ) {
     init {
-        require(totalBytes >= 0) { "totalBytes must be >= 0" }
-        require(blockSize > 0) { "blockSize must be > 0" }
-        require(fileName.isNotBlank()) { "fileName must not be blank" }
-        require(fileName.length <= MAX_FILE_NAME_CHARS) { "fileName exceeds $MAX_FILE_NAME_CHARS chars" }
-        require(fileName.encodeToByteArray().size <= MAX_FILE_NAME_BYTES) { "fileName exceeds $MAX_FILE_NAME_BYTES bytes" }
+        require(manifest.totalBytes >= 0) { "totalBytes must be >= 0" }
+        require(manifest.blockSize > 0) { "blockSize must be > 0" }
+        require(manifest.fileName.isNotBlank()) { "fileName must not be blank" }
+        require(manifest.fileName.length <= MAX_FILE_NAME_CHARS) { "fileName exceeds $MAX_FILE_NAME_CHARS chars" }
+        require(manifest.fileName.encodeToByteArray().size <= MAX_FILE_NAME_BYTES) { "fileName exceeds $MAX_FILE_NAME_BYTES bytes" }
+        val mimeType = manifest.mimeType
         if (mimeType != null) {
             require(mimeType.isNotBlank()) { "mimeType must not be blank when present" }
             require(mimeType.length <= MAX_MIME_TYPE_CHARS) { "mimeType exceeds $MAX_MIME_TYPE_CHARS chars" }
             require(mimeType.encodeToByteArray().size <= MAX_MIME_TYPE_BYTES) { "mimeType exceeds $MAX_MIME_TYPE_BYTES bytes" }
         }
-        require(blockHashes.size <= FILE_BLOCK_MAX_COUNT) { "block count ${blockHashes.size} exceeds max $FILE_BLOCK_MAX_COUNT" }
-        require(blockHashes.all { it.size == FILE_HASH_BYTES }) { "every block hash must be $FILE_HASH_BYTES bytes" }
+        require(manifest.blockHashes.size <= FILE_BLOCK_MAX_COUNT) { "block count ${manifest.blockHashes.size} exceeds max $FILE_BLOCK_MAX_COUNT" }
+        require(manifest.blockHashes.all { it.size == FILE_HASH_BYTES }) { "every block hash must be $FILE_HASH_BYTES bytes" }
     }
 
     fun encode(): ByteArray {
-        val writer = ByteWriter(192 + blockHashes.size * (4 + FILE_HASH_BYTES))
-        writer.writeString(fileId.value)
-        writer.writeLong(totalBytes)
-        writer.writeInt(blockSize)
-        writer.writeInt(blockHashes.size)
-        blockHashes.forEach { writer.writeByteArray(it, maxSize = FILE_HASH_BYTES) }
-        writer.writeString(fileName)
-        writer.writeNullableString(mimeType)
+        val writer = ByteWriter(192 + manifest.blockHashes.size * (4 + FILE_HASH_BYTES))
+        writer.writeString(manifest.fileId.value)
+        writer.writeLong(manifest.totalBytes)
+        writer.writeInt(manifest.blockSize)
+        writer.writeInt(manifest.blockHashes.size)
+        manifest.blockHashes.forEach { writer.writeByteArray(it, maxSize = FILE_HASH_BYTES) }
+        writer.writeString(manifest.fileName)
+        writer.writeNullableString(manifest.mimeType)
         writer.writeByteArray(key.bytes, maxSize = SEAL_KEY_BYTES)
         return writer.toByteArray()
     }
@@ -347,7 +357,7 @@ internal class FileSeal(
             val mime = reader.readBoundedNullableString(MAX_MIME_TYPE_BYTES)
             val key = reader.readByteArray(maxSize = SEAL_KEY_BYTES)
             reader.requireFullyRead()
-            return FileSeal(fileId, totalBytes, blockSize, hashes, name, mime, SealKey(key))
+            return FileSeal(FileManifest(fileId, totalBytes, blockSize, hashes, name, mime), SealKey(key))
         }
     }
 }

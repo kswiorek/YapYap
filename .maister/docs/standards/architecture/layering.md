@@ -56,17 +56,20 @@ Evidence:
 
 ### Transport types stop at the router
 
-The router folds transport health into its own `LocalLinkStatus` (`Presence.localLinkStatus`); Tor/WebRTC transport
-types never reach the orchestrator, which sees only the mapped public `LocalTransportStatus`. Tor's stall reason travels
+The router folds transport health into its own `LocalTransportStatus` (`Presence.localTransportStatus`); Tor/WebRTC
+transport
+types never reach the orchestrator, which passes the public `LocalTransportStatus` on as it is. Tor's stall reason
+travels
 as problem detail, never as headline.
 
 Sources: docs (guide.md §2; transport.md) · confidence 90.
 Evidence:
 
-- guide.md §2: "Folds transport health into its own `LocalLinkStatus` (`Presence.localLinkStatus`); transport types stop
+- guide.md §2: "Folds transport health into its own `LocalTransportStatus` (`Presence.localTransportStatus`); transport
+  types stop
   at the router."
 - transport.md (Status path to the GUI): "`TorHealth` … go from the transport to the router, which folds them into one
-  `Router.localLinkStatus` … Tor's stall reason travels as problem detail, never as headline."
+  `Presence.localTransportStatus` … Tor's stall reason travels as problem detail, never as headline."
 
 ### Router is a lifecycle plus one service per concern
 
@@ -79,7 +82,8 @@ Evidence:
 - guide.md §2: "An orchestrator component takes the services it uses, never the whole router."
 - router.md service table: `messages` (`MessageCarrier`: sendMessage, incomingMessages, deliveries, sendTypingIndicator,
   typingIndicators, frontiers, startSync, reopenSync), `bootstrap` (`BootstrapCarrier`: sendBootstrap, bootstrapPackets,
-  deliveries), `presence` (`Presence`: onlineAccounts, accountReach, localLinkStatus, localTorEndpoint, announceOnline),
+  deliveries), `presence` (`Presence`: onlineAccounts, accountReach, localTransportStatus, directLinkStatus,
+  localTorEndpoint, announceOnline),
   `files` (`FileCarrier`: pushFile, cancelFile, sendState, startFilePull, abortLargeFile, endIncoming, fileEvents).
 
 ### Fan-out split: orchestrator per room, router per account

@@ -33,7 +33,7 @@ class DagPayloadFormatTest {
         createdAt = at,
         text = "hello",
         attachments = listOf(
-            DagPayload.Attachment(FileId("a".repeat(64)), "cat.png", "image/png", 10L, DagPayload.PixelSize(3, 4)),
+            MessageAttachment(FileId("a".repeat(64)), "cat.png", "image/png", 10L, MediaSize(3, 4)),
         ),
         replyTo = parent,
         threadRoot = parent,

@@ -20,6 +20,7 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MarkOp
+import org.yapyap.protocol.envelopes.MessageAttachment
 import kotlin.time.Instant
 
 /**
@@ -34,7 +35,9 @@ internal data class StoredMessage(
     val ancestryComplete: Boolean = true,
     /** The room fold's verdict on a PIN node; null = not judged (or not a pin). */
     val authorization: MessageAuthorization? = null,
-)
+) {
+    val cursor: MessageCursor get() = MessageCursor(payload.createdAt, payload.messageId)
+}
 
 /**
  * A renderable winning ADD on [target]: one author's reaction, or the pin ([key] `""`), whose [author] is the
@@ -57,7 +60,10 @@ internal data class MessageMark(
 internal data class MessageCursor(
     val createdAt: Instant,
     val messageId: MessageId,
-)
+) : Comparable<MessageCursor> {
+    override fun compareTo(other: MessageCursor): Int =
+        if (createdAt != other.createdAt) createdAt.compareTo(other.createdAt) else messageId.compareTo(other.messageId)
+}
 
 /** The earliest message attaching [fileId]: where the file came from, for the files page. */
 internal data class AttachmentOrigin(
@@ -95,7 +101,7 @@ internal interface MessageRepository {
      * Attachment metadata of the earliest message referencing [fileId], from the mirrored columns
      * (no payload parsing), or null when no message references it.
      */
-    suspend fun findFileAttachment(fileId: FileId): DagPayload.Attachment?
+    suspend fun findFileAttachment(fileId: FileId): MessageAttachment?
 
     /** For every attached file, the earliest message referencing it, by `(created_at, message_id)`. */
     suspend fun findFileOrigins(): List<AttachmentOrigin>
@@ -320,10 +326,10 @@ internal class DefaultMessageRepository(
             queries.selectFileSenders(fileId).executeAsList()
         }
 
-    override suspend fun findFileAttachment(fileId: FileId): DagPayload.Attachment? =
+    override suspend fun findFileAttachment(fileId: FileId): MessageAttachment? =
         withContext(dbDispatcher) {
             queries.selectFileAttachment(fileId).executeAsOneOrNull()?.let { row ->
-                DagPayload.Attachment(
+                MessageAttachment(
                     fileId = row.file_id,
                     fileName = row.file_name,
                     mimeType = row.mime_type,
@@ -392,7 +398,7 @@ internal class DefaultMessageRepository(
 
     private fun insertAttachmentRows(
         messageId: MessageId,
-        attachments: List<DagPayload.Attachment>,
+        attachments: List<MessageAttachment>,
     ) {
         attachments.forEach { attachment ->
             queries.insertMessageAttachment(

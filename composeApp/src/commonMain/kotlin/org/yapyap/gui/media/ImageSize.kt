@@ -1,7 +1,7 @@
 package org.yapyap.gui.media
 
 import org.yapyap.orchestrator.file.FileSource
-import org.yapyap.orchestrator.runtime.message.MediaSize
+import org.yapyap.protocol.envelopes.MediaSize
 
 /**
  * The size of the image in [source], read from its header only, or null when it cannot be read

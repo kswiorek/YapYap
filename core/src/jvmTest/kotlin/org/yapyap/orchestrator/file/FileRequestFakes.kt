@@ -20,6 +20,7 @@ import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.MessageAttachment
 import kotlin.time.Instant
 
 /**
@@ -38,7 +39,7 @@ internal class FakeMessageRepository : MessageRepository {
     private val createdAt = mutableMapOf<MessageId, Instant>()
 
     /** `message_attachments` metadata columns (file_name/mime_type/total_bytes). */
-    private val attachmentRows = mutableMapOf<Pair<MessageId, FileId>, DagPayload.Attachment>()
+    private val attachmentRows = mutableMapOf<Pair<MessageId, FileId>, MessageAttachment>()
 
     /** False makes [findById] fail: the request path must not need the payload. */
     var payloadReadable = true
@@ -78,7 +79,7 @@ internal class FakeMessageRepository : MessageRepository {
             .map { it.key }
 
     /** Mirrors `selectFileAttachment`: the earliest message's metadata columns. */
-    override suspend fun findFileAttachment(fileId: FileId): DagPayload.Attachment? =
+    override suspend fun findFileAttachment(fileId: FileId): MessageAttachment? =
         referencingMessages(fileId).firstNotNullOfOrNull { attachmentRows[it to fileId] }
 
     override suspend fun findFileOrigins(): List<AttachmentOrigin> = error("not used")

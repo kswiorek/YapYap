@@ -21,7 +21,10 @@ internal enum class SessionPhase {
     CLOSED,
 
     /** Setting the session up failed. */
-    FAILED,
+    FAILED;
+
+    /** Terminal (not connected, not in progress). */
+    val isTerminal: Boolean get() = this == CLOSED || this == FAILED
 }
 
 /**
@@ -60,10 +63,6 @@ internal interface SessionTransport<K> {
 
     suspend fun closeSession(key: K)
 }
-
-/** Terminal (not connected, not in progress) phases. */
-internal val SessionPhase.isTerminal: Boolean
-    get() = this == SessionPhase.CLOSED || this == SessionPhase.FAILED
 
 /** Emits a key each time its session becomes CONNECTED (including ones already connected at collection). */
 internal fun <K> Flow<Map<K, SessionStatus>>.connectedKeys(): Flow<K> = flow {

@@ -4,6 +4,7 @@ import org.yapyap.orchestrator.dag.DecodeState
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.GlobalEventPayload
+import org.yapyap.protocol.envelopes.MessageAttachment
 import org.yapyap.protocol.envelopes.RoomEventPayload
 
 /**
@@ -36,7 +37,7 @@ internal data class MessageProjection(
     val replyTo: MessageId?,
     val threadRoot: MessageId?,
     val threadName: String?,
-    val attachments: List<DagPayload.Attachment>,
+    val attachments: List<MessageAttachment>,
     /** A reaction's or pin's target, mirrored for the marks projection; null for every other node. */
     val markTarget: MessageId?,
     /** A reaction's key, mirrored for the marks projection; `""` for a pin; null for every other node. */

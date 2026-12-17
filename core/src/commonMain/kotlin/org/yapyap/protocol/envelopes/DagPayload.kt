@@ -4,11 +4,6 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.ByteReader
 import org.yapyap.protocol.ByteWriter
 import org.yapyap.protocol.DagPayloadType
-import org.yapyap.protocol.FileId
-import org.yapyap.protocol.MAX_FILE_NAME_BYTES
-import org.yapyap.protocol.MAX_FILE_NAME_CHARS
-import org.yapyap.protocol.MAX_MIME_TYPE_BYTES
-import org.yapyap.protocol.MAX_MIME_TYPE_CHARS
 import org.yapyap.protocol.MAX_WIRE_ID_LIST
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.MessagePayloadFamily
@@ -73,16 +68,28 @@ internal sealed interface DagPayload : MessagePayload {
     val authorSignature: ByteArray?
 
     /**
+     * The exact bytes this node was decoded from, null for a node this device built. Set only by `decode`,
+     * outside the constructor so `copy` drops it.
+     */
+    val received: ReceivedBytes?
+
+    /** The node's body in the current body version ([CURRENT_BODY_VERSION]): what sits between the body length and the signature. */
+    fun bodyBytes(): ByteArray
+
+    /** The received bytes of a decoded node, otherwise the node encoded with the current codec. */
+    override fun encode(): ByteArray = received?.bytes?.copyOf() ?: encodeNode(withSignature = true)
+
+    /**
      * Encodes the node without its signature field, with the current codec (the append-time signing
      * input): everything before the signature, including the format byte, body version and body length.
      */
-    fun encodeForAuthorSigning(): ByteArray
+    fun encodeForAuthorSigning(): ByteArray = encodeNode(withSignature = false)
 
     /**
      * The bytes the author signature covers: for a decoded node, the received bytes before the
      * signature field, otherwise [encodeForAuthorSigning]. Verification always uses this.
      */
-    fun signedBytes(): ByteArray
+    fun signedBytes(): ByteArray = received?.signedBytes() ?: encodeForAuthorSigning()
 
     /**
      * A copy carrying [signature], for nodes this device built (the append path). It starts a new
@@ -90,6 +97,26 @@ internal sealed interface DagPayload : MessagePayload {
      * (it throws), because its signed bytes belong to a writer this device cannot reproduce.
      */
     fun withSignature(signature: ByteArray): DagPayload
+
+    /** Writes this node with the current format and body version: everything up to the signature field, then the signature field when [withSignature]. */
+    private fun encodeNode(withSignature: Boolean): ByteArray {
+        val body = bodyBytes()
+        val writer = ByteWriter(128 + body.size + (authorSignature?.size ?: 4))
+        writer.writeByte(family.wireValue.toInt())
+        writer.writeByte(FORMAT_VERSION)
+        writer.writeByte(payloadType.wireValue.toInt())
+        writer.writeMessageId(messageId)
+        writer.writeUuid(roomId.value)
+        writer.writeString(senderAccountId.id)
+        writer.writePeerId(authorDeviceId)
+        writer.writeInt(prevIds.size)
+        prevIds.forEach { writer.writeMessageId(it) }
+        writer.writeLong(createdAt.epochSeconds)
+        writer.writeByte(CURRENT_BODY_VERSION)
+        writer.writeByteArray(body)
+        if (withSignature) writer.writeNullableByteArray(authorSignature)
+        return writer.toByteArray()
+    }
 
     companion object {
         /** The layout version byte after the family byte; the header and the length-prefixed body are fixed by it. */
@@ -135,7 +162,7 @@ internal sealed interface DagPayload : MessagePayload {
         override val prevIds: List<MessageId>,
         override val createdAt: Instant,
         val text: String,
-        val attachments: List<Attachment> = emptyList(),
+        val attachments: List<MessageAttachment> = emptyList(),
         val replyTo: MessageId? = null,
         val threadRoot: MessageId? = null,
         val threadName: String? = null,
@@ -153,19 +180,13 @@ internal sealed interface DagPayload : MessagePayload {
 
         override val payloadType: DagPayloadType = DagPayloadType.TEXT
 
-        /** Set only by [decode]; deliberately outside the constructor so `copy` drops it. */
-        private var received: ReceivedBytes? = null
+        override var received: ReceivedBytes? = null
+            private set
 
         override fun withSignature(signature: ByteArray): Text = copy(authorSignature = signature)
 
-        override fun encode(): ByteArray = received?.bytes?.copyOf() ?: encodeNode(bodyBytes(), withSignature = true)
-
-        override fun signedBytes(): ByteArray = received?.signedBytes() ?: encodeForAuthorSigning()
-
-        override fun encodeForAuthorSigning(): ByteArray = encodeNode(bodyBytes(), withSignature = false)
-
         /** Body version 1: text, attachments, extension block. */
-        private fun bodyBytes(): ByteArray {
+        override fun bodyBytes(): ByteArray {
             val writer = ByteWriter(64 + text.length)
             writer.writeString(text)
             writer.writeInt(attachments.size)
@@ -202,14 +223,16 @@ internal sealed interface DagPayload : MessagePayload {
                 threadRoot: MessageId?,
                 threadName: String?,
             ): List<WireExtension> = listOfNotNull(
-                replyTo?.let { WireExtension(TAG_REPLY_TO, it.value.toByteArray()) },
-                threadRoot?.let { WireExtension(TAG_THREAD_ROOT, it.value.toByteArray()) },
+                replyTo?.let { messageIdExtension(TAG_REPLY_TO, it) },
+                threadRoot?.let { messageIdExtension(TAG_THREAD_ROOT, it) },
                 threadName?.let { WireExtension(TAG_THREAD_NAME, it.encodeToByteArray()) },
             )
 
-            private fun WireExtension.messageId(): MessageId {
-                require(value.size == MESSAGE_ID_BYTES) { "extension $tag must hold a message id" }
-                return MessageId(Uuid.fromByteArray(value))
+            private fun messageIdExtension(tag: Int, id: MessageId) = WireExtension(tag, id.value.toByteArray())
+
+            private fun messageIdOf(extension: WireExtension): MessageId {
+                require(extension.value.size == MESSAGE_ID_BYTES) { "extension ${extension.tag} must hold a message id" }
+                return MessageId(Uuid.fromByteArray(extension.value))
             }
 
             internal fun decode(frame: DagFrame): DagPayload {
@@ -227,25 +250,29 @@ internal sealed interface DagPayload : MessagePayload {
                     createdAt = header.createdAt,
                     text = body.text,
                     attachments = body.attachments,
-                    replyTo = byTag[TAG_REPLY_TO]?.messageId(),
-                    threadRoot = byTag[TAG_THREAD_ROOT]?.messageId(),
+                    replyTo = byTag[TAG_REPLY_TO]?.let(::messageIdOf),
+                    threadRoot = byTag[TAG_THREAD_ROOT]?.let(::messageIdOf),
                     threadName = byTag[TAG_THREAD_NAME]?.value?.decodeToString(),
                     unknownExtensions = body.extensions.filter { it.tag !in KNOWN_TAGS },
                     authorSignature = tail.signature,
                 ).also { it.received = ReceivedBytes(frame.bytes, tail.signedLength) }
             }
 
-            private class BodyV1(val text: String, val attachments: List<Attachment>, val extensions: List<WireExtension>)
+            private class BodyV1(
+                val text: String,
+                val attachments: List<MessageAttachment>,
+                val extensions: List<WireExtension>
+            )
 
             private fun readBodyV1(reader: ByteReader): BodyV1 {
                 val text = reader.readString()
                 val count = reader.readInt()
                 require(count >= 0) { "attachment count $count is negative" }
                 // Bound the list before allocating: every attachment has at least this many bytes.
-                require(count <= reader.remaining / Attachment.MIN_ENCODED_BYTES) {
+                require(count <= reader.remaining / MessageAttachment.MIN_ENCODED_BYTES) {
                     "attachment count $count exceeds the remaining frame"
                 }
-                val attachments = List(count) { Attachment.decode(reader) }
+                val attachments = List(count) { MessageAttachment.decode(reader) }
                 return BodyV1(text, attachments, WireExtensions.read(reader))
             }
         }
@@ -332,11 +359,10 @@ internal sealed interface DagPayload : MessagePayload {
                 DagPayloadType.UNSUPPORTED -> true
             }
 
-        private val received = ReceivedBytes(receivedBytes, signedLength)
+        override val received: ReceivedBytes = ReceivedBytes(receivedBytes, signedLength)
 
-        override fun encode(): ByteArray = received.bytes.copyOf()
-
-        override fun signedBytes(): ByteArray = received.signedBytes()
+        override fun bodyBytes(): ByteArray =
+            throw UnsupportedOperationException("an opaque node has no readable body")
 
         override fun encodeForAuthorSigning(): ByteArray = signedBytes()
 
@@ -370,115 +396,6 @@ internal sealed interface DagPayload : MessagePayload {
         override fun hashCode(): Int = received.bytes.contentHashCode()
     }
 
-    /** A picture's width and height in pixels as shown (a rotated video's are already swapped). */
-    data class PixelSize(val width: Int, val height: Int) {
-        init {
-            require(width in 1..MAX_PIXEL_EDGE && height in 1..MAX_PIXEL_EDGE) { "pixel size ${width}x$height out of range" }
-        }
-
-        companion object {
-            const val MAX_PIXEL_EDGE: Int = 1_000_000
-        }
-    }
-
-    /**
-     * One file attached to a message, then its extension block: [pixelSize] for an image or a
-     * video, so a receiver can lay the media out before it has the file. [unknownExtensions] are
-     * fields from a newer writer, kept so the message encodes back unchanged.
-     */
-    data class Attachment(
-        val fileId: FileId,
-        val fileName: String,
-        val mimeType: String?,
-        val totalBytes: Long,
-        val pixelSize: PixelSize? = null,
-        val unknownExtensions: List<WireExtension> = emptyList(),
-    ) {
-        init {
-            require(fileName.isNotBlank()) { "fileName must not be blank" }
-            require(fileName.length <= MAX_FILE_NAME_CHARS) {
-                "fileName exceeds $MAX_FILE_NAME_CHARS chars"
-            }
-            require(fileName.encodeToByteArray().size <= MAX_FILE_NAME_BYTES) {
-                "fileName exceeds $MAX_FILE_NAME_BYTES bytes"
-            }
-            if (mimeType != null) {
-                require(mimeType.isNotBlank()) { "mimeType must not be blank when present" }
-                require(mimeType.length <= MAX_MIME_TYPE_CHARS) {
-                    "mimeType exceeds $MAX_MIME_TYPE_CHARS chars"
-                }
-                require(mimeType.encodeToByteArray().size <= MAX_MIME_TYPE_BYTES) {
-                    "mimeType exceeds $MAX_MIME_TYPE_BYTES bytes"
-                }
-            }
-            require(totalBytes >= 0) { "totalBytes must be >= 0" }
-            require(unknownExtensions.none { it.tag == TAG_PIXEL_SIZE }) { "unknown extension uses a known tag" }
-        }
-
-        fun encode(writer: ByteWriter) {
-            writer.writeString(fileId.value)
-            writer.writeString(fileName)
-            writer.writeNullableString(mimeType)
-            writer.writeLong(totalBytes)
-            WireExtensions.write(writer, knownExtensions(pixelSize), unknownExtensions)
-        }
-
-        fun encodedSize(): Int =
-            encodedSizeFor(fileName, mimeType, pixelSize != null) + unknownExtensions.sumOf { it.encodedSize }
-
-        companion object {
-            const val TAG_PIXEL_SIZE: Int = 1
-            private const val PIXEL_SIZE_BYTES = 8
-
-            /**
-             * Smallest possible encoded attachment: fileId(2+64) + fileName(2+1) + null mime(2) +
-             * totalBytes(8) + empty extension block(2).
-             */
-            const val MIN_ENCODED_BYTES: Int = (2 + 64) + (2 + 1) + 2 + 8 + WireExtension.EMPTY_BLOCK_BYTES
-
-            /** Encoded size from the attachment's metadata; `fileId` is a fixed 64-char string. */
-            fun encodedSizeFor(fileName: String, mimeType: String?, hasPixelSize: Boolean): Int =
-                (2 + 64) +
-                        (2 + fileName.encodeToByteArray().size) +
-                        (mimeType?.let { 2 + it.encodeToByteArray().size } ?: 2) +
-                        8 +
-                        WireExtension.EMPTY_BLOCK_BYTES +
-                        (if (hasPixelSize) WireExtension.ENTRY_OVERHEAD_BYTES + PIXEL_SIZE_BYTES else 0)
-
-            private fun knownExtensions(pixelSize: PixelSize?): List<WireExtension> = listOfNotNull(
-                pixelSize?.let {
-                    val writer = ByteWriter(PIXEL_SIZE_BYTES)
-                    writer.writeInt(it.width)
-                    writer.writeInt(it.height)
-                    WireExtension(TAG_PIXEL_SIZE, writer.toByteArray())
-                },
-            )
-
-            fun decode(reader: ByteReader): Attachment {
-                // Length prefixes are bounded before allocation: oversized names are
-                // rejected without allocating their bytes.
-                val fileId = FileId(reader.readBoundedString(64))
-                val fileName = reader.readBoundedString(MAX_FILE_NAME_BYTES)
-                val mimeType = reader.readBoundedNullableString(MAX_MIME_TYPE_BYTES)
-                val totalBytes = reader.readLong()
-                val extensions = WireExtensions.read(reader)
-                val pixelSize = extensions.firstOrNull { it.tag == TAG_PIXEL_SIZE }?.let {
-                    require(it.value.size == PIXEL_SIZE_BYTES) { "pixel size must be $PIXEL_SIZE_BYTES bytes" }
-                    val size = ByteReader(it.value)
-                    PixelSize(size.readInt(), size.readInt())
-                }
-                return Attachment(
-                    fileId = fileId,
-                    fileName = fileName,
-                    mimeType = mimeType,
-                    totalBytes = totalBytes,
-                    pixelSize = pixelSize,
-                    unknownExtensions = extensions.filter { it.tag != TAG_PIXEL_SIZE },
-                )
-            }
-        }
-    }
-
     data class GlobalEvent(
         override val messageId: MessageId,
         override val senderAccountId: AccountId,
@@ -498,19 +415,15 @@ internal sealed interface DagPayload : MessagePayload {
 
         override val payloadType: DagPayloadType = DagPayloadType.GLOBAL_EVENT
 
-        /** Set only by [decode]; deliberately outside the constructor so `copy` drops it. */
-        private var received: ReceivedBytes? = null
+        override var received: ReceivedBytes? = null
+            private set
 
         override fun withSignature(signature: ByteArray): GlobalEvent = copy(authorSignature = signature)
 
         /** Decodes [eventBytes] into the typed control event (two-level dispatch). */
         fun decodeEvent(): GlobalEventPayload = GlobalEventPayload.decode(eventBytes)
 
-        override fun encode(): ByteArray = received?.bytes?.copyOf() ?: encodeNode(eventBodyBytes(eventBytes), withSignature = true)
-
-        override fun signedBytes(): ByteArray = received?.signedBytes() ?: encodeForAuthorSigning()
-
-        override fun encodeForAuthorSigning(): ByteArray = encodeNode(eventBodyBytes(eventBytes), withSignature = false)
+        override fun bodyBytes(): ByteArray = eventBodyBytes(eventBytes)
 
         companion object {
             internal fun decode(frame: DagFrame): DagPayload {
@@ -555,19 +468,15 @@ internal sealed interface DagPayload : MessagePayload {
 
         override val payloadType: DagPayloadType = DagPayloadType.ROOM_EVENT
 
-        /** Set only by [decode]; deliberately outside the constructor so `copy` drops it. */
-        private var received: ReceivedBytes? = null
+        override var received: ReceivedBytes? = null
+            private set
 
         override fun withSignature(signature: ByteArray): RoomEvent = copy(authorSignature = signature)
 
         /** Decodes [eventBytes] into the typed room event (two-level dispatch). */
         fun decodeEvent(): RoomEventPayload = RoomEventPayload.decode(eventBytes)
 
-        override fun encode(): ByteArray = received?.bytes?.copyOf() ?: encodeNode(eventBodyBytes(eventBytes), withSignature = true)
-
-        override fun signedBytes(): ByteArray = received?.signedBytes() ?: encodeForAuthorSigning()
-
-        override fun encodeForAuthorSigning(): ByteArray = encodeNode(eventBodyBytes(eventBytes), withSignature = false)
+        override fun bodyBytes(): ByteArray = eventBodyBytes(eventBytes)
 
         /** Verify path: the bytes whose hash this node's [roomId] must be, if it is a room genesis. */
         fun genesisDerivationBytes(): ByteArray =
@@ -691,18 +600,12 @@ internal sealed interface DagPayload : MessagePayload {
 
         override val payloadType: DagPayloadType = DagPayloadType.CALL
 
-        /** Set only by [decode]; deliberately outside the constructor so `copy` drops it. */
-        private var received: ReceivedBytes? = null
+        override var received: ReceivedBytes? = null
+            private set
 
         override fun withSignature(signature: ByteArray): Call = copy(authorSignature = signature)
 
-        override fun encode(): ByteArray = received?.bytes?.copyOf() ?: encodeNode(callBodyBytes(), withSignature = true)
-
-        override fun signedBytes(): ByteArray = received?.signedBytes() ?: encodeForAuthorSigning()
-
-        override fun encodeForAuthorSigning(): ByteArray = encodeNode(callBodyBytes(), withSignature = false)
-
-        private fun callBodyBytes(): ByteArray {
+        override fun bodyBytes(): ByteArray {
             val writer = ByteWriter(1)
             var flags = 0
             if (change == CallChange.LEFT) flags = flags or 0x01
@@ -796,19 +699,13 @@ internal sealed interface DagPayload : MessagePayload {
 
         override val payloadType: DagPayloadType = DagPayloadType.REACTION
 
-        /** Set only by [decode]; deliberately outside the constructor so `copy` drops it. */
-        private var received: ReceivedBytes? = null
+        override var received: ReceivedBytes? = null
+            private set
 
         override fun withSignature(signature: ByteArray): Reaction = copy(authorSignature = signature)
 
-        override fun encode(): ByteArray = received?.bytes?.copyOf() ?: encodeNode(bodyBytes(), withSignature = true)
-
-        override fun signedBytes(): ByteArray = received?.signedBytes() ?: encodeForAuthorSigning()
-
-        override fun encodeForAuthorSigning(): ByteArray = encodeNode(bodyBytes(), withSignature = false)
-
         /** Body version 1: target, key, op, extension block. */
-        private fun bodyBytes(): ByteArray {
+        override fun bodyBytes(): ByteArray {
             val writer = ByteWriter(64 + key.length)
             writer.writeMessageId(target)
             writer.writeString(key)
@@ -906,19 +803,13 @@ internal sealed interface DagPayload : MessagePayload {
 
         override val payloadType: DagPayloadType = DagPayloadType.PIN
 
-        /** Set only by [decode]; deliberately outside the constructor so `copy` drops it. */
-        private var received: ReceivedBytes? = null
+        override var received: ReceivedBytes? = null
+            private set
 
         override fun withSignature(signature: ByteArray): Pin = copy(authorSignature = signature)
 
-        override fun encode(): ByteArray = received?.bytes?.copyOf() ?: encodeNode(bodyBytes(), withSignature = true)
-
-        override fun signedBytes(): ByteArray = received?.signedBytes() ?: encodeForAuthorSigning()
-
-        override fun encodeForAuthorSigning(): ByteArray = encodeNode(bodyBytes(), withSignature = false)
-
         /** Body version 1: target, op, extension block. */
-        private fun bodyBytes(): ByteArray {
+        override fun bodyBytes(): ByteArray {
             val writer = ByteWriter(32)
             writer.writeMessageId(target)
             writer.writeByte(op.wireValue)
@@ -988,7 +879,7 @@ internal sealed interface DagPayload : MessagePayload {
 }
 
 /** The exact bytes a [DagPayload] was decoded from, and how many of them precede the signature field. */
-private class ReceivedBytes(bytes: ByteArray, private val signedLength: Int) {
+internal class ReceivedBytes(bytes: ByteArray, private val signedLength: Int) {
     val bytes: ByteArray = bytes.copyOf()
 
     fun signedBytes(): ByteArray = bytes.copyOfRange(0, signedLength)
@@ -1070,28 +961,6 @@ private fun readsBodyVersion(version: Int): Boolean = version == DagPayload.CURR
 
 /** Reads an event node's body (body version 1). */
 private fun readEventBody(frame: DagFrame): ByteArray = frame.body.readByteArray()
-
-/**
- * Writes this node with the current format and body version: everything up to the signature field,
- * then the signature field when [withSignature].
- */
-private fun DagPayload.encodeNode(body: ByteArray, withSignature: Boolean): ByteArray {
-    val writer = ByteWriter(128 + body.size + (authorSignature?.size ?: 4))
-    writer.writeByte(family.wireValue.toInt())
-    writer.writeByte(DagPayload.FORMAT_VERSION)
-    writer.writeByte(payloadType.wireValue.toInt())
-    writer.writeMessageId(messageId)
-    writer.writeUuid(roomId.value)
-    writer.writeString(senderAccountId.id)
-    writer.writePeerId(authorDeviceId)
-    writer.writeInt(prevIds.size)
-    prevIds.forEach { writer.writeMessageId(it) }
-    writer.writeLong(createdAt.epochSeconds)
-    writer.writeByte(DagPayload.CURRENT_BODY_VERSION)
-    writer.writeByteArray(body)
-    if (withSignature) writer.writeNullableByteArray(authorSignature)
-    return writer.toByteArray()
-}
 
 /** Thread name bounds (protocol constants): a short title, never the message itself. */
 internal const val MAX_THREAD_NAME_CHARS: Int = 100

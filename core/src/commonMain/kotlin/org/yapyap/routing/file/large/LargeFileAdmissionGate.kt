@@ -5,7 +5,6 @@ import org.yapyap.logging.LogEvent
 import org.yapyap.logging.guarded
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
-import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.LargeFileAbortReason
 import org.yapyap.protocol.LargeFileDeclineReason
 import org.yapyap.protocol.PeerId
@@ -50,10 +49,9 @@ internal class LargeFileAdmissionGate(
 
     /** [peer]'s account when it may be served [fileId], or null. */
     private suspend fun allowedAccount(peer: PeerId, fileId: FileId): AccountId? {
-        val account = devices.getAccountIdForDevice(peer) ?: return null
         // Removed or revoked devices never serve, even when the visibility rule would allow them.
-        if (devices.getDeviceStatus(peer) != IdentityStatus.ACTIVE) return null
-        if (devices.getAccountStatus(account) == IdentityStatus.BANNED) return null
+        if (!devices.isActive(peer)) return null
+        val account = devices.getAccountIdForDevice(peer) ?: return null
         return account.takeIf { requests.canServe(fileId, account) }
     }
 }

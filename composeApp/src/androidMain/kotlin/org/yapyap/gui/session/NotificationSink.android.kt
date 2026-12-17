@@ -19,15 +19,13 @@ import kotlin.uuid.Uuid
 
 private const val MESSAGES_CHANNEL = "messages"
 private const val MESSAGE_NOTIFICATION_ID = 1
-private const val ACTION_OPEN_ROOM = "org.yapyap.action.OPEN_ROOM"
-private const val ROOM_URI_SCHEME = "yapyap-room"
 
 actual fun platformNotificationSink(): NotificationSink =
     AndroidNotificationSink(checkNotNull(YapYapApplication.appContext) { "The application has not been created" })
 
 /**
  * Android's notifications, on the messages channel: one per room, which the room's next message replaces. Tapping
- * one opens the app on its room ([openRoomFrom]). Without the notification permission (Android 13+) nothing is
+ * one opens the app on its room ([RoomIntents.open]). Without the notification permission (Android 13+) nothing is
  * posted.
  */
 class AndroidNotificationSink(private val context: Context) : NotificationSink {
@@ -52,45 +50,63 @@ class AndroidNotificationSink(private val context: Context) : NotificationSink {
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setSilent(silent)
             .setAutoCancel(true)
-            .setContentIntent(context.openRoomIntent(roomId))
+            .setContentIntent(RoomIntents.openIntent(context, roomId))
             .build()
         manager.notify(roomKey(roomId), MESSAGE_NOTIFICATION_ID, notification)
     }
 }
 
-/** Opens the launcher activity on [roomId] ([openRoomFrom]). */
-internal fun Context.openRoomIntent(roomId: RoomId): PendingIntent = launcherIntent(ACTION_OPEN_ROOM, roomId)
-
 /**
- * Opens the launcher activity with [action] on [roomId]: an existing one gets it through `onNewIntent`. The room rides
- * in the intent's data, so each room and action keeps its own pending intent.
+ * The intents that carry a room: a launcher-activity [PendingIntent] with an action and the room in its data, and
+ * their reading back in the activity. Every reader goes through [roomFrom], so an intent replayed from recents is
+ * ignored in one place.
  */
-internal fun Context.launcherIntent(action: String, roomId: RoomId): PendingIntent {
-    val launcher = checkNotNull(packageManager.getLaunchIntentForPackage(packageName)) {
-        "The app has no launcher activity"
+object RoomIntents {
+    private const val ACTION_OPEN_ROOM = "org.yapyap.action.OPEN_ROOM"
+    private const val ROOM_URI_SCHEME = "yapyap-room"
+
+    /** Opens the launcher activity on [roomId] ([open]). */
+    internal fun openIntent(context: Context, roomId: RoomId): PendingIntent =
+        launcherIntent(context, ACTION_OPEN_ROOM, roomId)
+
+    /**
+     * Opens the launcher activity with [action] on [roomId]: an existing one gets it through `onNewIntent`. The room
+     * rides in the intent's data, so each room and action keeps its own pending intent.
+     */
+    internal fun launcherIntent(context: Context, action: String, roomId: RoomId): PendingIntent {
+        val launcher = checkNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName)) {
+            "The app has no launcher activity"
+        }
+        val intent = Intent(action, roomUri(roomId))
+            .setComponent(launcher.component)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        return PendingIntent.getActivity(
+            context,
+            0,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
     }
-    val intent = Intent(action, roomUri(roomId))
-        .setComponent(launcher.component)
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-    return PendingIntent.getActivity(this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-}
 
-internal fun roomUri(roomId: RoomId): Uri = Uri.fromParts(ROOM_URI_SCHEME, roomKey(roomId), null)
+    internal fun roomUri(roomId: RoomId): Uri = Uri.fromParts(ROOM_URI_SCHEME, roomKey(roomId), null)
 
-/** The room an intent built by [launcherIntent] or with [roomUri] names, if it carries [action] and one. */
-internal fun Intent.roomFor(action: String): RoomId? {
-    if (this.action != action) return null
-    val id = data?.takeIf { it.scheme == ROOM_URI_SCHEME }?.schemeSpecificPart ?: return null
-    return runCatching { RoomId(Uuid.parse(id)) }.getOrNull()
+    /** Whether Android is replaying [intent] from recents, where its one-time grants and actions are gone. */
+    internal fun isReplayed(intent: Intent): Boolean = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+
+    /** The room an intent built by [launcherIntent] or with [roomUri] names, if it carries [action], one, and is no replay. */
+    internal fun roomFrom(intent: Intent, action: String): RoomId? {
+        if (intent.action != action || isReplayed(intent)) return null
+        val id = intent.data?.takeIf { it.scheme == ROOM_URI_SCHEME }?.schemeSpecificPart ?: return null
+        return runCatching { RoomId(Uuid.parse(id)) }.getOrNull()
+    }
+
+    /** Opens the room a tapped message notification names; any other intent, or one replayed from recents, is ignored. */
+    fun open(session: YapSession, intent: Intent) {
+        roomFrom(intent, ACTION_OPEN_ROOM)?.let(session::openRoom)
+    }
 }
 
 /** Whether this app may post notifications: from Android 13 the user grants it. */
 internal fun Context.mayPostNotifications(): Boolean =
     Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
         ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-
-/** Opens the room a tapped message notification names; any other intent, or one replayed from recents, is ignored. */
-fun YapSession.openRoomFrom(intent: Intent) {
-    if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
-    intent.roomFor(ACTION_OPEN_ROOM)?.let(::openRoom)
-}

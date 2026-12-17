@@ -37,9 +37,10 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.FileManifest
+import org.yapyap.protocol.envelopes.MessageAttachment
 import org.yapyap.routing.file.port.FileCarrier
 import org.yapyap.routing.file.port.FileEvent
-import org.yapyap.routing.file.port.FileManifest
 import org.yapyap.routing.file.port.FileSendState
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.testfixtures.importHeld
@@ -86,7 +87,7 @@ private class RecordingDescriptorStore(
     override suspend fun isReferenced(fileId: FileId): Boolean = delegate.isReferenced(fileId)
 
     override suspend fun upsert(descriptor: FileDescriptor) {
-        imported += descriptor.fileId
+        imported += descriptor.manifest.fileId
         delegate.upsert(descriptor)
     }
 
@@ -158,7 +159,7 @@ class OutgoingAttachmentsTest {
     private val crypto = DefaultCryptoProvider()
     private val files = NioFileAccess()
 
-    private class Rig(
+    private inner class Rig(
         val db: YapYapDatabase,
         val storeDir: Path,
         val work: Path,
@@ -167,7 +168,29 @@ class OutgoingAttachmentsTest {
         val messages: DefaultMessageRepository,
         val rooms: DefaultRoomRepository,
         val svc: DefaultOutgoingAttachments,
-    )
+    ) {
+        /** Lands a message referencing [attachments], as the DAG append of a successful send does. */
+        suspend fun land(attachments: List<MessageAttachment>) {
+            val landingRoom = RoomId(Uuid.random())
+            rooms.ensureRoomExists(landingRoom, RoomType.UNKNOWN, "")
+            messages.insert(
+                payload = DagPayload.Text(
+                    messageId = MessageId(Uuid.random()),
+                    roomId = landingRoom,
+                    senderAccountId = AccountId("landed-sender"),
+                    authorDeviceId = PeerId("landed-device"),
+                    prevIds = emptyList(),
+                    createdAt = epochSeconds(1_000_000L),
+                    text = "landed",
+                    attachments = attachments,
+                    authorSignature = byteArrayOf(0x01),
+                ),
+                isOrphaned = false,
+                ancestryComplete = true,
+                verificationState = VerificationState.VERIFIED,
+            )
+        }
+    }
 
     private suspend fun rig(
         access: FileAccess = files,
@@ -249,42 +272,20 @@ class OutgoingAttachmentsTest {
             }
         }
 
-    private fun attachmentOf(descriptor: FileDescriptor) = DagPayload.Attachment(
-        fileId = descriptor.fileId,
-        fileName = descriptor.fileName,
-        mimeType = descriptor.mimeType,
-        totalBytes = descriptor.totalBytes,
+    private fun attachmentOf(descriptor: FileDescriptor) = MessageAttachment(
+        fileId = descriptor.manifest.fileId,
+        fileName = descriptor.manifest.fileName,
+        mimeType = descriptor.manifest.mimeType,
+        totalBytes = descriptor.manifest.totalBytes,
     )
 
     /** The attachments of a prepare result, asserting every file was prepared. */
-    private fun List<PrepareResult>.prepared(): List<DagPayload.Attachment> =
+    private fun List<PrepareResult>.prepared(): List<MessageAttachment> =
         map { assertIs<PrepareResult.Prepared>(it).attachment }
 
     /** The refusal of a one-file prepare that was refused. */
     private fun List<PrepareResult>.singleRefusal(): SendRefusal =
         assertIs<PrepareResult.Refused>(single()).refusal
-
-    /** Lands a message referencing [attachments], as the DAG append of a successful send does. */
-    private suspend fun Rig.land(attachments: List<DagPayload.Attachment>) {
-        val landingRoom = RoomId(Uuid.random())
-        rooms.ensureRoomExists(landingRoom, RoomType.UNKNOWN, "")
-        messages.insert(
-            payload = DagPayload.Text(
-                messageId = MessageId(Uuid.random()),
-                roomId = landingRoom,
-                senderAccountId = AccountId("landed-sender"),
-                authorDeviceId = PeerId("landed-device"),
-                prevIds = emptyList(),
-                createdAt = epochSeconds(1_000_000L),
-                text = "landed",
-                attachments = attachments,
-                authorSignature = byteArrayOf(0x01),
-            ),
-            isOrphaned = false,
-            ancestryComplete = true,
-            verificationState = VerificationState.VERIFIED,
-        )
-    }
 
     @Test
     fun unreadableSource_isFileUnreadableNotException() = runTest {
@@ -320,12 +321,14 @@ class OutgoingAttachmentsTest {
                 onBytes(1_000)
                 return ImportResult.Imported(
                     FileDescriptor(
-                        fileId = FileId(imports.toString().repeat(64)),
-                        fileName = fileName,
-                        mimeType = mimeType,
-                        totalBytes = 1_000,
-                        blockSize = 1024 * 1024,
-                        blockHashes = emptyList(),
+                        manifest = FileManifest(
+                            FileId(imports.toString().repeat(64)),
+                            1_000,
+                            1024 * 1024,
+                            emptyList(),
+                            fileName,
+                            mimeType
+                        ),
                         storage = FileStorage.COPY,
                         source = source,
                         status = FileDescriptorStatus.HELD,
@@ -544,12 +547,7 @@ class OutgoingAttachmentsTest {
         val total = 300_000L
         val source = writeSource(work, "raced.bin", total.toInt())
         val descriptor = FileDescriptor(
-            fileId = FileId("2".repeat(64)),
-            fileName = "raced.bin",
-            mimeType = null,
-            totalBytes = total,
-            blockSize = 128 * 1024,
-            blockHashes = emptyList(),
+            manifest = FileManifest(FileId("2".repeat(64)), total, 128 * 1024, emptyList(), "raced.bin", null),
             storage = FileStorage.COPY,
             source = FileSource.LocalPath(source),
             status = FileDescriptorStatus.HELD,
@@ -741,7 +739,7 @@ class OutgoingAttachmentsTest {
         assertEquals("short.bin", again.fileName, "the stored descriptor owns the name on the wire")
         assertNull(again.mimeType, "and the MIME type the first import stored")
         assertTrue(
-            again.encodedSize() < DagPayload.Attachment.encodedSizeFor(
+            again.encodedSize() < MessageAttachment.encodedSizeFor(
                 "a-much-longer-picked-name-for-the-same-bytes.bin",
                 "application/x-a-much-longer-type",
                 hasPixelSize = false,
@@ -790,9 +788,9 @@ class OutgoingAttachmentsTest {
         coroutineScope { r.svc.start(this) }
 
         assertFalse(files.exists(tmp), "a killed send's partial copy is cleaned on start")
-        assertNull(r.descriptors.findById(orphan.fileId), "a descriptor no message references is deleted")
-        assertNotNull(r.descriptors.findById(kept.fileId), "a referenced descriptor survives")
-        assertEquals(listOf(kept.fileId.value), storeFileNames(r.storeDir))
+        assertNull(r.descriptors.findById(orphan.manifest.fileId), "a descriptor no message references is deleted")
+        assertNotNull(r.descriptors.findById(kept.manifest.fileId), "a referenced descriptor survives")
+        assertEquals(listOf(kept.manifest.fileId.value), storeFileNames(r.storeDir))
     }
 
     @Test
@@ -813,8 +811,8 @@ class OutgoingAttachmentsTest {
 
         val send = r.svc.prepare(listOf(picked(source))) { _, _, _ -> }.prepared()
 
-        assertNull(r.descriptors.findById(orphan.fileId), "prepare ran the startup pass before returning")
-        assertNotNull(r.descriptors.findById(kept.fileId), "the message's file survives the pass")
+        assertNull(r.descriptors.findById(orphan.manifest.fileId), "prepare ran the startup pass before returning")
+        assertNotNull(r.descriptors.findById(kept.manifest.fileId), "the message's file survives the pass")
         assertNotNull(r.descriptors.findById(send.single().fileId), "the new send's copy is held")
     }
 
@@ -833,7 +831,7 @@ class OutgoingAttachmentsTest {
         val job = launch { r.svc.prepare(listOf(picked(source))) { _, _, _ -> } }
         advanceUntilIdle()
         assertEquals(1, recording.cleanTmpCalls, "the first prepare runs the pass into cleanTmp")
-        assertNotNull(r.descriptors.findById(orphan.fileId), "the cancelled pass never reached the orphans")
+        assertNotNull(r.descriptors.findById(orphan.manifest.fileId), "the cancelled pass never reached the orphans")
 
         job.cancelAndJoin()
         recording.stall = null
@@ -843,7 +841,7 @@ class OutgoingAttachmentsTest {
 
         assertEquals(1, second.prepared().size)
         assertEquals(2, recording.cleanTmpCalls, "the cancelled pass must not have closed the gate")
-        assertNull(r.descriptors.findById(orphan.fileId), "the retried pass deletes the orphan")
+        assertNull(r.descriptors.findById(orphan.manifest.fileId), "the retried pass deletes the orphan")
     }
 
     @Test
@@ -858,7 +856,7 @@ class OutgoingAttachmentsTest {
 
         val first = r.svc.prepare(listOf(picked(source))) { _, _, _ -> }.prepared()
         assertEquals(1, recording.cleanTmpCalls, "a failing cleanTmp does not stop the send")
-        assertNull(r.descriptors.findById(orphan.fileId), "a failing item does not skip the orphan delete")
+        assertNull(r.descriptors.findById(orphan.manifest.fileId), "a failing item does not skip the orphan delete")
 
         assertTrue(first.isNotEmpty(), "the send still prepares its attachment")
         assertEquals(1, r.svc.prepare(listOf(picked(source))) { _, _, _ -> }.prepared().size)
@@ -985,6 +983,6 @@ class OutgoingAttachmentsTest {
         assertNull(DefaultOutgoingAttachments.displayMimeType("x".repeat(200)))
         assertEquals("image/png", DefaultOutgoingAttachments.displayMimeType("image/png"))
         // Whatever comes out is a valid attachment.
-        DagPayload.Attachment(FileId("f".repeat(64)), trimmedEmoji, null, 1)
+        MessageAttachment(FileId("f".repeat(64)), trimmedEmoji, null, 1)
     }
 }

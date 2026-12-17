@@ -22,7 +22,6 @@ import org.yapyap.orchestrator.metadata.MetadataSubject
 import org.yapyap.orchestrator.metadata.StoredMediaRef
 import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
-import org.yapyap.orchestrator.runtime.message.MediaSize
 import org.yapyap.orchestrator.runtime.message.PickedFile
 import org.yapyap.orchestrator.runtime.message.SendRefusal
 import org.yapyap.protocol.AccountId
@@ -32,10 +31,10 @@ import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.TorEndpoint
-import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.Invite
 import org.yapyap.protocol.envelopes.MediaEntry
 import org.yapyap.protocol.envelopes.MediaRef
+import org.yapyap.protocol.envelopes.MediaSize
 import org.yapyap.protocol.envelopes.MetadataEntry
 import org.yapyap.protocol.envelopes.RecoveryRequest
 import org.yapyap.protocol.identity.AccountIdentity
@@ -700,7 +699,7 @@ class DefaultAccountServiceTest {
         val media = fixture.projector.published.single().second
         assertEquals(
             setOf(
-                MediaEntry("avatar", MediaRef(fileIdOfName("new.png"), "image/png", 100L, DagPayload.PixelSize(8, 6))),
+                MediaEntry("avatar", MediaRef(fileIdOfName("new.png"), "image/png", 100L, MediaSize(8, 6))),
                 MediaEntry("bg", oldBackground),
             ),
             media.toSet(),

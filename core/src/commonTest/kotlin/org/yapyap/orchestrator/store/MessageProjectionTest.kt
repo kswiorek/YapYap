@@ -8,6 +8,7 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MarkOp
+import org.yapyap.protocol.envelopes.MessageAttachment
 import org.yapyap.protocol.envelopes.decodeNode
 import org.yapyap.protocol.envelopes.encodeNode
 import org.yapyap.testfixtures.epochSeconds
@@ -22,7 +23,7 @@ class MessageProjectionTest {
 
     private fun text(
         text: String = "hello",
-        attachments: List<DagPayload.Attachment> = emptyList(),
+        attachments: List<MessageAttachment> = emptyList(),
         replyTo: MessageId? = null,
         threadRoot: MessageId? = null,
         threadName: String? = null,
@@ -41,7 +42,7 @@ class MessageProjectionTest {
         authorSignature = byteArrayOf(1, 2, 3),
     )
 
-    private val attachment = DagPayload.Attachment(
+    private val attachment = MessageAttachment(
         fileId = FileId("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
         fileName = "a.bin",
         mimeType = null,

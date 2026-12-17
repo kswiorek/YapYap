@@ -17,7 +17,7 @@ class SelectEmbedsTest {
 
     @Test
     fun selectEmbeds_dismissedKey_isNotShown() {
-        val prefs = EmbedPrefs(dismissed = listOf(dismissalKey("m1", 1)))
+        val prefs = EmbedPrefs(dismissed = listOf(EmbedPrefs.dismissalKey("m1", 1)))
 
         val selection = selectEmbeds(links, "m1", prefs, expanded = false)
 
@@ -26,7 +26,7 @@ class SelectEmbedsTest {
 
     @Test
     fun selectEmbeds_dismissalOfOtherMessage_doesNotApply() {
-        val prefs = EmbedPrefs(dismissed = listOf(dismissalKey("m2", 0)))
+        val prefs = EmbedPrefs(dismissed = listOf(EmbedPrefs.dismissalKey("m2", 0)))
 
         val selection = selectEmbeds(links, "m1", prefs, expanded = false)
 
@@ -49,7 +49,7 @@ class SelectEmbedsTest {
 
     @Test
     fun selectEmbeds_dismissedCountsBeforeCap_soLaterLinkTakesItsPlace() {
-        val prefs = EmbedPrefs(maxPerMessage = 3, dismissed = listOf(dismissalKey("m1", 0)))
+        val prefs = EmbedPrefs(maxPerMessage = 3, dismissed = listOf(EmbedPrefs.dismissalKey("m1", 0)))
 
         val selection = selectEmbeds(links, "m1", prefs, expanded = false)
 

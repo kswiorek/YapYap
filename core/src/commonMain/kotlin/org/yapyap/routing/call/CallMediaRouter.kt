@@ -27,12 +27,12 @@ import org.yapyap.logging.guarded
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RemoteStreamId
-import org.yapyap.protocol.envelopes.MediaRole
+import org.yapyap.protocol.envelopes.SourceKind
 import org.yapyap.routing.link.LinkKeeper
 import org.yapyap.routing.link.SessionOutcome
 import org.yapyap.routing.router.CallAudioLevels
-import org.yapyap.routing.router.CallConnection
 import org.yapyap.routing.router.CallHandle
+import org.yapyap.routing.router.PeerConnectionState
 import org.yapyap.routing.router.RouterService
 import org.yapyap.routing.router.RoutingContext
 import org.yapyap.transport.session.SessionPhase
@@ -58,19 +58,19 @@ internal class CallMediaRouter(
     private val routes = MutableStateFlow<Map<LocalSourceId, Set<CallHandle>>>(emptyMap())
 
     private val inboundStreamsMutable =
-        MutableStateFlow<Map<CallHandle, Map<RemoteStreamId, MediaRole>>>(emptyMap())
+        MutableStateFlow<Map<CallHandle, Map<RemoteStreamId, SourceKind>>>(emptyMap())
 
     /** Received streams by the sending device's handle; see [org.yapyap.routing.router.CallCarrier.inboundStreams]. */
-    val inboundStreams: StateFlow<Map<CallHandle, Map<RemoteStreamId, MediaRole>>> =
+    val inboundStreams: StateFlow<Map<CallHandle, Map<RemoteStreamId, SourceKind>>> =
         inboundStreamsMutable.asStateFlow()
 
     // Devices whose last session open for call media timed out or failed; a connect clears them.
     private val failed = MutableStateFlow<Set<PeerId>>(emptySet())
 
-    private val connectionsMutable = MutableStateFlow<Map<CallHandle, CallConnection>>(emptyMap())
+    private val connectionsMutable = MutableStateFlow<Map<CallHandle, PeerConnectionState>>(emptyMap())
 
     /** See [org.yapyap.routing.router.CallCarrier.connections]. */
-    val connections: StateFlow<Map<CallHandle, CallConnection>> = connectionsMutable.asStateFlow()
+    val connections: StateFlow<Map<CallHandle, PeerConnectionState>> = connectionsMutable.asStateFlow()
 
     private val audioLevelsMutable = MutableStateFlow(CallAudioLevels.NONE)
 
@@ -105,9 +105,9 @@ internal class CallMediaRouter(
                 media.mapNotNull { handle ->
                     val device = handles.deviceOf(handle) ?: return@mapNotNull null
                     handle to when {
-                        states[device]?.phase == SessionPhase.CONNECTED -> CallConnection.CONNECTED
-                        device in failed -> CallConnection.FAILED
-                        else -> CallConnection.CONNECTING
+                        states[device]?.phase == SessionPhase.CONNECTED -> PeerConnectionState.CONNECTED
+                        device in failed -> PeerConnectionState.FAILED
+                        else -> PeerConnectionState.CONNECTING
                     }
                 }.toMap()
             }.collect { connectionsMutable.value = it }
@@ -158,7 +158,7 @@ internal class CallMediaRouter(
         level = LogLevel.DEBUG,
     ) {
         ctx.webRtcTransport.stats(device)?.sources
-            ?.firstOrNull { it.kind == WebRtcMediaKind.AUDIO && it.trackId == MediaRole.MIC.trackId }?.audioLevel
+            ?.firstOrNull { it.kind == WebRtcMediaKind.AUDIO && it.trackId == SourceKind.MIC.trackId }?.audioLevel
     }
 
     /** The handles call media goes to or comes from: the routes' targets and the senders of received streams. */
@@ -180,7 +180,7 @@ internal class CallMediaRouter(
             ) { ctx.webRtcTransport.stats(device) } ?: continue
             // A peer speaks through its microphone: a screen share's sound is not speech.
             val roles = inboundStreamsMutable.value[handle].orEmpty()
-            stats.inbound.filter { it.kind == WebRtcMediaKind.AUDIO && roles[it.stream] != MediaRole.SCREEN_AUDIO }
+            stats.inbound.filter { it.kind == WebRtcMediaKind.AUDIO && roles[it.stream] != SourceKind.SCREEN_AUDIO }
                 .mapNotNull { it.audioLevel }.maxOrNull()
                 ?.let { byHandle[handle] = it }
             stats.sources.filter { it.kind == WebRtcMediaKind.AUDIO }.mapNotNull { it.audioLevel }.maxOrNull()
@@ -191,20 +191,18 @@ internal class CallMediaRouter(
 
     private fun onRemoteStream(event: WebRtcRemoteStreamEvent) {
         val handle = handles.handleOf(event.peer)
-        val role = (event as? WebRtcRemoteStreamEvent.Added)?.let { it.role() ?: return ignore(it) }
+        val role = (event as? WebRtcRemoteStreamEvent.Added)?.let {
+            SourceKind.ofTrack(
+                it.trackId,
+                it.kind == WebRtcMediaKind.AUDIO
+            ) ?: return ignore(it)
+        }
         inboundStreamsMutable.update { byHandle ->
             val streams = byHandle[handle].orEmpty()
             val updated = if (role != null) streams + (event.stream to role) else streams - event.stream
             if (updated.isEmpty()) byHandle - handle else byHandle + (handle to updated)
         }
     }
-
-    /**
-     * The source the sender sent [this] as, by its track id (docs/av/design.md §7.3); audio without a known id
-     * is the microphone, the one audio source a device sends.
-     */
-    private fun WebRtcRemoteStreamEvent.Added.role(): MediaRole? =
-        MediaRole.ofTrackId(trackId) ?: MediaRole.MIC.takeIf { kind == WebRtcMediaKind.AUDIO }
 
     /** Video no role names is nobody's camera or screen: it is not offered to the call (§7.4). */
     private fun ignore(event: WebRtcRemoteStreamEvent.Added) {

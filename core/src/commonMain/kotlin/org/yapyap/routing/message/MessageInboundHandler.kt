@@ -18,7 +18,6 @@ import org.yapyap.routing.inbound.logInboundProtectionFailure
 import org.yapyap.routing.router.InboundHandleResult
 import org.yapyap.routing.router.InboundSideEffect
 import org.yapyap.routing.router.RoutingContext
-import org.yapyap.routing.router.isKnownNonBanned
 import kotlin.coroutines.cancellation.CancellationException
 
 /**

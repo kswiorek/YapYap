@@ -1,6 +1,6 @@
 package org.yapyap.media
 
-import io.ktor.client.webrtc.WebRtcMedia
+import io.ktor.client.webrtc.*
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -33,7 +33,7 @@ import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
-import org.yapyap.protocol.envelopes.MediaRole
+import org.yapyap.protocol.envelopes.SourceKind
 import org.yapyap.transport.webrtc.port.MediaTracks
 import org.yapyap.transport.webrtc.types.SenderEncoding
 import kotlin.coroutines.CoroutineContext
@@ -148,7 +148,7 @@ internal class DefaultMedia(
     /** Takes a video [track] in as a local source, remembering its role and [format] for [encoding]. */
     private fun addVideo(track: WebRtcMedia.VideoTrack, format: VideoFormat): LocalSourceId {
         val id = addLocal(track)
-        val role = MediaRole.ofTrackId(track.id) ?: return id
+        val role = SourceKind.ofTrackId(track.id) ?: return id
         synchronized(lock) { videoSources[id] = VideoSource(role, format) }
         return id
     }
@@ -319,7 +319,7 @@ internal class DefaultMedia(
     override fun setCaptureDevice(device: MediaDeviceId?) {
         later {
             // Only microphones record through the audio module; desktop sound is our own capture.
-            val active = synchronized(lock) { locals.values.any { it.id == MediaRole.MIC.trackId } }
+            val active = synchronized(lock) { locals.values.any { it.id == SourceKind.MIC.trackId } }
             native.setRecordingDevice(device, active)
         }
     }
@@ -535,7 +535,7 @@ private data class QueuedCall(val limit: Duration, val call: suspend () -> Unit)
 private data class RunningCall(val seq: Long, val limit: Duration)
 
 /** A local video source's role and the format it is captured at. */
-private class VideoSource(val role: MediaRole, val format: VideoFormat)
+private class VideoSource(val role: SourceKind, val format: VideoFormat)
 
 /**
  * Runs [block], a failure of it becoming [failed]'s value: an exception, or the native library's own failure (a plain

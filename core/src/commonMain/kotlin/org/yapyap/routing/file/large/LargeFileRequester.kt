@@ -13,12 +13,12 @@ import org.yapyap.protocol.FileId
 import org.yapyap.protocol.LargeFileAbortReason
 import org.yapyap.protocol.LargeFileFrame
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.envelopes.FileManifest
 import org.yapyap.routing.file.LargeFileResult
 import org.yapyap.routing.file.RequesterAnswer
 import org.yapyap.routing.file.RequesterInput
 import org.yapyap.routing.file.port.FileAppendResult
 import org.yapyap.routing.file.port.FileIngestPort
-import org.yapyap.routing.file.port.FileManifest
 import org.yapyap.routing.file.port.FileOfferVerdict
 import org.yapyap.routing.file.port.FileRefusalReason
 import org.yapyap.routing.router.RouterConfig

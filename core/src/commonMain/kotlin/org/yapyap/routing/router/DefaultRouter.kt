@@ -187,7 +187,7 @@ internal class DefaultRouter(
         // Signaling rides Tor, and no direct link forms on a network with no usable candidate.
         // Not probed yet counts as ready: the probe only ever takes readiness away.
         ready = combine(torReady, ctx.webRtcTransport.reachability) { tor, probe ->
-            tor && directReach(probe) != DirectReach.UNAVAILABLE
+            tor && directLinkStatus(probe) != DirectLinkStatus.UNAVAILABLE
         },
         config = ctx.routerConfig
             .map { it.webrtcLinkKeeperConfig }
@@ -327,7 +327,7 @@ internal class DefaultRouter(
 
     override suspend fun start() {
         check(!started) { "Router is already started" }
-        // Presence first: Tor's start runs through its bootstrap, and localLinkStatus must
+        // Presence first: Tor's start runs through its bootstrap, and localTransportStatus must
         // mirror that progress while it does.
         presenceJobs = presenceService.runIn(scope)
         val torEndpoint = try {

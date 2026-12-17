@@ -57,6 +57,7 @@ import org.yapyap.gui.components.YapBottomSheet
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.components.YapLogo
 import org.yapyap.gui.components.YapSpaceIcon
+import org.yapyap.gui.copy.AccountText
 import org.yapyap.gui.state.SpaceListItem
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
@@ -324,7 +325,7 @@ fun YouSheet(local: AccountView?, onEditProfile: () -> Unit, onSettings: () -> U
                         overflow = TextOverflow.Ellipsis,
                     )
                     BasicText(
-                        availabilityText(local.availability.label),
+                        AccountText.availability(local.availability.label),
                         style = yapType.bodySm.copy(color = colors.textMuted),
                         maxLines = 1,
                     )

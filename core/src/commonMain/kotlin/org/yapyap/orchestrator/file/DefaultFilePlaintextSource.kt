@@ -9,7 +9,7 @@ import org.yapyap.logging.guarded
 import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.orchestrator.file.io.PositionedHandle
 import org.yapyap.protocol.FileId
-import org.yapyap.routing.file.port.FileManifest
+import org.yapyap.protocol.envelopes.FileManifest
 import org.yapyap.routing.file.port.FilePlaintextSource
 import org.yapyap.routing.file.port.PlaintextRead
 import org.yapyap.routing.file.port.PlaintextStream
@@ -39,32 +39,25 @@ internal class DefaultFilePlaintextSource(
     override suspend fun describe(fileId: FileId): FileManifest? {
         val descriptor = descriptors.findById(fileId) ?: return null
         if (descriptor.status != FileDescriptorStatus.HELD) return null
-        return FileManifest(
-            fileId = descriptor.fileId,
-            totalBytes = descriptor.totalBytes,
-            blockSize = descriptor.blockSize,
-            blockHashes = descriptor.blockHashes,
-            fileName = descriptor.fileName,
-            mimeType = descriptor.mimeType,
-        )
+        return descriptor.manifest
     }
 
     override suspend fun open(fileId: FileId, fromOffset: Long): PlaintextStream? {
         require(fromOffset >= 0) { "fromOffset must be >= 0 but was $fromOffset" }
         val descriptor = descriptors.findById(fileId) ?: return null
         if (descriptor.status != FileDescriptorStatus.HELD) return null
-        if (fromOffset >= descriptor.totalBytes) return EofStream
+        if (fromOffset >= descriptor.manifest.totalBytes) return EofStream
         val reader = try {
             files.openReader(descriptor.source)
         } catch (_: IOException) {
             store.markSourceLost(fileId)
-            return LostStream(blockIndexFor(descriptor.blockSize, fromOffset, descriptor.totalBytes))
+            return LostStream(blockIndexFor(descriptor.manifest.blockSize, fromOffset, descriptor.manifest.totalBytes))
         }
         return StreamingPlaintext(
             fileId = fileId,
-            totalBytes = descriptor.totalBytes,
-            blockSize = descriptor.blockSize,
-            blockHashes = descriptor.blockHashes,
+            totalBytes = descriptor.manifest.totalBytes,
+            blockSize = descriptor.manifest.blockSize,
+            blockHashes = descriptor.manifest.blockHashes,
             reader = reader,
             pos = fromOffset,
             crypto = crypto,

@@ -39,6 +39,7 @@ import org.yapyap.gui.components.YapAvatar
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapIconButton
+import org.yapyap.gui.copy.AccountText
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.identity.AccountView
@@ -78,7 +79,7 @@ fun RightPanel(
     onCopyRoomId: () -> Unit = {},
 ) {
     val colors = yapColors
-    val isGroup = details.isGroup()
+    val isGroup = details.isGroup
     // Render policy (docs/room events.md §3): ACTIVE rows render; REMOVED rows
     // are retained by the fold as history and never listed.
     val activeMembers = remember(details) {
@@ -263,7 +264,7 @@ fun MemberRow(
         }
         view?.let {
             BasicText(
-                availabilityText(it.availability.label),
+                AccountText.availability(it.availability.label),
                 style = yapType.bodyXs.copy(color = colors.textMuted),
             )
         }

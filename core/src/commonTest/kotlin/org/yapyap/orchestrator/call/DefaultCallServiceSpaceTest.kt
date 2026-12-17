@@ -31,7 +31,7 @@ import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
 import org.yapyap.protocol.envelopes.CallFlags
 import org.yapyap.protocol.envelopes.CallPresenceState
-import org.yapyap.protocol.envelopes.MediaRole
+import org.yapyap.protocol.envelopes.SourceKind
 import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.routing.router.CallHandle
 import org.yapyap.routing.router.CallInbound
@@ -250,7 +250,7 @@ class DefaultCallServiceSpaceTest {
         h.scope.runCurrent()
         val stream = RemoteStreamId(Uuid.random())
 
-        h.carrier.inboundStreams.value = mapOf(handle to mapOf(stream to MediaRole.MIC))
+        h.carrier.inboundStreams.value = mapOf(handle to mapOf(stream to SourceKind.MIC))
         h.scope.runCurrent()
 
         assertEquals(false, h.media.enabledByStream[stream])
@@ -264,7 +264,7 @@ class DefaultCallServiceSpaceTest {
         h.scope.runCurrent()
         val stream = RemoteStreamId(Uuid.random())
 
-        h.carrier.inboundStreams.value = mapOf(handle to mapOf(stream to MediaRole.MIC))
+        h.carrier.inboundStreams.value = mapOf(handle to mapOf(stream to SourceKind.MIC))
         h.scope.runCurrent()
 
         assertEquals(true, h.media.enabledByStream[stream])
@@ -277,7 +277,7 @@ class DefaultCallServiceSpaceTest {
         h.carrier.emit(presence(spaceVoice, h))
         h.scope.runCurrent()
         val stream = RemoteStreamId(Uuid.random())
-        h.carrier.inboundStreams.value = mapOf(handle to mapOf(stream to MediaRole.MIC))
+        h.carrier.inboundStreams.value = mapOf(handle to mapOf(stream to SourceKind.MIC))
         h.scope.runCurrent()
 
         h.rooms.spaceRoom(spaceVoice, RoomType.VOICE_CHANNEL, mapOf(local to speaker, peer to listenOnly))

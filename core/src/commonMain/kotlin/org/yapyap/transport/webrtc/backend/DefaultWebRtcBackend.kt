@@ -299,12 +299,15 @@ internal class DefaultWebRtcBackend(
         }
     }
 
+    private fun iceServers(): List<WebRtc.IceServer> =
+        config.value.iceServers.map { WebRtc.IceServer(it.urls, it.username, it.password) }
+
     private suspend fun probeOnce() {
         val current = config.value
         val result = try {
             probeReachability(
                 engine,
-                current.iceServers.map { it.toKtor() },
+                iceServers(),
                 current.reachabilityProbeTimeout,
             )
         } catch (e: Exception) {
@@ -1029,7 +1032,7 @@ internal class DefaultWebRtcBackend(
         check(accepting) { "WebRTC backend is stopping" }
         val local = requireNotNull(localDevice) { "WebRTC backend is not started" }
         val backendScope = requireNotNull(scope) { "WebRTC backend is not started" }
-        val iceServers = config.value.iceServers.map { it.toKtor() }
+        val iceServers = iceServers()
         val pc = engine.createPeerConnection {
             this.iceServers = iceServers
             // Event flows emit without suspending: a deep replay buffer keeps a busy collector from losing any.
@@ -1640,8 +1643,6 @@ internal fun WebRtcDataChannelOptions.fileChannel() {
     ordered = true
     receiveOptions = { capacity = Channel.UNLIMITED }
 }
-
-private fun WebRtcIceServerConfig.toKtor() = WebRtc.IceServer(urls, username, password)
 
 /** An offer with ICE credentials other than the current remote description's: the remote restarts ICE. */
 private fun isIceRestart(current: WebRtc.SessionDescription?, offer: WebRtc.SessionDescription): Boolean {

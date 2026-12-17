@@ -5,10 +5,6 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import org.yapyap.protocol.PeerId
 import org.yapyap.routing.file.SealTransferHarness
-import org.yapyap.routing.file.ackOffer
-import org.yapyap.routing.file.allTransfers
-import org.yapyap.routing.file.awaitOffers
-import org.yapyap.routing.file.chunkIndices
 import org.yapyap.routing.file.fixtureAccount
 import org.yapyap.routing.file.fixtureFileId
 import org.yapyap.routing.file.onOutcome
@@ -17,7 +13,6 @@ import org.yapyap.routing.file.peerB
 import org.yapyap.routing.file.relay1
 import org.yapyap.routing.file.relay2
 import org.yapyap.routing.file.sealTransferHarness
-import org.yapyap.routing.file.transfersFor
 import org.yapyap.routing.policy.RelaySelectionPolicy
 import org.yapyap.routing.router.RouterConfig
 import kotlin.test.Test
