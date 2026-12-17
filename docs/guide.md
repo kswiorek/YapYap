@@ -10,8 +10,8 @@ internals), [`e2ee.md`](e2ee.md) (sessions and ratchets), [`envelope-redesign.md
 (file transfer design), [`webrtc-health.md`](webrtc-health.md) (WebRTC session repair and reachability),
 [`global events.md`](global%20events.md)
 (accounts,
-devices, admin chain), [`room events.md`](room%20events.md) (rooms and membership), [`gui-api.md`](gui-api.md)
-(what the GUI may use).
+devices, admin chain), [`room events.md`](room%20events.md) (rooms and membership), [`friends.md`](friends.md)
+(friends, DMs and room placement), [`gui-api.md`](gui-api.md) (what the GUI may use).
 
 
 ## 1. What YapYap is
@@ -458,6 +458,8 @@ Not done yet:
   viewer (focus, full view, pop-out window), encoder tuning (stream quality, the GPU's codec, upload budget) and voice
   activity ([`av/plan.md`](av/plan.md) 3.14–3.17; their two-node checks by hand are left). Mobile
   media is not built yet, so the mobile call UI is knowingly inert until it is.
+- Friends and DMs: designed in [`friends.md`](friends.md) (frozen `DIRECT` rooms, per-account relation states in the
+  canonical DM, read-side room placement into Main / Others / Blocked); not built yet.
 - Mobile: push and background behavior, network monitoring on Android/iOS.
 - `file/design.md` rewritten on seals and hops ([`envelope-redesign.md`](envelope-redesign.md) is the
   newer decision where they differ).
