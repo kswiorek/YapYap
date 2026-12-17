@@ -22,6 +22,7 @@ import org.yapyap.protocol.envelopes.encodeNode
 import org.yapyap.testfixtures.FakeCausalHoldRepository
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeIdentityResolver
+import org.yapyap.testfixtures.FakeLocalConfirmation
 import org.yapyap.testfixtures.FakeMessageRepository
 import org.yapyap.testfixtures.FakeRejectingSignatureProvider
 import org.yapyap.testfixtures.FakeRoomRepository
@@ -55,6 +56,7 @@ class DefaultDagEngineTest {
     private lateinit var identityResolver: FakeIdentityResolver
     private lateinit var signatureProvider: FakeSignatureProvider
     private lateinit var clock: FakeClock
+    private lateinit var confirmation: FakeLocalConfirmation
 
     private val testAccount = AccountId("dag-sender-account")
     private val remoteAccount = AccountId("dag-remote-account")
@@ -70,10 +72,12 @@ class DefaultDagEngineTest {
         identityResolver = FakeIdentityResolver(testAccount, testDeviceId)
         signatureProvider = FakeSignatureProvider()
         clock = FakeClock(epochSeconds(1_000_000L))
+        confirmation = FakeLocalConfirmation()
         dagEngine = DefaultDagEngine(
             messageRepository = messageRepo,
             causalHoldRepository = causalHoldRepo,
             roomRepository = roomRepo,
+            identityReader = confirmation,
             localIdentity = identityResolver,
             signatureProvider = signatureProvider,
             cryptoProvider = DefaultCryptoProvider(),
@@ -431,6 +435,7 @@ class DefaultDagEngineTest {
             messageRepository = messageRepo,
             causalHoldRepository = causalHoldRepo,
             roomRepository = roomRepo,
+            identityReader = FakeLocalConfirmation(),
             localIdentity = identityResolver,
             signatureProvider = FakeRejectingSignatureProvider(),
             cryptoProvider = DefaultCryptoProvider(),
@@ -473,6 +478,7 @@ class DefaultDagEngineTest {
             messageRepository = messageRepo,
             causalHoldRepository = causalHoldRepo,
             roomRepository = roomRepo,
+            identityReader = FakeLocalConfirmation(),
             localIdentity = identityResolver,
             signatureProvider = recording,
             cryptoProvider = DefaultCryptoProvider(),
@@ -507,6 +513,7 @@ class DefaultDagEngineTest {
             messageRepository = messageRepo,
             causalHoldRepository = causalHoldRepo,
             roomRepository = roomRepo,
+            identityReader = FakeLocalConfirmation(),
             localIdentity = identityResolver,
             signatureProvider = recording,
             cryptoProvider = DefaultCryptoProvider(),
@@ -574,6 +581,7 @@ class DefaultDagEngineTest {
             messageRepository = messageRepo,
             causalHoldRepository = causalHoldRepo,
             roomRepository = roomRepo,
+            identityReader = FakeLocalConfirmation(),
             localIdentity = identityResolver,
             signatureProvider = FakeUnknownAuthorSignatureProvider(),
             cryptoProvider = DefaultCryptoProvider(),
@@ -704,6 +712,7 @@ class DefaultDagEngineTest {
         messageRepository = messageRepo,
         causalHoldRepository = causalHoldRepo,
         roomRepository = roomRepo,
+        identityReader = FakeLocalConfirmation(),
         localIdentity = identityResolver,
         signatureProvider = signatureProvider,
         cryptoProvider = DefaultCryptoProvider(),
@@ -953,6 +962,7 @@ class DefaultDagEngineTest {
             messageRepository = messageRepo,
             causalHoldRepository = causalHoldRepo,
             roomRepository = roomRepo,
+            identityReader = FakeLocalConfirmation(),
             localIdentity = identityResolver,
             signatureProvider = FakeUnknownAuthorSignatureProvider(),
             cryptoProvider = crypto,
@@ -1139,6 +1149,43 @@ class DefaultDagEngineTest {
         assertEquals(RoomType.SPACE_CONTROL, roomRepo.roomOf(genesis.roomId)?.type)
     }
 
+    @Test
+    fun append_unconfirmedDevice_isRefusedAndStoresNothing() = runTest {
+        confirmation.provisional = true
+
+        assertFailsWith<DagException.LocalDeviceUnconfirmed> { dagEngine.append(roomId, MessageDraft.Text("early")) }
+        assertTrue(messageRepo.byId.isEmpty())
+    }
+
+    @Test
+    fun createRoom_unconfirmedDevice_isRefusedAndStoresNothing() = runTest {
+        confirmation.provisional = true
+
+        assertFailsWith<DagException.LocalDeviceUnconfirmed> {
+            dagEngine.createRoom(RoomCreatedDraft(setOf(testAccount, remoteAccount), "r", RoomType.TEXT_CHANNEL))
+        }
+        assertTrue(messageRepo.byId.isEmpty())
+    }
+
+    @Test
+    fun appendJoin_unconfirmedDevice_isRefusedAndStoresNothing() = runTest {
+        confirmation.provisional = true
+
+        assertFailsWith<DagException.LocalDeviceUnconfirmed> {
+            dagEngine.appendJoin(roomId, listOf(MessageId(Uuid.random())))
+        }
+        assertTrue(messageRepo.byId.isEmpty())
+    }
+
+    @Test
+    fun append_unconfirmedDeviceInGlobal_isLeftToTheGlobalProjector() = runTest {
+        confirmation.provisional = true
+
+        val draft = MessageDraft.GlobalEvent(GlobalEventPayload.RemoveDevice(remoteDeviceId))
+        val payload = dagEngine.append(RoomId.GLOBAL, draft)
+
+        assertNotNull(messageRepo.findById(payload.messageId))
+    }
 }
 
 /** Accepts every signature and records the bytes each verification was asked to check. */

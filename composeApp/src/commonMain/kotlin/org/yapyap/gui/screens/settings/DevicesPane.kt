@@ -25,6 +25,7 @@ import org.yapyap.gui.components.PaneTitle
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.identity.DeviceNames
 import org.yapyap.gui.screens.setup.copyToClipboard
+import org.yapyap.gui.screens.shell.LocalReadOnly
 import org.yapyap.gui.session.ToastKind
 import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.theme.yapColors
@@ -79,17 +80,19 @@ fun DevicesPane(session: YapSession, runtime: OrchestratorRuntime) {
                 }
             }
             Spacer(Modifier.width(12.dp))
-            YapIconButton(
-                icon = FontAwesomeIcons.Solid.TrashAlt,
-                contentDescription = stringResource(Res.string.settings_remove),
-                onClick = {
-                    scope.launchGlobalOp(session, success = null) {
-                        if (d.isLocal) runtime.account.removeThisDevice() else runtime.account.removeOwnDevice(d.deviceId)
-                    }
-                },
-                size = 16.dp,
-                tint = colors.danger,
-            )
+            if (!LocalReadOnly.current) {
+                YapIconButton(
+                    icon = FontAwesomeIcons.Solid.TrashAlt,
+                    contentDescription = stringResource(Res.string.settings_remove),
+                    onClick = {
+                        scope.launchGlobalOp(session, success = null) {
+                            if (d.isLocal) runtime.account.removeThisDevice() else runtime.account.removeOwnDevice(d.deviceId)
+                        }
+                    },
+                    size = 16.dp,
+                    tint = colors.danger,
+                )
+            }
         }
     }
 }

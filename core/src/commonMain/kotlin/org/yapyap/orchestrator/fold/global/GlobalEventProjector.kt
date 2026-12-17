@@ -19,6 +19,7 @@ import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.DagEngine
+import org.yapyap.orchestrator.dag.DagException
 import org.yapyap.orchestrator.dag.MessageDraft
 import org.yapyap.orchestrator.file.MediaPush
 import org.yapyap.orchestrator.fold.graph.ancestorClosures
@@ -88,6 +89,8 @@ internal sealed interface IdentityStateChange {
  *    messages but its chainable frontier is empty (every tip parked on an open gap, or no
  *    tip VERIFIED yet), nothing is appended and nothing is broadcast — callers map it to a
  *    domain failure (the future AccountService, the sponsor flow's `SponsorRefusal`).
+ *    Every `publish*` but the genesis also refuses with `DagException.LocalDeviceUnconfirmed`
+ *    until the fold has committed this device's own Add event.
  *  - **projector**: re-folds the global room on every ingest trigger and on boot, verifies each
  *    event against shadow-state keys, flips PENDING → VERIFIED/REJECTED, and commits the merge.
  *
@@ -257,7 +260,8 @@ internal class DefaultGlobalEventProjector(
         val accountKey = requireNotNull(account.signingKey) { "genesis requires the account public key" }
         require(accountKeySignature.isNotEmpty()) { "genesis requires the account signature over the device binding" }
         val spk = devicePreKey(device)
-        publish(
+        // The one write before confirmation: these two events are what confirm the genesis device.
+        write(
             listOf(
                 GlobalEventPayload.AddAccount(
                     accountId = account.accountId,
@@ -407,11 +411,22 @@ internal class DefaultGlobalEventProjector(
         device.signedPreKey?.let { Triple(it.id.value, it.publicKey.bytes, it.signature) }
 
     /**
-     * Shared writer path: append (DagEngine signs with the local device key and chains off the
-     * room tail) → fold + commit synchronously (the intro's dagHead must already include the new
-     * nodes) → broadcast via the standard message path (sync stays the fallback).
+     * Shared writer path, refused until this device is confirmed: append (DagEngine signs with
+     * the local device key and chains off the room tail) → fold + commit synchronously (the
+     * intro's dagHead must already include the new nodes) → broadcast via the standard message
+     * path (sync stays the fallback).
      */
     private suspend fun publish(events: List<GlobalEventPayload>) {
+        // Unconfirmed, this device would write as an account the chain may not hold (a stand-in), or before it
+        // holds what its sponsor knew; every other room is gated by the engine.
+        if (identityReader.isDeviceProvisional(localIdentity.getLocalDeviceId())) {
+            throw DagException.LocalDeviceUnconfirmed()
+        }
+        write(events)
+    }
+
+    /** [publish] without the confirmation check: the genesis is what confirms its device. */
+    private suspend fun write(events: List<GlobalEventPayload>) {
         val nodes = events.map { dagEngine.append(RoomId.GLOBAL, MessageDraft.GlobalEvent(it)) }
         foldAndCommit("publish")
         broadcast(nodes)

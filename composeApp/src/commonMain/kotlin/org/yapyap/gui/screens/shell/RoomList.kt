@@ -125,14 +125,16 @@ fun RoomList(
                         style = yapType.headingXs.copy(color = colors.textMuted),
                         modifier = Modifier.weight(1f),
                     )
-                    YapIconButton(
-                        FontAwesomeIcons.Solid.Plus,
-                        stringResource(Res.string.desc_new_room),
-                        onNewRoom,
-                        size = 16.dp,
-                        tint = colors.textMuted,
-                        padding = if (compact) 16.dp else 4.dp,
-                    )
+                    if (!LocalReadOnly.current) {
+                        YapIconButton(
+                            FontAwesomeIcons.Solid.Plus,
+                            stringResource(Res.string.desc_new_room),
+                            onNewRoom,
+                            size = 16.dp,
+                            tint = colors.textMuted,
+                            padding = if (compact) 16.dp else 4.dp,
+                        )
+                    }
                 }
             }
             if (items.isEmpty()) {
@@ -143,13 +145,15 @@ fun RoomList(
                             style = yapType.headingSm.copy(color = colors.textSubtle),
                             modifier = Modifier.padding(16.dp),
                         )
-                        YapButton(
-                            stringResource(Res.string.roomlist_empty_action),
-                            onClick = onNewRoom,
-                            variant = YapButtonVariant.Secondary,
-                            modifier = Modifier.padding(horizontal = 8.dp),
-                            icon = FontAwesomeIcons.Solid.Plus,
-                        )
+                        if (!LocalReadOnly.current) {
+                            YapButton(
+                                stringResource(Res.string.roomlist_empty_action),
+                                onClick = onNewRoom,
+                                variant = YapButtonVariant.Secondary,
+                                modifier = Modifier.padding(horizontal = 8.dp),
+                                icon = FontAwesomeIcons.Solid.Plus,
+                            )
+                        }
                     }
                 }
             } else {

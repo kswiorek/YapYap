@@ -142,10 +142,11 @@ DM write or a relation action from it would land in the wrong room. Today only s
 (the account and admin services and prekey publishing check `isDeviceProvisional`); messaging, rooms and spaces do
 not.
 
-Friends depends on a general mechanism, built separately and before it: **the whole node is read-only until the local
-device is confirmed.** One readiness state the services share; every write path (messages, reactions, pins, room and
-space actions, file sends, relation actions) refuses with one typed refusal while it holds; the GUI shows the node as
-read-only with the existing newcomer banner. This closes the stand-in hole for every feature, not only DMs.
+Friends rests on a general mechanism, built before it: **the whole node is read-only until the local device is
+confirmed** ([`guide.md`](guide.md) §7). The DAG engine refuses every room append while the local device is
+provisional, and the global projector every GLOBAL publish but the genesis; the services map it to their not-ready
+refusals, and the GUI is read-only with the newcomer banner. `FriendService` and the DM mint write through the engine,
+so they inherit it. This closes the stand-in hole for every feature, not only DMs.
 
 ## 4. Relations
 
@@ -400,7 +401,6 @@ showing in requests, and they can see that they are blocked.
 
 ## 10. Open items
 
-- The read-only-until-confirmed mechanism (§3.6): a prerequisite, designed and built on its own.
 - A local "close DM" that hides a DM from Main without blocking.
 - A DM with oneself ("notes to self"): not in v1; `directRoomId` refuses a pair of one account.
 - Collapsing a blocked account's messages inside space rooms.

@@ -151,6 +151,12 @@ internal sealed class DagException(message: String) : Exception(message) {
     )
 
     /**
+     * The global fold has not confirmed this device yet, so it has no account the chain holds to write as.
+     * Nothing is written; it clears once the fold commits the device's own Add event.
+     */
+    class LocalDeviceUnconfirmed : DagException("Cannot append: the local device is not confirmed by the global chain")
+
+    /**
      * A locally minted genesis derived a room id that already holds messages.
      * Structurally impossible under the self-certifying derivation (the id hashes
      * a fresh random message id); fail closed defensively — a second genesis

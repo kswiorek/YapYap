@@ -122,7 +122,7 @@ internal class DefaultAccountService(
         try {
             call()
             Outcome.Published
-        } catch (_: DagException.FrontierUnavailable) {
+        } catch (_: DagException) {
             Outcome.Refused(GlobalEventRefusal.NotReady)
         }
 
@@ -147,12 +147,12 @@ internal class DefaultAccountService(
             imageImporter.publish(replacements.toMap()) { imported ->
                 projector.publishUpdateAccountMetadata(entries, kept + imported)
             }
-        } catch (e: DagException.FrontierUnavailable) {
+        } catch (e: DagException) {
             AppLog.warn(
                 component = LogComponent.ORCHESTRATOR,
                 event = LogEvent.APPEND_REFUSED,
-                message = "Profile update refused — frontier unchainable while syncing",
-                fields = mapOf("roomId" to e.roomId),
+                message = "Profile update refused while syncing",
+                fields = mapOf("reason" to e.message),
             )
             return Outcome.Refused(ProfileUpdateRefusal.NotReady)
         }

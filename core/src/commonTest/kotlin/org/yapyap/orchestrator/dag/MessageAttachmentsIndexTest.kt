@@ -11,6 +11,7 @@ import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MessageAttachment
 import org.yapyap.testfixtures.FakeCausalHoldRepository
 import org.yapyap.testfixtures.FakeIdentityResolver
+import org.yapyap.testfixtures.FakeLocalConfirmation
 import org.yapyap.testfixtures.FakeMessageRepository
 import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.FakeSignatureProvider
@@ -36,6 +37,7 @@ class MessageAttachmentsIndexTest {
             messageRepository = messageRepo,
             causalHoldRepository = FakeCausalHoldRepository(messageRepo),
             roomRepository = roomRepo,
+            identityReader = FakeLocalConfirmation(),
             localIdentity = FakeIdentityResolver(testAccount, testDeviceId),
             signatureProvider = FakeSignatureProvider(),
             cryptoProvider = DefaultCryptoProvider(),

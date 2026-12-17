@@ -31,6 +31,7 @@ import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.identity.DeviceNames
+import org.yapyap.gui.screens.shell.LocalReadOnly
 import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -127,12 +128,14 @@ private fun MemberRow(account: AccountView, isAdmin: Boolean, expanded: Boolean,
                 )
             }
         }
-        if (isAdmin && account.status == IdentityStatus.ACTIVE) MemberAdminActions(account, controller)
+        if (isAdmin && account.status == IdentityStatus.ACTIVE && !LocalReadOnly.current) {
+            MemberAdminActions(account, controller)
+        }
         if (expanded) {
             account.devices.sortedBy { it.deviceId.id }.forEach { device ->
                 MemberDeviceRow(
                     device,
-                    removable = isAdmin && !account.isLocal && account.role != AccountRole.OWNER,
+                    removable = isAdmin && !account.isLocal && account.role != AccountRole.OWNER && !LocalReadOnly.current,
                     controller
                 )
             }

@@ -173,7 +173,11 @@ internal class DefaultRoomService(
             }
         }
         val roomName = name?.trim().orEmpty()
-        val roomId = projector.publishRoomCreated(RoomCreatedDraft(full, roomName, RoomType.TEXT_CHANNEL))
+        val roomId = try {
+            projector.publishRoomCreated(RoomCreatedDraft(full, roomName, RoomType.TEXT_CHANNEL))
+        } catch (_: DagException.LocalDeviceUnconfirmed) {
+            return CreateResult.Refused(CreateRoomRefusal.NOT_READY)
+        }
         refreshRooms()
         return CreateResult.Created(roomId)
     }
@@ -275,12 +279,12 @@ internal class DefaultRoomService(
         return try {
             call()
             Outcome.Published
-        } catch (e: DagException.FrontierUnavailable) {
+        } catch (e: DagException) {
             AppLog.warn(
                 component = LogComponent.ORCHESTRATOR,
                 event = LogEvent.APPEND_REFUSED,
-                message = "Room publish refused — frontier unchainable while syncing",
-                fields = mapOf("roomId" to e.roomId),
+                message = "Room publish refused while syncing",
+                fields = mapOf("reason" to e.message),
             )
             Outcome.Refused(RoomEventRefusal.NotReady)
         }

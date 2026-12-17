@@ -12,6 +12,7 @@ import org.yapyap.crypto.signature.SignatureProvider
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.orchestrator.identity.IdentityReader
 import org.yapyap.orchestrator.store.CausalHoldRepository
 import org.yapyap.orchestrator.store.Gap
 import org.yapyap.orchestrator.store.MessageRepository
@@ -47,6 +48,7 @@ internal class DefaultDagEngine(
     private val messageRepository: MessageRepository,
     private val causalHoldRepository: CausalHoldRepository,
     private val roomRepository: RoomRepository,
+    private val identityReader: IdentityReader,
     private val localIdentity: LocalIdentity,
     private val signatureProvider: SignatureProvider,
     private val cryptoProvider: CryptoProvider,
@@ -71,6 +73,7 @@ internal class DefaultDagEngine(
     }
 
     override suspend fun append(roomId: RoomId, draft: MessageDraft): DagPayload = mutex.withLock {
+        if (roomId != RoomId.GLOBAL) requireLocalDeviceConfirmed()
         val senderAccountId = localIdentity.getLocalAccountId()
         val authorDeviceId = localIdentity.getLocalDeviceId()
         val createdAt = clock.now()
@@ -208,6 +211,7 @@ internal class DefaultDagEngine(
     }
 
     override suspend fun createRoom(draft: RoomCreatedDraft): DagPayload.RoomEvent = mutex.withLock {
+        requireLocalDeviceConfirmed()
         val senderAccountId = localIdentity.getLocalAccountId()
         val authorDeviceId = localIdentity.getLocalDeviceId()
         val createdAt = clock.now()
@@ -276,6 +280,7 @@ internal class DefaultDagEngine(
         require(parents.isNotEmpty()) { "a join names the parents it saw" }
         require(parents.size <= MAX_WIRE_ID_LIST) { "a join names at most $MAX_WIRE_ID_LIST parents" }
         return mutex.withLock {
+            requireLocalDeviceConfirmed()
             val unsigned = DagPayload.RoomEvent(
                 messageId = MessageId(Uuid.random()),
                 roomId = roomId,
@@ -289,6 +294,21 @@ internal class DefaultDagEngine(
             store(payload, VerificationState.VERIFIED)
             payload
         }
+    }
+
+    /**
+     * Until the global fold confirms this device it writes as an account the chain may not hold (a device added to
+     * an existing account runs on a stand-in), so nothing it would sign in a room could ever verify elsewhere.
+     * GLOBAL is gated by its single writer, the global projector, which lets the genesis through.
+     */
+    private suspend fun requireLocalDeviceConfirmed() {
+        if (!identityReader.isDeviceProvisional(localIdentity.getLocalDeviceId())) return
+        AppLog.warn(
+            component = LogComponent.DAG,
+            event = LogEvent.APPEND_REFUSED,
+            message = "Append refused — the local device is not confirmed by the global chain yet",
+        )
+        throw DagException.LocalDeviceUnconfirmed()
     }
 
     override suspend fun ingest(payload: DagPayload): IngestResult? = mutex.withLock {

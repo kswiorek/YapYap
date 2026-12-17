@@ -75,6 +75,7 @@ object RefusalText {
         when (r) {
             CreateRoomRefusal.EMPTY_MEMBERS -> Res.string.refusal_create_room_empty_members
             CreateRoomRefusal.UNKNOWN_MEMBER -> Res.string.refusal_create_room_unknown_member
+            CreateRoomRefusal.NOT_READY -> Res.string.refusal_not_ready
         },
     )
 

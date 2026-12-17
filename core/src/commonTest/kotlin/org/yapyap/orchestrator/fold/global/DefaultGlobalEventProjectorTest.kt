@@ -19,6 +19,7 @@ import org.yapyap.crypto.primitives.CryptoProvider
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.crypto.signature.SignatureProvider
 import org.yapyap.orchestrator.OrchestratorConfig
+import org.yapyap.orchestrator.dag.DagException
 import org.yapyap.orchestrator.dag.DefaultDagEngine
 import org.yapyap.orchestrator.dag.IngestResult
 import org.yapyap.orchestrator.dag.VerificationState
@@ -69,6 +70,7 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -308,10 +310,16 @@ private class Harness(
 
     val identities = TestIdentities()
     private val signer = KeyedSignatureProvider(crypto)
+
+    // The admin flag is driven by the test (identities.admin); everything else reads the repo.
+    private val identityReader = object : IdentityReader by identityRepo {
+        override suspend fun isLocalAccountAdmin(): Boolean = identities.admin
+    }
     private val engine = DefaultDagEngine(
         messageRepository = messageRepo,
         causalHoldRepository = FakeCausalHoldRepository(messageRepo),
         roomRepository = roomRepo,
+        identityReader = identityReader,
         localIdentity = identities,
         signatureProvider = signer,
         cryptoProvider = crypto,
@@ -321,10 +329,7 @@ private class Harness(
         dagEngine = engine,
         pipeline = pipeline,
         messageRepository = messageRepo,
-        // The admin flag is driven by the test (identities.admin); everything else reads the repo.
-        identityReader = object : IdentityReader by identityRepo {
-            override suspend fun isLocalAccountAdmin(): Boolean = identities.admin
-        },
+        identityReader = identityReader,
         identityWriter = identityRepo,
         localIdentity = identities,
         roomRepository = roomRepo,
@@ -481,6 +486,25 @@ class DefaultGlobalEventProjectorTest {
         for (row in h.messageRepo.findAllInRoom(RoomId.GLOBAL)) {
             assertEquals(VerificationState.VERIFIED, row.verificationState)
         }
+    }
+
+    @Test
+    fun publish_unconfirmedDevice_isRefusedAndAppendsNothing() = runTest {
+        val h = newHarness()
+        h.startIn(backgroundScope)
+        runCurrent()
+
+        val newcomerAccount = newAccount(h.crypto, "newcomer")
+        val newcomer = newDevice(h.crypto, newcomerAccount, "newcomer-device")
+        assertFailsWith<DagException.LocalDeviceUnconfirmed> {
+            h.projector.publishSponsoredNewAccount(
+                inviteFor(newcomer, newcomerAccount, bindingSig(h.crypto, newcomerAccount, newcomer)),
+                grantAdmin = false,
+            )
+        }
+
+        assertTrue(h.messageRepo.findAllInRoom(RoomId.GLOBAL).isEmpty())
+        assertTrue(h.router.sent.isEmpty())
     }
 
     @Test

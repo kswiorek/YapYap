@@ -5,7 +5,7 @@ public sealed interface GlobalEventRefusal {
     /** Local account lacks the admin flag (incl. the revocation race). */
     public data object NotAdmin : GlobalEventRefusal
 
-    /** GLOBAL frontier unchainable — still syncing. */
+    /** GLOBAL frontier unchainable, or this device not yet confirmed by the global chain — still syncing. */
     public data object NotReady : GlobalEventRefusal
 
     /** No such account/device row. */

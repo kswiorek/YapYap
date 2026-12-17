@@ -54,8 +54,8 @@ import org.yapyap.gui.files.OutgoingAction
 import org.yapyap.gui.files.OutgoingRow
 import org.yapyap.gui.files.OutgoingSendRow
 import org.yapyap.gui.platform.fileDropTarget
-import org.yapyap.gui.session.IncomingShare
 import org.yapyap.gui.prefs.ChatPrefs
+import org.yapyap.gui.session.IncomingShare
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.gui.state.ChatController
 import org.yapyap.gui.state.MarkController
@@ -260,12 +260,13 @@ fun ChatView(
     }
 
     var dropHovered by remember(roomId) { mutableStateOf(false) }
+    val canAttach = access.canWrite && !LocalReadOnly.current
 
     Box(
         modifier.fillMaxSize()
             .fileDropTarget(
-                onHover = { dropHovered = it && access.canWrite },
-                onDrop = { if (access.canWrite) controller.attach(it, keepCopyMaxBytes) },
+                onHover = { dropHovered = it && canAttach },
+                onDrop = { if (canAttach) controller.attach(it, keepCopyMaxBytes) },
             ),
     ) {
         MessagePane(

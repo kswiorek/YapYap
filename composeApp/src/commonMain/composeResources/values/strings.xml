@@ -45,6 +45,8 @@
     <string name="newcomer_sending_note">This can take a few minutes while Tor connects — it keeps retrying on its own.</string>
     <string name="newcomer_delivered">Your other device received the request — finishing setup…</string>
     <string name="newcomer_syncing">Sponsor found — syncing your account…</string>
+    <string name="newcomer_read_only">Waiting for the network to confirm this device — read-only until then.</string>
+    <string name="composer_read_only">Read-only until the network confirms this device.</string>
     <string name="common_cancel">Cancel</string>
     <string name="common_done">Done</string>
     <string name="common_save">Save</string>

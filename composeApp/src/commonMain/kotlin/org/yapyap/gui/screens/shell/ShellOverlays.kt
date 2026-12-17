@@ -227,9 +227,9 @@ fun ShellOverlays(
             onClose = close,
         )
 
-        // Only a room the account may write in takes what is shared.
+        // Only a room the account may write in takes what is shared; a read-only device writes nowhere.
         ShellDialog.ShareTo -> QuickSwitcher(
-            items = items.filter { it.access.canWrite },
+            items = if (LocalReadOnly.current) emptyList() else items.filter { it.access.canWrite },
             onOpen = {
                 close()
                 onShareTo(it)

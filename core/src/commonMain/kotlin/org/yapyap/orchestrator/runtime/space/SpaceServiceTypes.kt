@@ -130,6 +130,6 @@ public sealed interface SpaceEventRefusal {
     /** A picture was not imported. */
     public data class Image(val reason: ImageRefusal) : SpaceEventRefusal
 
-    /** A room frontier is unchainable: the history is still syncing. */
+    /** A room frontier is unchainable, or this device is not yet confirmed: the history is still syncing. */
     public data object HistoryIncomplete : SpaceEventRefusal
 }

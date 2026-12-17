@@ -272,24 +272,26 @@ fun RailDrawer(
                                 .background(colors.borderNormal),
                         )
                     }
-                    DrawerRow(
-                        FontAwesomeIcons.Solid.Plus,
-                        stringResource(Res.string.desc_new_room),
-                        false,
-                        onClick = pick(onNewRoom),
-                    )
-                    DrawerRow(
-                        FontAwesomeIcons.Solid.LayerGroup,
-                        stringResource(Res.string.desc_new_space),
-                        false,
-                        onClick = pick(onNewSpace),
-                    )
-                    DrawerRow(
-                        FontAwesomeIcons.Solid.PlusCircle,
-                        stringResource(Res.string.desc_sponsor),
-                        false,
-                        onClick = pick(onSponsor),
-                    )
+                    if (!LocalReadOnly.current) {
+                        DrawerRow(
+                            FontAwesomeIcons.Solid.Plus,
+                            stringResource(Res.string.desc_new_room),
+                            false,
+                            onClick = pick(onNewRoom),
+                        )
+                        DrawerRow(
+                            FontAwesomeIcons.Solid.LayerGroup,
+                            stringResource(Res.string.desc_new_space),
+                            false,
+                            onClick = pick(onNewSpace),
+                        )
+                        DrawerRow(
+                            FontAwesomeIcons.Solid.PlusCircle,
+                            stringResource(Res.string.desc_sponsor),
+                            false,
+                            onClick = pick(onSponsor),
+                        )
+                    }
                 }
             }
         }
@@ -334,7 +336,7 @@ fun YouSheet(local: AccountView?, onEditProfile: () -> Unit, onSettings: () -> U
             Box(Modifier.padding(vertical = 8.dp).fillMaxWidth().height(1.dp).background(colors.borderNormal))
         }
         Column(Modifier.padding(start = 8.dp, end = 8.dp, bottom = 16.dp)) {
-            if (local != null) {
+            if (local != null && !LocalReadOnly.current) {
                 DrawerRow(FontAwesomeIcons.Solid.Pen, stringResource(Res.string.desc_edit_profile), false) {
                     onDismiss()
                     onEditProfile()

@@ -403,9 +403,13 @@ never a loss.
 - Identity lives in the global chain: accounts and devices, each with signing and encryption keys. The global
   fold projects it into `accounts`/`devices`.
 - The account signing key exists only on the account's first device (genesis, new account, or recovery-key
-  import). A device added to an existing account never holds it: it starts on a key-less stand-in local account,
-  and when the fold confirms the device under its real account, that account becomes the local one (the
-  stand-in and its memberships fold into it).
+  import). A device added to an existing account never holds it: it starts on a key-less stand-in local account (under a
+  random id of its own), and when the fold confirms the device under its real account, that account
+  becomes the local one (the stand-in and its memberships fold into it).
+- **A device writes nothing until the global fold confirms it** (its own Add event folds, so it holds everything its
+  sponsor knew): the DAG engine refuses every room append (`DagException.LocalDeviceUnconfirmed`), the global
+  projector every GLOBAL publish but the genesis, and each service maps that to its not-ready refusal. The GUI is
+  read-only meanwhile, from the local device's `provisional` flag.
 - Device identity keys are immutable; there is no identity-key rotation.
 - Private keys are reached only through `LocalKeys`; peers' public keys through `PeerKeys`, which throws on a
   missing record rather than returning a partial one.

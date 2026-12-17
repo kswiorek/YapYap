@@ -111,7 +111,7 @@ fun SpaceProfileModal(space: SpaceListItem, onInvite: () -> Unit, onManage: () -
                 )
             }
             Row(Modifier.padding(top = 16.dp, bottom = 4.dp)) {
-                if (space.canInvite) {
+                if (space.canInvite && !LocalReadOnly.current) {
                     YapButton(
                         stringResource(Res.string.space_invite),
                         onClick = onInvite,
@@ -119,7 +119,7 @@ fun SpaceProfileModal(space: SpaceListItem, onInvite: () -> Unit, onManage: () -
                     )
                     Spacer(Modifier.width(8.dp))
                 }
-                if (space.canCreateRooms) {
+                if (space.canCreateRooms && !LocalReadOnly.current) {
                     YapButton(
                         stringResource(Res.string.space_manage),
                         onClick = onManage,

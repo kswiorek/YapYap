@@ -48,6 +48,9 @@ public enum class CreateRoomRefusal {
 
     /** A member has no row in the identity tables yet. */
     UNKNOWN_MEMBER,
+
+    /** The global fold has not confirmed this device yet, so it cannot write. */
+    NOT_READY,
 }
 
 public sealed interface RoomEventRefusal {
@@ -73,6 +76,6 @@ public sealed interface RoomEventRefusal {
     /** The room belongs to a space: its membership and admins follow the space's rules, so none is changed singly (R9). */
     public data object SpaceRoom : RoomEventRefusal
 
-    /** Room frontier unchainable — still syncing. */
+    /** Room frontier unchainable, or this device not yet confirmed by the global chain — still syncing. */
     public data object NotReady : RoomEventRefusal
 }

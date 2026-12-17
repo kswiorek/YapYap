@@ -18,6 +18,10 @@ internal interface IdentityProvisioning {
         role: AccountRole = AccountRole.MEMBER,
     ): AccountIdentity
 
+    /**
+     * The key-less stand-in account of a device added to an existing account, under a fresh random id, until the
+     * global fold names its real one.
+     */
     suspend fun createPlaceholderAccountIdentity(): AccountIdentity
 
     /** Export local account signing key + display name as a pasteable recovery code. */

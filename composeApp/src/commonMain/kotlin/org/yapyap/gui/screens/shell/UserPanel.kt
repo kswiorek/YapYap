@@ -74,7 +74,7 @@ fun UserPanel(
         } else {
             Spacer(Modifier.weight(1f))
         }
-        if (local != null) {
+        if (local != null && !LocalReadOnly.current) {
             YapIconButton(
                 FontAwesomeIcons.Solid.Pen,
                 stringResource(Res.string.desc_edit_profile),

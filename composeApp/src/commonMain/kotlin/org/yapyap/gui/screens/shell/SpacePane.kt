@@ -156,7 +156,7 @@ fun SpacePane(
     val spaceId = space.details.spaceId
     val revealed = spaceId in state.revealed
     val hiddenCount = space.rooms.count { it.hidden }
-    val canEdit = space.canCreateRooms
+    val canEdit = space.canCreateRooms && !LocalReadOnly.current
     val tree = remember(space) { SpaceRoomTree.of(space) }
     val folded = state.folded.filter { it.spaceId == spaceId }.map { it.category }.toSet()
     val liveRows = tree.rows(folded, revealed)
@@ -358,7 +358,8 @@ private fun SpacePaneHeader(space: SpaceListItem, actions: SpacePaneActions) {
                 )
             }
         }
-        if (space.canInvite) {
+        val readOnly = LocalReadOnly.current
+        if (space.canInvite && !readOnly) {
             YapIconButton(
                 FontAwesomeIcons.Solid.UserPlus,
                 stringResource(Res.string.desc_space_invite),
@@ -368,7 +369,7 @@ private fun SpacePaneHeader(space: SpaceListItem, actions: SpacePaneActions) {
                 padding = 6.dp,
             )
         }
-        if (space.canCreateRooms && !space.details.archived) {
+        if (space.canCreateRooms && !space.details.archived && !readOnly) {
             YapIconButton(
                 FontAwesomeIcons.Solid.Plus,
                 stringResource(Res.string.desc_new_space_room),
@@ -378,29 +379,32 @@ private fun SpacePaneHeader(space: SpaceListItem, actions: SpacePaneActions) {
                 padding = 6.dp,
             )
         }
-        var menuOpen by remember { mutableStateOf(false) }
-        Box {
-            YapIconButton(
-                FontAwesomeIcons.Solid.EllipsisH,
-                stringResource(Res.string.space_menu),
-                { menuOpen = true },
-                size = 14.dp,
-                tint = colors.textMuted,
-                padding = 6.dp,
-            )
-            if (menuOpen) {
-                YapContextMenu(
-                    offset = IntOffset(0, 0),
-                    items = listOf(
-                        ContextMenuItem(
-                            FontAwesomeIcons.Solid.SignOutAlt,
-                            stringResource(Res.string.space_leave),
-                            danger = true,
-                            onClick = { actions.onLeave(space.details.spaceId) },
-                        ),
-                    ),
-                    onDismiss = { menuOpen = false },
+        // Leaving is the menu's only entry.
+        if (!readOnly) {
+            var menuOpen by remember { mutableStateOf(false) }
+            Box {
+                YapIconButton(
+                    FontAwesomeIcons.Solid.EllipsisH,
+                    stringResource(Res.string.space_menu),
+                    { menuOpen = true },
+                    size = 14.dp,
+                    tint = colors.textMuted,
+                    padding = 6.dp,
                 )
+                if (menuOpen) {
+                    YapContextMenu(
+                        offset = IntOffset(0, 0),
+                        items = listOf(
+                            ContextMenuItem(
+                                FontAwesomeIcons.Solid.SignOutAlt,
+                                stringResource(Res.string.space_leave),
+                                danger = true,
+                                onClick = { actions.onLeave(space.details.spaceId) },
+                            ),
+                        ),
+                        onDismiss = { menuOpen = false },
+                    )
+                }
             }
         }
     }

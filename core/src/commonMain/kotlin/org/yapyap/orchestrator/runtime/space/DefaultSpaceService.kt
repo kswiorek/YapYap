@@ -235,7 +235,7 @@ internal class DefaultSpaceService(
             }
             requestRefresh()
             CreateResult.Created(spaceId)
-        } catch (e: DagException.FrontierUnavailable) {
+        } catch (e: DagException) {
             historyIncomplete(e)
         }
     }
@@ -527,11 +527,15 @@ internal class DefaultSpaceService(
             JoinStatus.JOINED, JoinStatus.OUTSTANDING -> return Outcome.Published
             JoinStatus.NONE -> Unit
         }
-        projector.publishMemberJoin(
-            spaceId.roomId,
-            offer.controlParents,
-            joins.candidates(offer, spaceId.roomId, local)
-        )
+        try {
+            projector.publishMemberJoin(
+                spaceId.roomId,
+                offer.controlParents,
+                joins.candidates(offer, spaceId.roomId, local),
+            )
+        } catch (e: DagException) {
+            return Outcome.Refused(historyIncomplete(e).reason)
+        }
         requestRefresh()
         return Outcome.Published
     }
@@ -690,7 +694,7 @@ internal class DefaultSpaceService(
         }
         val result = try {
             body(gate)
-        } catch (e: DagException.FrontierUnavailable) {
+        } catch (e: DagException) {
             return historyIncomplete(e)
         }
         if (result is CreateResult.Created) {
@@ -700,12 +704,12 @@ internal class DefaultSpaceService(
         return result
     }
 
-    private fun historyIncomplete(e: DagException.FrontierUnavailable): CreateResult.Refused<SpaceEventRefusal> {
+    private fun historyIncomplete(e: DagException): CreateResult.Refused<SpaceEventRefusal> {
         AppLog.warn(
             component = LogComponent.ORCHESTRATOR,
             event = LogEvent.APPEND_REFUSED,
-            message = "Space action refused — frontier unchainable while syncing",
-            fields = mapOf("roomId" to e.roomId),
+            message = "Space action refused while syncing",
+            fields = mapOf("reason" to e.message),
         )
         return CreateResult.Refused(SpaceEventRefusal.HistoryIncomplete)
     }

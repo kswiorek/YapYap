@@ -91,7 +91,7 @@ fun RightPanel(
     val isLocalAdmin = localMembership?.role == RoomMemberRole.OWNER ||
             localMembership?.role == RoomMemberRole.ADMIN
     val localActive = localMembership?.status == RoomMemberStatus.ACTIVE
-    val canManage = isLocalAdmin && localActive
+    val canManage = isLocalAdmin && localActive && !LocalReadOnly.current
 
     // Fixed 264 dp pane, flex column: fixed header, weight(1f) list.
     Column(

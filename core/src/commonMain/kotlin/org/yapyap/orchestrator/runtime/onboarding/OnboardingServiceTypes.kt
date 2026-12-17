@@ -18,7 +18,7 @@ public sealed interface SponsorOutcome {
 public sealed interface SponsorRefusal {
     public data object SponsorNotAdmin : SponsorRefusal   // incl. the revocation race
     public data object SponsorNotReady :
-        SponsorRefusal   // GLOBAL empty or unchainable (every tip parked) — still onboarding/syncing
+        SponsorRefusal   // this device not confirmed yet, or GLOBAL unchainable (every tip parked) — still syncing
 
     public data class MalformedInvite(val defect: InviteDefect) : SponsorRefusal
 }

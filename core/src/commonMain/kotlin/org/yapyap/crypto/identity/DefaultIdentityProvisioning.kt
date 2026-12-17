@@ -111,12 +111,15 @@ internal class DefaultIdentityProvisioning(
     }
 
     override suspend fun createPlaceholderAccountIdentity(): AccountIdentity {
-        val accountRecord = AccountIdentity(AccountId("placeholder"), "placeholder")
+        // Random, in the shape of a key-derived id: no two stand-ins share an account, and none can name a real one.
+        val accountId = AccountId(cryptoProvider.toHex(cryptoProvider.randomBytes(32)))
+        val accountRecord = AccountIdentity(accountId, "placeholder")
         publicKeyRepository.insertLocalAccount(accountRecord)
         AppLog.info(
             component = LogComponent.CRYPTO,
             event = LogEvent.IDENTITY_ACCOUNT_RECORD_CREATED,
             message = "Created and persisted placeholder local account identity",
+            fields = mapOf("accountId" to accountId),
         )
         return accountRecord
     }

@@ -107,8 +107,10 @@ fun Rail(
             actions = spaceActions,
             modifier = Modifier.weight(1f).fillMaxWidth(),
         )
-        RailItem(FontAwesomeIcons.Solid.Plus, false, onNewSpace, stringResource(Res.string.desc_new_space))
-        RailItem(FontAwesomeIcons.Solid.PlusCircle, false, onSponsor, stringResource(Res.string.desc_sponsor))
+        if (!LocalReadOnly.current) {
+            RailItem(FontAwesomeIcons.Solid.Plus, false, onNewSpace, stringResource(Res.string.desc_new_space))
+            RailItem(FontAwesomeIcons.Solid.PlusCircle, false, onSponsor, stringResource(Res.string.desc_sponsor))
+        }
     }
 }
 

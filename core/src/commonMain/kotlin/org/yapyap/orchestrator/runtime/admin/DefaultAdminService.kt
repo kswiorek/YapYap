@@ -149,7 +149,7 @@ internal class DefaultAdminService(
         return try {
             call()
             Outcome.Published
-        } catch (_: DagException.FrontierUnavailable) {
+        } catch (_: DagException) {
             Outcome.Refused(GlobalEventRefusal.NotReady)
         }
     }

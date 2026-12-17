@@ -296,6 +296,7 @@ private fun ShellContent(
     val accounts by runtime.identity.accounts.collectAsState(initial = emptyList())
     val local by runtime.identity.localAccount.collectAsState(initial = null)
     val localId = local?.accountId
+    val readOnly = isReadOnly(local)
     val names = remember(accounts) { accounts.associate { it.accountId to it.displayName } }
     val availability = remember(accounts) { accounts.associate { it.accountId to it.availability.label } }
     val accountMap = remember(accounts) { accounts.associateBy { it.accountId } }
@@ -428,7 +429,7 @@ private fun ShellContent(
     val callToAnswer by session.callToAnswer.collectAsState()
     LaunchedEffect(callToAnswer) {
         val roomId = callToAnswer ?: return@LaunchedEffect
-        calls.join(roomId)
+        if (!readOnly) calls.join(roomId)
         select(roomId)
         session.callAnswered()
     }
@@ -525,7 +526,7 @@ private fun ShellContent(
     fun runShortcut(shortcut: ShellShortcut) {
         when (shortcut) {
             ShellShortcut.QuickSwitcher -> dialog = ShellDialog.QuickSwitcher
-            ShellShortcut.NewRoom -> dialog = ShellDialog.CreateRoom
+            ShellShortcut.NewRoom -> if (!readOnly) dialog = ShellDialog.CreateRoom
             ShellShortcut.Settings -> dialog = ShellDialog.Settings
             ShellShortcut.PreviousRoom -> openAdjacentRoom(-1)
             ShellShortcut.NextRoom -> openAdjacentRoom(1)
@@ -556,7 +557,7 @@ private fun ShellContent(
     // rail in a drawer, the members and profiles in a sheet and the other panels over the chat. Overlays are siblings
     // below, so they never push the row.
     // Previews and input fields show references by name: the shell knows every account and room.
-    CompositionLocalProvider(LocalReferenceNames provides referenceNames) {
+    CompositionLocalProvider(LocalReferenceNames provides referenceNames, LocalReadOnly provides readOnly) {
         BoxWithConstraints(
             modifier.fillMaxSize().background(colors.bgApp)
                 .onPreviewKeyEvent { event ->
@@ -805,7 +806,7 @@ private fun ShellContent(
                     onOpenPinned = { togglePanel(SidePanelKind.Pinned) },
                     onOpenMembers = { togglePanel(SidePanelKind.Members) },
                     onOpenSearch = { togglePanel(SidePanelKind.Search) },
-                    onLeave = if (!inSpace) ({ dialog = ShellDialog.LeaveRoom(roomId) }) else null,
+                    onLeave = if (!inSpace && !readOnly) ({ dialog = ShellDialog.LeaveRoom(roomId) }) else null,
                     onCloseView = { select(null) },
                     onAuthorClick = { dialog = ShellDialog.UserProfile(it, selectedSpaceId) },
                     jumpTo = jump,
@@ -877,7 +878,7 @@ private fun ShellContent(
                     } else {
                         null
                     },
-                    onStartCall = if (voice && !inSpace && roomType == RoomType.TEXT_CHANNEL && currentCall?.roomId != roomId) {
+                    onStartCall = if (voice && !inSpace && !readOnly && roomType == RoomType.TEXT_CHANNEL && currentCall?.roomId != roomId) {
                         { calls.join(roomId) }
                     } else {
                         null
@@ -894,6 +895,7 @@ private fun ShellContent(
                 if (handingOver) HandoverBanner()
                 NewcomerStatusBanner(
                     state = newcomerState,
+                    readOnly = readOnly,
                     onShowCode = pendingInvite?.let { { showInvite = true } },
                     onCancel = { dialog = ShellDialog.ConfirmCancelOnboarding },
                 )
@@ -1126,7 +1128,8 @@ private fun ShellContent(
             )
         }
         // One ringing call at a time, like Discord; the rest ring once it is answered or declined.
-        val ringingRoom = if (voice) ringing.firstOrNull() else null
+        // A read-only device cannot join, so nothing rings for it.
+        val ringingRoom = if (voice && !readOnly) ringing.firstOrNull() else null
         if (ringingRoom != null) {
             val caller = liveCalls[ringingRoom]?.participants?.firstOrNull()?.account
             IncomingCallDialog(

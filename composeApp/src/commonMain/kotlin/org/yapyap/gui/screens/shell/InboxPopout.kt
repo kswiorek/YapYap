@@ -291,13 +291,15 @@ private fun InvitationRow(
             )
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                YapIconButton(
-                    FontAwesomeIcons.Solid.Check,
-                    stringResource(Res.string.space_offer_accept),
-                    onAccept,
-                    tint = colors.positive,
-                    enabled = !busy,
-                )
+                if (!LocalReadOnly.current) {
+                    YapIconButton(
+                        FontAwesomeIcons.Solid.Check,
+                        stringResource(Res.string.space_offer_accept),
+                        onAccept,
+                        tint = colors.positive,
+                        enabled = !busy,
+                    )
+                }
                 YapIconButton(
                     FontAwesomeIcons.Solid.Times,
                     stringResource(Res.string.space_offer_dismiss),

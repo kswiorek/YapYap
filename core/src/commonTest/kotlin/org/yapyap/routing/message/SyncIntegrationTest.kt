@@ -42,6 +42,7 @@ import org.yapyap.routing.router.TypingIndicatorEvent
 import org.yapyap.testfixtures.FakeCausalHoldRepository
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeIdentityResolver
+import org.yapyap.testfixtures.FakeLocalConfirmation
 import org.yapyap.testfixtures.FakeMessageRepository
 import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.FakeSignatureProvider
@@ -89,6 +90,7 @@ class SyncIntegrationTest {
         messageRepository = localMessageRepo,
         causalHoldRepository = localCausalHold,
         roomRepository = localRoomRepo,
+        identityReader = FakeLocalConfirmation(),
         localIdentity = localIdentity,
         signatureProvider = FakeSignatureProvider(),
         cryptoProvider = DefaultCryptoProvider(),

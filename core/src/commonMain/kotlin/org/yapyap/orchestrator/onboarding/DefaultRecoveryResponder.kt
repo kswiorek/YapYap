@@ -3,6 +3,10 @@ package org.yapyap.orchestrator.onboarding
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import org.yapyap.logging.AppLog
+import org.yapyap.logging.LogComponent
+import org.yapyap.logging.LogEvent
+import org.yapyap.orchestrator.dag.DagException
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.identity.IdentityReader
 import org.yapyap.orchestrator.store.MessageRepository
@@ -49,8 +53,19 @@ internal class DefaultRecoveryResponder(
 
     private suspend fun onRecoveryRequest(request: RecoveryRequest) {
         // Append before replying: the intro's dagHead must already include the requester's
-        // AddDevice, so the newcomer syncs and finds itself in the chain.
-        appendRecoveryAddDevice(request)
+        // AddDevice, so the newcomer syncs and finds itself in the chain. Not ready (this device
+        // unconfirmed, or GLOBAL unchainable): no intro, and the requester has to ask again.
+        try {
+            appendRecoveryAddDevice(request)
+        } catch (e: DagException) {
+            AppLog.warn(
+                component = LogComponent.ORCHESTRATOR,
+                event = LogEvent.APPEND_REFUSED,
+                message = "Recovery request not answered while syncing",
+                fields = mapOf("device" to request.device.deviceId, "reason" to e.message),
+            )
+            return
+        }
 
         val ownAccount = identityReader.getLocalAccountIdentity()
             ?: error("responder has no local account")

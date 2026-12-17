@@ -92,6 +92,7 @@ import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.screens.setup.copyToClipboard
 import org.yapyap.gui.state.Mark
 import org.yapyap.gui.state.MarkKey
+import org.yapyap.gui.state.RoomAccess
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -160,10 +161,12 @@ internal fun MessageRow(
     val mentionedMe = context.localId != null && MentionMatcher.mentionsMe(item.text, context.localId)
     val active = hovered || menuAt != null
     val surface = context.surface
-    val toolbarActions = remember(surface, context.access) { messageToolbarActions(surface, context.access) }
+    // Read-only writes nothing: the row offers the actions of a room that withholds every write.
+    val access = if (LocalReadOnly.current) RoomAccess.NONE_SELECTED else context.access
+    val toolbarActions = remember(surface, access) { messageToolbarActions(surface, access) }
     val hasText = item.text.isNotEmpty()
-    val menuActions = remember(surface, own, hasText, context.access, pinned) {
-        messageMenuActions(surface, own, hasText, context.access, pinned)
+    val menuActions = remember(surface, own, hasText, access, pinned) {
+        messageMenuActions(surface, own, hasText, access, pinned)
     }
     val openSheet = LocalOpenSheet.current
     val compact = LocalWidthClass.current == WidthClass.Compact
@@ -301,7 +304,7 @@ internal fun MessageRow(
                                     context.names,
                                     onToggle = { key, add -> react(key, add) },
                                     onAdd = ::openReactionPicker,
-                                    canReact = context.access.canReact,
+                                    canReact = access.canReact,
                                     modifier = Modifier.padding(top = 4.dp, end = 24.dp),
                                 )
                             }

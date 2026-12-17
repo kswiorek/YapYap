@@ -23,7 +23,9 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class DefaultIdentityOrchestrationTest {
@@ -42,6 +44,15 @@ class DefaultIdentityOrchestrationTest {
         val clock = FakeClock(epochSeconds(0L))
         val provisioning = DefaultIdentityProvisioning(crypto, repo, store, resolver, resolver, clock)
         return Triple(repo, store, Pair(resolver, provisioning))
+    }
+
+    @Test
+    fun createPlaceholderAccountIdentity_twoDevices_getDistinctIds() = runTest {
+        val first = stack().third.second.createPlaceholderAccountIdentity()
+        val second = stack().third.second.createPlaceholderAccountIdentity()
+
+        assertNotEquals(first.accountId, second.accountId)
+        assertNull(first.signingKey)
     }
 
     @Test

@@ -64,9 +64,10 @@ internal class DefaultOnboardingService(
         if (grantAdmin && !identityReader.isLocalAccountAdmin()) {
             return SponsorOutcome.Refused(SponsorRefusal.SponsorNotAdmin)
         }
-        // 3. Readiness, BEFORE any write: an empty global room means this device hasn't
-        //    onboarded/synced yet — appending here would fork a parallel genesis.
-        if (!messageRepository.hasMessages(RoomId.GLOBAL)) {
+        // 3. Readiness, BEFORE any write: until the fold confirms this device it may hold only part
+        //    of GLOBAL (or none, which would fork a parallel genesis) and, on a device added to an
+        //    existing account, would write the newcomer under its stand-in account.
+        if (identityReader.isDeviceProvisional(localIdentity.getLocalDeviceId())) {
             return SponsorOutcome.Refused(SponsorRefusal.SponsorNotReady)
         }
 
@@ -80,7 +81,7 @@ internal class DefaultOnboardingService(
             } else {
                 projector.publishSponsoredNewAccount(invite, admin)
             }
-        } catch (_: DagException.FrontierUnavailable) {
+        } catch (_: DagException) {
             return SponsorOutcome.Refused(SponsorRefusal.SponsorNotReady)
         }
 

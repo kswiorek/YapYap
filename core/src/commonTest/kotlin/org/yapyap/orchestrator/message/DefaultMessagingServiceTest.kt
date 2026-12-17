@@ -81,6 +81,7 @@ import org.yapyap.routing.router.DeviceRouteStore
 import org.yapyap.routing.router.MessageCarrier
 import org.yapyap.routing.router.TypingIndicatorEvent
 import org.yapyap.testfixtures.FakeClock
+import org.yapyap.testfixtures.FakeLocalConfirmation
 import org.yapyap.testfixtures.FakeMessageRepository
 import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.InMemoryMessageDeliveryRepository
@@ -136,6 +137,7 @@ class DefaultMessagingServiceTest {
             messageRepository = messageRepo,
             causalHoldRepository = causalHoldRepo,
             roomRepository = roomMembershipRepo,
+            identityReader = FakeLocalConfirmation(),
             localIdentity = identityResolver,
             clock = clock,
             signatureProvider = FakeSignatureProvider(),

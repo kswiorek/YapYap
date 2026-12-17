@@ -374,7 +374,7 @@ fun CallStrip(
                     CallControlStyle.Danger,
                     size = controlSize,
                 )
-            } else {
+            } else if (!LocalReadOnly.current) {
                 JoinPill(
                     stringResource(if (elsewhere) Res.string.call_join_here else Res.string.call_join),
                     onJoin,

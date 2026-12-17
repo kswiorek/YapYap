@@ -76,6 +76,7 @@ import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.chat_composer_hint
+import yapyap.composeapp.generated.resources.composer_read_only
 import yapyap.composeapp.generated.resources.desc_attach
 import yapyap.composeapp.generated.resources.desc_emoji_picker
 import yapyap.composeapp.generated.resources.desc_send
@@ -129,6 +130,15 @@ fun ChatComposer(
 ) {
     val colors = yapColors
     val touch = touchInput()
+    if (LocalReadOnly.current) {
+        BasicText(
+            stringResource(Res.string.composer_read_only),
+            style = yapType.bodySm.copy(color = colors.textMuted),
+            modifier = modifier.fillMaxWidth().clip(RoundedCornerShape(YapRadius.sm)).background(colors.bgSurface)
+                .padding(horizontal = 12.dp, vertical = if (touch) 14.dp else 10.dp),
+        )
+        return
+    }
     val compact = LocalWidthClass.current == WidthClass.Compact
     val openSheet = LocalOpenSheet.current
     val buttonSize = if (touch) TouchTarget else LineHeight

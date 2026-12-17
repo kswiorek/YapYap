@@ -374,7 +374,7 @@ public sealed interface SendRefusal {
      */
     public data object NotPermitted : SendRefusal
 
-    /** Room frontier unchainable — still syncing. */
+    /** Room frontier unchainable, or this device not yet confirmed by the global chain — still syncing. */
     public data object HistoryIncomplete : SendRefusal
 
     /** A picked file could not be read (missing, moved, or unreadable). */

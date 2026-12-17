@@ -528,14 +528,8 @@ internal class DefaultMessagingService(
                 roomId,
                 MessageDraft.Text(content, wireAttachments, links.replyTo, links.threadRoot, links.threadName),
             )
-        } catch (_: DagException.FrontierUnavailable) {
-            AppLog.warn(
-                component = LogComponent.MESSAGING,
-                event = LogEvent.APPEND_REFUSED,
-                message = "Text message not sent — room holds messages but the chainable frontier is empty",
-                fields = mapOf("roomId" to roomId),
-            )
-            return TextSend.Refused(SendRefusal.HistoryIncomplete)
+        } catch (e: DagException) {
+            return TextSend.Refused(historyIncomplete(roomId, "Text message", e))
         }
 
         val item = checkNotNull(MessageDisplayItem.of(payload)) { "Text draft appended as non-displayable payload" }
@@ -607,8 +601,8 @@ internal class DefaultMessagingService(
         }
         val payload = try {
             dagEngine.append(roomId, MessageDraft.Reaction(target, key, markOp(add)))
-        } catch (_: DagException.FrontierUnavailable) {
-            return MarkResult.Refused(historyIncomplete(roomId, "Reaction"))
+        } catch (e: DagException) {
+            return MarkResult.Refused(historyIncomplete(roomId, "Reaction", e))
         }
         refreshMarks(roomId, listOf(target))
         pushToMembers(roomId, payload)
@@ -619,8 +613,8 @@ internal class DefaultMessagingService(
         refuseContent(roomId, AccessBit.PIN, "Pin not sent")?.let { return MarkResult.Refused(it) }
         try {
             roomEvents.publishPin(roomId, target, markOp(add))
-        } catch (_: DagException.FrontierUnavailable) {
-            return MarkResult.Refused(historyIncomplete(roomId, "Pin"))
+        } catch (e: DagException) {
+            return MarkResult.Refused(historyIncomplete(roomId, "Pin", e))
         }
         return MarkResult.Done
     }
@@ -652,12 +646,12 @@ internal class DefaultMessagingService(
         return refusal
     }
 
-    private fun historyIncomplete(roomId: RoomId, what: String): SendRefusal {
+    private fun historyIncomplete(roomId: RoomId, what: String, e: DagException): SendRefusal {
         AppLog.warn(
             component = LogComponent.MESSAGING,
             event = LogEvent.APPEND_REFUSED,
-            message = "$what not sent — room holds messages but the chainable frontier is empty",
-            fields = mapOf("roomId" to roomId),
+            message = "$what not sent while syncing",
+            fields = mapOf("roomId" to roomId, "reason" to e.message),
         )
         return SendRefusal.HistoryIncomplete
     }

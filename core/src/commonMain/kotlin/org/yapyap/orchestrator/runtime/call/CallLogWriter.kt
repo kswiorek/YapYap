@@ -40,12 +40,12 @@ internal class CallLogWriter(
     override suspend fun write(roomId: RoomId, change: CallChange, boundary: Boolean) {
         val payload = try {
             dagEngine.append(roomId, MessageDraft.Call(change, boundary)) as DagPayload.Call
-        } catch (_: DagException.FrontierUnavailable) {
+        } catch (e: DagException) {
             AppLog.warn(
                 LogComponent.CALLS,
                 LogEvent.APPEND_REFUSED,
-                "Call log entry not written — the room's chainable frontier is empty",
-                mapOf("roomId" to roomId),
+                "Call log entry not written",
+                mapOf("roomId" to roomId, "reason" to e.message),
             )
             return
         }

@@ -35,7 +35,7 @@ fun UserProfileModal(
             roles,
             Modifier.padding(start = 12.dp, end = 12.dp, top = 12.dp)
         )
-        if (isLocal) {
+        if (isLocal && !LocalReadOnly.current) {
             YapButton(
                 stringResource(Res.string.profile_editor_title),
                 onClick = onEdit,

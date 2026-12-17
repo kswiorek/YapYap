@@ -19,6 +19,7 @@ internal interface DagEngine {
      * Chains a new message off the room's covering antichain and stores it.
      *
      * @throws DagException.FrontierUnavailable when the chainable frontier is empty.
+     * @throws DagException.LocalDeviceUnconfirmed outside GLOBAL while the local device is provisional.
      */
     suspend fun append(roomId: RoomId, draft: MessageDraft): DagPayload
 
@@ -29,6 +30,7 @@ internal interface DagEngine {
      * stores the node VERIFIED + ancestry-complete.
      *
      * @throws DagException.RoomAlreadyExists if the derived room already holds messages.
+     * @throws DagException.LocalDeviceUnconfirmed while the local device is provisional.
      */
     suspend fun createRoom(draft: RoomCreatedDraft): DagPayload.RoomEvent
 
@@ -40,6 +42,7 @@ internal interface DagEngine {
      * Returns the signed node.
      *
      * @throws IllegalArgumentException when [parents] is empty or exceeds the wire bound.
+     * @throws DagException.LocalDeviceUnconfirmed while the local device is provisional.
      */
     suspend fun appendJoin(roomId: RoomId, parents: List<MessageId>): DagPayload.RoomEvent
     suspend fun ingest(payload: DagPayload): IngestResult?

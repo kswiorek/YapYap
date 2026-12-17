@@ -24,6 +24,7 @@ import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.common_cancel
 import yapyap.composeapp.generated.resources.newcomer_delivered
 import yapyap.composeapp.generated.resources.newcomer_no_code_saved
+import yapyap.composeapp.generated.resources.newcomer_read_only
 import yapyap.composeapp.generated.resources.newcomer_sending
 import yapyap.composeapp.generated.resources.newcomer_sending_note
 import yapyap.composeapp.generated.resources.newcomer_syncing
@@ -34,7 +35,8 @@ import yapyap.composeapp.generated.resources.newcomer_waiting_sponsor
  * Newcomer-side progress banner (S1 step 2/3, live in the shell): the
  * orchestrator is already Running while the newcomer waits for the sponsor's
  * intro, so this renders from `runtime.onboarding.newcomerState`, not from
- * setup. Null (no banner) for IDLE/COMPLETE.
+ * setup. Outside a running onboarding it shows only while [readOnly] (this device is not
+ * confirmed yet, e.g. after its session ended), and then without Cancel.
  *
  * The banner is clickable while [onShowCode] is non-null: it reopens the
  * invite overlay (code + future QR), so dismissing the overlay never strands
@@ -44,6 +46,7 @@ import yapyap.composeapp.generated.resources.newcomer_waiting_sponsor
 @Composable
 fun NewcomerStatusBanner(
     state: OnboardingState,
+    readOnly: Boolean,
     onShowCode: (() -> Unit)?,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
@@ -54,7 +57,8 @@ fun NewcomerStatusBanner(
         OnboardingState.REQUEST_SENT -> stringResource(Res.string.newcomer_sending)
         OnboardingState.REQUEST_DELIVERED -> stringResource(Res.string.newcomer_delivered)
         OnboardingState.SYNCING -> stringResource(Res.string.newcomer_syncing)
-        OnboardingState.IDLE, OnboardingState.COMPLETE, OnboardingState.TIMED_OUT -> return
+        OnboardingState.IDLE, OnboardingState.COMPLETE, OnboardingState.TIMED_OUT ->
+            if (readOnly) stringResource(Res.string.newcomer_read_only) else return
     }
     val showsInvite = state == OnboardingState.AWAITING_INTRO && onShowCode != null
     Row(
@@ -92,12 +96,14 @@ fun NewcomerStatusBanner(
                 )
             }
         }
-        YapButton(
-            stringResource(Res.string.common_cancel),
-            onClick = onCancel,
-            variant = YapButtonVariant.Secondary,
-            modifier = Modifier.padding(start = 12.dp),
-            icon = FontAwesomeIcons.Solid.Times,
-        )
+        if (state.inProgress) {
+            YapButton(
+                stringResource(Res.string.common_cancel),
+                onClick = onCancel,
+                variant = YapButtonVariant.Secondary,
+                modifier = Modifier.padding(start = 12.dp),
+                icon = FontAwesomeIcons.Solid.Times,
+            )
+        }
     }
 }

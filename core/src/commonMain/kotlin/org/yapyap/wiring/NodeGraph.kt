@@ -302,6 +302,7 @@ internal class NodeGraph(
         messageRepository = messageRepository,
         causalHoldRepository = causalHoldRepository,
         roomRepository = roomRepository,
+        identityReader = identityStore,
         localIdentity = localIdentity,
         signatureProvider = signatureProvider,
         cryptoProvider = crypto,
