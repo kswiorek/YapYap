@@ -110,8 +110,14 @@ room list where "close DM" will go).
 
 **Schema** — `Room.sq` + `7.sqm`
 
-- `room_relations(room_id PK FK rooms, state, actor_account_id, rejected_at, blocked_by, block_node_id,
-  cause_node_id)`. Written by `RoomFoldStore.commit` (delete + insert per room in the same transaction).
+- `room_relations(room_id PK FK rooms, state, requester_account_id, requested_at, rejected_at, cause_node_id)`,
+  written by `RoomFoldStore.commit` in the same transaction (replaced per DM, deleted for any other room). `state` is
+  stored as the `RelationState` name: the generated code is public, the type internal.
+- Done differently: blocks have no column, a block is the other account's `REMOVED` row; none, `DECLINED` and a
+  repeated block narrow even where they change nothing, and an unblock is judged by the block key's history in the
+  node's own ancestry (the DM fuzzer found both). Like the room fold, the DM fold is a function of the canonical order,
+  not of every topological order: the fuzzer asserts the invariants and planted concurrency outcomes on every seed (a
+  narrowing voids a concurrent `FRIEND`, a block beats a concurrent unblock, concurrent first requests make friends).
 - `docs/guide.md` §4: add the table to the rooms row (owner orchestrator, writer the room fold).
 
 **Tests**

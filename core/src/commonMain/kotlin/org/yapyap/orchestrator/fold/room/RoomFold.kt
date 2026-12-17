@@ -1,5 +1,8 @@
 package org.yapyap.orchestrator.fold.room
 
+import org.yapyap.orchestrator.dag.DirectPair
+import org.yapyap.orchestrator.store.PairRelation
+import org.yapyap.orchestrator.store.RelationState
 import org.yapyap.orchestrator.store.RoomSettings
 import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccessBits
@@ -14,6 +17,7 @@ import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.envelopes.MediaEntry
 import org.yapyap.protocol.envelopes.MediaRef
 import org.yapyap.protocol.envelopes.MetadataEntry
+import org.yapyap.protocol.envelopes.RelationValue
 import org.yapyap.protocol.envelopes.RoomEventPayload
 import org.yapyap.protocol.envelopes.SettingEntry
 import org.yapyap.protocol.envelopes.SettingKeys
@@ -142,9 +146,21 @@ private class RoomFoldWalk(
     private val validPins = LinkedHashSet<MessageId>()
     private val positionOf: Map<MessageId, Int> = order.withIndex().associate { (index, id) -> id to index }
 
+    /** A `DIRECT` room's pair, its base relation, and each account's active block node (§4.2, §4.6). */
+    private var pair: DirectPair? = null
+    private var relation: PairRelation = PairRelation.NONE
+    private val blocks = LinkedHashMap<AccountId, MessageId>()
+
     private val isControlRoom: Boolean get() = roomType == RoomType.SPACE_CONTROL
+    private val isDirect: Boolean get() = roomType == RoomType.DIRECT
 
     fun run(): RoomReplayResult {
+        // The defining genesis applies first: a DM may hold several roots, and a node on another root can sort before
+        // it, yet must already see the room's type and members.
+        genesis?.let { info ->
+            val node = nodes.getValue(info.nodeId)
+            (node.event as? RoomEventPayload.RoomCreated)?.let { onGenesis(node, it) }
+        }
         for (id in order) {
             val node = nodes.getValue(id)
             if (node.pin) {
@@ -152,8 +168,10 @@ private class RoomFoldWalk(
                 continue
             }
             val event = node.event ?: continue
+            // A DM is frozen (docs/friends/friends.md §3.4): only its relation events change it.
+            if (isDirect && event !is RoomEventPayload.RelationSet) continue
             when (event) {
-                is RoomEventPayload.RoomCreated -> onGenesis(node, event)
+                is RoomEventPayload.RoomCreated -> Unit
                 is RoomEventPayload.MemberAdd -> onMemberAdd(node, event)
                 is RoomEventPayload.MemberRemove -> onMemberRemove(node, event)
                 is RoomEventPayload.AddAdmin -> onAddAdmin(node, event)
@@ -174,8 +192,7 @@ private class RoomFoldWalk(
                 is RoomEventPayload.RoleAssign -> onRoleAssign(node, event)
                 is RoomEventPayload.RoleUnassign -> onRoleUnassign(node, event)
                 is RoomEventPayload.RoleDeleted -> onRoleDeleted(node, event)
-                // TODO: [Friends F3] the pair state machine of a DIRECT room (docs/friends/friends.md §4.2).
-                is RoomEventPayload.RelationSet -> Unit
+                is RoomEventPayload.RelationSet -> onRelationSet(node, event)
                 is RoomEventPayload.Unknown ->
                     error("fold invariant violated: an unknown event is UNSUPPORTED, never in the fold set")
             }
@@ -188,6 +205,7 @@ private class RoomFoldWalk(
                 settings = RoomSettings(defaultBits, joinPolicy, archived, settingsCause),
                 boundaries = boundaries,
                 space = space?.build(),
+                relation = relation.takeIf { isDirect },
             ),
             seals = walkSeals,
             narrowings = walkNarrowings,
@@ -202,6 +220,10 @@ private class RoomFoldWalk(
     private fun onGenesis(node: RoomFoldNode, event: RoomEventPayload.RoomCreated) {
         val id = node.id
         if (id != genesis?.nodeId) return
+        if (event.roomType == RoomType.DIRECT) {
+            onDirectGenesis(node, event)
+            return
+        }
         val author = node.authorAccountId
         roomType = event.roomType
         // A control room starts with its author alone, who owns it; joining a space is voluntary. A foreign owner
@@ -228,6 +250,22 @@ private class RoomFoldWalk(
         applyGenesisSettings(id, event.settings)
         if (isControlRoom) space = SpaceBuilder()
         refreshAll(id)
+    }
+
+    /**
+     * A DM's genesis (§3.3–§3.4): both accounts `ACTIVE` members holding every bit. The owner slot is shadow state
+     * only — nothing in a frozen room reads it — so which of several geneses defines the room changes nothing.
+     */
+    private fun onDirectGenesis(node: RoomFoldNode, event: RoomEventPayload.RoomCreated) {
+        val accounts = event.initialMemberIds.distinct()
+        if (accounts.size != 2) return // the engine rejects this shape; fail closed
+        roomType = RoomType.DIRECT
+        pair = DirectPair(accounts[0], accounts[1])
+        owner = node.authorAccountId
+        defaultBits = AccessBit.GRANTABLE
+        val admission = MemberAdmission(node.id, setOf(node.authorAccountId))
+        for (account in accounts) put(account, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE, admission = admission)
+        refreshAll(node.id)
     }
 
     private fun applyGenesisSettings(id: MessageId, settings: List<SettingEntry>) {
@@ -618,6 +656,118 @@ private class RoomFoldWalk(
         val builder = space ?: return
         builder.assignments.remove(account)
         for (roleId in builder.roles) recordNarrowing(AccessKey.RoleAssignment(account, roleId), id)
+    }
+
+    // ------------------------------------------------------------------
+    // DM relations (docs/friends/friends.md §4.2, §4.6)
+    // ------------------------------------------------------------------
+
+    /**
+     * One `RelationSet` of a DM, read against the pair's state at its position. A none is an unblock when its author's
+     * block was on in its own ancestry, so two devices unblocking at once both unblock. A block and an unblock always
+     * apply to their author's own block; every other value is ignored while its author is blocked (`REMOVED`). A none
+     * or a decline narrows the relation even where it changes nothing, so a request or accept concurrent with it is
+     * void whichever sorts first.
+     */
+    private fun onRelationSet(node: RoomFoldNode, event: RoomEventPayload.RelationSet) {
+        if (!isDirect) return
+        val pair = pair ?: return
+        val author = node.authorAccountId
+        if (author !in pair) return
+        val other = pair.other(author)
+        val blocked = members[author]?.status != RoomMemberStatus.ACTIVE
+        when (event.value) {
+            RelationValue.BLOCKED -> block(node, other)
+            RelationValue.NONE -> when {
+                !seenGrant(AccessKey.Block(author), node.id) -> unblock(node, other)
+                !blocked -> dropRelation(node)
+            }
+
+            RelationValue.FRIEND -> if (!blocked && author !in blocks) befriend(node, other)
+            RelationValue.DECLINED -> if (!blocked) decline(node, other)
+        }
+    }
+
+    /**
+     * The author's block: the friendship ends and [other] leaves `ACTIVE`, the block its removal node. A block while
+     * one is on changes nothing, but still narrows both keys, so an unblock or a request concurrent with it is void in
+     * either order.
+     */
+    private fun block(node: RoomFoldNode, other: AccountId) {
+        val author = node.authorAccountId
+        val id = node.id
+        recordNarrowing(AccessKey.Block(author), id)
+        recordNarrowing(AccessKey.Relation, id)
+        recordWrite(AccessKey.Block(author), id, grant = false)
+        if (author in blocks) return
+        blocks[author] = id
+        relation = PairRelation.NONE.copy(cause = id)
+        if (members[other]?.status == RoomMemberStatus.ACTIVE) {
+            put(other, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, removalNodeId = id)
+            refresh(other, id)
+        }
+    }
+
+    /** Lifts the author's block, unless a block by the author is concurrent with it; [other] is admitted again. */
+    private fun unblock(node: RoomFoldNode, other: AccountId) {
+        val author = node.authorAccountId
+        val id = node.id
+        if (voidedWidening(AccessKey.Block(author), id)) return
+        recordWrite(AccessKey.Block(author), id, grant = true)
+        if (blocks.remove(author) == null) return
+        // The author's own row stays REMOVED while [other] blocks it too.
+        if (members[other]?.status == RoomMemberStatus.REMOVED) {
+            put(other, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE, admission = MemberAdmission(id, setOf(author)))
+            refresh(other, id)
+        }
+    }
+
+    /** None by a non-blocking author: withdraws its request, removes the friendship, or clears its rejection. */
+    private fun dropRelation(node: RoomFoldNode) {
+        val author = node.authorAccountId
+        recordNarrowing(AccessKey.Relation, node.id)
+        val applies = when (relation.state) {
+            RelationState.FRIENDS -> true
+            RelationState.REQUESTED, RelationState.REJECTED -> relation.requester == author
+            RelationState.NONE -> false
+        }
+        if (!applies) return
+        relation = PairRelation.NONE.copy(cause = node.id)
+    }
+
+    /** A request, or the acceptance of [other]'s; void when a narrowing of the relation is concurrent with it. */
+    private fun befriend(node: RoomFoldNode, other: AccountId) {
+        val author = node.authorAccountId
+        if (voidedWidening(AccessKey.Relation, node.id)) return
+        val request = PairRelation(RelationState.REQUESTED, author, node.createdAt, null, node.id)
+        relation = when (relation.state) {
+            RelationState.NONE -> request
+            RelationState.REQUESTED -> if (relation.requester == other) {
+                PairRelation(RelationState.FRIENDS, null, null, null, node.id)
+            } else {
+                return
+            }
+
+            RelationState.FRIENDS -> return
+            // A request after its own rejection keeps the rejection's time, for the cooldown (§4.4).
+            RelationState.REJECTED -> if (relation.requester == author) request.copy(rejectedAt = relation.rejectedAt) else request
+        }
+    }
+
+    /** Declines [other]'s pending request, or ends the friendship. */
+    private fun decline(node: RoomFoldNode, other: AccountId) {
+        recordNarrowing(AccessKey.Relation, node.id)
+        val next = when (relation.state) {
+            RelationState.REQUESTED -> if (relation.requester == other) {
+                PairRelation(RelationState.REJECTED, other, null, node.createdAt, node.id)
+            } else {
+                return
+            }
+
+            RelationState.FRIENDS -> PairRelation.NONE.copy(cause = node.id)
+            RelationState.NONE, RelationState.REJECTED -> return
+        }
+        relation = next
     }
 
     // ------------------------------------------------------------------

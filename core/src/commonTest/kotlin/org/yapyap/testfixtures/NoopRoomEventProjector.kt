@@ -17,6 +17,7 @@ import org.yapyap.protocol.SpaceId
 import org.yapyap.protocol.envelopes.MarkOp
 import org.yapyap.protocol.envelopes.MediaEntry
 import org.yapyap.protocol.envelopes.MetadataEntry
+import org.yapyap.protocol.envelopes.RelationValue
 import org.yapyap.protocol.envelopes.SettingEntry
 
 /** A [RoomEventProjector] that emits nothing and refuses every publish; tests override the one call they exercise. */
@@ -113,6 +114,8 @@ internal open class NoopRoomEventProjector : RoomEventProjector {
     ): MessageId = error(UNUSED)
 
     override suspend fun publishPin(roomId: RoomId, target: MessageId, op: MarkOp): MessageId = error(UNUSED)
+
+    override suspend fun publishRelation(roomId: RoomId, value: RelationValue): MessageId = error(UNUSED)
 
     private companion object {
         const val UNUSED = "not used"

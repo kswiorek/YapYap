@@ -37,6 +37,7 @@ import org.yapyap.orchestrator.pipeline.InboundMessagePipeline
 import org.yapyap.orchestrator.space.RoomSettingEntries
 import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.orchestrator.store.MetadataReplacement
+import org.yapyap.orchestrator.store.PairRelation
 import org.yapyap.orchestrator.store.RoomFoldCommit
 import org.yapyap.orchestrator.store.RoomFoldStore
 import org.yapyap.orchestrator.store.RoomMember
@@ -61,6 +62,7 @@ import org.yapyap.protocol.envelopes.MediaEntry
 import org.yapyap.protocol.envelopes.MediaRef
 import org.yapyap.protocol.envelopes.MetadataBounds
 import org.yapyap.protocol.envelopes.MetadataEntry
+import org.yapyap.protocol.envelopes.RelationValue
 import org.yapyap.protocol.envelopes.RoomEventPayload
 import org.yapyap.protocol.envelopes.SettingEntry
 import org.yapyap.routing.router.MessageCarrier
@@ -120,6 +122,9 @@ internal sealed interface RoomStateChange {
     data class SpaceChanged(val spaceId: SpaceId) : RoomStateChange {
         override val roomId: RoomId get() = spaceId.roomId
     }
+
+    /** A `DIRECT` room's relation changed against the last commit (docs/friends/friends.md §4.2). */
+    data class RelationChanged(override val roomId: RoomId) : RoomStateChange
 }
 
 /**
@@ -232,6 +237,12 @@ internal interface RoomEventProjector {
      * events — append, fold (which judges it and writes its `authorization`), broadcast.
      */
     suspend fun publishPin(roomId: RoomId, target: MessageId, op: MarkOp): MessageId
+
+    /**
+     * Writes the local account's [value] in the DM [roomId] (docs/friends/friends.md §4.2). The broadcast reads the
+     * folded `ACTIVE` members, so a block reaches only the author's own devices: the blocked account never learns of it.
+     */
+    suspend fun publishRelation(roomId: RoomId, value: RelationValue): MessageId
 }
 
 internal class DefaultRoomEventProjector(
@@ -495,6 +506,9 @@ internal class DefaultRoomEventProjector(
     override suspend fun publishPin(roomId: RoomId, target: MessageId, op: MarkOp): MessageId =
         publishNode(roomId, MessageDraft.Pin(target, op), "Pin", mapOf("target" to target, "op" to op))
 
+    override suspend fun publishRelation(roomId: RoomId, value: RelationValue): MessageId =
+        publishEvent(roomId, RoomEventPayload.RelationSet(value), mapOf("value" to value))
+
     private suspend fun publishEvent(
         roomId: RoomId,
         event: RoomEventPayload,
@@ -614,6 +628,7 @@ internal class DefaultRoomEventProjector(
             id = payload.messageId,
             // Trusted via §2: the engine binding-checks device↔account before VERIFIED.
             authorAccountId = payload.senderAccountId,
+            createdAt = payload.createdAt,
             event = event,
             pin = payload is DagPayload.Pin,
         )
@@ -622,7 +637,9 @@ internal class DefaultRoomEventProjector(
     /**
      * Genesis: the unique `VERIFIED` empty-`prevIds` `RoomCreated` node. Self-certifying
      * `roomId`s admit exactly one per room (the engine REJECTs forged shapes), so this
-     * is a lookup, not a competition — first in canonical order wins defensively.
+     * is a lookup, not a competition — first in canonical order wins defensively. A DM may
+     * hold several (each account can mint one, docs/friends/friends.md §3.3); they differ
+     * in their author and id, which leave the members and the relation alike.
      */
     private fun resolveGenesis(order: List<MessageId>, byId: Map<MessageId, StoredMessage>): RoomGenesisInfo? {
         for (id in order) {
@@ -696,6 +713,7 @@ internal class DefaultRoomEventProjector(
                     )
                 },
                 boundaries = output.boundaries,
+                relation = output.relation,
                 space = output.space?.let { spaceCommit(roomId, it, prev?.space) },
                 pinVerdicts = pinVerdicts,
             ),
@@ -707,6 +725,9 @@ internal class DefaultRoomEventProjector(
             // lands). A space or a room claiming one that lands after boot also announces its state: the link
             // rule's inputs just changed.
             changes.add(RoomStateChange.RoomCommitted(roomId, created.roomName, created.roomType))
+            if (output.relation != null && output.relation != PairRelation.NONE && trigger != BOOT_TRIGGER) {
+                changes.add(RoomStateChange.RelationChanged(roomId))
+            }
             if (trigger != BOOT_TRIGGER) {
                 if (output.space != null) changes.add(RoomStateChange.SpaceChanged(SpaceId(roomId)))
                 if (output.space != null || created.spaceId != null) changes.add(RoomStateChange.AccessChanged(roomId))
@@ -717,6 +738,7 @@ internal class DefaultRoomEventProjector(
             if (output.space != null && controlStateChanged(prev, committedOutput)) {
                 changes.add(RoomStateChange.SpaceChanged(SpaceId(roomId)))
             }
+            if (prev.relation != output.relation) changes.add(RoomStateChange.RelationChanged(roomId))
         }
         if (pinVerdicts.isNotEmpty()) changes.add(RoomStateChange.AuthorizationChanged(roomId))
         mapMutex.withLock { lastCommits[roomId] = committedOutput }

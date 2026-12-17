@@ -56,6 +56,19 @@ CREATE TABLE room_access_boundaries (
     PRIMARY KEY (room_id, account_id, bit)
 );
 
+-- A DIRECT room's base relation (docs/friends/friends.md §4.2), one row per DM, written by the room fold's commit.
+-- Blocks are not here: a blocked account is a REMOVED member row of the DM on the blocker's devices.
+-- state is a RelationState name, mapped by the room repository (the type is internal to the orchestrator).
+CREATE TABLE room_relations (
+    room_id TEXT AS RoomId NOT NULL PRIMARY KEY,
+    state TEXT NOT NULL,
+    requester_account_id TEXT AS AccountId,
+    requested_at INTEGER AS Instant,
+    rejected_at INTEGER AS Instant,
+    cause_node_id TEXT AS MessageId,
+    FOREIGN KEY (room_id) REFERENCES rooms(room_id)
+);
+
 -- The GLOBAL control room (RoomId.GLOBAL = nil UUID) exists from the start: messages,
 -- sync rows and global membership reference it before any fold runs.
 INSERT OR IGNORE INTO rooms (room_id, space_id, type, name)
@@ -190,3 +203,13 @@ DELETE FROM room_members WHERE room_id = :roomId;
 
 CREATE INDEX rooms_space_idx ON rooms(space_id);
 CREATE INDEX room_members_account_idx ON room_members(account_id);
+
+upsertRelation:
+INSERT OR REPLACE INTO room_relations (room_id, state, requester_account_id, requested_at, rejected_at, cause_node_id)
+VALUES (:roomId, :state, :requesterAccountId, :requestedAt, :rejectedAt, :causeNodeId);
+
+deleteRelation:
+DELETE FROM room_relations WHERE room_id = :roomId;
+
+selectRelation:
+SELECT * FROM room_relations WHERE room_id = :roomId;

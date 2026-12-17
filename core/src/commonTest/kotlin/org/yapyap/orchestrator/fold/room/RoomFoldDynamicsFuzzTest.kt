@@ -19,6 +19,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
 /**
@@ -71,7 +72,13 @@ private fun genRoomWorld(seed: Int): RoomFuzzWorld {
     fun emit(author: AccountId, event: RoomEventPayload?, anc: Set<MessageId>, pin: Boolean = false): MessageId {
         val id = MessageId(Uuid.random())
         order.add(id)
-        nodes[id] = RoomFoldNode(id = id, authorAccountId = author, event = event, pin = pin)
+        nodes[id] = RoomFoldNode(
+            id = id,
+            authorAccountId = author,
+            createdAt = Instant.fromEpochMilliseconds(0),
+            event = event,
+            pin = pin
+        )
         ancestors[id] = anc
         return id
     }
@@ -486,7 +493,13 @@ private fun genAccessWorld(seed: Int): AccessFuzzWorld {
             closure.addAll(ancestors.getValue(parent))
         }
         order.add(id)
-        nodes[id] = RoomFoldNode(id = id, authorAccountId = author, event = event, pin = pin)
+        nodes[id] = RoomFoldNode(
+            id = id,
+            authorAccountId = author,
+            createdAt = Instant.fromEpochMilliseconds(0),
+            event = event,
+            pin = pin
+        )
         ancestors[id] = closure
         return id
     }
@@ -656,7 +669,13 @@ private fun genRoleWorld(seed: Int): RoleFuzzWorld {
             closure.addAll(ancestors.getValue(parent))
         }
         order.add(id)
-        nodes[id] = RoomFoldNode(id = id, authorAccountId = author, event = event, pin = false)
+        nodes[id] = RoomFoldNode(
+            id = id,
+            authorAccountId = author,
+            createdAt = Instant.fromEpochMilliseconds(0),
+            event = event,
+            pin = false
+        )
         ancestors[id] = closure
         return id
     }

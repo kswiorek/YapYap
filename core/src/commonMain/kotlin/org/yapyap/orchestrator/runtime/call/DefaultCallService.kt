@@ -633,7 +633,8 @@ internal class DefaultCallService(
             is RoomStateChange.RoomCommitted,
             is RoomStateChange.MemberRoleChanged,
             is RoomStateChange.AuthorizationChanged,
-            is RoomStateChange.SpaceChanged -> Unit
+            is RoomStateChange.SpaceChanged,
+            is RoomStateChange.RelationChanged -> Unit
         }
     }
 

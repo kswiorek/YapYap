@@ -120,6 +120,13 @@ internal class DatabaseFactory(
                     join_policyAdapter = EnumColumnAdapter(),
                     settings_cause_node_idAdapter = MessageIdAdapter,
                 ),
+                room_relationsAdapter = Room_relations.Adapter(
+                    room_idAdapter = RoomIdAdapter(),
+                    requester_account_idAdapter = AccountIdAdapter(),
+                    requested_atAdapter = InstantEpochSecondsAdapter,
+                    rejected_atAdapter = InstantEpochSecondsAdapter,
+                    cause_node_idAdapter = MessageIdAdapter,
+                ),
                 room_access_boundariesAdapter = Room_access_boundaries.Adapter(
                     room_idAdapter = RoomIdAdapter(),
                     account_idAdapter = AccountIdAdapter(),

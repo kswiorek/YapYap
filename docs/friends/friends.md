@@ -198,9 +198,11 @@ other's block is on). Unknown values read as none.
 **Concurrency** uses the existing rule of [`room events.md`](../room%20events.md) §12, "Concurrent narrowing beats
 widening", with two keys:
 
-- the pair's relation key: `FRIEND` is the only **widening**; none, `DECLINED` and `BLOCKED` are **narrowings**;
-- each account's block key: `BLOCKED` **narrows**, an unblock **widens** (none written while its author's block is on
-  is an unblock and acts on this key only).
+- the pair's relation key: `FRIEND` is the only **widening**; none, `DECLINED` and `BLOCKED` are **narrowings**, also
+  where they change nothing at their position;
+- each account's block key: `BLOCKED` **narrows** (a repeated block too), an unblock **widens** (none written while
+  its author's block is on, as the node's own ancestry shows it, is an unblock and acts on this key only, so two
+  devices unblocking at once both unblock).
 
 A widening concurrent with an applied narrowing on the same key is void; everything else applies in canonical order.
 So a withdraw racing an accept ends with no friendship, a phone accepting while the desktop blocks ends blocked, an
@@ -378,9 +380,11 @@ A new runtime service, one concern like `SpaceService`:
 - The room fold: the freeze (§3.4), the pair state machine with its two keys (§4.2), the block as a removal and the
   unblock as a restore (§4.6), each narrowing recorded through the existing fixpoint like every access key.
 - The projection seats both accounts of a `DIRECT` room as `MEMBER` (§3.3).
-- `room_relations`, one row per DM: room id, base state, acting account (the requester, or the rejecter), the
-  rejection's time, the block's author and its cause node. Written by the room projector's commit inside the same
-  `RoomFoldStore` transaction. Owner: orchestrator; writer: the room fold through the room projector. Guide §4 gains
+- `room_relations`, one row per DM: room id, base state, the requester (of the pending or the declined request), the
+  request's time, the rejection's time (kept through the rejected account's next request, for the cooldown) and the
+  cause node. A block has no column: it is the other account's `REMOVED` row with the block as its removal node.
+  Written by the room projector's commit inside the same `RoomFoldStore` transaction. Owner: orchestrator; writer: the
+  room fold through the room projector. Guide §4 gains
   the row in the same change.
 - Sync: the DM serve scope, the frontier of the visible set and no removal re-push in a DM (§4.6).
 - Friendship and the placement flags are queries over `rooms`, `room_members`, `room_relations` and `messages`, one

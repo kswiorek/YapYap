@@ -24,6 +24,8 @@ import org.yapyap.orchestrator.file.MediaPush
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.fold.global.IdentityStateChange
 import org.yapyap.orchestrator.metadata.MetadataSubject
+import org.yapyap.orchestrator.store.PairRelation
+import org.yapyap.orchestrator.store.RelationState
 import org.yapyap.orchestrator.store.Room
 import org.yapyap.orchestrator.store.RoomMember
 import org.yapyap.orchestrator.store.RoomRepository
@@ -52,6 +54,7 @@ import org.yapyap.protocol.envelopes.MediaRef
 import org.yapyap.protocol.envelopes.MetadataBounds
 import org.yapyap.protocol.envelopes.MetadataEntry
 import org.yapyap.protocol.envelopes.RecoveryRequest
+import org.yapyap.protocol.envelopes.RelationValue
 import org.yapyap.protocol.envelopes.RoomEventPayload
 import org.yapyap.protocol.envelopes.SettingEntry
 import org.yapyap.protocol.envelopes.SettingKeys
@@ -303,13 +306,14 @@ private class Harness {
     val globalProjector = FakeGlobalEventProjector()
     val router = FakeRouter()
     val seen = mutableListOf<RoomStateChange>()
+    val foldStore = RecordingRoomFoldStore(roomRepo, spaceRepo, metadataRepo, messageRepo)
     val projector = DefaultRoomEventProjector(
         pipeline = pipeline,
         dagEngine = dagEngine,
         globalEventProjector = globalProjector,
         messageRepository = messageRepo,
         roomRepository = roomRepo,
-        foldStore = RecordingRoomFoldStore(roomRepo, spaceRepo, metadataRepo, messageRepo),
+        foldStore = foldStore,
         identityReader = identityRepo,
         localIdentity = localIdentity,
         cryptoProvider = DefaultCryptoProvider(),
@@ -793,6 +797,42 @@ class DefaultRoomEventProjectorTest {
         assertTrue(h.router.sent.any { it.first == RAdmin && it.second.messageId == id })
         assertEquals(cause, (eventOf(h.messageRepo.byId.getValue(id).payload) as RoomEventPayload.MemberInvite).cause)
         assertTrue(h.seen.none { it is RoomStateChange.MemberAdded || it is RoomStateChange.MemberRemoved })
+    }
+
+    @Test
+    fun publishRelation_block_removesTheOtherAccountAndPushesOnlyToOwnDevices() = runTest {
+        val h = Harness()
+        val pair = listOf(ROwner, RMember).sortedBy { it.id }
+        val room = h.bootedRoom(pair, backgroundScope, RoomEventPayload.RoomCreated(pair, "", RoomType.DIRECT, null))
+        runCurrent()
+        h.seen.clear()
+
+        val id = h.projector.publishRelation(room, RelationValue.BLOCKED)
+
+        val row = h.roomRepo.rows.getValue(room to RMember)
+        assertEquals(RoomMemberStatus.REMOVED, row.status)
+        assertEquals(id, row.removalNodeId)
+        assertEquals(PairRelation.NONE.copy(cause = id), h.foldStore.relations[room])
+        assertTrue(h.router.sent.none { it.first == RMember })
+        assertTrue(h.seen.contains(RoomStateChange.MemberRemoved(room, RMember)))
+        assertTrue(h.seen.contains(RoomStateChange.RelationChanged(room)))
+    }
+
+    @Test
+    fun publishRelation_request_commitsTheRelationAndPushesToTheOther() = runTest {
+        val h = Harness()
+        val pair = listOf(ROwner, RMember).sortedBy { it.id }
+        val room = h.bootedRoom(pair, backgroundScope, RoomEventPayload.RoomCreated(pair, "", RoomType.DIRECT, null))
+        runCurrent()
+        assertEquals(PairRelation.NONE, h.foldStore.relations[room])
+        h.seen.clear()
+
+        val id = h.projector.publishRelation(room, RelationValue.FRIEND)
+
+        assertEquals(RelationState.REQUESTED, h.foldStore.relations[room]?.state)
+        assertEquals(ROwner, h.foldStore.relations[room]?.requester)
+        assertTrue(h.router.sent.any { it.first == RMember && it.second.messageId == id })
+        assertEquals(listOf<RoomStateChange>(RoomStateChange.RelationChanged(room)), h.seen)
     }
 
     @Test

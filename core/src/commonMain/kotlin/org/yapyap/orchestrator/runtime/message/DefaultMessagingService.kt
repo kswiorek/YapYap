@@ -189,7 +189,8 @@ internal class DefaultMessagingService(
                     is RoomStateChange.MemberAdded,
                     is RoomStateChange.MemberRemoved,
                     is RoomStateChange.MemberRoleChanged,
-                    is RoomStateChange.SpaceChanged -> Unit
+                    is RoomStateChange.SpaceChanged,
+                    is RoomStateChange.RelationChanged -> Unit
                 }
             }
         }

@@ -5,6 +5,8 @@ import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.identity.DefaultIdentityStore
 import org.yapyap.orchestrator.store.DefaultMessageRepository
 import org.yapyap.orchestrator.store.DefaultRoomRepository
+import org.yapyap.orchestrator.store.PairRelation
+import org.yapyap.orchestrator.store.RelationState
 import org.yapyap.orchestrator.store.RoomMember
 import org.yapyap.orchestrator.store.RoomSettings
 import org.yapyap.protocol.AccountId
@@ -134,7 +136,8 @@ class RoomFoldQueriesJvmTest {
             null,
             RoomSettings.STANDALONE,
             emptyList(),
-            emptyMap()
+            emptyMap(),
+            null,
         )
 
         val row = db.roomQueries.selectRoomById(room).executeAsOne()
@@ -149,9 +152,37 @@ class RoomFoldQueriesJvmTest {
             null,
             RoomSettings.STANDALONE,
             emptyList(),
-            emptyMap()
+            emptyMap(),
+            null,
         )
         assertEquals("real name", db.roomQueries.selectRoomById(room).executeAsOne().name)
+    }
+
+    @Test
+    fun commitFoldNow_directRelation_replacedThenRemoved() = runTest {
+        connection = openMemoryDatabase()
+        val db = connection!!.database
+        val rooms = DefaultRoomRepository(db)
+        val room = RoomId(Uuid.random())
+        val requester = AccountId("relation-requester")
+        val first = MessageId(Uuid.random())
+        val second = MessageId(Uuid.random())
+        fun commit(relation: PairRelation?) = rooms.commitFoldNow(
+            room, "", RoomType.DIRECT, null, RoomSettings.STANDALONE, emptyList(), emptyMap(), relation,
+        )
+
+        commit(PairRelation(RelationState.REQUESTED, requester, epochSeconds(5), null, first))
+        commit(PairRelation(RelationState.REJECTED, requester, null, epochSeconds(9), second))
+
+        val row = db.roomQueries.selectRelation(room).executeAsOne()
+        assertEquals(RelationState.REJECTED.name, row.state)
+        assertEquals(requester, row.requester_account_id)
+        assertNull(row.requested_at)
+        assertEquals(epochSeconds(9), row.rejected_at)
+        assertEquals(second, row.cause_node_id)
+
+        commit(null)
+        assertNull(db.roomQueries.selectRelation(room).executeAsOneOrNull())
     }
 
     @Test
@@ -171,7 +202,8 @@ class RoomFoldQueriesJvmTest {
             claim,
             RoomSettings.STANDALONE,
             emptyList(),
-            emptyMap()
+            emptyMap(),
+            null,
         )
 
         val row = db.roomQueries.selectRoomById(room).executeAsOne()

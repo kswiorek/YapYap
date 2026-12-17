@@ -19,6 +19,7 @@ import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
 import kotlin.time.Clock
+import kotlin.time.Instant
 
 /** One committed `room_members` row: the fold's member-at-some-point record. */
 internal data class RoomMember(
@@ -58,6 +59,36 @@ internal data class RoomSettings(
             archived = false,
             cause = null,
         )
+    }
+}
+
+/** The base relation of a `DIRECT` room's pair (docs/friends/friends.md §4.2); a block is a member row, not a state. */
+internal enum class RelationState {
+    NONE,
+    REQUESTED,
+    FRIENDS,
+
+    /** The requester's request was declined. */
+    REJECTED,
+}
+
+/** One `room_relations` row: a `DIRECT` room's base relation as the room fold committed it. */
+internal data class PairRelation(
+    val state: RelationState,
+    /** [RelationState.REQUESTED]: who asked; [RelationState.REJECTED]: whose request was declined; otherwise null. */
+    val requester: AccountId?,
+    /** While [RelationState.REQUESTED]: the request node's `createdAt`. */
+    val requestedAt: Instant?,
+    /**
+     * When the requester's last request was declined: set while [RelationState.REJECTED], and kept through that
+     * requester's next request, so the declining account can ignore one sent within the cooldown (§4.4).
+     */
+    val rejectedAt: Instant?,
+    /** The node that last changed the relation; null while nothing has. */
+    val cause: MessageId?,
+) {
+    companion object {
+        val NONE: PairRelation = PairRelation(RelationState.NONE, null, null, null, null)
     }
 }
 
@@ -277,6 +308,7 @@ internal class DefaultRoomRepository(
         settings: RoomSettings,
         members: Collection<RoomMember>,
         boundaries: Map<Pair<AccountId, AccessBit>, MessageId>,
+        relation: PairRelation?,
     ) {
         require(boundaries.keys.none { it.second == AccessBit.READ }) { "READ boundaries live on the member row" }
         val queries = database.roomQueries
@@ -314,6 +346,18 @@ internal class DefaultRoomRepository(
             queries.deleteBoundariesOfRoom(roomId)
             for ((key, nodeId) in boundaries) {
                 queries.insertBoundary(roomId, key.first, key.second.index.toLong(), nodeId)
+            }
+            if (relation == null) {
+                queries.deleteRelation(roomId)
+            } else {
+                queries.upsertRelation(
+                    roomId = roomId,
+                    state = relation.state.name,
+                    requesterAccountId = relation.requester,
+                    requestedAt = relation.requestedAt,
+                    rejectedAt = relation.rejectedAt,
+                    causeNodeId = relation.cause,
+                )
             }
         }
     }

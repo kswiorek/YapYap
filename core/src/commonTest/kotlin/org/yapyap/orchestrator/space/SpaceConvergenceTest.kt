@@ -23,6 +23,7 @@ import org.yapyap.protocol.envelopes.SettingKeys
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertTrue
+import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
 private const val SEEDS = 300
@@ -333,7 +334,7 @@ private class Simulation(private val seed: Int) {
                 order = order,
                 nodes = order.associateWith { id ->
                     val node = nodes.getValue(id)
-                    RoomFoldNode(id, node.author, node.event, pin = false)
+                    RoomFoldNode(id, node.author, Instant.fromEpochMilliseconds(0), node.event, pin = false)
                 },
                 ancestors = ancestors,
                 genesis = RoomGenesisInfo(genesisOf.getValue(room)),

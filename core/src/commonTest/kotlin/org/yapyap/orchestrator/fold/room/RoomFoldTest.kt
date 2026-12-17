@@ -24,6 +24,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
 /**
@@ -80,7 +81,13 @@ private class WorldBuilder {
     ): MessageId {
         val id = MessageId(Uuid.random())
         order.add(id)
-        nodes[id] = RoomFoldNode(id = id, authorAccountId = author, event = event, pin = pin)
+        nodes[id] = RoomFoldNode(
+            id = id,
+            authorAccountId = author,
+            createdAt = Instant.fromEpochMilliseconds(0),
+            event = event,
+            pin = pin
+        )
         prev[id] = prevIds
         return id
     }
