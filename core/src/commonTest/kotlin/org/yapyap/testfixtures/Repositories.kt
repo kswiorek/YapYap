@@ -370,6 +370,11 @@ internal class FakeMessageRepository : MessageRepository {
     override suspend fun hasMessages(roomId: RoomId): Boolean =
         byId.values.any { it.payload.roomId == roomId }
 
+    override suspend fun hasVerifiedGenesis(roomId: RoomId): Boolean = byId.values.any {
+        it.payload.roomId == roomId && it.payload is DagPayload.RoomEvent && it.payload.prevIds.isEmpty() &&
+                it.verificationState == VerificationState.VERIFIED
+    }
+
     override suspend fun findFoldableInRoom(roomId: RoomId): List<StoredMessage> =
         // Mirror selectFoldableInRoom: VERIFIED ∧ stored flag, all payload types.
         byId.values.filter {

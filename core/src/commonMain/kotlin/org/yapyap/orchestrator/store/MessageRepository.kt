@@ -217,6 +217,9 @@ internal interface MessageRepository {
     /** True if the room holds any message at all (genesis/empty-room checks). */
     suspend fun hasMessages(roomId: RoomId): Boolean
 
+    /** True if the room holds a `VERIFIED` genesis (a `DIRECT` room may hold several, docs/friends/friends.md §3.3). */
+    suspend fun hasVerifiedGenesis(roomId: RoomId): Boolean
+
     suspend fun updateOrphanedFlag(messageId: MessageId, isOrphaned: Boolean)
 
     /** Mark a stored message's ancestry transitively complete/incomplete (recomputes a mark's group). */
@@ -611,6 +614,11 @@ internal class DefaultMessageRepository(
     override suspend fun hasMessages(roomId: RoomId): Boolean =
         withContext(dbDispatcher) {
             queries.selectHasMessagesInRoom(roomId).executeAsOne()
+        }
+
+    override suspend fun hasVerifiedGenesis(roomId: RoomId): Boolean =
+        withContext(dbDispatcher) {
+            queries.selectHasVerifiedGenesisInRoom(roomId).executeAsOne()
         }
 
     override suspend fun findFoldableInRoom(roomId: RoomId): List<StoredMessage> =

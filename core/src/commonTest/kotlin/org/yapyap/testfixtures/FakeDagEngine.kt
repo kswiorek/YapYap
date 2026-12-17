@@ -8,6 +8,7 @@ import org.yapyap.orchestrator.dag.IngestResult
 import org.yapyap.orchestrator.dag.MessageDraft
 import org.yapyap.orchestrator.dag.RoomCreatedDraft
 import org.yapyap.orchestrator.dag.VerificationStateChange
+import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
@@ -25,6 +26,7 @@ internal class FakeDagEngine : DagEngine {
     override suspend fun append(roomId: RoomId, draft: MessageDraft): DagPayload = error("not used")
 
     override suspend fun createRoom(draft: RoomCreatedDraft): DagPayload.RoomEvent = error("not used")
+    override suspend fun ensureDirectGenesis(other: AccountId): DagPayload.RoomEvent? = error("not used")
     override suspend fun appendJoin(roomId: RoomId, parents: List<MessageId>): DagPayload.RoomEvent = error("not used")
     override suspend fun ingest(payload: DagPayload): IngestResult? = error("not used")
 

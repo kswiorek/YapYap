@@ -523,6 +523,16 @@ SELECT EXISTS(SELECT 1 FROM messages WHERE room_id = ? AND verification_state = 
 selectHasMessagesInRoom:
 SELECT EXISTS(SELECT 1 FROM messages WHERE room_id = ?);
 
+-- A VERIFIED parentless room event: only a genesis can be one (the engine rejects every other parentless node).
+selectHasVerifiedGenesisInRoom:
+SELECT EXISTS(
+    SELECT 1 FROM messages m
+    WHERE m.room_id = ?
+      AND m.payload_type = 'ROOM_EVENT'
+      AND m.verification_state = 'VERIFIED'
+      AND NOT EXISTS (SELECT 1 FROM message_parents mp WHERE mp.message_id = m.message_id)
+);
+
 selectAllMessagesInRoom:
 SELECT * FROM messages
 WHERE room_id = ?

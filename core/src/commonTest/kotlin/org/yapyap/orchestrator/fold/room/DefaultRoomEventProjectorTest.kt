@@ -265,6 +265,8 @@ private class StoringDagEngine(private val messages: FakeMessageRepository) : Da
         return payload
     }
 
+    override suspend fun ensureDirectGenesis(other: AccountId): DagPayload.RoomEvent? = error("not used")
+
     override suspend fun createRoom(draft: RoomCreatedDraft): DagPayload.RoomEvent {
         val event = RoomEventPayload.RoomCreated(
             draft.memberAccountIds.toList(), draft.roomName, draft.roomType, draft.spaceId,

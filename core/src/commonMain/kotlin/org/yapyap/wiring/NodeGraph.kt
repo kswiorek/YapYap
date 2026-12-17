@@ -31,6 +31,7 @@ import org.yapyap.orchestrator.boot.BootConfig
 import org.yapyap.orchestrator.boot.Node
 import org.yapyap.orchestrator.boot.ResetRequest
 import org.yapyap.orchestrator.dag.DefaultDagEngine
+import org.yapyap.orchestrator.dag.DefaultDirectRooms
 import org.yapyap.orchestrator.file.DefaultFileDescriptorStore
 import org.yapyap.orchestrator.file.DefaultFilePlaintextSource
 import org.yapyap.orchestrator.file.DefaultFilePullCoordinator
@@ -298,10 +299,14 @@ internal class NodeGraph(
     // History, folds and sync
     // Rewrites the projection of stored messages written by older projection code (docs/message-storage.md §4).
     private val messageReprojector = MessageReprojector(messageRepository)
+
+    // Which room ids are DMs, and whose (docs/friends/friends.md §3.2).
+    private val directRooms = DefaultDirectRooms(identityStore, crypto)
     private val dagEngine = DefaultDagEngine(
         messageRepository = messageRepository,
         causalHoldRepository = causalHoldRepository,
         roomRepository = roomRepository,
+        directRooms = directRooms,
         identityReader = identityStore,
         localIdentity = localIdentity,
         signatureProvider = signatureProvider,

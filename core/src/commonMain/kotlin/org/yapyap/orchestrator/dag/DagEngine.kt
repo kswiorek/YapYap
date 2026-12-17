@@ -1,6 +1,7 @@
 package org.yapyap.orchestrator.dag
 
 import kotlinx.coroutines.flow.Flow
+import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
@@ -29,10 +30,23 @@ internal interface DagEngine {
      * unrepresentable), ensures the rooms row for the messages FK, signs, and
      * stores the node VERIFIED + ancestry-complete.
      *
+     * Never a `DIRECT` room: those come only through [ensureDirectGenesis].
+     *
      * @throws DagException.RoomAlreadyExists if the derived room already holds messages.
      * @throws DagException.LocalDeviceUnconfirmed while the local device is provisional.
      */
     suspend fun createRoom(draft: RoomCreatedDraft): DagPayload.RoomEvent
+
+    /**
+     * The `DIRECT` genesis path (docs/friends/friends.md §3.3): when this device holds no `VERIFIED` genesis of the
+     * local account's DM with [other], mints one (the pair as members, no name, settings or owner), stores it
+     * VERIFIED + ancestry-complete and returns it; otherwise returns null. A DM may get several geneses, one per device
+     * that wrote first, and the next node merges them. The caller folds and sends a minted genesis with its write.
+     *
+     * @throws IllegalArgumentException when [other] is the local account.
+     * @throws DagException.LocalDeviceUnconfirmed while the local device is provisional.
+     */
+    suspend fun ensureDirectGenesis(other: AccountId): DagPayload.RoomEvent?
 
     /**
      * Appends this account's `MemberJoin` to [roomId] with [parents] as its `prevIds`, which this device

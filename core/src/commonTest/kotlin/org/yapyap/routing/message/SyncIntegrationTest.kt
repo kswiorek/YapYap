@@ -46,6 +46,7 @@ import org.yapyap.testfixtures.FakeLocalConfirmation
 import org.yapyap.testfixtures.FakeMessageRepository
 import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.FakeSignatureProvider
+import org.yapyap.testfixtures.NoDirectRooms
 import org.yapyap.testfixtures.NoopMessageCarrier
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.Test
@@ -90,6 +91,7 @@ class SyncIntegrationTest {
         messageRepository = localMessageRepo,
         causalHoldRepository = localCausalHold,
         roomRepository = localRoomRepo,
+        directRooms = NoDirectRooms,
         identityReader = FakeLocalConfirmation(),
         localIdentity = localIdentity,
         signatureProvider = FakeSignatureProvider(),

@@ -62,6 +62,7 @@ import org.yapyap.testfixtures.FakeMetadataRepository
 import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.InMemoryIdentityStore
 import org.yapyap.testfixtures.InMemoryKeyStore
+import org.yapyap.testfixtures.NoDirectRooms
 import org.yapyap.testfixtures.NoopMessageCarrier
 import org.yapyap.testfixtures.RecordingOutgoingAttachments
 import org.yapyap.testfixtures.TestIdentityStack
@@ -319,6 +320,7 @@ private class Harness(
         messageRepository = messageRepo,
         causalHoldRepository = FakeCausalHoldRepository(messageRepo),
         roomRepository = roomRepo,
+        directRooms = NoDirectRooms,
         identityReader = identityReader,
         localIdentity = identities,
         signatureProvider = signer,

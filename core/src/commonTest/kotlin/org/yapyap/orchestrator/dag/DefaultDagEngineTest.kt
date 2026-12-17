@@ -28,6 +28,7 @@ import org.yapyap.testfixtures.FakeRejectingSignatureProvider
 import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.FakeSignatureProvider
 import org.yapyap.testfixtures.FakeUnknownAuthorSignatureProvider
+import org.yapyap.testfixtures.NoDirectRooms
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -77,6 +78,7 @@ class DefaultDagEngineTest {
             messageRepository = messageRepo,
             causalHoldRepository = causalHoldRepo,
             roomRepository = roomRepo,
+            directRooms = NoDirectRooms,
             identityReader = confirmation,
             localIdentity = identityResolver,
             signatureProvider = signatureProvider,
@@ -435,6 +437,7 @@ class DefaultDagEngineTest {
             messageRepository = messageRepo,
             causalHoldRepository = causalHoldRepo,
             roomRepository = roomRepo,
+            directRooms = NoDirectRooms,
             identityReader = FakeLocalConfirmation(),
             localIdentity = identityResolver,
             signatureProvider = FakeRejectingSignatureProvider(),
@@ -478,6 +481,7 @@ class DefaultDagEngineTest {
             messageRepository = messageRepo,
             causalHoldRepository = causalHoldRepo,
             roomRepository = roomRepo,
+            directRooms = NoDirectRooms,
             identityReader = FakeLocalConfirmation(),
             localIdentity = identityResolver,
             signatureProvider = recording,
@@ -513,6 +517,7 @@ class DefaultDagEngineTest {
             messageRepository = messageRepo,
             causalHoldRepository = causalHoldRepo,
             roomRepository = roomRepo,
+            directRooms = NoDirectRooms,
             identityReader = FakeLocalConfirmation(),
             localIdentity = identityResolver,
             signatureProvider = recording,
@@ -581,6 +586,7 @@ class DefaultDagEngineTest {
             messageRepository = messageRepo,
             causalHoldRepository = causalHoldRepo,
             roomRepository = roomRepo,
+            directRooms = NoDirectRooms,
             identityReader = FakeLocalConfirmation(),
             localIdentity = identityResolver,
             signatureProvider = FakeUnknownAuthorSignatureProvider(),
@@ -712,6 +718,7 @@ class DefaultDagEngineTest {
         messageRepository = messageRepo,
         causalHoldRepository = causalHoldRepo,
         roomRepository = roomRepo,
+        directRooms = NoDirectRooms,
         identityReader = FakeLocalConfirmation(),
         localIdentity = identityResolver,
         signatureProvider = signatureProvider,
@@ -962,6 +969,7 @@ class DefaultDagEngineTest {
             messageRepository = messageRepo,
             causalHoldRepository = causalHoldRepo,
             roomRepository = roomRepo,
+            directRooms = NoDirectRooms,
             identityReader = FakeLocalConfirmation(),
             localIdentity = identityResolver,
             signatureProvider = FakeUnknownAuthorSignatureProvider(),

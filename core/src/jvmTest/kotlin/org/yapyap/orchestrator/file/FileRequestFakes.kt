@@ -169,6 +169,7 @@ internal class FakeMessageRepository : MessageRepository {
         error("not used")
     override suspend fun findFoldableInRoom(roomId: RoomId): List<StoredMessage> = error("not used")
     override suspend fun hasMessages(roomId: RoomId): Boolean = error("not used")
+    override suspend fun hasVerifiedGenesis(roomId: RoomId): Boolean = error("not used")
     override suspend fun updateOrphanedFlag(messageId: MessageId, isOrphaned: Boolean) = error("not used")
     override suspend fun updateAncestryComplete(messageId: MessageId, complete: Boolean) = error("not used")
     override suspend fun updateVerificationState(

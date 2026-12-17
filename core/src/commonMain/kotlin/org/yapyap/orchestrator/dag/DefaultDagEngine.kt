@@ -18,6 +18,7 @@ import org.yapyap.orchestrator.store.Gap
 import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.orchestrator.store.StoredMessage
+import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MAX_WIRE_ID_LIST
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
@@ -48,6 +49,7 @@ internal class DefaultDagEngine(
     private val messageRepository: MessageRepository,
     private val causalHoldRepository: CausalHoldRepository,
     private val roomRepository: RoomRepository,
+    private val directRooms: DirectRooms,
     private val identityReader: IdentityReader,
     private val localIdentity: LocalIdentity,
     private val signatureProvider: SignatureProvider,
@@ -211,6 +213,7 @@ internal class DefaultDagEngine(
     }
 
     override suspend fun createRoom(draft: RoomCreatedDraft): DagPayload.RoomEvent = mutex.withLock {
+        require(draft.roomType != RoomType.DIRECT) { "a DIRECT room is created only through ensureDirectGenesis" }
         requireLocalDeviceConfirmed()
         val senderAccountId = localIdentity.getLocalAccountId()
         val authorDeviceId = localIdentity.getLocalDeviceId()
@@ -272,6 +275,40 @@ internal class DefaultDagEngine(
                 fields = mapOf("messageId" to messageId, "roomId" to roomId),
             )
         }
+        payload
+    }
+
+    override suspend fun ensureDirectGenesis(other: AccountId): DagPayload.RoomEvent? = mutex.withLock {
+        requireLocalDeviceConfirmed()
+        val local = localIdentity.getLocalAccountId()
+        require(other != local) { "a DIRECT room needs two distinct accounts" }
+        val roomId = RoomIds.directRoomId(cryptoProvider, local, other)
+        if (messageRepository.hasVerifiedGenesis(roomId)) return@withLock null
+        val event = RoomEventPayload.RoomCreated(
+            initialMemberIds = listOf(local, other).sortedBy { it.id },
+            roomName = "",
+            roomType = RoomType.DIRECT,
+            spaceId = null,
+        )
+        val unsigned = DagPayload.RoomEvent(
+            messageId = MessageId(Uuid.random()),
+            roomId = roomId,
+            senderAccountId = local,
+            authorDeviceId = localIdentity.getLocalDeviceId(),
+            prevIds = emptyList(),
+            createdAt = clock.now(),
+            eventBytes = event.encode(),
+        )
+        val payload = unsigned.withSignature(signatureProvider.sign(unsigned.encodeForAuthorSigning()))
+        // A provisional UNKNOWN row (orphans held before any genesis) keeps its type until the fold commits.
+        roomRepository.ensureRoomExists(roomId, RoomType.DIRECT, "")
+        messageRepository.insert(payload, isOrphaned = false, ancestryComplete = true, VerificationState.VERIFIED)
+        AppLog.debug(
+            component = LogComponent.DAG,
+            event = LogEvent.MESSAGE_APPENDED,
+            message = "Direct room genesis appended",
+            fields = mapOf("messageId" to payload.messageId, "roomId" to roomId),
+        )
         payload
     }
 
@@ -439,14 +476,21 @@ internal class DefaultDagEngine(
     }
 
     /**
-     * Message-local structural rules (§3): a node the room fold may read but this version cannot
+     * Message-local structural rules (§3): a node in a `DIRECT` room by an account outside its pair is
+     * `REJECTED` first (docs/friends/friends.md §3.5); a node the room fold may read but this version cannot
      * is `UNSUPPORTED` (docs/spaces/spaces.md §C.10) — before any other rule, since a genesis of a
      * newer kind cannot be judged either; only `RoomCreated` may claim genesis position, a known
-     * kind's bytes must decode, and its `roomId` must match the self-certifying derivation. A
-     * non-genesis `RoomCreated` fails the derivation check on its own — no extra rule. Returns
+     * kind's bytes must decode, and its `roomId` must match the self-certifying derivation (the pair's, for a
+     * `DIRECT` genesis). A non-genesis `RoomCreated` fails the genesis-hash derivation on its own; a `DIRECT` one is
+     * refused by its shape check. Returns
      * `REJECTED` (final), `UNSUPPORTED` (final once authorship holds), or null when authorship decides.
      */
     private suspend fun structuralCheck(payload: DagPayload): VerificationState? {
+        // A DM's membership is fixed by its id: a node by anyone outside the pair is a forgery of any kind
+        // (docs/friends/friends.md §3.5), judged from the header and the pair directory alone.
+        directRooms.pairOf(payload.roomId)?.let { pair ->
+            if (payload.senderAccountId !in pair) return VerificationState.REJECTED
+        }
         if (payload is DagPayload.Opaque && payload.foldRelevant) return VerificationState.UNSUPPORTED
         if (payload !is DagPayload.RoomEvent) {
             return if (payload.prevIds.isEmpty()) VerificationState.REJECTED else null
@@ -460,10 +504,33 @@ internal class DefaultDagEngine(
         if (event !is RoomEventPayload.RoomCreated && payload.prevIds.isEmpty()) {
             return VerificationState.REJECTED
         }
-        if (event is RoomEventPayload.RoomCreated && RoomIds.derive(cryptoProvider, payload) != payload.roomId) {
-            return VerificationState.REJECTED
+        if (event is RoomEventPayload.RoomCreated) {
+            val derivationHolds = if (event.roomType == RoomType.DIRECT) {
+                isValidDirectGenesis(payload, event)
+            } else {
+                RoomIds.derive(cryptoProvider, payload) == payload.roomId
+            }
+            if (!derivationHolds) return VerificationState.REJECTED
         }
         return null
+    }
+
+    /**
+     * A `DIRECT` genesis (docs/friends/friends.md §3.3): no parents, exactly two distinct members, its author among them, no space,
+     * owner, settings or bans, and the pair's own id. Its id comes from the pair, not from the genesis bytes.
+     */
+    private suspend fun isValidDirectGenesis(
+        payload: DagPayload.RoomEvent,
+        event: RoomEventPayload.RoomCreated
+    ): Boolean {
+        if (payload.prevIds.isNotEmpty()) return false
+        val members = event.initialMemberIds
+        if (members.size != 2 || members[0] == members[1]) return false
+        if (payload.senderAccountId !in members) return false
+        if (event.spaceId != null || event.owner != null || event.settings.isNotEmpty() || event.bans.isNotEmpty()) {
+            return false
+        }
+        return RoomIds.directRoomId(cryptoProvider, members[0], members[1]) == payload.roomId
     }
 
     override suspend fun reverifyPendingFor(deviceId: PeerId): List<VerificationStateChange> {
