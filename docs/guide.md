@@ -458,8 +458,9 @@ Not done yet:
   viewer (focus, full view, pop-out window), encoder tuning (stream quality, the GPU's codec, upload budget) and voice
   activity ([`av/plan.md`](av/plan.md) 3.14–3.17; their two-node checks by hand are left). Mobile
   media is not built yet, so the mobile call UI is knowingly inert until it is.
-- Friends and DMs: designed in [`friends.md`](friends.md) (frozen `DIRECT` rooms, per-account relation states in the
-  canonical DM, read-side room placement into Main / Others / Blocked); not built yet.
+- Friends and DMs: designed in [`friends.md`](friends.md) (one frozen `DIRECT` room per account pair with a
+  pair-derived id, per-account relation states inside it, read-side room placement into Main / Others / Blocked); not
+  built yet.
 - Mobile: push and background behavior, network monitoring on Android/iOS.
 - `file/design.md` rewritten on seals and hops ([`envelope-redesign.md`](envelope-redesign.md) is the
   newer decision where they differ).
