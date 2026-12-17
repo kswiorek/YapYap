@@ -557,6 +557,35 @@ internal sealed interface DagPayload : MessagePayload {
                 return writer.toByteArray()
             }
 
+            val DIRECT_ROOM_ID_DOMAIN: ByteArray =
+                "YapYapDirectRoomV1".encodeToByteArray()
+
+            /**
+             * The canonical input of a `DIRECT` room's id (docs/friends/friends.md §3.1), hashed by the DAG's room-id
+             * derivation: the domain, then the two account ids (u16 length + UTF-8), the lower first by their
+             * unsigned bytes, so both accounts derive the same id. The domain differs from [ROOM_ID_DOMAIN], so a
+             * pair-derived id never collides with a genesis-derived one.
+             */
+            fun directDerivationBytes(a: AccountId, b: AccountId): ByteArray {
+                val first = a.id.encodeToByteArray()
+                val second = b.id.encodeToByteArray()
+                require(!first.contentEquals(second)) { "a DIRECT room needs two distinct accounts" }
+                val (lower, higher) = if (compareUnsigned(first, second) < 0) a to b else b to a
+                val writer = ByteWriter(DIRECT_ROOM_ID_DOMAIN.size + 4 + first.size + second.size)
+                writer.writeBytes(DIRECT_ROOM_ID_DOMAIN)
+                writer.writeString(lower.id)
+                writer.writeString(higher.id)
+                return writer.toByteArray()
+            }
+
+            private fun compareUnsigned(x: ByteArray, y: ByteArray): Int {
+                for (i in 0 until minOf(x.size, y.size)) {
+                    val diff = (x[i].toInt() and 0xFF) - (y[i].toInt() and 0xFF)
+                    if (diff != 0) return diff
+                }
+                return x.size - y.size
+            }
+
             internal fun decode(frame: DagFrame): DagPayload {
                 if (!readsBodyVersion(frame.bodyVersion)) return Opaque.decode(frame)
                 val eventBytes = readEventBody(frame)

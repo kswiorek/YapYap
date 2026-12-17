@@ -1,7 +1,16 @@
 package org.yapyap.orchestrator.identity
 
-import org.yapyap.protocol.*
-import org.yapyap.protocol.identity.*
+import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.AccountRole
+import org.yapyap.protocol.DeviceType
+import org.yapyap.protocol.IdentityStatus
+import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.TorEndpoint
+import org.yapyap.protocol.identity.AccountIdentity
+import org.yapyap.protocol.identity.DeviceIdentity
+import org.yapyap.protocol.identity.EncryptionPublicKey
+import org.yapyap.protocol.identity.SignedPreKey
+import org.yapyap.protocol.identity.SigningPublicKey
 
 /** Read side of the `accounts`/`devices` tables for orchestrator services. */
 internal interface IdentityReader {
@@ -44,6 +53,9 @@ internal interface IdentityReader {
      * roster source.
      */
     suspend fun getAllAccounts(): List<Account>
+
+    /** Every account id with a row, any status: the cheap read behind the DM pair directory. */
+    suspend fun getAllAccountIds(): Set<AccountId>
     suspend fun getActiveSignedPreKeyForDevice(deviceId: PeerId): SignedPreKey?
 }
 

@@ -174,6 +174,8 @@ private class RoomFoldWalk(
                 is RoomEventPayload.RoleAssign -> onRoleAssign(node, event)
                 is RoomEventPayload.RoleUnassign -> onRoleUnassign(node, event)
                 is RoomEventPayload.RoleDeleted -> onRoleDeleted(node, event)
+                // TODO: [Friends F3] the pair state machine of a DIRECT room (docs/friends/friends.md §4.2).
+                is RoomEventPayload.RelationSet -> Unit
                 is RoomEventPayload.Unknown ->
                     error("fold invariant violated: an unknown event is UNSUPPORTED, never in the fold set")
             }

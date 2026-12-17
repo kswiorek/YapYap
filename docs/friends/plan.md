@@ -36,9 +36,12 @@ room list where "close DM" will go).
 
 **`orchestrator/dag/DirectRooms.kt`** (interface + `DefaultDirectRooms`)
 
-- `pairOf(roomId): Pair<AccountId, AccountId>?`, `roomOf(other): RoomId` for the local account.
-- Rebuilt from `IdentityReader` when the account set changes (collects its own input in `start()`); removed accounts
-  kept. Wired in `NodeGraph`.
+- `pairOf(roomId): DirectPair?` (`DirectPair` in `DagTypes.kt`). The local account's DM id needs no directory:
+  callers use `RoomIds.directRoomId` directly.
+- Each lookup reads the account ids (`IdentityReader.getAllAccountIds`, one small query) and hashes the pairs of any
+  new account, so a freshly folded account counts at once and no change flow is needed (the global projector is built
+  after the engine). Removed accounts keep their rows, so their pairs stay; a deleted stand-in's pairs go. Wired in
+  `NodeGraph` in F2, with its first user.
 
 **Tests**
 
