@@ -22,8 +22,8 @@ import kotlin.test.assertIs
 class SponsorControllerTest {
     private val newcomer = byteArrayOf(1, 2, 3)
     private val device = byteArrayOf(4, 5, 6)
-    private val newcomerCode = Base64Encoder.encode(newcomer)
-    private val deviceCode = Base64Encoder.encode(device)
+    private val newcomerCode = InviteCodec.encode(newcomer)
+    private val deviceCode = InviteCodec.encode(device)
 
     /** Answers by invite: [newcomer] is a new account, anything else a desktop device. A [gate] holds the answer back. */
     private class FakeOnboarding : OnboardingService {

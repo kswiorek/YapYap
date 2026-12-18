@@ -72,7 +72,7 @@ import org.yapyap.gui.platform.pickImage
 import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.prefs.LocalUiPreferences
 import org.yapyap.gui.screens.friends.FriendsHome
-import org.yapyap.gui.screens.setup.Base64Encoder
+import org.yapyap.gui.screens.setup.InviteCodec
 import org.yapyap.gui.screens.setup.NewcomerStatusBanner
 import org.yapyap.gui.screens.setup.copyToClipboard
 import org.yapyap.gui.session.IncomingShare
@@ -1140,7 +1140,7 @@ private fun ShellContent(
         val inviteBytes = pendingInvite
         if (showInvite && inviteBytes != null) {
             PendingInviteOverlay(
-                inviteCode = remember(inviteBytes) { Base64Encoder.encode(inviteBytes) },
+                inviteCode = remember(inviteBytes) { InviteCodec.encode(inviteBytes) },
                 newcomerState = newcomerState,
                 addressPublished = transportStatus == LocalTransportStatus.Online,
                 onCancelOnboarding = { dialog = ShellDialog.ConfirmCancelOnboarding },
