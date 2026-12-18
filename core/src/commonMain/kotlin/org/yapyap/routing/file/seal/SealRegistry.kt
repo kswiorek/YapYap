@@ -591,6 +591,6 @@ internal class SealRegistry(
     }
 
     private suspend fun peerDevices(target: AccountId): List<PeerId> =
-        ctx.devices.inAudience(ctx.devices.getAllPeerDevicesForAccount(target), Audience.USERS)
+        ctx.devices.getAllPeerDevicesForAccount(target, Audience.USERS)
             .filter { it != ctx.localDeviceId }
 }

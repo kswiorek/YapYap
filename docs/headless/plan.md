@@ -75,8 +75,8 @@ are built unconditionally; `java-keyring` needs a desktop Secret Service; relays
   fail fast through their existing failure paths (a relay never starts either: it has no rooms and no runtime).
 - **Wiring:** `NodeGraph` picks the direct path by mode. In `HEADLESS_RELAY` it builds `NoWebRtcTransport` and neither
   `platform.mediaNative(...)` nor `DefaultMedia`; `media.stop()` in `stop()` follows. The choice lives next to
-  `torBackend`/`webRtcBackend` in `TransportBackends.kt`. `Platform.mediaNative` stays as it is (it is simply never
-  called in relay mode).
+  `torBackend` in `TransportBackends.kt` (`webRtcTransport`, given the node's media or none). `Platform.mediaNative`
+  is simply never called in relay mode.
 - **Peers leave relays out** of `webRtcLinkKeeper.targets` (device role `RELAY`, §5), so they never spend Tor
   signaling round trips on offers a relay would drop.
 
@@ -274,7 +274,8 @@ Each phase is its own commit with tests per the testing standards; docs in the s
   terminal QR printed (UTF-8 forced, the QR showed `?` without it), `status` and `stop` over the socket; about 196 MB
   in the container shortly after start. Image 236 MB, of which the jars are 107 MB (Tor's natives for every platform,
   62 MB, are the largest; trimming them to the image's architecture is a follow-up). The relay pledge keeps the
-  desktop default until the owner picks the value.
+  desktop default until the owner picks the value. The add-on's `version` in `config.yaml` and the image tag
+  in its `Dockerfile` are bumped by hand with each release tag (Home Assistant details are still to settle).
 - [x] **H7 — `SetDeviceServices` with `IceServer` and `Unknown`.** Wire type and codec round trips, fold and commit,
   `device_services` and its migration, `IceServerSource` into the WebRTC backend, the GUI registration and provider
   list, the relay's `DeviceServicesPublisher` (§9.1–9.2). Tests: the fold's trust rules (author is subject, last wins,
@@ -290,7 +291,9 @@ Each phase is its own commit with tests per the testing standards; docs in the s
     - The offered server is three plain `USER` settings (`[Services]` `iceServerUrls`, `iceServerUsername`,
       `iceServerCredential`, the last a secret field), not a `[deviceServices]` config section and a separate
       runtime service: the GUI's advanced settings render them like any other setting, and a relay sets them in
-      its `userSettings.toml`, so both register the same way. One server per device; the wire carries a list.
+      its `userSettings.toml`, so both register the same way. One server per device; the wire carries a list,
+      one service per kind (a list naming a kind twice is malformed). The settings are checked with the config
+      (`OrchestratorConfig.offeredServices`), so a server the wire would refuse is refused as a setting.
     - `DeviceServicesPublisher` runs in every mode from `NodeGraph.start`, on the setting's changes and on every
       identity change (so it publishes once the device is confirmed, and retries a refused publish), not only at
       boot. The network's providers show in the advanced settings from `DeviceView.offeredIceServerUrls`.

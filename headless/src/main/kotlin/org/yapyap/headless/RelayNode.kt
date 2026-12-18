@@ -29,20 +29,20 @@ internal class RelayNode(
     suspend fun start() = lock.withLock { startLocked() }
 
     /** Answers one control verb ([ControlVerb.word]). */
-    suspend fun handle(command: String): String = when (command) {
-        ControlVerb.INVITE.word -> inviteText()
-        ControlVerb.STATUS.word -> statusText()
-        ControlVerb.STOP.word -> {
+    suspend fun handle(command: String): String = when (ControlVerb.of(command)) {
+        ControlVerb.INVITE -> inviteText()
+        ControlVerb.STATUS -> statusText()
+        ControlVerb.STOP -> {
             onStop()
             "Stopping.\n"
         }
 
-        ControlVerb.RESET.word -> lock.withLock {
+        ControlVerb.RESET -> lock.withLock {
             resetLocked()
             "Reset done. ${inviteText()}"
         }
 
-        else -> "error: unknown command '$command'\n"
+        null -> "error: unknown command '$command'\n"
     }
 
     /**
@@ -68,7 +68,7 @@ internal class RelayNode(
     /** Forgets the invite once onboarding is over. */
     suspend fun followOnboarding() {
         orchestrator.onboardingState.collect { state ->
-            if (state == OnboardingState.COMPLETE || state == OnboardingState.TIMED_OUT) invite = null
+            if (state == OnboardingState.COMPLETE || state == OnboardingState.TIMED_OUT) lock.withLock { invite = null }
         }
     }
 

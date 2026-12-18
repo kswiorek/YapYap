@@ -104,6 +104,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
+import org.yapyap.routing.router.DeviceRole
 
 /**
  * Pure-Kotlin contract tests for [org.yapyap.orchestrator.runtime.message.DefaultMessagingService] backed by fake in-memory repos.
@@ -2781,9 +2782,9 @@ private class FakeIdentityResolver(
     override suspend fun getLocalAccountId(): AccountId = localAccountId
     override suspend fun resolvePeerIdentity(deviceId: PeerId): DeviceIdentity = error("not used")
     override suspend fun resolveTorEndpointForDevice(deviceId: PeerId): TorEndpoint? = error("not used")
-    override suspend fun getAllPeerDevicesForAccount(accountId: AccountId): List<PeerId> = error("not used")
+    override suspend fun getAllPeerDevicesForAccount(accountId: AccountId, audience: Audience): List<PeerId> = error("not used")
     fun getAllPeers(): List<PeerId> = error("not used")
-    override suspend fun getRelayDeviceIds(): Set<PeerId> = emptySet()
+    override suspend fun getDeviceRole(deviceId: PeerId): DeviceRole = DeviceRole.USER
 
     override suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId? = error("not used")
     override suspend fun upsertPeerTorEndpoint(deviceId: PeerId, torEndpoint: TorEndpoint) = error("not used")
@@ -2795,11 +2796,11 @@ private class FakeIdentityResolver(
 
     override suspend fun findLocalSignedPreKey(id: SignedPreKeyId): LocalSignedPreKey? = error("not used")
 
-    override suspend fun getAllActiveDeviceIds(): List<PeerId> =
+    override suspend fun getAllActiveDeviceIds(audience: Audience): List<PeerId> =
         getAllPeers().filter { getDeviceStatus(it) != IdentityStatus.BANNED }
 
-    override suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>): List<PeerId> =
-        accountIds.flatMap { getAllPeerDevicesForAccount(it) }
+    override suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>, audience: Audience): List<PeerId> =
+        accountIds.flatMap { getAllPeerDevicesForAccount(it, audience) }
 
 
     override suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint? = resolveTorEndpointForDevice(deviceId)

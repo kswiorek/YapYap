@@ -86,6 +86,7 @@ import org.yapyap.transport.tor.transport.TorTransport
 import org.yapyap.transport.webrtc.RecordingWebRtcTransport
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
+import org.yapyap.routing.router.Audience
 
 /**
  * Self-contained doubles for file/routing jvmTests on the sealed-seal engine. They depend
@@ -123,18 +124,18 @@ internal open class JvmRouterIdentity(
     override suspend fun getLocalAccountId(): AccountId =
         peersByAccount.entries.firstOrNull { localPeer in it.value }?.key ?: AccountId("jvm-local-account")
 
-    override suspend fun getRelayDeviceIds(): Set<PeerId> = emptySet()
+    override suspend fun getDeviceRole(deviceId: PeerId): DeviceRole = DeviceRole.USER
 
     override suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId? =
         peersByAccount.entries.firstOrNull { deviceId in it.value }?.key
 
-    override suspend fun getAllPeerDevicesForAccount(accountId: AccountId): List<PeerId> =
+    override suspend fun getAllPeerDevicesForAccount(accountId: AccountId, audience: Audience): List<PeerId> =
         peersByAccount[accountId].orEmpty()
 
-    override suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>): List<PeerId> =
-        accountIds.flatMap { getAllPeerDevicesForAccount(it) }
+    override suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>, audience: Audience): List<PeerId> =
+        accountIds.flatMap { getAllPeerDevicesForAccount(it, audience) }
 
-    override suspend fun getAllActiveDeviceIds(): List<PeerId> =
+    override suspend fun getAllActiveDeviceIds(audience: Audience): List<PeerId> =
         (peersByAccount.values.flatten() + localPeer).distinct()
             .filter { getDeviceStatus(it) != IdentityStatus.BANNED }
 

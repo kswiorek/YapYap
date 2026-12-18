@@ -513,6 +513,8 @@ internal sealed interface GlobalEventPayload {
 
         init {
             require(services.size <= DeviceService.MAX_SERVICES) { "at most ${DeviceService.MAX_SERVICES} services" }
+            // A device holds one service per kind (device_services is keyed by it), so a list naming a kind twice is malformed.
+            require(services.distinctBy { it.kindWire }.size == services.size) { "a device service kind appears twice" }
         }
 
         override fun encode(): ByteArray {

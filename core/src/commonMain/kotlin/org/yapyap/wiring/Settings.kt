@@ -1,6 +1,5 @@
 package org.yapyap.wiring
 
-import org.yapyap.protocol.envelopes.DeviceService
 
 // ---------------------------------------------------------------------------
 // The fields. This is the single place a setting is defined.
@@ -115,9 +114,7 @@ internal val FIELDS: List<Field> = listOf(
         source = FieldSource.USER,
         readValue = { it.orchestrator.iceServerUrls.joinToString(" ") },
         writeValue = { cfg, v ->
-            val urls = v.split(' ', ',').filter { it.isNotBlank() }
-            if (urls.isNotEmpty()) DeviceService.IceServer(urls, null, null) // refuses what the wire would refuse
-            cfg.copy(orchestrator = cfg.orchestrator.copy(iceServerUrls = urls))
+            cfg.copy(orchestrator = cfg.orchestrator.copy(iceServerUrls = v.split(' ', ',').filter { it.isNotBlank() }))
         },
     ),
     TextField(

@@ -923,12 +923,13 @@ internal class FakeIdentityResolverForRouter(
     override suspend fun resolveTorEndpointForDevice(deviceId: PeerId): TorEndpoint? =
         synchronized(lock) { torByPeer[deviceId] }
 
-    override suspend fun getAllPeerDevicesForAccount(accountId: AccountId): List<PeerId> =
-        peersByAccount[accountId].orEmpty()
+    override suspend fun getAllPeerDevicesForAccount(accountId: AccountId, audience: Audience): List<PeerId> =
+        peersByAccount[accountId].orEmpty().filter { audience == Audience.EVERYONE || it !in relayDevices }
 
     suspend fun getAllPeers(): List<PeerId> = peersByAccount.values.flatten().distinct()
 
-    override suspend fun getRelayDeviceIds(): Set<PeerId> = relayDevices
+    override suspend fun getDeviceRole(deviceId: PeerId): DeviceRole =
+        if (deviceId in relayDevices) DeviceRole.RELAY else DeviceRole.USER
 
     override suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId? =
         peersByAccount.entries.firstOrNull { deviceId in it.value }?.key
@@ -948,12 +949,13 @@ internal class FakeIdentityResolverForRouter(
 
     override suspend fun findLocalSignedPreKey(id: SignedPreKeyId): LocalSignedPreKey? = error("FakeIdentityResolverForRouter: signed prekey not stubbed")
 
-    override suspend fun getAllActiveDeviceIds(): List<PeerId> =
-        getAllPeers().filter { getDeviceStatus(it) != IdentityStatus.BANNED }
+    override suspend fun getAllActiveDeviceIds(audience: Audience): List<PeerId> =
+        getAllPeers().filter {
+            (audience == Audience.EVERYONE || it !in relayDevices) && getDeviceStatus(it) != IdentityStatus.BANNED
+        }
 
-    override suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>): List<PeerId> =
-        accountIds.flatMap { getAllPeerDevicesForAccount(it) }
-
+    override suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>, audience: Audience): List<PeerId> =
+        accountIds.flatMap { getAllPeerDevicesForAccount(it, audience) }
 
     override suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint? = resolveTorEndpointForDevice(deviceId)
 }
@@ -1222,12 +1224,12 @@ internal class E2eeIdentityResolverForRouter(
     override suspend fun resolveTorEndpointForDevice(deviceId: PeerId): TorEndpoint? =
         synchronized(lock) { torByPeer[deviceId] }
 
-    override suspend fun getAllPeerDevicesForAccount(accountId: AccountId): List<PeerId> =
+    override suspend fun getAllPeerDevicesForAccount(accountId: AccountId, audience: Audience): List<PeerId> =
         peersByAccount[accountId].orEmpty()
 
     suspend fun getAllPeers(): List<PeerId> = peers.keys.toList()
 
-    override suspend fun getRelayDeviceIds(): Set<PeerId> = emptySet()
+    override suspend fun getDeviceRole(deviceId: PeerId): DeviceRole = DeviceRole.USER
 
     override suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId? =
         peersByAccount.entries.firstOrNull { deviceId in it.value }?.key
@@ -1256,12 +1258,11 @@ internal class E2eeIdentityResolverForRouter(
     override suspend fun findLocalSignedPreKey(id: SignedPreKeyId): LocalSignedPreKey? =
         local.signedPreKey.takeIf { it.id == id }
 
-    override suspend fun getAllActiveDeviceIds(): List<PeerId> =
+    override suspend fun getAllActiveDeviceIds(audience: Audience): List<PeerId> =
         getAllPeers().filter { getDeviceStatus(it) != IdentityStatus.BANNED }
 
-    override suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>): List<PeerId> =
-        accountIds.flatMap { getAllPeerDevicesForAccount(it) }
-
+    override suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>, audience: Audience): List<PeerId> =
+        accountIds.flatMap { getAllPeerDevicesForAccount(it, audience) }
 
     override suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint? = resolveTorEndpointForDevice(deviceId)
 }

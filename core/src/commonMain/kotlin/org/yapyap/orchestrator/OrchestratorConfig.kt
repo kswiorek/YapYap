@@ -1,6 +1,8 @@
 package org.yapyap.orchestrator
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
+import org.yapyap.protocol.envelopes.DeviceService
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
@@ -111,6 +113,24 @@ internal data class OrchestratorConfig(
     val iceServerUsername: String = "",
     val iceServerCredential: String = "",
 ) {
+    /**
+     * The services this device offers the network, built from the fields above: the ICE server when it has urls.
+     * Built with the config, so a server the wire would refuse makes the config itself invalid.
+     */
+    @Transient
+    val offeredServices: List<DeviceService> =
+        if (iceServerUrls.isEmpty()) {
+            emptyList()
+        } else {
+            listOf(
+                DeviceService.IceServer(
+                    urls = iceServerUrls,
+                    username = iceServerUsername.ifEmpty { null },
+                    credential = iceServerCredential.ifEmpty { null },
+                ),
+            )
+        }
+
     init {
         require(maintenanceInterval > Duration.ZERO) { "maintenanceIntervalSeconds must be > 0" }
         require(typingIndicatorInterval > Duration.ZERO) { "typingIndicatorInterval must be > 0" }

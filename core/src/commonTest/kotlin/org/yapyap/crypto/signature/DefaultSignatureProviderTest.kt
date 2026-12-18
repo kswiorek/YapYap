@@ -23,6 +23,8 @@ import kotlin.test.Test
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import org.yapyap.routing.router.Audience
+import org.yapyap.routing.router.DeviceRole
 
 /**
  * Tests [org.yapyap.crypto.signature.DefaultSignatureProvider] against [org.yapyap.crypto.signature.SignatureProvider]: signs with the local signing key
@@ -161,11 +163,11 @@ class DefaultSignatureProviderTest {
 
         override suspend fun resolveTorEndpointForDevice(deviceId: PeerId): TorEndpoint? = error("not used in test")
 
-        override suspend fun getAllPeerDevicesForAccount(accountId: AccountId): List<PeerId> = error("not used in test")
+        override suspend fun getAllPeerDevicesForAccount(accountId: AccountId, audience: Audience): List<PeerId> = error("not used in test")
 
         suspend fun getAllPeers(): List<PeerId> = error("not used in test")
 
-        override suspend fun getRelayDeviceIds(): Set<PeerId> = emptySet()
+        override suspend fun getDeviceRole(deviceId: PeerId): DeviceRole = DeviceRole.USER
 
         override suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId? = error("not used in test")
 
@@ -180,11 +182,11 @@ class DefaultSignatureProviderTest {
 
         override suspend fun findLocalSignedPreKey(id: SignedPreKeyId): LocalSignedPreKey? = error("not used in test")
 
-        override suspend fun getAllActiveDeviceIds(): List<PeerId> =
+        override suspend fun getAllActiveDeviceIds(audience: Audience): List<PeerId> =
             getAllPeers().filter { getDeviceStatus(it) != IdentityStatus.BANNED }
 
-        override suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>): List<PeerId> =
-            accountIds.flatMap { getAllPeerDevicesForAccount(it) }
+        override suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>, audience: Audience): List<PeerId> =
+            accountIds.flatMap { getAllPeerDevicesForAccount(it, audience) }
 
 
         override suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint? =

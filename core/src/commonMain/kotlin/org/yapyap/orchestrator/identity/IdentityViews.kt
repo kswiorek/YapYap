@@ -12,6 +12,7 @@ import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SignedPreKey
 import org.yapyap.protocol.identity.SigningPublicKey
+import org.yapyap.routing.router.Audience
 
 /** Read side of the `accounts`/`devices` tables for orchestrator services. */
 internal interface IdentityReader {
@@ -45,7 +46,8 @@ internal interface IdentityReader {
     /** Provisional bit of a device row (true when absent — unknown rows are unconfirmed by definition). */
     suspend fun isDeviceProvisional(deviceId: PeerId): Boolean
 
-    suspend fun getAllPeerDevicesForAccount(accountId: AccountId): List<PeerId>
+    /** The account's non-banned devices that [audience] includes. */
+    suspend fun getAllPeerDevicesForAccount(accountId: AccountId, audience: Audience): List<PeerId>
 
     suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId?
 

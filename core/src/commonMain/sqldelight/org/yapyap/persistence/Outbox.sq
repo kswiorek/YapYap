@@ -127,8 +127,7 @@ listRelayEvictionCandidates:
 SELECT packet_id, blob_size
 FROM outbox
 WHERE is_relay = 1
-ORDER BY expires_at ASC, packet_id ASC
-LIMIT :limit;
+ORDER BY expires_at ASC, packet_id ASC;
 
 getCacheSize:
 SELECT COALESCE(SUM(blob_size), 0)

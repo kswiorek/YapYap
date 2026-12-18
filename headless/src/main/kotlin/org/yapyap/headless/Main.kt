@@ -39,12 +39,19 @@ private fun control(command: RelayCommand.Control): Int {
 }
 
 private fun runRelay(command: RelayCommand.Run): Int = runBlocking {
-    val orchestrator = OrchestratorFactory(
-        dataDirectory = IoPath(command.paths.dataDirectory.toString()),
-        mode = NodeMode.HEADLESS_RELAY,
-        keyFile = IoPath(command.paths.keyFile.toString()),
-        debugLog = command.debugLog,
-    ).create()
+    val factory = try {
+        OrchestratorFactory(
+            dataDirectory = IoPath(command.paths.dataDirectory.toString()),
+            mode = NodeMode.HEADLESS_RELAY,
+            keyFile = IoPath(command.paths.keyFile.toString()),
+            debugLog = command.debugLog,
+        )
+    } catch (e: IllegalArgumentException) {
+        System.err.println(e.message)
+        System.err.println(RELAY_USAGE)
+        return@runBlocking 2
+    }
+    val orchestrator = factory.create()
     val server = ControlServer(command.paths.controlSocket)
     val stopRequested = CompletableDeferred<Unit>()
     val node = RelayNode(

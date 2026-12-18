@@ -55,7 +55,7 @@ internal class CallPresenceService(
 
     override suspend fun sendPresence(targets: Collection<AccountId>, presence: SystemPayload.CallPresence) {
         lifecycle.requireStarted("sending call presence")
-        val devices = ctx.devices.inAudience(ctx.devices.getAllPeerDevicesForAccounts(targets), Audience.USERS)
+        val devices = ctx.devices.getAllPeerDevicesForAccounts(targets, Audience.USERS)
             .filter { it != ctx.localDeviceId }
             .distinct()
         coroutineScope {

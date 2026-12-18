@@ -160,8 +160,9 @@ unknown kind decodes to `GlobalEventPayload.Unknown`.
   down (unlike every other principal, for whom "the revoker's device may fall too" still holds).
   The owner's own exit is the handover: a `RemoveAccount(self)` carrying `successorAccountId`,
   honored only in that shape — the successor must be ACTIVE with at least one ACTIVE device
-  at that fold position (a device-less successor would soft-lock the slot behind an inert
-  account) and must not be the leaver; on success the successor becomes admin + owner
+  that is not a `HEADLESS` relay at that fold position (a device-less or relay-only successor
+  would soft-lock the slot behind an account that cannot author room content) and must not be
+  the leaver; on success the successor becomes admin + owner
   atomically and the leaver is tombstoned with its devices (sealing the leaver's backdated
   acts like any removal). Fail closed on every bad shape: owner self-leave without a valid
   successor → ignored whole (the owner slot is never empty — the owner cannot leave without

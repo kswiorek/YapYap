@@ -195,10 +195,10 @@ class DefaultAccountServiceTest {
             repo.insertLocalDevice(localAccount, dummyDevice(localDevice), provisional)
         }
 
-        suspend fun seedSibling(provisional: Boolean) {
+        suspend fun seedSibling(provisional: Boolean, deviceType: DeviceType = DeviceType.DESKTOP) {
             repo.insertPeerDevice(
                 localAccount,
-                DeviceType.DESKTOP,
+                deviceType,
                 dummyDevice(siblingDevice),
                 TorEndpoint(onionAddress = "sibling.onion", port = 80),
                 provisional,
@@ -434,6 +434,18 @@ class DefaultAccountServiceTest {
         fixture.seedSibling(provisional = false)
 
         val outcome = fixture.service.removeOwnDevice(siblingDevice)
+
+        assertEquals(Outcome.Refused(GlobalEventRefusal.RecoveryKeyRequired), outcome)
+        assertTrue(fixture.projector.removedDevices.isEmpty())
+    }
+
+    @Test
+    fun removeThisDevice_onlySiblingIsARelay_refusesRecoveryKeyRequired() = runTest {
+        val fixture = Fixture()
+        fixture.seedLocal(provisional = false)
+        fixture.seedSibling(provisional = false, deviceType = DeviceType.HEADLESS)
+
+        val outcome = fixture.service.removeThisDevice()
 
         assertEquals(Outcome.Refused(GlobalEventRefusal.RecoveryKeyRequired), outcome)
         assertTrue(fixture.projector.removedDevices.isEmpty())

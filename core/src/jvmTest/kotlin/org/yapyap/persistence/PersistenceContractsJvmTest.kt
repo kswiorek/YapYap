@@ -23,6 +23,7 @@ import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SigningPublicKey
+import org.yapyap.routing.router.Audience
 import org.yapyap.routing.store.DefaultDeviceRouteStore
 import org.yapyap.routing.store.DefaultPacketDeduplicator
 import org.yapyap.routing.store.DefaultPacketOutbox
@@ -201,7 +202,7 @@ class PersistenceContractsJvmTest {
             torEndpoint = TorEndpoint(onionAddress = "peerb.onion", port = 80),
         )
 
-        val peers = repo.getAllPeerDevicesForAccount(accountId).toSet()
+        val peers = repo.getAllPeerDevicesForAccount(accountId, Audience.EVERYONE).toSet()
         assertEquals(setOf(deviceA, deviceB), peers)
     }
 

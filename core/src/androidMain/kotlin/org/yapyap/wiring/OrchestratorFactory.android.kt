@@ -57,7 +57,7 @@ internal class AndroidPlatform(
     override fun driverFactory(masterKey: ByteArray, databaseFile: Path): DriverFactory =
         AndroidEncryptedDriverFactory(databaseFile, masterKey)
 
-    override fun mediaNative(withSound: Boolean, config: MediaConfig): MediaNative = AndroidMediaNative(context)
+    override fun mediaNative(config: MediaConfig): MediaNative = AndroidMediaNative(context)
 
     override fun logger(logDirectory: Path): AppLogger = FileAppLogger(logDirectory, console = ::logcat)
 

@@ -28,6 +28,8 @@ import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SignedPreKey
 import org.yapyap.protocol.identity.SignedPreKeyId
 import org.yapyap.protocol.identity.SigningPublicKey
+import org.yapyap.routing.router.Audience
+import org.yapyap.routing.router.DeviceRole
 import kotlin.time.Clock
 import kotlin.time.Instant
 
@@ -269,11 +271,12 @@ internal class InMemoryIdentityStore(
         if (provisional) provisionalAccounts.add(identity.accountId.id) else provisionalAccounts.remove(identity.accountId.id)
     }
 
-    override suspend fun getAllPeerDevicesForAccount(accountId: AccountId): List<PeerId> =
+    override suspend fun getAllPeerDevicesForAccount(accountId: AccountId, audience: Audience): List<PeerId> =
         peersForAccount[accountId.id]?.map { PeerId(it) }?.sortedBy { it.id }.orEmpty()
+            .filter { audience == Audience.EVERYONE || deviceTypes[it.id] != DeviceType.HEADLESS }
 
-    override suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>): List<PeerId> =
-        accountIds.flatMap { getAllPeerDevicesForAccount(it) }.distinct()
+    override suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>, audience: Audience): List<PeerId> =
+        accountIds.flatMap { getAllPeerDevicesForAccount(it, audience) }.distinct()
 
     override suspend fun getAllDeviceIds(): List<PeerId> =
         devices.keys.map { PeerId(it) }.sortedBy { it.id }
@@ -295,8 +298,11 @@ internal class InMemoryIdentityStore(
                 identityStatuses[accountId] == IdentityStatus.ACTIVE
         }
 
-    override suspend fun getAllActiveDeviceIds(): List<PeerId> =
-        getAllDeviceIds().filter { getDeviceStatus(it) != IdentityStatus.BANNED }
+    override suspend fun getAllActiveDeviceIds(audience: Audience): List<PeerId> =
+        getAllDeviceIds().filter {
+            getDeviceStatus(it) != IdentityStatus.BANNED &&
+                (audience == Audience.EVERYONE || deviceTypes[it.id] != DeviceType.HEADLESS)
+        }
 
     override suspend fun getAllAccountIds(): Set<AccountId> = accounts.keys.mapTo(LinkedHashSet()) { AccountId(it) }
 
@@ -322,8 +328,8 @@ internal class InMemoryIdentityStore(
 
     override suspend fun getDeviceType(deviceId: PeerId): DeviceType? = deviceTypes[deviceId.id]
 
-    override suspend fun getRelayDeviceIds(): Set<PeerId> =
-        deviceTypes.filterValues { it == DeviceType.HEADLESS }.keys.mapTo(LinkedHashSet()) { PeerId(it) }
+    override suspend fun getDeviceRole(deviceId: PeerId): DeviceRole =
+        if (deviceTypes[deviceId.id] == DeviceType.HEADLESS) DeviceRole.RELAY else DeviceRole.USER
 
     override suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId? =
         deviceToAccount[deviceId.id]?.let { AccountId(it) }

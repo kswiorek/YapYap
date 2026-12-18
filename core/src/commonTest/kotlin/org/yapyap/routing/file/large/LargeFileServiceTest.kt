@@ -44,6 +44,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import org.yapyap.routing.router.Audience
+import org.yapyap.routing.router.DeviceRole
 
 /**
  * Focused unit tests for [LargeFileService]: serve gating, block-list checks,
@@ -61,16 +63,16 @@ class LargeFileServiceTest {
     private class FakeDevices(
         private val deviceToAccount: Map<PeerId, AccountId>,
     ) : DeviceDirectory {
-        override suspend fun getRelayDeviceIds(): Set<PeerId> = emptySet()
+        override suspend fun getDeviceRole(deviceId: PeerId): DeviceRole = DeviceRole.USER
 
         override suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId? = deviceToAccount[deviceId]
-        override suspend fun getAllPeerDevicesForAccount(accountId: AccountId): List<PeerId> =
+        override suspend fun getAllPeerDevicesForAccount(accountId: AccountId, audience: Audience): List<PeerId> =
             deviceToAccount.filter { it.value == accountId }.keys.toList()
 
-        override suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>): List<PeerId> =
+        override suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>, audience: Audience): List<PeerId> =
             deviceToAccount.filter { it.value in accountIds }.keys.toList()
 
-        override suspend fun getAllActiveDeviceIds(): List<PeerId> = deviceToAccount.keys.toList()
+        override suspend fun getAllActiveDeviceIds(audience: Audience): List<PeerId> = deviceToAccount.keys.toList()
         override suspend fun getDeviceStatus(deviceId: PeerId): IdentityStatus? =
             if (deviceId in deviceToAccount) IdentityStatus.ACTIVE else null
 

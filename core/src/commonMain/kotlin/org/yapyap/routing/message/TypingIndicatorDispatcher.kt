@@ -44,7 +44,7 @@ internal class TypingIndicatorDispatcher(
             roomId = roomId,
             intervalMillis = interval.inWholeMilliseconds.toInt(),
         )
-        val devices = ctx.devices.inAudience(ctx.devices.getAllPeerDevicesForAccounts(targets), Audience.USERS)
+        val devices = ctx.devices.getAllPeerDevicesForAccounts(targets, Audience.USERS)
             .filter { it != ctx.localDeviceId }
         if (devices.isEmpty()) {
             AppLog.debug(

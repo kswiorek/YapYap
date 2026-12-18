@@ -3,6 +3,7 @@ package org.yapyap.orchestrator.fold.global
 import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.AccountRole
+import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
@@ -67,6 +68,8 @@ internal data class FoldDevice(
     val deviceId: PeerId,
     val accountId: AccountId,
     val status: IdentityStatus,
+    /** The type its `AddDevice` declared; a `HEADLESS` relay does not make its account a valid successor. */
+    val deviceType: DeviceType,
     /** Author device of the validating `AddDevice` (cascade-ban source set, §3). */
     val addedBy: PeerId,
     /** Branch-1 own-device adds only — the cascade-ban source set. */
@@ -79,7 +82,7 @@ internal data class FoldDevice(
      */
     val signedPreKeyNodeId: MessageId?,
     /** Node carrying the device's offered services: the last valid `SetDeviceServices` in canonical order, or null. */
-    val servicesNodeId: MessageId? = null,
+    val servicesNodeId: MessageId?,
 )
 
 internal data class FoldOutput(
@@ -473,10 +476,12 @@ internal suspend fun replayFold(
                     deviceId = event.deviceId,
                     accountId = event.accountId,
                     status = IdentityStatus.ACTIVE,
+                    deviceType = event.deviceType,
                     addedBy = authorId,
                     branch1 = event.keySignature == null,
                     nodeId = id,
                     signedPreKeyNodeId = if (spkPub != null) id else null,
+                    servicesNodeId = null,
                 )
                 verdicts[id] = VerificationState.VERIFIED
             }
@@ -610,14 +615,16 @@ internal suspend fun replayFold(
                 if (successor != null) {
                     // Owner handover: honored only as the owner's own removal carrying a
                     // valid successor — ACTIVE, not the leaver, holding at least one
-                    // ACTIVE device at this position (a device-less successor would
-                    // soft-lock the slot behind an inert account). Any other
+                    // ACTIVE device at this position that is not a relay (a device-less or
+                    // relay-only successor would soft-lock the slot behind an account
+                    // that cannot author room content). Any other
                     // RemoveAccount carrying a successor is ignored whole (the field is
                     // owner-only — no smuggling); a failed handover leaves the removal
                     // unhonored too (the owner slot is never empty).
                     val successorAcc = accounts[successor]
                     val successorHasDevice = devices.values.any {
-                        it.accountId == successor && it.status == IdentityStatus.ACTIVE
+                        it.accountId == successor && it.status == IdentityStatus.ACTIVE &&
+                                it.deviceType != DeviceType.HEADLESS
                     }
                     if (!ownAccount || event.targetAccountId != owner ||
                         successor == event.targetAccountId ||

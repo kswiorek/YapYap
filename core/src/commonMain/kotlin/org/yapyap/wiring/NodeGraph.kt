@@ -96,8 +96,6 @@ import org.yapyap.routing.store.PacketStoreMaintenance
 import org.yapyap.transport.tor.transport.DefaultTorTransport
 import org.yapyap.transport.webrtc.backend.WebRtcIceServerConfig
 import org.yapyap.transport.webrtc.port.IceServerSource
-import org.yapyap.transport.webrtc.transport.DefaultWebRtcTransport
-import org.yapyap.transport.webrtc.transport.NoWebRtcTransport
 import org.yapyap.transport.webrtc.transport.WebRtcTransport
 import kotlin.time.Clock
 
@@ -140,12 +138,11 @@ internal class NodeGraph(
     // The node's media stack: it owns the WebRTC engine the transport borrows, and lives until stop(). A relay has no
     // direct path and builds none (docs/headless/plan.md §4).
     private val mediaConfig = MediaConfig()
-    private val mediaNative = if (bootConfig.mode == NodeMode.HEADLESS_RELAY) {
+    private val media = if (bootConfig.mode == NodeMode.HEADLESS_RELAY) {
         null
     } else {
-        platform.mediaNative(withSound = bootConfig.mode == NodeMode.FULL_CLIENT, config = mediaConfig)
+        DefaultMedia(platform.mediaNative(mediaConfig), scope, config = mediaConfig)
     }
-    private val media = mediaNative?.let { DefaultMedia(it, scope, config = mediaConfig) }
 
     // Transports
     private val torTransport =
@@ -154,24 +151,17 @@ internal class NodeGraph(
             config.torConfig,
         )
     private val webRtcTransport: WebRtcTransport =
-        if (mediaNative == null || media == null) {
-            NoWebRtcTransport()
-        } else {
-            DefaultWebRtcTransport(
-                webRtcBackend(
-                    loopback,
-                    mediaNative.engine,
-                    platform.networkMonitor,
-                    media,
-                    IceServerSource {
-                        identityStore.getActiveDeviceServices().values.flatten()
-                            .filterIsInstance<DeviceService.IceServer>()
-                            .map { WebRtcIceServerConfig(it.urls, it.username, it.credential) }
-                    },
-                    config.webRtcConfig,
-                )
-            )
-        }
+        webRtcTransport(
+            loopback,
+            media,
+            platform.networkMonitor,
+            IceServerSource {
+                identityStore.getActiveDeviceServices().values.flatten()
+                    .filterIsInstance<DeviceService.IceServer>()
+                    .map { WebRtcIceServerConfig(it.urls, it.username, it.credential) }
+            },
+            config.webRtcConfig,
+        )
 
     // Stores
     private val packetDeduplicator = DefaultPacketDeduplicator(database)
@@ -501,13 +491,13 @@ internal class NodeGraph(
     )
 
     override val runtime: DefaultOrchestratorRuntime? =
-        if (bootConfig.mode != NodeMode.FULL_CLIENT) null else DefaultOrchestratorRuntime(
+        if (bootConfig.mode != NodeMode.FULL_CLIENT || media == null) null else DefaultOrchestratorRuntime(
             dagEngine = dagEngine,
             messageCarrier = router.messages,
             bootstrapCarrier = router.bootstrap,
             presence = router.presence,
             callCarrier = router.calls,
-            media = checkNotNull(media),
+            media = media,
             callMedia = media,
             localCallState = localCallState,
             clock = clock,

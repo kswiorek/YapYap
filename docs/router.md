@@ -246,8 +246,8 @@ Subscribes to `webRtcTransport.outgoingSignals` in its own `runIn(scope)`.
 
 ## Device roles and audiences (headless relays)
 
-`DeviceDirectory.getRelayDeviceIds()` names the devices of type `HEADLESS`; `getDeviceRole` and `inAudience` are
-built on it. `MessageCarrier.sendMessage(target, payload, audience)` fans out to the devices the audience includes;
+A device of type `HEADLESS` has the role `RELAY` (`DeviceDirectory.getDeviceRole`). The directory's device reads take
+an `Audience` and filter in SQL, so every caller says whether relays are included. `MessageCarrier.sendMessage(target, payload, audience)` fans out to the devices the audience includes;
 the orchestrator chooses it (`audienceOf`). Always `USERS`: typing indicators, call presence, file seals, space
 offers, the WebRTC link keeper's targets and `accountReach`'s last seen (an always-on relay would make its owner look
 online). The role of the pinged device goes to `FrontierSnapshotProvider`, the requester's to `SyncPayloadProvider`,

@@ -83,7 +83,7 @@ internal class PresenceService(
         return accounts.associateWith { account ->
             AccountReach(
                 // A person's devices only: an always-on relay would make its owner look online.
-                lastSeen = ctx.devices.inAudience(ctx.devices.getAllPeerDevicesForAccount(account), Audience.USERS)
+                lastSeen = ctx.devices.getAllPeerDevicesForAccount(account, Audience.USERS)
                     .mapNotNull { lastSeen[it] }
                     .maxOrNull(),
             )

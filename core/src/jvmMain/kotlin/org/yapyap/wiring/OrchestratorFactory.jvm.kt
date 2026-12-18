@@ -23,6 +23,7 @@ import org.yapyap.persistence.JvmEncryptedDriverFactory
 import org.yapyap.protocol.DeviceType
 import org.yapyap.transport.network.JvmNetworkMonitor
 import org.yapyap.transport.network.NetworkMonitor
+import java.nio.file.Path as NioPath
 
 /**
  * The desktop's factory for [dataDirectory]: [mode] makes a full client or a headless relay; [loopback] and
@@ -41,8 +42,7 @@ public actual class OrchestratorFactory(
 ) {
     init {
         // A reset wipes the data directory, and boot clears keys orphaned from it (guide §7).
-        require(keyFile == null || !java.nio.file.Path.of(keyFile.toString()).toAbsolutePath()
-            .startsWith(java.nio.file.Path.of(dataDirectory.toString()).toAbsolutePath())) {
+        require(keyFile == null || !nioPathOf(keyFile).startsWith(nioPathOf(dataDirectory))) {
             "The key file must be outside the data directory"
         }
     }
@@ -55,7 +55,7 @@ public actual class OrchestratorFactory(
                 localDeviceType = if (mode == NodeMode.HEADLESS_RELAY) DeviceType.HEADLESS else DeviceType.DESKTOP,
             ),
             platform = JvmPlatform(
-                keyringSessionFactory = keyFile?.let { FileKeyringSessionFactory(java.nio.file.Path.of(it.toString())) }
+                keyringSessionFactory = keyFile?.let { FileKeyringSessionFactory(nioPathOf(it)) }
                     ?: JavaKeyringSessionFactory(keyringNamespace),
                 logConfig = LogConfig(
                     minLevel = if (debugLog) LogLevel.DEBUG else LogLevel.INFO,
@@ -65,6 +65,8 @@ public actual class OrchestratorFactory(
             loopback = loopback,
         )
 }
+
+private fun nioPathOf(path: Path): NioPath = NioPath.of(path.toString()).toAbsolutePath()
 
 /** The JVM's primitives; the keyring and the log output are inputs, since a headless relay differs in both. */
 internal class JvmPlatform(
@@ -76,8 +78,8 @@ internal class JvmPlatform(
     override fun driverFactory(masterKey: ByteArray, databaseFile: Path): DriverFactory =
         JvmEncryptedDriverFactory(databaseFile, masterKey)
 
-    override fun mediaNative(withSound: Boolean, config: MediaConfig): MediaNative =
-        JvmMediaNative(JvmMediaNative.audioModule(withSound), config)
+    override fun mediaNative(config: MediaConfig): MediaNative =
+        JvmMediaNative(JvmMediaNative.audioModule(withSound = true), config)
 
     override fun logger(logDirectory: Path): AppLogger = FileAppLogger(logDirectory, logConfig) { _, line -> println(line) }
 

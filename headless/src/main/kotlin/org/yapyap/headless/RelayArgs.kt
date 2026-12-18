@@ -26,7 +26,11 @@ internal enum class ControlVerb(val word: String) {
     INVITE("invite"),
     STATUS("status"),
     STOP("stop"),
-    RESET("reset"),
+    RESET("reset");
+
+    companion object {
+        fun of(word: String): ControlVerb? = entries.firstOrNull { it.word == word }
+    }
 }
 
 internal const val RELAY_USAGE = """Usage: yapyap-relay <verb> [options]
@@ -60,11 +64,9 @@ internal fun parseRelayArgs(args: List<String>): RelayCommand {
         i++
     }
     val paths = RelayPaths(dataDirectory.toAbsolutePath(), keyFile.toAbsolutePath())
-    require(!paths.keyFile.startsWith(paths.dataDirectory)) { "The key file must be outside the data directory" }
     if (verb == "run") return RelayCommand.Run(paths, debug)
     require(!debug) { "--debug applies to run only" }
-    val control = ControlVerb.entries.firstOrNull { it.word == verb }
-        ?: throw IllegalArgumentException("Unknown verb $verb")
+    val control = ControlVerb.of(verb) ?: throw IllegalArgumentException("Unknown verb $verb")
     require(control != ControlVerb.RESET || yes) { "reset wipes the relay: confirm with --yes" }
     require(control == ControlVerb.RESET || !yes) { "--yes applies to reset only" }
     return RelayCommand.Control(paths, control)

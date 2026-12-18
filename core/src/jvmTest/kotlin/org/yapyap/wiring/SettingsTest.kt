@@ -85,6 +85,17 @@ class SettingsTest {
     }
 
     @Test
+    fun iceServerSettings_credentialTheWireWouldRefuse_isRefused() {
+        val urls = FIELDS.first { it.id == "iceServerUrls" }
+        val credential = FIELDS.first { it.id == "iceServerCredential" }
+        val withServer = assertIs<WriteResult.Ok>(urls.write(RuntimeConfig(), ConfigValue.Text("turn:relay.example:3478"))).cfg
+
+        assertIs<WriteResult.Invalid>(credential.write(withServer, ConfigValue.Text("x".repeat(300))))
+        assertIs<WriteResult.Ok>(credential.write(withServer, ConfigValue.Text("secret")))
+        assertIs<WriteResult.Invalid>(urls.write(RuntimeConfig(), ConfigValue.Text("http://relay.example")))
+    }
+
+    @Test
     fun configStore_persistsAndReloadsOverrides() = runBlocking {
         val dir = Path(SystemTemporaryDirectory, "yapyap-config-${Uuid.random()}")
         SystemFileSystem.createDirectories(dir)

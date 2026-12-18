@@ -28,13 +28,6 @@ class RelayArgsTest {
     }
 
     @Test
-    fun parse_keyFileInsideDataDirectory_refused() {
-        assertFailsWith<IllegalArgumentException> {
-            parseRelayArgs(listOf("run", "--data-dir", "/srv/data", "--key-file", "/srv/data/keyring"))
-        }
-    }
-
-    @Test
     fun parse_unknownVerbOrOption_refused() {
         assertFailsWith<IllegalArgumentException> { parseRelayArgs(listOf("setup")) }
         assertFailsWith<IllegalArgumentException> { parseRelayArgs(listOf("status", "--verbose")) }

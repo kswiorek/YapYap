@@ -50,7 +50,7 @@ internal class OutboundMessenger(
         tag: OutboxTag?,
         audience: Audience,
     ): AccountPushReport {
-        val peers = ctx.devices.inAudience(ctx.devices.getAllPeerDevicesForAccount(target), audience)
+        val peers = ctx.devices.getAllPeerDevicesForAccount(target, audience)
             .filter { it != ctx.localDeviceId }   // skip originating device only
         if (peers.isEmpty()) {
             if (target == ctx.localIdentity.getLocalAccountId()) {

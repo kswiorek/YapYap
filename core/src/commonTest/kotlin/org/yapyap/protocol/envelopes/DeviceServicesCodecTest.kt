@@ -63,4 +63,10 @@ class DeviceServicesCodecTest {
         writer.writeByte(DeviceService.MAX_SERVICES + 1)
         assertFailsWith<IllegalArgumentException> { GlobalEventPayload.decode(writer.toByteArray()) }
     }
+
+    @Test
+    fun setDeviceServices_kindTwice_refused() {
+        val other = DeviceService.IceServer(listOf("stun:other.example:3478"), null, null)
+        assertFailsWith<IllegalArgumentException> { GlobalEventPayload.SetDeviceServices(listOf(turn, other)) }
+    }
 }

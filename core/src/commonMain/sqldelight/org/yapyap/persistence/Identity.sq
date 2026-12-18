@@ -139,11 +139,6 @@ SELECT device_type
 FROM devices
 WHERE device_id = ?;
 
-selectDeviceIdsByType:
-SELECT device_id
-FROM devices
-WHERE device_type = ?;
-
 insertSignedPreKey:
 INSERT OR REPLACE INTO signed_prekeys (
     spk_id,
@@ -228,12 +223,12 @@ WHERE account_id = :accountId
   AND NOT EXISTS (SELECT 1 FROM room_members WHERE account_id = :accountId);
 
 selectDevicesByAccountId:
-SELECT *
+SELECT device_id
 FROM devices
-WHERE account_id = ? AND status != 'BANNED';
+WHERE account_id = :accountId AND status != 'BANNED' AND device_type IN :types;
 
 selectDevicesByAccountIds:
-SELECT device_id FROM devices WHERE account_id IN ? AND status != 'BANNED';
+SELECT device_id FROM devices WHERE account_id IN :accountIds AND status != 'BANNED' AND device_type IN :types;
 
 selectDeviceTorEndpoint:
 SELECT onion_address, onion_port
@@ -252,7 +247,7 @@ FROM devices;
 selectActiveDeviceIds:
 SELECT device_id
 FROM devices
-WHERE status != 'BANNED';
+WHERE status != 'BANNED' AND device_type IN :types;
 
 -- Services a device offers the network (docs/headless/plan.md §9): the services of its last valid
 -- SetDeviceServices, one row per service kind; body is the protocol codec's encoding of that kind.
@@ -272,6 +267,10 @@ VALUES (?, ?, ?);
 deleteDeviceServices:
 DELETE FROM device_services
 WHERE device_id = ?;
+
+deleteDeviceServicesOfAccount:
+DELETE FROM device_services
+WHERE device_id IN (SELECT device_id FROM devices WHERE account_id = ?);
 
 selectDeviceServices:
 SELECT service_kind, body

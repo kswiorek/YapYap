@@ -60,6 +60,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import org.yapyap.routing.router.Audience
+import org.yapyap.routing.router.DeviceRole
 
 /**
  * Large request path, routing side: the fetch strategy opens a WebRTC
@@ -145,16 +147,16 @@ class LargeFileStrategyTest {
     }
 
     private class MapDevices(private val map: Map<PeerId, AccountId>) : DeviceDirectory {
-        override suspend fun getRelayDeviceIds(): Set<PeerId> = emptySet()
+        override suspend fun getDeviceRole(deviceId: PeerId): DeviceRole = DeviceRole.USER
 
         override suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId? = map[deviceId]
-        override suspend fun getAllPeerDevicesForAccount(accountId: AccountId): List<PeerId> =
+        override suspend fun getAllPeerDevicesForAccount(accountId: AccountId, audience: Audience): List<PeerId> =
             map.filter { it.value == accountId }.keys.toList()
 
-        override suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>): List<PeerId> =
+        override suspend fun getAllPeerDevicesForAccounts(accountIds: Collection<AccountId>, audience: Audience): List<PeerId> =
             map.filter { it.value in accountIds }.keys.toList()
 
-        override suspend fun getAllActiveDeviceIds(): List<PeerId> = map.keys.toList()
+        override suspend fun getAllActiveDeviceIds(audience: Audience): List<PeerId> = map.keys.toList()
         override suspend fun getDeviceStatus(deviceId: PeerId) =
             if (deviceId in map) IdentityStatus.ACTIVE else null
         override suspend fun getAccountStatus(accountId: AccountId) = null

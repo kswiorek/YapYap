@@ -31,6 +31,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.logging.LogLevel
+import org.yapyap.logging.guarded
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RemoteStreamId
@@ -301,29 +303,15 @@ internal class DefaultWebRtcBackend(
         }
     }
 
-    private fun iceServers(): List<WebRtc.IceServer> =
-        config.value.iceServers.map { WebRtc.IceServer(it.urls, it.username, it.password) }
-
-    /** The network's offered servers; a failed read only leaves a session with the configured ones. */
-    private suspend fun offeredIceServers(): List<WebRtc.IceServer> = try {
-        iceServerSource.offeredIceServers().map { WebRtc.IceServer(it.urls, it.username, it.password) }
-    } catch (e: Exception) {
-        if (e is CancellationException) throw e
-        AppLog.warn(
-            component = LogComponent.WEBRTC_BACKEND,
-            event = LogEvent.SESSION_FAILED,
-            message = "Offered ICE servers unavailable, using the configured ones",
-            fields = mapOf("error" to e.toString()),
-        )
-        emptyList()
-    }
+    private fun iceServers(servers: List<WebRtcIceServerConfig>): List<WebRtc.IceServer> =
+        servers.map { WebRtc.IceServer(it.urls, it.username, it.password) }
 
     private suspend fun probeOnce() {
         val current = config.value
         val result = try {
             probeReachability(
                 engine,
-                iceServers(),
+                iceServers(config.value.iceServers),
                 current.reachabilityProbeTimeout,
             )
         } catch (e: Exception) {
@@ -1048,7 +1036,14 @@ internal class DefaultWebRtcBackend(
         check(accepting) { "WebRTC backend is stopping" }
         val local = requireNotNull(localDevice) { "WebRTC backend is not started" }
         val backendScope = requireNotNull(scope) { "WebRTC backend is not started" }
-        val iceServers = iceServers() + offeredIceServers()
+        // A failed read of the offered servers only leaves the session with the configured ones.
+        val offered = guarded(
+            component = LogComponent.WEBRTC_BACKEND,
+            event = LogEvent.OFFERED_ICE_SERVERS_UNAVAILABLE,
+            message = "Offered ICE servers unavailable, using the configured ones",
+            level = LogLevel.WARN,
+        ) { iceServerSource.offeredIceServers() }.orEmpty()
+        val iceServers = iceServers(config.value.iceServers + offered)
         val pc = engine.createPeerConnection {
             this.iceServers = iceServers
             // Event flows emit without suspending: a deep replay buffer keeps a busy collector from losing any.

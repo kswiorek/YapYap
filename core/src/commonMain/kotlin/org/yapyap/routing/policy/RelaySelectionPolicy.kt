@@ -3,6 +3,7 @@ package org.yapyap.routing.policy
 import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.protocol.PeerId
 import org.yapyap.routing.presence.PeerAvailabilityRegistry
+import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.RouterConfig
 import org.yapyap.routing.router.RoutingContext
 
@@ -36,7 +37,7 @@ internal class DefaultRelaySelectionPolicy(
 
     override suspend fun selectRelays(targetDevice: PeerId): List<PeerId> {
         val config = routerConfig.value
-        val candidates = ctx.devices.getAllActiveDeviceIds()
+        val candidates = ctx.devices.getAllActiveDeviceIds(Audience.EVERYONE)
             .filter { it != ctx.localDeviceId && it != targetDevice }
         val scored = candidates.mapNotNull { peer ->
             peerAvailabilityRegistry.reliabilityScore(peer)?.let { peer to it }

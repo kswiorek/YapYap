@@ -28,8 +28,7 @@ internal class DefaultFrontierSnapshotProvider(
         // The one exception is a DM whose other account this one blocks: it is pinged with the frontier of what it
         // may see, as if nothing happened (docs/friends/friends.md §4.6); the visibility scope tells which is which.
         // A relay holds the global chain only: told of a room, it would create its row and sync it.
-        val own = roomRepository.roomsOfPeer(localDeviceId).toSet()
-            .let { rooms -> if (role == DeviceRole.RELAY) rooms.filter { it == RoomId.GLOBAL }.toSet() else rooms }
+        val own = if (role == DeviceRole.RELAY) setOf(RoomId.GLOBAL) else roomRepository.roomsOfPeer(localDeviceId).toSet()
         val frontiers = mutableListOf<Pair<RoomId, List<MessageId>>>()
         for (roomId in roomRepository.roomsOfAccount(account)) {
             if (frontiers.size == MAX_PING_ROOMS) break
