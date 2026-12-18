@@ -436,7 +436,9 @@ overrides them.**
 **Last Generated**: 2026-11-25 — standards-discover Phase 8 (153 standards applied from discovery findings in
 config/code/docs/external analysis; three new categories added — architecture/, protocol/, build/; web-only baseline
 files backend/api.md and frontend/css.md pruned; INDEX regenerated)
-**Last Updated**: 2026-12-16 — the mobile follow-ups after the merge (`docs/mobile/follow-ups.md`, the review moved
+**Last Updated**: 2026-12-18 — friends and DMs implemented (`docs/friends/friends.md`, plan phases F1–F7): vision
+and roadmap summaries; `docs/room events.md` §13 holds the `DIRECT` exceptions.
+2026-12-16 — the mobile follow-ups after the merge (`docs/mobile/follow-ups.md`, the review moved
 to `docs/mobile/`); `SignalHeader` ends in an optional `WireExtensions` block.
 2026-12-16 — master (spaces) merged into the mobile branch: the spaces GUI on the phone layout
 (dialogs on `YapModal`, `NavPanel` and the account picker sized by the width class, spaces in the Compact drawer).

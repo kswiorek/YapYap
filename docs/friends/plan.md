@@ -182,6 +182,15 @@ room list where "close DM" will go).
   rejected requests.
 - `DefaultRoomServiceTest`: details for a DM with no row, the refusals, the exact-set lookup.
 
+
+**Done differently.** No core `groupRoomsWithMembers`: the GUI matches exact member sets over the room list it already
+holds (members, previews). The genesis is minted through one projector step, `RoomEventProjector.ensureDirectRoom`,
+which messaging, reactions, pins, calls and `publishRelation` call before their checks, instead of each service
+calling the engine. Relations are read in one statement (`RoomRepository.directStandings`: the other account's row
+and the relation of every DM). `JoinRefusal.NOT_READY` added for a call that would mint a DM on a provisional device;
+`DIRECT` rooms hold calls and ring like text channels. The F-R5 races and the silent block are tested per layer (engine:
+two geneses and writes on orphans; fold: either canonical order; sync: serve scope, frontier, no re-push), not on two
+fake nodes: no such harness exists.
 ---
 
 ## F5 — GUI: placement and filters

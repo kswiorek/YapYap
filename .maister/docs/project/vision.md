@@ -19,7 +19,7 @@ large file transfers, and all communication — including group chats — is end
   the user picks, with message notifications, the shell fits a phone and works by touch, and files go through the
   system's picker, viewers, save dialog and share sheet, and voice calls work with the desktop (no video on mobile
   yet); a version tag builds signed, R8-minified APKs for sideloading (GitHub releases); iOS only compiles
-  (`docs/guide.md` §8)
+  (`docs/guide.md` §8); friends, DMs and silent blocks with room placement (`docs/friends/friends.md`)
 
 ## Purpose
 

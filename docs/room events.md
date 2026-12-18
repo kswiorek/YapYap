@@ -54,6 +54,8 @@ the information a verdict would.
 
 ## 2. Core model
 
+> **`DIRECT` rooms** (DMs, [`friends/friends.md`](friends/friends.md)): the room id is derived from the account pair, not from the genesis, and the membership is frozen at the pair. See §13.
+
 - **Room membership lives in the room DAG**, not in live tables. `room_members` becomes a
   materialized projection of the room event log (exactly as `accounts`/`devices` are
   projections of GLOBAL). A room fold is the sole writer of chain-derived membership.
@@ -137,6 +139,8 @@ Protocol note: old nodes fail decode on the new payload
 type and NACK `DECODE_FAILED` without storing — acceptable pre-fleet; bump nothing, document it.
 
 ## 3. Message validity — authenticity-only verdicts, membership as flags
+
+> **`DIRECT` rooms** (DMs, [`friends/friends.md`](friends/friends.md)): a node by an account outside the pair is `REJECTED` from its bytes alone; a DM may hold several geneses. See §13.
 
 Verdicts copy the global tier's discipline exactly: **authorization never touches the
 verdict** — the global fold stores ignored authorization failures as `VERIFIED` and
@@ -395,6 +399,8 @@ room admins.
 
 ## 5. Projection & storage
 
+> **`DIRECT` rooms** (DMs, [`friends/friends.md`](friends/friends.md)): the pair's relation is projected into `room_relations`; a block is the other account's `REMOVED` row. See §13.
+
 - `room_members` = projection of the fold output, **with rows retained on removal**: a
   `status` column (`ACTIVE`/`REMOVED`, and `INVITED`/`BANNED` since §12) alongside the role (`OWNER`/`ADMIN`/`MEMBER`) —
   removal is a status, not a role (§11) — plus a `removal_node_id` column (nullable
@@ -477,6 +483,8 @@ room admins.
   gaps, `RoomRepository` for membership.
 
 ## 6. Sync & discovery — ping threading
+
+> **`DIRECT` rooms** (DMs, [`friends/friends.md`](friends/friends.md)): a blocked account is served everything but the block and its descendants, is advertised the frontier of that set, and gets no removal re-push. See §13.
 
 Problem today: `frontiers` carries `(roomId, tips)` with the sender discarded (`PingProvider.handlePing` →
 `DefaultOrchestrator` collector → `requestFrontierSync`). A ping
@@ -1169,3 +1177,23 @@ the ancestor closure of a's boundary for that bit; never held means no boundary 
 contradiction use the `READ`
 boundary alone: `ACTIVE` full, any other row bounded by its `removal_node_id`, no boundary nothing. `rePushRemoval`
 re-delivers the boundary node to any non-`ACTIVE` account that still advertises the room.
+
+## 13. `DIRECT` rooms (friends and DMs)
+
+The design is [`friends/friends.md`](friends/friends.md); these are the exceptions it makes to the rules above.
+
+- **Id and genesis.** A DM's id is `directRoomId(a, b)`, a hash of the account pair, so both sides write into one room
+  without agreeing first. Its genesis (`RoomCreated` of type `DIRECT`, both accounts, no name or settings) is minted by
+  the first write of either side when the device holds none; a DM may therefore hold two geneses, merged by a later
+  node, and the fold applies the first in canonical order. `createRoom` never makes one.
+- **Verdicts.** The pair directory (`DirectRooms`) answers which pair a room id belongs to, so a node by an account
+  outside the pair is `REJECTED` from its bytes, before or after a genesis is stored (§3's authenticity-only rule
+  holds: the author and the room id are both in the node).
+- **Fold.** The room is frozen: only the genesis, `RelationSet` and pins apply; every membership, access and settings
+  event is ignored. `RelationSet` (`NONE` / `FRIEND` / `DECLINED` / `BLOCKED`) drives one pair state machine
+  (`NONE` / `REQUESTED` / `FRIENDS` / `REJECTED`) through two access keys of §12's narrowing rule: the relation and each
+  account's block. A block makes the other account `REMOVED` with the block as its removal node; an unblock restores
+  it. Relation events by a blocked account are ignored.
+- **Serve and sync.** The block is silent: the blocked account is served the room except the block and its
+  descendants (`VisibilityScope.Except`), its pings are answered with the frontier of that set, and §6's removal
+  re-push is skipped. On unblock the history push of §6 delivers what was written meanwhile.

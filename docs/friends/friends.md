@@ -1,6 +1,6 @@
 # Friends, direct messages and room placement — design
 
-Status: **design converged** (December 2026), not implemented; the implementation is phased in [`plan.md`](plan.md).
+Status: **implemented** (December 2026), phased in [`plan.md`](plan.md); the self room (§10) is future work.
 Landed behaviour moves into [`guide.md`](../guide.md) and the layer docs per the same-change rule;
 [`room events.md`](../room%20events.md) §2–§3 gain the `DIRECT` exceptions of §3 here in the same change.
 
@@ -364,8 +364,8 @@ A new runtime service, one concern like `SpaceService`:
 - `room(roomId)` answers for a DM with no stored row from the pair directory: the pair as `ACTIVE` members, full bits,
   empty history, so the GUI can open it. The first write through `MessagingService`, `CallService` or `FriendService`
   mints the genesis if this device has none (§3.3).
-- The placement flags of §5.1 on the room details, and a lookup of existing group rooms with an exact `ACTIVE` member
-  set (for the duplicate prompt, §7.5).
+- The placement flags of §5.1 on the room details. The lookup of existing group rooms with an exact `ACTIVE` member
+  set (for the duplicate prompt, §7.5) is the GUI's: it already holds every room's members and latest activity.
 - Membership actions on a DM (add, remove, leave, admin, invite, ban) are refused with a `DirectRoom` refusal.
 - Room creation keeps creating group rooms; `DIRECT` rooms come into being only through the first write to a pair.
 
