@@ -27,7 +27,8 @@ release sequence. Items already verified in the 2026-12-18 emulator pass are not
 
 - [ ] **1. Push notifications and proper process management** — design revised 2026-12-18: user-run Stateless Blind
   Push Gateways (FCM, keys strictly local on gateway node) + UnifiedPush fallback (GrapheneOS/F-Droid), `PUSH`
-  background mode; Phases P0–P9 in [`push-notifications.md`](push-notifications.md).
+  background mode; Phases P0–P9 in [`push-notifications.md`](push-notifications.md). P0 (Android spike) done
+  2026-12-18, results in its Spike Findings; P1 next.
 - [x] **2. Phase H** — done 2026-12-18: owner set the four GitHub secrets; CI built signed release APKs and the
   app installs fine. Release version is tag-driven after the master merge (`v<major>.<minor>.<patch>[-suffix]`).
 - [ ] **3. Phase I** — real-phone calls/QR/active + passive soak; judge audio/proximity/Telecom hardware/camera.
@@ -133,6 +134,10 @@ Steps:
 1. Decide STUN defaults (`stun.l.google.com` currently in `WebRtcBackendConfig.iceServers`; F-Droid may tag
    `NonFreeNet`): keep and explain, replace with other public servers, or ship none/user-configured (direct links
    only on open networks). If changed, update config/docs and verify before tag.
+   - A further option: a network's own STUN/TURN servers. Any device can offer them as `IceServer` entries of
+     `SetDeviceServices`, the event that already carries push gateways ([`push-notifications.md`](push-notifications.md)
+     Settled Decision 3). WebRTC then uses them plus the built-in STUN as the fallback.
+   - That option is separate work: `IceServer` is not built by the push phases.
 2. Choose the version and tag it on `master` as `v<major>.<minor>.<patch>` (optional suffix such as `-beta`) and
    push the tag; both release workflows resolve the version from the tag and pass `-PappVersion` (no need to bump
    `gradle.properties` `appVersion`; keep it near the latest release for local/untagged builds). If a release
@@ -326,6 +331,10 @@ Outline only; detail when work starts. Compact shell already serves iOS.
   using its own Firebase project, keeping the service-account key strictly local in its OS keyring) + UnifiedPush
   fallback for GrapheneOS / F-Droid; iOS push deferred. Phased plan (P0–P9) in
   [`push-notifications.md`](push-notifications.md).
+  - A gateway is announced as a device service. `SetDeviceServices` is one global event that lists everything a
+    device offers the network: push gateways now, STUN/TURN servers later.
+  - The latest event from a device replaces its list, and the entries are readable by every member.
+  - `SetPushTarget` stays a separate event, since it is something a device uses.
 - **Still open for owner later:** STUN defaults (Phase K), F-Droid submission (Phase K), push background-mode
   migration and stage 2 (item 1), real-phone judgments (Phase I/J); Phase H is done (secrets/CI signed APKs/install
   confirmed

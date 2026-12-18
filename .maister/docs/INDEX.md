@@ -28,8 +28,9 @@ The GUI file-transfer surface and link embeds are built on the desktop (`docs/gu
 WebRTC health (session repair, reachability probe, flap backoff) is described in `docs/webrtc-health.md`.
 The mobile version (Android first, iOS outlined) is maintained in the single document `docs/mobile/plan.md`:
 current state, decisions, ground rules, completed outcomes, the emulator verification log and what is left. Priority
-1 is push notifications and proper process management (design settled 2026-12-18: FCM pushed by the sending device,
-one Firebase project per network; implementation next — see `docs/mobile/push-notifications.md`); then owner-led real-phone
+1 is push notifications and proper process management (design settled 2026-12-18: user-run push gateways offered as
+device services on the global chain, with their keys kept on the gateway, plus a UnifiedPush fallback; P0 Android
+spike done, P1 next — see `docs/mobile/push-notifications.md`); then owner-led real-phone
 session, battery measurement and the first tagged release/F-Droid. Phase H (release key, GitHub secrets, signed CI
 build/install) is done (2026-12-18) and master's tag-driven release versioning is merged. The former
 `android-finish.md`, `follow-ups.md` and `pragmatic-review.md` were merged into it and removed on 2026-12-18.
@@ -285,6 +286,12 @@ toasts/state — never thrown into composition; system-screen results (pickers, 
 process-level bridge on a cancellable continuation, never a CompletableDeferred; an unclaimed result is passed on or
 cleaned up, never dropped.
 
+#### Background Work (`standards/frontend/background-work.md`)
+
+The Android shell's work with the app off screen: a WorkManager request started from the background that needs the
+network (a sync run, a push wake's fallback worker, expedited ones too) declares `NetworkType.CONNECTED`, since Doze
+blocks the app's network for a job without one.
+
 #### Resources (`standards/frontend/resources.md`)
 
 Single-line Compose string resource values (CMP renders newlines as blank lines), a literal percent written as `%`
@@ -438,7 +445,11 @@ overrides them.**
 **Last Generated**: 2026-11-25 — standards-discover Phase 8 (153 standards applied from discovery findings in
 config/code/docs/external analysis; three new categories added — architecture/, protocol/, build/; web-only baseline
 files backend/api.md and frontend/css.md pruned; INDEX regenerated)
-**Last Updated**: 2026-12-18 — friends and DMs implemented (`docs/friends/friends.md`, plan phases F1–F7): vision
+**Last Updated**: 2026-12-18 — push P0 Android spike done (`docs/mobile/push-notifications.md`, Spike Findings);
+new frontend standard `background-work.md` (background-started WorkManager work that needs the network declares
+`NetworkType.CONNECTED`); the push plan's gateway event generalized to `SetDeviceServices` (push gateways now, ICE
+servers later).
+2026-12-18 — friends and DMs implemented (`docs/friends/friends.md`, plan phases F1–F7): vision
 and roadmap summaries; `docs/room events.md` §13 holds the `DIRECT` exceptions.
 2026-12-18 — mobile Phase H done: owner set the four GitHub release secrets, CI built the signed APKs and the app
 installs fine; master merged into mobile with tag-driven release versioning (`v<major>.<minor>.<patch>` passed as
