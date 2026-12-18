@@ -745,3 +745,28 @@ density afterwards):
   emulator account is a non-admin member; shared picker path verified via profile editor), locked-screen incoming
   Telecom call/cellular hold/headset controls, real camera QR decode, real-phone audio/proximity/echo, notification
   delivery/space-room naming with second node, plain-room call (voice-room join tested).
+
+**Mobile UX pass (2026-12-18, after the log above):** same emulator resized to phone (`wm size 1080x2340`,
+`wm density 420`, debug APK). Screenshots are in `/tmp/yapyap-mobile-screenshots` (before/after; not committed).
+- **Fullscreen and system bars:** the activity stays edge-to-edge and hides the navigation bar in immersive mode
+  (an edge swipe still reveals it transiently); the status bar icon appearance follows the app's theme (light icons
+  on the dark palette, dark icons on the light palette), verified by switching Dark/Light in Appearance. The bars
+  stay hidden after Home and returning to the app. The soft keyboard still shows the system navigation row while
+  it is open, as Android requires (screenshot 51).
+- **Settings wrapping:** `SettingsRow` takes `stackOnCompact` for wide controls (chip groups, clear-cache button), and
+  `YapChipChoice` is a wrapping `FlowRow` instead of a horizontally clipped row; `YapChip` centres its 14 sp label
+  and uses 8 dp gaps (screenshots 37, 38, 40). Checked Appearance, Chat, Notifications, Voice, Files, Advanced,
+  Account, Devices and Members at 100 % and 150 % interface zoom. While testing 150 % zoom, fixed `WithUiZoom`
+  multiplying both density and fontScale (text scaled by the square of the zoom, clipping rows and the bottom
+  navigation); sp now follow the multiplied density linearly.
+- **Friends and tabs:** the friends tabs are now the Inbox-style underline tabs (`YapTab`, shared with
+  `InboxPopout`) with Online/All/Pending/Blocked icons and the Pending count; Add friend/Close is a round icon
+  button beside the title on Compact; the presence dot sits on the avatar instead of floating before row actions
+  (screenshots 33, 34, 63, 70). Row actions remain 48 dp targets.
+- **Onboarding:** the recovery-key modal stacks its three actions as full-width buttons on Compact (no wrapped
+  Continue button across from the secondary actions); Sponsor's Scan QR code button spans the form width on
+  Compact (screenshots 32, 57). Fresh-data walkthrough: Create a new network + recovery key, Join with a new
+  account (QR invite overlay and bottom actions), Add this device to my account, Restore from a recovery key
+  (screenshots 31, 32, 58, 59, 60, 62), then owner flow: create space, create text room in space, send message
+  with keyboard, space members/invite sheets, quick switcher, Inbox tabs (45–56, 69, 70). The emulator's app data
+  was reset for fresh onboarding; the previous test account was replaced (its keyring entries lived in `no_backup`).
