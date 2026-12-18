@@ -211,5 +211,13 @@ VALUES (:roomId, :state, :requesterAccountId, :requestedAt, :rejectedAt, :causeN
 deleteRelation:
 DELETE FROM room_relations WHERE room_id = :roomId;
 
-selectRelation:
-SELECT * FROM room_relations WHERE room_id = :roomId;
+-- Every DM of :local with the other account's row and the pair's relation (null while NONE), in one read
+-- (docs/friends/friends.md §6.4). The other account REMOVED is :local's block of it (§4.6).
+selectDirectStandings:
+SELECT other.room_id, other.account_id, other.status,
+       rel.state, rel.requester_account_id, rel.requested_at, rel.rejected_at, rel.cause_node_id
+FROM rooms r
+JOIN room_members own ON own.room_id = r.room_id AND own.account_id = :local
+JOIN room_members other ON other.room_id = r.room_id AND other.account_id != :local
+LEFT JOIN room_relations rel ON rel.room_id = r.room_id
+WHERE r.type = 'DIRECT';

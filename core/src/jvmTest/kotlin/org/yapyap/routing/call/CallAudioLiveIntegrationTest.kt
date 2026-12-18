@@ -81,6 +81,7 @@ import org.yapyap.routing.router.testTorPeers
 import org.yapyap.testfixtures.FakeLocalIdentity
 import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.FakeSpaceRepository
+import org.yapyap.testfixtures.NoopRoomEventProjector
 import org.yapyap.testfixtures.PrintingAppLogger
 import org.yapyap.transport.tor.backend.KmpTorBackend
 import org.yapyap.transport.tor.backend.TorBackendConfig
@@ -595,6 +596,7 @@ class CallAudioLiveIntegrationTest {
             config = config,
             clock = clock,
             spaceViews = SpaceViewReader(roomRepository, FakeSpaceRepository(), DefaultCryptoProvider()),
+            roomEvents = NoopRoomEventProjector(),
         )
         return Node(
             torDir = torDir,

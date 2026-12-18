@@ -189,6 +189,9 @@ internal class NodeGraph(
         messages = messageRepository,
         rooms = roomRepository,
     )
+
+    // Which room ids are DMs, and whose (docs/friends/friends.md §3.2).
+    private val directRooms = DefaultDirectRooms(identityStore, localIdentity, crypto)
     private val receivePaths = ReceivePaths(incomingDir = layout.fileIncomingDirectory)
     private val pendingFilePullStore = DefaultPendingFilePullStore(database)
     private val fileReceiveEngine = ReceiveEngine(
@@ -284,7 +287,13 @@ internal class NodeGraph(
             orchestratorConfig = config.orchestratorConfig,
             visibility = roomVisibility,
         ),
-        frontierSnapshotProvider = DefaultFrontierSnapshotProvider(roomRepository, messageRepository, localDeviceId),
+        frontierSnapshotProvider = DefaultFrontierSnapshotProvider(
+            roomRepository,
+            messageRepository,
+            roomVisibility,
+            directRooms,
+            localDeviceId,
+        ),
         spaceOffers = spaceOfferInbox.takeIf { bootConfig.mode == NodeMode.FULL_CLIENT },
         callPresenceSnapshotProvider = localCallState,
         fileIngest = fileReceiveEngine,
@@ -300,8 +309,6 @@ internal class NodeGraph(
     // Rewrites the projection of stored messages written by older projection code (docs/message-storage.md §4).
     private val messageReprojector = MessageReprojector(messageRepository)
 
-    // Which room ids are DMs, and whose (docs/friends/friends.md §3.2).
-    private val directRooms = DefaultDirectRooms(identityStore, crypto)
     private val dagEngine = DefaultDagEngine(
         messageRepository = messageRepository,
         causalHoldRepository = causalHoldRepository,
@@ -389,6 +396,7 @@ internal class NodeGraph(
         messageCarrier = router.messages,
         mediaPush = mediaPush,
         config = config.orchestratorConfig,
+        directRooms = directRooms,
     )
 
     private val syncCoordinator = DefaultSyncCoordinator(
@@ -496,6 +504,7 @@ internal class NodeGraph(
             cryptoProvider = crypto,
             globalEventProjector = globalEventProjector,
             roomEventProjector = roomEventProjector,
+            directRooms = directRooms,
             roomRepository = roomRepository,
             spaceRepository = spaceRepository,
             spaceOfferInbox = spaceOfferInbox,

@@ -54,6 +54,7 @@ import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.RoomType
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.call_live
 import yapyap.composeapp.generated.resources.chat_unreadable_message
@@ -192,7 +193,7 @@ private fun RoomRow(
         hovered -> colors.modHover
         else -> Color.Transparent
     }
-    val isGroup = item.details.isGroup
+    val isGroup = item.details.type != RoomType.DIRECT
     Row(
         Modifier
             .fillMaxWidth()
@@ -208,8 +209,7 @@ private fun RoomRow(
                 Box(Modifier.size(8.dp).clip(CircleShape).background(colors.textStrong))
             }
         }
-        val otherId = item.details.members.firstOrNull { it.accountId != localId }?.accountId
-            ?: item.details.members.firstOrNull()?.accountId
+        val otherId = item.details.directAccount
         if (isGroup || otherId == null) {
             GroupAvatar(item.title, avatar)
         } else {

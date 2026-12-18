@@ -7,7 +7,9 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
+import org.yapyap.orchestrator.dag.DefaultDirectRooms
 import org.yapyap.orchestrator.dag.IngestResult
+import org.yapyap.orchestrator.dag.RoomIds
 import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.dag.VerificationStateChange
 import org.yapyap.orchestrator.fold.room.RoomStateChange
@@ -32,6 +34,7 @@ import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MetadataEntry
+import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.routing.message.FakeInboundMessagePipeline
 import org.yapyap.testfixtures.FakeDagEngine
 import org.yapyap.testfixtures.FakeIdentityResolver
@@ -70,9 +73,11 @@ class DefaultRoomServiceTest {
     private val projector = object : NoopRoomEventProjector() {
         override val stateChanges: Flow<RoomStateChange> = changes
     }
+    private val identities = InMemoryIdentityStore()
+    private val directRooms = DefaultDirectRooms(identities, resolver, DefaultCryptoProvider())
     private val service = DefaultRoomService(
-        projector, countingRooms, messages, pipeline, dagEngine, InMemoryIdentityStore(), resolver,
-        SpaceViewReader(countingRooms, countingSpaces, DefaultCryptoProvider()), countingMetadata,
+        projector, countingRooms, messages, pipeline, dagEngine, identities, resolver,
+        SpaceViewReader(countingRooms, countingSpaces, DefaultCryptoProvider()), countingMetadata, directRooms,
     )
 
     private suspend fun seed(state: VerificationState): DagPayload {
@@ -505,6 +510,196 @@ class DefaultRoomServiceTest {
 
         // The projector double refuses every publish: reaching it means the link rule let the leave through.
         assertFailsWith<IllegalStateException> { service.leaveRoom(claiming) }
+    }
+
+    private val friend = AccountId("friend")
+
+    /** The pair's DM id; both accounts are known to the identity store, so the directory knows the room. */
+    private suspend fun directRoomWithFriend(): RoomId {
+        identities.accounts[localAccount.id] = AccountIdentity(localAccount, "local")
+        identities.accounts[friend.id] = AccountIdentity(friend, "friend")
+        return checkNotNull(directRooms.roomWith(friend))
+    }
+
+    private suspend fun commitDirect(room: RoomId) = rooms.commitFold(
+        roomId = room,
+        name = "",
+        type = RoomType.DIRECT,
+        spaceId = null,
+        settings = RoomSettings.STANDALONE,
+        members = listOf(localAccount, friend).map {
+            RoomMember(it, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE, accessBits = AccessBit.GRANTABLE)
+        },
+        boundaries = emptyMap(),
+    )
+
+    private suspend fun textIn(room: RoomId, sender: AccountId, state: VerificationState = VerificationState.VERIFIED) {
+        val node = DagPayload.Text(
+            messageId = MessageId(Uuid.random()),
+            roomId = room,
+            senderAccountId = sender,
+            authorDeviceId = PeerId("device"),
+            prevIds = emptyList(),
+            createdAt = epochSeconds(2L),
+            text = "hi",
+        )
+        messages.insert(node, false, true, state)
+    }
+
+    @Test
+    fun room_directRoomWithNoStoredRow_returnsDetailsOfThePair() = runTest {
+        val dm = directRoomWithFriend()
+
+        val details = assertNotNull(service.room(dm))
+
+        assertEquals(RoomType.DIRECT, details.type)
+        assertEquals(friend, details.directAccount)
+        assertEquals(AccessBit.GRANTABLE, details.accessBits)
+        assertEquals(
+            setOf(localAccount, friend),
+            details.members.filter { it.status == RoomMemberStatus.ACTIVE && it.role == RoomMemberRole.MEMBER }
+                .map { it.accountId }.toSet(),
+        )
+        assertEquals(2, details.members.size)
+    }
+
+    @Test
+    fun room_directRoomWithNoStoredRow_hasNoContentFlags() = runTest {
+        val details = assertNotNull(service.room(directRoomWithFriend()))
+
+        assertFalse(details.ownContent)
+        assertFalse(details.othersContent)
+        assertFalse(details.ownStart)
+        assertFalse(details.hasNewerContent)
+    }
+
+    @Test
+    fun room_unknownRoomThatIsNoDm_isNull() = runTest {
+        directRoomWithFriend()
+
+        assertNull(service.room(RoomId(Uuid.random())))
+    }
+
+    @Test
+    fun room_directRoomOfTwoOtherAccounts_isNull() = runTest {
+        val carol = AccountId("carol")
+        directRoomWithFriend()
+        identities.accounts[carol.id] = AccountIdentity(carol, "carol")
+        val others = RoomIds.directRoomId(DefaultCryptoProvider(), friend, carol)
+
+        assertNull(service.room(others))
+    }
+
+    @Test
+    fun room_storedDirectRoom_namesTheOtherAccount() = runTest {
+        val dm = directRoomWithFriend()
+        commitDirect(dm)
+
+        val details = assertNotNull(service.room(dm))
+
+        assertEquals(friend, details.directAccount)
+        assertEquals(RoomType.DIRECT, details.type)
+    }
+
+    @Test
+    fun room_ordinaryRoom_hasNoDirectAccount() = runTest {
+        seed(VerificationState.VERIFIED)
+
+        assertNull(assertNotNull(service.room(roomId)).directAccount)
+    }
+
+    @Test
+    fun room_textFromLocalOnly_setsOwnContentOnly() = runTest {
+        val dm = directRoomWithFriend()
+        commitDirect(dm)
+        textIn(dm, localAccount)
+
+        val details = assertNotNull(service.room(dm))
+
+        assertTrue(details.ownContent)
+        assertFalse(details.othersContent)
+    }
+
+    @Test
+    fun room_textFromTheOtherOnly_setsOthersContentOnly() = runTest {
+        val dm = directRoomWithFriend()
+        commitDirect(dm)
+        textIn(dm, friend)
+
+        val details = assertNotNull(service.room(dm))
+
+        assertFalse(details.ownContent)
+        assertTrue(details.othersContent)
+    }
+
+    @Test
+    fun room_directRoomWhoseGenesisTheLocalAccountAuthored_hasNoOwnStart() = runTest {
+        val dm = directRoomWithFriend()
+        commitDirect(dm)
+        genesisIn(dm, localAccount)
+
+        assertFalse(assertNotNull(service.room(dm)).ownStart)
+    }
+
+    @Test
+    fun room_groupRoomWhoseGenesisTheLocalAccountAuthored_hasOwnStart() = runTest {
+        rooms.ensureRoomExists(roomId, RoomType.TEXT_CHANNEL, "general")
+        genesisIn(roomId, localAccount)
+
+        assertTrue(assertNotNull(service.room(roomId)).ownStart)
+    }
+
+    private suspend fun genesisIn(room: RoomId, sender: AccountId) {
+        val node = DagPayload.RoomEvent(
+            messageId = MessageId(Uuid.random()),
+            roomId = room,
+            senderAccountId = sender,
+            authorDeviceId = PeerId("device"),
+            prevIds = emptyList(),
+            createdAt = epochSeconds(1L),
+            eventBytes = ByteArray(1),
+        )
+        messages.insert(node, false, true, VerificationState.VERIFIED)
+    }
+
+    @Test
+    fun start_directRoomWithContent_listsTheFlags() = runTest {
+        val dm = directRoomWithFriend()
+        commitDirect(dm)
+        textIn(dm, localAccount)
+        textIn(dm, friend)
+        genesisIn(dm, localAccount)
+
+        startService()
+
+        val details = service.rooms.value.single { it.roomId == dm }
+        assertTrue(details.ownContent)
+        assertTrue(details.othersContent)
+        assertFalse(details.ownStart)
+        assertEquals(friend, details.directAccount)
+    }
+
+    @Test
+    fun membershipMutators_storedDirectRoom_areRefusedDirectRoom() = runTest {
+        val dm = directRoomWithFriend()
+        commitDirect(dm)
+
+        assertDirectRefusals(dm)
+    }
+
+    @Test
+    fun membershipMutators_directRoomNotYetStored_areRefusedDirectRoom() = runTest {
+        assertDirectRefusals(directRoomWithFriend())
+    }
+
+    private suspend fun assertDirectRefusals(dm: RoomId) {
+        val refused = Outcome.Refused(RoomEventRefusal.DirectRoom)
+
+        assertEquals(refused, service.addMember(dm, friend))
+        assertEquals(refused, service.removeMember(dm, friend))
+        assertEquals(refused, service.grantAdmin(dm, friend))
+        assertEquals(refused, service.revokeAdmin(dm, friend))
+        assertEquals(refused, service.leaveRoom(dm))
     }
 }
 

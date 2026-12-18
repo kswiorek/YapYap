@@ -42,7 +42,11 @@ class ShellSelectionTest {
                 archived = false,
                 members = emptyList(),
                 accessBits = setOf(AccessBit.READ),
-                hasNewerContent = false
+                hasNewerContent = false,
+                directAccount = null,
+                ownContent = false,
+                othersContent = false,
+                ownStart = false,
             ),
             preview = null,
             pinned = false,

@@ -19,6 +19,7 @@ import org.yapyap.orchestrator.runtime.admin.AdminService
 import org.yapyap.orchestrator.runtime.call.CallService
 import org.yapyap.orchestrator.runtime.config.ConfigService
 import org.yapyap.orchestrator.runtime.file.FileTransferService
+import org.yapyap.orchestrator.runtime.friend.FriendService
 import org.yapyap.orchestrator.runtime.identity.AccountAvailability
 import org.yapyap.orchestrator.runtime.identity.AccountProfile
 import org.yapyap.orchestrator.runtime.identity.AccountView
@@ -68,6 +69,7 @@ class RoomsControllerTest {
     ) = RoomDetails(
         RoomId(Uuid.random()), name, type, spaceId, archived, emptyList(),
         accessBits = setOf(AccessBit.READ, AccessBit.WRITE), hasNewerContent = false,
+        directAccount = null, ownContent = false, othersContent = false, ownStart = false,
     )
 
     private fun account(id: AccountId, name: String, local: Boolean) = AccountView(
@@ -100,6 +102,7 @@ class RoomsControllerTest {
     private class FixedRooms(rooms: List<RoomDetails>) : RoomService {
         override val rooms = MutableStateFlow(rooms)
         override suspend fun room(roomId: RoomId): RoomDetails? = rooms.value.firstOrNull { it.roomId == roomId }
+        override suspend fun directRoom(account: AccountId): RoomId? = error(UNUSED)
         override suspend fun createRoom(
             name: String?,
             members: Set<AccountId>
@@ -141,6 +144,7 @@ class RoomsControllerTest {
             override val account: AccountService get() = error(UNUSED)
             override val calls: CallService get() = error(UNUSED)
             override val spaces: SpaceService get() = error(UNUSED)
+            override val friends: FriendService get() = error(UNUSED)
             override val media: Media get() = error(UNUSED)
         }
         return RoomsController(backgroundScope, runtime, prefs).also { it.start() }

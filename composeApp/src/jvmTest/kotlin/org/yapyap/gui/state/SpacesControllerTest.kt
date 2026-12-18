@@ -32,6 +32,7 @@ import org.yapyap.orchestrator.runtime.admin.AdminService
 import org.yapyap.orchestrator.runtime.call.CallService
 import org.yapyap.orchestrator.runtime.config.ConfigService
 import org.yapyap.orchestrator.runtime.file.FileTransferService
+import org.yapyap.orchestrator.runtime.friend.FriendService
 import org.yapyap.orchestrator.runtime.identity.AccountAvailability
 import org.yapyap.orchestrator.runtime.identity.AccountProfile
 import org.yapyap.orchestrator.runtime.identity.AccountView
@@ -364,6 +365,7 @@ class SpacesControllerTest {
             override val identity = NoIdentity()
             override val rooms: RoomService get() = error(UNUSED)
             override val spaces = spaces
+            override val friends: FriendService get() = error(UNUSED)
             override val config: ConfigService get() = error(UNUSED)
             override val onboarding: OnboardingService get() = error(UNUSED)
             override val files: FileTransferService get() = error(UNUSED)
@@ -400,6 +402,10 @@ class SpacesControllerTest {
                 members = emptyList(),
                 accessBits = spec.bits,
                 hasNewerContent = false,
+                directAccount = null,
+                ownContent = false,
+                othersContent = false,
+                ownStart = false,
             ),
             preview = null,
             pinned = false,

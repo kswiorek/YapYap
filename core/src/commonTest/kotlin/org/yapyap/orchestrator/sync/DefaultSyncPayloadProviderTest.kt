@@ -10,6 +10,7 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
+import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SyncId
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.RoomEventPayload
@@ -249,6 +250,83 @@ class DefaultSyncPayloadProviderTest {
             setOf(m0.messageId, m1.messageId, removal.messageId),
             result.map { it.messageId }.toSet(),
         )
+    }
+
+    @Test
+    fun blockedAccountOfADirectRoom_servedEverythingButTheBlockAndItsDescendants() = runTest {
+        roomRepo.ensureRoomExists(roomId, RoomType.DIRECT, "")
+        val m0 = textMsg(prevIds = emptyList())
+        val m1 = textMsg(prevIds = listOf(m0.messageId))
+        val side = textMsg(prevIds = listOf(m0.messageId))
+        seed(m0); seed(m1); seed(side)
+        val block = removalMsg(prevIds = listOf(m1.messageId))
+        messageRepo.insert(
+            block,
+            isOrphaned = false,
+            ancestryComplete = true,
+            verificationState = VerificationState.VERIFIED,
+        )
+        val after = textMsg(prevIds = listOf(block.messageId))
+        seed(after)
+        roomRepo.upsertMember(roomId, remoteAccount, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, block.messageId)
+
+        val result = provider.serveSync(
+            syncRequest(
+                missingIds = listOf(after.messageId, block.messageId, m1.messageId, side.messageId),
+                knownIds = emptyList(),
+            ),
+            remoteAccount,
+        )
+
+        assertEquals(setOf(m0.messageId, m1.messageId, side.messageId), result.map { it.messageId }.toSet())
+    }
+
+    @Test
+    fun blockedAccountOfADirectRoom_blockNodeAsTheOnlyTarget_returnsEmptyList() = runTest {
+        roomRepo.ensureRoomExists(roomId, RoomType.DIRECT, "")
+        val m0 = textMsg(prevIds = emptyList())
+        seed(m0)
+        val block = removalMsg(prevIds = listOf(m0.messageId))
+        messageRepo.insert(
+            block,
+            isOrphaned = false,
+            ancestryComplete = true,
+            verificationState = VerificationState.VERIFIED,
+        )
+        roomRepo.upsertMember(roomId, remoteAccount, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, block.messageId)
+
+        val result = provider.serveSync(
+            syncRequest(missingIds = listOf(block.messageId), knownIds = emptyList()),
+            remoteAccount,
+        )
+
+        assertTrue(result.isEmpty())
+    }
+
+    @Test
+    fun removedMemberOfATextRoom_isNotServedASiblingBranchAfterTheRemoval() = runTest {
+        roomRepo.ensureRoomExists(roomId, RoomType.TEXT_CHANNEL, "general")
+        val m0 = textMsg(prevIds = emptyList())
+        seed(m0)
+        val removal = removalMsg(prevIds = listOf(m0.messageId))
+        messageRepo.insert(
+            removal,
+            isOrphaned = false,
+            ancestryComplete = true,
+            verificationState = VerificationState.VERIFIED,
+        )
+        val sibling = textMsg(prevIds = listOf(m0.messageId))
+        seed(sibling)
+        roomRepo.upsertMember(
+            roomId, remoteAccount, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, removal.messageId,
+        )
+
+        val result = provider.serveSync(
+            syncRequest(missingIds = listOf(sibling.messageId), knownIds = emptyList()),
+            remoteAccount,
+        )
+
+        assertEquals(setOf(m0.messageId, removal.messageId), result.map { it.messageId }.toSet())
     }
 
     private fun removalMsg(prevIds: List<MessageId>): DagPayload.RoomEvent =

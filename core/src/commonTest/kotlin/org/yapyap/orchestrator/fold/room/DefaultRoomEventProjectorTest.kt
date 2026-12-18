@@ -24,6 +24,7 @@ import org.yapyap.orchestrator.file.MediaPush
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.fold.global.IdentityStateChange
 import org.yapyap.orchestrator.metadata.MetadataSubject
+import org.yapyap.orchestrator.store.DirectStanding
 import org.yapyap.orchestrator.store.PairRelation
 import org.yapyap.orchestrator.store.RelationState
 import org.yapyap.orchestrator.store.Room
@@ -68,6 +69,7 @@ import org.yapyap.testfixtures.FakeMessageRepository
 import org.yapyap.testfixtures.FakeMetadataRepository
 import org.yapyap.testfixtures.FakeSpaceRepository
 import org.yapyap.testfixtures.InMemoryIdentityStore
+import org.yapyap.testfixtures.NoDirectRooms
 import org.yapyap.testfixtures.NoopMessageCarrier
 import org.yapyap.testfixtures.RecordingOutgoingAttachments
 import org.yapyap.testfixtures.RecordingRoomFoldStore
@@ -151,6 +153,8 @@ private class RecordingRoomRepository : RoomRepository, RoomFoldRowsSink {
         rooms.keys.filter { it != RoomId.GLOBAL }
 
     override suspend fun allChatRooms(): List<Room> = allChatRoomIds().mapNotNull { roomOf(it) }
+
+    override suspend fun directStandings(local: AccountId): List<DirectStanding> = emptyList()
 
     override suspend fun roomOf(roomId: RoomId): Room? =
         rooms[roomId]?.let { Room(roomId, it.spaceId, it.type, it.name, RoomSettings.STANDALONE) }
@@ -320,6 +324,7 @@ private class Harness {
         messageCarrier = router,
         mediaPush = MediaPush(attachments, roomRepo, localIdentity),
         config = MutableStateFlow(OrchestratorConfig()),
+        directRooms = NoDirectRooms,
     )
     private var tick = 1000L
 

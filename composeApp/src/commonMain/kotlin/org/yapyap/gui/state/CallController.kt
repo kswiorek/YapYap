@@ -51,6 +51,7 @@ import yapyap.composeapp.generated.resources.call_media_stalled
 import yapyap.composeapp.generated.resources.call_no_microphone
 import yapyap.composeapp.generated.resources.call_refused_not_member
 import yapyap.composeapp.generated.resources.call_refused_room_gone
+import yapyap.composeapp.generated.resources.refusal_not_ready
 import yapyap.composeapp.generated.resources.call_share_failed
 import yapyap.composeapp.generated.resources.call_share_gone
 import yapyap.composeapp.generated.resources.call_share_sound_failed
@@ -257,6 +258,7 @@ class CallController(
                     when (result.reason) {
                         JoinRefusal.NOT_MEMBER -> Res.string.call_refused_not_member
                         JoinRefusal.ROOM_GONE -> Res.string.call_refused_room_gone
+                        JoinRefusal.NOT_READY -> Res.string.refusal_not_ready
                     },
                 ),
             )

@@ -117,6 +117,8 @@ internal open class NoopRoomEventProjector : RoomEventProjector {
 
     override suspend fun publishRelation(roomId: RoomId, value: RelationValue): MessageId = error(UNUSED)
 
+    override suspend fun ensureDirectRoom(roomId: RoomId) = Unit
+
     private companion object {
         const val UNUSED = "not used"
     }

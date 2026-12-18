@@ -74,6 +74,23 @@ internal data class AttachmentOrigin(
     val createdAt: Instant,
 )
 
+/**
+ * What a room holds, for the room list (docs/friends/friends.md §5.1): a `VERIFIED` `Text` or `Call` by the local
+ * account ([ownContent]) and by another ([othersContent]); a `VERIFIED` genesis by the local account ([ownStart]); a
+ * node this version cannot read ([hasUnsupported]).
+ */
+internal data class RoomContentFlags(
+    val ownContent: Boolean,
+    val othersContent: Boolean,
+    val ownStart: Boolean,
+    val hasUnsupported: Boolean,
+) {
+    companion object {
+        val NONE: RoomContentFlags =
+            RoomContentFlags(ownContent = false, othersContent = false, ownStart = false, hasUnsupported = false)
+    }
+}
+
 internal interface MessageRepository {
 
     /**
@@ -113,6 +130,12 @@ internal interface MessageRepository {
      * message references as a parent. Empty if the room is empty or every tip is parked.
      */
     suspend fun findRoomFrontier(roomId: RoomId): List<StoredMessage>
+
+    /** [findRoomFrontier] over the room without [excluded] and its descendants. */
+    suspend fun findRoomFrontierExcluding(roomId: RoomId, excluded: MessageId): List<StoredMessage>
+
+    /** [messageId] and every stored message descending from it; empty when [messageId] is not stored. */
+    suspend fun findDescendantsOrSelf(messageId: MessageId): Set<MessageId>
 
     /** Parent IDs of a stored message (empty for the DAG root). */
     suspend fun findParents(messageId: MessageId): List<MessageId>
@@ -249,8 +272,11 @@ internal interface MessageRepository {
     /** Every UNSUPPORTED message outside GLOBAL (the engine's verdicts), for the boot sweep after an upgrade. */
     suspend fun findAllUnsupportedInRooms(): List<StoredMessage>
 
-    /** True while [roomId] holds a node this version cannot read (UNSUPPORTED). */
-    suspend fun hasUnsupported(roomId: RoomId): Boolean
+    /**
+     * The [RoomContentFlags] of every chat room holding a message, or of [roomId] alone, as [local] sees them, in one
+     * read. A room absent from the map holds nothing: [RoomContentFlags.NONE].
+     */
+    suspend fun contentFlags(local: AccountId, roomId: RoomId? = null): Map<RoomId, RoomContentFlags>
 }
 
 internal class DefaultMessageRepository(
@@ -452,6 +478,16 @@ internal class DefaultMessageRepository(
                 ),
             )
             rows
+        }
+
+    override suspend fun findRoomFrontierExcluding(roomId: RoomId, excluded: MessageId): List<StoredMessage> =
+        withContext(dbDispatcher) {
+            queries.selectRoomFrontierExcluding(excluded, roomId).executeAsList().map { it.toRow() }
+        }
+
+    override suspend fun findDescendantsOrSelf(messageId: MessageId): Set<MessageId> =
+        withContext(dbDispatcher) {
+            queries.selectDescendantsOrSelf(messageId).executeAsList().toSet()
         }
 
     override suspend fun findParents(messageId: MessageId): List<MessageId> =
@@ -684,9 +720,16 @@ internal class DefaultMessageRepository(
             queries.selectAllUnsupportedInRooms(RoomId.GLOBAL).executeAsList().map { it.toRow() }
         }
 
-    override suspend fun hasUnsupported(roomId: RoomId): Boolean =
+    override suspend fun contentFlags(local: AccountId, roomId: RoomId?): Map<RoomId, RoomContentFlags> =
         withContext(dbDispatcher) {
-            queries.selectHasUnsupportedInRoom(roomId).executeAsOne()
+            queries.selectRoomContentFlags(local, RoomId.GLOBAL, roomId).executeAsList().associate { row ->
+                row.room_id to RoomContentFlags(
+                    ownContent = row.own_content == true,
+                    othersContent = row.others_content == true,
+                    ownStart = row.own_start == true,
+                    hasUnsupported = row.has_unsupported == true,
+                )
+            }
         }
 
     override suspend fun updateAncestryComplete(messageId: MessageId, complete: Boolean) {

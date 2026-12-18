@@ -92,6 +92,17 @@ internal data class PairRelation(
     }
 }
 
+/**
+ * The local account's standing with [other] in their DM [roomId]: the pair's [relation], and whether the local account
+ * blocks [other] (its row `REMOVED` by the block, docs/friends/friends.md §4.6).
+ */
+internal data class DirectStanding(
+    val roomId: RoomId,
+    val other: AccountId,
+    val blocked: Boolean,
+    val relation: PairRelation,
+)
+
 /** One `rooms` row: genesis-merged display state (provisional UNKNOWN until the fold commits). */
 internal data class Room(
     val roomId: RoomId,
@@ -164,6 +175,9 @@ internal interface RoomRepository {
 
     /** Every chat room's `rooms` row (GLOBAL excluded), in one read. */
     suspend fun allChatRooms(): List<Room>
+
+    /** The [DirectStanding] of every DM of [local] held here, in one read. */
+    suspend fun directStandings(local: AccountId): List<DirectStanding>
 
     /** The `rooms` row, or null when the room is unknown locally. */
     suspend fun roomOf(roomId: RoomId): Room?
@@ -279,6 +293,26 @@ internal class DefaultRoomRepository(
     override suspend fun allChatRoomIds(): List<RoomId> =
         withContext(dbDispatcher) {
             database.roomQueries.selectAllChatRoomIds(RoomId.GLOBAL).executeAsList()
+        }
+
+    override suspend fun directStandings(local: AccountId): List<DirectStanding> =
+        withContext(dbDispatcher) {
+            database.roomQueries.selectDirectStandings(local).executeAsList().map { row ->
+                DirectStanding(
+                    roomId = row.room_id,
+                    other = row.account_id,
+                    blocked = row.status == RoomMemberStatus.REMOVED,
+                    relation = row.state?.let {
+                        PairRelation(
+                            RelationState.valueOf(it),
+                            row.requester_account_id,
+                            row.requested_at,
+                            row.rejected_at,
+                            row.cause_node_id,
+                        )
+                    } ?: PairRelation.NONE,
+                )
+            }
         }
 
     override suspend fun allChatRooms(): List<Room> =

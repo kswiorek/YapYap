@@ -635,8 +635,16 @@ internal class DefaultMessagingService(
         }
     }
 
-    /** [contentRefusal] for the local account, logging the refusal as "[what] — ...". */
+    /**
+     * [contentRefusal] for the local account, logging the refusal as "[what] — ...". A DM's first write mints its
+     * genesis first (docs/friends/friends.md §3.3), so the check reads a folded room.
+     */
     private suspend fun refuseContent(roomId: RoomId, bit: AccessBit, what: String): SendRefusal? {
+        try {
+            roomEvents.ensureDirectRoom(roomId)
+        } catch (e: DagException) {
+            return historyIncomplete(roomId, what, e)
+        }
         val refusal = contentRefusal(roomId, localIdentity.getLocalAccountId(), bit) ?: return null
         AppLog.warn(
             component = LogComponent.MESSAGING,

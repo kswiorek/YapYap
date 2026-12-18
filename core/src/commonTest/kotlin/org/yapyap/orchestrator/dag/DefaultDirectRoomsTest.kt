@@ -4,7 +4,9 @@ import kotlinx.coroutines.test.runTest
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.orchestrator.identity.IdentityReader
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
+import org.yapyap.testfixtures.FakeIdentityResolver
 import org.yapyap.testfixtures.InMemoryIdentityStore
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -21,7 +23,7 @@ class DefaultDirectRoomsTest {
     private val reader = object : IdentityReader by InMemoryIdentityStore() {
         override suspend fun getAllAccountIds(): Set<AccountId> = accountIds.toSet()
     }
-    private val directRooms = DefaultDirectRooms(reader, crypto)
+    private val directRooms = DefaultDirectRooms(reader, FakeIdentityResolver(alice, PeerId("alice-device")), crypto)
 
     private suspend fun accountsOf(roomId: RoomId): Set<AccountId>? =
         directRooms.pairOf(roomId)?.let { setOf(it.first, it.second) }
@@ -68,5 +70,15 @@ class DefaultDirectRoomsTest {
         accountIds += listOf(alice, bob)
 
         assertNull(directRooms.pairOf(RoomIds.directRoomId(crypto, alice, carol)))
+    }
+
+    @Test
+    fun roomWith_otherAccount_isThePairsRoom() = runTest {
+        assertEquals(RoomIds.directRoomId(crypto, alice, bob), directRooms.roomWith(bob))
+    }
+
+    @Test
+    fun roomWith_localAccount_isNull() = runTest {
+        assertNull(directRooms.roomWith(alice))
     }
 }

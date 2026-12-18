@@ -5,10 +5,12 @@ import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.identity.DefaultIdentityStore
 import org.yapyap.orchestrator.store.DefaultMessageRepository
 import org.yapyap.orchestrator.store.DefaultRoomRepository
+import org.yapyap.orchestrator.store.DirectStanding
 import org.yapyap.orchestrator.store.PairRelation
 import org.yapyap.orchestrator.store.RelationState
 import org.yapyap.orchestrator.store.RoomMember
 import org.yapyap.orchestrator.store.RoomSettings
+import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.AccountRole
 import org.yapyap.protocol.DeviceType
@@ -164,25 +166,28 @@ class RoomFoldQueriesJvmTest {
         val db = connection!!.database
         val rooms = DefaultRoomRepository(db)
         val room = RoomId(Uuid.random())
+        val local = AccountId("relation-local")
         val requester = AccountId("relation-requester")
         val first = MessageId(Uuid.random())
         val second = MessageId(Uuid.random())
+        val identities = DefaultIdentityStore(db, DeviceType.DESKTOP)
+        for (account in listOf(local, requester)) {
+            identities.upsertChainAccount(account, null, AccountRole.MEMBER, IdentityStatus.ACTIVE, account.id)
+        }
+        val members = listOf(local, requester).map {
+            RoomMember(it, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE, accessBits = AccessBit.GRANTABLE)
+        }
         fun commit(relation: PairRelation?) = rooms.commitFoldNow(
-            room, "", RoomType.DIRECT, null, RoomSettings.STANDALONE, emptyList(), emptyMap(), relation,
+            room, "", RoomType.DIRECT, null, RoomSettings.STANDALONE, members, emptyMap(), relation,
         )
 
         commit(PairRelation(RelationState.REQUESTED, requester, epochSeconds(5), null, first))
-        commit(PairRelation(RelationState.REJECTED, requester, null, epochSeconds(9), second))
-
-        val row = db.roomQueries.selectRelation(room).executeAsOne()
-        assertEquals(RelationState.REJECTED.name, row.state)
-        assertEquals(requester, row.requester_account_id)
-        assertNull(row.requested_at)
-        assertEquals(epochSeconds(9), row.rejected_at)
-        assertEquals(second, row.cause_node_id)
+        val rejected = PairRelation(RelationState.REJECTED, requester, null, epochSeconds(9), second)
+        commit(rejected)
+        assertEquals(listOf(DirectStanding(room, requester, false, rejected)), rooms.directStandings(local))
 
         commit(null)
-        assertNull(db.roomQueries.selectRelation(room).executeAsOneOrNull())
+        assertEquals(listOf(DirectStanding(room, requester, false, PairRelation.NONE)), rooms.directStandings(local))
     }
 
     @Test

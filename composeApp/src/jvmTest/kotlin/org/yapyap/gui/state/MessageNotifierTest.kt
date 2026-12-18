@@ -54,7 +54,11 @@ class MessageNotifierTest {
             archived = false,
             members = emptyList(),
             accessBits = emptySet(),
-            hasNewerContent = false
+            hasNewerContent = false,
+            directAccount = null,
+            ownContent = false,
+            othersContent = false,
+            ownStart = false,
         )
 
     private val unsupportedRoom =
@@ -66,7 +70,11 @@ class MessageNotifierTest {
             archived = false,
             members = emptyList(),
             accessBits = emptySet(),
-            hasNewerContent = false
+            hasNewerContent = false,
+            directAccount = null,
+            ownContent = false,
+            othersContent = false,
+            ownStart = false,
         )
 
     private val space = SpaceDetails(
@@ -92,7 +100,11 @@ class MessageNotifierTest {
             archived = false,
             members = emptyList(),
             accessBits = emptySet(),
-            hasNewerContent = false
+            hasNewerContent = false,
+            directAccount = null,
+            ownContent = false,
+            othersContent = false,
+            ownStart = false,
         )
 
     /** A room the core does not list (a control room, or a room with a broken space link): not in the room list. */
@@ -105,7 +117,11 @@ class MessageNotifierTest {
             archived = false,
             members = emptyList(),
             accessBits = emptySet(),
-            hasNewerContent = false
+            hasNewerContent = false,
+            directAccount = null,
+            ownContent = false,
+            othersContent = false,
+            ownStart = false,
         )
 
     private fun listed(details: RoomDetails) = RoomListItem(

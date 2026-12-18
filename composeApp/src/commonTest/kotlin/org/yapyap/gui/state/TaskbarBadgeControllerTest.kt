@@ -30,7 +30,11 @@ class TaskbarBadgeControllerTest {
             archived = false,
             members = emptyList(),
             accessBits = emptySet(),
-            hasNewerContent = false
+            hasNewerContent = false,
+            directAccount = null,
+            ownContent = false,
+            othersContent = false,
+            ownStart = false,
         )
     private val someone = AccountId("someone")
 

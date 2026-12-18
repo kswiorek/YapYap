@@ -16,7 +16,12 @@ import org.yapyap.protocol.SpaceId
  *
  * Empty [name] means the room is unnamed — the GUI renders participant names
  * instead. A standalone room's name is its genesis declaration; a space room's is the name its control room set,
- * else the genesis one. The backend never invents one.
+ * else the genesis one. The backend never invents one. A DM ([type] `DIRECT`) is always unnamed: the GUI shows
+ * [directAccount].
+ *
+ * The content flags are what the GUI places a room by (docs/friends/friends.md §5): a `Text` or `Call` by the local
+ * account ([ownContent]) or by another ([othersContent]), and for any room but a DM whether the local account created
+ * it ([ownStart]). Reactions, pins and room events do not count.
  */
 public data class RoomDetails(
     val roomId: RoomId,
@@ -31,10 +36,12 @@ public data class RoomDetails(
     val accessBits: Set<AccessBit>,
     /** True while the room holds a node this version cannot read; the GUI shows an "update" notice. */
     val hasNewerContent: Boolean,
-) {
-    /** A named room or one with more than two members is a group; anything else is a direct chat. */
-    public val isGroup: Boolean get() = members.size > 2 || name.isNotBlank()
-}
+    /** The other account of a DM; null for every other room. */
+    val directAccount: AccountId?,
+    val ownContent: Boolean,
+    val othersContent: Boolean,
+    val ownStart: Boolean,
+)
 
 public data class RoomMemberView(
     val accountId: AccountId,
@@ -78,4 +85,7 @@ public sealed interface RoomEventRefusal {
 
     /** Room frontier unchainable, or this device not yet confirmed by the global chain — still syncing. */
     public data object NotReady : RoomEventRefusal
+
+    /** The room is a DM: its two members are fixed and it cannot be left (docs/friends/friends.md §3.4). */
+    public data object DirectRoom : RoomEventRefusal
 }

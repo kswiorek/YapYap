@@ -44,6 +44,10 @@ class CallNotifierTest {
         members = emptyList(),
         accessBits = emptySet(),
         hasNewerContent = false,
+        directAccount = null,
+        ownContent = false,
+        othersContent = false,
+        ownStart = false,
     )
 
     private val ringing = MutableStateFlow<Set<RoomId>>(emptySet())

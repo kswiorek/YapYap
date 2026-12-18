@@ -49,6 +49,7 @@ import org.yapyap.orchestrator.runtime.room.RoomMemberView
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
+import org.yapyap.protocol.RoomType
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.desc_close_panel
 import yapyap.composeapp.generated.resources.desc_copy_room
@@ -79,7 +80,7 @@ fun RightPanel(
     onCopyRoomId: () -> Unit = {},
 ) {
     val colors = yapColors
-    val isGroup = details.isGroup
+    val isGroup = details.type != RoomType.DIRECT
     // Render policy (docs/room events.md §3): ACTIVE rows render; REMOVED rows
     // are retained by the fold as history and never listed.
     val activeMembers = remember(details) {

@@ -39,6 +39,7 @@ import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeLocalIdentity
 import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.FakeSpaceRepository
+import org.yapyap.testfixtures.NoopRoomEventProjector
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -89,6 +90,7 @@ class DefaultCallServiceSpaceTest {
             config = config,
             clock = clock,
             spaceViews = SpaceViewReader(rooms, spaceRepository, DefaultCryptoProvider()),
+            roomEvents = NoopRoomEventProjector(),
         )
         service.start(backgroundScope)
         runCurrent()

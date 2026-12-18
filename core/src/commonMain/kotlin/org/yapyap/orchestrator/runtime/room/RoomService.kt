@@ -23,8 +23,15 @@ public interface RoomService {
      */
     public val rooms: StateFlow<List<RoomDetails>>
 
-    /** Chat-header detail of any room, space rooms included; null for unknown rooms and control rooms. */
+    /**
+     * Chat-header detail of any room, space rooms included; null for unknown rooms and control rooms. The DM of the
+     * local account with another account is known before anything of it is stored: both `ACTIVE`, every bit, nothing
+     * written yet, so the GUI can open it and the first write creates it.
+     */
     public suspend fun room(roomId: RoomId): RoomDetails?
+
+    /** The local account's DM with [account], whether or not anything of it exists yet; null for the local account. */
+    public suspend fun directRoom(account: AccountId): RoomId?
 
     /**
      * Create a direct or group chat with [members]. Publishes the `RoomCreated`
@@ -53,7 +60,8 @@ public interface RoomService {
      * is the handover: it requires [successorAccountId] (an ACTIVE member that
      * is not the leaver) and atomically transfers OWNER + admin to them. A room of a space is left
      * only by leaving the space (`SpaceService.leave`): this refuses with `RoomEventRefusal.SpaceRoom`, as do
-     * [addMember], [removeMember], [grantAdmin] and [revokeAdmin] on a room of a space.
+     * [addMember], [removeMember], [grantAdmin] and [revokeAdmin] on a room of a space. On a DM they all refuse with
+     * `RoomEventRefusal.DirectRoom`.
      */
     public suspend fun leaveRoom(roomId: RoomId, successorAccountId: AccountId? = null): Outcome<RoomEventRefusal>
 }
