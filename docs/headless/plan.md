@@ -322,8 +322,10 @@ Each phase is its own commit with tests per the testing standards; docs in the s
     - *Measured so far (2026-12-18, x86_64 host, the H6 image, real Tor, a fresh relay waiting for its sponsor):*
       at `--memory=600m --memory-swap=600m` it reaches Running with Tor online in 16 s; JVM RSS 165 MB (peak 166 MB),
       Tor RSS 63 MB, container about 195 MB a minute later, idle CPU about 7 %; `stop` exits 0, no OOM kill. With
-      `--cpus=1.0` online in 13 s, with `--cpus=0.3` in 26 s, memory unchanged. *Not done yet:* the aarch64 image
-      under qemu-user (the host has no `qemu-user-static`), the sysbench calibration, the scenario with a sponsor,
+      `--cpus=1.0` online in 13 s, with `--cpus=0.3` in 26 s, memory unchanged. The linux/arm64 image under
+      qemu-user at 600 MB: the natives load (Tor, SQLCipher), Tor online in 46 s, setup and the terminal QR as on
+      x86_64, `stop` exits 0, no OOM kill. Its RSS (JVM 337 MB, Tor 104 MB) includes qemu's own translation memory,
+      so it says nothing about a real board beyond fitting. *Not done yet:* the sysbench calibration, the scenario with a sponsor,
       two clients and a relayed message, the restart with a full relay store, and the 24-hour soak.
 
 ## 13. Docs to update with the implementation
