@@ -21,6 +21,7 @@ import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.TorEndpoint
+import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.protocol.envelopes.Invite
 import org.yapyap.protocol.envelopes.MediaEntry
 import org.yapyap.protocol.envelopes.MetadataEntry
@@ -83,6 +84,7 @@ private class NoopGlobalEventProjector : GlobalEventProjector {
     override suspend fun publishRemoveAccount(targetAccountId: AccountId, successorAccountId: AccountId?) = Unit
     override suspend fun publishUpdateAccountMetadata(entries: List<MetadataEntry>, media: List<MediaEntry>) = Unit
     override suspend fun publishSetSignedPreKey(spk: SignedPreKey) = Unit
+    override suspend fun publishSetDeviceServices(services: List<DeviceService>) = Unit
     override suspend fun publishRemoveDevice(targetDeviceId: PeerId) = Unit
     override suspend fun activeDevicesAddedBy(authorDeviceId: PeerId): List<PeerId> = emptyList()
     override suspend fun seedProvisionalMember(accountId: AccountId) = Unit

@@ -18,6 +18,7 @@ import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
+import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.SignedPreKey
@@ -66,6 +67,28 @@ internal class DefaultIdentityStore(
         withContext(dbDispatcher) {
             database.identityQueries.selectDeviceIdsByType(DeviceType.HEADLESS).executeAsList().toSet()
         }
+
+    override suspend fun getDeviceServices(deviceId: PeerId): List<DeviceService> =
+        withContext(dbDispatcher) {
+            database.identityQueries.selectDeviceServices(deviceId).executeAsList()
+                .map { DeviceService.decode(it.service_kind.toByte(), it.body) }
+        }
+
+    override suspend fun getActiveDeviceServices(): Map<PeerId, List<DeviceService>> =
+        withContext(dbDispatcher) {
+            database.identityQueries.selectActiveDeviceServices().executeAsList()
+                .groupBy({ it.device_id }, { DeviceService.decode(it.service_kind.toByte(), it.body) })
+        }
+
+    override suspend fun replaceDeviceServices(deviceId: PeerId, services: List<DeviceService>) {
+        withContext(dbDispatcher) {
+            val queries = database.identityQueries
+            database.transaction {
+                queries.deleteDeviceServices(deviceId)
+                services.forEach { queries.insertDeviceService(deviceId, it.kindWire.toLong(), it.encodeBody()) }
+            }
+        }
+    }
 
     override suspend fun getDeviceStatus(deviceId: PeerId): IdentityStatus? =
         withContext(dbDispatcher) {
@@ -230,6 +253,7 @@ internal class DefaultIdentityStore(
                     status = IdentityStatus.BANNED,
                     provisional = false,
                 )
+                queries.deleteDeviceServices(deviceId)
             }
             AppLog.info(
                 component = LogComponent.DATABASE,

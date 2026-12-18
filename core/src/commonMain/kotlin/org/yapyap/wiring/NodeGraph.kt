@@ -54,6 +54,7 @@ import org.yapyap.orchestrator.onboarding.LocalSetup
 import org.yapyap.orchestrator.pipeline.DefaultInboundMessagePipeline
 import org.yapyap.orchestrator.runtime.DefaultOrchestratorRuntime
 import org.yapyap.orchestrator.runtime.call.LocalCallState
+import org.yapyap.orchestrator.runtime.identity.DeviceServicesPublisher
 import org.yapyap.orchestrator.runtime.identity.SignedPreKeyPublisher
 import org.yapyap.orchestrator.space.DefaultSpaceOfferInbox
 import org.yapyap.orchestrator.store.DefaultCausalHoldRepository
@@ -77,6 +78,7 @@ import org.yapyap.protection.envelope.RatchetWebRtcSignalProtection
 import org.yapyap.protection.envelope.SignedHopProtection
 import org.yapyap.protection.service.EnvelopeProtections
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.routing.link.TorPeerSessions
 import org.yapyap.routing.router.DefaultRouter
 import org.yapyap.routing.router.DirectLinkStatus
@@ -92,6 +94,8 @@ import org.yapyap.routing.store.DefaultPacketOutbox
 import org.yapyap.routing.store.DefaultSyncAttemptStore
 import org.yapyap.routing.store.PacketStoreMaintenance
 import org.yapyap.transport.tor.transport.DefaultTorTransport
+import org.yapyap.transport.webrtc.backend.WebRtcIceServerConfig
+import org.yapyap.transport.webrtc.port.IceServerSource
 import org.yapyap.transport.webrtc.transport.DefaultWebRtcTransport
 import org.yapyap.transport.webrtc.transport.NoWebRtcTransport
 import org.yapyap.transport.webrtc.transport.WebRtcTransport
@@ -159,6 +163,11 @@ internal class NodeGraph(
                     mediaNative.engine,
                     platform.networkMonitor,
                     media,
+                    IceServerSource {
+                        identityStore.getActiveDeviceServices().values.flatten()
+                            .filterIsInstance<DeviceService.IceServer>()
+                            .map { WebRtcIceServerConfig(it.urls, it.username, it.credential) }
+                    },
                     config.webRtcConfig,
                 )
             )
@@ -381,6 +390,12 @@ internal class NodeGraph(
         config = config.orchestratorConfig,
     )
 
+    private val deviceServicesPublisher = DeviceServicesPublisher(
+        config = config.orchestratorConfig,
+        projector = globalEventProjector,
+        identityReader = identityStore,
+    )
+
     // Room plane: sole writer of chain-derived room state (membership, access, space catalogs).
     private val roomFoldStore = DefaultRoomFoldStore(
         database = database,
@@ -551,6 +566,7 @@ internal class NodeGraph(
         syncCoordinator.start(scope)
         filePullCoordinator.start(scope)
         globalEventProjector.start(scope)
+        deviceServicesPublisher.start(scope)
         // Started after the global projector so the room boot sweep sees committed identity;
         // deferred rows land on the next GLOBAL commit anyway.
         onProgress(BootProgress(BootPhase.FOLDS, 0, 0))

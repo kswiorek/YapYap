@@ -6,6 +6,7 @@ import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
+import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
@@ -60,6 +61,12 @@ internal interface IdentityReader {
     /** Every account id with a row, any status: the cheap read behind the DM pair directory. */
     suspend fun getAllAccountIds(): Set<AccountId>
     suspend fun getActiveSignedPreKeyForDevice(deviceId: PeerId): SignedPreKey?
+
+    /** The services the device's committed `SetDeviceServices` offers; empty without one. */
+    suspend fun getDeviceServices(deviceId: PeerId): List<DeviceService>
+
+    /** The services of every confirmed ACTIVE device of an ACTIVE account: what the network offers now. */
+    suspend fun getActiveDeviceServices(): Map<PeerId, List<DeviceService>>
 }
 
 /** Chain-derived identity writes. Handed only to the global fold's projector, the sole writer of these columns. */
@@ -105,6 +112,9 @@ internal interface IdentityWriter {
      * the device row is absent.
      */
     suspend fun setDeviceSignedPreKey(spk: SignedPreKey)
+
+    /** Replaces the device's offered services with [services]; an empty list deletes them. */
+    suspend fun replaceDeviceServices(deviceId: PeerId, services: List<DeviceService>)
 }
 
 /**

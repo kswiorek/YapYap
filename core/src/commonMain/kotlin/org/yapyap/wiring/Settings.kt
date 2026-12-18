@@ -1,5 +1,7 @@
 package org.yapyap.wiring
 
+import org.yapyap.protocol.envelopes.DeviceService
+
 // ---------------------------------------------------------------------------
 // The fields. This is the single place a setting is defined.
 // ---------------------------------------------------------------------------
@@ -104,5 +106,37 @@ internal val FIELDS: List<Field> = listOf(
         source = FieldSource.NETWORK,
         readValue = { it.orchestrator.spaceOfferLifetime },
         writeValue = { cfg, v -> cfg.copy(orchestrator = cfg.orchestrator.copy(spaceOfferLifetime = v)) },
+    ),
+    TextField(
+        id = "iceServerUrls",
+        title = "Offered ICE server",
+        description = "A STUN or TURN server this device offers the network for calls and direct links, as stun:, turn: or turns: urls separated by spaces. Every member can read it.",
+        group = "Services",
+        source = FieldSource.USER,
+        readValue = { it.orchestrator.iceServerUrls.joinToString(" ") },
+        writeValue = { cfg, v ->
+            val urls = v.split(' ', ',').filter { it.isNotBlank() }
+            if (urls.isNotEmpty()) DeviceService.IceServer(urls, null, null) // refuses what the wire would refuse
+            cfg.copy(orchestrator = cfg.orchestrator.copy(iceServerUrls = urls))
+        },
+    ),
+    TextField(
+        id = "iceServerUsername",
+        title = "Offered ICE server username",
+        description = "The username of the offered TURN server, if it needs one.",
+        group = "Services",
+        source = FieldSource.USER,
+        readValue = { it.orchestrator.iceServerUsername },
+        writeValue = { cfg, v -> cfg.copy(orchestrator = cfg.orchestrator.copy(iceServerUsername = v.trim())) },
+    ),
+    TextField(
+        id = "iceServerCredential",
+        title = "Offered ICE server credential",
+        description = "The credential of the offered TURN server. Every member of the network can read it.",
+        group = "Services",
+        source = FieldSource.USER,
+        isSecret = true,
+        readValue = { it.orchestrator.iceServerCredential },
+        writeValue = { cfg, v -> cfg.copy(orchestrator = cfg.orchestrator.copy(iceServerCredential = v.trim())) },
     ),
 )

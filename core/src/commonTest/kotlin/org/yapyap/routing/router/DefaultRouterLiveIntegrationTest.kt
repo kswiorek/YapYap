@@ -42,6 +42,7 @@ import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeLocalIdentity
 import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.FakeSpaceRepository
+import org.yapyap.testfixtures.NoOfferedIceServers
 import org.yapyap.testfixtures.NoopMediaTracks
 import org.yapyap.testfixtures.NoopRoomEventProjector
 import org.yapyap.testfixtures.PrintingAppLogger
@@ -134,7 +135,8 @@ class DefaultRouterLiveIntegrationTest {
                     webRtcConfig,
                     aliceEngine,
                     networkMonitor = null,
-                    mediaTracks = NoopMediaTracks
+                    mediaTracks = NoopMediaTracks,
+                    iceServerSource = NoOfferedIceServers
                 )
             )
         val bobEngine = testWebRtcEngine()
@@ -144,7 +146,8 @@ class DefaultRouterLiveIntegrationTest {
                     webRtcConfig,
                     bobEngine,
                     networkMonitor = null,
-                    mediaTracks = NoopMediaTracks
+                    mediaTracks = NoopMediaTracks,
+                    iceServerSource = NoOfferedIceServers
                 )
             )
 
@@ -244,7 +247,8 @@ class DefaultRouterLiveIntegrationTest {
                     webRtcConfig,
                     aliceEngine,
                     networkMonitor = null,
-                    mediaTracks = NoopMediaTracks
+                    mediaTracks = NoopMediaTracks,
+                    iceServerSource = NoOfferedIceServers
                 )
             )
         val bobEngine = testWebRtcEngine()
@@ -254,7 +258,8 @@ class DefaultRouterLiveIntegrationTest {
                     webRtcConfig,
                     bobEngine,
                     networkMonitor = null,
-                    mediaTracks = NoopMediaTracks
+                    mediaTracks = NoopMediaTracks,
+                    iceServerSource = NoOfferedIceServers
                 )
             )
 

@@ -312,6 +312,9 @@ internal class DatabaseFactory(
                     subject_kindAdapter = EnumColumnAdapter(),
                     scope_room_idAdapter = RoomIdAdapter(),
                 ),
+                device_servicesAdapter = Device_services.Adapter(
+                    device_idAdapter = PeerIdAdapter(),
+                ),
                 media_refsAdapter = Media_refs.Adapter(
                     subject_kindAdapter = EnumColumnAdapter(),
                     scope_room_idAdapter = RoomIdAdapter(),

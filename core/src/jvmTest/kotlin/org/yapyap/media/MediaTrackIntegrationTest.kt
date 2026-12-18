@@ -26,6 +26,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.SourceKind
+import org.yapyap.testfixtures.NoOfferedIceServers
 import org.yapyap.transport.webrtc.backend.DefaultWebRtcBackend
 import org.yapyap.transport.webrtc.backend.WebRtcBackendConfig
 import org.yapyap.transport.webrtc.transport.DefaultWebRtcTransport
@@ -181,7 +182,7 @@ private class MediaPeer(val id: PeerId, scope: CoroutineScope) {
     val native = JvmMediaNative(HeadlessAudioDeviceModule(), MediaConfig())
     val media = DefaultMedia(native, scope)
     private val config = MutableStateFlow(WebRtcBackendConfig())
-    val backend = DefaultWebRtcBackend(config, native.engine, networkMonitor = null, mediaTracks = media)
+    val backend = DefaultWebRtcBackend(config, native.engine, networkMonitor = null, mediaTracks = media, iceServerSource = NoOfferedIceServers)
     val transport = DefaultWebRtcTransport(backend)
 }
 

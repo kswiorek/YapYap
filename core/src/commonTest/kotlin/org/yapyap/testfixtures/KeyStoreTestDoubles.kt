@@ -21,6 +21,7 @@ import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
+import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
@@ -87,6 +88,7 @@ internal class InMemoryIdentityStore(
     private val peersForAccount = mutableMapOf<String, MutableSet<String>>()
     private val torForDevice = mutableMapOf<String, TorEndpoint>()
     private val deviceTypes = mutableMapOf<String, DeviceType>()
+    val deviceServices: MutableMap<PeerId, List<DeviceService>> = mutableMapOf()
 
     override suspend fun getAccountIdentity(accountId: AccountId): AccountIdentity? =
         accounts[accountId.id]
@@ -275,6 +277,23 @@ internal class InMemoryIdentityStore(
 
     override suspend fun getAllDeviceIds(): List<PeerId> =
         devices.keys.map { PeerId(it) }.sortedBy { it.id }
+
+    override suspend fun replaceDeviceServices(deviceId: PeerId, services: List<DeviceService>) {
+        if (services.isEmpty()) deviceServices.remove(deviceId) else deviceServices[deviceId] = services
+    }
+
+    override suspend fun getDeviceServices(deviceId: PeerId): List<DeviceService> =
+        deviceServices[deviceId].orEmpty()
+
+    /** Mirrors the SQLDelight selectActiveDeviceServices: only confirmed devices of active accounts. */
+    override suspend fun getActiveDeviceServices(): Map<PeerId, List<DeviceService>> =
+        deviceServices.filter { (deviceId, _) ->
+            val accountId = deviceToAccount[deviceId.id]
+            deviceStatuses[deviceId.id] == IdentityStatus.ACTIVE &&
+                deviceId.id !in provisionalDevices &&
+                accountId != null &&
+                identityStatuses[accountId] == IdentityStatus.ACTIVE
+        }
 
     override suspend fun getAllActiveDeviceIds(): List<PeerId> =
         getAllDeviceIds().filter { getDeviceStatus(it) != IdentityStatus.BANNED }

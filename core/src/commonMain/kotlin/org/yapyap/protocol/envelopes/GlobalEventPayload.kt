@@ -499,6 +499,45 @@ internal sealed interface GlobalEventPayload {
     }
 
     /**
+     * Replaces the author device's whole list of offered [DeviceService]s (docs/headless/plan.md §9);
+     * an empty list withdraws everything. The author IS the subject, as for [SetSignedPreKey]: valid iff
+     * the author device is ACTIVE and unsealed at that fold position, and the last valid one in canonical
+     * order is the device's list. Removing or banning the device clears it.
+     */
+    data class SetDeviceServices(
+        val services: List<DeviceService>,
+        /** Fields from a newer writer that this version does not know, kept so the event encodes back unchanged. */
+        val unknownExtensions: List<WireExtension> = emptyList(),
+    ) : GlobalEventPayload {
+        val kind: GlobalEventKind = GlobalEventKind.SET_DEVICE_SERVICES
+
+        init {
+            require(services.size <= DeviceService.MAX_SERVICES) { "at most ${DeviceService.MAX_SERVICES} services" }
+        }
+
+        override fun encode(): ByteArray {
+            val writer = ByteWriter(64)
+            writer.writeByte(kind.wireValue)
+            DeviceService.writeList(writer, services)
+            WireExtensions.writeTrailing(writer, emptyList(), unknownExtensions)
+            return writer.toByteArray()
+        }
+
+        companion object {
+            fun decode(bytes: ByteArray): SetDeviceServices {
+                val reader = ByteReader(bytes)
+                require(reader.readByte() == GlobalEventKind.SET_DEVICE_SERVICES.wireValue) {
+                    "Expected SET_DEVICE_SERVICES event kind"
+                }
+                val services = DeviceService.readList(reader)
+                val unknownExtensions = WireExtensions.readTrailing(reader)
+                reader.requireFullyRead()
+                return SetDeviceServices(services, unknownExtensions)
+            }
+        }
+    }
+
+    /**
      * An event of a kind this version does not know, produced only by [decode]; this device never
      * builds one. Its node is never folded: it gets the `UNSUPPORTED` verdict, and is judged again
      * after an upgrade. The bytes are kept so the event encodes back unchanged.
@@ -529,6 +568,7 @@ internal sealed interface GlobalEventPayload {
                 GlobalEventKind.REMOVE_DEVICE -> RemoveDevice.decode(bytes)
                 GlobalEventKind.SET_SIGNED_PRE_KEY -> SetSignedPreKey.decode(bytes)
                 GlobalEventKind.UPDATE_ACCOUNT_METADATA -> UpdateAccountMetadata.decode(bytes)
+                GlobalEventKind.SET_DEVICE_SERVICES -> SetDeviceServices.decode(bytes)
             }
         }
     }
@@ -542,7 +582,10 @@ internal enum class GlobalEventKind(val wireValue: Byte) {
     REMOVE_ACCOUNT(5),
     REMOVE_DEVICE(6),
     SET_SIGNED_PRE_KEY(7),
-    UPDATE_ACCOUNT_METADATA(8);
+    UPDATE_ACCOUNT_METADATA(8),
+
+    /** 9 and 10 are the push kinds on the `mobile` branch (docs/headless/plan.md §9.3). */
+    SET_DEVICE_SERVICES(11);
 
     companion object {
         /** The kind written as [value], or null for a kind this version does not know. */

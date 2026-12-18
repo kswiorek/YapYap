@@ -31,6 +31,7 @@ import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.TorEndpoint
+import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.protocol.envelopes.Invite
 import org.yapyap.protocol.envelopes.MediaEntry
 import org.yapyap.protocol.envelopes.MediaRef
@@ -88,6 +89,7 @@ private class RecordingProjector : GlobalEventProjector {
         published += entries to media
     }
     override suspend fun publishSetSignedPreKey(spk: SignedPreKey) = Unit
+    override suspend fun publishSetDeviceServices(services: List<DeviceService>) = Unit
     override suspend fun publishRemoveDevice(targetDeviceId: PeerId) {
         if (frontierUnavailable) throw DagException.FrontierUnavailable(RoomId.GLOBAL)
         removedDevices += targetDeviceId

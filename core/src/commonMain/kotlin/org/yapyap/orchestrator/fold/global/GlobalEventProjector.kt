@@ -45,6 +45,7 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.protocol.envelopes.GlobalEventPayload
 import org.yapyap.protocol.envelopes.Invite
 import org.yapyap.protocol.envelopes.MediaEntry
@@ -76,6 +77,9 @@ internal sealed interface IdentityStateChange {
 
     /** The account's committed metadata node changed (its profile text or media may differ now). */
     data class AccountMetadataChanged(val accountId: AccountId) : IdentityStateChange
+
+    /** The device's committed services changed: a new `SetDeviceServices`, or the device's removal cleared them. */
+    data class DeviceServicesChanged(val deviceId: PeerId) : IdentityStateChange
 }
 
 /**
@@ -150,6 +154,9 @@ internal interface GlobalEventProjector {
 
     /** Rotates this device's signed prekey: appends `SetSignedPreKey`; the fold activates it. */
     suspend fun publishSetSignedPreKey(spk: SignedPreKey)
+
+    /** Replaces this device's offered services: appends `SetDeviceServices` carrying [services], folds and commits. */
+    suspend fun publishSetDeviceServices(services: List<DeviceService>)
 
     /**
      * Whole-replaces the local account's metadata: appends `UpdateAccountMetadata` carrying [entries]
@@ -391,6 +398,10 @@ internal class DefaultGlobalEventProjector(
         publish(listOf(GlobalEventPayload.SetSignedPreKey(spk.publicKey.bytes, spk.signature)))
     }
 
+    override suspend fun publishSetDeviceServices(services: List<DeviceService>) {
+        publish(listOf(GlobalEventPayload.SetDeviceServices(services)))
+    }
+
     override suspend fun publishUpdateAccountMetadata(entries: List<MetadataEntry>, media: List<MediaEntry>) {
         publish(listOf(GlobalEventPayload.UpdateAccountMetadata(entries, media)))
         mediaPush.pushHot(RoomId.GLOBAL, media)
@@ -537,6 +548,7 @@ internal class DefaultGlobalEventProjector(
             is GlobalEventPayload.RemoveAccount,
             is GlobalEventPayload.RemoveDevice,
             is GlobalEventPayload.SetSignedPreKey,
+            is GlobalEventPayload.SetDeviceServices,
             is GlobalEventPayload.UpdateAccountMetadata,
             is GlobalEventPayload.Unknown,
             null -> true
@@ -661,6 +673,14 @@ internal class DefaultGlobalEventProjector(
         }
     }
 
+    /** The device's offered services, from the node the fold names; none without one. */
+    private fun servicesOf(dev: FoldDevice, nodes: Map<MessageId, FoldNode>): List<DeviceService> {
+        val nodeId = dev.servicesNodeId ?: return emptyList()
+        val event = nodes[nodeId]?.event as? GlobalEventPayload.SetDeviceServices
+            ?: error("fold invariant violated: device ${dev.deviceId} services node is not a SetDeviceServices")
+        return event.services
+    }
+
     /** What one account commits from its defining and metadata nodes. */
     private class AccountMaterial(
         val displayName: String,
@@ -743,6 +763,9 @@ internal class DefaultGlobalEventProjector(
                 status = IdentityStatus.ACTIVE,
             )
             currentSignedPreKey(dev, nodes)?.let { identityWriter.setDeviceSignedPreKey(it) }
+            if (lastCommit == null || dev.servicesNodeId != lastCommit?.devices?.get(dev.deviceId)?.servicesNodeId) {
+                identityWriter.replaceDeviceServices(dev.deviceId, servicesOf(dev, nodes))
+            }
         }
         for (accountId in result.tombstonedAccounts) {
             identityWriter.tombstoneAccount(accountId)
@@ -799,13 +822,18 @@ internal class DefaultGlobalEventProjector(
             }
         }
         for ((deviceId, dev) in output.devices) {
-            if (deviceId !in baseline.devices) {
+            val before = baseline.devices[deviceId]
+            if (before == null) {
                 changes.add(IdentityStateChange.DeviceAdded(dev.accountId, deviceId))
             }
+            if (dev.servicesNodeId != before?.servicesNodeId) {
+                changes.add(IdentityStateChange.DeviceServicesChanged(deviceId))
+            }
         }
-        for (deviceId in baseline.devices.keys) {
+        for ((deviceId, before) in baseline.devices) {
             if (deviceId !in output.devices && deviceId in result.tombstonedDevices) {
                 changes.add(IdentityStateChange.DeviceRemoved(deviceId))
+                if (before.servicesNodeId != null) changes.add(IdentityStateChange.DeviceServicesChanged(deviceId))
             }
         }
         lastCommit = output

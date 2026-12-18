@@ -301,6 +301,9 @@
     <string name="settings_provisional">syncing…</string>
     <string name="settings_data_dir">Data directory</string>
     <string name="settings_no_backend">No backend settings exposed.</string>
+    <string name="settings_offered_ice_servers">ICE servers on the network</string>
+    <string name="settings_no_offered_ice_servers">No device offers one. Calls and direct links use the default STUN servers.</string>
+    <string name="settings_offered_ice_server_by">%1$s · %2$s</string>
     <string name="settings_reset_app">Reset app…</string>
     <string name="settings_reset_title">Reset the app?</string>
     <string name="settings_number_error">Enter a whole number.</string>

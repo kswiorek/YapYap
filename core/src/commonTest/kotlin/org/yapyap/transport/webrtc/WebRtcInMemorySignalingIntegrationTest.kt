@@ -29,6 +29,7 @@ import org.yapyap.protocol.envelopes.MessageHeader
 import org.yapyap.protocol.envelopes.WebRtcSessionId
 import org.yapyap.protocol.envelopes.WebRtcSignal
 import org.yapyap.protocol.envelopes.WebRtcSignalKind
+import org.yapyap.testfixtures.NoOfferedIceServers
 import org.yapyap.testfixtures.NoopMediaTracks
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.testfixtures.testWebRtcEngine
@@ -73,9 +74,9 @@ class WebRtcInMemorySignalingIntegrationTest {
         val config = MutableStateFlow(WebRtcBackendConfig())
 
         val engineA = testWebRtcEngine()
-        val backendA = DefaultWebRtcBackend(config, engineA, networkMonitor = null, mediaTracks = NoopMediaTracks)
+        val backendA = DefaultWebRtcBackend(config, engineA, networkMonitor = null, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers)
         val engineB = testWebRtcEngine()
-        val backendB = DefaultWebRtcBackend(config, engineB, networkMonitor = null, mediaTracks = NoopMediaTracks)
+        val backendB = DefaultWebRtcBackend(config, engineB, networkMonitor = null, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers)
         val alice = DefaultWebRtcTransport(backendA)
         val bob = DefaultWebRtcTransport(backendB)
 
@@ -162,9 +163,9 @@ class WebRtcInMemorySignalingIntegrationTest {
         val config = MutableStateFlow(WebRtcBackendConfig())
 
         val engineA = testWebRtcEngine()
-        val backendA = DefaultWebRtcBackend(config, engineA, networkMonitor = null, mediaTracks = NoopMediaTracks)
+        val backendA = DefaultWebRtcBackend(config, engineA, networkMonitor = null, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers)
         val engineB = testWebRtcEngine()
-        val backendB = DefaultWebRtcBackend(config, engineB, networkMonitor = null, mediaTracks = NoopMediaTracks)
+        val backendB = DefaultWebRtcBackend(config, engineB, networkMonitor = null, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers)
         val alice = DefaultWebRtcTransport(backendA)
         val bob = DefaultWebRtcTransport(backendB)
 
@@ -258,9 +259,9 @@ class WebRtcInMemorySignalingIntegrationTest {
         val config = MutableStateFlow(WebRtcBackendConfig())
 
         val engineA = testWebRtcEngine()
-        val backendA = DefaultWebRtcBackend(config, engineA, networkMonitor = null, mediaTracks = NoopMediaTracks)
+        val backendA = DefaultWebRtcBackend(config, engineA, networkMonitor = null, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers)
         val engineB = testWebRtcEngine()
-        val backendB = DefaultWebRtcBackend(config, engineB, networkMonitor = null, mediaTracks = NoopMediaTracks)
+        val backendB = DefaultWebRtcBackend(config, engineB, networkMonitor = null, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers)
         val alice = DefaultWebRtcTransport(backendA)
         val bob = DefaultWebRtcTransport(backendB)
 
@@ -333,9 +334,9 @@ class WebRtcInMemorySignalingIntegrationTest {
         val config = MutableStateFlow(WebRtcBackendConfig())
 
         val engineA = testWebRtcEngine()
-        val backendA = DefaultWebRtcBackend(config, engineA, networkMonitor = null, mediaTracks = NoopMediaTracks)
+        val backendA = DefaultWebRtcBackend(config, engineA, networkMonitor = null, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers)
         val engineB = testWebRtcEngine()
-        val backendB = DefaultWebRtcBackend(config, engineB, networkMonitor = null, mediaTracks = NoopMediaTracks)
+        val backendB = DefaultWebRtcBackend(config, engineB, networkMonitor = null, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers)
         val alice = DefaultWebRtcTransport(backendA)
         val bob = DefaultWebRtcTransport(backendB)
 
@@ -410,7 +411,8 @@ class WebRtcInMemorySignalingIntegrationTest {
                 config,
                 aliceEngine,
                 networkMonitor = null,
-                mediaTracks = NoopMediaTracks
+                mediaTracks = NoopMediaTracks,
+                iceServerSource = NoOfferedIceServers
             )
         )
         val bobEngine = testWebRtcEngine()
@@ -419,7 +421,8 @@ class WebRtcInMemorySignalingIntegrationTest {
                 config,
                 bobEngine,
                 networkMonitor = null,
-                mediaTracks = NoopMediaTracks
+                mediaTracks = NoopMediaTracks,
+                iceServerSource = NoOfferedIceServers
             )
         )
 
@@ -493,14 +496,15 @@ class WebRtcInMemorySignalingIntegrationTest {
         }
         val aliceEngine = testWebRtcEngine()
         val alice =
-            DefaultWebRtcTransport(DefaultWebRtcBackend(config, aliceEngine, monitor, mediaTracks = NoopMediaTracks))
+            DefaultWebRtcTransport(DefaultWebRtcBackend(config, aliceEngine, monitor, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers))
         val bobEngine = testWebRtcEngine()
         val bob = DefaultWebRtcTransport(
             DefaultWebRtcBackend(
                 config,
                 bobEngine,
                 networkMonitor = null,
-                mediaTracks = NoopMediaTracks
+                mediaTracks = NoopMediaTracks,
+                iceServerSource = NoOfferedIceServers
             )
         )
 
@@ -587,7 +591,8 @@ class WebRtcInMemorySignalingIntegrationTest {
                 config,
                 aliceEngine,
                 networkMonitor = null,
-                mediaTracks = NoopMediaTracks
+                mediaTracks = NoopMediaTracks,
+                iceServerSource = NoOfferedIceServers
             )
         )
         val bobEngine = testWebRtcEngine()
@@ -596,7 +601,8 @@ class WebRtcInMemorySignalingIntegrationTest {
                 config,
                 bobEngine,
                 networkMonitor = null,
-                mediaTracks = NoopMediaTracks
+                mediaTracks = NoopMediaTracks,
+                iceServerSource = NoOfferedIceServers
             )
         )
 
@@ -658,7 +664,8 @@ class WebRtcInMemorySignalingIntegrationTest {
                 config,
                 aliceEngine,
                 networkMonitor = null,
-                mediaTracks = NoopMediaTracks
+                mediaTracks = NoopMediaTracks,
+                iceServerSource = NoOfferedIceServers
             )
         )
         val bobEngine = testWebRtcEngine()
@@ -667,7 +674,8 @@ class WebRtcInMemorySignalingIntegrationTest {
                 config,
                 bobEngine,
                 networkMonitor = null,
-                mediaTracks = NoopMediaTracks
+                mediaTracks = NoopMediaTracks,
+                iceServerSource = NoOfferedIceServers
             )
         )
 
@@ -727,11 +735,11 @@ class WebRtcInMemorySignalingIntegrationTest {
         val config = MutableStateFlow(WebRtcBackendConfig(answerTimeout = ANSWER_TIMEOUT))
         val aliceEngine = testWebRtcEngine()
         val alice = DefaultWebRtcTransport(
-            DefaultWebRtcBackend(config, aliceEngine, networkMonitor = null, mediaTracks = NoopMediaTracks)
+            DefaultWebRtcBackend(config, aliceEngine, networkMonitor = null, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers)
         )
         val bobEngine = testWebRtcEngine()
         val bob = DefaultWebRtcTransport(
-            DefaultWebRtcBackend(config, bobEngine, networkMonitor = null, mediaTracks = NoopMediaTracks)
+            DefaultWebRtcBackend(config, bobEngine, networkMonitor = null, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers)
         )
 
         val relayScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -792,10 +800,10 @@ class WebRtcInMemorySignalingIntegrationTest {
         }
         val aliceEngine = testWebRtcEngine()
         val alice =
-            DefaultWebRtcTransport(DefaultWebRtcBackend(config, aliceEngine, monitor, mediaTracks = NoopMediaTracks))
+            DefaultWebRtcTransport(DefaultWebRtcBackend(config, aliceEngine, monitor, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers))
         val bobEngine = testWebRtcEngine()
         val bob = DefaultWebRtcTransport(
-            DefaultWebRtcBackend(config, bobEngine, networkMonitor = null, mediaTracks = NoopMediaTracks)
+            DefaultWebRtcBackend(config, bobEngine, networkMonitor = null, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers)
         )
 
         val dropOffers = MutableStateFlow(false)
@@ -870,10 +878,10 @@ class WebRtcInMemorySignalingIntegrationTest {
         }
         val aliceEngine = testWebRtcEngine()
         val alice =
-            DefaultWebRtcTransport(DefaultWebRtcBackend(config, aliceEngine, monitor, mediaTracks = NoopMediaTracks))
+            DefaultWebRtcTransport(DefaultWebRtcBackend(config, aliceEngine, monitor, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers))
         val bobEngine = testWebRtcEngine()
         val bob =
-            DefaultWebRtcTransport(DefaultWebRtcBackend(config, bobEngine, monitor, mediaTracks = NoopMediaTracks))
+            DefaultWebRtcTransport(DefaultWebRtcBackend(config, bobEngine, monitor, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers))
 
         val phase = MutableStateFlow(RelayPhase.PASS)
         val aliceOfferLost = MutableStateFlow(false)
@@ -1341,7 +1349,7 @@ class WebRtcInMemorySignalingIntegrationTest {
     private class TestPeer(config: StateFlow<WebRtcBackendConfig>, monitor: NetworkMonitor? = null) {
         val engine = testWebRtcEngine()
         val transport = DefaultWebRtcTransport(
-            DefaultWebRtcBackend(config, engine, networkMonitor = monitor, mediaTracks = NoopMediaTracks)
+            DefaultWebRtcBackend(config, engine, networkMonitor = monitor, mediaTracks = NoopMediaTracks, iceServerSource = NoOfferedIceServers)
         )
 
         fun signals() = transport.outgoingSignals.map { it.signal }

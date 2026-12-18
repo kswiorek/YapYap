@@ -3,6 +3,7 @@ package org.yapyap.testfixtures
 import io.ktor.client.webrtc.WebRtcMedia
 import org.yapyap.protocol.LocalSourceId
 import org.yapyap.protocol.RemoteStreamId
+import org.yapyap.transport.webrtc.port.IceServerSource
 import org.yapyap.transport.webrtc.port.MediaTracks
 import org.yapyap.transport.webrtc.types.SenderEncoding
 import kotlin.uuid.Uuid
@@ -19,3 +20,6 @@ internal object NoopMediaTracks : MediaTracks {
 
     override fun remoteEnded(stream: RemoteStreamId) = Unit
 }
+
+/** An [IceServerSource] that offers no network ICE servers: tests use the configured ones only. */
+internal val NoOfferedIceServers: IceServerSource = IceServerSource { emptyList() }

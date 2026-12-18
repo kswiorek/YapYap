@@ -81,6 +81,7 @@ import org.yapyap.routing.router.testTorPeers
 import org.yapyap.testfixtures.FakeLocalIdentity
 import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.FakeSpaceRepository
+import org.yapyap.testfixtures.NoOfferedIceServers
 import org.yapyap.testfixtures.NoopRoomEventProjector
 import org.yapyap.testfixtures.PrintingAppLogger
 import org.yapyap.transport.tor.backend.KmpTorBackend
@@ -567,6 +568,7 @@ class CallAudioLiveIntegrationTest {
                 native.engine,
                 networkMonitor = null,
                 mediaTracks = media,
+                iceServerSource = NoOfferedIceServers,
             )
         )
 

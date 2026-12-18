@@ -275,11 +275,25 @@ Each phase is its own commit with tests per the testing standards; docs in the s
   in the container shortly after start. Image 236 MB, of which the jars are 107 MB (Tor's natives for every platform,
   62 MB, are the largest; trimming them to the image's architecture is a follow-up). The relay pledge keeps the
   desktop default until the owner picks the value.
-- [ ] **H7 — `SetDeviceServices` with `IceServer` and `Unknown`.** Wire type and codec round trips, fold and commit,
+- [x] **H7 — `SetDeviceServices` with `IceServer` and `Unknown`.** Wire type and codec round trips, fold and commit,
   `device_services` and its migration, `IceServerSource` into the WebRTC backend, the GUI registration and provider
   list, the relay's `DeviceServicesPublisher` (§9.1–9.2). Tests: the fold's trust rules (author is subject, last wins,
   cleared on removal/ban, sealed/backdated ignored), `Unknown` round-trips, the merged ICE list reaches new sessions,
   the publisher does not republish an unchanged list.
+  *As built:* `GlobalEventKind.SET_DEVICE_SERVICES` is 11 (9 and 10 are push's on `mobile`). Three deviations from
+  §9.2, each to stay inside existing paths:
+    - `IceServerSource` is a `fun interface` with one suspend read, not a `StateFlow`: the backend asks it when it
+      builds a session, so nothing has to push a list into the transport. The orchestrator may not import
+      `transport` (guide §3), so the composition root implements it in `NodeGraph` over
+      `IdentityReader.getActiveDeviceServices()` (a lambda, no new class). A failed read leaves the session with
+      the configured servers. The reachability probe keeps using the configured servers only.
+    - The offered server is three plain `USER` settings (`[Services]` `iceServerUrls`, `iceServerUsername`,
+      `iceServerCredential`, the last a secret field), not a `[deviceServices]` config section and a separate
+      runtime service: the GUI's advanced settings render them like any other setting, and a relay sets them in
+      its `userSettings.toml`, so both register the same way. One server per device; the wire carries a list.
+    - `DeviceServicesPublisher` runs in every mode from `NodeGraph.start`, on the setting's changes and on every
+      identity change (so it publishes once the device is confirmed, and retries a refused publish), not only at
+      boot. The network's providers show in the advanced settings from `DeviceView.offeredIceServerUrls`.
 - [ ] **H8 — Push gateway as a device service** (after `mobile` and `headless` merge). §9.3.
 - [ ] **H9 — Verification on constrained hardware.** The packaged relay (the H6 image, real Tor, no loopback) in
   containers that stand in for a 1 GB RK3566 board (four Cortex-A55 cores at ~1.8 GHz), before any real board:

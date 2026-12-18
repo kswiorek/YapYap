@@ -11,6 +11,7 @@ import org.yapyap.transport.tor.backend.TorBackendConfig
 import org.yapyap.transport.webrtc.backend.DefaultWebRtcBackend
 import org.yapyap.transport.webrtc.backend.WebRtcBackend
 import org.yapyap.transport.webrtc.backend.WebRtcBackendConfig
+import org.yapyap.transport.webrtc.port.IceServerSource
 import org.yapyap.transport.webrtc.port.MediaTracks
 
 /** The Tor backend for [loopback] mode: the real one on the platform's [networkMonitor], or the loopback stand-in. */
@@ -33,11 +34,12 @@ internal fun webRtcBackend(
     engine: WebRtcEngine,
     networkMonitor: NetworkMonitor?,
     mediaTracks: MediaTracks,
+    iceServerSource: IceServerSource,
     config: StateFlow<WebRtcBackendConfig>,
 ): WebRtcBackend =
     when (loopback) {
         LoopbackTransport.NONE, LoopbackTransport.TOR ->
-            DefaultWebRtcBackend(config, engine, networkMonitor, mediaTracks)
+            DefaultWebRtcBackend(config, engine, networkMonitor, mediaTracks, iceServerSource)
 
         LoopbackTransport.WEBRTC, LoopbackTransport.ALL -> error("Loopback WebRTC backend is not yet implemented")
     }

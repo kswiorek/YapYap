@@ -20,6 +20,7 @@ import org.yapyap.config.UpdateResult
 import org.yapyap.gui.components.PaneTitle
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
+import org.yapyap.gui.identity.DeviceNames
 import org.yapyap.gui.session.ToastKind
 import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.session.runGuarded
@@ -30,6 +31,9 @@ import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.settings_data_dir
 import yapyap.composeapp.generated.resources.settings_nav_advanced
 import yapyap.composeapp.generated.resources.settings_no_backend
+import yapyap.composeapp.generated.resources.settings_no_offered_ice_servers
+import yapyap.composeapp.generated.resources.settings_offered_ice_server_by
+import yapyap.composeapp.generated.resources.settings_offered_ice_servers
 import yapyap.composeapp.generated.resources.settings_reset_app
 import yapyap.composeapp.generated.resources.toast_op_failed
 
@@ -62,6 +66,7 @@ fun AdvancedPane(session: YapSession, runtime: OrchestratorRuntime, onResetReque
             }
         }
     }
+    OfferedIceServers(runtime)
     Spacer(Modifier.height(16.dp))
     YapButton(
         stringResource(Res.string.settings_reset_app),
@@ -69,4 +74,32 @@ fun AdvancedPane(session: YapSession, runtime: OrchestratorRuntime, onResetReque
         variant = YapButtonVariant.Danger,
         icon = FontAwesomeIcons.Solid.TrashAlt,
     )
+}
+
+/** The STUN/TURN servers the network's devices offer (docs/headless/plan.md §9.2), whose they are. */
+@Composable
+private fun OfferedIceServers(runtime: OrchestratorRuntime) {
+    val colors = yapColors
+    val accounts by runtime.identity.accounts.collectAsState()
+    BasicText(
+        stringResource(Res.string.settings_offered_ice_servers).uppercase(),
+        style = yapType.headingXs.copy(color = colors.textMuted),
+        modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
+    )
+    val offers = accounts.flatMap { account ->
+        account.devices.filter { it.offeredIceServerUrls.isNotEmpty() }.map { account to it }
+    }
+    if (offers.isEmpty()) {
+        BasicText(
+            stringResource(Res.string.settings_no_offered_ice_servers),
+            style = yapType.bodySm.copy(color = colors.textMuted),
+        )
+    }
+    offers.forEach { (account, device) ->
+        LabelValueRow(
+            stringResource(Res.string.settings_offered_ice_server_by, account.displayName, DeviceNames.from(device.deviceId)),
+            device.offeredIceServerUrls.joinToString(" "),
+            selectable = true,
+        )
+    }
 }

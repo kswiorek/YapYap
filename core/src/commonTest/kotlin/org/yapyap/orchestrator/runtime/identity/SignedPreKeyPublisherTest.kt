@@ -13,6 +13,7 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
+import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.protocol.envelopes.Invite
 import org.yapyap.protocol.envelopes.MediaEntry
 import org.yapyap.protocol.envelopes.MetadataEntry
@@ -56,6 +57,7 @@ private class RecordingSetSignedPreKeyProjector : GlobalEventProjector {
         failure?.let { throw it }
         published += spk
     }
+    override suspend fun publishSetDeviceServices(services: List<DeviceService>) = error("not used in this test")
 
     override suspend fun seedProvisionalMember(accountId: AccountId) = error("not used")
     override suspend fun activeDevicesAddedBy(authorDeviceId: PeerId): List<PeerId> = error("not used")

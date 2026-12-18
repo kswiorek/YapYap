@@ -78,6 +78,8 @@ internal data class FoldDevice(
      * canonical order, else the defining `AddDevice` when it carries the SPK trio, else null.
      */
     val signedPreKeyNodeId: MessageId?,
+    /** Node carrying the device's offered services: the last valid `SetDeviceServices` in canonical order, or null. */
+    val servicesNodeId: MessageId? = null,
 )
 
 internal data class FoldOutput(
@@ -495,6 +497,17 @@ internal suspend fun replayFold(
                     continue
                 }
                 devices[authorId] = shadowAuthor.copy(signedPreKeyNodeId = id)
+                verdicts[id] = VerificationState.VERIFIED
+            }
+
+            is GlobalEventPayload.SetDeviceServices -> {
+                // The author is the subject, as for SetSignedPreKey. A ban seal already voided it above; here it
+                // needs a live shadow device. The list was checked when decoded.
+                if (shadowAuthor == null || shadowAuthor.status != IdentityStatus.ACTIVE) {
+                    verdicts[id] = VerificationState.VERIFIED
+                    continue
+                }
+                devices[authorId] = shadowAuthor.copy(servicesNodeId = id)
                 verdicts[id] = VerificationState.VERIFIED
             }
 

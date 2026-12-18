@@ -254,6 +254,40 @@ SELECT device_id
 FROM devices
 WHERE status != 'BANNED';
 
+-- Services a device offers the network (docs/headless/plan.md §9): the services of its last valid
+-- SetDeviceServices, one row per service kind; body is the protocol codec's encoding of that kind.
+-- Written only by the global fold's commit; removing or banning the device deletes its rows.
+CREATE TABLE device_services (
+    device_id TEXT AS PeerId NOT NULL,
+    service_kind INTEGER NOT NULL,
+    body BLOB NOT NULL,
+    PRIMARY KEY (device_id, service_kind),
+    FOREIGN KEY (device_id) REFERENCES devices(device_id)
+);
+
+insertDeviceService:
+INSERT OR REPLACE INTO device_services(device_id, service_kind, body)
+VALUES (?, ?, ?);
+
+deleteDeviceServices:
+DELETE FROM device_services
+WHERE device_id = ?;
+
+selectDeviceServices:
+SELECT service_kind, body
+FROM device_services
+WHERE device_id = ?
+ORDER BY service_kind;
+
+-- Services of ACTIVE devices of ACTIVE accounts: what the network offers now.
+selectActiveDeviceServices:
+SELECT s.device_id, s.service_kind, s.body
+FROM device_services s
+JOIN devices d ON d.device_id = s.device_id
+JOIN accounts a ON a.account_id = d.account_id
+WHERE d.status = 'ACTIVE' AND a.status = 'ACTIVE' AND d.provisional = 0
+ORDER BY s.device_id, s.service_kind;
+
 CREATE INDEX devices_account_idx ON devices(account_id);
 CREATE INDEX signed_prekeys_device_idx ON signed_prekeys(device_id);
 CREATE UNIQUE INDEX signed_prekeys_one_active_per_device

@@ -40,6 +40,7 @@ import org.yapyap.protocol.envelopes.WebRtcSignalKind
 import org.yapyap.transport.TransportException
 import org.yapyap.transport.network.NetworkChange
 import org.yapyap.transport.network.NetworkMonitor
+import org.yapyap.transport.webrtc.port.IceServerSource
 import org.yapyap.transport.webrtc.port.MediaTracks
 import org.yapyap.transport.webrtc.stats.WebRtcStatsParser
 import org.yapyap.transport.webrtc.types.FILE_CHANNEL_PREFIX
@@ -101,6 +102,7 @@ internal class DefaultWebRtcBackend(
     private val engine: WebRtcEngine,
     private val networkMonitor: NetworkMonitor?,
     private val mediaTracks: MediaTracks,
+    private val iceServerSource: IceServerSource,
 ) : WebRtcBackend {
 
     private val outgoingSignalFlow = MutableSharedFlow<OutgoingWebRtcSignal>(extraBufferCapacity = 64)
@@ -301,6 +303,20 @@ internal class DefaultWebRtcBackend(
 
     private fun iceServers(): List<WebRtc.IceServer> =
         config.value.iceServers.map { WebRtc.IceServer(it.urls, it.username, it.password) }
+
+    /** The network's offered servers; a failed read only leaves a session with the configured ones. */
+    private suspend fun offeredIceServers(): List<WebRtc.IceServer> = try {
+        iceServerSource.offeredIceServers().map { WebRtc.IceServer(it.urls, it.username, it.password) }
+    } catch (e: Exception) {
+        if (e is CancellationException) throw e
+        AppLog.warn(
+            component = LogComponent.WEBRTC_BACKEND,
+            event = LogEvent.SESSION_FAILED,
+            message = "Offered ICE servers unavailable, using the configured ones",
+            fields = mapOf("error" to e.toString()),
+        )
+        emptyList()
+    }
 
     private suspend fun probeOnce() {
         val current = config.value
@@ -1032,7 +1048,7 @@ internal class DefaultWebRtcBackend(
         check(accepting) { "WebRTC backend is stopping" }
         val local = requireNotNull(localDevice) { "WebRTC backend is not started" }
         val backendScope = requireNotNull(scope) { "WebRTC backend is not started" }
-        val iceServers = iceServers()
+        val iceServers = iceServers() + offeredIceServers()
         val pc = engine.createPeerConnection {
             this.iceServers = iceServers
             // Event flows emit without suspending: a deep replay buffer keeps a busy collector from losing any.

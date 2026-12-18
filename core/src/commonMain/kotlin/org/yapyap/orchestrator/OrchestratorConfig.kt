@@ -103,6 +103,13 @@ internal data class OrchestratorConfig(
      * its history, oldest first; anything older is pulled. A local mechanic bounding one membership's burst of sends.
      */
     val historyPushMax: Int = 500,
+    /**
+     * The STUN/TURN server this device offers the network (docs/headless/plan.md §9.2): its urls (empty offers
+     * none), and the username and credential a TURN server needs (empty for none). Published on the global chain.
+     */
+    val iceServerUrls: List<String> = emptyList(),
+    val iceServerUsername: String = "",
+    val iceServerCredential: String = "",
 ) {
     init {
         require(maintenanceInterval > Duration.ZERO) { "maintenanceIntervalSeconds must be > 0" }

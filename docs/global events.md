@@ -46,6 +46,7 @@ Related: [`guide.md`](guide.md), [`e2ee.md`](e2ee.md), [`ban diagram.mmd`](ban d
 | `RemoveDevice`          | target device_id                                                                                                                                                                                                                   | Owner's devices unbannable by admins (§3)                                        |
 | `SetSignedPreKey`       | signed prekey pub key + device-key signature over it (the author device is the subject; SPK id derives from the key)                                                                                                               | Device-authored SPK rotation (docs/e2ee.md "SPK rotation")                       |
 | `UpdateAccountMetadata` | text entries `(key, value)` plus typed media refs `(key, fileId, mimeType, totalBytes, pixelSize)`; the author's account is the subject                                                                                            | Whole replace of the account's metadata (§3 "Account metadata follows the fold") |
+| `SetDeviceServices`     | the services the author device offers (`IceServer` urls/username/credential; unknown kinds kept verbatim); the author device is the subject                                                                                        | Whole replace of the device's offered services (§3 "Device services follow the fold")|
 
 Codec style mirrors `SystemPayload` (sealed interface, kind byte, encode/decode per type). Every event body ends in an
 optional `WireExtensions` block (an empty block is not written; a body ending where it would start reads as empty; a
@@ -479,6 +480,12 @@ RbacProjector(
   and not cut off by a ban seal at that position and the signature verifies; the last valid one in
   canonical order (else the defining `AddDevice`'s SPK trio) is the device's current SPK, which the
   commit writes through `IdentityWriter.setDeviceSignedPreKey` ([`e2ee.md`](e2ee.md#spk-rotation)).
+- **Device services follow the fold.** `SetDeviceServices` (docs/headless/plan.md §9) is judged as
+  `SetSignedPreKey` is: valid iff its author device is ACTIVE and unsealed at that position, the author is the
+  subject, and the last valid one in canonical order is the device's list (`FoldDevice.servicesNodeId`). The commit
+  writes it to `device_services`; tombstoning the device deletes its rows, and readers take only confirmed ACTIVE
+  devices of ACTIVE accounts. The list is checked when decoded (bounded counts and sizes, `stun:`/`turn:`/`turns:`
+  urls), so a malformed one is a forgery of a known kind.
 - **Account metadata follows the fold.** `UpdateAccountMetadata` has no target and no seals: its subject is the
   header's `senderAccountId`, so it can only ever change the author's own profile. It is valid iff its author device
   is ACTIVE and belongs to that account, the account is ACTIVE, and no ban seal voids it at that position. Shape rules
