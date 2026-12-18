@@ -271,14 +271,16 @@ The orchestrator never constructs anything. It declares what its lifecycle needs
 database driver, network monitor, media stack (`MediaNative`), logger, config watcher, file access).
 The common `expect class` declares only `create()`: each platform's class has its own constructor for what that
 platform needs (the desktop: data directory, node mode and the dev options; Android: a `Context` and the data
-directory), and the GUI's platform entry point (`main.kt`, Android's `YapYapApplication`, `MainViewController`)
+directory; the relay's key file and the log level), and the GUI's platform entry point (`main.kt`, Android's `YapYapApplication`, `MainViewController`)
 builds it and hands it to `YapSession`. Code that runs on both JVMs (the desktop's and Android's) lives once, in `jvmCommonMain`.
 
 - **A platform supplies primitives, never components.** The common wiring builds every backend from them and
   picks loopback stand-ins (`LoopbackTransport` is a run mode, not a platform difference).
 - Platform code takes one of two shapes. A choice that needs no runtime input and is never swapped is an
   `expect fun` inside its own package (the Tor resource loader). One that needs an input from the app (an
-  Android `Context`, the keyring namespace) or that tests must replace is a `Platform` member.
+  Android `Context`, the keyring namespace) or that tests must replace is a `Platform` member. A relay differs only
+  in inputs: `JvmPlatform` takes its keyring (the key file) and its log output from the factory, and the wiring
+  builds no media stack in `HEADLESS_RELAY` (a `NoWebRtcTransport` stands in for the direct path).
 
 - `DefaultOrchestrator` is the lifecycle only: lock, boot diagnosis, setup, start/stop, reset, and the
   public state flows.
@@ -423,6 +425,8 @@ never a loss.
   directory therefore leaves keys behind; a freshly created database can't own any of them, so boot deletes
   them and goes to setup. A reset deletes everything in the data directory except the held `app.lock`.
 - The database is encrypted with the keyring-held master key.
+- A headless relay keeps them in a key file instead (`FileKeyringSessionFactory`, mode 0600, rewritten atomically),
+  also outside the data directory: whoever has the whole disk has its keys.
 - E2EE design, conscious trade-offs and the open backlog: [`e2ee.md`](e2ee.md).
 
 ## 8. Feature status

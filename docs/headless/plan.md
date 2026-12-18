@@ -251,9 +251,12 @@ Each phase is its own commit with tests per the testing standards; docs in the s
   path (negative-test discipline): a `USERS` send skips relay devices, `EVERYONE` includes them, a relay's ping carries
   GLOBAL only, a relay's sync request is served GLOBAL only, a relay-authored room node is `REJECTED`, relays are never
   WebRTC targets.
-- [ ] **H4 — Relay wiring.** `NoWebRtcTransport`, no media stack in `HEADLESS_RELAY`, `FileKeyringSessionFactory`,
+- [x] **H4 — Relay wiring.** `NoWebRtcTransport`, no media stack in `HEADLESS_RELAY`, `FileKeyringSessionFactory`,
   `JvmPlatform` inputs (§4, §6). Tests: key-file round trip and atomic rewrite; a loopback relay node boots, onboards
-  as an added device, relays a message between two loopback clients, and never opens a WebRTC session.
+  as an added device, relays a message between two loopback clients, and never opens a WebRTC session. *As built:*
+  `OrchestratorRelayLoopbackTest` (opt-in) boots a client and a relay from key files, the client sponsors the relay and
+  its onboarding completes with the direct path `UNAVAILABLE` throughout; the relay-copy path itself is covered at the
+  router (H2), and a message relayed between real nodes is left to H9.
 - [ ] **H5 — `:headless` module.** Launcher, verbs, control socket, terminal QR (§3, §10). Tests: verb parsing, socket
   round trips against a fake orchestrator, the terminal QR decodes (ZXing, like `InviteQrTest`).
 - [ ] **H6 — Packaging and measurement.** jlink image, JVM options, systemd unit (service user, the two directories,

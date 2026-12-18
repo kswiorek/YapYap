@@ -3,6 +3,7 @@ package org.yapyap.wiring
 import kotlinx.io.files.Path
 import org.yapyap.config.ConfigFileWatcher
 import org.yapyap.config.JvmConfigFileWatcher
+import org.yapyap.crypto.FileKeyringSessionFactory
 import org.yapyap.crypto.JavaKeyringSessionFactory
 import org.yapyap.crypto.store.KeyringSessionFactory
 import org.yapyap.logging.AppLogger
@@ -25,17 +26,26 @@ import org.yapyap.transport.network.NetworkMonitor
 
 /**
  * The desktop's factory for [dataDirectory]: [mode] makes a full client or a headless relay; [loopback] and
- * [keyringNamespace] are the local dev profile (docs/gui-api.md). [debugLog] logs at DEBUG instead of INFO (on by
- * default in the dev profile). A relay logs to the console only (journald keeps it); a client to its file and the
- * console.
+ * [keyringNamespace] are the local dev profile (docs/gui-api.md). [keyFile] keeps the keys in that file instead of
+ * the OS keyring, as a headless relay does (docs/headless/plan.md §6); it must be outside [dataDirectory]. [debugLog]
+ * logs at DEBUG instead of INFO (on by default in the dev profile). A relay logs to the console only (journald keeps
+ * it); a client to its file and the console.
  */
 public actual class OrchestratorFactory(
     private val dataDirectory: Path,
     private val mode: NodeMode,
     private val loopback: LoopbackTransport = LoopbackTransport.NONE,
     private val keyringNamespace: String? = null,
+    private val keyFile: Path? = null,
     private val debugLog: Boolean = loopback != LoopbackTransport.NONE || keyringNamespace != null,
 ) {
+    init {
+        // A reset wipes the data directory, and boot clears keys orphaned from it (guide §7).
+        require(keyFile == null || !java.nio.file.Path.of(keyFile.toString()).toAbsolutePath()
+            .startsWith(java.nio.file.Path.of(dataDirectory.toString()).toAbsolutePath())) {
+            "The key file must be outside the data directory"
+        }
+    }
 
     public actual fun create(): Orchestrator =
         createOrchestrator(
@@ -45,7 +55,8 @@ public actual class OrchestratorFactory(
                 localDeviceType = if (mode == NodeMode.HEADLESS_RELAY) DeviceType.HEADLESS else DeviceType.DESKTOP,
             ),
             platform = JvmPlatform(
-                keyringNamespace = keyringNamespace,
+                keyringSessionFactory = keyFile?.let { FileKeyringSessionFactory(java.nio.file.Path.of(it.toString())) }
+                    ?: JavaKeyringSessionFactory(keyringNamespace),
                 logConfig = LogConfig(
                     minLevel = if (debugLog) LogLevel.DEBUG else LogLevel.INFO,
                     toFile = mode != NodeMode.HEADLESS_RELAY,
@@ -55,12 +66,11 @@ public actual class OrchestratorFactory(
         )
 }
 
+/** The JVM's primitives; the keyring and the log output are inputs, since a headless relay differs in both. */
 internal class JvmPlatform(
-    keyringNamespace: String?,
+    override val keyringSessionFactory: KeyringSessionFactory,
     private val logConfig: LogConfig = LogConfig(),
 ) : Platform {
-    override val keyringSessionFactory: KeyringSessionFactory = JavaKeyringSessionFactory(keyringNamespace)
-
     override val networkMonitor: NetworkMonitor = JvmNetworkMonitor
 
     override fun driverFactory(masterKey: ByteArray, databaseFile: Path): DriverFactory =

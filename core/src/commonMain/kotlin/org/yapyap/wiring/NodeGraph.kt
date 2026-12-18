@@ -93,6 +93,8 @@ import org.yapyap.routing.store.DefaultSyncAttemptStore
 import org.yapyap.routing.store.PacketStoreMaintenance
 import org.yapyap.transport.tor.transport.DefaultTorTransport
 import org.yapyap.transport.webrtc.transport.DefaultWebRtcTransport
+import org.yapyap.transport.webrtc.transport.NoWebRtcTransport
+import org.yapyap.transport.webrtc.transport.WebRtcTransport
 import kotlin.time.Clock
 
 /** Where a node keeps its files inside the data directory. */
@@ -131,13 +133,15 @@ internal class NodeGraph(
     private val identityStore = vault.identityStore
     private val clock = Clock.System
 
-    // The node's media stack: it owns the WebRTC engine the transport borrows, and lives until stop().
+    // The node's media stack: it owns the WebRTC engine the transport borrows, and lives until stop(). A relay has no
+    // direct path and builds none (docs/headless/plan.md §4).
     private val mediaConfig = MediaConfig()
-    private val mediaNative = platform.mediaNative(
-        withSound = bootConfig.mode == NodeMode.FULL_CLIENT,
-        config = mediaConfig,
-    )
-    private val media = DefaultMedia(mediaNative, scope, config = mediaConfig)
+    private val mediaNative = if (bootConfig.mode == NodeMode.HEADLESS_RELAY) {
+        null
+    } else {
+        platform.mediaNative(withSound = bootConfig.mode == NodeMode.FULL_CLIENT, config = mediaConfig)
+    }
+    private val media = mediaNative?.let { DefaultMedia(it, scope, config = mediaConfig) }
 
     // Transports
     private val torTransport =
@@ -145,16 +149,20 @@ internal class NodeGraph(
             torBackend(loopback, platform.networkMonitor, config.torConfig, layout.torStateRoot),
             config.torConfig,
         )
-    private val webRtcTransport =
-        DefaultWebRtcTransport(
-            webRtcBackend(
-                loopback,
-                mediaNative.engine,
-                platform.networkMonitor,
-                media,
-                config.webRtcConfig,
+    private val webRtcTransport: WebRtcTransport =
+        if (mediaNative == null || media == null) {
+            NoWebRtcTransport()
+        } else {
+            DefaultWebRtcTransport(
+                webRtcBackend(
+                    loopback,
+                    mediaNative.engine,
+                    platform.networkMonitor,
+                    media,
+                    config.webRtcConfig,
+                )
             )
-        )
+        }
 
     // Stores
     private val packetDeduplicator = DefaultPacketDeduplicator(database)
@@ -484,7 +492,7 @@ internal class NodeGraph(
             bootstrapCarrier = router.bootstrap,
             presence = router.presence,
             callCarrier = router.calls,
-            media = media,
+            media = checkNotNull(media),
             callMedia = media,
             localCallState = localCallState,
             clock = clock,
@@ -567,7 +575,7 @@ internal class NodeGraph(
         } finally {
             // After the router: the transports it stopped borrowed the engine and the local tracks. Also when a stop
             // before it failed, so the native stack is not left behind.
-            media.stop()
+            media?.stop()
         }
     }
 }
