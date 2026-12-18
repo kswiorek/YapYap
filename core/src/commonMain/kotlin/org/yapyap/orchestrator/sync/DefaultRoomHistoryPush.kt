@@ -78,7 +78,7 @@ internal class DefaultRoomHistoryPush(
         val nodes = canonicalOrder(byId, childAdjacency(byId))
             .takeLast(config.value.historyPushMax)
             .map { byId.getValue(it).payload }
-        for (node in nodes) messageCarrier.sendMessage(member, node)
+        for (node in nodes) messageCarrier.sendMessage(member, node, audienceOf(node))
         AppLog.info(
             component = LogComponent.ORCHESTRATOR,
             event = LogEvent.ROOM_HISTORY_PUSHED,

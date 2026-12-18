@@ -61,6 +61,8 @@ class LargeFileServiceTest {
     private class FakeDevices(
         private val deviceToAccount: Map<PeerId, AccountId>,
     ) : DeviceDirectory {
+        override suspend fun getRelayDeviceIds(): Set<PeerId> = emptySet()
+
         override suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId? = deviceToAccount[deviceId]
         override suspend fun getAllPeerDevicesForAccount(accountId: AccountId): List<PeerId> =
             deviceToAccount.filter { it.value == accountId }.keys.toList()

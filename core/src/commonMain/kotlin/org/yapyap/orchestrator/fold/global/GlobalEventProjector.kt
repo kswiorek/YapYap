@@ -35,6 +35,7 @@ import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.orchestrator.store.MetadataRepository
 import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.orchestrator.store.StoredMessage
+import org.yapyap.orchestrator.sync.audienceOf
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.IdentityStatus
@@ -445,7 +446,7 @@ internal class DefaultGlobalEventProjector(
         val members = roomRepository.membersOfRoom(RoomId.GLOBAL)
         coroutineScope {
             nodes.flatMap { node ->
-                members.map { member -> async { messageCarrier.sendMessage(member, node) } }
+                members.map { member -> async { messageCarrier.sendMessage(member, node, audienceOf(node)) } }
             }.awaitAll()
         }
         AppLog.debug(

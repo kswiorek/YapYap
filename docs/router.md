@@ -244,6 +244,17 @@ Subscribes to `webRtcTransport.outgoingSignals` in its own `runIn(scope)`.
   `RouterConfig` policy, a network value settled network-wide and receiver-enforced — not a framing size
   (see [`file/design.md`](file/design.md) §15)
 
+## Device roles and audiences (headless relays)
+
+`DeviceDirectory.getRelayDeviceIds()` names the devices of type `HEADLESS`; `getDeviceRole` and `inAudience` are
+built on it. `MessageCarrier.sendMessage(target, payload, audience)` fans out to the devices the audience includes;
+the orchestrator chooses it (`audienceOf`). Always `USERS`: typing indicators, call presence, file seals, space
+offers, the WebRTC link keeper's targets and `accountReach`'s last seen (an always-on relay would make its owner look
+online). The role of the pinged device goes to `FrontierSnapshotProvider`, the requester's to `SyncPayloadProvider`,
+so a relay hears of and is served the global chain only. A relay node itself builds `NoWebRtcTransport`: its
+reachability reads as no candidate, so its direct path is `UNAVAILABLE` and no session is ever opened
+(docs/headless/plan.md §4–5).
+
 ## Sprint alignment
 
 | Sprint              | Extension point                                                                |

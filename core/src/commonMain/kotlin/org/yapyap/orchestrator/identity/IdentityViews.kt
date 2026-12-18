@@ -48,6 +48,9 @@ internal interface IdentityReader {
 
     suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId?
 
+    /** The device's type as its `AddDevice` declared it, or null when the device has no row. */
+    suspend fun getDeviceType(deviceId: PeerId): DeviceType?
+
     /**
      * All accounts with their devices, any status (BANNED rows stay visible with their status) — the
      * roster source.

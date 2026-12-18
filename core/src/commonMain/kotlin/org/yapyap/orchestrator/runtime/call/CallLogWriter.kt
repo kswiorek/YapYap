@@ -13,6 +13,7 @@ import org.yapyap.orchestrator.dag.DagEngine
 import org.yapyap.orchestrator.dag.DagException
 import org.yapyap.orchestrator.dag.MessageDraft
 import org.yapyap.orchestrator.store.RoomRepository
+import org.yapyap.orchestrator.sync.audienceOf
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.CallChange
 import org.yapyap.protocol.envelopes.DagPayload
@@ -52,7 +53,7 @@ internal class CallLogWriter(
         appendedFlow.emit(payload)
         val members = roomRepository.membersOfRoom(roomId)
         coroutineScope {
-            members.map { member -> async { messageCarrier.sendMessage(member, payload) } }.awaitAll()
+            members.map { member -> async { messageCarrier.sendMessage(member, payload, audienceOf(payload)) } }.awaitAll()
         }
     }
 }

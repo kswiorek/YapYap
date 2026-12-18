@@ -37,6 +37,7 @@ import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.routing.call.port.CallPresenceSnapshotProvider
 import org.yapyap.routing.presence.FakePeerAvailabilityStore
+import org.yapyap.routing.router.Audience
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeLocalIdentity
 import org.yapyap.testfixtures.FakeRoomRepository
@@ -202,7 +203,7 @@ class DefaultRouterLiveIntegrationTest {
                                 bobRouter.messages.incomingMessages.first()
                             }
                         delay(300L.milliseconds)
-                        aliceRouter.messages.sendMessage(bobAccount, outbound)
+                        aliceRouter.messages.sendMessage(bobAccount, outbound, Audience.USERS)
                         waitMsg.await()
                     }
                 }

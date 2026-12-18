@@ -76,6 +76,7 @@ import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.SignedPreKeyId
 import org.yapyap.routing.router.AccountPushReport
+import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.DeviceDirectory
 import org.yapyap.routing.router.DeviceRouteStore
 import org.yapyap.routing.router.MessageCarrier
@@ -2782,6 +2783,8 @@ private class FakeIdentityResolver(
     override suspend fun resolveTorEndpointForDevice(deviceId: PeerId): TorEndpoint? = error("not used")
     override suspend fun getAllPeerDevicesForAccount(accountId: AccountId): List<PeerId> = error("not used")
     fun getAllPeers(): List<PeerId> = error("not used")
+    override suspend fun getRelayDeviceIds(): Set<PeerId> = emptySet()
+
     override suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId? = error("not used")
     override suspend fun upsertPeerTorEndpoint(deviceId: PeerId, torEndpoint: TorEndpoint) = error("not used")
     override suspend fun resolvePeerPreKeyBundle(deviceId: PeerId): PeerPreKeyBundle =
@@ -2886,10 +2889,10 @@ private class RecordingRouter {
         override val incomingMessages: Flow<DagPayload> = _incomingMessages.asSharedFlow()
         override val typingIndicators: Flow<TypingIndicatorEvent> = _typingIndicators.asSharedFlow()
 
-        override suspend fun sendMessage(target: AccountId, payload: DagPayload): AccountPushReport {
+        override suspend fun sendMessage(target: AccountId, payload: DagPayload, audience: Audience): AccountPushReport {
             onSendMessage?.invoke(target)
             sentTargets.add(target)
-            return super.sendMessage(target, payload)
+            return super.sendMessage(target, payload, audience)
         }
 
         override suspend fun sendTypingIndicator(targets: Collection<AccountId>, roomId: RoomId, interval: Duration) {

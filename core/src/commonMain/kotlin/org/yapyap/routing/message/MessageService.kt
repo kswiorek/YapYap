@@ -24,6 +24,7 @@ import org.yapyap.routing.outbound.OutboxProcessor
 import org.yapyap.routing.outbound.SystemSender
 import org.yapyap.routing.policy.SyncPeerPolicy
 import org.yapyap.routing.router.AccountPushReport
+import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.InboundHandleResult
 import org.yapyap.routing.router.MessageAck
 import org.yapyap.routing.router.MessageCarrier
@@ -91,9 +92,9 @@ internal class MessageService(
     override val deliveries: Flow<MessageAck> = deliveryFlow.asSharedFlow()
     override val typingIndicators: Flow<TypingIndicatorEvent> = typingIndicatorFlow.asSharedFlow()
 
-    override suspend fun sendMessage(target: AccountId, payload: DagPayload): AccountPushReport {
+    override suspend fun sendMessage(target: AccountId, payload: DagPayload, audience: Audience): AccountPushReport {
         lifecycle.requireStarted("sending messages")
-        return outboundMessenger.sendMessage(target, payload)
+        return outboundMessenger.sendMessage(target, payload, audience)
     }
 
     override suspend fun sendSpaceOffer(target: AccountId, offer: SpaceOfferPayload.Offer): AccountPushReport {
@@ -150,7 +151,7 @@ internal class MessageService(
     ): InboundHandleResult {
         val requester = ctx.devices.getAccountIdForDevice(sourceDevice)
             ?: return InboundHandleResult.Rejected(PacketNackReason.DECLINED)
-        val messages = syncProvider.serveSync(request, requester)
+        val messages = syncProvider.serveSync(request, requester, ctx.devices.getDeviceRole(sourceDevice))
         if (messages.isEmpty()) {
             // Declined (not served to this account, or nothing held): the DECLINED NACK moves the
             // requester on to its next candidate.

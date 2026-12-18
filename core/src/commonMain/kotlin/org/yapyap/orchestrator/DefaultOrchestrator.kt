@@ -134,6 +134,10 @@ internal class DefaultOrchestrator(
 
     override suspend fun completeSetup(intent: SetupIntent): SetupResult {
         require(state.value is OrchestratorState.SetupRequired) { "Orchestrator must be in SetupRequired state" }
+        // A relay is a device of its owner's account (docs/headless/plan.md §5): a lost one is removed and a new one added.
+        require(bootConfig.mode != NodeMode.HEADLESS_RELAY || intent == SetupIntent.AddDeviceToExistingAccount) {
+            "A headless relay joins an existing account as an added device"
+        }
         val current = checkNotNull(session) { "SetupRequired without an open vault" }
         val prepared = current.vault.setupPreparer.prepare(intent)
         markStarting()

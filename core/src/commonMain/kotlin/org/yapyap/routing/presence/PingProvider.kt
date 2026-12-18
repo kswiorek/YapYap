@@ -120,7 +120,7 @@ internal class PingProvider(
             isReply = echoPingId != null,
             selfReportedAvailability = selfReportedAvailability(),
             roomFrontiers = ctx.devices.getAccountIdForDevice(peerId)
-                ?.let { frontierSnapshotProvider.latestRoomFrontiers(it) }
+                ?.let { frontierSnapshotProvider.latestRoomFrontiers(it, ctx.devices.getDeviceRole(peerId)) }
                 .orEmpty(),
         )
         systemSender.sendPing(peerId, ping)

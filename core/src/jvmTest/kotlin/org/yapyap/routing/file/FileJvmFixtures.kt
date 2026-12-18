@@ -60,6 +60,7 @@ import org.yapyap.routing.message.port.SyncPayloadProvider
 import org.yapyap.routing.presence.PeerAvailabilityRegistry
 import org.yapyap.routing.router.DefaultRouter
 import org.yapyap.routing.router.DeviceDirectory
+import org.yapyap.routing.router.DeviceRole
 import org.yapyap.routing.router.DeviceRouteStore
 import org.yapyap.routing.router.FileLimits
 import org.yapyap.routing.router.NoopCallPresence
@@ -121,6 +122,8 @@ internal open class JvmRouterIdentity(
 
     override suspend fun getLocalAccountId(): AccountId =
         peersByAccount.entries.firstOrNull { localPeer in it.value }?.key ?: AccountId("jvm-local-account")
+
+    override suspend fun getRelayDeviceIds(): Set<PeerId> = emptySet()
 
     override suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId? =
         peersByAccount.entries.firstOrNull { deviceId in it.value }?.key
@@ -309,12 +312,12 @@ internal class EmptySyncPayload : SyncPayloadProvider {
     override suspend fun syncRequest(syncId: SyncId): SyncPayload.Request? = null
     override suspend fun syncCandidates(syncId: SyncId): List<AccountId> = emptyList()
     override suspend fun syncsWithCandidate(account: AccountId): List<SyncId> = emptyList()
-    override suspend fun serveSync(request: SyncPayload.Request, requester: AccountId): List<DagPayload> =
+    override suspend fun serveSync(request: SyncPayload.Request, requester: AccountId, requesterRole: DeviceRole): List<DagPayload> =
         emptyList()
 }
 
 internal class EmptyFrontiers : FrontierSnapshotProvider {
-    override suspend fun latestRoomFrontiers(account: AccountId): List<Pair<RoomId, List<MessageId>>> =
+    override suspend fun latestRoomFrontiers(account: AccountId, role: DeviceRole): List<Pair<RoomId, List<MessageId>>> =
         emptyList()
 }
 

@@ -134,6 +134,16 @@ SELECT status
 FROM devices
 WHERE device_id = ?;
 
+selectDeviceTypeById:
+SELECT device_type
+FROM devices
+WHERE device_id = ?;
+
+selectDeviceIdsByType:
+SELECT device_id
+FROM devices
+WHERE device_type = ?;
+
 insertSignedPreKey:
 INSERT OR REPLACE INTO signed_prekeys (
     spk_id,

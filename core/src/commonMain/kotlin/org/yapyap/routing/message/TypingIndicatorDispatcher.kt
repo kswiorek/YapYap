@@ -11,6 +11,7 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.routing.link.LinkKeeper
 import org.yapyap.routing.outbound.SystemSender
+import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.RoutingContext
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
@@ -43,7 +44,7 @@ internal class TypingIndicatorDispatcher(
             roomId = roomId,
             intervalMillis = interval.inWholeMilliseconds.toInt(),
         )
-        val devices = ctx.devices.getAllPeerDevicesForAccounts(targets)
+        val devices = ctx.devices.inAudience(ctx.devices.getAllPeerDevicesForAccounts(targets), Audience.USERS)
             .filter { it != ctx.localDeviceId }
         if (devices.isEmpty()) {
             AppLog.debug(

@@ -301,6 +301,11 @@ internal class InMemoryIdentityStore(
             )
         }
 
+    override suspend fun getDeviceType(deviceId: PeerId): DeviceType? = deviceTypes[deviceId.id]
+
+    override suspend fun getRelayDeviceIds(): Set<PeerId> =
+        deviceTypes.filterValues { it == DeviceType.HEADLESS }.keys.mapTo(LinkedHashSet()) { PeerId(it) }
+
     override suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId? =
         deviceToAccount[deviceId.id]?.let { AccountId(it) }
 

@@ -720,6 +720,8 @@ internal class FakeIdentityResolver(
     override suspend fun resolveTorEndpointForDevice(deviceId: PeerId): TorEndpoint? = error("not used")
     override suspend fun getAllPeerDevicesForAccount(accountId: AccountId): List<PeerId> = error("not used")
     suspend fun getAllPeers(): List<PeerId> = error("not used")
+    override suspend fun getRelayDeviceIds(): Set<PeerId> = emptySet()
+
     override suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId? =
         accountByDevice[deviceId]
     override suspend fun upsertPeerTorEndpoint(deviceId: PeerId, torEndpoint: TorEndpoint) = error("not used")

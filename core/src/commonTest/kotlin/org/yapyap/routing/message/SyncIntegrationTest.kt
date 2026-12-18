@@ -33,6 +33,7 @@ import org.yapyap.protocol.envelopes.MessagePayload
 import org.yapyap.protocol.envelopes.SyncPayload
 import org.yapyap.routing.policy.DefaultSyncPeerPolicy
 import org.yapyap.routing.router.AccountPushReport
+import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.InMemorySyncAttemptStore
 import org.yapyap.routing.router.MessageAck
 import org.yapyap.routing.router.MessageCarrier
@@ -473,9 +474,9 @@ private class RecordingRouter {
         override val typingIndicators: Flow<TypingIndicatorEvent> = MutableSharedFlow()
         override val frontiers: Flow<PingFrontiers> = emptyFlow()
 
-        override suspend fun sendMessage(target: AccountId, payload: DagPayload): AccountPushReport {
+        override suspend fun sendMessage(target: AccountId, payload: DagPayload, audience: Audience): AccountPushReport {
             sent.add(payload)
-            return super.sendMessage(target, payload)
+            return super.sendMessage(target, payload, audience)
         }
 
         override suspend fun startSync(syncId: SyncId, firstAttemptAt: Instant) = onStartSync(syncId, firstAttemptAt)

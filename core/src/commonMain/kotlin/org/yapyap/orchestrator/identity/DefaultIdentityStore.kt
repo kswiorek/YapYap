@@ -57,6 +57,16 @@ internal class DefaultIdentityStore(
             database.identityQueries.selectAccountStatusById(accountId).executeAsOneOrNull()
         }
 
+    override suspend fun getDeviceType(deviceId: PeerId): DeviceType? =
+        withContext(dbDispatcher) {
+            database.identityQueries.selectDeviceTypeById(deviceId).executeAsOneOrNull()
+        }
+
+    override suspend fun getRelayDeviceIds(): Set<PeerId> =
+        withContext(dbDispatcher) {
+            database.identityQueries.selectDeviceIdsByType(DeviceType.HEADLESS).executeAsList().toSet()
+        }
+
     override suspend fun getDeviceStatus(deviceId: PeerId): IdentityStatus? =
         withContext(dbDispatcher) {
             database.identityQueries.selectDeviceStatusById(deviceId).executeAsOneOrNull()

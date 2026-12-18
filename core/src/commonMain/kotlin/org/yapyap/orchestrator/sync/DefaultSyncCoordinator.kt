@@ -189,7 +189,7 @@ internal class DefaultSyncCoordinator(
         if (!sendNow) return
         // Store-and-forward carries this past the target's offline window (relay
         // deposits); beyond relay retention the next ping re-triggers.
-        messageCarrier.sendMessage(account, node)
+        messageCarrier.sendMessage(account, node, audienceOf(node))
         AppLog.debug(
             component = LogComponent.ORCHESTRATOR,
             event = LogEvent.PING_HANDLED,

@@ -53,6 +53,7 @@ import org.yapyap.protocol.identity.SignedPreKeyId
 import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.routing.message.FakeInboundMessagePipeline
 import org.yapyap.routing.router.AccountPushReport
+import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.DeviceDirectory
 import org.yapyap.routing.router.DeviceRouteStore
 import org.yapyap.testfixtures.FakeCausalHoldRepository
@@ -262,6 +263,8 @@ private class TestIdentities : LocalIdentity, LocalKeys, PeerKeys, DeviceDirecto
     override suspend fun resolvePeerIdentity(deviceId: PeerId): DeviceIdentity = error("not used")
     override suspend fun resolveTorEndpointForDevice(deviceId: PeerId): TorEndpoint? = error("not used")
     override suspend fun getAllPeerDevicesForAccount(accountId: AccountId): List<PeerId> = error("not used")
+    override suspend fun getRelayDeviceIds(): Set<PeerId> = emptySet()
+
     override suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId? = error("not used")
     override suspend fun upsertPeerTorEndpoint(deviceId: PeerId, torEndpoint: TorEndpoint) = error("not used")
     override suspend fun resolvePeerPreKeyBundle(deviceId: PeerId): PeerPreKeyBundle =
@@ -287,7 +290,7 @@ private class TestIdentities : LocalIdentity, LocalKeys, PeerKeys, DeviceDirecto
 private class RecordingProjectorRouter : NoopMessageCarrier() {
     val sent = mutableListOf<Pair<AccountId, DagPayload>>()
 
-    override suspend fun sendMessage(target: AccountId, payload: DagPayload): AccountPushReport {
+    override suspend fun sendMessage(target: AccountId, payload: DagPayload, audience: Audience): AccountPushReport {
         sent.add(target to payload)
         return AccountPushReport(devicesTotal = 0, devicesQueued = 0, devicesDeferred = 0, devicesFailed = 0)
     }

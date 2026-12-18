@@ -34,6 +34,7 @@ import org.yapyap.routing.file.port.FileSendState
 import org.yapyap.routing.file.port.FileSendStatus
 import org.yapyap.routing.file.transfer.TransferEngine
 import org.yapyap.routing.policy.RelaySelectionPolicy
+import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.RoutingContext
 import org.yapyap.routing.store.FileSealKind
 import org.yapyap.routing.store.FileSealStatus
@@ -590,5 +591,6 @@ internal class SealRegistry(
     }
 
     private suspend fun peerDevices(target: AccountId): List<PeerId> =
-        ctx.devices.getAllPeerDevicesForAccount(target).filter { it != ctx.localDeviceId }
+        ctx.devices.inAudience(ctx.devices.getAllPeerDevicesForAccount(target), Audience.USERS)
+            .filter { it != ctx.localDeviceId }
 }

@@ -18,6 +18,7 @@ import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SigningPublicKey
+import org.yapyap.routing.router.Audience
 import org.yapyap.routing.store.PacketDeduplicator
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.epochSeconds
@@ -96,7 +97,7 @@ class DefaultRouterContractTest {
         router.start()
 
         val payload = sampleTextPayload()
-        val result = router.messages.sendMessage(targetAccount, payload)
+        val result = router.messages.sendMessage(targetAccount, payload, Audience.USERS)
 
         assertEquals(0, result.devicesTotal)
         assertEquals(0, result.devicesQueued)
@@ -119,7 +120,7 @@ class DefaultRouterContractTest {
         val router = defaultRouterUnderTest(tor = tor, identity = identity)
         router.start()
 
-        val result = router.messages.sendMessage(ownAccount, sampleTextPayload())
+        val result = router.messages.sendMessage(ownAccount, sampleTextPayload(), Audience.USERS)
 
         // Quiet steady state for single-device users — covered by the pull path, never a failure.
         assertEquals(0, result.devicesTotal)
@@ -127,6 +128,48 @@ class DefaultRouterContractTest {
         assertEquals(0, result.devicesDeferred)
         assertEquals(0, result.devicesFailed)
         assertTrue(tor.sends.isEmpty())
+        router.stop()
+    }
+
+    @Test
+    fun sendMessage_usersAudience_skipsRelayDevices() = runBlocking {
+        val target = AccountId("relay-owner")
+        val user = PeerId("ownerphone0000000000000000000000000000000000000000000000000000")
+        val relay = PeerId("ownerrelay0000000000000000000000000000000000000000000000000000")
+        val identity = FakeIdentityResolverForRouter(
+            localDevice = localDevice(),
+            peersByAccount = mapOf(target to listOf(user, relay)),
+            torByPeer = mutableMapOf(user to TorEndpoint("user.onion", 80), relay to TorEndpoint("relay.onion", 80)),
+            relayDevices = setOf(relay),
+        )
+        val outbox = TrackingPacketOutbox()
+        val router = defaultRouterUnderTest(identity = identity, outbox = outbox)
+        router.start()
+
+        val report = router.messages.sendMessage(target, sampleTextPayload(), Audience.USERS)
+
+        assertEquals(1, report.devicesTotal)
+        assertEquals(listOf(user), outbox.enqueued.filter { it.packetType == PacketType.MESSAGE }.map { it.target })
+        router.stop()
+    }
+
+    @Test
+    fun sendMessage_everyoneAudience_includesRelayDevices() = runBlocking {
+        val target = AccountId("relay-owner")
+        val user = PeerId("ownerphone0000000000000000000000000000000000000000000000000000")
+        val relay = PeerId("ownerrelay0000000000000000000000000000000000000000000000000000")
+        val identity = FakeIdentityResolverForRouter(
+            localDevice = localDevice(),
+            peersByAccount = mapOf(target to listOf(user, relay)),
+            torByPeer = mutableMapOf(user to TorEndpoint("user.onion", 80), relay to TorEndpoint("relay.onion", 80)),
+            relayDevices = setOf(relay),
+        )
+        val router = defaultRouterUnderTest(identity = identity)
+        router.start()
+
+        val report = router.messages.sendMessage(target, sampleTextPayload(), Audience.EVERYONE)
+
+        assertEquals(2, report.devicesTotal)
         router.stop()
     }
 
@@ -141,7 +184,7 @@ class DefaultRouterContractTest {
         val router = defaultRouterUnderTest(identity = identity)
 
         assertFailsWith<IllegalStateException> {
-            router.messages.sendMessage(account, sampleTextPayload())
+            router.messages.sendMessage(account, sampleTextPayload(), Audience.USERS)
         }
         Unit
     }
@@ -172,7 +215,7 @@ class DefaultRouterContractTest {
             )
 
         router.start()
-        val result = router.messages.sendMessage(account, sampleTextPayload())
+        val result = router.messages.sendMessage(account, sampleTextPayload(), Audience.USERS)
 
         assertEquals(2, result.devicesTotal)
         assertEquals(2, result.devicesQueued)
@@ -203,7 +246,7 @@ class DefaultRouterContractTest {
         val router = defaultRouterUnderTest(tor = tor, identity = identity)
         router.start()
 
-        val result = router.messages.sendMessage(account, sampleTextPayload())
+        val result = router.messages.sendMessage(account, sampleTextPayload(), Audience.USERS)
 
         assertEquals(1, result.devicesTotal)
         assertEquals(1, result.devicesQueued)

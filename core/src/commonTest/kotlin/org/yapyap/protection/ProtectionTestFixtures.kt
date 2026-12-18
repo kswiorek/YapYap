@@ -246,6 +246,8 @@ internal class FakeIdentityResolverForProtection(
 
     override suspend fun getAllPeerDevicesForAccount(accountId: AccountId): List<PeerId> = emptyList()
 
+    override suspend fun getRelayDeviceIds(): Set<PeerId> = emptySet()
+
     override suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId? = null
 
     override suspend fun upsertPeerTorEndpoint(deviceId: PeerId, torEndpoint: TorEndpoint) = error("not used")

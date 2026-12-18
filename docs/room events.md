@@ -160,6 +160,7 @@ the room's ingest. So the engine is the **sole verdict writer for every room mes
 | `roomId` derivation mismatch on the `RoomCreated` node                              | `REJECTED` (never flips)                |
 | bad signature / binding mismatch (`classifyMessageAuthorship` INVALID)              | `REJECTED` (never flips)                |
 | author device unknown globally (`UNKNOWN_AUTHOR`)                                   | `PENDING` (reverify on `DeviceAdded`)   |
+| author device is a headless relay (`DeviceType.HEADLESS`, docs/headless/plan.md §5) | `REJECTED` (a type never changes)       |
 | authentic, but an unknown event kind or body version, or unknown node type byte     | `UNSUPPORTED` (re-judged after upgrade) |
 | authentic                                                                           | `VERIFIED`                              |
 

@@ -13,6 +13,7 @@ import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.identity.AccountIdentity
+import org.yapyap.routing.router.DeviceRole
 import org.yapyap.testfixtures.FakeIdentityResolver
 import org.yapyap.testfixtures.FakeMessageRepository
 import org.yapyap.testfixtures.FakeRoomRepository
@@ -76,7 +77,22 @@ class DefaultFrontierSnapshotProviderTest {
         val root = store(room, local)
         val tip = store(room, peerAccount, listOf(root))
 
-        assertEquals(listOf(room to listOf(tip)), provider.latestRoomFrontiers(peerAccount))
+        assertEquals(listOf(room to listOf(tip)), provider.latestRoomFrontiers(peerAccount, DeviceRole.USER))
+    }
+
+    @Test
+    fun latestRoomFrontiers_relayDevice_advertisesTheGlobalChainOnly() = runTest {
+        val room = RoomId(Uuid.random())
+        for (shared in listOf(room, RoomId.GLOBAL)) {
+            rooms.ensureRoomExists(shared, RoomType.TEXT_CHANNEL, "")
+            rooms.upsertMember(shared, local, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE)
+            rooms.upsertMember(shared, peerAccount, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE)
+        }
+        store(room, local)
+        val globalTip = store(RoomId.GLOBAL, local)
+
+        assertEquals(listOf(RoomId.GLOBAL to listOf(globalTip)), provider.latestRoomFrontiers(peerAccount, DeviceRole.RELAY))
+        assertEquals(2, provider.latestRoomFrontiers(peerAccount, DeviceRole.USER).size)
     }
 
     @Test
@@ -87,7 +103,7 @@ class DefaultFrontierSnapshotProviderTest {
         val root = store(room, local)
         rooms.upsertMember(room, peerAccount, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, root)
 
-        assertEquals(emptyList(), provider.latestRoomFrontiers(peerAccount))
+        assertEquals(emptyList(), provider.latestRoomFrontiers(peerAccount, DeviceRole.USER))
     }
 
     @Test
@@ -96,7 +112,7 @@ class DefaultFrontierSnapshotProviderTest {
         val root = store(room, local)
         val tip = store(room, peerAccount, listOf(root))
 
-        assertEquals(listOf(room to listOf(tip)), provider.latestRoomFrontiers(peerAccount))
+        assertEquals(listOf(room to listOf(tip)), provider.latestRoomFrontiers(peerAccount, DeviceRole.USER))
     }
 
     @Test
@@ -107,7 +123,7 @@ class DefaultFrontierSnapshotProviderTest {
         store(room, local, listOf(block))
         rooms.upsertMember(room, peerAccount, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, block)
 
-        assertEquals(listOf(room to listOf(visible)), provider.latestRoomFrontiers(peerAccount))
+        assertEquals(listOf(room to listOf(visible)), provider.latestRoomFrontiers(peerAccount, DeviceRole.USER))
     }
 
     @Test
@@ -124,12 +140,12 @@ class DefaultFrontierSnapshotProviderTest {
 
         assertEquals(
             setOf(shared to listOf(sharedTip), room to listOf(visible)),
-            provider.latestRoomFrontiers(peerAccount).toSet(),
+            provider.latestRoomFrontiers(peerAccount, DeviceRole.USER).toSet(),
         )
     }
 
     @Test
     fun latestRoomFrontiers_noDirectRoomStored_advertisesNothing() = runTest {
-        assertEquals(emptyList(), provider.latestRoomFrontiers(peerAccount))
+        assertEquals(emptyList(), provider.latestRoomFrontiers(peerAccount, DeviceRole.USER))
     }
 }

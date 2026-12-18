@@ -178,7 +178,8 @@ internal class DefaultRouter(
         targets = {
             val now = ctx.clock.now()
             val freshness = ctx.routerConfig.value.proactiveSessionFreshness
-            ctx.devices.getAllActiveDeviceIds().filter { peer ->
+            // Relays have no direct path (docs/headless/plan.md §4): never spend signaling on them.
+            ctx.devices.inAudience(ctx.devices.getAllActiveDeviceIds(), Audience.USERS).filter { peer ->
                 peer != ctx.localDeviceId &&
                         peerAvailabilityRegistry.isOnline(peer) &&
                         peerAvailabilityRegistry.lastSeen(peer)?.let { now - it < freshness } == true

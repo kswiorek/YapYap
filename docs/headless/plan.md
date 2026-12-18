@@ -246,7 +246,7 @@ Each phase is its own commit with tests per the testing standards; docs in the s
   deleted, level filter, no duplicate console output when off.
 - [x] **H2 — Relay message pledge at admission.** §7. Tests: a copy that does not fit evicts soonest-expiring relay
   rows in the same transaction or is declined; own outbox rows are never touched; the doc wording fixed.
-- [ ] **H3 — Device role and audiences.** `DeviceRole`, `Audience`, `DeviceDirectory` role, fanout filters, frontier
+- [x] **H3 — Device role and audiences.** `DeviceRole`, `Audience`, `DeviceDirectory` role, fanout filters, frontier
   and serve-gate role, WebRTC link-keeper filter, the authoring rule, `LocalSetup` relay setup path (§5). Tests per
   path (negative-test discipline): a `USERS` send skips relay devices, `EVERYONE` includes them, a relay's ping carries
   GLOBAL only, a relay's sync request is served GLOBAL only, a relay-authored room node is `REJECTED`, relays are never

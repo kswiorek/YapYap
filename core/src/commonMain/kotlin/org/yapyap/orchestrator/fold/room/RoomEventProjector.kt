@@ -45,6 +45,7 @@ import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.orchestrator.store.SpaceCatalog
 import org.yapyap.orchestrator.store.SpaceCommit
 import org.yapyap.orchestrator.store.StoredMessage
+import org.yapyap.orchestrator.sync.audienceOf
 import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccessBits
 import org.yapyap.protocol.AccountId
@@ -578,11 +579,11 @@ internal class DefaultRoomEventProjector(
             val sends = ArrayList<Deferred<*>>(nodes.size * members.size + courtesies.size)
             for (node in nodes) {
                 for (member in members) {
-                    sends.add(async { messageCarrier.sendMessage(member, node) })
+                    sends.add(async { messageCarrier.sendMessage(member, node, audienceOf(node)) })
                 }
             }
             for ((target, node) in courtesies) {
-                sends.add(async { messageCarrier.sendMessage(target, node) })
+                sends.add(async { messageCarrier.sendMessage(target, node, audienceOf(node)) })
             }
             sends.awaitAll()
         }

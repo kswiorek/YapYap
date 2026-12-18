@@ -94,6 +94,8 @@ internal class TestIdentityResolver(
 
     suspend fun getAllPeers(): List<PeerId> = peers.keys.toList()
 
+    override suspend fun getRelayDeviceIds(): Set<PeerId> = emptySet()
+
     override suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId? =
         error("not used in crypto session tests")
 

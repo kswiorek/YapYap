@@ -19,6 +19,7 @@ import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.orchestrator.store.StoredMessage
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.MAX_WIRE_ID_LIST
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PeerId
@@ -460,6 +461,11 @@ internal class DefaultDagEngine(
     private suspend fun classifyVerification(payload: DagPayload): VerificationState {
         if (payload.roomId == RoomId.GLOBAL) {
             return VerificationState.PENDING
+        }
+        // A relay never authors room content (docs/headless/plan.md §5): a stolen relay cannot post as its owner.
+        // An author not known yet stays PENDING below and is judged again once its AddDevice folds.
+        if (identityReader.getDeviceType(payload.authorDeviceId) == DeviceType.HEADLESS) {
+            return VerificationState.REJECTED
         }
         val structural = structuralCheck(payload)
         if (structural == VerificationState.REJECTED) return structural

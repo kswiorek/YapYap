@@ -36,6 +36,8 @@ import org.yapyap.routing.policy.SyncPeerPolicy
 import org.yapyap.routing.presence.FakePeerAvailabilityStore
 import org.yapyap.routing.presence.PeerAvailabilityRegistry
 import org.yapyap.routing.router.AccountPushReport
+import org.yapyap.routing.router.Audience
+import org.yapyap.routing.router.DeviceRole
 import org.yapyap.routing.router.FakeIdentityResolverForRouter
 import org.yapyap.routing.router.InMemoryPacketDeduplicator
 import org.yapyap.routing.router.MessageAck
@@ -163,7 +165,7 @@ internal class RecordingSyncPayloadProvider(
 
     override suspend fun syncsWithCandidate(account: AccountId): List<SyncId> = pending.syncIdsWithCandidate(account)
 
-    override suspend fun serveSync(request: SyncPayload.Request, requester: AccountId): List<DagPayload> {
+    override suspend fun serveSync(request: SyncPayload.Request, requester: AccountId, requesterRole: DeviceRole): List<DagPayload> {
         requests.add(request)
         requesters.add(requester)
         return messages
@@ -190,9 +192,9 @@ internal class RecordingSyncRouter {
             reopened += syncId to account
         }
 
-        override suspend fun sendMessage(target: AccountId, payload: DagPayload): AccountPushReport {
+        override suspend fun sendMessage(target: AccountId, payload: DagPayload, audience: Audience): AccountPushReport {
             sent += target to payload
-            return super.sendMessage(target, payload)
+            return super.sendMessage(target, payload, audience)
         }
     }
 }

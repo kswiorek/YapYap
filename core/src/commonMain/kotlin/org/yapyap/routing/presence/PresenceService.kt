@@ -13,6 +13,7 @@ import kotlinx.coroutines.launch
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.routing.link.LinkKeeper
+import org.yapyap.routing.router.Audience
 import org.yapyap.routing.router.AccountReach
 import org.yapyap.routing.router.DirectLinkStatus
 import org.yapyap.routing.router.LocalTransportStatus
@@ -81,7 +82,10 @@ internal class PresenceService(
             .associate { it.deviceId to it.lastSeen }
         return accounts.associateWith { account ->
             AccountReach(
-                lastSeen = ctx.devices.getAllPeerDevicesForAccount(account).mapNotNull { lastSeen[it] }.maxOrNull(),
+                // A person's devices only: an always-on relay would make its owner look online.
+                lastSeen = ctx.devices.inAudience(ctx.devices.getAllPeerDevicesForAccount(account), Audience.USERS)
+                    .mapNotNull { lastSeen[it] }
+                    .maxOrNull(),
             )
         }
     }

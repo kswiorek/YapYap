@@ -145,6 +145,8 @@ class LargeFileStrategyTest {
     }
 
     private class MapDevices(private val map: Map<PeerId, AccountId>) : DeviceDirectory {
+        override suspend fun getRelayDeviceIds(): Set<PeerId> = emptySet()
+
         override suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId? = map[deviceId]
         override suspend fun getAllPeerDevicesForAccount(accountId: AccountId): List<PeerId> =
             map.filter { it.value == accountId }.keys.toList()

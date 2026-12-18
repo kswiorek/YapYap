@@ -13,6 +13,7 @@ import org.yapyap.routing.message.SyncRoutingStack
 import org.yapyap.routing.message.buildSyncRoutingStack
 import org.yapyap.routing.message.port.FrontierSnapshotProvider
 import org.yapyap.routing.message.testDeviceIdentity
+import org.yapyap.routing.router.DeviceRole
 import org.yapyap.routing.router.PingFrontiers
 import org.yapyap.routing.router.RouterConfig
 import org.yapyap.testfixtures.FakeClock
@@ -45,7 +46,7 @@ class PingProviderTest {
         ctx = stack.ctx,
         config = MutableStateFlow(config),
         frontierSnapshotProvider = object : FrontierSnapshotProvider {
-            override suspend fun latestRoomFrontiers(account: AccountId): List<Pair<RoomId, List<MessageId>>> {
+            override suspend fun latestRoomFrontiers(account: AccountId, role: DeviceRole): List<Pair<RoomId, List<MessageId>>> {
                 frontiersAskedFor += account
                 return emptyList()
             }

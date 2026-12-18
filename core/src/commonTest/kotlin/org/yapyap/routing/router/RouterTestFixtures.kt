@@ -89,6 +89,7 @@ import org.yapyap.routing.policy.NoRelaySelection
 import org.yapyap.routing.policy.RelaySelectionPolicy
 import org.yapyap.routing.presence.FakePeerAvailabilityStore
 import org.yapyap.routing.presence.PeerAvailabilityRegistry
+import org.yapyap.routing.router.DeviceRole
 import org.yapyap.routing.store.AdmitResult
 import org.yapyap.routing.store.DueOutboxRow
 import org.yapyap.routing.store.FileIncomingStore
@@ -260,7 +261,7 @@ internal class FakeSyncPayloadProvider : SyncPayloadProvider {
 
     override suspend fun syncsWithCandidate(account: AccountId): List<SyncId> = emptyList()
 
-    override suspend fun serveSync(request: SyncPayload.Request, requester: AccountId): List<DagPayload> =
+    override suspend fun serveSync(request: SyncPayload.Request, requester: AccountId, requesterRole: DeviceRole): List<DagPayload> =
         emptyList()
 }
 
@@ -875,6 +876,7 @@ internal class FakeIdentityResolverForRouter(
     val accountStatuses: MutableMap<AccountId, IdentityStatus> = mutableMapOf(),
     private val deviceStatuses: Map<PeerId, IdentityStatus> = emptyMap(),
     private val localAccount: AccountId = AccountId("local-account"),
+    private val relayDevices: Set<PeerId> = emptySet(),
 ) : LocalIdentity, LocalKeys, PeerKeys, DeviceDirectory, DeviceRouteStore {
     private val lock = SynchronizedObject()
 
@@ -925,6 +927,8 @@ internal class FakeIdentityResolverForRouter(
         peersByAccount[accountId].orEmpty()
 
     suspend fun getAllPeers(): List<PeerId> = peersByAccount.values.flatten().distinct()
+
+    override suspend fun getRelayDeviceIds(): Set<PeerId> = relayDevices
 
     override suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId? =
         peersByAccount.entries.firstOrNull { deviceId in it.value }?.key
@@ -1223,6 +1227,8 @@ internal class E2eeIdentityResolverForRouter(
 
     suspend fun getAllPeers(): List<PeerId> = peers.keys.toList()
 
+    override suspend fun getRelayDeviceIds(): Set<PeerId> = emptySet()
+
     override suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId? =
         peersByAccount.entries.firstOrNull { deviceId in it.value }?.key
 
@@ -1316,7 +1322,7 @@ internal fun buildE2eeRouterStack(
 }
 
 internal class FakeFrontierSnapshotProvider : FrontierSnapshotProvider {
-    override suspend fun latestRoomFrontiers(account: AccountId): List<Pair<RoomId, List<MessageId>>> = emptyList()
+    override suspend fun latestRoomFrontiers(account: AccountId, role: DeviceRole): List<Pair<RoomId, List<MessageId>>> = emptyList()
 }
 
 /** Call presence snapshot with no calls in progress, for router tests that never touch calls. */

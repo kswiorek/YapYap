@@ -316,6 +316,11 @@ never a loss.
 - Sync rows die when their target arrives in any state (`Inserted` or `BecameOrphan`): an arrived orphan's fetch
   is satisfied and its missing parents get fresh rows. This keeps out-of-order delivery (normal for
   store-and-forward) from leaking sync rows.
+- **Device roles and audiences.** The router knows each device's `DeviceRole` (`RELAY` for a headless relay,
+  `USER` for the rest) and fans a send out to the devices its `Audience` includes. The orchestrator picks the
+  audience per payload in one place (`audienceOf`: GLOBAL → `EVERYONE`, any room → `USERS`); typing, call presence,
+  file seals, space offers and direct links are always `USERS`. A relay is pinged with the GLOBAL frontier only and
+  served GLOBAL only, and a room node authored by a `HEADLESS` device is `REJECTED`.
 - Repair that follows from content (e.g. re-delivering a removal node to a device whose ping shows it never saw
   its removal) is decided by the orchestrator and sent through the router as an ordinary payload.
 

@@ -45,6 +45,7 @@ import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.orchestrator.store.MessageSearchQuery
 import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.orchestrator.store.StoredMessage
+import org.yapyap.orchestrator.sync.audienceOf
 import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.DagPayloadType
@@ -576,7 +577,7 @@ internal class DefaultMessagingService(
         val reports = coroutineScope {
             members.map { member ->
                 async {
-                    member to messageCarrier.sendMessage(member, payload)
+                    member to messageCarrier.sendMessage(member, payload, audienceOf(payload))
                 }
             }.awaitAll()
         }

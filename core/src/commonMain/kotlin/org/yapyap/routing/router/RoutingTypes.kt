@@ -228,6 +228,25 @@ internal sealed interface PeerSendOutcome {
  * What the router may know about accounts and devices: which devices an account has and whether
  * they are active. Read-only; the identity tables are written by the orchestrator's folds.
  */
+/**
+ * What a device is for, as far as routing cares: a [USER] device has a person behind it; a [RELAY] (a headless relay,
+ * docs/headless/plan.md §5) only stores and forwards and serves the global chain.
+ */
+internal enum class DeviceRole {
+    USER,
+    RELAY,
+}
+
+/**
+ * Which devices of an account a send reaches. The orchestrator picks it per payload ([EVERYONE] for the global
+ * chain); the router only filters devices by [DeviceRole]. Typing, call presence, file seals, space offers and direct
+ * links are always [USERS].
+ */
+internal enum class Audience {
+    USERS,
+    EVERYONE,
+}
+
 internal interface DeviceDirectory {
     /** Owning account of a device, or null when the device is unknown ("unknown device", not an error). */
     suspend fun getAccountIdForDevice(deviceId: PeerId): AccountId?
@@ -239,6 +258,21 @@ internal interface DeviceDirectory {
 
     /** Every non-banned device, local included — the candidate list for ping/relay/link fan-out. */
     suspend fun getAllActiveDeviceIds(): List<PeerId>
+
+    /** The devices whose role is [DeviceRole.RELAY] (device type `HEADLESS`), whatever their status. */
+    suspend fun getRelayDeviceIds(): Set<PeerId>
+
+    suspend fun getDeviceRole(deviceId: PeerId): DeviceRole =
+        if (deviceId in getRelayDeviceIds()) DeviceRole.RELAY else DeviceRole.USER
+
+    /** The devices of [devices] that [audience] includes, in order. */
+    suspend fun inAudience(devices: List<PeerId>, audience: Audience): List<PeerId> = when (audience) {
+        Audience.EVERYONE -> devices
+        Audience.USERS -> {
+            val relays = getRelayDeviceIds()
+            if (relays.isEmpty()) devices else devices.filterNot { it in relays }
+        }
+    }
 
     /** Device ban state, or null when the device has no row (absence asserts nothing). */
     suspend fun getDeviceStatus(deviceId: PeerId): IdentityStatus?
