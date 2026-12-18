@@ -2,7 +2,10 @@ package org.yapyap.gui.screens.friends
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -12,23 +15,30 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.Ban
+import compose.icons.fontawesomeicons.solid.Times
 import compose.icons.fontawesomeicons.solid.UserPlus
 import compose.icons.fontawesomeicons.solid.Users
 import org.jetbrains.compose.resources.StringResource
@@ -42,11 +52,11 @@ import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapChip
 import org.yapyap.gui.components.YapTextField
+import org.yapyap.gui.components.YapTooltip
 import org.yapyap.gui.copy.AccountText
 import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.screens.shell.AccountActions
 import org.yapyap.gui.screens.shell.AccountMenuArea
-import org.yapyap.gui.screens.shell.ItemButton
 import org.yapyap.gui.screens.shell.LocalReadOnly
 import org.yapyap.gui.screens.shell.blockItem
 import org.yapyap.gui.screens.shell.dateText
@@ -142,6 +152,7 @@ fun FriendsHome(
                             stringResource(entry.label),
                             selected = tab == entry,
                             onClick = { tab = entry },
+                            count = if (entry == FriendsTab.Pending) listing.incoming.size else 0,
                             modifier = Modifier.heightIn(min = if (touchInput()) TOUCH_TARGET else 0.dp),
                         )
                     }
@@ -239,10 +250,13 @@ private fun IncomingRow(request: IncomingRequest, actions: AccountActions) {
     val id = request.account.accountId
     val readOnly = LocalReadOnly.current
     Person(request.account, stringResource(Res.string.friends_request_sent_on, dateText(request.sentAt)), actions.onProfile) {
-        relationItem(id, actions)?.let { RowItem(it, YapButtonVariant.Primary) }
-        ActionButton(stringResource(Res.string.friends_decline), YapButtonVariant.Secondary, enabled = !readOnly) {
-            actions.friends.decline(id)
-        }
+        relationItem(id, actions)?.let { RowItem(it, hoverTint = yapColors.positive) }
+        PersonAction(
+            FontAwesomeIcons.Solid.Times,
+            stringResource(Res.string.friends_decline),
+            hoverTint = yapColors.danger,
+            enabled = !readOnly,
+        ) { actions.friends.decline(id) }
         RowItem(blockItem(id, actions))
     }
 }
@@ -251,7 +265,7 @@ private fun IncomingRow(request: IncomingRequest, actions: AccountActions) {
 private fun RejectedRow(rejected: RejectedRequest, actions: AccountActions) {
     val notice = stringResource(Res.string.friends_rejected_notice, dateText(rejected.declinedAt))
     Person(rejected.account, notice, actions.onProfile) {
-        ActionButton(stringResource(Res.string.friends_dismiss), YapButtonVariant.Secondary) {
+        PersonAction(FontAwesomeIcons.Solid.Times, stringResource(Res.string.friends_dismiss)) {
             actions.friends.withdraw(rejected.account.accountId)
         }
     }
@@ -286,29 +300,57 @@ private fun AddFriend(accounts: List<AccountView>, actions: AccountActions, modi
     }
 }
 
-/** [item] as a dense button in a person's row, without its icon. */
+/** [item] as a round icon button in a person's row, named by its tooltip; a danger item turns red on hover. */
 @Composable
-private fun RowScope.RowItem(item: ContextMenuItem, variant: YapButtonVariant = YapButtonVariant.Secondary) {
-    ItemButton(item, Modifier.padding(start = 6.dp), variant, compact = true, showIcon = false)
+private fun RowItem(item: ContextMenuItem, hoverTint: Color = yapColors.iconHover) {
+    PersonAction(
+        item.icon,
+        item.label,
+        hoverTint = if (item.danger) yapColors.danger else hoverTint,
+        enabled = item.enabled,
+        onClick = item.onClick,
+    )
 }
 
+/** A round icon button in a person's row, like Discord's friends list: the icon only, [label] its tooltip. */
 @Composable
-private fun ActionButton(
-    text: String,
-    variant: YapButtonVariant = YapButtonVariant.Primary,
+private fun PersonAction(
+    icon: ImageVector,
+    label: String,
+    hoverTint: Color = yapColors.iconHover,
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
-    val touch = touchInput()
-    YapButton(
-        text,
-        onClick,
-        modifier = Modifier.padding(start = 6.dp).defaultMinSize(minHeight = if (touch) TOUCH_TARGET else 0.dp),
-        variant = variant,
-        enabled = enabled,
-        compact = !touch,
-    )
+    val colors = yapColors
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
+    val tint = when {
+        !enabled -> colors.textMuted
+        hovered -> hoverTint
+        else -> colors.iconDefault
+    }
+    YapTooltip(label, Modifier.padding(start = 8.dp)) {
+        Box(
+            Modifier.size(if (touchInput()) TOUCH_TARGET else PERSON_ACTION_SIZE)
+                .clip(CircleShape)
+                .background(if (hovered && enabled) colors.bgSurfaceHighest else colors.bgSurface)
+                .clickable(
+                    interactionSource = interaction,
+                    indication = null,
+                    enabled = enabled,
+                    role = Role.Button,
+                    onClickLabel = label,
+                    onClick = onClick,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, label, Modifier.size(PERSON_ACTION_ICON), tint)
+        }
+    }
 }
+
+private val PERSON_ACTION_SIZE = 36.dp
+private val PERSON_ACTION_ICON = 16.dp
 
 @Composable
 private fun Person(
