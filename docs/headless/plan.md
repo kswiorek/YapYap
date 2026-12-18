@@ -262,6 +262,19 @@ Each phase is its own commit with tests per the testing standards; docs in the s
 - [ ] **H6 — Packaging and measurement.** jlink image, JVM options, systemd unit (service user, the two directories,
   restart policy), the stripped-classpath smoke test (§3), relay defaults (§7, owner picks the pledge), then RSS and
   start-up measured on a 1 GB aarch64 board with real Tor; the numbers go in this file.
+  *As built (open: the pledge and the aarch64 numbers):* `headless/packaging/` holds the `Containerfile` (a jlink
+  runtime of `java.base`, `java.management`, `java.naming`, `java.sql`, `jdk.crypto.ec`, `jdk.unsupported` with a CDS
+  archive, on `debian:bookworm-slim`, running as `yapyap`), the systemd unit and the Home Assistant add-on
+  (`home-assistant/yapyap_relay`, built from the published image; the relay's directories under the add-on's `/data`).
+  `relay-image.yml` pushes linux/arm64 and linux/amd64 to GHCR on a `v*` tag. JVM options as in §11 with `-Xmx256m`,
+  `-XX:MaxMetaspaceSize=128m`, `-Xss512k`, `-XX:ReservedCodeCacheSize=64m`, `-XX:+ExitOnOutOfMemoryError`, and an
+  auto-created AppCDS archive in the state directory. `jdeps`: `java.desktop` came only from qrcode-kotlin's unused
+  AWT renderer, `java.management` from ktor-utils, `java.naming` from bcprov. Stripped-classpath smoke test, x86_64
+  container under `--memory=1g --memory-swap=1g` with real Tor: Tor online, setup as an added device, invite and
+  terminal QR printed (UTF-8 forced, the QR showed `?` without it), `status` and `stop` over the socket; about 196 MB
+  in the container shortly after start. Image 236 MB, of which the jars are 107 MB (Tor's natives for every platform,
+  62 MB, are the largest; trimming them to the image's architecture is a follow-up). The relay pledge keeps the
+  desktop default until the owner picks the value.
 - [ ] **H7 — `SetDeviceServices` with `IceServer` and `Unknown`.** Wire type and codec round trips, fold and commit,
   `device_services` and its migration, `IceServerSource` into the WebRTC backend, the GUI registration and provider
   list, the relay's `DeviceServicesPublisher` (§9.1–9.2). Tests: the fold's trust rules (author is subject, last wins,

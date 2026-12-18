@@ -147,7 +147,10 @@ No backend framework — the core is a hand-layered network stack. Key libraries
 
 ### Containerization
 
-None — a distributed P2P app has no server infrastructure by design.
+No servers. The optional headless relay ships as a container image (`headless/packaging/Containerfile`: a jlink
+runtime of six modules with a CDS archive on `debian:bookworm-slim`, the `:headless` install as its contents;
+linux/arm64 and linux/amd64 pushed to GHCR by `relay-image.yml` on a `v*` tag), the base of a Home Assistant add-on,
+and as a systemd unit for a plain Linux host.
 
 ### CI/CD
 
