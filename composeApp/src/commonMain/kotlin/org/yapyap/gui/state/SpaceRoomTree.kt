@@ -18,6 +18,9 @@ sealed interface SpaceTreeRow {
 /** Where a room sits in the tree: in [category] (null: uncategorised), right after [after] (null: first of the category). */
 data class RoomSlot(val category: String?, val after: RoomId?)
 
+/** The Move up / Move down destinations of the room at a row index: null when it cannot move that way. */
+data class RoomMoveTargets(val up: RoomSlot?, val down: RoomSlot?)
+
 /** The metadata fields to write per room: a null value removes the key. */
 typealias RoomMetadataWrites = Map<RoomId, Map<String, String?>>
 
@@ -95,6 +98,22 @@ class SpaceRoomTree private constructor(
         }
         if (categoryChanged) writes.getOrPut(roomId) { LinkedHashMap() }[SpaceMetadataKeys.CATEGORY] = slot.category
         return writes
+    }
+
+    /**
+     * Where the room at [index] of [rows] moves one place up or down: only among the rooms of its own category, so a
+     * category's first room has no Move up and its last none down. Hidden, folded and archived rooms follow [rows].
+     */
+    fun moveTargets(rows: List<SpaceTreeRow>, index: Int): RoomMoveTargets {
+        val row = rows.getOrNull(index) as? SpaceTreeRow.Room ?: return RoomMoveTargets(null, null)
+        val category = categories[row.item.details.roomId]
+        val previous = rows.getOrNull(index - 1) as? SpaceTreeRow.Room
+        val beforePrevious = rows.getOrNull(index - 2) as? SpaceTreeRow.Room
+        val next = rows.getOrNull(index + 1) as? SpaceTreeRow.Room
+        return RoomMoveTargets(
+            up = previous?.let { RoomSlot(category, beforePrevious?.item?.details?.roomId) },
+            down = next?.let { RoomSlot(category, next.item.details.roomId) },
+        )
     }
 
     /** The writes that move [roomId] to the end of [category] (null: uncategorised; a name no room has makes a new category). */

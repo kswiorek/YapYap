@@ -2,6 +2,7 @@ package org.yapyap.gui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -49,7 +50,7 @@ val LocalOpenSheet = staticCompositionLocalOf<(SheetContent) -> Unit> { error("N
 fun YapActionList(items: List<ContextMenuItem?>, dismiss: () -> Unit, header: (@Composable () -> Unit)? = null) {
     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 8.dp)) {
         header?.let {
-            it()
+            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) { it() }
             ActionDivider()
         }
         items.forEach { item ->

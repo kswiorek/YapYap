@@ -41,23 +41,28 @@ fun YapSwitch(
     }
     val switch: @Composable (Modifier) -> Unit = { switchModifier ->
         Box(
-            modifier = switchModifier
-                .clip(RoundedCornerShape(12.dp))
-                .background(track.copy(alpha = if (enabled) 1f else 0.5f))
-                .border(1.dp, colors.borderNormal, RoundedCornerShape(12.dp))
+            modifier = switchModifier.yapTouchTarget()
                 .clickable(interactionSource = interaction, indication = null, enabled = enabled) {
                     onCheckedChange(!checked)
-                }
-                .size(width = 40.dp, height = 24.dp)
-                .padding(4.dp),
-            contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
+                },
+            contentAlignment = Alignment.Center,
         ) {
             Box(
-                Modifier
-                    .size(16.dp)
-                    .clip(CircleShape)
-                    .background(colors.textStrong),
-            )
+                modifier = Modifier
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(track.copy(alpha = if (enabled) 1f else 0.5f))
+                    .border(1.dp, colors.borderNormal, RoundedCornerShape(12.dp))
+                    .size(width = 40.dp, height = 24.dp)
+                    .padding(4.dp),
+                contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart,
+            ) {
+                Box(
+                    Modifier
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(colors.textStrong),
+                )
+            }
         }
     }
     if (label.isNullOrBlank()) switch(modifier) else YapTooltip(label, modifier) { switch(Modifier) }

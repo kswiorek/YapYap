@@ -330,7 +330,8 @@ class SpacesController(
 
     /**
      * Puts [roomId] in [slot] of the space's room tree; nothing is written when it already is there. [onSettled] runs
-     * when the attempt is over, written or not (not when another call was running and this one was dropped).
+     * when the attempt is over, written or not (not when another call was running and this one was dropped; the pane
+     * disables drag and move menus while [busy]).
      */
     fun placeRoom(space: SpaceListItem, roomId: RoomId, slot: RoomSlot, onSettled: () -> Unit) = exclusive {
         try {
@@ -406,7 +407,15 @@ class SpacesController(
 
     fun moveSpace(key: String, slot: RailSlot) = updateRail { it.moveSpace(key, slot) }
 
+    fun moveSpaceUp(key: String) = updateRail { it.moveSpaceUp(key) }
+
+    fun moveSpaceDown(key: String) = updateRail { it.moveSpaceDown(key) }
+
     fun moveFolder(id: String, index: Int) = updateRail { it.moveFolder(id, index) }
+
+    fun moveFolderUp(id: String) = updateRail { it.moveFolderUp(id) }
+
+    fun moveFolderDown(id: String) = updateRail { it.moveFolderDown(id) }
 
     /** Drops the space [dragged] onto [target]: into its folder, or both into a new one. */
     fun stack(dragged: String, target: String) = updateRail { it.stack(dragged, target, Uuid.random().toString()) }

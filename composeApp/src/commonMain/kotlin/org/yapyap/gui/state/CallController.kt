@@ -57,7 +57,6 @@ import yapyap.composeapp.generated.resources.call_share_gone
 import yapyap.composeapp.generated.resources.call_share_sound_failed
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.TimeSource
 
 /** Who is speaking in the current call: this device, and the accounts of the peer devices that are. */
 data class Speaking(val self: Boolean, val accounts: Set<AccountId>) {
@@ -79,17 +78,20 @@ data class CallVideoKey(val account: AccountId, val kind: SourceKind) {
  * into composition.
  *
  * The voice settings are saved in [prefs]; [start] hands them to the core now and on every change
- * (docs/av/design.md §12.4.6), and decides who is speaking from the core's levels (§12.4.5).
+ * (docs/av/design.md §12.4.6). Who is speaking comes from the core's levels (§12.4.5): peers through one
+ * [SpeakingDetector], and this device through the platform's native detector where it has one, or the same
+ * detector over the microphone level where it has none.
  */
 class CallController(
     private val scope: CoroutineScope,
     private val calls: CallService,
     private val media: Media,
     private val prefs: UiPreferencesController,
-    private val clock: () -> Duration = TimeSource.Monotonic.markNow()
-        .let { start -> { start.elapsedNow() } },
+    private val clock: () -> Duration = monotonicClock(),
     /** Asks for what a call needs (the platform's `askCallPermissions`); false when the microphone may not be used. */
     private val askPermissions: suspend () -> Boolean = { true },
+    /** The platform has a native voice detector; without one our own ring follows the microphone's level. */
+    private val voiceDetector: Boolean = true,
     private val onError: (String) -> Unit,
 ) {
     val live: StateFlow<Map<RoomId, RoomCall>> = calls.calls
@@ -437,22 +439,36 @@ class CallController(
     fun showVideo(video: Video, frames: (VideoFrame) -> Unit): VideoSubscription? = video.subscribe(media, frames)
 
     /**
-     * Each level update decides, and once more after the hold, so a ring goes out when the levels stop changing. Our
-     * own ring follows the core's microphone state as it is; other participants go through [SpeakingDetector].
+     * Each level update decides, and once more after the hold, so a ring goes out when the levels stop changing. With
+     * a native voice detector our own ring follows the core's microphone/speaking state; without one (Android) it
+     * runs [SpeakingDetector] over `levels.self`, gated by unmuted-and-transmitting. Other participants always go
+     * through [SpeakingDetector].
      */
     private suspend fun trackSpeaking() {
         val detector = SpeakingDetector<PeerId>()
+        val selfDetector = SpeakingDetector<Boolean>()
         combine(calls.audioLevels, calls.current) { levels, call -> levels to call }.collectLatest { (levels, call) ->
             if (call == null) {
                 detector.clear()
+                selfDetector.clear()
                 speakingMutable.value = Speaking.NONE
                 return@collectLatest
             }
-            val self = !call.self.muted && call.self.transmitting && levels.selfSpeaking
+            val selfTransmitting = !call.self.muted && call.self.transmitting
             fun decide() {
-                val loud = detector.update(levels.peers, clock())
+                val now = clock()
+                val loud = detector.update(levels.peers, now)
+                val selfLoud = when {
+                    voiceDetector -> levels.selfSpeaking
+                    !selfTransmitting -> {
+                        selfDetector.clear()
+                        false
+                    }
+
+                    else -> selfDetector.update(mapOf(true to levels.self), now).isNotEmpty()
+                }
                 speakingMutable.value = Speaking(
-                    self = self,
+                    self = selfTransmitting && selfLoud,
                     accounts = call.peers.filter { it.device in loud }.map { it.account }.toSet(),
                 )
             }

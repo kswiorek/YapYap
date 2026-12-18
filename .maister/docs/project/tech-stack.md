@@ -35,6 +35,12 @@ framework on the wire — the novel complexity lives in hand-written protocol, r
 - Desktop integration: dbus-java 4.2.1 (notifications, portal file dialogs, the portal's global shortcuts for
   push-to-talk on Wayland), JNativeHook 2.2.2 (GPL-3.0 or LGPL-3.0; the global push-to-talk key on X11, Windows,
   macOS)
+- **qrcode-kotlin 4.5.0** (MIT, `io.github.g0dkar:qrcode-kotlin`) — multiplatform QR encoding for the invite overlay
+  in `commonMain`, plus **ZXing core 3.5.3** (Apache-2.0) for decoding: the JVM invite test and Android's CameraX
+  scanner (CameraX 1.5.3: core/camera2/lifecycle/view; no Play Services)
+- **Android Telecom** self-managed `ConnectionService`/`PhoneAccount` (system permission `MANAGE_OWN_CALLS`, no extra
+  library) — ringing/answer/decline/hang-up/hold for the system's call surfaces; call audio mode/focus/routing stay in
+  `AndroidMediaNative`
 - GUI design spec pack in `docs/gui/` (tokens captured from Discord via `tools/discord-capture`)
 
 ### Backend

@@ -10,31 +10,77 @@ import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import kotlin.coroutines.resume
 
 /**
  * The system's permission dialog, run through the activity on screen like [DocumentRequests]: MainActivity calls
- * [register] as each instance is created. A request waits on a cancellable continuation; an answer whose request is
- * gone needs no handling, as the system has already recorded it.
+ * [register] as each instance is created. Requests are queued and asked one dialog at a time on the main thread;
+ * an answer whose caller is gone completes nobody, and activity destruction resumes every waiter (the system has
+ * already recorded the answer for a dialog it showed).
  */
 object PermissionRequests {
+    private class Pending(
+        val permissions: Array<String>,
+        val waiter: CancellableContinuation<Unit>,
+    )
+
     // Touched on the main thread only: the launcher's callback runs there, and every request switches to it.
     private var launcher: ActivityResultLauncher<Array<String>>? = null
-    private var asking: CancellableContinuation<Unit>? = null
+    private var asking: Pending? = null
+    private val queue = ArrayDeque<Pending>()
 
     /** Registers [activity]'s launcher; call it before the activity starts (in `onCreate`). */
     fun register(activity: ComponentActivity) {
+        failPending()
         val registered = activity.registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-            val waiting = asking
-            asking = null
-            if (waiting?.isActive == true) waiting.resume(Unit)
+            finishAsking()
         }
         launcher = registered
         activity.lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onDestroy(owner: LifecycleOwner) {
-                if (launcher === registered) launcher = null
+                if (launcher === registered) {
+                    launcher = null
+                    failPending()
+                }
             }
         })
+    }
+
+    private fun launchNext() {
+        if (asking != null) return
+        while (queue.isNotEmpty()) {
+            val next = queue.removeFirst()
+            if (!next.waiter.isActive) continue
+            val asker = launcher
+            if (asker == null) {
+                if (next.waiter.isActive) next.waiter.resumeIfActive()
+                continue
+            }
+            asking = next
+            try {
+                asker.launch(next.permissions)
+                return
+            } catch (_: Exception) {
+                asking = null
+                next.waiter.resumeIfActive()
+            }
+        }
+    }
+
+    private fun finishAsking() {
+        val done = asking
+        asking = null
+        done?.waiter?.resumeIfActive()
+        launchNext()
+    }
+
+    private fun failPending() {
+        asking?.waiter?.resumeIfActive()
+        asking = null
+        while (queue.isNotEmpty()) queue.removeFirst().waiter.resumeIfActive()
+    }
+
+    private fun CancellableContinuation<Unit>.resumeIfActive() {
+        if (isActive) resume(Unit) {}
     }
 
     /**
@@ -43,12 +89,14 @@ object PermissionRequests {
      */
     suspend fun request(permissions: List<String>) = withContext(Dispatchers.Main) {
         val missing = permissions.filter { !granted(it) }
-        val asker = launcher
-        if (missing.isEmpty() || asker == null) return@withContext
-        suspendCancellableCoroutine { waiting ->
-            asking?.cancel()
-            asking = waiting
-            asker.launch(missing.toTypedArray())
+        if (missing.isEmpty() || launcher == null) return@withContext
+        suspendCancellableCoroutine<Unit> { waiting ->
+            val pending = Pending(missing.toTypedArray(), waiting)
+            waiting.invokeOnCancellation {
+                if (asking !== pending) queue.remove(pending)
+            }
+            queue.addLast(pending)
+            launchNext()
         }
     }
 

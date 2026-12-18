@@ -94,11 +94,15 @@ kotlin {
             implementation(libs.coil.network.ktor3)
             implementation(libs.compose.media.player)
             implementation(libs.ktor.client.core)
+            implementation(libs.qrcode.kotlin)
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)
             implementation(libs.kotlinx.coroutinesTest)
             implementation(libs.ktor.client.mock)
+        }
+        jvmTest.dependencies {
+            implementation(libs.zxing.core)
         }
         if (enableAndroid) {
             androidMain.dependencies {
@@ -112,6 +116,16 @@ kotlin {
                 implementation(libs.androidx.work.runtime)
                 // Animated GIF/WebP through Coil on Android; the other targets animate through Skia.
                 implementation(libs.coil.gif)
+                // Invite QR scanning: CameraX preview/analysis and ZXing core decoding (Apache-2.0, no Play Services).
+                implementation(libs.androidx.camera.core)
+                implementation(libs.androidx.camera.camera2)
+                implementation(libs.androidx.camera.lifecycle)
+                implementation(libs.androidx.camera.view)
+                implementation(libs.zxing.core)
+            }
+            getByName("androidHostTest").dependencies {
+                implementation(libs.kotlin.test)
+                implementation(libs.zxing.core)
             }
         }
         jvmMain.dependencies {
@@ -247,26 +261,43 @@ val checkComposeStringValues = tasks.register("checkComposeStringValues") {
     // Trivial file check; not worth making configuration-cache compatible.
     notCompatibleWithConfigurationCache("Reads the string files directly on execution")
     doLast {
-        val pattern = Regex("""<(string|item)\b[^>]*name="([^"]+)"[^>]*>(.*?)</\1>""", RegexOption.DOT_MATCHES_ALL)
+        val stringPattern = Regex("""<string\b[^>]*name="([^"]+)"[^>]*>(.*?)</string>""", RegexOption.DOT_MATCHES_ALL)
+        val namedItemPattern = Regex("""<item\b[^>]*name="([^"]+)"[^>]*>(.*?)</item>""", RegexOption.DOT_MATCHES_ALL)
+        val pluralsPattern = Regex("""<plurals\b[^>]*name="([^"]+)"[^>]*>(.*?)</plurals>""", RegexOption.DOT_MATCHES_ALL)
+        val quantityItemPattern = Regex("""<item\b[^>]*quantity="([^"]+)"[^>]*>(.*?)</item>""", RegexOption.DOT_MATCHES_ALL)
         val values = file("src/commonMain/composeResources/values").listFiles { it: File -> it.extension == "xml" }
             .orEmpty()
-            .flatMap { values -> pattern.findAll(values.readText()).toList() }
-        val multiline = values
-            .filter { it.groupValues[3].contains('\n') || it.groupValues[3] != it.groupValues[3].trim() }
-            .map { it.groupValues[2] }
-        if (multiline.isNotEmpty()) {
-            throw GradleException(
-                "String resource values must be single-line (newlines render as blank lines): " +
-                        multiline.joinToString(", "),
-            )
+            .flatMap { file ->
+                val text = file.readText()
+                stringPattern.findAll(text).map { it.groupValues[1] to it.groupValues[2] } +
+                    namedItemPattern.findAll(text).map { it.groupValues[1] to it.groupValues[2] } +
+                    pluralsPattern.findAll(text).flatMap { plural ->
+                        quantityItemPattern.findAll(plural.groupValues[2]).map {
+                            "${plural.groupValues[1]}[${it.groupValues[1]}]" to it.groupValues[2]
+                        }
+                    }
+            }
+            .toList()
+        fun reject(condition: (String) -> Boolean, message: String) {
+            val keys = values.filter { condition(it.second) }.map { it.first }
+            if (keys.isNotEmpty()) throw GradleException("$message: " + keys.joinToString(", "))
         }
-        val escapedPercent = values.filter { "%%" in it.groupValues[3] }.map { it.groupValues[2] }
-        if (escapedPercent.isNotEmpty()) {
-            throw GradleException(
-                "String resource values write a percent sign as a single % (Compose shows %% as is): " +
-                        escapedPercent.joinToString(", "),
-            )
-        }
+        reject(
+            { it.contains('\n') || it != it.trim() },
+            "String resource values must be single-line (newlines render as blank lines)",
+        )
+        reject(
+            { "%%" in it },
+            "String resource values write a percent sign as a single % (Compose shows %% as is)",
+        )
+        reject(
+            { "\\'" in it },
+            "String resource values write an apostrophe as a plain ' (Compose shows \\' as is)",
+        )
+        reject(
+            { "\\\"" in it },
+            "String resource values write a double quote as a plain \" (Compose shows \\\" as is)",
+        )
     }
 }
 

@@ -71,7 +71,6 @@ import org.yapyap.gui.platform.askCallPermissions
 import org.yapyap.gui.platform.pickImage
 import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.prefs.LocalUiPreferences
-import org.yapyap.gui.prefs.SpaceRailEntry
 import org.yapyap.gui.screens.friends.FriendsHome
 import org.yapyap.gui.screens.setup.Base64Encoder
 import org.yapyap.gui.screens.setup.NewcomerStatusBanner
@@ -237,16 +236,24 @@ private fun ShellContent(
     val voice = LocalCapabilities.current.voice
     val videoCalls = LocalCapabilities.current.video
     val screenShare = LocalCapabilities.current.screenShare
+    val callOutputRoutes = LocalCapabilities.current.callOutputRoutes
+    val voiceDetector = LocalCapabilities.current.voiceDetection
     val calls = remember(runtime) {
-        CallController(scope, runtime.calls, runtime.media, session.prefsController, askPermissions = ::askCallPermissions) {
-            session.showToast(it, ToastKind.Error)
-        }
+        CallController(
+            scope, runtime.calls, runtime.media, session.prefsController,
+            askPermissions = ::askCallPermissions,
+            voiceDetector = voiceDetector,
+        ) { session.showToast(it, ToastKind.Error) }
     }
     LaunchedEffect(calls) { calls.start() }
     // A phone's output beside the call controls; it lists the outputs only while a call shows it.
-    val outputControl: @Composable (Dp) -> Unit = { size ->
-        val devices by runtime.media.devices.collectAsState()
-        AudioOutputControl(devices, prefs.voice.outputDevice, calls::setOutputDevice, size)
+    val outputControl: (@Composable (Dp) -> Unit)? = if (callOutputRoutes) {
+        { size ->
+            val devices by runtime.media.devices.collectAsState()
+            AudioOutputControl(devices, prefs.voice.outputDevice, calls::setOutputDevice, size)
+        }
+    } else {
+        null
     }
     val callVideos =
         remember(calls) { CallVideos(calls::showVideo, calls::showCameras) }
@@ -398,16 +405,6 @@ private fun ShellContent(
     // The room last shown at Home and in each space, for this window.
     var lastRooms by remember { mutableStateOf(emptyMap<RailDestination, RoomId>()) }
     val spacesView = remember { SpacesViewState() }
-    // The spaces in the rail's order, folders opened in place: the Compact drawer's list.
-    val railSpaces = remember(rail, spaces) {
-        val byKey = spaces.associateBy { roomKey(it.details.spaceId.roomId) }
-        rail.entries.flatMap { entry ->
-            when (entry) {
-                is SpaceRailEntry.Space -> listOf(entry.key)
-                is SpaceRailEntry.Folder -> entry.spaces
-            }
-        }.mapNotNull(byKey::get)
-    }
     val openSpace = (destination as? RailDestination.Space)?.let { open ->
         spaces.firstOrNull { it.details.spaceId == open.spaceId }
     }
@@ -427,6 +424,18 @@ private fun ShellContent(
         destination = target
         selectedId = roomToOpen(target, spaces, items, lastRooms[target])
     }
+    val spaceActions = SpaceRailActions(
+        onSelect = { openDestination(RailDestination.Space(it)) },
+        onMoveSpace = spacesController::moveSpace,
+        onMoveSpaceUp = spacesController::moveSpaceUp,
+        onMoveSpaceDown = spacesController::moveSpaceDown,
+        onMoveFolder = spacesController::moveFolder,
+        onMoveFolderUp = spacesController::moveFolderUp,
+        onMoveFolderDown = spacesController::moveFolderDown,
+        onStack = spacesController::stack,
+        onToggleFolder = spacesController::toggleFolder,
+        onStyleFolder = spacesController::styleFolder,
+    )
     // A room opened before its space is listed, or a space that went away, settles here.
     LaunchedEffect(spaces, selectedId) {
         val room = selectedId
@@ -804,14 +813,7 @@ private fun ShellContent(
                     destination = destination,
                     spaces = spaces,
                     rail = rail,
-                    spaceActions = SpaceRailActions(
-                        onSelect = { openDestination(RailDestination.Space(it)) },
-                        onMoveSpace = spacesController::moveSpace,
-                        onMoveFolder = spacesController::moveFolder,
-                        onStack = spacesController::stack,
-                        onToggleFolder = spacesController::toggleFolder,
-                        onStyleFolder = spacesController::styleFolder,
-                    ),
+                    spaceActions = spaceActions,
                     onHome = { openDestination(RailDestination.Home) },
                     inboxOpen = inboxOpen,
                     inboxBadge = pendingInvitationCount(offers),
@@ -1001,6 +1003,7 @@ private fun ShellContent(
                         CompactNavBar(
                             local = local,
                             friendsBadge = unseenRequests,
+                            inboxBadge = pendingInvitationCount(offers),
                             selected = when {
                                 inboxOpen -> CompactTab.Inbox
                                 destination == RailDestination.Friends -> CompactTab.Friends
@@ -1097,7 +1100,9 @@ private fun ShellContent(
                 inboxOpen = inboxOpen,
                 inboxBadge = pendingInvitationCount(offers),
                 friendsBadge = unseenRequests,
-                spaces = railSpaces,
+                rail = rail,
+                spaces = spaces,
+                spaceActions = spaceActions,
                 onHome = {
                     inboxOpen = false
                     openDestination(RailDestination.Home)

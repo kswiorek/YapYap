@@ -61,8 +61,8 @@ fun CallBar(
     /** Null hides the camera button (no `video` capability). */
     onCamera: (() -> Unit)?,
     onLeave: () -> Unit,
-    /** A phone's output control ([AudioOutputControl]) at the given size; it draws nothing elsewhere. */
-    outputControl: @Composable (Dp) -> Unit,
+    /** Null hides the phone's output control ([AudioOutputControl]); the desktop picks its speaker in settings. */
+    outputControl: (@Composable (Dp) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val colors = yapColors
@@ -106,7 +106,7 @@ fun CallBar(
             MuteControl(call.self, onMute, size = controlSize)
             DeafenControl(call.self, onDeafen, size = controlSize)
             onCamera?.let { CameraControl(call.self, it, size = controlSize) }
-            outputControl(controlSize)
+            outputControl?.invoke(controlSize)
         }
     }
 }

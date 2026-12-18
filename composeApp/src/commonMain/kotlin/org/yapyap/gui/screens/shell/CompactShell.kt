@@ -11,11 +11,11 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,13 +34,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.Bars
 import compose.icons.fontawesomeicons.solid.Bell
+import compose.icons.fontawesomeicons.solid.ChevronDown
+import compose.icons.fontawesomeicons.solid.ChevronUp
 import compose.icons.fontawesomeicons.solid.Cog
 import compose.icons.fontawesomeicons.solid.Comments
+import compose.icons.fontawesomeicons.solid.Folder
+import compose.icons.fontawesomeicons.solid.FolderOpen
 import compose.icons.fontawesomeicons.solid.Home
 import compose.icons.fontawesomeicons.solid.LayerGroup
 import compose.icons.fontawesomeicons.solid.Pen
@@ -50,16 +55,23 @@ import compose.icons.fontawesomeicons.solid.Search
 import compose.icons.fontawesomeicons.solid.UserCircle
 import compose.icons.fontawesomeicons.solid.Users
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.gui.components.ContextMenuItem
 import org.yapyap.gui.components.ScrimOverlay
 import org.yapyap.gui.components.StatusDot
+import org.yapyap.gui.components.YapActionMenuArea
 import org.yapyap.gui.components.YapAvatar
 import org.yapyap.gui.components.YapBottomSheet
+import org.yapyap.gui.components.YapCountBadge
+import org.yapyap.gui.components.YapCountBadgeSize
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.components.YapLogo
 import org.yapyap.gui.components.YapSpaceIcon
 import org.yapyap.gui.components.swallowTaps
 import org.yapyap.gui.copy.AccountText
+import org.yapyap.gui.prefs.SpaceRail
+import org.yapyap.gui.prefs.SpaceRailEntry
 import org.yapyap.gui.state.SpaceListItem
+import org.yapyap.gui.state.roomKey
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -80,6 +92,8 @@ import yapyap.composeapp.generated.resources.desc_settings
 import yapyap.composeapp.generated.resources.desc_sponsor
 import yapyap.composeapp.generated.resources.nav_chats
 import yapyap.composeapp.generated.resources.nav_you
+import yapyap.composeapp.generated.resources.space_role_move_down
+import yapyap.composeapp.generated.resources.space_role_move_up
 
 private val TOP_BAR_HEIGHT = 56.dp
 private val NAV_BAR_HEIGHT = 64.dp
@@ -132,6 +146,8 @@ fun CompactNavBar(
     selected: CompactTab,
     /** Friend requests not shown yet, a dot on the Friends tab while above zero. */
     friendsBadge: Int,
+    /** Invitations not yet accepted, counted on the Inbox tab while above zero. */
+    inboxBadge: Int,
     onSelect: (CompactTab) -> Unit,
 ) {
     val colors = yapColors
@@ -164,7 +180,16 @@ fun CompactNavBar(
                                 )
                             }
                         }
-                        CompactTab.Inbox -> Icon(FontAwesomeIcons.Solid.Bell, null, Modifier.size(20.dp), tint)
+                        CompactTab.Inbox -> Box {
+                            Icon(FontAwesomeIcons.Solid.Bell, null, Modifier.size(20.dp), tint)
+                            if (inboxBadge > 0) {
+                                YapCountBadge(
+                                    inboxBadge,
+                                    Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-2).dp),
+                                    size = YapCountBadgeSize.Small,
+                                )
+                            }
+                        }
                         CompactTab.You -> if (local == null) {
                             Icon(FontAwesomeIcons.Solid.UserCircle, null, Modifier.size(20.dp), tint)
                         } else {
@@ -198,8 +223,8 @@ fun CompactNavBar(
 
 /**
  * The rail as a drawer from the left edge (the Compact shell, docs/gui/02-layout-and-adaptive.md §2): the same
- * destinations and actions as [Rail], labelled, with the [spaces] in the rail's order (folders opened in place; the
- * rail's drag reordering stays on wider windows). A pick, a scrim tap, Esc or a back event closes it.
+ * destinations and actions as [Rail], labelled, with the [spaces] in the [rail]'s order and its folders; a long-press
+ * sheet moves a space or folder up and down. A pick, a scrim tap, Esc or a back event closes it.
  */
 @Composable
 fun RailDrawer(
@@ -209,7 +234,9 @@ fun RailDrawer(
     inboxBadge: Int,
     /** Friend requests not shown yet, counted beside Friends. */
     friendsBadge: Int,
+    rail: SpaceRail,
     spaces: List<SpaceListItem>,
+    spaceActions: SpaceRailActions,
     onHome: () -> Unit,
     onFriends: () -> Unit,
     onInbox: () -> Unit,
@@ -272,15 +299,76 @@ fun RailDrawer(
                     Box(
                         Modifier.padding(vertical = 8.dp).fillMaxWidth().height(1.dp).background(colors.borderNormal),
                     )
+                    val byKey = remember(spaces) { spaces.associateBy { roomKey(it.details.spaceId.roomId) } }
                     Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                        spaces.forEach { space ->
-                            val spaceId = space.details.spaceId
-                            DrawerRow(
-                                leading = { YapSpaceIcon(space.details, size = 28.dp) },
-                                label = space.details.name,
-                                selected = (destination as? RailDestination.Space)?.spaceId == spaceId && !inboxOpen,
-                                onClick = pick { onSpace(spaceId) },
-                            )
+                        rail.entries.forEach { entry ->
+                            when (entry) {
+                                is SpaceRailEntry.Space -> byKey[entry.key]?.let { space ->
+                                    DrawerSpaceRow(
+                                        space = space,
+                                        rail = rail,
+                                        selected = (destination as? RailDestination.Space)?.spaceId == space.details.spaceId &&
+                                            !inboxOpen,
+                                        actions = spaceActions,
+                                        onClick = pick { onSpace(space.details.spaceId) },
+                                    )
+                                }
+
+                                is SpaceRailEntry.Folder -> {
+                                    val members = entry.spaces.mapNotNull(byKey::get)
+                                    if (members.isNotEmpty()) {
+                                        val folderSelected =
+                                            (destination as? RailDestination.Space)?.spaceId?.let { id ->
+                                                roomKey(id.roomId) in entry.spaces
+                                            } == true && !inboxOpen
+                                        val items = moveUpDownItems(
+                                            onMoveUp = if (rail.moveFolderUp(entry.id) != rail) {
+                                                { spaceActions.onMoveFolderUp(entry.id) }
+                                            } else {
+                                                null
+                                            },
+                                            onMoveDown = if (rail.moveFolderDown(entry.id) != rail) {
+                                                { spaceActions.onMoveFolderDown(entry.id) }
+                                            } else {
+                                                null
+                                            },
+                                        )
+                                        YapActionMenuArea(
+                                            items = items,
+                                            modifier = Modifier.fillMaxWidth(),
+                                            enabled = items.isNotEmpty(),
+                                        ) {
+                                            DrawerRow(
+                                                leading = {
+                                                    Icon(
+                                                        if (entry.expanded) FontAwesomeIcons.Solid.FolderOpen
+                                                        else FontAwesomeIcons.Solid.Folder,
+                                                        null,
+                                                        Modifier.size(24.dp),
+                                                        colors.iconMuted,
+                                                    )
+                                                },
+                                                label = entry.name ?: members.joinToString(", ") { it.details.name },
+                                                selected = folderSelected,
+                                                onClick = { spaceActions.onToggleFolder(entry.id) },
+                                            )
+                                        }
+                                        if (entry.expanded) {
+                                            members.forEach { space ->
+                                                DrawerSpaceRow(
+                                                    space = space,
+                                                    rail = rail,
+                                                    selected = (destination as? RailDestination.Space)?.spaceId ==
+                                                        space.details.spaceId && !inboxOpen,
+                                                    actions = spaceActions,
+                                                    indent = 16.dp,
+                                                    onClick = pick { onSpace(space.details.spaceId) },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                     if (spaces.isNotEmpty()) {
@@ -312,6 +400,36 @@ fun RailDrawer(
                 }
             }
         }
+    }
+}
+
+/** A space in the drawer, with its long-press/right-click sheet for moving it up or down among its siblings. */
+@Composable
+private fun DrawerSpaceRow(
+    space: SpaceListItem,
+    rail: SpaceRail,
+    selected: Boolean,
+    actions: SpaceRailActions,
+    onClick: () -> Unit,
+    indent: Dp = 0.dp,
+) {
+    val key = roomKey(space.details.spaceId.roomId)
+    val items = moveUpDownItems(
+        onMoveUp = if (rail.moveSpaceUp(key) != rail) ({ actions.onMoveSpaceUp(key) }) else null,
+        onMoveDown = if (rail.moveSpaceDown(key) != rail) ({ actions.onMoveSpaceDown(key) }) else null,
+    )
+    YapActionMenuArea(
+        items = items,
+        modifier = Modifier.fillMaxWidth(),
+        enabled = items.isNotEmpty(),
+    ) {
+        DrawerRow(
+            leading = { YapSpaceIcon(space.details, size = 28.dp) },
+            label = space.details.name,
+            selected = selected,
+            indent = indent,
+            onClick = onClick,
+        )
     }
 }
 
@@ -385,6 +503,7 @@ private fun DrawerRow(
     label: String,
     selected: Boolean,
     badge: Int = 0,
+    indent: Dp = 0.dp,
     onClick: () -> Unit,
 ) {
     val colors = yapColors
@@ -393,7 +512,7 @@ private fun DrawerRow(
             .clip(RoundedCornerShape(YapRadius.sm))
             .background(if (selected) colors.modActive else Color.Transparent)
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 12.dp),
+            .padding(start = 12.dp + indent, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         leading()
@@ -405,18 +524,6 @@ private fun DrawerRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        if (badge > 0) {
-            Box(
-                Modifier.defaultMinSize(minWidth = 20.dp, minHeight = 20.dp)
-                    .clip(CircleShape).background(colors.danger)
-                    .padding(horizontal = 6.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                BasicText(
-                    if (badge > MENTION_CAP) "$MENTION_CAP+" else badge.toString(),
-                    style = yapType.bodyXs.copy(color = colors.textStrong),
-                )
-            }
-        }
+        if (badge > 0) YapCountBadge(badge)
     }
 }

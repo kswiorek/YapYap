@@ -13,7 +13,7 @@ import org.yapyap.wiring.OrchestratorFactory
  * Owns the process's one [YapSession]: activities come and go (rotation, back, the task swiped away) and only render
  * it, so none of them restarts the core. The session starts when the activity's GUI, [NodeService] or a background
  * worker first asks; [BackgroundRunner] keeps the node running in the background as the user's mode says, and through
- * a call ([AndroidCallSink] holds the call's audio and ringing).
+ * a call ([AndroidCallSink] holds the call's ringing and Telecom state; the audio owner is AndroidMediaNative).
  */
 class YapYapApplication : Application() {
     lateinit var session: YapSession

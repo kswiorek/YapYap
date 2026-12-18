@@ -22,12 +22,19 @@ import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.UserPlus
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.InlineError
+import org.yapyap.gui.components.YapButton
+import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.WIDE_DIALOG_WIDTH
 import org.yapyap.gui.components.YapFormDialog
 import org.yapyap.gui.components.YapSwitch
 import org.yapyap.gui.components.YapTextField
+import org.yapyap.gui.platform.QrScanResult
+import org.yapyap.gui.platform.scanQr
 import org.yapyap.gui.session.ToastKind
 import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.theme.YapRadius
@@ -45,6 +52,9 @@ import yapyap.composeapp.generated.resources.sponsor_device_desktop
 import yapyap.composeapp.generated.resources.sponsor_device_headless
 import yapyap.composeapp.generated.resources.sponsor_grant_admin
 import yapyap.composeapp.generated.resources.sponsor_hint
+import yapyap.composeapp.generated.resources.sponsor_scan_denied
+import yapyap.composeapp.generated.resources.sponsor_scan_failed
+import yapyap.composeapp.generated.resources.sponsor_scan_qr
 import yapyap.composeapp.generated.resources.sponsor_preview_device_body
 import yapyap.composeapp.generated.resources.sponsor_preview_device_title
 import yapyap.composeapp.generated.resources.sponsor_preview_new_body
@@ -70,7 +80,9 @@ fun SponsorDialog(
     val scope = rememberCoroutineScope()
     val controller = remember(runtime) { SponsorController(scope, runtime.onboarding) }
     val state by controller.state.collectAsState()
+    val scanner = remember { scanQr() }
     var code by remember { mutableStateOf("") }
+    var scanning by remember { mutableStateOf(false) }
     val addedMsg = stringResource(Res.string.toast_sponsor_added)
     val addedNoAdminMsg = stringResource(Res.string.toast_sponsor_added_no_admin)
 
@@ -106,6 +118,41 @@ fun SponsorDialog(
             visualTransformation = PasswordVisualTransformation(),
             modifier = Modifier.padding(top = 12.dp),
         )
+        if (scanner != null) {
+            YapButton(
+                stringResource(Res.string.sponsor_scan_qr),
+                onClick = {
+                    if (scanning) return@YapButton
+                    scanning = true
+                    scope.launch {
+                        try {
+                            when (val result = scanner.scan()) {
+                                is QrScanResult.Scanned -> {
+                                    code = result.text
+                                    controller.codeChanged(result.text)
+                                }
+
+                                QrScanResult.PermissionDenied -> session.showToast(
+                                    getString(Res.string.sponsor_scan_denied),
+                                    ToastKind.Error,
+                                )
+
+                                QrScanResult.Cancelled -> Unit
+                            }
+                        } catch (e: Exception) {
+                            if (e is CancellationException) throw e
+                            session.showToast(getString(Res.string.sponsor_scan_failed), ToastKind.Error)
+                        } finally {
+                            scanning = false
+                        }
+                    }
+                },
+                enabled = !scanning,
+                loading = scanning,
+                variant = YapButtonVariant.Secondary,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
         when (val s = state) {
             is SponsorUiState.Idle -> SponsorErrorLine(s.error)
             SponsorUiState.Inspecting -> Unit

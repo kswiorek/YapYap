@@ -36,6 +36,11 @@ data class Capabilities(
     val screenShare: Boolean = true,
     /** The native voice detector, which voice activity can listen for; Android's library has none. */
     val voiceDetection: Boolean = true,
+    /**
+     * The call's audio output has platform routes (a phone's earpiece, loudspeaker, headset); the desktop picks its
+     * speaker in settings.
+     */
+    val callOutputRoutes: Boolean = false,
     val richPresence: Boolean = false,
     val statusMessage: Boolean = false,
     val multipleAccounts: Boolean = false,

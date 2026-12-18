@@ -3,7 +3,7 @@
 Status: planned 2026-12-13; Phase 1 (build bring-up), Phase 1b (Gradle 9, AGP 9, the Android app module),
 Phase 2 (the core on Android), Phase 3 (background service and notifications), Phase 4 (background mode setting,
 periodic sync, relay opt-out; the battery measurement is still to do), Phase 5 (the Compact and Medium shell),
-Phase 6 (touch and the soft keyboard), Phase 7 (files and sharing; QR scanning deferred), Phase 8 (voice calls)
+Phase 6 (touch and the soft keyboard), Phase 7 (files and sharing; QR scanning deferred to android-finish Phase F), Phase 8 (voice calls)
 and Phase 9 (the release build; its soak found WebRTC links that don't recover, since fixed in android-finish
 Phases A and B) done. This is how the codebase gets
 from "the Android and iOS targets compile" to a usable Android app (messaging, files, voice calls), with iOS
@@ -28,7 +28,7 @@ Session-start prompt (paste it, with N filled in):
 | 4     | Periodic-sync mode, background setting, battery and relay | done    | 2026-12-13; battery measurement left (TODO in Phase 4) |
 | 5     | Compact and Medium shell: navigation and layout           | done    | 2026-12-13     |
 | 6     | Compact shell: touch and input polish                     | done    | 2026-12-13     |
-| 7     | Android files, sharing and QR scanning                    | done    | 2026-12-14; QR scanning deferred (no invite QR to scan yet) |
+| 7     | Android files, sharing and QR scanning                    | done    | 2026-12-14; QR scanning completed in android-finish Phases E–F (2026-12-18) |
 | 8     | Android voice calls                                       | done    | 2026-12-14; the real-phone call is left for the owner |
 | 9     | Android release hardening and docs                        | done    | 2026-12-14; soak found WebRTC links that don't recover (Outcome; fixed in android-finish Phases A and B); CI run with the real key and real-phone soak left for the owner |
 | 10–13 | iOS (outline; needs a Mac with Xcode)                     | outline |                |
@@ -165,8 +165,9 @@ needs 2 and 5; Phase 8 needs 3.
   rotation in place (`configChanges`), and asks for `POST_NOTIFICATIONS`, then once for the battery-optimization
   exemption (always-on mode only). `YapSession` owns the `MessageNotifier` and the `CallNotifier`, one each per
   Running node; the latter hands a ringing call (window not focused) and the current call to `CallSink`, which is
-  `AndroidCallSink` on Android (Phase 8: a call notification on the `calls` channel; the call audio mode, audio focus
-  and a proximity lock on the earpiece). In the always-on
+  `AndroidCallSink` on Android (Phase 8: a call notification on the `calls` channel and the Telecom self-managed
+  account from android-finish Phase G; the call audio mode, audio focus, routing and proximity lock live in
+  `AndroidMediaNative`, android-finish M3). In the always-on
   mode `NodeService` (`specialUse` foreground service) runs while the node is Running: `BackgroundRunner` starts it
   on Running, or as the app leaves the screen during a boot (later Android 12+ refuses a background start without
   the battery exemption), and stops it in every other settled state; `BootReceiver` starts it on `BOOT_COMPLETED` and
@@ -176,7 +177,7 @@ needs 2 and 5; Phase 8 needs 3.
 - Touch (Phase 6): input-dependent behaviour asks `touchInput()` (`gui/platform/TouchInput.kt`, true on Android
   and iOS), sizes ask the width class. A long-press on a message opens its actions as a bottom sheet
   (`components/YapActionList.kt` in a sheet the shell hosts, opened through `LocalOpenSheet`); right-click is the
-  desktop's (`screens/shell/SecondaryClick.kt`, common). The composer has a send button (the keyboard's Enter adds a
+  desktop's (`components/SecondaryClick.kt`, common). The composer has a send button (the keyboard's Enter adds a
   newline), and the emoji picker is a sheet on Compact. Messages are not selectable on touch. Settings hide Keybinds,
   "Send with Enter" and push-to-talk. Since Phase 7 a long-press on an attachment leads the sheet with its name, Open
   and Save a copy (`LocalPressedTarget` says what the press was on), and a tap shows a playing video's controls.
@@ -249,22 +250,25 @@ needs 2 and 5; Phase 8 needs 3.
   `androidApp/src/main/res/` (`xml/data_extraction_rules.xml`, `xml/file_paths.xml`).
 - GUI: `composeApp/src/androidMain/kotlin/org/yapyap/{YapYapApplication,NodeService,BootReceiver,BackgroundRunner,
   SyncWorker,LingerWorker,CallDeclineReceiver}.kt`,
-  `composeApp/src/androidMain/kotlin/org/yapyap/gui/session/{NotificationSink.android,ShareReceiver,
-  AndroidCallSink}.kt`,
-  `composeApp/src/androidMain/kotlin/org/yapyap/gui/platform/{LocalFiles.android,DocumentRequests,
-  StoredFileProvider,PermissionRequests,CallPermissions.android}.kt`,
-  `composeApp/src/{jvmMain,androidMain,iosMain}/kotlin/org/yapyap/gui/capabilities/Capabilities.*.kt`, `composeApp/src/androidMain/kotlin/org/yapyap/gui/media/{SourceBytes,ImageSize.android,
+  `composeApp/src/androidMain/kotlin/org/yapyap/gui/session/{NotificationSink.android,AndroidNotifications,
+  ShareReceiver,AndroidCallSink,AndroidTelecom,YapTelecomService}.kt`,
+  `composeApp/src/androidMain/kotlin/org/yapyap/gui/platform/{LocalFiles.android,FileSources.android,DocumentRequests,
+  StoredFileProvider,PermissionRequests,CallPermissions.android,QrScanner.android,QrScanRequests,QrScanActivity,
+  QrCodeAnalyzer,QrCodeDecoder}.kt`,
+  `composeApp/src/{jvmMain,androidMain,iosMain}/kotlin/org/yapyap/gui/capabilities/Capabilities.*.kt`, `composeApp/src/androidMain/kotlin/org/yapyap/gui/media/{ReadHeader.android,ImageSize.android,
   VideoShape.android}.kt`,
   `composeApp/src/androidMain/res/`,
   `composeApp/src/iosMain/kotlin/org/yapyap/MainViewController.kt`, and under
   `composeApp/src/commonMain/kotlin/org/yapyap/gui/`: `session/{YapSession,NotificationSink,DataDir,
   BackgroundModeChoice,CallSink}.kt`, `prefs/UiPreferences.kt` (`BackgroundMode`),
   `platform/{LocalFiles,TouchInput,CallPermissions}.kt`, `screens/shell/{MainShell,CompactShell,ChatHeader,
-  ChatComposer,MessageRow,MessagePane,SecondaryClick,ShellOverlays,CallBar,CallStrip,AudioOutputControl}.kt`,
-  `state/{CallController,CallNotifier}.kt`, `composer/EmojiPicker.kt`,
+  ChatComposer,MessageRow,MessagePane,InviteQr,FolderMenu,ProfileCard,SpacePane,SpaceRailColumn,CompactShell,
+  ShellOverlays,CallBar,CallStrip,AudioOutputControl}.kt`,
+  `state/{CallController,CallNotifier,MessageNotifier,MonotonicClock}.kt`, `composer/EmojiPicker.kt`,
   `screens/settings/{SettingsModal,VoicePane}.kt`, `session/IncomingShare.kt`, `files/{AttachmentView,FileActions,AttachTray}.kt`,
   `media/{VideoPlayer,Lightbox}.kt`,
-  `components/{WidthClass,BackPressHandler,YapModal,YapBottomSheet,YapActionList,ScrimOverlay}.kt`,
+  `components/{WidthClass,BackPressHandler,YapModal,YapBottomSheet,YapActionList,YapActionMenu,YapTouchTarget,
+  YapCountBadge,SecondaryClick,ScrimOverlay}.kt`,
   `capabilities/Capabilities.kt`.
 - Tests: `core/src/androidHostTest/.../PlatformTestFixtures.android.kt`, `core/src/androidDeviceTest/`,
   `core/src/jvmTest/.../ArchitectureTest.kt`,
@@ -983,7 +987,7 @@ above the small-file limit transfers over the WebRTC pull path.
   known to be unclaimed: a pick is offered as a share ("Share to which room?"), a created document is deleted. The
   same holds after process death, where the result registry still delivers the result.
 - **Media on Android.** `readImageSize` and `readVideoShape` read headers through a file descriptor
-  (`media/SourceBytes.kt`), so Android sends `mediaSize` like the desktop. Coil showed images from a content URI and
+  (`media/ReadHeader.android.kt` through `platform/FileSources.android.kt`), so Android sends `mediaSize` like the desktop. Coil showed images from a content URI and
   from the store, `coil-gif` played a GIF, and Media3 played a stored video and a gallery video by its content URI,
   posters included.
 - **Touch** (what hover shows on the desktop). A long-press on an attachment leads the message's sheet with the
@@ -995,9 +999,8 @@ above the small-file limit transfers over the WebRTC pull path.
   type; `YapSession.incomingShare` holds it until the shell asks "Share to which room?" (the quick switcher with its
   own title), then the room opens with the files in its tray (copy-only: the share's grant ends with the receiving
   activity) and any text in the composer. `MainActivity` is `singleTask`; a share replayed from recents is ignored.
-- **QR scanning (step 4) is deferred.** No device shows an invite as a QR code yet ("QR coming soon" on the invite
-  screen), so a scanner would have nothing to read. Showing the QR comes first; the scanner (CameraX and ZXing core)
-  can follow it.
+- **QR scanning (step 4) is deferred to `android-finish.md` Phases E–F** (done 2026-12-18): the invite is shown
+  as a QR code, and Android scans one on CameraX with ZXing core.
 - **Checked** on `yapyap_phone` (API 36) over real Tor with a desktop node (a temporary test harness on the GUI API,
   deleted after): the phone joined by invite; a gallery photo went to the desktop as a reference with its size
   (1600×1200) and the same bytes; a PDF, a video and a 25 MB file came from the desktop, the 25 MB one over a WebRTC
@@ -1034,7 +1037,8 @@ above the small-file limit transfers over the WebRTC pull path.
 3. Permissions and audio: `RECORD_AUDIO`, `BLUETOOTH_CONNECT`; the `microphone` foreground-service type during
    calls; `MODE_IN_COMMUNICATION`, audio focus, a proximity wake lock on the earpiece.
 4. Ringing: a full-screen-intent call notification with accept and decline, on a calls channel (Phase 3 made only
-   `messages` and `node`). Telecom `ConnectionService` is deferred.
+   `messages` and `node`). Telecom `ConnectionService` is deferred here; android-finish Phase G added the
+   self-managed Telecom account (2026-12-18).
 5. Capabilities: `video` and `screenShare` off on Android; the compact call bar and strip layouts.
 
 **Exit.** Android and the desktop hear each other; mute, deafen and route switching work; the call survives screen
@@ -1047,7 +1051,10 @@ enough for echo cancellation).
 
 **Outcome (2026-12-14).**
 
-- **Media** (`media/AndroidMediaNative.kt`; `docs/av/design.md` §8.3). A `JavaAudioDeviceModule` with the phone's
+- **Media** (`media/AndroidMediaNative.kt`; `docs/av/design.md` §8.3). Since android-finish M3 (2026-12-18),
+  `AndroidMediaNative` also owns the call audio mode, audio focus, routing and proximity lock, entered from the first
+  microphone or playout start until the last stops; `AndroidCallSink` no longer touches `AudioManager`. Originally:
+  a `JavaAudioDeviceModule` with the phone's
   echo canceller and noise suppressor where it has them (its recording and playout errors are logged); the
   `PeerConnectionFactory` is built around it, and Ktor's engine on that factory. `openMic` needs `RECORD_AUDIO`
   (without it, it throws and the call goes on listening only), creates the track under the MIC role id and sets
@@ -1071,10 +1078,9 @@ enough for echo cancellation).
 - **Permissions and audio (step 3).** Joining a call or starting the mic test asks for `RECORD_AUDIO` and, from
   Android 12, `BLUETOOTH_CONNECT` (`askCallPermissions`, through `PermissionRequests`, a bridge like
   `DocumentRequests`); without the microphone the call joins listening only, and a toast says so. `CallNotifier` (one
-  per running node, in `YapSession`) hands the current call to `AndroidCallSink`, which sets `MODE_IN_COMMUNICATION`
-  and transient voice-communication audio focus, holds a proximity lock while the communication device is the
-  earpiece (from Android 12 it follows the device; before, the lock is held for the whole call), and gives all of
-  it back when the call ends. `NodeService` follows the call itself: `specialUse|microphone` while it runs (when the
+  per running node, in `YapSession`) hands the current call to `AndroidCallSink` and the call is now registered with
+  Telecom (android-finish Phase G); the audio mode, focus, routing and proximity lock moved to `AndroidMediaNative`
+  in M3 (2026-12-18). Originally `AndroidCallSink` set `MODE_IN_COMMUNICATION`, audio focus and the proximity lock. `NodeService` follows the call itself: `specialUse|microphone` while it runs (when the
   microphone is granted), with "In a call" and the room in its notification. In the periodic mode the service runs
   only through a call, and `BackgroundRunner` keeps the node until the call ends; off screen, the node then lingers
   as after the app leaves the screen. The manifest adds `RECORD_AUDIO`, `MODIFY_AUDIO_SETTINGS`,
@@ -1083,9 +1089,9 @@ enough for echo cancellation).
 - **Ringing (step 4).** While the window is not focused (the in-app dialog rings otherwise), a call-style
   notification on the `calls` channel (high importance, the ringtone, insistent) with a full-screen intent. Answer
   opens the app and joins (`CallIntents.answer`, `YapSession.answerCall`; the shell joins and opens the room), Decline
-  declines in a broadcast without opening the app, a tap opens the room. No activity shows over the lock screen and
-  Telecom's `ConnectionService` stays deferred: on a locked phone the system shows its call alert, and Answer asks to
-  unlock first.
+  declines in a broadcast without opening the app, a tap opens the room. Originally no activity showed over the
+  lock screen and Telecom's `ConnectionService` was deferred; android-finish Phase G added the self-managed Telecom
+  account (`AndroidTelecom`, `YapTelecomService`) with system call surfaces, headset/car controls and cellular hold.
 - **Capabilities and layout (step 5).** `platformCapabilities()` (expect/actual) turns `video`, `screenShare` and
   `voiceDetection` off on Android and iOS: no camera or share button and no video settings, and the call strip never
   watches a camera (`CallStrip`'s `cameras`). The call controls take 48 dp on Compact, with an output control beside

@@ -8,6 +8,7 @@ import org.freedesktop.dbus.types.Variant
 import org.yapyap.gui.platform.hasService
 import org.yapyap.gui.platform.loadAppIcon
 import org.yapyap.gui.platform.sessionBus
+import org.yapyap.protocol.RoomId
 import java.awt.GraphicsEnvironment
 import java.awt.SystemTray
 import java.awt.TrayIcon
@@ -39,13 +40,19 @@ interface FreedesktopNotifications : DBusInterface {
 private fun desktopNotifications(): NotificationSink? {
     val bus = sessionBus?.takeIf { it.hasService(NOTIFICATIONS_BUS) } ?: return null
     val service = bus.getRemoteObject(NOTIFICATIONS_BUS, NOTIFICATIONS_OBJECT, FreedesktopNotifications::class.java)
-    return NotificationSink { _, title, body, _ ->
+    val shown = mutableMapOf<RoomId, UInt32>()
+    return NotificationSink { roomId, title, body, silent ->
+        val replaces = synchronized(shown) { shown[roomId] ?: UInt32(0) }
+        val hints: Map<String, Variant<*>> =
+            if (silent) mapOf("suppress-sound" to Variant(true)) else emptyMap()
         // The body may be read as markup, so the message text is escaped; -1 keeps the server's timeout.
-        runGuarded { service.notify(APP_NAME, UInt32(0), "", title, escapeMarkup(body), emptyList(), emptyMap(), -1) }
+        runGuarded {
+            service.notify(APP_NAME, replaces, "", title, escapeMarkup(body), emptyList(), hints, -1)
+        }.getOrNull()?.let { id -> synchronized(shown) { shown[roomId] = id } }
     }
 }
 
-/** One tray icon, added on first use, showing each notification as its balloon. */
+/** One tray icon, added on first use, showing each notification as its balloon; the AWT tray has no replace or silent hint. */
 private fun trayNotifications(): NotificationSink? {
     if (GraphicsEnvironment.isHeadless() || !SystemTray.isSupported()) return null
     val trayIcon by lazy {

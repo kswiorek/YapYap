@@ -213,6 +213,7 @@ class CallControllerTest {
         media: RecordingMedia,
         prefs: UiPreferencesController,
         microphoneAllowed: Boolean = true,
+        voiceDetector: Boolean = true,
     ): CallController = CallController(
         scope = backgroundScope,
         calls = service,
@@ -220,6 +221,7 @@ class CallControllerTest {
         prefs = prefs,
         clock = { testScheduler.currentTime.milliseconds },
         askPermissions = { microphoneAllowed },
+        voiceDetector = voiceDetector,
         onError = { errors += it },
     )
 
@@ -584,6 +586,48 @@ class CallControllerTest {
         startController(controller)
 
         assertEquals(Speaking(self = false, accounts = emptySet()), controller.speaking.value)
+    }
+
+    @Test
+    fun speaking_noVoiceDetector_quietSelf_doesNotRing() = runTest {
+        val service = RecordingCallService()
+        service.current.value = call()
+        service.audioLevels.value = AudioLevels(self = 0.001f, selfSpeaking = false, peers = emptyMap())
+        val controller = newController(service, RecordingMedia(), newPrefs(), voiceDetector = false)
+        startController(controller)
+
+        assertFalse(controller.speaking.value.self)
+    }
+
+    @Test
+    fun speaking_noVoiceDetector_loudSelf_ringsForTheHold() = runTest {
+        val service = RecordingCallService()
+        service.current.value = call()
+        service.audioLevels.value = AudioLevels(self = 0.5f, selfSpeaking = false, peers = emptyMap())
+        val controller = newController(service, RecordingMedia(), newPrefs(), voiceDetector = false)
+        startController(controller)
+        assertTrue(controller.speaking.value.self)
+
+        service.audioLevels.value = AudioLevels(self = 0.001f, selfSpeaking = false, peers = emptyMap())
+        runCurrent()
+        assertTrue(controller.speaking.value.self)
+        advanceTimeBy(SPEAKING_HOLD)
+        runCurrent()
+        assertFalse(controller.speaking.value.self)
+    }
+
+    @Test
+    fun speaking_withVoiceDetector_selfRingFollowsSelfSpeaking() = runTest {
+        val service = RecordingCallService()
+        service.current.value = call()
+        service.audioLevels.value = AudioLevels(self = 0.5f, selfSpeaking = false, peers = emptyMap())
+        val controller = newController(service, RecordingMedia(), newPrefs(), voiceDetector = true)
+        startController(controller)
+        assertFalse(controller.speaking.value.self)
+
+        service.audioLevels.value = AudioLevels(self = 0.001f, selfSpeaking = true, peers = emptyMap())
+        runCurrent()
+        assertTrue(controller.speaking.value.self)
     }
 
     @Test

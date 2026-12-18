@@ -25,7 +25,7 @@
     <string name="space_category_none">No category</string>
     <string name="space_category_new_hint">Or type a new category</string>
     <string name="space_category_rename_hint">Category name</string>
-    <string name="space_room_update_failed">Couldn\'t update the room.</string>
+    <string name="space_room_update_failed">Couldn't update the room.</string>
     <string name="space_pane_empty">No rooms to show.</string>
 
     <string name="space_members_members">Members — %1$d</string>
@@ -60,7 +60,7 @@
     <string name="manage_space_unsaved">Unsaved changes</string>
     <string name="manage_space_display">Display</string>
     <string name="manage_space_permissions">Permissions</string>
-    <string name="space_update_failed">Couldn\'t save the space.</string>
+    <string name="space_update_failed">Couldn't save the space.</string>
 
     <string name="space_invite">Invite people</string>
     <string name="space_invite_title">Invite to %1$s</string>
@@ -68,7 +68,7 @@
     <string name="space_invite_empty">No one left to invite.</string>
     <string name="space_invite_invited">Invited — sends the offer again</string>
     <string name="space_invite_confirm">Send invitations</string>
-    <string name="space_invite_failed">Couldn\'t send an invitation.</string>
+    <string name="space_invite_failed">Couldn't send an invitation.</string>
     <plurals name="space_invite_sent">
         <item quantity="one">Invitation sent.</item>
         <item quantity="other">%1$d invitations sent.</item>
@@ -83,15 +83,15 @@
     <string name="inbox_invitations_headline">No invitations</string>
     <string name="inbox_invitations_body">Invitations to spaces will be listed here.</string>
     <string name="space_offer_accepted">Joined the space.</string>
-    <string name="space_offer_accept_failed">Couldn\'t join the space.</string>
-    <string name="space_offer_dismiss_failed">Couldn\'t dismiss the invitation.</string>
+    <string name="space_offer_accept_failed">Couldn't join the space.</string>
+    <string name="space_offer_dismiss_failed">Couldn't dismiss the invitation.</string>
 
     <string name="room_read_only">You can read this room but not write in it.</string>
     <string name="room_read_only_archived">This room is archived and read-only.</string>
 
     <string name="create_space_title">Create a space</string>
     <string name="create_space_name_hint">Space name</string>
-    <string name="space_create_failed">Couldn\'t create the space.</string>
+    <string name="space_create_failed">Couldn't create the space.</string>
 
     <string name="create_space_room_title">Create a room</string>
     <string name="create_space_room_name_hint">Room name</string>
@@ -103,9 +103,9 @@
     <string name="create_space_room_speak">Can speak</string>
     <string name="create_space_room_react">Can react</string>
     <string name="create_space_room_pin">Can pin messages</string>
-    <string name="space_room_create_failed">Couldn\'t create the room.</string>
+    <string name="space_room_create_failed">Couldn't create the room.</string>
 
-    <string name="space_role_failed">Couldn\'t update the role.</string>
+    <string name="space_role_failed">Couldn't update the role.</string>
     <string name="space_role_default_name">Everyone</string>
     <string name="space_role_unnamed">Role</string>
     <string name="space_role_new">New role</string>
@@ -153,7 +153,7 @@
     <string name="space_member_resend">Resend offer</string>
     <string name="space_member_withdraw">Withdraw</string>
     <string name="space_member_resent">Offer sent again.</string>
-    <string name="space_member_failed">Couldn\'t update the member.</string>
+    <string name="space_member_failed">Couldn't update the member.</string>
     <string name="space_member_kick_title">Kick %1$s?</string>
     <string name="space_member_kick_body">%1$s is removed from the space and its rooms. They can be invited again.</string>
     <string name="space_member_ban_title">Ban %1$s?</string>
@@ -178,7 +178,7 @@
     <string name="space_leave_alone_body">You are the only member of this space. Invite someone first so there is a member to take over as owner, then leave.</string>
     <string name="space_leave_successor_hint">Search for the new owner</string>
     <string name="space_leave_successor_clear">Choose someone else</string>
-    <string name="space_leave_failed">Couldn\'t leave the space.</string>
+    <string name="space_leave_failed">Couldn't leave the space.</string>
     <string name="refusal_space_image_too_large">That image is too large for a space picture.</string>
     <string name="refusal_space_image_unreadable">That file is not a valid image. Choose a PNG, JPEG, GIF or WebP picture for the space.</string>
 </resources>

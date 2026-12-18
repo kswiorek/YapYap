@@ -232,7 +232,7 @@ device views a file's type, Open shows the open-failed toast; Save a copy still 
 - **Stored copies** live in `filesDir/yapyap/files/store/`, which `StoredFileProvider` (a `FileProvider` declared in
   `androidApp`'s manifest, paths in `res/xml/file_paths.xml`) serves and nothing else.
 - The viewer starts from the activity on screen, so back returns to YapYap.
-- `readImageSize` and `readVideoShape` read the header through a file descriptor (`media/SourceBytes.kt`). Coil,
+- `readImageSize` and `readVideoShape` read the header through a file descriptor (`media/ReadHeader.android.kt`). Coil,
   the GIF decoder and Media3 read both kinds of source as they are.
 
 ## 4. Sending files
@@ -411,7 +411,7 @@ otherwise by mtime. Size stays Coil's LRU. This is §7b's "~80 lines of GC".
   `LocalEmbedPreviews`), `MessageEmbeds` (`selectEmbeds`, pure; the "+N more previews" button) and
   `EmbedCard` (a GIF page renders as the bare image, §6.3).
 - `gui/platform/`: the `expect`/`actual` file functions (`LocalFiles`), plus `Modifier.fileDropTarget` for W23 (§4).
-  Android adds `DocumentRequests` (the activity-result bridge) and `StoredFileProvider` (§3.6); `media/SourceBytes.kt`
+  Android adds `DocumentRequests` (the activity-result bridge) and `StoredFileProvider` (§3.6); `media/ReadHeader.android.kt`
   reads headers for the two `read*` actuals.
 - Sharing in (Android, §4): `gui/session/IncomingShare.kt` and `YapSession.incomingShare` (common),
   `gui/session/ShareReceiver.kt` (androidMain); the shell's `ShellDialog.ShareTo` asks for the room.

@@ -390,11 +390,13 @@ module, libwebrtc's echo cancellation works, and remote audio is mixed for free.
   [`../webrtc-health.md`](../webrtc-health.md) §3),
   common code.
 - Mic test: a local loopback call (§12.4).
-- Mobile OS integration builds on the native module. Android (mobile plan Phase 8): a `JavaAudioDeviceModule` with
-  the phone's own echo canceller and noise suppressor where it has them; the GUI's `CallSink` sets the call audio
-  mode and audio focus for the call, holds a proximity lock on the earpiece, and rings with a call notification;
-  the node service records as a `microphone` foreground service during a call. Telecom's `ConnectionService`, and
-  iOS CallKit and `AVAudioSession`, come later.
+- Mobile OS integration builds on the native module. Android (mobile plan Phase 8, android-finish M3/G): a
+  `JavaAudioDeviceModule` with the phone's own echo canceller and noise suppressor where it has them;
+  `AndroidMediaNative` owns the call audio mode, audio focus, routing and proximity lock, entered from the first
+  microphone or playout start until the last stops; `AndroidCallSink` rings with a call notification and hands the
+  ringing/active call to a self-managed Telecom `ConnectionService`/`PhoneAccount` (`AndroidTelecom`,
+  `YapTelecomService`); the node service records as a `microphone` foreground service during a call. iOS CallKit and
+  `AVAudioSession` come later.
 
 ### 8.4 Pushed video source
 

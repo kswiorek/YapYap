@@ -83,6 +83,7 @@ fun YapButton(
     }
     Box(
         modifier = modifier
+            .yapTouchTarget()
             .clip(RoundedCornerShape(YapRadius.sm))
             .background(bg.copy(alpha = if (enabled) 1f else 0.5f))
             .border(1.dp, colors.buttonOutline, RoundedCornerShape(YapRadius.sm))

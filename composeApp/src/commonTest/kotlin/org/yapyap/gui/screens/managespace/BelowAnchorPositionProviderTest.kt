@@ -8,8 +8,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class BelowAnchorPositionProviderTest {
-    private val provider = BelowAnchorPositionProvider(gapPx = 4)
     private val window = IntSize(1000, 800)
+    private val provider = BelowAnchorPositionProvider(gapPx = 4, window = window)
     private val popup = IntSize(300, 240)
 
     private fun place(anchor: IntRect) = provider.calculatePosition(anchor, window, LayoutDirection.Ltr, popup)

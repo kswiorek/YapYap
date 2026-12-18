@@ -97,12 +97,12 @@ Modal (medium 602) over the setup background.
 
 Two modes share one component.
 
-**Show mode** (sponsor generates / newcomer shows identity): white 240 × 240 QR on a `#fff` rounded (12) card, room name
+**Show mode** (sponsor generates / newcomer shows identity): white 280 × 280 QR on a `#fff` rounded (12) card (the invite base64 text; QR at error correction M), room name
 above, `heading/sm` caption below, `Copy invite` secondary button.
 The rest of the screen is dimmed. The QR encodes `SetupResult.inviteBytes` or the sponsor's payload;
 the GUI never parses it.
 
-**Scan mode** (sponsor scans a newcomer): camera preview in a 1:1 letterbox with a 240 px rounded
+**Scan mode** (sponsor scans a newcomer): camera preview in a 1:1 letterbox with a 280 dp rounded
 cut-out and corner brackets; manual "paste invite text" fallback underneath. On success:
 `onboarding.sponsorNewcomer(bytes, admin = false)` and a checkbox `Grant admin to this account`.
 

@@ -12,10 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.orchestrator.file.FileSource
-import java.io.File
-import java.io.FileInputStream
 import java.io.IOException
-import java.io.InputStream
 
 /**
  * A stored file opens through [StoredFileProvider]; a picked one by its own content URI, whose read grant the
@@ -23,10 +20,7 @@ import java.io.InputStream
  */
 actual suspend fun openFile(source: FileSource, name: String, mimeType: String?) {
     val type = mimeType ?: typeFromName(name)
-    val uri = when (source) {
-        is FileSource.LocalPath -> StoredFileProvider.uriFor(appContext(), File(source.path.toString()), name, type)
-        is FileSource.ContentUri -> Uri.parse(source.uri)
-    }
+    val uri = fileUri(appContext(), source, name, type)
     DocumentRequests.start(
         Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
     )
@@ -111,14 +105,6 @@ internal fun ContentResolver.localFile(uri: Uri): LocalFile? {
 }
 
 private const val FALLBACK_NAME = "file"
-
-private fun ContentResolver.descriptorSize(uri: Uri): Long? =
-    runGuarded { openFileDescriptor(uri, "r")?.use { it.statSize.takeIf { size -> size >= 0 } } }.getOrNull()
-
-private fun ContentResolver.openInput(source: FileSource): InputStream = when (source) {
-    is FileSource.LocalPath -> FileInputStream(source.path.toString())
-    is FileSource.ContentUri -> openInputStream(Uri.parse(source.uri)) ?: throw IOException("Cannot read ${source.uri}")
-}
 
 private fun typeFromName(name: String): String =
     name.substringAfterLast('.', "").lowercase().takeIf { it.isNotEmpty() }

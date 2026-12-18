@@ -2,7 +2,6 @@ package org.yapyap
 
 import android.Manifest
 import android.app.Notification
-import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -10,7 +9,6 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
-import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -23,9 +21,9 @@ import kotlinx.coroutines.launch
 import org.yapyap.composeapp.R
 import org.yapyap.gui.prefs.BackgroundMode
 import org.yapyap.gui.session.ActiveCall
+import org.yapyap.gui.session.AndroidNotifications
 
 private const val NODE_CHANNEL = "node"
-private const val NODE_NOTIFICATION_ID = 1
 
 /**
  * Keeps the process, and with it the node, alive in the background: a `specialUse` foreground service with a quiet
@@ -91,16 +89,16 @@ class NodeService : Service() {
         val microphone = if (recording) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
         when {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> startForeground(
-                NODE_NOTIFICATION_ID,
+                AndroidNotifications.NODE_NOTIFICATION_ID,
                 notification(call),
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or microphone,
             )
 
             // Before Android 14 a type is only asked for the microphone, which needs it from Android 11.
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ->
-                startForeground(NODE_NOTIFICATION_ID, notification(call), microphone)
+                startForeground(AndroidNotifications.NODE_NOTIFICATION_ID, notification(call), microphone)
 
-            else -> startForeground(NODE_NOTIFICATION_ID, notification(call))
+            else -> startForeground(AndroidNotifications.NODE_NOTIFICATION_ID, notification(call))
         }
     }
 
@@ -108,19 +106,16 @@ class NodeService : Service() {
         ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     private fun notification(call: ActiveCall?): Notification {
-        NotificationManagerCompat.from(this).createNotificationChannel(
-            NotificationChannelCompat.Builder(NODE_CHANNEL, NotificationManagerCompat.IMPORTANCE_LOW)
-                .setName(getString(R.string.channel_node))
-                .setDescription(getString(R.string.channel_node_desc))
-                .setShowBadge(false)
-                .build(),
-        )
-        val open = PendingIntent.getActivity(
+        AndroidNotifications.createChannel(
             this,
-            0,
-            packageManager.getLaunchIntentForPackage(packageName),
-            PendingIntent.FLAG_IMMUTABLE,
-        )
+            NODE_CHANNEL,
+            NotificationManagerCompat.IMPORTANCE_LOW,
+            R.string.channel_node,
+            R.string.channel_node_desc,
+        ) {
+            setShowBadge(false)
+        }
+        val open = AndroidNotifications.appLaunchIntent(this)
         return NotificationCompat.Builder(this, NODE_CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(getString(if (call != null) R.string.node_call_title else R.string.node_running_title))

@@ -58,7 +58,6 @@
     <!-- Pending invite overlay -->
     <string name="invite_title">Invite code</string>
     <string name="invite_body">Your sponsor scans or pastes this to add you to the network.</string>
-    <string name="invite_qr_soon">QR coming soon</string>
     <string name="invite_waiting">Status: waiting for a sponsor…</string>
     <string name="invite_not_published">Your address is still publishing — you can share the code now, but the sponsor's first attempts may take a minute.</string>
     <string name="invite_syncing">Status: sponsor found — syncing…</string>
@@ -298,7 +297,7 @@
     <string name="toast_banned">Account banned.</string>
     <string name="toast_device_removed">Device removed.</string>
     <string name="toast_stepped_down">Stepped down.</string>
-    <string name="toast_op_failed">Couldn\'t do that.</string>
+    <string name="toast_op_failed">Couldn't do that.</string>
     <string name="settings_provisional">syncing…</string>
     <string name="settings_data_dir">Data directory</string>
     <string name="settings_no_backend">No backend settings exposed.</string>
@@ -394,9 +393,9 @@
     <string name="search_prompt_body">Type a word or phrase to find it in the history.</string>
     <string name="search_searching">Searching…</string>
     <string name="search_none_headline">No matches</string>
-    <string name="search_none_body">No message contains \"%1$s\".</string>
+    <string name="search_none_body">No message contains "%1$s".</string>
     <string name="search_loading_more">Loading more results…</string>
-    <string name="search_failed">Couldn\'t search the messages.</string>
+    <string name="search_failed">Couldn't search the messages.</string>
     <string name="search_in_thread">in thread %1$s</string>
     <string name="threads_panel_title">Threads</string>
     <string name="threads_empty_headline">No threads yet</string>
@@ -406,13 +405,13 @@
         <item quantity="other">%1$d messages</item>
     </plurals>
     <string name="threads_unnamed">Thread</string>
-    <string name="threads_root_unavailable">The original message isn\'t available.</string>
+    <string name="threads_root_unavailable">The original message isn't available.</string>
     <string name="threads_name_placeholder">Thread name</string>
     <string name="threads_composer_title">this thread</string>
     <string name="threads_no_replies">No replies yet. Send the first message.</string>
-    <string name="threads_load_failed">Couldn\'t load the threads.</string>
-    <string name="threads_open_failed">Couldn\'t open the thread.</string>
-    <string name="pinned_load_failed">Couldn\'t load the pinned messages.</string>
+    <string name="threads_load_failed">Couldn't load the threads.</string>
+    <string name="threads_open_failed">Couldn't open the thread.</string>
+    <string name="pinned_load_failed">Couldn't load the pinned messages.</string>
     <string name="pinned_panel_title">Pinned messages</string>
     <string name="pinned_empty_headline">No pinned messages yet</string>
     <string name="pinned_empty_body">Admins can pin a message from its menu.</string>
@@ -466,7 +465,7 @@
     <string name="msg_action_edit">Edit message</string>
     <string name="msg_action_pin">Pin message</string>
     <string name="msg_action_unpin">Unpin message</string>
-    <string name="marks_publish_failed">Couldn\'t save that change. Try again.</string>
+    <string name="marks_publish_failed">Couldn't save that change. Try again.</string>
     <string name="msg_action_delete">Delete message</string>
     <string name="msg_action_soon">Coming in a later build</string>
     <string name="reply_replying_to">Replying to %1$s</string>

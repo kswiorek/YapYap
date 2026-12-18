@@ -37,10 +37,13 @@ import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.Times
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.gui.components.LocalWidthClass
 import org.yapyap.gui.components.PROFILE_DIALOG_MAX_HEIGHT
 import org.yapyap.gui.components.PROFILE_DIALOG_WIDTH
 import org.yapyap.gui.components.ScrimOverlay
+import org.yapyap.gui.components.WidthClass
 import org.yapyap.gui.components.YapAvatarImage
+import org.yapyap.gui.components.YapBottomSheet
 import org.yapyap.gui.components.YapDialogCard
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.copy.AccountText
@@ -126,23 +129,37 @@ fun ProfileBanner(
 }
 
 /**
- * The modal around a profile card: a [ScrimOverlay] of [PROFILE_DIALOG_WIDTH] holding a [YapDialogCard] whose
- * scrolling [content] starts with a banner, so the close button floats over its top-end corner instead of a title row.
+ * The modal around a profile card: on Compact a [YapBottomSheet], elsewhere a [ScrimOverlay] of
+ * [PROFILE_DIALOG_WIDTH] holding a [YapDialogCard]. Its scrolling [content] starts with a banner, so the close
+ * button floats over its top-end corner instead of a title row.
  */
 @Composable
 fun ProfileModalFrame(onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    if (LocalWidthClass.current == WidthClass.Compact) {
+        YapBottomSheet(onDismiss) { ProfileModalContent(onDismiss, bottomPadding = 12.dp, content = content) }
+        return
+    }
     ScrimOverlay(onDismiss = onDismiss, maxContentWidth = PROFILE_DIALOG_WIDTH) {
         YapDialogCard(Modifier.heightIn(max = PROFILE_DIALOG_MAX_HEIGHT)) {
-            Box {
-                Column(Modifier.verticalScroll(rememberScrollState()), content = content)
-                YapIconButton(
-                    FontAwesomeIcons.Solid.Times,
-                    stringResource(Res.string.desc_close),
-                    onDismiss,
-                    Modifier.align(Alignment.TopEnd).padding(4.dp),
-                )
-            }
+            ProfileModalContent(onDismiss, content = content)
         }
+    }
+}
+
+@Composable
+private fun ProfileModalContent(
+    onDismiss: () -> Unit,
+    bottomPadding: Dp = 0.dp,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Box {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = bottomPadding), content = content)
+        YapIconButton(
+            FontAwesomeIcons.Solid.Times,
+            stringResource(Res.string.desc_close),
+            onDismiss,
+            Modifier.align(Alignment.TopEnd).padding(4.dp),
+        )
     }
 }
 

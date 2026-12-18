@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.Icon
@@ -50,6 +48,8 @@ import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.BackPressHandler
 import org.yapyap.gui.components.EmptyState
 import org.yapyap.gui.components.SoonChip
+import org.yapyap.gui.components.YapCountBadge
+import org.yapyap.gui.components.YapCountBadgeSize
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.components.swallowTaps
 import org.yapyap.gui.theme.YapRadius
@@ -223,13 +223,7 @@ private fun InboxTabButton(tab: InboxTab, selected: Boolean, badge: Int, onClick
             )
             if (badge > 0) {
                 Spacer(Modifier.width(6.dp))
-                Box(
-                    Modifier.defaultMinSize(minWidth = 16.dp, minHeight = 16.dp)
-                        .clip(CircleShape).background(colors.danger).padding(horizontal = 4.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    BasicText(badge.toString(), style = yapType.bodyXs.copy(color = colors.textStrong))
-                }
+                YapCountBadge(badge, size = YapCountBadgeSize.Small)
             }
         }
         Box(

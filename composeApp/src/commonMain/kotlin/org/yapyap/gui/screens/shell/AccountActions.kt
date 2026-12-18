@@ -5,13 +5,9 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
@@ -24,11 +20,9 @@ import compose.icons.fontawesomeicons.solid.UserMinus
 import compose.icons.fontawesomeicons.solid.UserPlus
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.ContextMenuItem
-import org.yapyap.gui.components.LocalOpenSheet
-import org.yapyap.gui.components.YapActionList
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
-import org.yapyap.gui.components.YapContextMenu
+import org.yapyap.gui.components.YapActionMenuArea
 import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.state.FriendsController
 import org.yapyap.gui.state.RelationOption
@@ -43,7 +37,6 @@ import yapyap.composeapp.generated.resources.account_profile
 import yapyap.composeapp.generated.resources.account_remove_friend
 import yapyap.composeapp.generated.resources.account_unblock
 import yapyap.composeapp.generated.resources.account_withdraw_request
-import kotlin.math.roundToInt
 import kotlin.time.Clock
 
 /**
@@ -183,27 +176,5 @@ fun AccountMenuArea(
         Box(modifier) { content() }
         return
     }
-    var menuAt by remember { mutableStateOf<IntOffset?>(null) }
-    val openSheet = LocalOpenSheet.current
-    val items = accountMenuItems(account, actions, extra)
-    val currentItems by rememberUpdatedState(items)
-    Box(
-        modifier
-            .onSecondaryPress { position ->
-                menuAt = IntOffset(position.x.roundToInt(), position.y.roundToInt())
-                true
-            }
-            .then(
-                if (touchInput()) {
-                    Modifier.onTouchLongPress(Unit) {
-                        openSheet { dismiss -> YapActionList(currentItems, dismiss) }
-                    }
-                } else {
-                    Modifier
-                },
-            ),
-    ) {
-        content()
-        menuAt?.let { at -> YapContextMenu(offset = at, items = items, onDismiss = { menuAt = null }) }
-    }
+    YapActionMenuArea(items = accountMenuItems(account, actions, extra), modifier = modifier) { _ -> content() }
 }

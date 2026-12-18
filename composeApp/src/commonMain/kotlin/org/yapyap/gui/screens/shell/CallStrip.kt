@@ -4,7 +4,6 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -34,7 +33,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,11 +43,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
@@ -75,19 +71,16 @@ import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.ContextMenuItem
-import org.yapyap.gui.components.LocalOpenSheet
 import org.yapyap.gui.components.LocalWidthClass
 import org.yapyap.gui.components.WidthClass
-import org.yapyap.gui.components.YapActionList
 import org.yapyap.gui.components.YapAvatar
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
-import org.yapyap.gui.components.YapContextMenu
 import org.yapyap.gui.components.YapTooltip
+import org.yapyap.gui.components.YapActionMenuArea
 import org.yapyap.gui.media.ShowVideo
 import org.yapyap.gui.media.Video
 import org.yapyap.gui.media.VideoView
-import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.prefs.StreamQuality
 import org.yapyap.gui.state.CallVideoKey
 import org.yapyap.gui.state.Speaking
@@ -209,8 +202,8 @@ fun CallStrip(
     onDeafen: () -> Unit,
     /** Null hides the camera button (no `video` capability). */
     onCamera: (() -> Unit)?,
-    /** A phone's output control ([AudioOutputControl]) at the given size; it draws nothing elsewhere. */
-    outputControl: @Composable (Dp) -> Unit,
+    /** Null hides the phone's output control ([AudioOutputControl]); the desktop picks its speaker in settings. */
+    outputControl: (@Composable (Dp) -> Unit)?,
     /** The audio or video system stopped responding; the status says to restart. */
     mediaStalled: Boolean = false,
     modifier: Modifier = Modifier,
@@ -356,7 +349,7 @@ fun CallStrip(
                 MuteControl(current.self, onMute, size = controlSize)
                 DeafenControl(current.self, onDeafen, size = controlSize)
                 onCamera?.let { CameraControl(current.self, it, size = controlSize) }
-                outputControl(controlSize)
+                outputControl?.invoke(controlSize)
                 screens?.let {
                     val sharing = SourceKind.SCREEN in current.self.published
                     CallControl(
@@ -826,7 +819,6 @@ private fun ParticipantTile(
 ) {
     val colors = yapColors
     val name = names[participant.account] ?: stringResource(Res.string.room_unknown_user)
-    var menuAt by remember { mutableStateOf<IntOffset?>(null) }
     val ring by animateColorAsState(if (speaking) colors.statusOnline else Color.Transparent)
     // One menu for both inputs: a popup at a right-click, a sheet on a long-press.
     val menuItems = listOf(
@@ -838,40 +830,22 @@ private fun ParticipantTile(
     )
     val userVolumeLabel = stringResource(Res.string.call_user_volume)
     val streamVolumeLabel = stringResource(Res.string.call_stream_volume)
-    val menuHeader: @Composable () -> Unit = {
+    val menuHeader: @Composable (dismiss: () -> Unit) -> Unit = { _ ->
         Column {
             VolumeSlider(userVolumeLabel, volume, onUserVolume)
             if (participant.streaming) VolumeSlider(streamVolumeLabel, streamVolume, onStreamVolume)
         }
     }
-    val openSheet = LocalOpenSheet.current
-    val touch = touchInput()
     // The tile recomposes as the speaking ring animates; the press detector must not restart, and an open sheet
     // follows the current mute and volume.
-    val sheetItems by rememberUpdatedState(menuItems)
-    val sheetHeader by rememberUpdatedState(menuHeader)
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.width(88.dp).then(
-            when {
-                !menuEnabled -> Modifier
-                touch -> Modifier.pointerInput(Unit) {
-                    detectTapGestures(onLongPress = {
-                        openSheet { dismiss ->
-                            YapActionList(sheetItems, dismiss) {
-                                Box(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) { sheetHeader() }
-                            }
-                        }
-                    })
-                }
-
-                else -> Modifier.onSecondaryPress { position ->
-                    menuAt = IntOffset(position.x.roundToInt(), position.y.roundToInt())
-                    true
-                }
-            },
-        ),
-    ) {
+    YapActionMenuArea(
+        items = menuItems,
+        modifier = Modifier.width(88.dp),
+        header = menuHeader,
+        enabled = menuEnabled,
+        contentAlignment = Alignment.TopCenter,
+    ) { _ ->
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Box {
             // The ring's space is always there, so a tile that starts speaking does not shift the strip.
             Box(
@@ -925,14 +899,14 @@ private fun ParticipantTile(
                 PeerConnectionState.CONNECTED, null -> Unit
             }
         }
-        BasicText(
-            name,
-            style = yapType.bodySmMedium.copy(color = if (speaking) colors.textStrong else colors.textSubtle),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 6.dp),
-        )
-        menuAt?.let { at -> YapContextMenu(offset = at, items = menuItems, onDismiss = { menuAt = null }, header = menuHeader) }
+            BasicText(
+                name,
+                style = yapType.bodySmMedium.copy(color = if (speaking) colors.textStrong else colors.textSubtle),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+        }
     }
 }
 

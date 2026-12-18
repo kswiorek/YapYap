@@ -3,7 +3,6 @@ package org.yapyap
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -12,11 +11,16 @@ import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import org.yapyap.gui.platform.DocumentRequests
 import org.yapyap.gui.platform.PermissionRequests
+import org.yapyap.gui.platform.QrScanRequests
 import org.yapyap.gui.prefs.BackgroundMode
 import org.yapyap.gui.session.CallIntents
 import org.yapyap.gui.session.RoomIntents
@@ -33,15 +37,14 @@ private const val BATTERY_EXEMPTION_ASKED = "batteryExemptionAsked"
  */
 class MainActivity : ComponentActivity() {
     private val session: YapSession get() = (application as YapYapApplication).session
-
-    private val askNotificationPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { askBatteryExemption() }
+    private val permissionScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         DocumentRequests.register(this) { ShareIntents.offer(session, it) }
         PermissionRequests.register(this)
+        QrScanRequests.register(this)
         if (savedInstanceState == null) {
             RoomIntents.open(session, intent)
             CallIntents.answer(session, intent)
@@ -51,6 +54,11 @@ class MainActivity : ComponentActivity() {
         setContent {
             App(session)
         }
+    }
+
+    override fun onDestroy() {
+        permissionScope.cancel()
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -72,11 +80,12 @@ class MainActivity : ComponentActivity() {
 
     /** Message notifications need the permission from Android 13; the battery exemption is asked after it. */
     private fun askBackgroundPermissions() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            askNotificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else {
+        permissionScope.launch {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                !PermissionRequests.granted(Manifest.permission.POST_NOTIFICATIONS)
+            ) {
+                PermissionRequests.request(listOf(Manifest.permission.POST_NOTIFICATIONS))
+            }
             askBatteryExemption()
         }
     }

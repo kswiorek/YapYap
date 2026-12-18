@@ -70,26 +70,32 @@ val compact = LocalWidthClass.current == WidthClass.Compact
 
 ### Behaviour follows the input, size the width class
 
-What depends on the input asks `touchInput()` (`gui/platform/TouchInput.kt`, an `expect fun`: true on Android and
-iOS, false on the desktop): a long-press for a message's actions, the composer's send button, text selection,
-affordances shown on hover (a touch counterpart, or always shown), and settings that only a keyboard or mouse can use
-(Keybinds, "Send with Enter", push-to-talk). What depends on the room on screen asks `LocalWidthClass`: row heights,
-header and icon sizes, sheet or popup. Never branch an input behaviour on the width class (a tablet is touch at Medium
-or Wide, a narrow desktop window is a mouse at Compact) or a size on `touchInput()`. Touch targets are at least 48 dp:
-on Compact the layout sizes them; on wider classes Compose's minimum touch target pads a small clickable on touch.
+The two rules split cleanly. **Layout follows the width class**: the shell and dialogs read `LocalWidthClass` for how
+many panes, a sheet or popup, row heights, header and icon layout, and list spacing. **Input-dependent behaviour
+follows `touchInput()`** (`gui/platform/TouchInput.kt`, an `expect fun`: true on Android and iOS, false on the desktop):
+a long-press for a message's or space room's actions, the composer's send button, text selection, affordances shown on
+hover (a touch counterpart, or always shown), settings that only a keyboard or mouse can use (Keybinds, "Send with
+Enter", push-to-talk), and **the size of a tap target**. On touch every clickable is at least 48 dp, given in one
+place: the `Yap*` controls apply `Modifier.yapTouchTarget()` (`gui/components/YapTouchTarget.kt`), which pads the
+target on touch and leaves it unchanged with a pointer. A touch tablet therefore gets 48 dp targets at Medium or Wide
+while a narrow pointer window keeps the desktop sizes; the desktop does not change. Never branch an input behaviour on
+the width class (a tablet is touch at Medium or Wide, a narrow desktop window is a mouse at Compact).
 
-Sources: owner decision (2026-12-13, mobile plan Phase 6), code · confidence 90.
+Sources: owner decisions (2026-12-13, mobile plan Phase 6; 2026-12-16, mobile follow-ups L5), code · confidence 90.
 Evidence:
 
+- `LocalWidthClass` sizes the Compact room rows (`RoomList`), the Compact chat header (`ChatHeader`), the shell pane
+  layout and the settings nav rows; `ChatComposer` picks the emoji sheet on Compact and the popup elsewhere.
 - `touchInput()` gates `MessageRow` (the long-press), `ChatComposer` (the send button, 48 dp buttons), `MessageGroup`
   (no `SelectionContainer` on touch), `MessageMarkdown` (a code block's copy button), `EmojiPicker` (the hover footer),
-  `SettingsModal`, `ChatPane` and `VoicePane` (the hidden rows); `MainShell` drops the keyboard before a sheet.
-- `LocalWidthClass` sizes the Compact room rows (`RoomList`), the Compact chat header (`ChatHeader`) and the settings
-  nav rows; `ChatComposer` picks the emoji sheet on Compact and the popup elsewhere.
+  `SettingsModal`, `ChatPane`, `VoicePane` (the hidden rows) and `YapTouchTarget` (48 dp tap targets on every platform);
+  `MainShell` drops the keyboard before a sheet.
+- `YapIconButton`, `YapButton`, `YapSwitch`, `YapChip` and `YapTextField` apply `Modifier.yapTouchTarget()`; the
+  touch target is the control's own clickable box, not a per-screen padding.
 - Checked on a phone (Compact, touch), a tablet at 1280 dp (Wide, touch) and the desktop (docs/mobile/plan.md Phase 6
-  outcome).
+  outcome; mobile follow-ups L5).
 
 ```kotlin
-val touch = touchInput()                                     // long-press, send button, hidden rows
-val compact = LocalWidthClass.current == WidthClass.Compact  // row heights, sheet or popup
+val touch = touchInput()                                     // long-press, send button, tap-target size
+val compact = LocalWidthClass.current == WidthClass.Compact  // row heights, sheet or popup, layout
 ```

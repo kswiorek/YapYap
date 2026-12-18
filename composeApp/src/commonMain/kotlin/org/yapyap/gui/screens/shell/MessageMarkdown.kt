@@ -68,6 +68,7 @@ import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.ContextMenuItem
 import org.yapyap.gui.components.YapContextMenu
 import org.yapyap.gui.components.YapIconButton
+import org.yapyap.gui.components.onSecondaryPress
 import org.yapyap.gui.markdown.DiscordMarkdownTransformer
 import org.yapyap.gui.markdown.DiscordSpanStyles
 import org.yapyap.gui.markdown.TokenRun

@@ -41,7 +41,8 @@ Lower layers declare ports that upper layers implement (`DeviceDirectory`, `Sync
   application modules out of multiplatform ones. `composeApp` keeps every Android actual (expect/actual cannot cross
   modules), `YapYapApplication`, whose context those actuals read, and the Android components the manifest declares
   (`NodeService`, the foreground service that keeps the node alive in the always-on mode, and through a call in
-  either mode as a `microphone` service too; `BootReceiver`; `CallDeclineReceiver`, a ringing call's Decline; the
+  either mode as a `microphone` service too; `BootReceiver`; `CallDeclineReceiver`, a ringing call's Decline;
+  `YapTelecomService`, the self-managed `ConnectionService`; `QrScanActivity`, the CameraX invite scanner; the
   periodic mode's `SyncWorker` and `LingerWorker`, which `BackgroundRunner` schedules). Each entry point builds its
   platform's `OrchestratorFactory` (the desktop's from the CLI options, Android's from a `Context`) and hands it to
   `YapSession`; on Android that is `YapYapApplication`, so the session outlives every activity

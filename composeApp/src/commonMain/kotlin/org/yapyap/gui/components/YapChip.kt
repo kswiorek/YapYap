@@ -27,7 +27,8 @@ import org.yapyap.gui.theme.yapType
 fun YapChip(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, count: Int = 0) {
     val colors = yapColors
     Row(
-        modifier.clip(RoundedCornerShape(YapRadius.sm))
+        modifier.yapTouchTarget()
+            .clip(RoundedCornerShape(YapRadius.sm))
             .background(if (selected) colors.brand else colors.modSubtle)
             .clickable(role = Role.RadioButton, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 6.dp),

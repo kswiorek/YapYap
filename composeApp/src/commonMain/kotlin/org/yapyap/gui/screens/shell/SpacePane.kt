@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -36,7 +37,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import compose.icons.FontAwesomeIcons
@@ -46,6 +46,7 @@ import compose.icons.fontawesomeicons.solid.Bell
 import compose.icons.fontawesomeicons.solid.BoxOpen
 import compose.icons.fontawesomeicons.solid.ChevronDown
 import compose.icons.fontawesomeicons.solid.ChevronRight
+import compose.icons.fontawesomeicons.solid.ChevronUp
 import compose.icons.fontawesomeicons.solid.EllipsisH
 import compose.icons.fontawesomeicons.solid.Eye
 import compose.icons.fontawesomeicons.solid.EyeSlash
@@ -61,14 +62,17 @@ import compose.icons.fontawesomeicons.solid.VolumeUp
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.ContextMenuItem
 import org.yapyap.gui.components.ReorderDrag
-import org.yapyap.gui.components.YapContextMenu
+import org.yapyap.gui.components.YapActionMenuArea
 import org.yapyap.gui.components.YapIconButton
+import org.yapyap.gui.components.yapTouchTarget
 import org.yapyap.gui.state.RoomListItem
+import org.yapyap.gui.state.RoomMoveTargets
 import org.yapyap.gui.state.RoomSlot
 import org.yapyap.gui.state.SpaceListItem
 import org.yapyap.gui.state.SpaceRoomTree
 import org.yapyap.gui.state.SpaceTreeRow
 import org.yapyap.gui.state.roomKey
+import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -153,6 +157,7 @@ fun SpacePane(
     modifier: Modifier = Modifier,
 ) {
     val colors = yapColors
+    val touch = touchInput()
     val spaceId = space.details.spaceId
     val revealed = spaceId in state.revealed
     val hiddenCount = space.rooms.count { it.hidden }
@@ -174,7 +179,7 @@ fun SpacePane(
         SpacePaneHeader(space, actions)
         Box(Modifier.fillMaxWidth().height(1.dp).background(colors.borderNormal))
         LazyColumn(Modifier.fillMaxWidth().weight(1f).padding(horizontal = 8.dp)) {
-            items(rows, key = { it.key }) { row ->
+            itemsIndexed(rows, key = { _, row -> row.key }) { rowIndex, row ->
                 when (row) {
                     is SpaceTreeRow.Header -> {
                         val key = SpaceSectionKey(spaceId, row.category)
@@ -192,6 +197,9 @@ fun SpacePane(
                     is SpaceTreeRow.Room -> {
                         val roomId = row.item.details.roomId
                         val dragging = drag.dragged == row.key
+                        val targets = if (canEdit) tree.moveTargets(rows, rowIndex) else RoomMoveTargets(null, null)
+                        val onMoveUp = targets.up?.let { slot -> { actions.onPlaceRoom(roomId, slot) {} } }
+                        val onMoveDown = targets.down?.let { slot -> { actions.onPlaceRoom(roomId, slot) {} } }
                         SpaceRoomRow(
                             item = row.item,
                             selected = roomId == selectedId,
@@ -200,6 +208,9 @@ fun SpacePane(
                             spaceArchived = space.details.archived,
                             actions = actions,
                             onMoveToCategory = { dialog = PaneDialog.MoveRoom(roomId) },
+                            onMoveUp = onMoveUp,
+                            onMoveDown = onMoveDown,
+                            moveEnabled = !busy,
                             modifier = Modifier
                                 .onSizeChanged { drag.report(row.key, it.height.toFloat()) }
                                 .zIndex(if (dragging) 1f else 0f)
@@ -209,8 +220,8 @@ fun SpacePane(
                                         shadowElevation = 8.dp.toPx()
                                     }
                                 }
-                                .pointerInput(row.key, canEdit, busy) {
-                                    if (!canEdit || busy) return@pointerInput
+                                .pointerInput(row.key, canEdit, busy, touch) {
+                                    if (!canEdit || busy || touch) return@pointerInput
                                     detectDragGestures(
                                         onDragStart = {
                                             draft = currentRows
@@ -281,7 +292,7 @@ fun SpacePane(
                         if (revealed) stringResource(Res.string.space_hide_hidden)
                         else stringResource(Res.string.space_show_hidden, hiddenCount),
                         style = yapType.bodyXs.copy(color = colors.textMuted),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().yapTouchTarget()
                             .clickable {
                                 state.revealed = if (revealed) state.revealed - spaceId else state.revealed + spaceId
                             }
@@ -331,7 +342,7 @@ private fun SpacePaneHeader(space: SpaceListItem, actions: SpacePaneActions) {
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
-            Modifier.weight(1f)
+            Modifier.weight(1f).yapTouchTarget()
                 .padding(end = 4.dp)
                 .clip(RoundedCornerShape(YapRadius.sm))
                 .background(if (hovered) colors.modHover else Color.Transparent)
@@ -381,30 +392,21 @@ private fun SpacePaneHeader(space: SpaceListItem, actions: SpacePaneActions) {
         }
         // Leaving is the menu's only entry.
         if (!readOnly) {
-            var menuOpen by remember { mutableStateOf(false) }
-            Box {
+            val leaveItem = ContextMenuItem(
+                FontAwesomeIcons.Solid.SignOutAlt,
+                stringResource(Res.string.space_leave),
+                danger = true,
+                onClick = { actions.onLeave(space.details.spaceId) },
+            )
+            YapActionMenuArea(items = listOf(leaveItem)) { openMenu ->
                 YapIconButton(
                     FontAwesomeIcons.Solid.EllipsisH,
                     stringResource(Res.string.space_menu),
-                    { menuOpen = true },
+                    openMenu,
                     size = 14.dp,
                     tint = colors.textMuted,
                     padding = 6.dp,
                 )
-                if (menuOpen) {
-                    YapContextMenu(
-                        offset = IntOffset(0, 0),
-                        items = listOf(
-                            ContextMenuItem(
-                                FontAwesomeIcons.Solid.SignOutAlt,
-                                stringResource(Res.string.space_leave),
-                                danger = true,
-                                onClick = { actions.onLeave(space.details.spaceId) },
-                            ),
-                        ),
-                        onDismiss = { menuOpen = false },
-                    )
-                }
             }
         }
     }
@@ -421,44 +423,34 @@ private fun CategoryHeader(
     modifier: Modifier = Modifier,
 ) {
     val colors = yapColors
+    val touch = touchInput()
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
-    var menuAt by remember { mutableStateOf<IntOffset?>(null) }
-    Box(modifier.fillMaxWidth()) {
+    val items = listOf(
+        ContextMenuItem(
+            FontAwesomeIcons.Solid.Pen,
+            stringResource(Res.string.space_category_rename),
+            onClick = onRename,
+        ),
+    )
+    YapActionMenuArea(items = items, modifier = modifier.fillMaxWidth(), enabled = canRename) { openMenu ->
         Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(YapRadius.sm)).hoverable(interaction)
+            Modifier.fillMaxWidth().yapTouchTarget().clip(RoundedCornerShape(YapRadius.sm)).hoverable(interaction)
                 .clickable(interactionSource = interaction, indication = null) { onToggle() }
-                .onSecondaryPress {
-                    if (canRename) menuAt = IntOffset(it.x.toInt(), it.y.toInt())
-                    canRename
-                }
                 .padding(start = ROOM_INDENT, top = 14.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SectionLabel(name, folded, Modifier.weight(1f))
-            if (canRename && hovered) {
+            if (canRename && (hovered || touch)) {
                 YapIconButton(
                     FontAwesomeIcons.Solid.EllipsisH,
                     stringResource(Res.string.space_category_options),
-                    { menuAt = IntOffset(0, 0) },
+                    openMenu,
                     size = 12.dp,
                     tint = colors.textMuted,
                     padding = 4.dp,
                 )
             }
-        }
-        menuAt?.let { at ->
-            YapContextMenu(
-                offset = at,
-                items = listOf(
-                    ContextMenuItem(
-                        FontAwesomeIcons.Solid.Pen,
-                        stringResource(Res.string.space_category_rename),
-                        onClick = onRename,
-                    ),
-                ),
-                onDismiss = { menuAt = null },
-            )
         }
     }
 }
@@ -466,7 +458,7 @@ private fun CategoryHeader(
 @Composable
 private fun SectionHeader(label: String, folded: Boolean, onToggle: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(YapRadius.sm)).clickable { onToggle() }
+        Modifier.fillMaxWidth().yapTouchTarget().clip(RoundedCornerShape(YapRadius.sm)).clickable { onToggle() }
             .padding(start = ROOM_INDENT, top = 14.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -508,31 +500,74 @@ private fun SpaceRoomRow(
     spaceArchived: Boolean,
     actions: SpacePaneActions,
     onMoveToCategory: () -> Unit,
+    onMoveUp: (() -> Unit)? = null,
+    onMoveDown: (() -> Unit)? = null,
+    moveEnabled: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val colors = yapColors
+    val touch = touchInput()
     val roomId = item.details.roomId
     val interaction = remember { MutableInteractionSource() }
     val hovered by interaction.collectIsHoveredAsState()
-    var menuAt by remember { mutableStateOf<IntOffset?>(null) }
     val bg = when {
         selected -> colors.modActive
         hovered -> colors.modHover
         else -> Color.Transparent
     }
     val voice = item.details.type == RoomType.VOICE_CHANNEL
-    Box(modifier.fillMaxWidth()) {
+    val moveItems = moveUpDownItems(onMoveUp, onMoveDown, enabled = moveEnabled)
+    val menuItems = buildList {
+        if (moveItems.isNotEmpty()) {
+            addAll(moveItems)
+            add(null)
+        }
+        add(
+            ContextMenuItem(
+                if (item.muted) FontAwesomeIcons.Solid.Bell else FontAwesomeIcons.Solid.VolumeMute,
+                stringResource(if (item.muted) Res.string.space_room_unmute else Res.string.space_room_mute),
+                onClick = { actions.onToggleMuted(roomId) },
+            ),
+        )
+        add(
+            ContextMenuItem(
+                if (item.hidden) FontAwesomeIcons.Solid.Eye else FontAwesomeIcons.Solid.EyeSlash,
+                stringResource(if (item.hidden) Res.string.space_room_unhide else Res.string.space_room_hide),
+                onClick = { actions.onToggleHidden(roomId) },
+            ),
+        )
+        if (canEdit) {
+            add(null)
+            add(
+                ContextMenuItem(
+                    FontAwesomeIcons.Solid.FolderOpen,
+                    stringResource(Res.string.space_room_move_category),
+                    onClick = onMoveToCategory,
+                ),
+            )
+            if (!spaceArchived) {
+                val archived = item.details.archived
+                add(
+                    ContextMenuItem(
+                        if (archived) FontAwesomeIcons.Solid.BoxOpen else FontAwesomeIcons.Solid.Archive,
+                        stringResource(
+                            if (archived) Res.string.space_room_unarchive else Res.string.space_room_archive,
+                        ),
+                        onClick = { actions.onSetArchived(roomId, !archived) },
+                    ),
+                )
+            }
+        }
+    }
+    YapActionMenuArea(items = menuItems, modifier = modifier.fillMaxWidth()) { openMenu ->
         Row(
             Modifier.fillMaxWidth()
+                .yapTouchTarget()
                 .clip(RoundedCornerShape(YapRadius.sm))
                 .background(bg)
                 .hoverable(interaction)
                 .clickable(interactionSource = interaction, indication = null, enabled = item.openable) {
                     actions.onSelect(roomId)
-                }
-                .onSecondaryPress {
-                    menuAt = IntOffset(it.x.toInt(), it.y.toInt())
-                    true
                 }
                 .padding(start = ROOM_INDENT, end = 4.dp, top = 5.dp, bottom = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -568,7 +603,7 @@ private fun SpaceRoomRow(
                     FontAwesomeIcons.Solid.VolumeMute,
                     null,
                     Modifier.padding(horizontal = 4.dp).size(10.dp),
-                    colors.iconMuted
+                    colors.iconMuted,
                 )
             }
             if (voice && liveCall) {
@@ -587,60 +622,16 @@ private fun SpaceRoomRow(
                     )
                 }
             }
-            if (hovered || selected) {
+            if (hovered || selected || touch) {
                 YapIconButton(
                     FontAwesomeIcons.Solid.EllipsisH,
                     stringResource(Res.string.desc_room_menu),
-                    { menuAt = IntOffset(0, 0) },
+                    openMenu,
                     size = 12.dp,
                     tint = colors.textMuted,
                     padding = 4.dp,
                 )
             }
-        }
-        menuAt?.let { at ->
-            YapContextMenu(
-                offset = at,
-                items = buildList {
-                    add(
-                        ContextMenuItem(
-                            if (item.muted) FontAwesomeIcons.Solid.Bell else FontAwesomeIcons.Solid.VolumeMute,
-                            stringResource(if (item.muted) Res.string.space_room_unmute else Res.string.space_room_mute),
-                            onClick = { actions.onToggleMuted(roomId) },
-                        ),
-                    )
-                    add(
-                        ContextMenuItem(
-                            if (item.hidden) FontAwesomeIcons.Solid.Eye else FontAwesomeIcons.Solid.EyeSlash,
-                            stringResource(if (item.hidden) Res.string.space_room_unhide else Res.string.space_room_hide),
-                            onClick = { actions.onToggleHidden(roomId) },
-                        ),
-                    )
-                    if (canEdit) {
-                        add(null)
-                        add(
-                            ContextMenuItem(
-                                FontAwesomeIcons.Solid.FolderOpen,
-                                stringResource(Res.string.space_room_move_category),
-                                onClick = onMoveToCategory,
-                            ),
-                        )
-                        if (!spaceArchived) {
-                            val archived = item.details.archived
-                            add(
-                                ContextMenuItem(
-                                    if (archived) FontAwesomeIcons.Solid.BoxOpen else FontAwesomeIcons.Solid.Archive,
-                                    stringResource(
-                                        if (archived) Res.string.space_room_unarchive else Res.string.space_room_archive,
-                                    ),
-                                    onClick = { actions.onSetArchived(roomId, !archived) },
-                                ),
-                            )
-                        }
-                    }
-                },
-                onDismiss = { menuAt = null },
-            )
         }
     }
 }

@@ -1,9 +1,9 @@
 # Mobile — follow-ups after the spaces merge
 
-Status: written 2026-12-16, after master (spaces) was merged into `mobile` (84b98651). This lists what is still open
-on the mobile side: the checks the merge has not had, the review's cleanups, the spaces features that do not work on a
-phone yet, notifications that need push, and the decisions taken for them. `plan.md` and `android-finish.md` stay the
-plans of record for their phases; this file holds what came after them.
+Status: written 2026-12-16, after master (spaces) was merged into `mobile` (84b98651); updated 2026-12-18 with §2
+cleanup and §3 spaces phone gaps implemented, and the decisions carried out. §1's emulator walkthrough remains to be
+done on a device; §4 (push) still needs its design. `plan.md` and `android-finish.md` stay the plans of record for
+their phases; this file holds what came after them.
 
 Order of work (owner, 2026-12-16): **1** test the merge in an emulator, **2** the review cleanup, **3** the phone
 gaps of spaces. Push (§4) needs its design first.
@@ -31,38 +31,38 @@ it is to be done, the low items included. Its line numbers are from before the m
 
 | Id | What                                                                                                   | State / note                                                                     |
 |----|--------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------|
-| M1 | One Android `FileSource` open/size helper in `composeApp` (`LocalFiles.android`, `SourceBytes`)        | open                                                                             |
-| M2 | `ChatHeader` actions defined once, drawn by the full and the Compact header                            | open; the merge added leave as nullable to both copies (no leave inside a space) |
-| M3 | One owner for Android call audio                                                                       | open; decided (§5)                                                               |
-| L1 | A JVM `readHeader` helper for `ImageSize.jvm` / `VideoShape.jvm`                                       | open                                                                             |
-| L2 | One Android notifications helper (channels, launch intents, ids) for messages, calls and `NodeService` | open                                                                             |
-| L3 | The notification permission through `PermissionRequests` instead of `MainActivity`'s own launcher      | open                                                                             |
-| L4 | One action-menu helper (popup on a pointer, sheet on touch) and one touch long-press modifier          | open; it also gives `SpacePane` its long-press (§3)                              |
-| L5 | Composer sizes from `touchInput()` against the responsive standard                                     | open; decided (§5)                                                               |
-| L6 | `ConfigFileWatcher.None` instead of two anonymous no-op watchers                                       | open                                                                             |
-| L7 | Desktop calls collect `Media.devices` for the phone-only output control                                | open                                                                             |
-| L8 | `VoicePane`'s early `return` before the video section becomes a wrapped section                        | open                                                                             |
+| M1 | One Android `FileSource` open/size helper in `composeApp` (`LocalFiles.android`, `ReadHeader.android`)   | done 2026-12-18: `FileSources.android.kt` (`openDescriptor`, `openInput`, `descriptorSize`, `fileUri`) |
+| M2 | `ChatHeader` actions defined once, drawn by the full and the Compact header                            | done 2026-12-18: `ChatHeaderAction(s)` in `ChatHeader.kt`                        |
+| M3 | One owner for Android call audio                                                                       | done 2026-12-18: mode/focus/proximity in `AndroidMediaNative`; `AndroidCallSink` keeps ringing + Telecom/active state |
+| L1 | A JVM `readHeader` helper for `ImageSize.jvm` / `VideoShape.jvm`                                       | done 2026-12-18: `ReadHeader.jvm.kt`                                             |
+| L2 | One Android notifications helper (channels, launch intents, ids) for messages, calls and `NodeService` | done 2026-12-18: `AndroidNotifications.kt`                                       |
+| L3 | The notification permission through `PermissionRequests` instead of `MainActivity`'s own launcher      | done 2026-12-18: `PermissionRequests.request`; MainActivity chains the battery exemption |
+| L4 | One action-menu helper (popup on a pointer, sheet on touch) and one touch long-press modifier          | done 2026-12-18: `YapActionMenuArea` + `components/SecondaryClick.kt`             |
+| L5 | Composer sizes from `touchInput()` against the responsive standard                                     | done 2026-12-18: `Modifier.yapTouchTarget()` in `Yap*` controls; responsive standard updated |
+| L6 | `ConfigFileWatcher.None` instead of two anonymous no-op watchers                                       | done 2026-12-18: `ConfigFileWatcher.NoOp`                                         |
+| L7 | Desktop calls collect `Media.devices` for the phone-only output control                                | done 2026-12-18: `Capabilities.callOutputRoutes`; nullable `outputControl`       |
+| L8 | `VoicePane`'s early `return` before the video section becomes a wrapped section                        | done 2026-12-18: wrapped section                                                   |
 
 Also noted in the review: `SettingsModal`'s "touch-sized rows" comment means Compact rows.
 
 ## 3. Spaces on a phone
 
-The merge made spaces usable on Compact (dialogs, settings-like panels, the drawer). What it did not do:
+Status after 2026-12-18:
 
-- **`SpacePane` has no touch path.** A room's and a category's menu is a right-click (`onSecondaryPress`), and
-  reordering is a `detectDragGestures` drag that on touch competes with scrolling the list (unchecked). Needs a long-press sheet with the
-  same `ContextMenuItem`s (after L4), and a reorder that touch can do (move up/down entries in the sheet, or a drag
-  handle).
-- **Space order and folders are desktop-only.** The drawer lists the spaces flat in rail order; making folders and
-  reordering need the rail's drag. Decide whether the phone gets them (a reorder mode in the drawer) or keeps the
-  desktop as the place to arrange them.
-- **A category's rename button shows on hover** (`SpacePane`): on touch it needs to be always shown or in the sheet.
-- **The inbox count is not on the bottom navigation bar's Inbox**, only on the drawer's entry.
-- **The profile card** (`ProfileCard` / `UserProfileModal`, 440 dp on `ScrimOverlay` + `YapDialogCard`) is not
-  checked on a narrow screen; on Compact it should likely be a sheet, as members are.
-- **`ReadOnlyNotice`** styling on Compact (padding next to the system bar) is not checked.
-- **Medium width with touch** (a tablet in portrait): the rail is the desktop rail, with the same hover and drag
-  interactions as above.
+- **`SpacePane` touch path:** done. A room/category long-press opens the action sheet with the same items as the
+  right-click popup; an admin's room sheet has Move up / Move down (computed from the visible rows), pointer drag
+  remains on wider/pointer only, an always-visible ellipsis on touch opens the same menu, and the space header's
+  Leave and category Rename open sheets. `FolderMenuHost` has the long-press sheet on touch rails.
+- **Space order and folders:** the Compact drawer renders rail spaces and folders (expand/collapse); long-press sheets
+  move spaces/folders up and down among siblings. Creating folders, moving spaces between folders and folder styling
+  stay on the desktop/rail; folder styling is pointer-only because touch rail long press is the reorder drag.
+- **Category rename:** in the long-press sheet and the hover button is shown on touch.
+- **Inbox count:** shown on the Compact bottom navigation Inbox tab (`YapCountBadge`, capped at 99+).
+- **Profile card:** opens as `YapBottomSheet` on Compact (`ProfileModalFrame`), card elsewhere.
+- **`ReadOnlyNotice`:** unchanged; seen at the bottom of a Compact read-only room in the 2026-12-18 emulator smoke check, full edge-spacing walkthrough remains in §1.
+- **Medium width with touch:** `Modifier.yapTouchTarget()` gives 48 dp targets to the `Yap*` controls and the
+  screen-level search pill, space header profile row and folder colour swatches; the rail uses long-press drag on
+  touch; checked on the tablet AVD (pending §1 walkthrough).
 
 ## 4. Notifications need push
 
@@ -106,7 +106,7 @@ only what is outside audio: ringing and the node service's microphone type. The 
 The mode must be set before the microphone opens (the phone's echo canceller depends on it), so the hook is the
 first microphone or playout start, not playout alone; check on a real phone. `setPlayoutDevice`'s `active` stays in
 the contract (the desktop needs it to restart playout); on Android it is documented as unused because routing follows
-the playout callbacks. Telecom (`android-finish.md` Phase G) would take mode and focus over later, in the same place.
+the playout callbacks. **Implemented 2026-12-18** (M3); Telecom (Phase G) keeps its audio calls outside this owner.
 
 ### L5 — sizes: by input or by width
 

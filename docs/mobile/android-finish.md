@@ -1,6 +1,6 @@
 # Android — finishing plan
 
-Status: planned 2026-12-14, after phases 1–9 of [`plan.md`](plan.md); Phases A and B done 2026-12-14. This plan
+Status: planned 2026-12-14, after phases 1–9 of [`plan.md`](plan.md); Phases A–G done (A/B 2026-12-14, C–G 2026-12-18). This plan
 takes the Android app from
 "phases 1–9 done, with gaps" to a first tagged release. It covers what those phases left over: the two WebRTC
 recovery gaps their soak found, the small fixes they backlogged, QR invites, an optional call integration, the
@@ -18,11 +18,11 @@ Session-start prompt (paste it, with X filled in):
 |-------|---------------------------------------------------------|----------------------------------------|---------------------------------|---------|
 | A     | WebRTC: an unanswered offer fails its session           | Claude; emulator + desktop             | ½–1 day                         | done 2026-12-14; `answerTimeout` 40 s; a network switch still waits on a Tor gap (Outcome) |
 | B     | WebRTC: signals name their session (peer restarts)      | Claude; emulator + desktop             | 1–2 days                        | done 2026-12-14; restarts recover in 11–72 s with no half-open link; two reinstall runs waited on Tor gaps (Outcome) |
-| C     | Small fixes: apostrophes, notification bursts, a race   | Claude; desktop + emulator             | ½ day                           | planned |
-| D     | Our own speaking ring from the microphone's level       | Claude; emulator (judged in I)         | 2–3 h                           | planned |
-| E     | The invite shown as a QR code                           | Claude; desktop + emulator             | ½–1 day                         | planned |
-| F     | Scanning an invite QR on Android                        | Claude; emulator (final check in I)    | 1 day                           | planned |
-| G     | Android's call integration (Telecom), optional          | Claude; emulator                       | 1–2 days                        | planned |
+| C     | Small fixes: apostrophes, notification bursts, a race   | Claude; desktop + emulator             | ½ day                           | done 2026-12-18 (Outcome) |
+| D     | Our own speaking ring from the microphone's level       | Claude; emulator (judged in I)         | 2–3 h                           | done 2026-12-18 (Outcome; host-audio judgment in I) |
+| E     | The invite shown as a QR code                           | Claude; desktop + emulator             | ½–1 day                         | done 2026-12-18 (Outcome) |
+| F     | Scanning an invite QR on Android                        | Claude; emulator (final check in I)    | 1 day                           | done 2026-12-18 (code/build; camera check in I) |
+| G     | Android's call integration (Telecom), optional          | Claude; emulator                       | 1–2 days                        | done 2026-12-18 (code/build; exits in I) |
 | H     | The release key and a CI release build                  | **Owner**, guided; GitHub              | 30 min of the owner's           | planned |
 | I     | Real-phone session: calls, soak, QR                     | **Owner** + Claude; a real phone       | 2–3 h of the owner's + a day    | planned |
 | J     | Battery measurement                                     | **Owner** + Claude; a real phone       | 2 × 20 min of the owner's + 1–2 nights | planned |
@@ -379,6 +379,23 @@ phone's node is stopped, then a forced sync (`adb shell cmd jobscheduler run -f 
 **Docs.** `frontend/resources.md` (the check now refuses `\'`, via `/maister:standards-update`); the roadmap's
 `\'` debt item closed; `docs/gui/05-settings.md` or `10-windows.md` where they describe how notifications alert.
 
+**Outcome (2026-12-18).**
+
+- **Apostrophes and quotes.** All 50 values carrying `\'` across the five `composeResources/values` files write a
+  plain `'`; `checkComposeStringValues` now refuses `\'` and `\"` and checks `<string>`, named `<item>` and
+  `<plurals><item quantity>` values (a plural key is reported as `name[quantity]`). `search_none_body` lost its
+  `\"`; `.maister/docs/standards/frontend/resources.md` and `INDEX.md` record the rule.
+- **Notification burst.** `MessageNotifier` keeps one last-notified time per room: the first message alerts and
+  messages within 2 s update silently; the window is measured from the emulator's 2026-12-18 log (72
+  `MESSAGE_INGESTED` events: synced clusters of 12, 25 and 32 messages had intra-burst gaps up to 0.686 s, while the
+  next separate send came 5.38 s later; later gaps were 17, 26, 41 and 120 s), leaving ~3x headroom over the slowest
+  synced message. `NotificationRaising` takes `alert`; desktop libnotify replacement maps each room to a
+  `replacesId` and sends the `suppress-sound` hint when silent (the AWT tray fallback has neither). Tests cover the
+  silence, the window boundary and independent rooms.
+- **Race.** `TrackingPacketOutbox.setDueForTarget` records under its lock; the other recording doubles in the same
+  fixture (`RecordingPacketDeduplicator` and both identity resolvers) were locked too. `FileJvmFixtures`' outbox
+  double has no recording lists. `./gradlew check` and the Android host tests pass.
+
 ## Phase D — Our own speaking ring from the microphone's level
 
 **Goal.** On Android our own speaking ring lights while we speak, not whenever the microphone is unmuted.
@@ -408,6 +425,19 @@ on Android); `orchestrator/runtime/call/CallServiceTypes.kt` (`AudioLevels`), `D
 
 **Docs.** The roadmap's debt item (closed, or left with "threshold to judge on a phone" until Phase I);
 `docs/av/design.md` §8.3 if it describes the ring.
+
+**Outcome (2026-12-18).**
+
+- `CallController` takes whether the platform has a native voice detector (`Capabilities.voiceDetection`, passed from
+  `MainShell`). With one, the self ring follows `AudioLevels.selfSpeaking` as before; without one (Android), the same
+  `SpeakingDetector` used for peers runs over `levels.self`, with the same threshold and hold, gated by
+  unmuted-and-transmitting. The detector is cleared while not transmitting so an old loud level cannot leak across a
+  brief mute.
+- `levels.self` is read by `CallMediaRouter.readLevels` from the outgoing audio track's `audioLevel` in the WebRTC
+  statistics, so it is the level of the track being sent rather than raw input; the device-side judgment stays for
+  Phase I. Tests cover quiet, loud/hold and the native-detector path in `CallControllerTest`.
+- The emulator run used `-no-audio` (host audio is a Phase I check); `./gradlew check` and the Android host tests
+  pass. `CallController`/`SpeakingDetector` comments no longer describe the ring as the native detector alone.
 
 ## Phase E — The invite shown as a QR code
 
@@ -443,6 +473,16 @@ test.
 
 **Docs.** `docs/gui/08-feature-readiness.md` (the invite QR); `docs/gui-api.md` if it says the QR is to come;
 `.maister/docs/project/tech-stack.md` if a dependency is added.
+
+**Outcome (2026-12-18).**
+
+- The QR encodes the same base64 text the overlay shows and copies (one code, two ways to carry it); a 300-byte
+  invite sample is 400 base64 characters and encodes at error correction M. **Generator:** `io.github.g0dkar:qrcode-kotlin`
+  4.5.0 (MIT, commonMain plus all targets here, no transitive dependencies) rather than porting Nayuki's generator:
+  it is smaller to maintain and has no JVM-only classes. `InviteQr` draws the modules with a four-module quiet zone
+  on white in a 280 dp slot (crisp whole-pixel cells); `invite_qr_soon` and the `SoonChip` placeholder are gone.
+- `InviteQrTest` builds the module bitmap and decodes it with ZXing core to the invite text. Docs: `04-screens.md`
+  (280 dp), `08-feature-readiness.md`, `tech-stack.md`.
 
 ## Phase F — Scanning an invite QR on Android
 
@@ -481,6 +521,21 @@ release build.
 **Docs.** plan.md Phase 7's QR note (done, pointer here); `docs/gui/08-feature-readiness.md`; tech-stack (CameraX,
 ZXing).
 
+**Outcome (2026-12-18).**
+
+- `gui/platform/QrScanner.kt` exposes `scanQr(): QrScanner?`, null on the desktop and iOS; the Sponsor dialog shows a
+  Scan button only when it is present. Android checks `FEATURE_CAMERA_ANY`, asks for `CAMERA` through the same
+  `PermissionRequests` bridge as the microphone (a denial is a toast and paste still works), then starts
+  `QrScanActivity` through the process-level `QrScanRequests` bridge.
+- The full-screen scanner uses CameraX 1.5.3 (preview + `ImageAnalysis` on the back camera) and ZXing core 3.5.3 for
+  decoding, both Apache-2.0 with no Play Services; `QrCodeAnalyzer` feeds the Y plane to `QrCodeDecoder.decodeQr`,
+  the same function the `androidHostTest` decodes a generated invite bitmap with. A scanned code fills the dialog's
+  field and goes through `SponsorController.codeChanged` like a paste. The manifest declares `CAMERA` as an optional
+  feature and the scanner activity survives configuration changes; the release `assembleRelease` build passes R8
+  (APKs built for arm64-v8a, x86_64 and universal, unsigned locally).
+- Camera content on the emulator/real phone is judged in Phase I (the emulator's virtual scene can be supplied an
+  image); `./gradlew check`, `:composeApp:testAndroidHostTest` and `:androidApp:assembleRelease` pass.
+
 ## Phase G — Android's call integration (Telecom), optional
 
 **Goal.** Calls go through Android's Telecom framework as a self-managed calling app. The system's incoming-call
@@ -492,8 +547,8 @@ on hold.
 
 **Depends on.** Owner decision 2.
 
-**Read first.** plan.md Phase 8 (Telecom deferred, the call notification, `AndroidCallSink`, the call audio mode
-and focus, `NodeService`'s `microphone` type), `gui/session/{CallSink,AndroidCallSink}.kt`,
+**Read first.** plan.md Phase 8 (Telecom deferred in Phase 8 and added here, the call notification,
+`AndroidCallSink`, the call audio mode and focus, `NodeService`'s `microphone` type), `gui/session/{CallSink,AndroidCallSink}.kt`,
 `gui/state/{CallController,CallNotifier}.kt`, `CallDeclineReceiver.kt`, the manifest. Standards:
 `frontend/state.md`, `architecture/composition-root.md`, `global/minimal-implementation.md`.
 
@@ -504,8 +559,8 @@ and focus, `NodeService`'s `microphone` type), `gui/session/{CallSink,AndroidCal
    (`MANAGE_OWN_CALLS`). Record why.
 2. `AndroidCallSink` adds the ringing call to Telecom and keeps the full-screen notification as Telecom's UI, as
    the framework requires of self-managed apps. Answer, decline, hold and end from the system map to the call
-   service's existing operations. Audio routing moves to Telecom's endpoints where the library owns them. Keep one
-   owner of the audio mode, so the Phase 8 code doesn't fight Telecom.
+   service's existing operations. Audio mode, focus and routing stay in `AndroidMediaNative` (M3), the single audio
+   owner; Telecom endpoints must not create a second one.
 3. A cellular call during ours: ours holds (the microphone off, sound muted) and resumes after.
 
 **Exit.** On a locked emulator an incoming call shows the system's call screen and answers; a cellular call puts
@@ -514,6 +569,27 @@ ours on hold and back; the Phase 8 checks still pass.
 **Verify.** `./gradlew check`; `:composeApp:testAndroidHostTest`; two-node calls on `yapyap_phone`.
 
 **Docs.** `docs/av/design.md` §13; plan.md Phase 8's Telecom note; roadmap's future considerations.
+
+**Outcome (2026-12-18).**
+
+- **Choice:** a hand-written self-managed `ConnectionService`/`PhoneAccount` (`YapTelecomService` + `AndroidTelecom`)
+  over androidx `core-telecom`: only the standard `TelecomManager`/`Connection` APIs are needed, no new Jetpack
+  artifact or coroutine call-session runtime, and the ringing UI stays ours. `MANAGE_OWN_CALLS` and the
+  `BIND_TELECOM_CONNECTION_SERVICE`-guarded service are in the manifest.
+- `AndroidCallSink` still owns the ringing notification (the full-screen incoming-call UI a self-managed app
+  provides) and hands the ringing/active call to `AndroidTelecom`; `YapTelecomService` maps Telecom's answer,
+  reject, disconnect, hold and unhold to the session's answer/decline/leave and to muting/deafening while held
+  (restoring the previous flags). The connection carries the room title as its caller display name and advertises
+  hold/unhold only. `AndroidMediaNative` stays the single owner of the call audio mode, focus, routing and proximity
+  lock (M3); this deliberately deviates from step 2's "audio routing moves to Telecom endpoints", since Telecom's
+  self-managed callbacks must not create a second audio owner. All `AndroidTelecom` state and every
+  `TelecomManager`/`Connection` call are confined to the main looper; hold/unhold requests are consumed one at a time
+  in order; a pending incoming call is correlated with its room id so a cancelled or answered ring cannot create a
+  stale connection. `CAPABILITY_SELF_MANAGED` draws a deprecation warning on newer compile targets, but self-managed
+  accounts still require it.
+- **Not yet verified on hardware:** the locked-emulator call screen, a cellular call holding ours (`gsm call`) and
+  headset/car controls need a two-node emulator call and are included in Phase I's real-phone session; the build,
+  `./gradlew check`, Android host tests and release R8 build pass.
 
 ## Phase H — The release key and a CI release build
 

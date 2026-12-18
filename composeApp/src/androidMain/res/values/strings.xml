@@ -11,4 +11,9 @@
     <string name="call_ringing_title">%1$s is calling</string>
     <string name="call_ringing_text">Call in %1$s</string>
     <string name="node_call_title">In a call</string>
+    <string name="telecom_account_label">YapYap</string>
+    <string name="telecom_account_description">Calls in YapYap rooms</string>
+    <string name="qr_scan_cancel">Cancel</string>
+    <string name="qr_scan_failed">Couldn\'t open the camera</string>
+    <string name="qr_scan_hint">Hold the invite QR code steady in view</string>
 </resources>

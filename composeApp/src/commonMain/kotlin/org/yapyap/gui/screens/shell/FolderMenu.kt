@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -17,6 +18,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
@@ -24,7 +26,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import compose.icons.FontAwesomeIcons
@@ -37,7 +38,11 @@ import org.yapyap.gui.components.FloatingSurface
 import org.yapyap.gui.components.YapContextMenu
 import org.yapyap.gui.components.YapTextField
 import org.yapyap.gui.components.onEnterConfirm
+import org.yapyap.gui.components.onSecondaryPress
 import org.yapyap.gui.components.popupProperties
+import org.yapyap.gui.components.yapTouchTarget
+import org.yapyap.gui.platform.touchInput
+import androidx.compose.ui.unit.IntOffset
 import org.yapyap.gui.prefs.SpaceRailEntry
 import org.yapyap.gui.state.SpaceRoles
 import org.yapyap.gui.theme.yapColors
@@ -51,8 +56,9 @@ private val SWATCH_SIZE = 20.dp
 private val RENAME_FIELD_WIDTH = 220.dp
 
 /**
- * A right-click target for [folder]: its [content] in a box that opens a menu with a colour from the role palette and
- * Rename; the renamed folder and the colour go to [onStyle] (name, colour). A blank name clears the folder's name.
+ * A right-click target for [folder]: its [content] in a box that opens a popup with a colour from the role palette
+ * and Rename; the renamed folder and the colour go to [onStyle] (name, colour). A blank name clears the folder's
+ * name. Touch rails use their long press for reordering, so folder styling stays pointer-only.
  */
 @Composable
 fun FolderMenuHost(
@@ -63,36 +69,45 @@ fun FolderMenuHost(
 ) {
     var menuAt by remember { mutableStateOf<IntOffset?>(null) }
     var renaming by remember { mutableStateOf(false) }
+    val touch = touchInput()
     Box(
-        modifier.onSecondaryPress { position ->
-            menuAt = IntOffset(position.x.toInt(), position.y.toInt())
-            true
-        },
-        content = content,
-    )
-    menuAt?.let { at ->
-        YapContextMenu(
-            offset = at,
-            items = listOfNotNull(
-                ContextMenuItem(
-                    FontAwesomeIcons.Solid.Pen,
-                    stringResource(Res.string.space_folder_rename),
-                    onClick = { renaming = true },
-                ),
-                if (folder.colour == null) null else ContextMenuItem(
-                    FontAwesomeIcons.Solid.Undo,
-                    stringResource(Res.string.space_folder_colour_default),
-                    onClick = { onStyle(folder.name, null) },
-                ),
-            ),
-            onDismiss = { menuAt = null },
-            header = {
-                ColourSwatches(folder.colour) { colour ->
-                    menuAt = null
-                    onStyle(folder.name, colour)
+        modifier.then(
+            if (touch) {
+                Modifier
+            } else {
+                Modifier.onSecondaryPress { position ->
+                    menuAt = IntOffset(position.x.toInt(), position.y.toInt())
+                    true
                 }
             },
-        )
+        ),
+        content = content,
+    )
+    if (!touch) {
+        menuAt?.let { at ->
+            YapContextMenu(
+                offset = at,
+                items = listOfNotNull(
+                    ContextMenuItem(
+                        FontAwesomeIcons.Solid.Pen,
+                        stringResource(Res.string.space_folder_rename),
+                        onClick = { renaming = true },
+                    ),
+                    if (folder.colour == null) null else ContextMenuItem(
+                        FontAwesomeIcons.Solid.Undo,
+                        stringResource(Res.string.space_folder_colour_default),
+                        onClick = { onStyle(folder.name, null) },
+                    ),
+                ),
+                onDismiss = { menuAt = null },
+                header = {
+                    ColourSwatches(folder.colour) { colour ->
+                        menuAt = null
+                        onStyle(folder.name, colour)
+                    }
+                },
+            )
+        }
     }
     if (renaming) {
         RenameFolderPopup(
@@ -106,20 +121,30 @@ fun FolderMenuHost(
     }
 }
 
-/** The role palette as a row of round swatches; [selected] is ringed. */
+/** The role palette as round swatches ([selected] is ringed); touch uses two rows of 48 dp targets. */
 @Composable
 private fun ColourSwatches(selected: String?, onPick: (String) -> Unit) {
     val colors = yapColors
-    Row(Modifier.padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        SpaceRoles.PALETTE.forEach { hex ->
-            val colour = SpaceRoles.parseColour(hex) ?: return@forEach
-            val label = stringResource(Res.string.space_folder_colour_option, hex)
-            Box(
-                Modifier.size(SWATCH_SIZE).clip(CircleShape).background(colour)
-                    .then(if (hex == selected) Modifier.border(2.dp, colors.textStrong, CircleShape) else Modifier)
-                    .semantics { contentDescription = label }
-                    .clickable(role = Role.Button) { onPick(hex) },
-            )
+    val rows = if (touchInput()) SpaceRoles.PALETTE.chunked(5) else listOf(SpaceRoles.PALETTE)
+    Column(Modifier.padding(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        rows.forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                row.forEach { hex ->
+                    val colour = SpaceRoles.parseColour(hex) ?: return@forEach
+                    val label = stringResource(Res.string.space_folder_colour_option, hex)
+                    Box(
+                        Modifier.yapTouchTarget()
+                            .semantics { contentDescription = label }
+                            .clickable(role = Role.Button) { onPick(hex) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            Modifier.size(SWATCH_SIZE).clip(CircleShape).background(colour)
+                                .then(if (hex == selected) Modifier.border(2.dp, colors.textStrong, CircleShape) else Modifier),
+                        )
+                    }
+                }
+            }
         }
     }
 }

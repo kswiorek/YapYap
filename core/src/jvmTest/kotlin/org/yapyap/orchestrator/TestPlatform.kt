@@ -2,8 +2,6 @@ package org.yapyap.orchestrator
 
 import app.cash.sqldelight.db.SqlDriver
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.io.files.Path
 import org.yapyap.config.ConfigFileWatcher
 import org.yapyap.crypto.store.KeyringSessionFactory
@@ -38,9 +36,7 @@ internal class TestPlatform(
 
     override fun logger(logDirectory: Path): AppLogger = NoopAppLogger
 
-    override fun configFileWatcher(userSettingsFile: Path): ConfigFileWatcher = object : ConfigFileWatcher {
-        override fun changes(): Flow<Unit> = emptyFlow()
-    }
+    override fun configFileWatcher(userSettingsFile: Path): ConfigFileWatcher = ConfigFileWatcher.NoOp
 
     override fun fileAccess(): FileAccess = NioFileAccess()
 }

@@ -1,8 +1,6 @@
 package org.yapyap.wiring
 
 import android.content.Context
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.io.files.Path
 import org.yapyap.config.ConfigFileWatcher
 import org.yapyap.crypto.AndroidKeystoreKeyringSessionFactory
@@ -64,9 +62,7 @@ internal class AndroidPlatform(
     override fun logger(logDirectory: Path): AppLogger = FileAppLogger(logDirectory, console = ::logcat)
 
     // Nobody edits the settings file by hand on a phone; the GUI's changes apply without a watcher.
-    override fun configFileWatcher(userSettingsFile: Path): ConfigFileWatcher = object : ConfigFileWatcher {
-        override fun changes(): Flow<Unit> = emptyFlow()
-    }
+    override fun configFileWatcher(userSettingsFile: Path): ConfigFileWatcher = ConfigFileWatcher.NoOp
 
     override fun fileAccess(): FileAccess = AndroidFileAccess(context.contentResolver)
 }

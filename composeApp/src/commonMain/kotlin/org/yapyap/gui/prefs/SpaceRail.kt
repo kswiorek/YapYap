@@ -118,6 +118,41 @@ data class SpaceRail(val entries: List<SpaceRailEntry> = emptyList()) {
         return SpaceRail(without.entries.mapIndexed { i, entry -> if (i == at) stacked else entry }).normalized()
     }
 
+    /** Moves [key] one place earlier among its siblings; unchanged at the top. */
+    fun moveSpaceUp(key: String): SpaceRail {
+        val folderId = containerOf(key)
+        if (folderId == null) {
+            val index = entries.indexOfFirst { it is SpaceRailEntry.Space && it.key == key }
+            return if (index <= 0) this else moveSpace(key, RailSlot(null, index - 1))
+        }
+        val index = folder(folderId)?.spaces?.indexOf(key) ?: -1
+        return if (index <= 0) this else moveSpace(key, RailSlot(folderId, index - 1))
+    }
+
+    /** Moves [key] one place later among its siblings; unchanged at the end. */
+    fun moveSpaceDown(key: String): SpaceRail {
+        val folderId = containerOf(key)
+        if (folderId == null) {
+            val index = entries.indexOfFirst { it is SpaceRailEntry.Space && it.key == key }
+            return if (index < 0 || index >= entries.lastIndex) this else moveSpace(key, RailSlot(null, index + 2))
+        }
+        val spaces = folder(folderId)?.spaces ?: return this
+        val index = spaces.indexOf(key)
+        return if (index < 0 || index >= spaces.lastIndex) this else moveSpace(key, RailSlot(folderId, index + 2))
+    }
+
+    /** Moves folder [id] one place earlier among the top-level entries. */
+    fun moveFolderUp(id: String): SpaceRail {
+        val index = entries.indexOfFirst { it is SpaceRailEntry.Folder && it.id == id }
+        return if (index <= 0) this else moveFolder(id, index - 1)
+    }
+
+    /** Moves folder [id] one place later among the top-level entries. */
+    fun moveFolderDown(id: String): SpaceRail {
+        val index = entries.indexOfFirst { it is SpaceRailEntry.Folder && it.id == id }
+        return if (index < 0 || index >= entries.lastIndex) this else moveFolder(id, index + 2)
+    }
+
     /** Opens or closes the folder [id]. */
     fun toggleFolder(id: String): SpaceRail {
         val folder = folder(id) ?: return this

@@ -51,6 +51,7 @@ fun YapTextField(
         onValueChange = onValueChange,
         enabled = enabled,
         modifier = modifier
+            .yapTouchTarget()
             .clip(RoundedCornerShape(YapRadius.sm))
             .background(colors.bgApp.copy(alpha = 0.6f))
             .border(1.dp, border, RoundedCornerShape(YapRadius.sm))

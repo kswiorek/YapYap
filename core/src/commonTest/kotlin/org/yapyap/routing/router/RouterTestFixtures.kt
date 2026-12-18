@@ -1,3 +1,5 @@
+@file:OptIn(kotlinx.coroutines.InternalCoroutinesApi::class)
+
 package org.yapyap.routing.router
 
 import kotlinx.coroutines.InternalCoroutinesApi
@@ -830,14 +832,15 @@ internal class InMemoryPacketDeduplicator : PacketDeduplicator {
 }
 
 internal class RecordingPacketDeduplicator(private val delegate: PacketDeduplicator) : PacketDeduplicator {
+    private val lock = SynchronizedObject()
     val firstSeenCalls = mutableListOf<Triple<Uuid, PeerId, Instant>>()
     val firstSeenResults = mutableListOf<Boolean>()
     val markNackedCalls = mutableListOf<Triple<Uuid, PeerId, PacketNackReason>>()
 
     override suspend fun firstSeen(packetId: Uuid, sourceDeviceId: PeerId, receivedAt: Instant): Boolean {
-        firstSeenCalls.add(Triple(packetId, sourceDeviceId, receivedAt))
+        synchronized(lock) { firstSeenCalls.add(Triple(packetId, sourceDeviceId, receivedAt)) }
         val result = delegate.firstSeen(packetId, sourceDeviceId, receivedAt)
-        firstSeenResults.add(result)
+        synchronized(lock) { firstSeenResults.add(result) }
         return result
     }
 
@@ -852,7 +855,7 @@ internal class RecordingPacketDeduplicator(private val delegate: PacketDeduplica
     }
 
     override suspend fun markNacked(packetId: Uuid, sourceDeviceId: PeerId, nackReason: PacketNackReason) {
-        markNackedCalls.add(Triple(packetId, sourceDeviceId, nackReason))
+        synchronized(lock) { markNackedCalls.add(Triple(packetId, sourceDeviceId, nackReason)) }
         delegate.markNacked(packetId, sourceDeviceId, nackReason)
     }
 
@@ -873,11 +876,12 @@ internal class FakeIdentityResolverForRouter(
     private val deviceStatuses: Map<PeerId, IdentityStatus> = emptyMap(),
     private val localAccount: AccountId = AccountId("local-account"),
 ) : LocalIdentity, LocalKeys, PeerKeys, DeviceDirectory, DeviceRouteStore {
+    private val lock = SynchronizedObject()
 
     val localDeviceId: PeerId get() = localDevice.deviceId
 
     /** Every peer endpoint this directory knows right now. */
-    val knownTorEndpoints: Map<PeerId, TorEndpoint> get() = torByPeer.toMap()
+    val knownTorEndpoints: Map<PeerId, TorEndpoint> get() = synchronized(lock) { torByPeer.toMap() }
 
     override suspend fun getLocalDeviceIdentity(): DeviceIdentity = localDevice
 
@@ -915,7 +919,7 @@ internal class FakeIdentityResolverForRouter(
         throw CryptoException.MissingDeviceRecord(deviceId.id)
 
     override suspend fun resolveTorEndpointForDevice(deviceId: PeerId): TorEndpoint? =
-        torByPeer[deviceId]
+        synchronized(lock) { torByPeer[deviceId] }
 
     override suspend fun getAllPeerDevicesForAccount(accountId: AccountId): List<PeerId> =
         peersByAccount[accountId].orEmpty()
@@ -926,8 +930,10 @@ internal class FakeIdentityResolverForRouter(
         peersByAccount.entries.firstOrNull { deviceId in it.value }?.key
 
     override suspend fun upsertPeerTorEndpoint(deviceId: PeerId, torEndpoint: TorEndpoint) {
-        torUpdates.add(deviceId to torEndpoint)
-        torByPeer[deviceId] = torEndpoint
+        synchronized(lock) {
+            torUpdates.add(deviceId to torEndpoint)
+            torByPeer[deviceId] = torEndpoint
+        }
     }
 
     override suspend fun resolvePeerPreKeyBundle(deviceId: PeerId): PeerPreKeyBundle =
@@ -996,8 +1002,8 @@ internal class TrackingPacketOutbox : PacketOutbox {
                 retryClass = retryClass,
             )
             if (tag != null) enqueuedTags.add(tag)
+            enqueued.add(envelope)
         }
-        enqueued.add(envelope)
     }
 
     fun relayBackupOf(packetId: Uuid): RelayBackup? = synchronized(lock) { entries[packetId]?.relayBackup }
@@ -1009,9 +1015,9 @@ internal class TrackingPacketOutbox : PacketOutbox {
         true
     }
 
-    override suspend fun remove(packetId: Uuid): OutboxEntry? {
+    override suspend fun remove(packetId: Uuid): OutboxEntry? = synchronized(lock) {
         removeCalls.add(packetId)
-        return synchronized(lock) { entries.remove(packetId)?.toOutboxEntry() }
+        entries.remove(packetId)?.toOutboxEntry()
     }
 
     override suspend fun hasTagged(tag: OutboxTag): Boolean =
@@ -1022,8 +1028,8 @@ internal class TrackingPacketOutbox : PacketOutbox {
     fun tagOf(packetId: Uuid): OutboxTag? = synchronized(lock) { entries[packetId]?.tag }
 
     override suspend fun setDueForTarget(target: PeerId, nextRetryAt: Instant) {
-        setDueForTargetCalls.add(target to nextRetryAt)
         synchronized(lock) {
+            setDueForTargetCalls.add(target to nextRetryAt)
             for (entry in entries.values) {
                 if (entry.envelope.target == target && entry.nextRetryAt > nextRetryAt) {
                     entry.nextRetryAt = nextRetryAt
@@ -1033,8 +1039,8 @@ internal class TrackingPacketOutbox : PacketOutbox {
     }
 
     override suspend fun recordAttempt(packetId: Uuid, nextRetryAt: Instant, at: Instant) {
-        recordAttemptCalls.add(Triple(packetId, nextRetryAt, at))
         synchronized(lock) {
+            recordAttemptCalls.add(Triple(packetId, nextRetryAt, at))
             val entry = entries[packetId] ?: return
             entry.attempts += 1
             entry.nextRetryAt = nextRetryAt
@@ -1044,8 +1050,10 @@ internal class TrackingPacketOutbox : PacketOutbox {
     val deferRetryCalls = mutableListOf<Pair<Uuid, Instant>>()
 
     override suspend fun deferRetry(packetId: Uuid, nextRetryAt: Instant) {
-        deferRetryCalls.add(packetId to nextRetryAt)
-        synchronized(lock) { entries[packetId]?.nextRetryAt = nextRetryAt }
+        synchronized(lock) {
+            deferRetryCalls.add(packetId to nextRetryAt)
+            entries[packetId]?.nextRetryAt = nextRetryAt
+        }
     }
 
     override suspend fun listAllForTarget(target: PeerId): List<OutboxEntry> =
@@ -1078,9 +1086,9 @@ internal class TrackingPacketOutbox : PacketOutbox {
 
     val getByPacketIdCalls = mutableListOf<Uuid>()
 
-    override suspend fun getByPacketId(packetId: Uuid): OutboxEntry? {
+    override suspend fun getByPacketId(packetId: Uuid): OutboxEntry? = synchronized(lock) {
         getByPacketIdCalls.add(packetId)
-        return synchronized(lock) { entries[packetId]?.toOutboxEntry() }
+        entries[packetId]?.toOutboxEntry()
     }
 
     override suspend fun deleteByTag(tag: OutboxTag) {
@@ -1152,8 +1160,9 @@ internal class E2eeIdentityResolverForRouter(
     private val deviceStatuses: Map<PeerId, IdentityStatus> = emptyMap(),
     private val localAccount: AccountId = AccountId("local-account"),
 ) : LocalIdentity, LocalKeys, PeerKeys, DeviceDirectory, DeviceRouteStore {
+    private val lock = SynchronizedObject()
     /** Every peer endpoint this directory knows right now. */
-    val knownTorEndpoints: Map<PeerId, TorEndpoint> get() = torByPeer.toMap()
+    val knownTorEndpoints: Map<PeerId, TorEndpoint> get() = synchronized(lock) { torByPeer.toMap() }
 
 
     val localDeviceId: PeerId get() = local.device.deviceId
@@ -1190,7 +1199,7 @@ internal class E2eeIdentityResolverForRouter(
         peers[deviceId]?.device ?: throw CryptoException.MissingDeviceRecord(deviceId.id)
 
     override suspend fun resolveTorEndpointForDevice(deviceId: PeerId): TorEndpoint? =
-        torByPeer[deviceId]
+        synchronized(lock) { torByPeer[deviceId] }
 
     override suspend fun getAllPeerDevicesForAccount(accountId: AccountId): List<PeerId> =
         peersByAccount[accountId].orEmpty()
@@ -1201,8 +1210,10 @@ internal class E2eeIdentityResolverForRouter(
         peersByAccount.entries.firstOrNull { deviceId in it.value }?.key
 
     override suspend fun upsertPeerTorEndpoint(deviceId: PeerId, torEndpoint: TorEndpoint) {
-        torUpdates.add(deviceId to torEndpoint)
-        torByPeer[deviceId] = torEndpoint
+        synchronized(lock) {
+            torUpdates.add(deviceId to torEndpoint)
+            torByPeer[deviceId] = torEndpoint
+        }
     }
 
     override suspend fun resolvePeerPreKeyBundle(

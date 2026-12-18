@@ -3,11 +3,11 @@ package org.yapyap.gui.screens.shell
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
@@ -28,7 +28,6 @@ import compose.icons.fontawesomeicons.solid.Ban
 import compose.icons.fontawesomeicons.solid.Check
 import compose.icons.fontawesomeicons.solid.Copy
 import org.jetbrains.compose.resources.stringResource
-import org.yapyap.gui.components.SoonChip
 import org.yapyap.gui.components.WIDE_DIALOG_WIDTH
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
@@ -45,12 +44,11 @@ import yapyap.composeapp.generated.resources.invite_cancel_onboarding
 import yapyap.composeapp.generated.resources.invite_copied
 import yapyap.composeapp.generated.resources.invite_copy
 import yapyap.composeapp.generated.resources.invite_not_published
-import yapyap.composeapp.generated.resources.invite_qr_soon
 import yapyap.composeapp.generated.resources.invite_syncing
 import yapyap.composeapp.generated.resources.invite_title
 import yapyap.composeapp.generated.resources.invite_waiting
 
-private val QR_SLOT_SIZE = 240.dp
+private val QR_SLOT_SIZE = 280.dp
 
 /** The join invite of a newcomer or added device: code, progress hint, and the cancel/copy/done actions. */
 @Composable
@@ -76,21 +74,13 @@ fun PendingInviteOverlay(
             style = yapType.bodySm.copy(color = colors.textSubtle),
             modifier = Modifier.fillMaxWidth(),
         )
-        // Placeholder for the QR code of the same bytes; QR codes are scanned on white in either theme.
+        // The invite text as a QR code; QR codes are scanned on white in either theme.
         Box(
             Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp).size(QR_SLOT_SIZE)
                 .clip(RoundedCornerShape(12.dp))
                 .background(Color.White),
-            contentAlignment = Alignment.Center,
         ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                SoonChip()
-                BasicText(
-                    stringResource(Res.string.invite_qr_soon),
-                    style = yapType.bodySm.copy(color = colors.textMuted),
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-            }
+            InviteQr(inviteCode, Modifier.fillMaxSize())
         }
         when (newcomerState) {
             OnboardingState.AWAITING_INTRO -> {

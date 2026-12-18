@@ -5,9 +5,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
-import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -18,7 +16,6 @@ import org.yapyap.protocol.RoomId
 import kotlin.uuid.Uuid
 
 private const val MESSAGES_CHANNEL = "messages"
-private const val MESSAGE_NOTIFICATION_ID = 1
 
 actual fun platformNotificationSink(): NotificationSink =
     AndroidNotificationSink(checkNotNull(YapYapApplication.appContext) { "The application has not been created" })
@@ -32,11 +29,12 @@ class AndroidNotificationSink(private val context: Context) : NotificationSink {
     private val manager = NotificationManagerCompat.from(context)
 
     init {
-        manager.createNotificationChannel(
-            NotificationChannelCompat.Builder(MESSAGES_CHANNEL, NotificationManagerCompat.IMPORTANCE_HIGH)
-                .setName(context.getString(R.string.channel_messages))
-                .setDescription(context.getString(R.string.channel_messages_desc))
-                .build(),
+        AndroidNotifications.createChannel(
+            context,
+            MESSAGES_CHANNEL,
+            NotificationManagerCompat.IMPORTANCE_HIGH,
+            R.string.channel_messages,
+            R.string.channel_messages_desc,
         )
     }
 
@@ -52,7 +50,7 @@ class AndroidNotificationSink(private val context: Context) : NotificationSink {
             .setAutoCancel(true)
             .setContentIntent(RoomIntents.openIntent(context, roomId))
             .build()
-        manager.notify(roomKey(roomId), MESSAGE_NOTIFICATION_ID, notification)
+        manager.notify(roomKey(roomId), AndroidNotifications.MESSAGE_NOTIFICATION_ID, notification)
     }
 }
 
@@ -63,40 +61,18 @@ class AndroidNotificationSink(private val context: Context) : NotificationSink {
  */
 object RoomIntents {
     private const val ACTION_OPEN_ROOM = "org.yapyap.action.OPEN_ROOM"
-    private const val ROOM_URI_SCHEME = "yapyap-room"
 
     /** Opens the launcher activity on [roomId] ([open]). */
     internal fun openIntent(context: Context, roomId: RoomId): PendingIntent =
-        launcherIntent(context, ACTION_OPEN_ROOM, roomId)
-
-    /**
-     * Opens the launcher activity with [action] on [roomId]: an existing one gets it through `onNewIntent`. The room
-     * rides in the intent's data, so each room and action keeps its own pending intent.
-     */
-    internal fun launcherIntent(context: Context, action: String, roomId: RoomId): PendingIntent {
-        val launcher = checkNotNull(context.packageManager.getLaunchIntentForPackage(context.packageName)) {
-            "The app has no launcher activity"
-        }
-        val intent = Intent(action, roomUri(roomId))
-            .setComponent(launcher.component)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        return PendingIntent.getActivity(
-            context,
-            0,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-    }
-
-    internal fun roomUri(roomId: RoomId): Uri = Uri.fromParts(ROOM_URI_SCHEME, roomKey(roomId), null)
+        AndroidNotifications.launcherIntent(context, ACTION_OPEN_ROOM, roomId)
 
     /** Whether Android is replaying [intent] from recents, where its one-time grants and actions are gone. */
     internal fun isReplayed(intent: Intent): Boolean = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
 
-    /** The room an intent built by [launcherIntent] or with [roomUri] names, if it carries [action], one, and is no replay. */
+    /** The room an intent built by [AndroidNotifications.launcherIntent] or with [AndroidNotifications.roomUri] names, if it carries [action], one, and is no replay. */
     internal fun roomFrom(intent: Intent, action: String): RoomId? {
         if (intent.action != action || isReplayed(intent)) return null
-        val id = intent.data?.takeIf { it.scheme == ROOM_URI_SCHEME }?.schemeSpecificPart ?: return null
+        val id = intent.data?.takeIf { it.scheme == AndroidNotifications.ROOM_URI_SCHEME }?.schemeSpecificPart ?: return null
         return runCatching { RoomId(Uuid.parse(id)) }.getOrNull()
     }
 

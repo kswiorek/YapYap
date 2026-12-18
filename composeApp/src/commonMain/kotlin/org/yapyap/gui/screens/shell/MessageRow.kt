@@ -75,6 +75,7 @@ import org.yapyap.gui.components.YapActionList
 import org.yapyap.gui.components.YapAvatar
 import org.yapyap.gui.components.YapContextMenu
 import org.yapyap.gui.components.YapTooltip
+import org.yapyap.gui.components.onTouchLongPress
 import org.yapyap.gui.composer.EmojiPicker
 import org.yapyap.gui.composer.EmojiPickerPopup
 import org.yapyap.gui.embeds.hidePreviewsAction

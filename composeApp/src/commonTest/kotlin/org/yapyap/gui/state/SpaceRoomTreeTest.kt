@@ -323,4 +323,40 @@ class SpaceRoomTreeTest {
 
         assertTrue(SpaceRoomTree.of(space(a1)).rename("A", "A ").isEmpty())
     }
+
+    @Test
+    fun moveTargets_categoryFirstAndLast_onlyMoveWithinTheCategory() {
+        val u = Spec()
+        val a1 = Spec(category = "A")
+        val a2 = Spec(category = "A")
+        val b1 = Spec(category = "B")
+        val tree = SpaceRoomTree.of(space(u, a1, a2, b1))
+        val rows = tree.rows(folded = emptySet(), includeHidden = false)
+
+        fun targets(room: Spec) = tree.moveTargets(rows, rows.indexOfFirst { it is SpaceTreeRow.Room && it.item.details.roomId == room.id })
+
+        assertEquals(RoomMoveTargets(null, null), targets(u))
+        assertEquals(RoomMoveTargets(null, RoomSlot("A", a2.id)), targets(a1))
+        assertEquals(RoomMoveTargets(RoomSlot("A", null), null), targets(a2))
+        assertEquals(RoomMoveTargets(null, null), targets(b1))
+    }
+
+    @Test
+    fun moveTargets_skipsHiddenAndFoldedOrArchivedRooms() {
+        val a1 = Spec(category = "A")
+        val hidden = Spec(category = "A", hidden = true)
+        val a2 = Spec(category = "A")
+        val archived = Spec(category = "A", archived = true)
+        val tree = SpaceRoomTree.of(space(a1, hidden, a2, archived))
+        val visible = tree.rows(folded = emptySet(), includeHidden = false)
+        val revealed = tree.rows(folded = emptySet(), includeHidden = true)
+        val folded = tree.rows(folded = setOf("A"), includeHidden = false)
+
+        val a2Visible = visible.indexOfFirst { it is SpaceTreeRow.Room && it.item.details.roomId == a2.id }
+        assertEquals(RoomMoveTargets(RoomSlot("A", null), null), tree.moveTargets(visible, a2Visible))
+        val a2Revealed = revealed.indexOfFirst { it is SpaceTreeRow.Room && it.item.details.roomId == a2.id }
+        assertEquals(RoomMoveTargets(RoomSlot("A", a1.id), null), tree.moveTargets(revealed, a2Revealed))
+        assertEquals(RoomMoveTargets(null, null), tree.moveTargets(folded, 0))
+        assertEquals(RoomMoveTargets(null, null), tree.moveTargets(visible, visible.size))
+    }
 }

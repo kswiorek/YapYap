@@ -286,8 +286,7 @@ cleaned up, never dropped.
 
 Single-line Compose string resource values (CMP renders newlines as blank lines), a literal percent written as `%`
 and an apostrophe as a plain `'` (CMP shows `%%` and `\'` as is); the checkComposeStringValues Gradle task, wired into
-check, refuses newlines and `%%` but not `\'` yet (a roadmap debt item), and .editorconfig keeps formatters from
-re-wrapping.
+check, refuses newlines, `%%`, `\'` and `\"` (and checks plural items); .editorconfig keeps formatters from re-wrapping.
 
 #### Accessibility (`standards/frontend/accessibility.md`)
 
@@ -438,6 +437,12 @@ config/code/docs/external analysis; three new categories added — architecture/
 files backend/api.md and frontend/css.md pruned; INDEX regenerated)
 **Last Updated**: 2026-12-18 — friends and DMs implemented (`docs/friends/friends.md`, plan phases F1–F7): vision
 and roadmap summaries; `docs/room events.md` §13 holds the `DIRECT` exceptions.
+2026-12-18 — mobile Android finish Phases C–G and the post-merge cleanup implemented (`docs/mobile/android-finish.md`,
+`docs/mobile/follow-ups.md`): string escapes and notification bursts, speaking ring without a detector, invite QR and
+CameraX/ZXing scanning, self-managed Telecom account; review cleanups M1–M3/L1–L8, spaces touch/reorder, touch targets
+and call-audio ownership (`docs/av/design.md` §8.3, tech-stack). A whole-work re-review then confined Telecom
+state/calls to the main looper with ordered hold handling, queued permission requests, locked call-audio routing and
+disabled move items while busy (2026-12-18).
 2026-12-16 — the mobile follow-ups after the merge (`docs/mobile/follow-ups.md`, the review moved
 to `docs/mobile/`); `SignalHeader` ends in an optional `WireExtensions` block.
 2026-12-16 — master (spaces) merged into the mobile branch: the spaces GUI on the phone layout

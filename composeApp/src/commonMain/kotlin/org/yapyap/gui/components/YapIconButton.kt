@@ -39,7 +39,7 @@ fun YapIconButton(
     val shownTint = if (hovered && tint == yapColors.iconDefault) yapColors.iconHover else tint
     YapTooltip(contentDescription, modifier) {
         Box(
-            Modifier.clickable(
+            Modifier.yapTouchTarget().clickable(
                 interactionSource = interaction,
                 indication = null,
                 enabled = enabled,

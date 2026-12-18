@@ -320,54 +320,55 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
             }
         }
     }
-    if (!capabilities.video && !capabilities.screenShare) return
-    Spacer(Modifier.height(16.dp))
-    PaneTitle(stringResource(Res.string.settings_voice_advanced_video))
-    if (capabilities.video) {
-        SettingsRow(
-            stringResource(Res.string.settings_voice_camera_codec),
-            stringResource(Res.string.settings_voice_codec_desc),
-        ) {
-            CodecChoices(voice.cameraCodec) { codec -> updateVoice(session) { it.copy(cameraCodec = codec) } }
+    if (capabilities.video || capabilities.screenShare) {
+        Spacer(Modifier.height(16.dp))
+        PaneTitle(stringResource(Res.string.settings_voice_advanced_video))
+        if (capabilities.video) {
+            SettingsRow(
+                stringResource(Res.string.settings_voice_camera_codec),
+                stringResource(Res.string.settings_voice_codec_desc),
+            ) {
+                CodecChoices(voice.cameraCodec) { codec -> updateVoice(session) { it.copy(cameraCodec = codec) } }
+            }
         }
-    }
-    if (capabilities.screenShare) {
-        SettingsRow(
-            stringResource(Res.string.settings_voice_screen_codec),
-            stringResource(Res.string.settings_voice_codec_desc),
-        ) {
-            CodecChoices(voice.screenCodec) { codec -> updateVoice(session) { it.copy(screenCodec = codec) } }
+        if (capabilities.screenShare) {
+            SettingsRow(
+                stringResource(Res.string.settings_voice_screen_codec),
+                stringResource(Res.string.settings_voice_codec_desc),
+            ) {
+                CodecChoices(voice.screenCodec) { codec -> updateVoice(session) { it.copy(screenCodec = codec) } }
+            }
         }
-    }
-    SettingsRow(
-        stringResource(Res.string.settings_voice_upload_limit),
-        stringResource(Res.string.settings_voice_upload_desc),
-    ) {
-        val limits = buildList {
-            add(stringResource(Res.string.settings_voice_upload_none) to null)
-            listOf(2, 4, 8, 16).forEach { mbps -> add(stringResource(Res.string.settings_voice_upload_mbps, mbps) to mbps) }
-        }
-        YapChipChoice(
-            options = limits,
-            selected = voice.uploadBudgetMbps,
-            onSelect = { mbps -> updateVoice(session) { it.copy(uploadBudgetMbps = mbps) } },
-        )
-    }
-    if (capabilities.screenShare) {
         SettingsRow(
-            stringResource(Res.string.settings_voice_stream_quality),
-            stringResource(Res.string.settings_voice_stream_quality_desc),
+            stringResource(Res.string.settings_voice_upload_limit),
+            stringResource(Res.string.settings_voice_upload_desc),
         ) {
-            Column {
-                StreamResolutionChips(
-                    voice.streamResolution,
-                    onSelect = { size -> updateVoice(session) { it.copy(streamResolution = size) } },
-                )
-                Spacer(Modifier.height(6.dp))
-                StreamFrameRateChips(
-                    voice.streamFrameRate,
-                    onSelect = { fps -> updateVoice(session) { it.copy(streamFrameRate = fps) } },
-                )
+            val limits = buildList {
+                add(stringResource(Res.string.settings_voice_upload_none) to null)
+                listOf(2, 4, 8, 16).forEach { mbps -> add(stringResource(Res.string.settings_voice_upload_mbps, mbps) to mbps) }
+            }
+            YapChipChoice(
+                options = limits,
+                selected = voice.uploadBudgetMbps,
+                onSelect = { mbps -> updateVoice(session) { it.copy(uploadBudgetMbps = mbps) } },
+            )
+        }
+        if (capabilities.screenShare) {
+            SettingsRow(
+                stringResource(Res.string.settings_voice_stream_quality),
+                stringResource(Res.string.settings_voice_stream_quality_desc),
+            ) {
+                Column {
+                    StreamResolutionChips(
+                        voice.streamResolution,
+                        onSelect = { size -> updateVoice(session) { it.copy(streamResolution = size) } },
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    StreamFrameRateChips(
+                        voice.streamFrameRate,
+                        onSelect = { fps -> updateVoice(session) { it.copy(streamFrameRate = fps) } },
+                    )
+                }
             }
         }
     }

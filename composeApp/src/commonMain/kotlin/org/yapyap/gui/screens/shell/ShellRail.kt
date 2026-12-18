@@ -1,14 +1,12 @@
 package org.yapyap.gui.screens.shell
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -39,6 +37,7 @@ import compose.icons.fontawesomeicons.solid.Plus
 import compose.icons.fontawesomeicons.solid.PlusCircle
 import compose.icons.fontawesomeicons.solid.Users
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.gui.components.YapCountBadge
 import org.yapyap.gui.components.YapLogo
 import org.yapyap.gui.components.YapTooltip
 import org.yapyap.gui.prefs.SpaceRail
@@ -151,19 +150,11 @@ private fun RailItem(icon: ImageVector, selected: Boolean, onClick: () -> Unit, 
                     )
                     Icon(icon, description, Modifier.size(20.dp), colors.textStrong)
                     if (badge > 0) {
-                        Box(
-                            Modifier.align(Alignment.BottomEnd).offset(4.dp, 4.dp)
-                                .defaultMinSize(minWidth = 20.dp, minHeight = 20.dp)
-                                .clip(CircleShape).background(colors.danger)
-                                .border(3.dp, colors.bgApp, CircleShape)
-                                .padding(horizontal = 4.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            BasicText(
-                                if (badge > MENTION_CAP) "$MENTION_CAP+" else badge.toString(),
-                                style = yapType.bodyXs.copy(color = colors.textStrong),
-                            )
-                        }
+                        YapCountBadge(
+                            badge,
+                            Modifier.align(Alignment.BottomEnd).offset(4.dp, 4.dp),
+                            ring = 3.dp,
+                        )
                     }
                 }
             }

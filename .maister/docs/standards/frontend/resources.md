@@ -46,17 +46,28 @@ Evidence:
 
 Write an apostrophe in a Compose string resource value as a plain `'`, never Android's escaped `\'`: Compose
 Multiplatform's resources do not unescape it and show the backslash ("Couldn\'t …"), as they show `%%`. This holds for
-every file under `composeResources/values`. `checkComposeStringValues` does not refuse `\'` yet, because older values
-still carry it; fixing them and adding the refusal to the check is the roadmap's technical-debt item "`\'` shown
-literally in GUI strings". Until then, write new and edited values with a plain apostrophe.
+every file under `composeResources/values`. `checkComposeStringValues` refuses `\'` as it refuses `%%`, naming the
+offending keys.
 
-Sources: code · confidence 90.
+Sources: code, CI config · confidence 90.
 Evidence:
 
 - The `call_no_microphone` toast read "you\'re" on the phone in mobile plan Phase 8; written with a plain apostrophe it
   reads "you're".
-- Older values written with `\'` show the same backslash (roadmap, technical debt).
+- composeApp/build.gradle.kts: `checkComposeStringValues` fails on `\'` and `%%`; checked by putting one back.
+- 50 older values across `strings.xml`, `strings_chat.xml`, `strings_copy.xml`, `strings_shell.xml` and
+  `strings_spaces.xml` were converted (mobile plan Android finish Phase C).
 
 ```xml
 <string name="call_no_microphone">… so you're in the call listening only …</string>  <!-- not you\'re -->
+```
+
+### A double quote is a plain `"`
+
+Write a double quote in a Compose string resource value as a plain `"`, never Android's escaped `\"`: like `\'`,
+Compose Multiplatform shows the backslash. `checkComposeStringValues` refuses `\"` too, and checks `<item>` values
+inside `<plurals>` as well as `<string>` and named `<item>` values.
+
+```xml
+<string name="search_none_body">No message contains "%1$s".</string>  <!-- not \"%1$s\" -->
 ```

@@ -47,7 +47,7 @@
   picker as a sheet) and the app shrinks above the soft keyboard with the chat kept at its newest message. Phase 7
   done 2026-12-14: files on Android (the system's picker, viewers and save dialog, other apps' share sheets into a
   room, touch paths for an attachment's actions and a playing video's controls), and a large file over a direct
-  WebRTC link between Android and the desktop; QR scanning deferred until invites show a QR. Phase 8 done
+  WebRTC link between Android and the desktop; QR scanning followed in android-finish Phases E–F (2026-12-18). Phase 8 done
   2026-12-14: voice calls between Android and the desktop (the phone's echo canceller, the output picked in the
   call, a ringing call notification with Answer and Decline, the call going on with the screen off, in either
   background mode), checked on the emulator; the real-phone call (echo, earpiece, Bluetooth) is left for the owner.
@@ -81,16 +81,12 @@
 - [x] **`%%` shown literally in GUI strings** — Compose resources' formatter substitutes only `%1$d`/`%1$s`
   placeholders and does not unescape Android-style `%%`, so the banner read "Connecting to Tor… 14%%". Fixed in
   mobile Phase 6: the four values write a single `%`, and `checkComposeStringValues` refuses `%%`
-- [ ] **`\'` shown literally in GUI strings** — like `%%` above, Compose resources show Android's escaped apostrophe
-  as is, so 31 values read "Couldn\'t …" and the like (`strings.xml`, `strings_copy.xml`, `strings_shell.xml`,
-  `strings_chat.xml`). Write a plain `'` in each and let `checkComposeStringValues` refuse `\'`, as the resources
-  standard says. Found in the mobile plan's Phase 8 checks (its new toast showed the backslash); backlogged by the
-  owner 2026-12-14
-- [ ] **Our own speaking ring is lit whenever the microphone sends, on Android** — `AudioLevels.selfSpeaking` is
-  "the microphone is switched on to send", which the voice detector keeps to speech on the desktop; Android has no
-  detector (`MediaNative.voiceActivity` is null), so the ring stays lit while unmuted. Light it from the microphone's
-  level instead where there is no detector, after judging it on a real phone (mobile plan Phase 8). Backlogged by the
-  owner 2026-12-14
+- [x] **`\'` shown literally in GUI strings** — fixed 2026-12-18 (mobile Android finish Phase C): all 50 values
+  across `strings.xml`, `strings_copy.xml`, `strings_shell.xml`, `strings_chat.xml` and `strings_spaces.xml` write a
+  plain `'`, and `checkComposeStringValues` refuses `\'`
+- [x] **Our own speaking ring is lit whenever the microphone sends, on Android** — fixed 2026-12-18 (android-finish
+  Phase D): without a native detector, `CallController` runs `SpeakingDetector` over `levels.self` (the outgoing
+  track's level), gated by unmuted-and-transmitting; the device-side judgment stays for Phase I.
 - [x] **Half-open WebRTC link after a peer restarts within the grace** — fixed 2026-12-14
   (`docs/mobile/android-finish.md` Phase B): every signal names its sender's session and the peer session it is
   meant for. An offer for a session the receiver doesn't have, or one it cannot apply, is refused, and the refusal
@@ -127,8 +123,9 @@
 
 ## Future Considerations
 
-- **AV/media on mobile**: Android has voice (mobile plan Phase 8); video and screen share on Android, Telecom's
-  `ConnectionService`, and iOS media (CallKit, `AVAudioSession`) are later work (`docs/av`, `docs/mobile/plan.md`)
+- **AV/media on mobile**: Android has voice (mobile plan Phase 8) and a self-managed Telecom account
+  (android-finish Phase G); video and screen share on Android, and iOS media (CallKit, `AVAudioSession`) are later
+  work (`docs/av`, `docs/mobile/plan.md`)
 - **Remaining hardening** (early-plan Sprint 7 flavor): watchdog restart (still a TODO in `VaultGraph`), clearnet
   fallback
 - **Scalability**: the design assumes a small network (20–40 peers); larger networks are explicitly out of scope

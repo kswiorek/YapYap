@@ -1,14 +1,18 @@
 package org.yapyap.media
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import io.ktor.client.webrtc.*
 import io.ktor.client.webrtc.media.*
 import kotlinx.coroutines.channels.awaitClose
@@ -32,9 +36,10 @@ import kotlin.time.Duration
  *
  * The outputs are the phone's communication devices (earpiece, loudspeaker, a headset, Bluetooth), switched through
  * [AudioManager] while playout runs, and handed back to the system when it stops; the microphone follows the output
- * (a headset's own, or the phone's), so no input is listed. Video,
- * screens and desktop sound are not built here: no camera is listed and opening one finds it gone. The library has no
- * voice detector, so [voiceActivity] is null.
+ * (a headset's own, or the phone's), so no input is listed. The call audio mode, audio focus and the earpiece's
+ * proximity lock are kept here too, from the first microphone or playout start to the last one, so the mode is set
+ * before the microphone opens. Video, screens and desktop sound are not built here: no camera is listed and opening
+ * one finds it gone. The library has no voice detector, so [voiceActivity] is null.
  *
  * Closing this closes the engine, then disposes the factory and releases the audio module.
  */
@@ -42,12 +47,33 @@ internal class AndroidMediaNative(context: Context) : MediaNative {
     private val context: Context = context.applicationContext
     private val audioManager: AudioManager = this.context.getSystemService(AudioManager::class.java)
 
-    /** The output chosen for calls, null for the system's; applied while [playing]. */
+    /** The output chosen for calls, null for the system's; applied while playout runs. */
     @Volatile
     private var playoutDevice: MediaDeviceId? = null
 
-    @Volatile
-    private var playing = false
+    private val audioLock = Any()
+    private val callAudio = CallAudioTracker()
+    private var closed = false
+
+    private val proximity: PowerManager.WakeLock? = context.applicationContext
+        .getSystemService(PowerManager::class.java)
+        .takeIf { it.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK) }
+        ?.newWakeLock(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK, "YapYap:call")
+        ?.apply { setReferenceCounted(false) }
+
+    private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+        .setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build(),
+        )
+        .build()
+
+    /** Built on Android 12+ only: its type does not exist before. */
+    private val routeListener by lazy {
+        AudioManager.OnCommunicationDeviceChangedListener { device -> followRoute(device) }
+    }
 
     private val audioModule: JavaAudioDeviceModule = run {
         initializeWebRtc(this.context)
@@ -87,18 +113,76 @@ internal class AndroidMediaNative(context: Context) : MediaNative {
         check(context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             "No permission to record audio"
         }
-        // The phone's suppressor, where the module uses one; libwebrtc's own processing follows the constraints.
-        audioModule.setNoiseSuppressorEnabled(options.noiseSuppression)
-        val constraints = MediaConstraints().apply {
-            mandatory += MediaConstraints.KeyValuePair("googEchoCancellation", options.echoCancellation.toString())
-            mandatory += MediaConstraints.KeyValuePair("googNoiseSuppression", options.noiseSuppression.toString())
-            mandatory += MediaConstraints.KeyValuePair("googAutoGainControl", options.autoGainControl.toString())
-            mandatory += MediaConstraints.KeyValuePair("googHighpassFilter", "true")
+        synchronized(audioLock) {
+            check(!closed) { "The media stack is closed" }
+            if (callAudio.openMicrophone()) enterCallAudioLocked()
         }
-        val source = factory.createAudioSource(constraints)
-        val track = factory.createAudioTrack(SourceKind.MIC.trackId, source)
-        // Closing releases our reference to the track, then the source's; a sender still holding them keeps its own.
-        return AndroidAudioTrack(track, onDispose = { source.dispose() })
+        var source: org.webrtc.AudioSource? = null
+        var track: org.webrtc.AudioTrack? = null
+        try {
+            // The phone's suppressor, where the module uses one; libwebrtc's own processing follows the constraints.
+            audioModule.setNoiseSuppressorEnabled(options.noiseSuppression)
+            val constraints = MediaConstraints().apply {
+                mandatory += MediaConstraints.KeyValuePair("googEchoCancellation", options.echoCancellation.toString())
+                mandatory += MediaConstraints.KeyValuePair("googNoiseSuppression", options.noiseSuppression.toString())
+                mandatory += MediaConstraints.KeyValuePair("googAutoGainControl", options.autoGainControl.toString())
+                mandatory += MediaConstraints.KeyValuePair("googHighpassFilter", "true")
+            }
+            val createdSource = factory.createAudioSource(constraints)
+            source = createdSource
+            val createdTrack = factory.createAudioTrack(SourceKind.MIC.trackId, createdSource)
+            track = createdTrack
+            // Closing releases our reference to the track, then the source's; a sender still holding them keeps its own.
+            return AndroidAudioTrack(createdTrack, onDispose = {
+                createdSource.dispose()
+                microphoneStopped()
+            })
+        } catch (e: Throwable) {
+            track?.dispose()
+            source?.dispose()
+            microphoneStopped()
+            throw e
+        }
+    }
+
+    private fun microphoneStopped() {
+        synchronized(audioLock) {
+            if (callAudio.closeMicrophone()) leaveCallAudioLocked()
+        }
+    }
+
+    private fun enterCallAudioLocked() {
+        audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
+        audioManager.requestAudioFocus(focus)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            audioManager.addOnCommunicationDeviceChangedListener(context.mainExecutor, routeListener)
+            holdProximity(audioManager.communicationDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE)
+        } else {
+            holdProximity(true)
+        }
+    }
+
+    private fun leaveCallAudioLocked() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            audioManager.removeOnCommunicationDeviceChangedListener(routeListener)
+        }
+        holdProximity(false)
+        audioManager.abandonAudioFocusRequest(focus)
+        audioManager.mode = AudioManager.MODE_NORMAL
+    }
+
+    private fun followRoute(device: AudioDeviceInfo?) {
+        synchronized(audioLock) {
+            if (!closed && callAudio.inCall) holdProximity(device?.type == AudioDeviceInfo.TYPE_BUILTIN_EARPIECE)
+        }
+    }
+
+    /** A call has no end time to give the lock; leaving the call releases it, once the ear has moved away. */
+    @SuppressLint("WakelockTimeout")
+    private fun holdProximity(hold: Boolean) {
+        val proximity = proximity ?: return
+        if (hold && !proximity.isHeld) proximity.acquire()
+        if (!hold && proximity.isHeld) proximity.release(PowerManager.RELEASE_FLAG_WAIT_FOR_NO_PROXIMITY)
     }
 
     override fun screens(): List<MediaDevice> = emptyList()
@@ -123,18 +207,21 @@ internal class AndroidMediaNative(context: Context) : MediaNative {
     /**
      * Plays calls on [device] (null: where Android routes them, a headset when one is connected), now if playout runs,
      * otherwise once it starts. A device already gone throws while playout runs; one gone by the time playout starts
-     * leaves the call on the system's route.
+     * leaves the call on the system's route. [active] is unused: routing follows the playout callbacks.
      */
+    @Suppress("UNUSED_PARAMETER")
     override fun setPlayoutDevice(device: MediaDeviceId?, active: Boolean) {
         playoutDevice = device
-        if (playing) route(device)
+        synchronized(audioLock) {
+            if (!closed && callAudio.isPlaying) routeLocked(device)
+        }
     }
 
     /**
      * Routes the communication audio to [device], or hands it back to the system for null. From Android 12 through the
-     * communication device; before it, the loudspeaker is the speakerphone and Bluetooth is SCO.
+     * communication device; before it, the loudspeaker is the speakerphone and Bluetooth is SCO. Caller holds [audioLock].
      */
-    private fun route(device: MediaDeviceId?) {
+    private fun routeLocked(device: MediaDeviceId?) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             if (device == null) {
                 audioManager.clearCommunicationDevice()
@@ -170,6 +257,10 @@ internal class AndroidMediaNative(context: Context) : MediaNative {
     override fun voiceActivity(threshold: Double, hangover: Duration): Flow<Boolean>? = null
 
     override fun close() {
+        synchronized(audioLock) {
+            closed = true
+            if (callAudio.reset()) leaveCallAudioLocked()
+        }
         engine.close()
         factory.dispose()
         audioModule.release()
@@ -185,22 +276,28 @@ internal class AndroidMediaNative(context: Context) : MediaNative {
         return candidates.mapNotNull { it.toOutput() }.distinctBy { it.id }
     }
 
-    /** Routes calls to the chosen output when playout starts, and hands the route back to the system when it stops. */
+    /** Enters call audio and routes to the chosen output when playout starts; hands both back when it stops. */
     private inner class PlayoutRoute : JavaAudioDeviceModule.AudioTrackStateCallback {
         override fun onWebRtcAudioTrackStart() {
-            playing = true
-            try {
-                route(playoutDevice)
-            } catch (e: IllegalArgumentException) {
-                AudioErrors.log("The chosen output is gone", e.message.orEmpty())
-            } catch (e: IllegalStateException) {
-                AudioErrors.log("The chosen output was refused", e.message.orEmpty())
+            synchronized(audioLock) {
+                if (closed) return
+                if (callAudio.startPlayout()) enterCallAudioLocked()
+                try {
+                    routeLocked(playoutDevice)
+                } catch (e: IllegalArgumentException) {
+                    AudioErrors.log("The chosen output is gone", e.message.orEmpty())
+                } catch (e: IllegalStateException) {
+                    AudioErrors.log("The chosen output was refused", e.message.orEmpty())
+                }
             }
         }
 
         override fun onWebRtcAudioTrackStop() {
-            playing = false
-            route(null)
+            synchronized(audioLock) {
+                if (closed) return
+                runCatching { routeLocked(null) }
+                if (callAudio.stopPlayout()) leaveCallAudioLocked()
+            }
         }
     }
 

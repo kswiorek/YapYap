@@ -156,4 +156,31 @@ class SpaceRailTest {
 
         assertEquals(prefs, UiPreferences.decode(prefs.encode()))
     }
+
+    @Test
+    fun moveSpaceUp_movesBeforeThePreviousSibling() {
+        assertEquals(rail(space("b"), space("a"), space("c")), rail(space("a"), space("b"), space("c")).moveSpaceUp("b"))
+    }
+
+    @Test
+    fun moveSpaceDown_movesAfterTheNextSiblingAndStopsAtTheEnd() {
+        val start = rail(space("a"), space("b"), space("c"))
+        assertEquals(rail(space("a"), space("c"), space("b")), start.moveSpaceDown("b"))
+        assertEquals(start, start.moveSpaceDown("c"))
+        assertEquals(start, start.moveSpaceUp("a"))
+    }
+
+    @Test
+    fun moveSpaceUpAndDown_withinFolder_staysInTheFolder() {
+        val start = rail(folder("f", "a", "b", "c"))
+        assertEquals(rail(folder("f", "b", "a", "c")), start.moveSpaceDown("a"))
+        assertEquals(rail(folder("f", "a", "c", "b")), start.moveSpaceUp("c"))
+    }
+
+    @Test
+    fun moveFolderUpAndDown_reordersTopLevelEntries() {
+        val start = rail(folder("f", "a", "b"), space("c"), space("d"))
+        assertEquals(rail(space("c"), folder("f", "a", "b"), space("d")), start.moveFolderDown("f"))
+        assertEquals(rail(space("c"), folder("f", "a", "b"), space("d")).moveFolderUp("f"), start)
+    }
 }

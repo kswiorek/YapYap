@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -12,7 +13,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -40,6 +40,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -56,9 +57,11 @@ import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.components.YapSpaceIcon
 import org.yapyap.gui.components.YapTooltip
+import org.yapyap.gui.components.YapCountBadge
 import org.yapyap.gui.prefs.RailSlot
 import org.yapyap.gui.prefs.SpaceRail
 import org.yapyap.gui.prefs.SpaceRailEntry
+import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.state.SpaceListItem
 import org.yapyap.gui.state.SpaceRoles
 import org.yapyap.gui.state.roomKey
@@ -83,14 +86,15 @@ private val FOLDER_NAME_MAX_WIDTH = 36.dp
 private fun folderTint(folder: SpaceRailEntry.Folder): Color =
     (SpaceRoles.parseColour(folder.colour) ?: yapColors.brand).copy(alpha = FOLDER_TINT_ALPHA)
 
-/** Above this a rail badge shows "99+". */
-const val MENTION_CAP = 99
-
 /** What the space part of the rail asks of the shell. */
 class SpaceRailActions(
     val onSelect: (SpaceId) -> Unit,
     val onMoveSpace: (key: String, slot: RailSlot) -> Unit,
+    val onMoveSpaceUp: (key: String) -> Unit,
+    val onMoveSpaceDown: (key: String) -> Unit,
     val onMoveFolder: (id: String, index: Int) -> Unit,
+    val onMoveFolderUp: (id: String) -> Unit,
+    val onMoveFolderDown: (id: String) -> Unit,
     val onStack: (dragged: String, target: String) -> Unit,
     val onToggleFolder: (id: String) -> Unit,
     val onStyleFolder: (id: String, name: String?, colour: String?) -> Unit,
@@ -388,19 +392,11 @@ private fun RailRow(
                     content(shape)
                     if (target) Box(Modifier.matchParentSize().border(2.dp, colors.brand, shape))
                     if (badge.mentions > 0) {
-                        Box(
-                            Modifier.align(Alignment.BottomEnd).offset(4.dp, 4.dp)
-                                .defaultMinSize(minWidth = 20.dp, minHeight = 20.dp)
-                                .clip(CircleShape).background(colors.danger)
-                                .border(3.dp, colors.bgApp, CircleShape)
-                                .padding(horizontal = 4.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            BasicText(
-                                if (badge.mentions > MENTION_CAP) "$MENTION_CAP+" else badge.mentions.toString(),
-                                style = yapType.bodyXs.copy(color = colors.textStrong),
-                            )
-                        }
+                        YapCountBadge(
+                            badge.mentions,
+                            Modifier.align(Alignment.BottomEnd).offset(4.dp, 4.dp),
+                            ring = 3.dp,
+                        )
                     }
                 }
             }
@@ -414,34 +410,41 @@ private fun isDropTarget(landing: RailDrop?, ref: RailRef): Boolean = when (land
     is RailDrop.SpaceSlot, is RailDrop.FolderSlot, null -> false
 }
 
-/** Reports the icon's extent, lifts and moves it while dragged, and turns a press-and-drag into a drag of [ref]. */
+/** Reports the icon's extent, lifts and moves it while dragged; pointer drags at once, touch after a long press. */
+@Composable
 private fun Modifier.railDraggable(
     ref: RailRef,
     container: String?,
     children: Int,
     drag: RailDragState,
     onDrop: (RailRef, RailDrop) -> Unit,
-): Modifier = this
-    .onGloballyPositioned {
-        val top = it.positionInRoot().y
-        drag.report(RailItemBounds(ref, container, top, top + it.size.height, children))
-    }
-    .zIndex(if (drag.dragged == ref) 1f else 0f)
-    .graphicsLayer {
-        if (drag.dragged == ref) {
-            translationX = drag.offset.x
-            translationY = drag.offset.y
-            shadowElevation = 12.dp.toPx()
+): Modifier {
+    val touch = touchInput()
+    return this
+        .onGloballyPositioned {
+            val top = it.positionInRoot().y
+            drag.report(RailItemBounds(ref, container, top, top + it.size.height, children))
         }
-    }
-    .pointerInput(ref) {
-        detectDragGestures(
-            onDragStart = { drag.start(ref, it.y) },
-            onDrag = { change, amount ->
+        .zIndex(if (drag.dragged == ref) 1f else 0f)
+        .graphicsLayer {
+            if (drag.dragged == ref) {
+                translationX = drag.offset.x
+                translationY = drag.offset.y
+                shadowElevation = 12.dp.toPx()
+            }
+        }
+        .pointerInput(ref, touch) {
+            val start: (Offset) -> Unit = { drag.start(ref, it.y) }
+            val move: (PointerInputChange, Offset) -> Unit = { change, amount ->
                 change.consume()
                 drag.move(amount)
-            },
-            onDragEnd = { drag.finish()?.let { onDrop(ref, it) } },
-            onDragCancel = { drag.finish() },
-        )
-    }
+            }
+            val end: () -> Unit = { drag.finish()?.let { onDrop(ref, it) } }
+            val cancel: () -> Unit = { drag.finish() }
+            if (touch) {
+                detectDragGesturesAfterLongPress(onDragStart = start, onDrag = move, onDragEnd = end, onDragCancel = cancel)
+            } else {
+                detectDragGestures(onDragStart = start, onDrag = move, onDragEnd = end, onDragCancel = cancel)
+            }
+        }
+}

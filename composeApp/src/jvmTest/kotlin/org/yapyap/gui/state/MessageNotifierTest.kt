@@ -37,6 +37,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
@@ -141,6 +143,7 @@ class MessageNotifierTest {
     private val focused = MutableStateFlow(false)
     private val sink = RecordingNotificationSink()
     private val sound = RecordingNotificationSound()
+    private var now: Duration = Duration.ZERO
 
     private data class Shown(val roomId: RoomId, val title: String, val body: String, val silent: Boolean)
 
@@ -205,6 +208,7 @@ class MessageNotifierTest {
             windowFocused = focused,
             sink = sink,
             sound = sound,
+            clock = { now },
         ).start()
         runCurrent()
     }
@@ -374,5 +378,45 @@ class MessageNotifierTest {
         start()
         deliver(text = "", attachments = listOf(MessageAttachment(FileId("a".repeat(64)), "a.png", null, 10)))
         assertTrue(nextNotification().body.isNotBlank())
+    }
+
+    @Test
+    fun message_backlogInOneRoom_alertsOnceThenUpdatesSilently() = runTest {
+        start()
+        deliver(text = "one")
+        val first = nextNotification()
+        assertFalse(first.silent)
+        assertEquals(1, sound.plays)
+        now += MESSAGE_BURST_WINDOW - 1.milliseconds
+        deliver(text = "two")
+        val second = nextNotification()
+        assertTrue(second.silent)
+        assertEquals("two", second.body)
+        assertEquals(1, sound.plays)
+        now += 1.milliseconds
+        deliver(text = "three")
+        assertTrue(nextNotification().silent)
+        assertEquals(1, sound.plays)
+    }
+
+    @Test
+    fun message_afterBurstWindow_alertsAgain() = runTest {
+        start()
+        deliver(text = "one")
+        assertFalse(nextNotification().silent)
+        now += MESSAGE_BURST_WINDOW
+        deliver(text = "two")
+        assertFalse(nextNotification().silent)
+        assertEquals(2, sound.plays)
+    }
+
+    @Test
+    fun message_backlogInDifferentRooms_alertsOncePerRoom() = runTest {
+        start()
+        deliver(inRoom = room, text = "general")
+        assertFalse(nextNotification().silent)
+        deliver(inRoom = spaceRoom, text = "lobby")
+        assertFalse(nextNotification().silent)
+        assertEquals(2, sound.plays)
     }
 }

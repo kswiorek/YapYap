@@ -9,7 +9,10 @@ import org.yapyap.protocol.RoomId
 fun notificationsAllowed(notifications: NotificationPrefs, windowFocused: Boolean): Boolean =
     notifications.desktopNotifications && (!windowFocused || notifications.notifyWhenFocused)
 
-/** Raises a notification for [room], with the sound if [notifications] wants one; without it the notification is silent. */
+/**
+ * Raises a notification for [room], with the sound if [notifications] wants one; without it the notification is
+ * silent. With [alert] false an update in an already-alerted burst stays silent and plays no sound.
+ */
 fun raiseNotification(
     sink: NotificationSink,
     sound: NotificationSound,
@@ -17,8 +20,9 @@ fun raiseNotification(
     room: RoomId,
     title: String,
     body: String,
+    alert: Boolean = true,
 ) {
     // Requested before the notification is raised, so the sound is already requested when its text is seen.
-    if (notifications.sound) sound.play()
-    sink.notify(room, title, body, !notifications.sound)
+    if (alert && notifications.sound) sound.play()
+    sink.notify(room, title, body, silent = !alert || !notifications.sound)
 }

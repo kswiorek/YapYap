@@ -3,10 +3,10 @@ package org.yapyap.gui.state
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 
-/** About -36 dBov: quiet speech passes, a noise-suppressed room does not. For received audio only. */
+/** About -36 dBov: quiet speech passes, a noise-suppressed room does not. */
 const val SPEAKING_THRESHOLD = 0.015f
 
-/** Longer than the core's ~250 ms level updates, so a ring stays lit between words instead of flickering. Received audio only. */
+/** Longer than the core's ~250 ms level updates, so a ring stays lit between words instead of flickering. */
 val SPEAKING_HOLD: Duration = 500.milliseconds
 
 /**

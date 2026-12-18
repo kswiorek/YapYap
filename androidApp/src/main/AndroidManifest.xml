@@ -17,6 +17,11 @@
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
+    <!-- Self-managed Telecom account for system call UI, headset/car controls and cellular-call hold. -->
+    <uses-permission android:name="android.permission.MANAGE_OWN_CALLS"/>
+    <!-- Scanning a sponsor's invite QR code. -->
+    <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-feature android:name="android.hardware.camera" android:required="false"/>
 
     <!-- No backup or device transfer: the keyring's key lives in the Keystore and never leaves the device, so a
          restored database or keyring entry could not be opened. -->
@@ -73,6 +78,21 @@
             <property
                     android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                     android:value="Keeps a serverless peer-to-peer messenger's node (a Tor onion service) connected, so that messages from other devices arrive while the app is closed; there is no push server to wake it."/>
+        </service>
+
+        <activity
+                android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize"
+                android:name="org.yapyap.gui.platform.QrScanActivity"
+                android:exported="false"
+                android:theme="@android:style/Theme.Material.NoActionBar"/>
+
+        <service
+                android:name="org.yapyap.gui.session.YapTelecomService"
+                android:exported="true"
+                android:permission="android.permission.BIND_TELECOM_CONNECTION_SERVICE">
+            <intent-filter>
+                <action android:name="android.telecom.ConnectionService"/>
+            </intent-filter>
         </service>
 
         <!-- A ringing call's Decline, sent only by the app's own notification. -->

@@ -1,4 +1,4 @@
-package org.yapyap.gui.screens.shell
+package org.yapyap.gui.components
 
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
