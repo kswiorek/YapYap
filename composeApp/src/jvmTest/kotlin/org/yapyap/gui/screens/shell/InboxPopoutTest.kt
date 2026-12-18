@@ -1,5 +1,7 @@
 package org.yapyap.gui.screens.shell
 
+import org.yapyap.gui.state.RoomFixtures
+import org.yapyap.gui.state.RoomPlacement
 import org.yapyap.orchestrator.runtime.space.SpaceOfferView
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
@@ -26,5 +28,19 @@ class InboxPopoutTest {
     @Test
     fun pendingInvitationCount_noOffers_isZero() {
         assertEquals(0, pendingInvitationCount(emptyList()))
+    }
+
+    private fun mentioning(placement: RoomPlacement = RoomPlacement.MAIN, muted: Boolean = false) =
+        RoomFixtures.item(RoomFixtures.group(AccountId("bob")), placement).copy(mentionDot = true, muted = muted)
+
+    @Test
+    fun inboxBadgeCount_addsAudibleMentionRoomsToPendingOffers() {
+        val rooms = listOf(
+            mentioning(),
+            mentioning(muted = true),
+            mentioning(RoomPlacement.OTHERS),
+            RoomFixtures.item(RoomFixtures.group(AccountId("carol"))).copy(unread = true),
+        )
+        assertEquals(2, inboxBadgeCount(listOf(offer(false), offer(true)), rooms))
     }
 }

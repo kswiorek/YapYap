@@ -57,6 +57,13 @@ data class RoomListItem(
 
 fun roomKey(id: RoomId): String = id.value.toString()
 
+/**
+ * The rooms that call for attention: on the Main list, neither muted nor hidden (the rooms the notifier alerts for).
+ * The taskbar badge, the inbox's Unread and Mentions tabs and the bell count only these.
+ */
+fun audibleRooms(items: List<RoomListItem>): List<RoomListItem> =
+    items.filter { it.placement == RoomPlacement.MAIN && !it.hidden && !it.muted }
+
 /** A room's name, or for an unnamed room the other members' names (never yourself); blank when neither. */
 fun roomTitle(details: RoomDetails, names: Map<AccountId, String>, localId: AccountId?): String =
     details.name.ifBlank {

@@ -90,7 +90,7 @@ Reference: the live Discord client (screenshots in `assets/screens/`, geometry f
 | W25b | **Server settings**             | full-window modal         | ≤1400 × ≤945    | 72 %  | ✓ Esc            | **stub**                |
 | W26  | **Pinned messages**             | right rail                | 340, resizable  | none  | ✓ close          | **stub**                |
 | W27  | **Threads**                     | right rail                | 340, resizable  | none  | ✓ close          | **stub**                |
-| W28  | **Inbox**                       | popout                    | 480 × 600       | none  | ✓ outside        | **stub**                |
+| W28  | **Inbox**                       | popout                    | 480 × 600       | none  | ✓ outside        | yes (Scheduled stub)    |
 | W29  | **Voice room**                  | chat variant              | fill            | —     | —                 | **stub**                |
 | W30  | **Profile editor**              | full-window modal         | ≤602 × auto     | 72 %  | ✓ Esc            | **stub**                |
 
@@ -488,8 +488,11 @@ header's threads button.
 
 ### W28 — Inbox
 
-Anchored popout 480 × 600 under the rail bell. Tabs `Unread · Mentions · Scheduled`; each shows the
-empty state. Bell has no badge until the backend can produce one.
+Anchored popout 480 × 600 under the rail bell (a full page on Compact). Tabs `Invitations · Unread · Mentions ·
+Scheduled`, opening on Invitations: the pending space offers with Join and Dismiss. Unread and Mentions list the
+rooms with an unread message or whose latest message mentions you; Scheduled shows the empty state under a `Soon` chip.
+The Invitations tab counts the offers not yet
+joining; the bell counts those plus the Mentions rooms.
 
 ### W29 — Voice room
 

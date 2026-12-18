@@ -750,6 +750,10 @@ private fun ShellContent(
                     )
                 }
             }
+            val inboxRooms = InboxRoomsState(allItems, localId, availability) {
+                inboxOpen = false
+                select(it)
+            }
             // The Home room list, or the open space's rooms.
             val roomList: @Composable (Modifier) -> Unit = { listModifier ->
                 if (openSpace != null) {
@@ -816,7 +820,7 @@ private fun ShellContent(
                     spaceActions = spaceActions,
                     onHome = { openDestination(RailDestination.Home) },
                     inboxOpen = inboxOpen,
-                    inboxBadge = pendingInvitationCount(offers),
+                    inboxBadge = inboxBadgeCount(offers, allItems),
                     friendsBadge = unseenRequests,
                     onFriends = { openDestination(RailDestination.Friends) },
                     onInbox = { inboxOpen = !inboxOpen },
@@ -988,6 +992,7 @@ private fun ShellContent(
                                     busy = spacesBusy,
                                     onAcceptOffer = spacesController::acceptOffer,
                                     onDismissOffer = spacesController::dismissOffer,
+                                    rooms = inboxRooms,
                                     modifier = Modifier.fillMaxSize().background(colors.bgSurface),
                                 )
                                 destination == RailDestination.Friends -> friendsPage(Modifier.fillMaxSize())
@@ -1003,7 +1008,7 @@ private fun ShellContent(
                         CompactNavBar(
                             local = local,
                             friendsBadge = unseenRequests,
-                            inboxBadge = pendingInvitationCount(offers),
+                            inboxBadge = inboxBadgeCount(offers, allItems),
                             selected = when {
                                 inboxOpen -> CompactTab.Inbox
                                 destination == RailDestination.Friends -> CompactTab.Friends
@@ -1087,6 +1092,7 @@ private fun ShellContent(
                     busy = spacesBusy,
                     onAcceptOffer = spacesController::acceptOffer,
                     onDismissOffer = spacesController::dismissOffer,
+                    rooms = inboxRooms,
                     onDismiss = { inboxOpen = false },
                 )
             }
@@ -1098,7 +1104,7 @@ private fun ShellContent(
             RailDrawer(
                 destination = destination,
                 inboxOpen = inboxOpen,
-                inboxBadge = pendingInvitationCount(offers),
+                inboxBadge = inboxBadgeCount(offers, allItems),
                 friendsBadge = unseenRequests,
                 rail = rail,
                 spaces = spaces,

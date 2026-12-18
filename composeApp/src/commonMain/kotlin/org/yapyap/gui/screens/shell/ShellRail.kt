@@ -74,7 +74,7 @@ fun Rail(
     spaceActions: SpaceRailActions,
     onHome: () -> Unit,
     inboxOpen: Boolean,
-    /** Invitations not yet accepted; a badge on the bell while above zero. */
+    /** [inboxBadgeCount]; a badge on the bell while above zero. */
     inboxBadge: Int,
     /** Friend requests the Pending tab has not shown yet; a badge on the Friends entry while above zero. */
     friendsBadge: Int,

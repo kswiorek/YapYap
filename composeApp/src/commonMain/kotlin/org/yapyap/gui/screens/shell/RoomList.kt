@@ -286,8 +286,9 @@ private fun ViewHeader(title: String, hint: String, compact: Boolean, onBack: ()
     }
 }
 
+/** One room of a list: avatar, title, latest message, unread dot, live call and mention badge; the sidebar and the inbox use it. */
 @Composable
-private fun RoomRow(
+fun RoomRow(
     item: RoomListItem,
     liveCall: Boolean,
     selected: Boolean,

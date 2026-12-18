@@ -283,11 +283,14 @@ never notifies.
   space name. A room selected from anywhere (search, quick switcher, mention, call bar, incoming call) switches to the
   pane that lists it (`destinationOf`). Keyboard room navigation walks the visible rooms of the current pane.
 - **Home.** The standalone rooms only. Space invitations live in the Inbox popout (below).
-- **Inbox.** The bell opens a popout with the tabs Unread, Mentions, Scheduled (all empty) and Invitations. The
-  Invitations tab lists the pending offers (`"<inviter> invited you to <space>"`, the time received, Join and
+- **Inbox.** The bell opens a popout on the Invitations tab, followed by Unread, Mentions and Scheduled. Unread and
+  Mentions list, as sidebar rows that open the room, the rooms that would notify (Main list, not muted or hidden)
+  with an unread message or whose latest message mentions you; each tab counts them. Scheduled stays empty under a
+  Soon chip. The Invitations tab lists the pending offers (`"<inviter> invited you to <space>"`, the time received, Join
+  and
   Dismiss; the core enforces the TTL). Once the local account has accepted (`SpaceOfferView.joining`) the row shows
-  `Joining…` instead of the buttons, and `SpacesController.acceptOffer` ignores such an offer. The tab label and the
-  rail's bell carry a count of the offers not yet joining.
+  `Joining…` instead of the buttons, and `SpacesController.acceptOffer` ignores such an offer. The tab label counts
+  the offers not yet joining; the rail's bell counts those plus the Mentions rooms (`inboxBadgeCount`).
 - **Members in a space room.** The Members button shows `SpaceMembersPanel`: the space's `ACTIVE` members grouped by
   role only (`spaceMemberGroups`): one group per hoisted custom role in role order (header = role name and count),
   each member under their highest hoisted role, everyone else in a final "Members" group. The owner carries a crown

@@ -40,8 +40,6 @@ import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.Bars
 import compose.icons.fontawesomeicons.solid.Bell
-import compose.icons.fontawesomeicons.solid.ChevronDown
-import compose.icons.fontawesomeicons.solid.ChevronUp
 import compose.icons.fontawesomeicons.solid.Cog
 import compose.icons.fontawesomeicons.solid.Comments
 import compose.icons.fontawesomeicons.solid.Folder
@@ -55,7 +53,6 @@ import compose.icons.fontawesomeicons.solid.Search
 import compose.icons.fontawesomeicons.solid.UserCircle
 import compose.icons.fontawesomeicons.solid.Users
 import org.jetbrains.compose.resources.stringResource
-import org.yapyap.gui.components.ContextMenuItem
 import org.yapyap.gui.components.ScrimOverlay
 import org.yapyap.gui.components.StatusDot
 import org.yapyap.gui.components.YapActionMenuArea
@@ -92,8 +89,6 @@ import yapyap.composeapp.generated.resources.desc_settings
 import yapyap.composeapp.generated.resources.desc_sponsor
 import yapyap.composeapp.generated.resources.nav_chats
 import yapyap.composeapp.generated.resources.nav_you
-import yapyap.composeapp.generated.resources.space_role_move_down
-import yapyap.composeapp.generated.resources.space_role_move_up
 
 private val TOP_BAR_HEIGHT = 56.dp
 private val NAV_BAR_HEIGHT = 64.dp
@@ -146,7 +141,7 @@ fun CompactNavBar(
     selected: CompactTab,
     /** Friend requests not shown yet, a dot on the Friends tab while above zero. */
     friendsBadge: Int,
-    /** Invitations not yet accepted, counted on the Inbox tab while above zero. */
+    /** [inboxBadgeCount], counted on the Inbox tab while above zero. */
     inboxBadge: Int,
     onSelect: (CompactTab) -> Unit,
 ) {
@@ -230,7 +225,7 @@ fun CompactNavBar(
 fun RailDrawer(
     destination: RailDestination,
     inboxOpen: Boolean,
-    /** Invitations not yet accepted, counted beside the inbox. */
+    /** [inboxBadgeCount], counted beside the inbox. */
     inboxBadge: Int,
     /** Friend requests not shown yet, counted beside Friends. */
     friendsBadge: Int,

@@ -47,16 +47,22 @@ import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.BackPressHandler
 import org.yapyap.gui.components.EmptyState
+import org.yapyap.gui.components.LocalWidthClass
 import org.yapyap.gui.components.SoonChip
+import org.yapyap.gui.components.WidthClass
 import org.yapyap.gui.components.YapCountBadge
 import org.yapyap.gui.components.YapCountBadgeSize
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.components.swallowTaps
+import org.yapyap.gui.state.RoomListItem
+import org.yapyap.gui.state.audibleRooms
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
+import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.orchestrator.runtime.space.SpaceOfferView
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.RoomId
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.inbox_invitations_body
 import yapyap.composeapp.generated.resources.inbox_invitations_headline
@@ -88,35 +94,45 @@ private enum class InboxTab(
     val icon: ImageVector,
     val headline: StringResource,
     val body: StringResource,
+    /** Nothing feeds this tab yet: it shows its empty state under a Soon chip. */
+    val soon: Boolean,
 ) {
+    Invitations(
+        Res.string.inbox_tab_invitations,
+        FontAwesomeIcons.Solid.Envelope,
+        Res.string.inbox_invitations_headline,
+        Res.string.inbox_invitations_body,
+        soon = false,
+    ),
     Unread(
         Res.string.inbox_tab_unread,
         FontAwesomeIcons.Solid.Bell,
         Res.string.inbox_unread_headline,
-        Res.string.inbox_unread_body
+        Res.string.inbox_unread_body,
+        soon = false,
     ),
     Mentions(
         Res.string.inbox_tab_mentions,
         FontAwesomeIcons.Solid.At,
         Res.string.inbox_mentions_headline,
-        Res.string.inbox_mentions_body
+        Res.string.inbox_mentions_body,
+        soon = false,
     ),
     Scheduled(
         Res.string.inbox_tab_scheduled,
         FontAwesomeIcons.Solid.Clock,
         Res.string.inbox_scheduled_headline,
-        Res.string.inbox_scheduled_body
-    ),
-    Invitations(
-        Res.string.inbox_tab_invitations,
-        FontAwesomeIcons.Solid.Envelope,
-        Res.string.inbox_invitations_headline,
-        Res.string.inbox_invitations_body
+        Res.string.inbox_scheduled_body,
+        soon = true,
     ),
 }
 
 /** The invitations still waiting for an answer: the ones the local account has not accepted yet. */
 fun pendingInvitationCount(offers: List<SpaceOfferView>): Int = offers.count { !it.joining }
+
+/** The count on the bell: the invitations waiting for an answer and the [audibleRooms] that mention you. */
+fun inboxBadgeCount(offers: List<SpaceOfferView>, items: List<RoomListItem>): Int =
+    pendingInvitationCount(offers) + audibleRooms(items).count { it.mentionDot }
 
 /**
  * W28: the inbox as a 480 x 600 popout beside the rail bell. A transparent layer behind the card
@@ -132,6 +148,7 @@ fun InboxPopout(
     busy: Boolean,
     onAcceptOffer: (SpaceOfferView) -> Unit,
     onDismissOffer: (SpaceOfferView) -> Unit,
+    rooms: InboxRoomsState,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -148,7 +165,7 @@ fun InboxPopout(
             },
     ) {
         InboxPage(
-            offers, inviterNames, use24h, busy, onAcceptOffer, onDismissOffer,
+            offers, inviterNames, use24h, busy, onAcceptOffer, onDismissOffer, rooms,
             Modifier.align(Alignment.TopStart).padding(start = 80.dp, top = 8.dp, end = 8.dp, bottom = 8.dp)
                 .width(INBOX_WIDTH).height(INBOX_HEIGHT)
                 .clip(RoundedCornerShape(YapRadius.md))
@@ -159,7 +176,10 @@ fun InboxPopout(
     }
 }
 
-/** The inbox itself: title, tabs and the selected tab's list; the Invitations tab lists the space offers. */
+/**
+ * The inbox itself: title, tabs and the selected tab's list. It opens on Invitations (the space offers); Unread and
+ * Mentions list the [audibleRooms] with an unread message or whose latest message mentions you.
+ */
 @Composable
 fun InboxPage(
     offers: List<SpaceOfferView>,
@@ -168,10 +188,14 @@ fun InboxPage(
     busy: Boolean,
     onAcceptOffer: (SpaceOfferView) -> Unit,
     onDismissOffer: (SpaceOfferView) -> Unit,
+    rooms: InboxRoomsState,
     modifier: Modifier = Modifier,
 ) {
     val colors = yapColors
-    var tab by remember { mutableStateOf(InboxTab.Unread) }
+    val listed = remember(rooms.items) { audibleRooms(rooms.items) }
+    val unread = remember(listed) { listed.filter { it.unread } }
+    val mentions = remember(listed) { listed.filter { it.mentionDot } }
+    var tab by remember { mutableStateOf(InboxTab.Invitations) }
     Column(modifier) {
         Row(
             Modifier.fillMaxWidth().height(49.dp).padding(horizontal = 16.dp),
@@ -181,20 +205,59 @@ fun InboxPage(
                 stringResource(Res.string.inbox_title),
                 style = yapType.headingMd.copy(color = colors.textStrong),
             )
-            Spacer(Modifier.width(8.dp))
-            SoonChip()
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             InboxTab.entries.forEach {
-                val badge = if (it == InboxTab.Invitations) pendingInvitationCount(offers) else 0
+                val badge = when (it) {
+                    InboxTab.Invitations -> pendingInvitationCount(offers)
+                    InboxTab.Unread -> unread.size
+                    InboxTab.Mentions -> mentions.size
+                    InboxTab.Scheduled -> 0
+                }
                 InboxTabButton(it, it == tab, badge) { tab = it }
             }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(colors.borderNormal))
+        val roomsOfTab = when (tab) {
+            InboxTab.Unread -> unread
+            InboxTab.Mentions -> mentions
+            InboxTab.Invitations, InboxTab.Scheduled -> emptyList()
+        }
         if (tab == InboxTab.Invitations && offers.isNotEmpty()) {
             InvitationList(offers, inviterNames, use24h, busy, onAcceptOffer, onDismissOffer)
+        } else if (roomsOfTab.isNotEmpty()) {
+            InboxRoomList(roomsOfTab, rooms)
         } else {
-            EmptyState(tab.icon, stringResource(tab.headline), stringResource(tab.body))
+            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (tab.soon) SoonChip(Modifier.padding(top = 16.dp))
+                EmptyState(tab.icon, stringResource(tab.headline), stringResource(tab.body))
+            }
+        }
+    }
+}
+
+/** What the Unread and Mentions tabs need: the whole room list (the inbox picks its rooms) and how to open one. */
+class InboxRoomsState(
+    val items: List<RoomListItem>,
+    val localId: AccountId?,
+    val availability: Map<AccountId, AvailabilityLabel>,
+    val onOpen: (RoomId) -> Unit,
+)
+
+@Composable
+private fun InboxRoomList(items: List<RoomListItem>, rooms: InboxRoomsState) {
+    val compact = LocalWidthClass.current == WidthClass.Compact
+    LazyColumn(Modifier.fillMaxSize().padding(8.dp)) {
+        items(items, key = { it.details.roomId.value.toString() }) { item ->
+            RoomRow(
+                item = item,
+                liveCall = false,
+                selected = false,
+                localId = rooms.localId,
+                availability = rooms.availability,
+                onClick = { rooms.onOpen(item.details.roomId) },
+                compact = compact,
+            )
         }
     }
 }
