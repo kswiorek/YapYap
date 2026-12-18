@@ -48,9 +48,12 @@ fun MessageBody(
     when (item) {
         is MessageDisplayItem.Text -> Column(modifier) {
             if (item.text.isNotEmpty()) MessageMarkdown(item.text, names, roomNames, onRoomRef, highlight = highlight)
-            val hasMedia = item.attachments.isNotEmpty() ||
-                    remember(item.text) { EmbedExtractor.extract(item.text).isNotEmpty() }
-            MediaGate(item.messageId, hasMedia) {
+            MediaGate(
+                item.messageId,
+                hasMedia = {
+                    item.attachments.isNotEmpty() || remember(item.text) { EmbedExtractor.extract(item.text).isNotEmpty() }
+                },
+            ) {
                 MessageEmbeds(item.messageId, item.text, Modifier.padding(top = 4.dp))
                 val pressed = LocalPressedTarget.current
                 item.attachments.forEach { attachment ->

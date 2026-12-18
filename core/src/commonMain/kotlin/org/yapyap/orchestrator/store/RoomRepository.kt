@@ -146,7 +146,7 @@ internal interface RoomRepository {
     /** Rooms [peerId]'s account belongs to (drives which rooms we exchange frontiers about). */
     suspend fun roomsOfPeer(peerId: PeerId): List<RoomId>
 
-    /** Rooms [accountId] is an ACTIVE member of. */
+    /** Rooms [accountId] is an ACTIVE member of, and the `DIRECT` rooms it is blocked in (a `REMOVED` row there). */
     suspend fun roomsOfAccount(accountId: AccountId): List<RoomId>
     suspend fun ensureRoomExists(roomId: RoomId, type: RoomType, name: String)
 

@@ -98,10 +98,7 @@ internal class FakeMessageRepository : MessageRepository {
         return rows[messageId]
     }
 
-    override suspend fun findRoomFrontier(roomId: RoomId): List<StoredMessage> = error("not used")
-
-    override suspend fun findRoomFrontierExcluding(roomId: RoomId, excluded: MessageId): List<StoredMessage> =
-        error("not used")
+    override suspend fun findRoomFrontier(roomId: RoomId, excluding: MessageId?): List<StoredMessage> = error("not used")
 
     override suspend fun findDescendantsOrSelf(messageId: MessageId): Set<MessageId> = error("not used")
     override suspend fun findParents(messageId: MessageId): List<MessageId> = parents[messageId].orEmpty()

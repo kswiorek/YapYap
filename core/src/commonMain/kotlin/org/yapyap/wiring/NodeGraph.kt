@@ -291,7 +291,6 @@ internal class NodeGraph(
             roomRepository,
             messageRepository,
             roomVisibility,
-            directRooms,
             localDeviceId,
         ),
         spaceOffers = spaceOfferInbox.takeIf { bootConfig.mode == NodeMode.FULL_CLIENT },

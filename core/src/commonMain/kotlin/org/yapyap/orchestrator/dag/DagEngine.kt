@@ -68,6 +68,12 @@ internal interface DagEngine {
     val verificationStateChanges: Flow<VerificationStateChange>
 
     /**
+     * Hot stream of the nodes [append] stored, after it returns them: the local counterpart of the inbound
+     * pipeline's `ingestResults`, which never carries a local send.
+     */
+    val appended: Flow<DagPayload>
+
+    /**
      * Re-verify messages currently held as PENDING that were authored by [deviceId]. Returns the
      * [VerificationStateChange] per message whose state actually changed and emits each to
      * [verificationStateChanges]. Intended to be called once the author's identity becomes known

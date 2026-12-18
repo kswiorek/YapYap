@@ -143,10 +143,8 @@ internal class FakeMessageRepository : MessageRepository {
 
     override suspend fun findById(messageId: MessageId): StoredMessage? = byId[messageId]
 
-    override suspend fun findRoomFrontier(roomId: RoomId): List<StoredMessage> = frontierWithout(roomId, emptySet())
-
-    override suspend fun findRoomFrontierExcluding(roomId: RoomId, excluded: MessageId): List<StoredMessage> =
-        frontierWithout(roomId, findDescendantsOrSelf(excluded))
+    override suspend fun findRoomFrontier(roomId: RoomId, excluding: MessageId?): List<StoredMessage> =
+        frontierWithout(roomId, excluding?.let { findDescendantsOrSelf(it) }.orEmpty())
 
     override suspend fun findDescendantsOrSelf(messageId: MessageId): Set<MessageId> {
         if (messageId !in byId) return emptySet()
@@ -579,8 +577,10 @@ internal class FakeRoomRepository(
     }
 
     override suspend fun roomsOfAccount(accountId: AccountId): List<RoomId> =
-        cells.filter { (key, cell) -> key.second == accountId && cell.status == RoomMemberStatus.ACTIVE }
-            .map { it.key.first }
+        cells.filter { (key, cell) ->
+            key.second == accountId && (cell.status == RoomMemberStatus.ACTIVE ||
+                (cell.status == RoomMemberStatus.REMOVED && roomCells[key.first]?.type == RoomType.DIRECT))
+        }.map { it.key.first }
 
     override suspend fun ensureRoomExists(roomId: RoomId, type: RoomType, name: String) {
         roomsFound.add(roomId)

@@ -34,7 +34,7 @@ import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.SpaceId
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.block_body
-import yapyap.composeapp.generated.resources.block_confirm
+import yapyap.composeapp.generated.resources.account_block
 import yapyap.composeapp.generated.resources.block_title
 import yapyap.composeapp.generated.resources.cancel_join_body
 import yapyap.composeapp.generated.resources.cancel_join_confirm
@@ -294,7 +294,7 @@ fun ShellOverlays(
             ConfirmDialog(
                 title = stringResource(Res.string.block_title, name),
                 body = stringResource(Res.string.block_body),
-                confirmLabel = stringResource(Res.string.block_confirm),
+                confirmLabel = stringResource(Res.string.account_block),
                 onConfirm = {
                     close()
                     friends.block(dialog.accountId)

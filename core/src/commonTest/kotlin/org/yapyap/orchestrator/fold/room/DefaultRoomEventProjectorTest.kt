@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -240,6 +241,7 @@ private class FakeRouter : NoopMessageCarrier() {
 private class StoringDagEngine(private val messages: FakeMessageRepository) : DagEngine {
     private val changes = MutableSharedFlow<VerificationStateChange>(extraBufferCapacity = 64)
     override val verificationStateChanges: Flow<VerificationStateChange> = changes.asSharedFlow()
+    override val appended: Flow<DagPayload> = emptyFlow()
     var tick = 5_000L
 
     private fun payloadOf(roomId: RoomId, prevIds: List<MessageId>, event: RoomEventPayload) = DagPayload.RoomEvent(

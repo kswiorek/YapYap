@@ -16,8 +16,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.state.MarkController
@@ -31,7 +29,6 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import yapyap.composeapp.generated.resources.Res
-import yapyap.composeapp.generated.resources.chat_date
 import yapyap.composeapp.generated.resources.chat_date_at
 import yapyap.composeapp.generated.resources.chat_new_divider
 import yapyap.composeapp.generated.resources.chat_today_at
@@ -144,13 +141,7 @@ internal fun groupStampText(t: Instant, use24h: Boolean): String {
         0 -> stringResource(Res.string.chat_today_at, time)
         1 -> stringResource(Res.string.chat_yesterday_at, time)
         else -> {
-            val local = t.toLocalDateTime(TimeZone.currentSystemDefault())
-            val date = stringResource(
-                Res.string.chat_date,
-                local.day,
-                stringResource(monthRes(local.month)),
-                local.year,
-            )
+            val date = dateText(t)
             stringResource(Res.string.chat_date_at, date, time)
         }
     }

@@ -76,7 +76,7 @@ import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.chat_dismiss
-import yapyap.composeapp.generated.resources.chat_unblock
+import yapyap.composeapp.generated.resources.account_unblock
 import yapyap.composeapp.generated.resources.chat_unblock_to_message
 import yapyap.composeapp.generated.resources.chat_empty_body
 import yapyap.composeapp.generated.resources.chat_jump_to_present
@@ -442,7 +442,7 @@ private fun UnblockNotice(onUnblock: () -> Unit, modifier: Modifier = Modifier) 
         )
         Spacer(Modifier.width(12.dp))
         YapButton(
-            stringResource(Res.string.chat_unblock),
+            stringResource(Res.string.account_unblock),
             onClick = onUnblock,
             variant = YapButtonVariant.Secondary,
             enabled = !LocalReadOnly.current,

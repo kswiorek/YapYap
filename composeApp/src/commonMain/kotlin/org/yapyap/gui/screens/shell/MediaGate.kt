@@ -32,14 +32,14 @@ fun loadsMediaOnClick(placement: RoomPlacement): Boolean =
 
 /**
  * Draws [content] (a message's previews and attachments) at once, or, where [LocalLoadMediaOnClick] is set and the
- * message [hasMedia], a line that loads it for this message when clicked.
+ * message has media ([hasMedia], asked only where the gate is set), a line that loads it for this message when clicked.
  */
 @Composable
-fun MediaGate(messageId: MessageId, hasMedia: Boolean, content: @Composable () -> Unit) {
+fun MediaGate(messageId: MessageId, hasMedia: @Composable () -> Boolean, content: @Composable () -> Unit) {
     var loaded by remember(messageId) { mutableStateOf(false) }
     if (!LocalLoadMediaOnClick.current || loaded) {
         content()
-    } else if (hasMedia) {
+    } else if (hasMedia()) {
         BasicText(
             stringResource(Res.string.chat_load_media),
             style = yapType.bodySmMedium.copy(color = yapColors.textBrand),

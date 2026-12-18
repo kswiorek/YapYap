@@ -12,7 +12,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.uuid.Uuid
 
-/** SQL contract of `selectRoomFrontierExcluding` and `selectDescendantsOrSelf` (docs/friends/friends.md §4.6). */
+/** SQL contract of `selectRoomFrontier` with an exclusion and `selectDescendantsOrSelf` (docs/friends/friends.md §4.6). */
 class MessageExcludingQueriesJvmTest {
 
     private var connection: DatabaseConnection? = null
@@ -59,7 +59,7 @@ class MessageExcludingQueriesJvmTest {
         repository: DefaultMessageRepository,
         excluded: DagPayload,
     ): Set<MessageId> =
-        repository.findRoomFrontierExcluding(room, excluded.messageId).map { it.payload.messageId }.toSet()
+        repository.findRoomFrontier(room, excluded.messageId).map { it.payload.messageId }.toSet()
 
     @Test
     fun findDescendantsOrSelf_branchingHistory_returnsTheNodeAndEveryDescendant() = runTest {
@@ -96,7 +96,7 @@ class MessageExcludingQueriesJvmTest {
     }
 
     @Test
-    fun findRoomFrontierExcluding_blockNodeAtTheTip_advertisesItsParent() = runTest {
+    fun findRoomFrontier_excluding_blockNodeAtTheTip_advertisesItsParent() = runTest {
         val repository = openRepository()
         val root = text()
         val visible = text(listOf(root.messageId))
@@ -107,7 +107,7 @@ class MessageExcludingQueriesJvmTest {
     }
 
     @Test
-    fun findRoomFrontierExcluding_descendantsOfTheBlockNode_areNotTips() = runTest {
+    fun findRoomFrontier_excluding_descendantsOfTheBlockNode_areNotTips() = runTest {
         val repository = openRepository()
         val root = text()
         val visible = text(listOf(root.messageId))
@@ -120,7 +120,7 @@ class MessageExcludingQueriesJvmTest {
     }
 
     @Test
-    fun findRoomFrontierExcluding_branchOutsideTheBlockSubtree_staysATip() = runTest {
+    fun findRoomFrontier_excluding_branchOutsideTheBlockSubtree_staysATip() = runTest {
         val repository = openRepository()
         val root = text()
         val block = text(listOf(root.messageId))
@@ -132,7 +132,7 @@ class MessageExcludingQueriesJvmTest {
     }
 
     @Test
-    fun findRoomFrontierExcluding_mergeOfBlockedAndVisibleBranch_isExcluded() = runTest {
+    fun findRoomFrontier_excluding_mergeOfBlockedAndVisibleBranch_isExcluded() = runTest {
         val repository = openRepository()
         val root = text()
         val block = text(listOf(root.messageId))
@@ -144,7 +144,7 @@ class MessageExcludingQueriesJvmTest {
     }
 
     @Test
-    fun findRoomFrontierExcluding_unverifiedOrIncompleteTips_areNotAdvertised() = runTest {
+    fun findRoomFrontier_excluding_unverifiedOrIncompleteTips_areNotAdvertised() = runTest {
         val repository = openRepository()
         val root = text()
         val block = text(listOf(root.messageId))
@@ -159,7 +159,7 @@ class MessageExcludingQueriesJvmTest {
     }
 
     @Test
-    fun findRoomFrontierExcluding_otherRoomsMessages_areIgnored() = runTest {
+    fun findRoomFrontier_excluding_otherRoomsMessages_areIgnored() = runTest {
         val repository = openRepository()
         val root = text()
         val block = text(listOf(root.messageId))
@@ -170,13 +170,13 @@ class MessageExcludingQueriesJvmTest {
     }
 
     @Test
-    fun findRoomFrontierExcluding_unstoredBlockNode_equalsTheOrdinaryFrontier() = runTest {
+    fun findRoomFrontier_excluding_unstoredBlockNode_equalsTheOrdinaryFrontier() = runTest {
         val repository = openRepository()
         val root = text()
         val tip = text(listOf(root.messageId))
         listOf(root, tip).forEach { store(repository, it) }
 
-        val excluding = repository.findRoomFrontierExcluding(room, MessageId(Uuid.random()))
+        val excluding = repository.findRoomFrontier(room, MessageId(Uuid.random()))
 
         assertEquals(
             repository.findRoomFrontier(room).map { it.payload.messageId },

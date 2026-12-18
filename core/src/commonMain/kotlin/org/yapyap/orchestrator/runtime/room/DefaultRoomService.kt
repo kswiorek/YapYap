@@ -39,6 +39,7 @@ import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
+import org.yapyap.protocol.envelopes.DagPayload
 
 /**
  * GUI-facing room management over the room-event projector's publish path.
@@ -88,11 +89,33 @@ internal class DefaultRoomService(
                         (change.fromState == VerificationState.UNSUPPORTED || change.toState == VerificationState.UNSUPPORTED)
                     ) {
                         refreshRooms()
+                    } else if (change.toState == VerificationState.VERIFIED && !hasBothContentFlags(change.roomId)) {
+                        // The node's author and kind are not on the change: refresh while either flag is unset.
+                        refreshRooms()
                     }
                 }
             }
+            // A Text or Call is no room-state change, so the content flags follow the nodes themselves: those
+            // ingested and those this device appends (which never pass the pipeline).
+            launch { pipeline.ingestResults.collect { refreshForContent(it.payload, it.verificationState) } }
+            launch { dagEngine.appended.collect { refreshForContent(it, VerificationState.VERIFIED) } }
         }
     }
+
+    /**
+     * Refreshes the list when [payload], a Text or Call, sets a content flag its room does not show yet. The flags
+     * only ever go from unset to set, so a room that already shows its flag costs nothing.
+     */
+    private suspend fun refreshForContent(payload: DagPayload, state: VerificationState) {
+        if (state != VerificationState.VERIFIED || (payload !is DagPayload.Text && payload !is DagPayload.Call)) return
+        val shown = _rooms.value.firstOrNull { it.roomId == payload.roomId } ?: return
+        val own = payload.senderAccountId == localIdentity.getLocalAccountId()
+        if (if (own) !shown.ownContent else !shown.othersContent) refreshRooms()
+    }
+
+    /** True when the listed [roomId] shows both content flags (or is not listed: its next fold lists it). */
+    private fun hasBothContentFlags(roomId: RoomId): Boolean =
+        _rooms.value.firstOrNull { it.roomId == roomId }?.let { it.ownContent && it.othersContent } ?: true
 
     fun stop() {
         collectJob?.cancel()
@@ -196,7 +219,7 @@ internal class DefaultRoomService(
             members = memberRows.map { RoomMemberView(it.accountId, it.role, it.status) },
             accessBits = own?.accessBits.orEmpty(),
             hasNewerContent = flags.hasUnsupported,
-            directAccount = if (direct) directRooms.pairOf(roomId)?.other(local) else null,
+            directAccount = if (direct) memberRows.firstOrNull { it.accountId != local }?.accountId else null,
             ownContent = flags.ownContent,
             othersContent = flags.othersContent,
             // A DM's genesis is minted by whichever write comes first, so it says nothing about intent (§5.1).

@@ -71,10 +71,9 @@ class MessageNotifier(
     private suspend fun notify(event: IncomingMessageEvent) {
         val localId = localAccount.value?.accountId
         val current = prefs.value
-        val audible = current.notifications.desktopNotifications &&
+        val audible = notificationsAllowed(current.notifications, windowFocused.value) &&
                 roomKey(event.roomId) !in current.mutedRooms &&
-                roomKey(event.roomId) !in current.hiddenRooms &&
-                (!windowFocused.value || current.notifications.notifyWhenFocused)
+                roomKey(event.roomId) !in current.hiddenRooms
         if (event.senderAccountId == localId || !audible) return
         // Only rooms of the unified list call for attention: a control room, an unlisted room and a room with a broken
         // link are not in it, and a room of a type this version does not know is never opened.
@@ -89,9 +88,7 @@ class MessageNotifier(
         val sender = names[event.senderAccountId] ?: getString(Res.string.files_unknown_sender)
         val spaceName = room.details.spaceId?.let { id -> spaces.value.firstOrNull { it.spaceId == id }?.name }
         val title = spaceName?.let { getString(Res.string.notify_space_room, it, room.title) } ?: room.title
-        // Requested before the notification is raised, so the sound is already requested when its text is seen.
-        if (current.notifications.sound) sound.play()
-        sink.notify(event.roomId, getString(Res.string.notify_title, sender, title), body, !current.notifications.sound)
+        raiseNotification(sink, sound, current.notifications, event.roomId, getString(Res.string.notify_title, sender, title), body)
     }
 
     private suspend fun bodyOf(item: MessageDisplayItem, references: ReferenceNames): String? = when (item) {

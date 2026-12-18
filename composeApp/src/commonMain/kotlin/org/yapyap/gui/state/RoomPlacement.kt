@@ -32,9 +32,12 @@ fun placementOf(details: RoomDetails, relations: Relations, localId: AccountId?)
     return when (details.type) {
         RoomType.DIRECT -> directPlacement(details, relations)
         RoomType.TEXT_CHANNEL, RoomType.VOICE_CHANNEL -> groupPlacement(details, relations, localId)
-        else -> RoomPlacement.MAIN
+        RoomType.GLOBAL_CONTROL, RoomType.SPACE_CONTROL, RoomType.UNKNOWN, RoomType.UNSUPPORTED -> RoomPlacement.MAIN
     }
 }
+
+/** Whether [type] is a group chat room (text or voice channel): the one rule for a group against a direct conversation. */
+fun isGroupRoom(type: RoomType): Boolean = type == RoomType.TEXT_CHANNEL || type == RoomType.VOICE_CHANNEL
 
 private fun directPlacement(details: RoomDetails, relations: Relations): RoomPlacement {
     val other = details.directAccount ?: return RoomPlacement.MAIN

@@ -40,7 +40,6 @@ class DefaultFrontierSnapshotProviderTest {
         rooms,
         messages,
         DefaultRoomVisibility(messages, rooms),
-        DefaultDirectRooms(identities, resolver, crypto),
         localDevice,
     )
 

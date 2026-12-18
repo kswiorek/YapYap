@@ -54,7 +54,7 @@ class FriendRequestNotifier(
                 known = current.incoming.keys
                 if (before == null) return@collect
                 current.incoming.filterKeys { it !in before }.forEach { (account, sentAt) ->
-                    if (prefs.value.seenFriendRequests[account.id] != sentAt.toEpochMilliseconds()) notify(account)
+                    if (isRequestUnseen(prefs.value.seenFriendRequests, account, sentAt)) notify(account)
                 }
             }
         }
@@ -62,18 +62,14 @@ class FriendRequestNotifier(
 
     private suspend fun notify(account: AccountId) {
         val current = prefs.value
-        val audible = current.notifications.desktopNotifications &&
-                (!windowFocused.value || current.notifications.notifyWhenFocused)
-        if (!audible) return
+        if (!notificationsAllowed(current.notifications, windowFocused.value)) return
         val room = directRoom(account) ?: return
         val name = accounts.value.firstOrNull { it.accountId == account }?.displayName
             ?: getString(Res.string.files_unknown_sender)
-        if (current.notifications.sound) sound.play()
-        sink.notify(
-            room,
+        raiseNotification(
+            sink, sound, current.notifications, room,
             getString(Res.string.notify_friend_request_title),
             getString(Res.string.notify_friend_request_body, name),
-            !current.notifications.sound,
         )
     }
 }

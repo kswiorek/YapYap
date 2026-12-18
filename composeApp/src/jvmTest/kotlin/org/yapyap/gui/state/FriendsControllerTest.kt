@@ -108,11 +108,22 @@ class FriendsControllerTest {
         h.controller.dismissRejection(rejected)
         runCurrent()
         assertEquals(emptyList(), h.controller.listing.value.rejected)
-        assertEquals(listOf(rejectionKey(alice, at(5000))), h.prefs.prefs.value.dismissedRejections)
+        assertEquals(mapOf("alice" to 5000L), h.prefs.prefs.value.dismissedRejections)
         // A later rejection of the same account has another date and shows again.
         service.relations.value = Relations.EMPTY.copy(rejected = mapOf(alice to at(9000)))
         runCurrent()
         assertEquals(1, h.controller.listing.value.rejected.size)
+    }
+
+    @Test
+    fun dismissRejection_dropsEntriesOfAccountsNoLongerRejected() = runTest {
+        val h = harness()
+        h.prefs.update { it.copy(dismissedRejections = mapOf("alice" to 5000L)) }
+        service.relations.value = Relations.EMPTY.copy(rejected = mapOf(bob to at(7000)))
+        runCurrent()
+        h.controller.dismissRejection(h.controller.listing.value.rejected.single())
+        runCurrent()
+        assertEquals(mapOf("bob" to 7000L), h.prefs.prefs.value.dismissedRejections)
     }
 
     @Test
@@ -129,5 +140,16 @@ class FriendsControllerTest {
         service.relations.value = Relations.EMPTY.copy(incoming = mapOf(alice to at(900), bob to at(200)))
         runCurrent()
         assertEquals(1, h.controller.unseen.value)
+    }
+
+    @Test
+    fun markPendingSeen_dropsEntriesOfRequestsNoLongerIncoming() = runTest {
+        val h = harness()
+        h.prefs.update { it.copy(seenFriendRequests = mapOf("alice" to 100L, "bob" to 200L)) }
+        service.relations.value = Relations.EMPTY.copy(incoming = mapOf(bob to at(200)))
+        runCurrent()
+        h.controller.markPendingSeen()
+        runCurrent()
+        assertEquals(mapOf("bob" to 200L), h.prefs.prefs.value.seenFriendRequests)
     }
 }

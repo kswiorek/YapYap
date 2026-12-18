@@ -38,6 +38,7 @@ import compose.icons.fontawesomeicons.solid.Plus
 import compose.icons.fontawesomeicons.solid.Users
 import compose.icons.fontawesomeicons.solid.VolumeUp
 import org.jetbrains.compose.resources.pluralStringResource
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.LocalWidthClass
 import org.yapyap.gui.components.StatusDot
@@ -49,6 +50,7 @@ import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.markdown.DiscordMarkdownTransformer
 import org.yapyap.gui.mentions.LocalReferenceNames
 import org.yapyap.gui.state.RoomListItem
+import org.yapyap.gui.state.RoomPlacement
 import org.yapyap.gui.state.roomKey
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
@@ -57,7 +59,7 @@ import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
-import org.yapyap.protocol.RoomType
+import org.yapyap.gui.state.isGroupRoom
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.call_live
 import yapyap.composeapp.generated.resources.chat_unreadable_message
@@ -88,18 +90,25 @@ private val COMPACT_ROW_HEIGHT = 64.dp
 private val COMPACT_AVATAR = 40.dp
 private val AVATAR = 32.dp
 
-/** Which standalone rooms the Home list shows: the Main list, or the rooms the other placements keep apart. */
-enum class RoomListView { Main, Requests, Blocked }
+/** The texts of a view other than Main: its name (also the Main list's entry), what it holds, and its empty state. */
+private class ViewText(val title: StringResource, val hint: StringResource, val empty: StringResource)
+
+private fun viewText(view: RoomPlacement): ViewText? = when (view) {
+    RoomPlacement.MAIN, RoomPlacement.HIDDEN -> null
+    RoomPlacement.OTHERS -> ViewText(Res.string.roomlist_requests, Res.string.roomlist_requests_hint, Res.string.roomlist_requests_empty)
+    RoomPlacement.BLOCKED -> ViewText(Res.string.roomlist_blocked, Res.string.roomlist_blocked_hint, Res.string.roomlist_blocked_empty)
+}
 
 /**
- * The Home room list pane: search entry, then the standalone rooms of [view] under a header with a new-room button;
+ * The Home room list pane: search entry, then the standalone rooms placed in [view] (Main, or the message requests
+ * or blocked rooms the other placements keep apart; never hidden) under a header with a new-room button;
  * touch-sized on Compact. On Main, entries with a count open the message requests and the blocked rooms ([items] is
  * then that view's rooms); the other views have a back row instead.
  */
 @Composable
 fun RoomList(
-    view: RoomListView,
-    onView: (RoomListView) -> Unit,
+    view: RoomPlacement,
+    onView: (RoomPlacement) -> Unit,
     requestCount: Int,
     blockedCount: Int,
     items: List<RoomListItem>,
@@ -115,6 +124,7 @@ fun RoomList(
 ) {
     val colors = yapColors
     val compact = LocalWidthClass.current == WidthClass.Compact
+    val other = viewText(view)
     // Fills the pane: fixed search and section header, weight(1f) list.
     Column(
         modifier.fillMaxSize().background(colors.bgApp).padding(horizontal = 8.dp),
@@ -135,36 +145,32 @@ fun RoomList(
             )
         }
         LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
-            if (view == RoomListView.Main) {
+            if (other == null) {
                 if (requestCount > 0) {
                     item(key = "entry-requests") {
                         ViewEntry(stringResource(Res.string.roomlist_requests), requestCount, compact) {
-                            onView(RoomListView.Requests)
+                            onView(RoomPlacement.OTHERS)
                         }
                     }
                 }
                 if (blockedCount > 0) {
                     item(key = "entry-blocked") {
                         ViewEntry(stringResource(Res.string.roomlist_blocked), blockedCount, compact) {
-                            onView(RoomListView.Blocked)
+                            onView(RoomPlacement.BLOCKED)
                         }
                     }
                 }
             } else {
                 item(key = "view-header") {
                     ViewHeader(
-                        title = stringResource(
-                            if (view == RoomListView.Requests) Res.string.roomlist_requests else Res.string.roomlist_blocked,
-                        ),
-                        hint = stringResource(
-                            if (view == RoomListView.Requests) Res.string.roomlist_requests_hint else Res.string.roomlist_blocked_hint,
-                        ),
+                        title = stringResource(other.title),
+                        hint = stringResource(other.hint),
                         compact = compact,
-                        onBack = { onView(RoomListView.Main) },
+                        onBack = { onView(RoomPlacement.MAIN) },
                     )
                 }
             }
-            if (view == RoomListView.Main) item(key = "dm-header") {
+            if (other == null) item(key = "dm-header") {
                 Row(
                     Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -186,12 +192,10 @@ fun RoomList(
                     }
                 }
             }
-            if (items.isEmpty() && view != RoomListView.Main) {
+            if (items.isEmpty() && other != null) {
                 item(key = "view-empty") {
                     BasicText(
-                        stringResource(
-                            if (view == RoomListView.Requests) Res.string.roomlist_requests_empty else Res.string.roomlist_blocked_empty,
-                        ),
+                        stringResource(other.empty),
                         style = yapType.bodySm.copy(color = colors.textMuted),
                         modifier = Modifier.padding(16.dp),
                     )
@@ -300,7 +304,7 @@ private fun RoomRow(
         hovered -> colors.modHover
         else -> Color.Transparent
     }
-    val isGroup = item.details.type != RoomType.DIRECT
+    val isGroup = isGroupRoom(item.details.type)
     // TODO: [Self room] "close DM" will hide a DM from Main here
     Row(
         Modifier

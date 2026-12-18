@@ -23,9 +23,9 @@ internal interface DirectRooms {
 }
 
 /**
- * Keeps the id of every pair of known accounts, n(n−1)/2 hashes, refreshed when a lookup finds the account set changed
- * (one read of the account ids per lookup, so a newly folded account counts at once). Only pairs with a new account
- * are hashed on a change; pairs with an account whose row is gone (a confirmed device's stand-in) are dropped.
+ * Keeps the id of every pair of known accounts, n(n−1)/2 hashes, rebuilt when a lookup finds the account set changed
+ * (one read of the account ids per lookup, so a newly folded account counts at once). An account whose row is gone
+ * (a confirmed device's stand-in) takes its pairs with it; a removed account's row stays, and so do its pairs.
  */
 internal class DefaultDirectRooms(
     private val identityReader: IdentityReader,
@@ -39,7 +39,17 @@ internal class DefaultDirectRooms(
     override suspend fun pairOf(roomId: RoomId): DirectPair? {
         val current = identityReader.getAllAccountIds()
         return mutex.withLock {
-            if (current != accounts) refresh(current)
+            if (current != accounts) {
+                val list = current.toList()
+                pairs = buildMap {
+                    for ((index, first) in list.withIndex()) {
+                        for (second in list.subList(index + 1, list.size)) {
+                            put(RoomIds.directRoomId(crypto, first, second), DirectPair(first, second))
+                        }
+                    }
+                }
+                accounts = current
+            }
             pairs[roomId]
         }
     }
@@ -47,22 +57,5 @@ internal class DefaultDirectRooms(
     override suspend fun roomWith(other: AccountId): RoomId? {
         val local = localIdentity.getLocalAccountId()
         return if (other == local) null else RoomIds.directRoomId(crypto, local, other)
-    }
-
-    /** Caller holds [mutex]. */
-    private suspend fun refresh(current: Set<AccountId>) {
-        val next = HashMap<RoomId, DirectPair>(pairs.size)
-        pairs.forEach { (roomId, pair) -> if (pair.first in current && pair.second in current) next[roomId] = pair }
-        val added = current - accounts
-        val known = current - added
-        val newcomers = added.toList()
-        for ((index, account) in newcomers.withIndex()) {
-            for (other in known) next[RoomIds.directRoomId(crypto, account, other)] = DirectPair(account, other)
-            for (other in newcomers.subList(index + 1, newcomers.size)) {
-                next[RoomIds.directRoomId(crypto, account, other)] = DirectPair(account, other)
-            }
-        }
-        accounts = current
-        pairs = next
     }
 }

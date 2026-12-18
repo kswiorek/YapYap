@@ -38,7 +38,6 @@ import org.yapyap.orchestrator.pipeline.InboundMessagePipeline
 import org.yapyap.orchestrator.space.RoomSettingEntries
 import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.orchestrator.store.MetadataReplacement
-import org.yapyap.orchestrator.store.PairRelation
 import org.yapyap.orchestrator.store.RoomFoldCommit
 import org.yapyap.orchestrator.store.RoomFoldStore
 import org.yapyap.orchestrator.store.RoomMember
@@ -747,9 +746,6 @@ internal class DefaultRoomEventProjector(
             // lands). A space or a room claiming one that lands after boot also announces its state: the link
             // rule's inputs just changed.
             changes.add(RoomStateChange.RoomCommitted(roomId, created.roomName, created.roomType))
-            if (output.relation != null && output.relation != PairRelation.NONE && trigger != BOOT_TRIGGER) {
-                changes.add(RoomStateChange.RelationChanged(roomId))
-            }
             if (trigger != BOOT_TRIGGER) {
                 if (output.space != null) changes.add(RoomStateChange.SpaceChanged(SpaceId(roomId)))
                 if (output.space != null || created.spaceId != null) changes.add(RoomStateChange.AccessChanged(roomId))

@@ -48,7 +48,7 @@ import org.yapyap.orchestrator.runtime.room.RoomMemberView
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
-import org.yapyap.protocol.RoomType
+import org.yapyap.gui.state.isGroupRoom
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.desc_close_panel
 import yapyap.composeapp.generated.resources.desc_copy_room
@@ -56,7 +56,7 @@ import yapyap.composeapp.generated.resources.member_role_admin
 import yapyap.composeapp.generated.resources.member_role_owner
 import yapyap.composeapp.generated.resources.member_you_suffix
 import yapyap.composeapp.generated.resources.room_add_members
-import yapyap.composeapp.generated.resources.room_dm_create_group
+import yapyap.composeapp.generated.resources.refusal_direct_room
 import yapyap.composeapp.generated.resources.room_manage_member
 import yapyap.composeapp.generated.resources.room_members_title
 import yapyap.composeapp.generated.resources.room_offline_count
@@ -80,7 +80,7 @@ fun RightPanel(
     onCopyRoomId: () -> Unit = {},
 ) {
     val colors = yapColors
-    val isGroup = details.type != RoomType.DIRECT
+    val isGroup = isGroupRoom(details.type)
     // Render policy (docs/room events.md §3): ACTIVE rows render; REMOVED rows
     // are retained by the fold as history and never listed.
     val activeMembers = remember(details) {
@@ -158,7 +158,7 @@ fun RightPanel(
                     Column(Modifier.fillMaxSize()) {
                         ProfileBody(view = view, roomRole = otherMember.role, modifier = Modifier.weight(1f))
                         BasicText(
-                            stringResource(Res.string.room_dm_create_group),
+                            stringResource(Res.string.refusal_direct_room),
                             style = yapType.bodyXs.copy(color = colors.textMuted),
                             modifier = Modifier.padding(top = 8.dp),
                         )

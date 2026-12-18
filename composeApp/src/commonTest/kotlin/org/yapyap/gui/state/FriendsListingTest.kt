@@ -35,7 +35,7 @@ class FriendsListingTest {
 
     @Test
     fun friendsListing_friendsByNameAndOnlineAmongThem() {
-        val listing = friendsListing(Relations.EMPTY.copy(friends = setOf(carol, bob, alice)), accounts, emptyList())
+        val listing = friendsListing(Relations.EMPTY.copy(friends = setOf(carol, bob, alice)), accounts, emptyMap())
         assertEquals(listOf("alice", "bob", "carol"), ids(listing.friends))
         assertEquals(listOf("alice", "carol"), ids(listing.online))
     }
@@ -47,7 +47,7 @@ class FriendsListingTest {
             outgoing = setOf(carol),
             blocked = setOf(dave),
         )
-        val listing = friendsListing(relations, accounts, emptyList())
+        val listing = friendsListing(relations, accounts, emptyMap())
         assertEquals(listOf("bob", "alice"), listing.incoming.map { it.account.accountId.id })
         assertEquals(listOf("carol"), ids(listing.outgoing))
         assertEquals(listOf("dave"), ids(listing.blocked))
@@ -60,14 +60,14 @@ class FriendsListingTest {
             friends = setOf(removed, me, AccountId("stranger")),
             incoming = mapOf(removed to at(1)),
         )
-        val listing = friendsListing(relations, accounts, emptyList())
+        val listing = friendsListing(relations, accounts, emptyMap())
         assertEquals(FriendsListing.EMPTY, listing)
     }
 
     @Test
     fun friendsListing_dismissedRejection_hidesOnlyThatRejection() {
         val relations = Relations.EMPTY.copy(rejected = mapOf(alice to at(5000), bob to at(6000)))
-        val dismissed = listOf(rejectionKey(alice, at(5000)))
+        val dismissed = mapOf("alice" to 5000L)
         assertEquals(listOf("bob"), friendsListing(relations, accounts, dismissed).rejected.map { it.account.accountId.id })
         // The same account rejecting again has another date, so the notice shows anew.
         val again = Relations.EMPTY.copy(rejected = mapOf(alice to at(9000)))
@@ -77,7 +77,7 @@ class FriendsListingTest {
     @Test
     fun unseenRequestCount_countsRequestsNotShownWithTheirSendTime() {
         val relations = Relations.EMPTY.copy(incoming = mapOf(alice to at(100), bob to at(300)))
-        val listing = friendsListing(relations, accounts, emptyList())
+        val listing = friendsListing(relations, accounts, emptyMap())
         assertEquals(2, unseenRequestCount(listing, emptyMap()))
         assertEquals(1, unseenRequestCount(listing, mapOf("alice" to 100L, "bob" to 250L)))
         assertEquals(0, unseenRequestCount(listing, mapOf("alice" to 100L, "bob" to 300L)))

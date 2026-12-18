@@ -19,6 +19,13 @@ internal class FakeDagEngine : DagEngine {
     private val _changes = MutableSharedFlow<VerificationStateChange>(extraBufferCapacity = 64)
     override val verificationStateChanges: Flow<VerificationStateChange> = _changes.asSharedFlow()
 
+    private val _appended = MutableSharedFlow<DagPayload>(extraBufferCapacity = 64)
+    override val appended: Flow<DagPayload> = _appended.asSharedFlow()
+
+    fun emitAppended(payload: DagPayload) {
+        _appended.tryEmit(payload)
+    }
+
     fun emit(change: VerificationStateChange) {
         _changes.tryEmit(change)
     }

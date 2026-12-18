@@ -140,7 +140,7 @@ room list where "close DM" will go).
   for a `REMOVED` row in a `DIRECT` room; `isVisible` answers it with a descendant check; `DefaultSyncPayloadProvider`
   walks it (seeds as for `All`, filtered).
 - `DefaultFrontierSnapshotProvider`: for a `DIRECT` room where the peer is `REMOVED`, advertise
-  `findRoomFrontierExcluding(roomId, blockNode)` instead of dropping the room.
+  `findRoomFrontier(roomId, excluding = blockNode)` instead of dropping the room.
 - `DefaultSyncCoordinator.rePushRemoval`: returns early for `DIRECT`.
 - `Message.sq`: the descendant CTE (down `message_parents_parent_idx`) and the excluding frontier query.
 

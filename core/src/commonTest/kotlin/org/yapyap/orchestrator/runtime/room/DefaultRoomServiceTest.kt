@@ -193,7 +193,7 @@ class DefaultRoomServiceTest {
 
         insertNode(VerificationState.UNSUPPORTED)
         dagEngine.emit(
-            VerificationStateChange(node.messageId, roomId, VerificationState.PENDING, VerificationState.VERIFIED),
+            VerificationStateChange(node.messageId, roomId, VerificationState.PENDING, VerificationState.REJECTED),
         )
         runCurrent()
 
@@ -533,7 +533,11 @@ class DefaultRoomServiceTest {
         boundaries = emptyMap(),
     )
 
-    private suspend fun textIn(room: RoomId, sender: AccountId, state: VerificationState = VerificationState.VERIFIED) {
+    private suspend fun textIn(
+        room: RoomId,
+        sender: AccountId,
+        state: VerificationState = VerificationState.VERIFIED,
+    ): DagPayload {
         val node = DagPayload.Text(
             messageId = MessageId(Uuid.random()),
             roomId = room,
@@ -544,6 +548,7 @@ class DefaultRoomServiceTest {
             text = "hi",
         )
         messages.insert(node, false, true, state)
+        return node
     }
 
     @Test
@@ -677,6 +682,60 @@ class DefaultRoomServiceTest {
         assertTrue(details.othersContent)
         assertFalse(details.ownStart)
         assertEquals(friend, details.directAccount)
+    }
+
+    @Test
+    fun start_textFromTheOtherIngestedAfterTheFoldCommitted_setsOthersContent() = runTest {
+        val dm = directRoomWithFriend()
+        commitDirect(dm)
+        startService()
+        assertFalse(service.rooms.value.single { it.roomId == dm }.othersContent)
+
+        val node = textIn(dm, friend)
+        pipeline.emit(IngestResult.Inserted(node))
+        runCurrent()
+
+        assertTrue(service.rooms.value.single { it.roomId == dm }.othersContent)
+    }
+
+    @Test
+    fun start_textSentByLocalAfterTheFoldCommitted_setsOwnContent() = runTest {
+        val dm = directRoomWithFriend()
+        commitDirect(dm)
+        startService()
+        assertFalse(service.rooms.value.single { it.roomId == dm }.ownContent)
+
+        dagEngine.emitAppended(textIn(dm, localAccount))
+        runCurrent()
+
+        assertTrue(service.rooms.value.single { it.roomId == dm }.ownContent)
+    }
+
+    @Test
+    fun start_textVerifiedAfterBeingPending_setsOthersContent() = runTest {
+        val dm = directRoomWithFriend()
+        commitDirect(dm)
+        startService()
+        val node = textIn(dm, friend, VerificationState.VERIFIED)
+
+        dagEngine.emit(VerificationStateChange(node.messageId, dm, VerificationState.PENDING, VerificationState.VERIFIED))
+        runCurrent()
+
+        assertTrue(service.rooms.value.single { it.roomId == dm }.othersContent)
+    }
+
+    @Test
+    fun start_textInARoomWhoseFlagIsAlreadySet_doesNotRefreshTheList() = runTest {
+        val dm = directRoomWithFriend()
+        commitDirect(dm)
+        textIn(dm, friend)
+        startService()
+        val reads = countingRooms.batchedReads
+
+        pipeline.emit(IngestResult.Inserted(textIn(dm, friend)))
+        runCurrent()
+
+        assertEquals(reads, countingRooms.batchedReads)
     }
 
     @Test

@@ -127,12 +127,10 @@ internal interface MessageRepository {
 
     /**
      * Chainable frontier (covering antichain): chainable messages that no chainable
-     * message references as a parent. Empty if the room is empty or every tip is parked.
+     * message references as a parent. Empty if the room is empty or every tip is parked. Over the room without
+     * [excluding] and its descendants when that is set.
      */
-    suspend fun findRoomFrontier(roomId: RoomId): List<StoredMessage>
-
-    /** [findRoomFrontier] over the room without [excluded] and its descendants. */
-    suspend fun findRoomFrontierExcluding(roomId: RoomId, excluded: MessageId): List<StoredMessage>
+    suspend fun findRoomFrontier(roomId: RoomId, excluding: MessageId? = null): List<StoredMessage>
 
     /** [messageId] and every stored message descending from it; empty when [messageId] is not stored. */
     suspend fun findDescendantsOrSelf(messageId: MessageId): Set<MessageId>
@@ -465,9 +463,9 @@ internal class DefaultMessageRepository(
             row
         }
 
-    override suspend fun findRoomFrontier(roomId: RoomId): List<StoredMessage> =
+    override suspend fun findRoomFrontier(roomId: RoomId, excluding: MessageId?): List<StoredMessage> =
         withContext(dbDispatcher) {
-            val rows = queries.selectRoomFrontier(roomId).executeAsList().map { it.toRow() }
+            val rows = queries.selectRoomFrontier(excluding, roomId).executeAsList().map { it.toRow() }
             AppLog.debug(
                 component = LogComponent.DATABASE,
                 event = LogEvent.MESSAGE_FETCHED,
@@ -478,11 +476,6 @@ internal class DefaultMessageRepository(
                 ),
             )
             rows
-        }
-
-    override suspend fun findRoomFrontierExcluding(roomId: RoomId, excluded: MessageId): List<StoredMessage> =
-        withContext(dbDispatcher) {
-            queries.selectRoomFrontierExcluding(excluded, roomId).executeAsList().map { it.toRow() }
         }
 
     override suspend fun findDescendantsOrSelf(messageId: MessageId): Set<MessageId> =

@@ -22,7 +22,7 @@ fun existingConversation(items: List<RoomListItem>, localId: AccountId?, members
     }
     val wanted = members + localId
     return standalone
-        .filter { it.details.type == RoomType.TEXT_CHANNEL || it.details.type == RoomType.VOICE_CHANNEL }
+        .filter { isGroupRoom(it.details.type) }
         .filter { item ->
             item.details.members.filter { it.status == RoomMemberStatus.ACTIVE }.map { it.accountId }.toSet() == wanted
         }

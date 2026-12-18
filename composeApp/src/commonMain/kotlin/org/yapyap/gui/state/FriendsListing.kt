@@ -34,13 +34,14 @@ data class FriendsListing(
     }
 }
 
-/** The key a dismissed rejection is stored under: a later rejection of the account has another [askAgainAt]. */
-fun rejectionKey(account: AccountId, askAgainAt: Instant): String = "${account.id}:${askAgainAt.toEpochMilliseconds()}"
-
+/**
+ * What the friends home lists for [relations] and [accounts]; the rejections in [dismissedRejections] (account id →
+ * epoch millis it may ask again) are left out, while a later rejection of the account, with another time, shows.
+ */
 fun friendsListing(
     relations: Relations,
     accounts: List<AccountView>,
-    dismissedRejections: List<String>,
+    dismissedRejections: Map<String, Long>,
 ): FriendsListing {
     val shown = accounts.filter { it.status == IdentityStatus.ACTIVE && !it.isLocal }.associateBy { it.accountId }
     val byName = compareBy<AccountView> { it.displayName.lowercase() }
@@ -51,7 +52,7 @@ fun friendsListing(
             .sortedByDescending { it.sentAt },
         outgoing = listed(relations.outgoing),
         rejected = relations.rejected.mapNotNull { (id, again) -> shown[id]?.let { RejectedRequest(it, again) } }
-            .filter { rejectionKey(it.account.accountId, it.askAgainAt) !in dismissedRejections }
+            .filter { dismissedRejections[it.account.accountId.id] != it.askAgainAt.toEpochMilliseconds() }
             .sortedWith(compareBy { it.account.displayName.lowercase() }),
         blocked = listed(relations.blocked),
     )
@@ -59,7 +60,11 @@ fun friendsListing(
 
 /** How many incoming requests the Pending tab has not shown yet: one a seen account sent again counts anew. */
 fun unseenRequestCount(listing: FriendsListing, seen: Map<String, Long>): Int =
-    listing.incoming.count { seen[it.account.accountId.id] != it.sentAt.toEpochMilliseconds() }
+    listing.incoming.count { isRequestUnseen(seen, it.account.accountId, it.sentAt) }
+
+/** Whether the request of [account] sent at [sentAt] is not in [seen]: a request sent again has another time. */
+fun isRequestUnseen(seen: Map<String, Long>, account: AccountId, sentAt: Instant): Boolean =
+    seen[account.id] != sentAt.toEpochMilliseconds()
 
 /** What a person's relation with the local account offers the menus, in the order of the rules of friends.md §4.3. */
 sealed interface RelationOption {

@@ -49,18 +49,22 @@ class FriendsController(
     fun block(account: AccountId) = act(account) { friends.block(it) }
     fun unblock(account: AccountId) = act(account) { friends.unblock(it) }
 
-    /** Hides the "request rejected" notice of [rejected] on this device. */
+    /** Hides the "request rejected" notice of [rejected] on this device; entries of accounts no longer rejected go. */
     fun dismissRejection(rejected: RejectedRequest) {
-        val key = rejectionKey(rejected.account.accountId, rejected.askAgainAt)
+        val stillRejected = friends.relations.value.rejected.keys.mapTo(mutableSetOf()) { it.id }
+        val dismissed = prefs.prefs.value.dismissedRejections
+            .filterKeys { it in stillRejected } + (rejected.account.accountId.id to rejected.askAgainAt.toEpochMilliseconds())
         // TODO: [Self room] move to the self room so it syncs across devices
-        prefs.update { it.copy(dismissedRejections = (listOf(key) + it.dismissedRejections.filter { k -> k != key }).take(DISMISSED_CAP)) }
+        prefs.update { it.copy(dismissedRejections = dismissed) }
     }
 
-    /** Marks every incoming request listed now as seen. */
+    /** Marks every incoming request listed now as seen; entries of accounts that no longer have one go. */
     fun markPendingSeen() {
-        val seen = listing.value.incoming.associate { it.account.accountId.id to it.sentAt.toEpochMilliseconds() }
-        if (seen.isEmpty()) return
-        prefs.update { it.copy(seenFriendRequests = it.seenFriendRequests + seen) }
+        val stillIncoming = friends.relations.value.incoming.keys.mapTo(mutableSetOf()) { it.id }
+        val current = prefs.prefs.value.seenFriendRequests
+        val seen = current.filterKeys { it in stillIncoming } +
+                listing.value.incoming.associate { it.account.accountId.id to it.sentAt.toEpochMilliseconds() }
+        if (seen != current) prefs.update { it.copy(seenFriendRequests = seen) }
     }
 
     private fun act(account: AccountId, call: suspend (AccountId) -> Outcome<FriendRefusal>) {
@@ -71,9 +75,5 @@ class FriendsController(
             }
             if (outcome is Outcome.Refused) notify(RefusalText.friend(outcome.reason), ToastKind.Error)
         }
-    }
-
-    private companion object {
-        const val DISMISSED_CAP = 256
     }
 }

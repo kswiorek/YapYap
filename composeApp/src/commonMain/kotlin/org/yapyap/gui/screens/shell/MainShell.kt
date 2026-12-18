@@ -300,9 +300,9 @@ private fun ShellContent(
     val allItems by roomsController.items.collectAsState()
     // Home lists the standalone rooms placed on Main; the message requests and the blocked rooms are views of their own.
     val items = remember(allItems) { listedIn(allItems, RoomPlacement.MAIN) }
-    val requestRooms = remember(allItems) { listedIn(allItems, RoomPlacement.OTHERS) }
-    val blockedRooms = remember(allItems) { listedIn(allItems, RoomPlacement.BLOCKED) }
-    var roomListView by remember { mutableStateOf(RoomListView.Main) }
+    val requestCount = remember(allItems) { listedIn(allItems, RoomPlacement.OTHERS).size }
+    val blockedCount = remember(allItems) { listedIn(allItems, RoomPlacement.BLOCKED).size }
+    var roomListView by remember { mutableStateOf(RoomPlacement.MAIN) }
     val spaces by spacesController.spaces.collectAsState()
     val rail by spacesController.rail.collectAsState()
     val allOffers by spacesController.offers.collectAsState()
@@ -440,17 +440,13 @@ private fun ShellContent(
         if (destination is RailDestination.Space && openSpace == null) openDestination(RailDestination.Home)
     }
     var dialog by remember { mutableStateOf<ShellDialog?>(null) }
-    val accountActions = remember(relations, localId, selectedSpaceId) {
+    val accountActions = remember(localId, selectedSpaceId) {
         AccountActions(
-            relations = relations,
+            friends = friendsController,
             localId = localId,
             onProfile = { dialog = ShellDialog.UserProfile(it, selectedSpaceId) },
             onMessage = ::openDirect,
-            onRequest = friendsController::request,
-            onWithdraw = friendsController::withdraw,
-            onRemoveFriend = friendsController::removeFriend,
             onBlock = { dialog = ShellDialog.ConfirmBlock(it) },
-            onUnblock = friendsController::unblock,
         )
     }
     val widthClass = LocalWidthClass.current
@@ -781,13 +777,9 @@ private fun ShellContent(
                     RoomList(
                         view = roomListView,
                         onView = { roomListView = it },
-                        requestCount = requestRooms.size,
-                        blockedCount = blockedRooms.size,
-                        items = when (roomListView) {
-                            RoomListView.Main -> items
-                            RoomListView.Requests -> requestRooms
-                            RoomListView.Blocked -> blockedRooms
-                        },
+                        requestCount = requestCount,
+                        blockedCount = blockedCount,
+                        items = remember(allItems, roomListView) { listedIn(allItems, roomListView) },
                         selectedId = selected,
                         localId = localId,
                         availability = availability,
@@ -802,12 +794,8 @@ private fun ShellContent(
             val friendsPage: @Composable (Modifier) -> Unit = { pageModifier ->
                 FriendsHome(
                     listing = friendsListing,
-                    relations = relations,
                     accounts = accounts,
-                    controller = friendsController,
-                    onMessage = ::openDirect,
-                    onProfile = { dialog = ShellDialog.UserProfile(it) },
-                    onBlock = { dialog = ShellDialog.ConfirmBlock(it) },
+                    actions = accountActions,
                     modifier = pageModifier,
                 )
             }

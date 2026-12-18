@@ -74,7 +74,14 @@ internal class DefaultDagEngine(
         changes.forEach { _verificationStateChanges.emit(it) }
     }
 
-    override suspend fun append(roomId: RoomId, draft: MessageDraft): DagPayload = mutex.withLock {
+    // Emitted after the lock is released, like the verification changes.
+    private val _appended = MutableSharedFlow<DagPayload>(extraBufferCapacity = 64)
+    override val appended: Flow<DagPayload> = _appended.asSharedFlow()
+
+    override suspend fun append(roomId: RoomId, draft: MessageDraft): DagPayload =
+        appendLocked(roomId, draft).also { _appended.emit(it) }
+
+    private suspend fun appendLocked(roomId: RoomId, draft: MessageDraft): DagPayload = mutex.withLock {
         if (roomId != RoomId.GLOBAL) requireLocalDeviceConfirmed()
         val senderAccountId = localIdentity.getLocalAccountId()
         val authorDeviceId = localIdentity.getLocalDeviceId()
@@ -281,7 +288,6 @@ internal class DefaultDagEngine(
     override suspend fun ensureDirectGenesis(other: AccountId): DagPayload.RoomEvent? = mutex.withLock {
         requireLocalDeviceConfirmed()
         val local = localIdentity.getLocalAccountId()
-        require(other != local) { "a DIRECT room needs two distinct accounts" }
         val roomId = RoomIds.directRoomId(cryptoProvider, local, other)
         if (messageRepository.hasVerifiedGenesis(roomId)) return@withLock null
         val event = RoomEventPayload.RoomCreated(
