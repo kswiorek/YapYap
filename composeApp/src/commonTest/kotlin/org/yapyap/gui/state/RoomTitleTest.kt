@@ -1,0 +1,34 @@
+package org.yapyap.gui.state
+
+import org.yapyap.gui.state.RoomFixtures.dm
+import org.yapyap.gui.state.RoomFixtures.group
+import org.yapyap.gui.state.RoomFixtures.me
+import org.yapyap.protocol.AccountId
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class RoomTitleTest {
+    private val alice = AccountId("alice")
+    private val bob = AccountId("bob")
+    private val names = mapOf(alice to "Alice", bob to "Bob", me to "Me")
+
+    @Test
+    fun roomTitle_dm_isTheOtherNameWithoutMark() {
+        assertEquals("Alice", roomTitle(dm(alice), names, me))
+    }
+
+    @Test
+    fun roomTitle_unnamedGroup_isMarkedMemberNames() {
+        assertEquals("$GROUP_TITLE_MARK Alice, Bob", roomTitle(group(bob, alice), names, me))
+    }
+
+    @Test
+    fun roomTitle_namedGroup_isItsName() {
+        assertEquals("Plans", roomTitle(group(alice, bob, name = "Plans"), names, me))
+    }
+
+    @Test
+    fun roomTitle_unnamedGroupWithNoKnownNames_isBlank() {
+        assertEquals("", roomTitle(group(AccountId("stranger")), names, me))
+    }
+}

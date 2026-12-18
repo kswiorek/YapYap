@@ -51,7 +51,6 @@
     <string name="roomlist_blocked_empty">Nothing is blocked.</string>
     <string name="roomlist_requests_hint">People who are not your friends, and rooms you did not start. Reply to move a conversation to your list.</string>
     <string name="roomlist_blocked_hint">Conversations with people you blocked.</string>
-    <string name="desc_group_room">Group room</string>
 
     <string name="chat_unblock_to_message">Unblock to message</string>
     <string name="chat_load_media">Load attachments and previews</string>

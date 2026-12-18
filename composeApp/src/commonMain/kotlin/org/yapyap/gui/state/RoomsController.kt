@@ -54,13 +54,20 @@ data class RoomListItem(
 
 fun roomKey(id: RoomId): String = id.value.toString()
 
-/** A room's name, or for an unnamed room the other members' names (never yourself); blank when neither. */
+/** Marks a group room titled by its members' names, so it is never mistaken for a DM. */
+const val GROUP_TITLE_MARK: String = "\uD83D\uDC65"
+
+/**
+ * A room's name, or for an unnamed room the other members' names (never yourself), after [GROUP_TITLE_MARK] for a group
+ * room; blank when neither.
+ */
 fun roomTitle(details: RoomDetails, names: Map<AccountId, String>, localId: AccountId?): String =
     details.name.ifBlank {
-        details.members.filter { it.accountId != localId }
+        val members = details.members.filter { it.accountId != localId }
             .mapNotNull { names[it.accountId] }
             .sorted()
             .joinToString(", ")
+        if (members.isNotEmpty() && isGroupRoom(details.type)) "$GROUP_TITLE_MARK $members" else members
     }
 
 /** A room's preview; a failed read shows the room without one, and the next message event reads it again. */

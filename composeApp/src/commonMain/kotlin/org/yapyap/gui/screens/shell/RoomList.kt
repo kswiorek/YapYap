@@ -35,7 +35,6 @@ import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.ArrowLeft
 import compose.icons.fontawesomeicons.solid.Plus
-import compose.icons.fontawesomeicons.solid.Users
 import compose.icons.fontawesomeicons.solid.VolumeUp
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.StringResource
@@ -64,7 +63,6 @@ import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.call_live
 import yapyap.composeapp.generated.resources.chat_unreadable_message
 import yapyap.composeapp.generated.resources.desc_back
-import yapyap.composeapp.generated.resources.desc_group_room
 import yapyap.composeapp.generated.resources.desc_new_room
 import yapyap.composeapp.generated.resources.roomlist_blocked
 import yapyap.composeapp.generated.resources.roomlist_blocked_empty
@@ -323,7 +321,7 @@ private fun RoomRow(
         }
         val otherId = item.details.directAccount
         if (isGroup || otherId == null) {
-            GroupAvatar(item.title, item.details.name.isBlank(), avatar)
+            GroupAvatar(item.title, avatar)
         } else {
             Box {
                 YapAvatar(otherId, item.title, size = avatar)
@@ -399,22 +397,13 @@ private fun RoomRow(
 }
 
 @Composable
-private fun GroupAvatar(name: String, unnamed: Boolean, size: Dp) {
-    val first = name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "#"
+private fun GroupAvatar(title: String, size: Dp) {
+    // The first letter of the title, past the mark of a group titled by its members.
+    val first = title.firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString() ?: "#"
     Box(
         Modifier.size(size).clip(CircleShape).background(yapColors.bgAccent),
         contentAlignment = Alignment.Center,
     ) {
-        // A group room named only by its members carries an icon, so it is never mistaken for a conversation with one.
-        if (unnamed) {
-            Icon(
-                FontAwesomeIcons.Solid.Users,
-                stringResource(Res.string.desc_group_room),
-                Modifier.size(size / 2),
-                yapColors.textStrong,
-            )
-        } else {
-            BasicText(first, style = yapType.bodySmMedium.copy(color = yapColors.textStrong))
-        }
+        BasicText(first, style = yapType.bodySmMedium.copy(color = yapColors.textStrong))
     }
 }
