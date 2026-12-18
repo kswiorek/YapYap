@@ -171,8 +171,10 @@ kept open in the background, and sends only use connections that are already ope
   closed. The transport passes `attachTrack`, `detachTrack` and `remoteStreamEvents` through; the router's
   `CallMediaRouter` drives them for calls.
 - Out-of-order signals: signals ride Tor or the session's channel, so an offer the remote rolled back (the polite
-  side of a glare) can arrive after the exchange that replaced it. Such an offer (same SDP session id, version
-  not newer than the applied remote description) is ignored instead of failing the session.
+  side of a glare) can arrive after the exchange that replaced it, and an answer to a local offer rolled back on
+  the polite side can arrive after its replacement offer. A stale offer (same SDP session id, version not newer
+  than the applied remote description) and a stale answer (its `m=` kinds and `a=mid`s do not match the current
+  local offer) are ignored instead of failing the session.
 
 ## Testing
 

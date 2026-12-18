@@ -81,9 +81,11 @@ In `DefaultWebRtcBackend`, the single writer of WebRTC session state:
   replaces the old session, and the old side's ICE restart arriving after it changes nothing; an offer naming a
   session the receiver no longer has is refused while the receiver has another; a late first offer, from an older
   session or the paired one, leaves the live session up (the same connection); a glare whose impolite offer was
-  lost connects on the offer sent again, well before the answer timeout. Unit: the SIGNAL header's codec (every
-  kind, with and without a target session, truncated, trailing, an unknown kind, a session id that is not a
-  UUIDv7) and the ids' order.
+  lost connects on the offer sent again, well before the answer timeout; a late answer to a rolled-back offer
+  arrives while its replacement offer's answer is in flight, is ignored, and the real answer connects and
+  delivers the late side's added microphone track. Unit: the SIGNAL header's codec (every kind, with and without
+  a target session, truncated, trailing, an unknown kind, a session id that is not a UUIDv7), the ids' order, and
+  that an answer matches an offer's media sections (kind and `a=mid` in order, ports ignored).
 
 - **Signals name their session.** Each side gives each session a `WebRtcSessionId` when it creates it: a UUIDv7,
   so one device's ids order by when it made them. Every signal carries its sender's session id and the id of the
@@ -107,6 +109,11 @@ In `DefaultWebRtcBackend`, the single writer of WebRTC session state:
     settles the glare on it, and a copy it has already applied is stale there and ignored. So a glare whose
     impolite offer was lost (a fast restart: the side that stayed up offers into the stopped peer) no longer waits
     out the answer watch.
+  - A polite side that rolled back its offer and immediately offered again can still receive an ANSWER to the
+    rolled-back offer (it names the same session). Its media sections are the rolled-back offer's; an answer whose
+    `m=` kinds or `a=mid`s do not match the current local offer is ignored as stale instead of failing the session
+    with "The order of m-lines in answer doesn't match order in offer" (desktop v0.3.1 call logs, 2026-12-18:
+    repeated failures and reconnects around joining a call).
   - A signal is sent only while its session is live. Signals leave one at a time (`WebRtcSignaler`), so one can
     wait behind another's Tor dial for that dial's whole budget (60 s). When its turn comes the router asks the
     transport (`WebRtcTransport.isCurrent`), and one whose session has failed, closed or been replaced since is not
