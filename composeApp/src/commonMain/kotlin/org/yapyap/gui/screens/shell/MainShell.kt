@@ -1038,7 +1038,12 @@ private fun ShellContent(
                     WidthClass.Expanded, WidthClass.Wide -> Row(Modifier.weight(1f).fillMaxWidth()) {
                         rail()
                         when (destination) {
-                            RailDestination.Friends -> friendsPage(Modifier.weight(1f).fillMaxHeight())
+                            // Friends opens where the chat goes, beside Home's room list, as on Discord.
+                            RailDestination.Friends -> {
+                                roomPane(Modifier.width(ROOM_PANE_WIDTH))
+                                friendsPage(Modifier.weight(1f).fillMaxHeight())
+                            }
+
                             RailDestination.Home, is RailDestination.Space -> {
                                 roomPane(Modifier.width(ROOM_PANE_WIDTH))
                                 Box(Modifier.weight(1f).fillMaxHeight()) {

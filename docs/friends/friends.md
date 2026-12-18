@@ -410,7 +410,7 @@ A new runtime service, one concern like `SpaceService`:
 
 ### 7.2 Friends home
 
-A home screen in the Discord shape, tabs **Online / All / Pending / Blocked**, and **Add friend**: a search over every
+A home screen in the Discord shape, opened where the chat goes beside the room list on wide windows, tabs **Online / All / Pending / Blocked**, and **Add friend**: a search over every
 `ACTIVE` account on the network, each result offering Message and Add friend. Pending lists incoming requests (Accept,
 Decline, Block), outgoing ones (Withdraw) and declined ones (Dismiss).
 
