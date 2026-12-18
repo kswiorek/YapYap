@@ -168,7 +168,12 @@ The desktop app itself runs and ships on the **JetBrains Runtime 25** (`compose.
 into
 the Windows frame and hand window moves to the Linux window manager. In a Wayland session it runs on JBR's
 native Wayland toolkit (`WLToolkit`) in a Swing frame with a CPU-rendered `ComposePanel`: Skiko 0.9.37 cannot
-attach its GPU surface to a Wayland window, so Compose's own `Window` is used only elsewhere.
+attach its GPU surface to a Wayland window, so Compose's own `Window` is used only elsewhere. Desktop release builds
+run ProGuard 7.8 (`composeApp/proguard-rules.pro` keeps reflectively loaded classes and Okio's optimizer workaround);
+the post-ProGuard step strips signed dependency jars' META-INF signatures and non-target OS/arch native resources.
+The packaged runtime is a curated jlink module list instead of every JBR module (no JCEF/Chromium, JDK tools or locale
+data; includes the reflectively used `java.sql`, `java.net.http`, `jdk.net`, `jdk.security.auth`, ...). With these,
+the Linux RPM is ~86 MB (was ~320 MB).
 
 ### Hosting
 
@@ -203,8 +208,8 @@ sync (back up to the newest once IntelliJ's Android plugin knows it). Kotlin 2.3
 were kept through
 that upgrade because they work; newer releases exist (Compose Multiplatform 1.13.0, SQLDelight 2.4.1, and a Kotlin
 Gradle Plugin 2.5 that clears a Gradle 10 deprecation) and are each their own change.
-Deliberately pending: ProGuard is disabled for the desktop release build (reflectively loaded classes, see
-`composeApp/build.gradle.kts`); the Android release build runs R8 since the mobile plan's Phase 9.
+Both release builds shrink: ProGuard on desktop (re-enabled 2026-12-18) and R8 on Android (since the mobile plan's
+Phase 9).
 
 ---
 *Last Updated*: 2026-12-18 (tag-driven release version and configured release secrets/CI from mobile Phase H;
