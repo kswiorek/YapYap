@@ -26,12 +26,11 @@ end to end: the routing side in `docs/file/cleanup.md` and the orchestrator side
 `docs/file/orchestrator-cleanup.md` with its follow-up review in `docs/file/code-review-report.md` (November 2026).
 The GUI file-transfer surface and link embeds are built on the desktop (`docs/gui/11-files-and-embeds.md`).
 WebRTC health (session repair, reachability probe, flap backoff) is described in `docs/webrtc-health.md`.
-The mobile version (Android first, iOS outlined) is planned phase by phase in `docs/mobile/plan.md`: its status
-table, owner decisions, current-state notes and per-phase briefs are the starting point for any mobile work. What
-phases 1–9 left on Android (WebRTC recovery gaps, real-phone checks, battery, first release) is phased in
-`docs/mobile/android-finish.md` (phases A–K). What is open after the spaces merge (the emulator check, the cleanup
-from `docs/mobile/pragmatic-review.md`, spaces on a phone, push notifications, the call-audio and tap-target
-decisions) is in `docs/mobile/follow-ups.md`.
+The mobile version (Android first, iOS outlined) is maintained in the single document `docs/mobile/plan.md`:
+current state, decisions, ground rules, completed outcomes, the emulator verification log and what is left. Priority
+1 is push notifications and proper process management (a separate planning round); then owner-led release key/CI,
+real-phone session, battery measurement and the first tagged release/F-Droid. The former `android-finish.md`,
+`follow-ups.md` and `pragmatic-review.md` were merged into it and removed on 2026-12-18.
 
 ### Vision (`project/vision.md`)
 
@@ -49,10 +48,11 @@ file-transfer surface), and project evolution.
 Where the project stands and what's next: working features (Tor/WebRTC transports, router with outbox/relays/ACK/sync,
 1:1 and group E2EE, DAG-based history, sponsor-QR onboarding, SQLCipher persistence, Compose GUI); owner-selected high
 priorities (file-transfer review done on both sides — see the roadmap; wire the GUI file-transfer surface; the mobile
-version, phased in `docs/mobile/plan.md` with Phases 1–9 done); medium priorities (desktop ProGuard, E2EE backlog,
-docs drift fixes); technical debt (the WebRTC lost-offer and restart gaps fixed in android-finish Phases A and B;
-three Tor gaps after a peer restarts or re-publishes, found in their soaks); future considerations (AV/media,
-hardening).
+version, maintained in `docs/mobile/plan.md`: Phases 1–9 and finish A–G done; push/process redesign is the next
+planning round, then owner release/real-phone/battery/tagged-release checks); medium priorities (desktop ProGuard,
+E2EE backlog, docs drift fixes); technical debt (the WebRTC lost-offer and restart gaps fixed in finish Phases A
+and B; three Tor gaps after a peer restarts or re-publishes, found in their soaks); future considerations
+(AV/media, hardening).
 
 ### Tech Stack (`project/tech-stack.md`)
 
@@ -437,21 +437,23 @@ config/code/docs/external analysis; three new categories added — architecture/
 files backend/api.md and frontend/css.md pruned; INDEX regenerated)
 **Last Updated**: 2026-12-18 — friends and DMs implemented (`docs/friends/friends.md`, plan phases F1–F7): vision
 and roadmap summaries; `docs/room events.md` §13 holds the `DIRECT` exceptions.
-2026-12-18 — mobile Android finish Phases C–G and the post-merge cleanup implemented (`docs/mobile/android-finish.md`,
-`docs/mobile/follow-ups.md`): string escapes and notification bursts, speaking ring without a detector, invite QR and
-CameraX/ZXing scanning, self-managed Telecom account; review cleanups M1–M3/L1–L8, spaces touch/reorder, touch targets
-and call-audio ownership (`docs/av/design.md` §8.3, tech-stack). A whole-work re-review then confined Telecom
-state/calls to the main looper with ordered hold handling, queued permission requests, locked call-audio routing and
-disabled move items while busy (2026-12-18).
-2026-12-16 — the mobile follow-ups after the merge (`docs/mobile/follow-ups.md`, the review moved
-to `docs/mobile/`); `SignalHeader` ends in an optional `WireExtensions` block.
+2026-12-18 — mobile Android finish Phases C–G and the post-merge cleanup implemented: string escapes and
+notification bursts, speaking ring without a detector, invite QR and CameraX/ZXing scanning, self-managed Telecom
+account; review cleanups M1–M3/L1–L8, spaces touch/reorder, touch targets and call-audio ownership
+(`docs/av/design.md` §8.3, tech-stack). A whole-work re-review then confined Telecom state/calls to the main looper
+with ordered hold handling, queued permission requests, locked call-audio routing and disabled move items while busy.
+`core:connectedAndroidDeviceTest` passed 18/18 on `tablet_test` API 31 and the Compact emulator walkthrough was
+recorded in `docs/mobile/plan.md`. **All mobile docs were consolidated into `docs/mobile/plan.md`; old
+`android-finish.md`, `follow-ups.md` and `pragmatic-review.md` were removed.**
+2026-12-16 — the mobile follow-ups after the merge (now in `docs/mobile/plan.md`); `SignalHeader` ends in an optional
+`WireExtensions` block.
 2026-12-16 — master (spaces) merged into the mobile branch: the spaces GUI on the phone layout
 (dialogs on `YapModal`, `NavPanel` and the account picker sized by the width class, spaces in the Compact drawer).
-2026-12-14 — the Tor gaps found in android-finish Phases A and B backlogged (roadmap technical
+2026-12-14 — the Tor gaps found in mobile finish Phases A and B backlogged (roadmap technical
 debt: a send waiting on a dial, a dead stream kept as the session link, a stale onion descriptor).
-2026-12-14 — android-finish Phase B: WebRTC signals name their session, so a peer's restart no
+2026-12-14 — mobile finish Phase B: WebRTC signals name their session, so a peer's restart no
 longer leaves a half-open link (roadmap debt item closed; webrtc-health §1, transport, envelope-redesign).
-2026-12-14 — android-finish Phase A: an unanswered WebRTC offer fails its session (roadmap debt
+2026-12-14 — mobile finish Phase A: an unanswered WebRTC offer fails its session (roadmap debt
 item closed).
 2026-12-14 — standard from mobile plan phase 9: release builds (keep rules for classes loaded by
 name, checked on a release build).

@@ -1,7 +1,7 @@
 # WebRTC health
 
 Status: steps 1 and 2 implemented (2026-12-03); an unanswered offer fails its session, and signals name their
-session, since 2026-12-14 (android-finish Phases A and B); statistics come with the AV work. Calls make WebRTC health
+session, since 2026-12-14 (mobile finish Phases A and B); statistics come with the AV work. Calls make WebRTC health
 user-visible, but it is a transport and router concern of its own: it was moved out of the AV design ([
 `av/design.md`](av/design.md)), which relies on it.
 
@@ -38,7 +38,7 @@ In `DefaultWebRtcBackend`, the single writer of WebRTC session state:
   on the failed session fails over as on any dropped session: the pull goes back to PENDING and resumes from its
   checkpoint (`docs/file/design.md` §6.6). `wiring/ConfigInvariants` keeps the timeout below the router's
   `sessionAwaitTimeout` (45 s), so a keeper's open that times out finds its session already failed. Before this
-  (found in the mobile plan's Phase 9 soak, fixed in `docs/mobile/android-finish.md` Phase A, both 2026-12-14) such
+  (found in the mobile plan's Phase 9 soak, fixed in `docs/mobile/plan.md` Phase A, both 2026-12-14) such
   a session stayed NEGOTIATING, every later `openSession` returned at once for it, and the link stayed down until a
   node restarted: a message waited 22 minutes after a Wi-Fi → cellular switch, a 60 MB file 25 minutes after
   airplane mode.
@@ -48,13 +48,13 @@ In `DefaultWebRtcBackend`, the single writer of WebRTC session state:
     an offer now fails and is retried over the Tor that is up by then. 40 s is about 1.7 times the slowest other
     answer, under the 45 s cap.
   - *Late signals.* A signal can wait in a Tor dial for the dial's whole budget (`TorBackendConfig.sessionDialBudget`,
-    60 s), longer than the timeout, so a failed session's signals may still arrive. Before android-finish Phase B a
+    60 s), longer than the timeout, so a failed session's signals may still arrive. Before mobile finish Phase B a
     late offer was answered by a session that failed by ICE (17 s in the soak below). Now every signal names its
     session (next rule): a late answer or candidate for a failed session is dropped on arrival, a late renegotiation
     offer is refused, and a late first offer from a session older than the paired one is ignored. Only a late first
     offer that finds no session at all still gets an answerer, whose answer the offerer drops; the offerer's next
     first offer, from a newer session, replaces it.
-  - *Soak* (android-finish Phase A, `yapyap_phone` against a desktop node over real Tor). *Wi-Fi → cellular:* the
+  - *Soak* (mobile finish Phase A, `yapyap_phone` against a desktop node over real Tor). *Wi-Fi → cellular:* the
     phone restarted ICE; the desktop's answer, 5 s later, went into its Tor link to the phone, which had died with the
     Wi-Fi. A message sent then was ACKed in 0.1 s over the direct link's old path. 40 s after its offer the phone's
     session failed and both sides opened afresh at once (the link had been up past `stableLinkAfter`). Those offers
@@ -123,7 +123,7 @@ In `DefaultWebRtcBackend`, the single writer of WebRTC session state:
     session and fails there, and the restarted side waits out its answer watch, longer still if it is the impolite
     side of a glare. It also leaves a dead session's late signals to be applied. Session ids cover both shapes, drop
     late signals on arrival, and make the refusal explicit, at the cost of 33 bytes per signal.
-  - *Soak* (android-finish Phase B, `yapyap_phone` against a desktop node over real Tor, the desktop's onion the
+  - *Soak* (mobile finish Phase B, `yapyap_phone` against a desktop node over real Tor, the desktop's onion the
     lower so its own Tor stream wins). *Desktop killed and restarted at once* (back in 2 s): its first offer
     replaced the phone's old session in one exchange; the link was up 11 s after the kill, the desktop's message
     reached the phone in 11 s and the phone's reply came back over WebRTC in 2 s. *Phone process killed in the
@@ -146,7 +146,7 @@ In `DefaultWebRtcBackend`, the single writer of WebRTC session state:
     backlog.
 
 - **The restart gap, fixed by the rule above** (found 2026-12-14 in the mobile plan's Phase 7 checks, fixed in
-  android-finish Phase B). The Android app was reinstalled while its session with a desktop was up. Five seconds later
+  mobile finish Phase B). The Android app was reinstalled while its session with a desktop was up. Five seconds later
   the desktop, still DISCONNECTED, restarted ICE and sent the renegotiation offer over Tor; the new process had come
   online meanwhile and answered it as a fresh session. The desktop took that answer as its ICE restart's and kept the
   session CONNECTED with its old channels, while the phone's side never opened (it gave up after 98 s). The desktop
@@ -195,7 +195,7 @@ impossible on their network.
   open, so a flapping peer backs off instead of being re-opened every few seconds. Being connected clears
   failures only once the link has been up that long. Becoming ready and fresh evidence of the peer (a nudge
   with reset) still clear backoff. A session failed by the answer watch (§1) counts the same way. A Wi-Fi ↔
-  cellular switch keeps Tor `Ready` and the probe's verdict, so it clears no backoff. In android-finish Phase A's
+  cellular switch keeps Tor `Ready` and the probe's verdict, so it clears no backoff. In mobile finish Phase A's
   soak it had none to clear: the backoff never passed its first step (24–35 s), and recovery waited on Tor's signal
   paths and on the WebRTC keeper's targets (peers heard from within `proactiveSessionFreshness`, 60 s), not on it.
 - STUN servers: the defaults are Google's STUN servers in `WebRtcBackendConfig.iceServers`. The WebRTC config is not

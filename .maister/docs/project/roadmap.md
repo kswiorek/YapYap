@@ -33,8 +33,10 @@
   embeds on one Coil image pipeline (`docs/gui/11-files-and-embeds.md`). Android's file actions followed in the
   mobile plan's Phase 7 (Dec 2026); iOS's stay stubs.
 - [ ] **Mobile version** (owner-selected 2026-12-13) — phased in `docs/mobile/plan.md`: Android first (core
-  platform, always-on or periodic background mode, compact shell, files, voice calls, signed sideload/F-Droid
-  APKs with R8), iOS outlined for later on a Mac; push wake-ups and mobile video stay future work. Phase 1 done
+  platform, background modes, compact shell, files, voice calls, signed sideload/F-Droid APKs with R8), iOS outlined
+  for later on a Mac; mobile video stays future work, and push wake-ups + proper process management are the next
+  planning round (`docs/mobile/plan.md` item 1), then the owner-led release key/CI, real-phone session, battery and
+  first tagged release. Phase 1 done
   2026-12-13: the Android app builds and launches, CI (`android.yml`) keeps it building. Phase 2 done 2026-12-13:
   the core runs on Android (Keystore keyring, SQLCipher for Android, network monitor); a desktop and the tablet
   emulator onboard, message both ways over Tor and send a file. Phase 3 done 2026-12-13: the node outlives the
@@ -47,7 +49,7 @@
   picker as a sheet) and the app shrinks above the soft keyboard with the chat kept at its newest message. Phase 7
   done 2026-12-14: files on Android (the system's picker, viewers and save dialog, other apps' share sheets into a
   room, touch paths for an attachment's actions and a playing video's controls), and a large file over a direct
-  WebRTC link between Android and the desktop; QR scanning followed in android-finish Phases E–F (2026-12-18). Phase 8 done
+  WebRTC link between Android and the desktop; QR scanning followed in mobile finish Phases E–F (2026-12-18). Phase 8 done
   2026-12-14: voice calls between Android and the desktop (the phone's echo canceller, the output picked in the
   call, a ringing call notification with Answer and Decline, the call going on with the screen off, in either
   background mode), checked on the emulator; the real-phone call (echo, earpiece, Bluetooth) is left for the owner.
@@ -56,11 +58,13 @@
   `versionCode` derived from `appVersion`, and builds reproducibly; `android-release.yml` attaches the signed APKs to a
   tag's GitHub release. The release APK passed the onboarding, message, file and call checks against the desktop;
   the emulator soak (network switches, airplane mode, Doze, a killed process, a full disk) found WebRTC links that
-  don't recover after a lost offer or a killed process (technical debt below; the lost offer fixed in
-  android-finish Phase A, the killed process in Phase B, 2026-12-14); a CI run with the real key, the
-  soak on a real phone and the battery measurement are left for the owner. What is left is planned in
-  `docs/mobile/android-finish.md` (2026-12-14, phases A–K: the WebRTC gaps, small fixes, QR invites, optional
-  Telecom, the real-phone session, the battery, the first release)
+  don't recover after a lost offer or a killed process (technical debt below; the lost offer fixed in mobile
+  finish Phase A, the killed process in Phase B, 2026-12-14). Finish Phases C–G (2026-12-18) completed the small
+  fixes, speaking ring, invite QR + Android QR scanner, self-managed Telecom calls and the post-merge cleanup/spaces
+  phone work; `core:connectedAndroidDeviceTest` passed 18/18 and the Compact emulator walkthrough was recorded
+  (2026-12-18). What is left is in `docs/mobile/plan.md`: **push notifications + proper process management (next
+  planning round)**, then the owner-led release key/CI, real-phone session, battery measurement and first tagged
+  release/F-Droid (old android-finish/follow-ups docs were consolidated into it).
 
 ### Medium Priority (from project analysis; not yet owner-prioritized)
 
@@ -84,18 +88,18 @@
 - [x] **`\'` shown literally in GUI strings** — fixed 2026-12-18 (mobile Android finish Phase C): all 50 values
   across `strings.xml`, `strings_copy.xml`, `strings_shell.xml`, `strings_chat.xml` and `strings_spaces.xml` write a
   plain `'`, and `checkComposeStringValues` refuses `\'`
-- [x] **Our own speaking ring is lit whenever the microphone sends, on Android** — fixed 2026-12-18 (android-finish
+- [x] **Our own speaking ring is lit whenever the microphone sends, on Android** — fixed 2026-12-18 (mobile finish
   Phase D): without a native detector, `CallController` runs `SpeakingDetector` over `levels.self` (the outgoing
   track's level), gated by unmuted-and-transmitting; the device-side judgment stays for Phase I.
 - [x] **Half-open WebRTC link after a peer restarts within the grace** — fixed 2026-12-14
-  (`docs/mobile/android-finish.md` Phase B): every signal names its sender's session and the peer session it is
+  (`docs/mobile/plan.md` Phase B): every signal names its sender's session and the peer session it is
   meant for. An offer for a session the receiver doesn't have, or one it cannot apply, is refused, and the refusal
   fails the offerer's session at once; a first offer from a newer session of the peer's replaces the old session;
   a signal whose session has ended is neither sent nor applied. The restart cases on `yapyap_phone` (app
   reinstalled, process killed, desktop restarted) recover without a restart, in 11 s to 72 s; the slower ones wait
   on Tor, not WebRTC (`docs/webrtc-health.md` §1)
 - [x] **A lost WebRTC offer is never answered, and nothing gives up on it** — fixed 2026-12-14
-  (`docs/mobile/android-finish.md` Phase A): a session whose offer has no answer within
+  (`docs/mobile/plan.md` Phase A): a session whose offer has no answer within
   `WebRtcBackendConfig.answerTimeout` (40 s, from measured answer times) fails, so the next open starts afresh. The
   mobile plan's Phase 9 soak cases now recover without a restart: airplane mode in 25 s, a desktop start in 63 s,
   a Wi-Fi → cellular switch once Tor carries signals both ways again (`docs/webrtc-health.md` §1)
@@ -103,16 +107,16 @@
   and waits out `TorBackendConfig.sessionDialBudget` (60 s), even after a stream the peer dialed has been adopted
   as the link meanwhile. WebRTC signals leave one at a time (`WebRtcSignaler`), so the rest queue behind it: after
   the phone's process was killed, the desktop's answer waited 53 s and the direct link took 72 s. A waiting send
-  should take a session link that appears while it waits (`docs/mobile/android-finish.md` Phase B soak).
+  should take a session link that appears while it waits (`docs/mobile/plan.md` Phase B soak).
   Backlogged by the owner 2026-12-14
 - [ ] **Our Tor stream to a peer whose process died stays its session link** — Tor does not always close our stream
   to a peer that restarted, and `DefaultTorTransport.sessionLinkLocked` prefers the stream dialed by the lower
   onion over the peer's new one, so sends go into the dead stream until `TorBackendConfig.sessionResponseTimeout`
   (20 s) passes with no answer. After an app reinstall the desktop's WebRTC answer and a message's retry were lost
-  there, 66 s to the message (`docs/mobile/android-finish.md` Phase B soak). Backlogged by the owner 2026-12-14
+  there, 66 s to the message (`docs/mobile/plan.md` Phase B soak). Backlogged by the owner 2026-12-14
 - [ ] **A stale onion descriptor after a peer re-publishes** — after a peer's network switch our Tor kept its old
   descriptor, and every dial ran out its 60 s budget until it fetched a new one, 5 minutes later
-  (`docs/mobile/android-finish.md` Phase A soak). After a reinstall, the desktop's dials to the phone ran out three
+  (`docs/mobile/plan.md` Phase A soak). After a reinstall, the desktop's dials to the phone ran out three
   times in a row (Phase B soak; the phone's own self-dial probe timed out too, so its re-publication may be part of
   it). The router's `refreshOnionLookups` follows only a "not found" (SOCKS code 4), not a dial that runs out its
   budget; one fix is to refresh the lookups for an online peer whose dials run out too. Backlogged by the owner
@@ -124,7 +128,7 @@
 ## Future Considerations
 
 - **AV/media on mobile**: Android has voice (mobile plan Phase 8) and a self-managed Telecom account
-  (android-finish Phase G); video and screen share on Android, and iOS media (CallKit, `AVAudioSession`) are later
+  (mobile finish Phase G); video and screen share on Android, and iOS media (CallKit, `AVAudioSession`) are later
   work (`docs/av`, `docs/mobile/plan.md`)
 - **Remaining hardening** (early-plan Sprint 7 flavor): watchdog restart (still a TODO in `VaultGraph`), clearnet
   fallback

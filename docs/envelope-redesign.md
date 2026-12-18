@@ -162,7 +162,7 @@ BinaryEnvelope v2
 - SIGNAL names the sending side's WebRTC session and the receiver's it is meant for (none on a session's first
   offer), so a receiver tells a renegotiation from a new session and refuses an offer for a session it doesn't
   have (`REFUSAL`, the fourth kind, empty content): [`webrtc-health.md`](webrtc-health.md) §1. Added 2026-12-14
-  (android-finish Phase B) as a plain pre-fleet change.
+  (mobile finish Phase B) as a plain pre-fleet change.
 
 ## 5. Files: seals and hops
 
