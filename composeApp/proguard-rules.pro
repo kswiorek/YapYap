@@ -2,6 +2,11 @@
 # The Compose plugin adds its own Compose/Kotlin/coroutines rules and keeps the main class; libraries' reflection
 # rules are added here because desktop ProGuard does not read META-INF/proguard consumer rules automatically.
 
+# ProGuard's notes (duplicate META-INF resources, keep-rule descriptor classes, reflective access) are informational
+# but run to hundreds of lines per release build, flooding CI logs. Keep warnings and errors; drop all notes.
+# The explicit wildcard is needed: the Compose default rules already add note filters, so a bare -dontnote adds none.
+-dontnote **
+
 # whyoleg cryptography loads its JDK provider container and the BouncyCastle-backed security provider through
 # ServiceLoader (META-INF/services). Without these the provider is not found and setup fails.
 -keep class dev.whyoleg.cryptography.providers.jdk.JdkCryptographyProviderContainer { *; }
