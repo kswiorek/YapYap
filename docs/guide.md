@@ -48,6 +48,10 @@ bottom, and a few services sit beside them.
   Built by:     the composition root (wiring)
 ```
 
+The GUI (`:composeApp`) is one front end; the headless relay (`:headless`, docs/headless/plan.md) is the other: a
+small CLI that runs the same core in `HEADLESS_RELAY` mode and reaches it only through the same public entry types
+(`OrchestratorFactory`, `Orchestrator`).
+
 A three-layer split (presentation / business / data) would merge the router and the transports into "data" and
 lose the boundary that matters most here: who knows about devices and packets, and who doesn't.
 
@@ -170,6 +174,7 @@ libraries).
 | config       | protocol                                                                                         |
 | persistence  | protocol                                                                                         |
 | wiring       | everything                                                                                       |
+| `:headless`  | the core's public entry types only (`OrchestratorFactory`, `Orchestrator` and their vocabulary)  |
 
 `config` and `persistence` are importable from every layer, so they never import a layer back (only
 `protocol` and `logging`); otherwise they would be a back door around the table.
@@ -510,7 +515,13 @@ Not done yet:
   iOS `OrchestratorFactory` is a stub. Push wake-ups and proper process management are the next planning round (not
   built yet). Mobile state, history, ground rules and what is left are in the single [`mobile/plan.md`](mobile/plan.md)
   (Android first; iOS outlined).
-- `file/design.md` rewritten on seals and hops ([`envelope-redesign.md`](envelope-redesign.md) is the
+- Headless relay ([`headless/plan.md`](headless/plan.md)): the `:headless` module runs the core in
+  `HEADLESS_RELAY` mode without WebRTC, the media stack or the OS keyring (a key file instead), joins its owner's
+  account as an added device through a terminal QR, and takes a few verbs over a Unix control socket. Relays get
+  only the global chain and relay copies (device roles and audiences, §6); relayed messages are held to the pledge
+  when they arrive. It ships as a container image (also the base of a Home Assistant add-on) and a systemd unit;
+  measurements on constrained hardware are in the plan.
+- - `file/design.md` rewritten on seals and hops ([`envelope-redesign.md`](envelope-redesign.md) is the
   newer decision where they differ).
 - Metadata minimization beyond the current observability profiles (desirable, not a v1 blocker).
 

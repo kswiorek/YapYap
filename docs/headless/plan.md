@@ -257,7 +257,7 @@ Each phase is its own commit with tests per the testing standards; docs in the s
   `OrchestratorRelayLoopbackTest` (opt-in) boots a client and a relay from key files, the client sponsors the relay and
   its onboarding completes with the direct path `UNAVAILABLE` throughout; the relay-copy path itself is covered at the
   router (H2), and a message relayed between real nodes is left to H9.
-- [ ] **H5 — `:headless` module.** Launcher, verbs, control socket, terminal QR (§3, §10). Tests: verb parsing, socket
+- [x] **H5 — `:headless` module.** Launcher, verbs, control socket, terminal QR (§3, §10). Tests: verb parsing, socket
   round trips against a fake orchestrator, the terminal QR decodes (ZXing, like `InviteQrTest`).
 - [ ] **H6 — Packaging and measurement.** jlink image, JVM options, systemd unit (service user, the two directories,
   restart policy), the stripped-classpath smoke test (§3), relay defaults (§7, owner picks the pledge), then RSS and

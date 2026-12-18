@@ -46,7 +46,18 @@ Lower layers declare ports that upper layers implement (`DeviceDirectory`, `Sync
   periodic mode's `SyncWorker` and `LingerWorker`, which `BackgroundRunner` schedules). Each entry point builds its
   platform's `OrchestratorFactory` (the desktop's from the CLI options, Android's from a `Context`) and hands it to
   `YapSession`; on Android that is `YapYapApplication`, so the session outlives every activity
-- **Key boundary**: `GuiApiBoundaryTest` (scans `composeApp/src` and `androidApp/src`)
+- **Key boundary**: `GuiApiBoundaryTest` (scans `composeApp/src`, `androidApp/src` and `headless/src`)
+
+### Headless relay (`headless/`, `org.yapyap.headless`)
+
+- **Location**: `headless/src/main/kotlin/org/yapyap/headless/` (a plain Kotlin/JVM `application` module)
+- **Purpose**: runs the core in `NodeMode.HEADLESS_RELAY` without a GUI (docs/headless/plan.md): `run` boots the node,
+  sets it up as an added device of its owner's account and prints the invite as text and a half-block terminal QR;
+  `invite`, `status`, `stop` and `reset --yes` go to the running node over a Unix control socket in the data
+  directory. Keys live in a key file outside the data directory (`FileKeyringSessionFactory`); the WebRTC, keyring
+  and JNA jars are excluded from its classpath. Packaging in `headless/packaging/` (container image, systemd unit,
+  Home Assistant add-on)
+- **Key boundary**: the same `GuiApiBoundaryTest` allow-list as the GUI
 
 ### Orchestrator (`org.yapyap.orchestrator.*`)
 

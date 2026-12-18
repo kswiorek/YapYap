@@ -59,6 +59,7 @@ gradle.extra["enableAndroid"] = enableAndroid
 
 include(":core")
 include(":composeApp")
+include(":headless")
 if (enableAndroid) {
     include(":androidApp")
 }
