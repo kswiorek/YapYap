@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.yapyap.gui.session.ActiveCall
 import org.yapyap.gui.session.CallSink
 import org.yapyap.gui.session.RingingCall
@@ -28,6 +29,7 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
@@ -50,6 +52,19 @@ class CallNotifierTest {
         ownStart = false,
     )
 
+    private fun listed(details: RoomDetails, placement: RoomPlacement) = RoomListItem(
+        details = details,
+        preview = null,
+        pinned = false,
+        muted = false,
+        hidden = false,
+        unread = false,
+        mentionDot = false,
+        title = details.name,
+        placement = placement,
+    )
+
+    private val placement = MutableStateFlow(RoomPlacement.MAIN)
     private val ringing = MutableStateFlow<Set<RoomId>>(emptySet())
     private val live = MutableStateFlow<Map<RoomId, RoomCall>>(emptyMap())
     private val current = MutableStateFlow<CurrentCall?>(null)
@@ -101,8 +116,7 @@ class CallNotifierTest {
             live = live,
             current = current,
             accounts = MutableStateFlow(accounts),
-            localAccount = MutableStateFlow(accounts.first()),
-            rooms = MutableStateFlow(listOf(room)),
+            rooms = MutableStateFlow(listOf(listed(room, placement.value))),
             windowFocused = focused,
             sink = sink,
         ).start()
@@ -131,6 +145,16 @@ class CallNotifierTest {
         assertEquals(RingingCall(room.roomId, "Lounge", "Alice"), nextRing())
         ringing.value = emptySet()
         assertEquals(null, nextRing())
+    }
+
+    @Test
+    fun ring_roomOffMain_neverRings() = runTest {
+        placement.value = RoomPlacement.OTHERS
+        start()
+        assertEquals(null, nextRing())
+        ringFromAlice()
+        // The call changes nothing the sink shows: it stays at "not ringing".
+        assertEquals(null, withContext(Dispatchers.Default) { withTimeoutOrNull(500.milliseconds) { sink.rings.receive() } })
     }
 
     @Test

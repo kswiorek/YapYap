@@ -28,7 +28,8 @@ import yapyap.composeapp.generated.resources.room_unknown_user
 /**
  * Raises a system notification for each incoming message from someone else, unless the room is not in the unified
  * room list [rooms] (control rooms, unlisted rooms and rooms with a broken space link never are), muted, hidden (a
- * space room kept out of the sidebar) or of a type this version cannot open, desktop notifications are off, or the
+ * space room kept out of the sidebar), not on the Main list (a message request raises only its entry's count, a
+ * blocked room nothing; docs/friends/friends.md §5.3) or of a type this version cannot open, desktop notifications are off, or the
  * window has focus (and "notify when focused" is off).
  * The bundled sound plays with each raised notification, only while the sound preference is on; with it off, the
  * notification is raised silent. One per running node: [YapSession] starts it.
@@ -77,7 +78,8 @@ class MessageNotifier(
         if (event.senderAccountId == localId || !audible) return
         // Only rooms of the unified list call for attention: a control room, an unlisted room and a room with a broken
         // link are not in it, and a room of a type this version does not know is never opened.
-        val room = rooms.value.firstOrNull { it.details.roomId == event.roomId }?.takeIf { it.openable } ?: return
+        val room = rooms.value.firstOrNull { it.details.roomId == event.roomId }
+            ?.takeIf { it.openable && it.placement == RoomPlacement.MAIN } ?: return
         val names = accounts.value.associate { it.accountId to it.displayName }
         val roomTitles = rooms.value.associate { it.details.roomId to it.title }
         val references = ReferenceNames(

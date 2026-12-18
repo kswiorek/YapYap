@@ -14,14 +14,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import org.yapyap.gui.state.pickerCandidates
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.protocol.AccountId
 
 /**
- * A search field over an [AccountPickList]. The picker owns the search text and filters [candidates]
- * by display name in the given order; the caller owns which candidates are offered and the [selected] set.
+ * A search field over an [AccountPickList]. The picker owns the search text; what it lists is [pickerCandidates]: the
+ * [defaults] of the [candidates] (friends and the members of the Main list), narrowed by the text, and anyone else only
+ * on an exact name. The caller owns which candidates are eligible and the [selected] set.
  * [emptyText] is shown while nothing matches and receives the current search text. [subtitle] adds a line under a
  * name, [trailing] sits before the radio mark and [detail] renders below a row (for example an expanded menu).
  * On Compact (a dialog that fills the window) the list takes the height its column leaves; elsewhere a fixed height.
@@ -29,6 +31,7 @@ import org.yapyap.protocol.AccountId
 @Composable
 fun ColumnScope.AccountMultiPicker(
     candidates: List<AccountView>,
+    defaults: Set<AccountId>,
     selected: Set<AccountId>,
     onToggle: (AccountId) -> Unit,
     searchPlaceholder: String,
@@ -39,9 +42,7 @@ fun ColumnScope.AccountMultiPicker(
     detail: @Composable ColumnScope.(AccountView) -> Unit = {},
 ) {
     var query by remember { mutableStateOf("") }
-    val filtered = remember(candidates, query) {
-        if (query.isBlank()) candidates else candidates.filter { it.displayName.contains(query, ignoreCase = true) }
-    }
+    val filtered = remember(candidates, defaults, query) { pickerCandidates(candidates, defaults, query) }
     val compact = LocalWidthClass.current == WidthClass.Compact
     Column(if (compact) modifier.weight(1f) else modifier) {
         YapTextField(query, { query = it }, placeholder = searchPlaceholder)

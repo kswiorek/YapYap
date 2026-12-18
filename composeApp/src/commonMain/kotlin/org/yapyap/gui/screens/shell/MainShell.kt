@@ -46,7 +46,6 @@ import org.yapyap.gui.components.BackPressHandler
 import org.yapyap.gui.components.LocalOpenSheet
 import org.yapyap.gui.components.LocalWidthClass
 import org.yapyap.gui.components.SheetContent
-import org.yapyap.gui.components.StubPage
 import org.yapyap.gui.components.WidthClass
 import org.yapyap.gui.components.YapBottomSheet
 import org.yapyap.gui.composer.MentionCandidate
@@ -94,6 +93,12 @@ import org.yapyap.gui.state.RoomAccess
 import org.yapyap.gui.state.RoomListItem
 import org.yapyap.gui.state.RoomMembersController
 import org.yapyap.gui.state.RoomsController
+import org.yapyap.gui.screens.friends.FriendsHome
+import org.yapyap.gui.state.FriendsController
+import org.yapyap.gui.state.RoomPlacement
+import org.yapyap.gui.state.listedIn
+import org.yapyap.gui.state.offersFromUnblocked
+import org.yapyap.gui.state.ringableRooms
 import org.yapyap.gui.state.SearchController
 import org.yapyap.gui.state.SpaceRoles
 import org.yapyap.gui.state.SpacesController
@@ -106,6 +111,7 @@ import org.yapyap.orchestrator.runtime.OrchestratorRuntime
 import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.orchestrator.runtime.room.RoomDetails
+import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
@@ -117,9 +123,6 @@ import yapyap.composeapp.generated.resources.call_share_of
 import yapyap.composeapp.generated.resources.chat_message_unavailable
 import yapyap.composeapp.generated.resources.mention_unknown_room
 import yapyap.composeapp.generated.resources.room_unknown_user
-import yapyap.composeapp.generated.resources.stub_friends_body
-import yapyap.composeapp.generated.resources.stub_friends_headline
-import yapyap.composeapp.generated.resources.stub_friends_title
 import yapyap.composeapp.generated.resources.toast_invite_copied
 import yapyap.composeapp.generated.resources.toast_onboarding_cancel_failed
 import yapyap.composeapp.generated.resources.toast_onboarding_cancelled
@@ -210,6 +213,14 @@ private fun ShellContent(
     val prefs by session.prefsController.prefs.collectAsState()
     val roomsController = remember(runtime) { RoomsController(scope, runtime, session.prefsController) }
     LaunchedEffect(roomsController) { roomsController.start() }
+    val friendsController = remember(runtime) {
+        FriendsController(
+            scope, runtime.friends, runtime.identity.accounts, session.prefsController,
+        ) { text, kind -> session.showToast(text, kind) }
+    }
+    val relations by friendsController.relations.collectAsState()
+    val friendsListing by friendsController.listing.collectAsState()
+    val unseenRequests by friendsController.unseen.collectAsState()
     // The notifications come from the session's own notifier, which runs while the node does (YapSession).
     val spacesController = remember(runtime) {
         SpacesController(
@@ -287,10 +298,15 @@ private fun ShellContent(
     val ringing by calls.ringing.collectAsState()
     // The one room list: every room the shell can open, the rooms of spaces (hidden ones included) among them.
     val allItems by roomsController.items.collectAsState()
-    val items = remember(allItems) { allItems.filter { it.details.spaceId == null } }
+    // Home lists the standalone rooms placed on Main; the message requests and the blocked rooms are views of their own.
+    val items = remember(allItems) { listedIn(allItems, RoomPlacement.MAIN) }
+    val requestRooms = remember(allItems) { listedIn(allItems, RoomPlacement.OTHERS) }
+    val blockedRooms = remember(allItems) { listedIn(allItems, RoomPlacement.BLOCKED) }
+    var roomListView by remember { mutableStateOf(RoomListView.Main) }
     val spaces by spacesController.spaces.collectAsState()
     val rail by spacesController.rail.collectAsState()
-    val offers by spacesController.offers.collectAsState()
+    val allOffers by spacesController.offers.collectAsState()
+    val offers = remember(allOffers, relations) { offersFromUnblocked(allOffers, relations.blocked) }
     val spacesBusy by spacesController.busy.collectAsState()
     val handingOver by spacesController.handingOver.collectAsState()
     val accounts by runtime.identity.accounts.collectAsState(initial = emptyList())
@@ -305,8 +321,21 @@ private fun ShellContent(
     val roomRefs =
         remember(allItems) { allItems.filter { it.openable }.map { RoomCandidate(it.details.roomId, it.title) } }
     var selectedId by remember { mutableStateOf<RoomId?>(null) }
-    val selectedItem =
-        remember(allItems, selectedId) { allItems.firstOrNull { it.openable && it.details.roomId == selectedId } }
+    // A DM nothing is stored of yet is not in the list: it opens from its details, and the first write stores it.
+    var unlistedDm by remember { mutableStateOf<RoomListItem?>(null) }
+    LaunchedEffect(selectedId, allItems) {
+        val id = selectedId
+        if (id == null || allItems.any { it.details.roomId == id }) {
+            unlistedDm = null
+        } else if (unlistedDm?.details?.roomId != id) {
+            unlistedDm = runGuarded { runtime.rooms.room(id) }.getOrNull()
+                ?.takeIf { it.type == RoomType.DIRECT }
+                ?.let { roomsController.itemFor(it) }
+        }
+    }
+    val selectedItem = remember(allItems, unlistedDm, selectedId) {
+        (allItems + listOfNotNull(unlistedDm)).firstOrNull { it.openable && it.details.roomId == selectedId }
+    }
     val selected = selectedItem?.details?.roomId
     // A room of a space is muted or hidden, never left, and holds no calls but its own voice room's.
     val selectedSpaceId = selectedItem?.details?.spaceId
@@ -389,6 +418,11 @@ private fun ShellContent(
         if (roomId == null) lastRooms = lastRooms - destination else destination = destinationOf(spaces, roomId)
     }
 
+    /** Opens the DM with [account], stored or not. */
+    fun openDirect(account: AccountId) {
+        scope.launch { runGuarded { runtime.rooms.directRoom(account) }.getOrNull()?.let(::select) }
+    }
+
     fun openDestination(target: RailDestination) {
         destination = target
         selectedId = roomToOpen(target, spaces, items, lastRooms[target])
@@ -406,6 +440,19 @@ private fun ShellContent(
         if (destination is RailDestination.Space && openSpace == null) openDestination(RailDestination.Home)
     }
     var dialog by remember { mutableStateOf<ShellDialog?>(null) }
+    val accountActions = remember(relations, localId, selectedSpaceId) {
+        AccountActions(
+            relations = relations,
+            localId = localId,
+            onProfile = { dialog = ShellDialog.UserProfile(it, selectedSpaceId) },
+            onMessage = ::openDirect,
+            onRequest = friendsController::request,
+            onWithdraw = friendsController::withdraw,
+            onRemoveFriend = friendsController::removeFriend,
+            onBlock = { dialog = ShellDialog.ConfirmBlock(it) },
+            onUnblock = friendsController::unblock,
+        )
+    }
     val widthClass = LocalWidthClass.current
     val compact = widthClass == WidthClass.Compact
     // Compact and Medium show one pane at a time: the chat stacks over the room list, and back returns to it.
@@ -557,7 +604,11 @@ private fun ShellContent(
     // rail in a drawer, the members and profiles in a sheet and the other panels over the chat. Overlays are siblings
     // below, so they never push the row.
     // Previews and input fields show references by name: the shell knows every account and room.
-    CompositionLocalProvider(LocalReferenceNames provides referenceNames, LocalReadOnly provides readOnly) {
+    CompositionLocalProvider(
+        LocalReferenceNames provides referenceNames,
+        LocalReadOnly provides readOnly,
+        LocalAccountActions provides accountActions,
+    ) {
         BoxWithConstraints(
             modifier.fillMaxSize().background(colors.bgApp)
                 .onPreviewKeyEvent { event ->
@@ -584,6 +635,9 @@ private fun ShellContent(
             val overlaidPanelMax = maxWidth - RAIL_WIDTH
 
             val rightPanel: @Composable (RoomDetails, Modifier) -> Unit = { details, panelModifier ->
+                // The threads of a room of the requests or the blocked list load their media on a click as well.
+                val strangers = loadsMediaOnClick(selectedItem?.placement ?: RoomPlacement.MAIN)
+                CompositionLocalProvider(LocalLoadMediaOnClick provides strangers) {
                 when (panel) {
                     SidePanelKind.Members -> if (selectedSpace != null) {
                         SpaceMembersPanel(
@@ -674,6 +728,7 @@ private fun ShellContent(
                         )
                     }
                 }
+                }
             }
             // The call this device is in, above the user panel (the bottom navigation bar when Compact).
             val callBar: (@Composable () -> Unit)? = currentCall?.takeIf { voice }?.let { call ->
@@ -724,7 +779,15 @@ private fun ShellContent(
                     )
                 } else {
                     RoomList(
-                        items = items,
+                        view = roomListView,
+                        onView = { roomListView = it },
+                        requestCount = requestRooms.size,
+                        blockedCount = blockedRooms.size,
+                        items = when (roomListView) {
+                            RoomListView.Main -> items
+                            RoomListView.Requests -> requestRooms
+                            RoomListView.Blocked -> blockedRooms
+                        },
                         selectedId = selected,
                         localId = localId,
                         availability = availability,
@@ -737,10 +800,14 @@ private fun ShellContent(
                 }
             }
             val friendsPage: @Composable (Modifier) -> Unit = { pageModifier ->
-                StubPage(
-                    title = stringResource(Res.string.stub_friends_title),
-                    headline = stringResource(Res.string.stub_friends_headline),
-                    explanation = stringResource(Res.string.stub_friends_body),
+                FriendsHome(
+                    listing = friendsListing,
+                    relations = relations,
+                    accounts = accounts,
+                    controller = friendsController,
+                    onMessage = ::openDirect,
+                    onProfile = { dialog = ShellDialog.UserProfile(it) },
+                    onBlock = { dialog = ShellDialog.ConfirmBlock(it) },
                     modifier = pageModifier,
                 )
             }
@@ -760,6 +827,7 @@ private fun ShellContent(
                     onHome = { openDestination(RailDestination.Home) },
                     inboxOpen = inboxOpen,
                     inboxBadge = pendingInvitationCount(offers),
+                    friendsBadge = unseenRequests,
                     onFriends = { openDestination(RailDestination.Friends) },
                     onInbox = { inboxOpen = !inboxOpen },
                     onNewSpace = { dialog = ShellDialog.CreateSpace },
@@ -781,6 +849,7 @@ private fun ShellContent(
                 val roomId = item.details.roomId
                 val roomType = item.details.type
                 val roomCall = liveCalls[roomId]
+                CompositionLocalProvider(LocalLoadMediaOnClick provides loadsMediaOnClick(item.placement)) {
                 ChatView(
                     runtime = runtime,
                     quotes = quotes,
@@ -833,6 +902,10 @@ private fun ShellContent(
                     },
                     marks = roomMarks,
                     access = access,
+                    placement = item.placement,
+                    blockedAccount = item.details.directAccount
+                        ?.takeIf { item.placement == RoomPlacement.BLOCKED && roomType == RoomType.DIRECT },
+                    onUnblock = friendsController::unblock,
                     onMarkRead = {
                         store.markRead(
                             roomId,
@@ -889,6 +962,7 @@ private fun ShellContent(
                     modifier = Modifier.fillMaxSize(),
                     onBack = onBack,
                 )
+                }
             }
             Column(Modifier.fillMaxSize()) {
                 TransportBanner(transportStatus, directLinkStatus)
@@ -937,6 +1011,7 @@ private fun ShellContent(
                         }
                         CompactNavBar(
                             local = local,
+                            friendsBadge = unseenRequests,
                             selected = when {
                                 inboxOpen -> CompactTab.Inbox
                                 destination == RailDestination.Friends -> CompactTab.Friends
@@ -1027,6 +1102,7 @@ private fun ShellContent(
                 destination = destination,
                 inboxOpen = inboxOpen,
                 inboxBadge = pendingInvitationCount(offers),
+                friendsBadge = unseenRequests,
                 spaces = railSpaces,
                 onHome = {
                     inboxOpen = false
@@ -1129,7 +1205,8 @@ private fun ShellContent(
         }
         // One ringing call at a time, like Discord; the rest ring once it is answered or declined.
         // A read-only device cannot join, so nothing rings for it.
-        val ringingRoom = if (voice && !readOnly) ringing.firstOrNull() else null
+        // Only a room on Main rings; a call elsewhere shows inside its room.
+        val ringingRoom = if (voice && !readOnly) ringableRooms(ringing, allItems).firstOrNull() else null
         if (ringingRoom != null) {
             val caller = liveCalls[ringingRoom]?.participants?.firstOrNull()?.account
             IncomingCallDialog(
@@ -1149,6 +1226,7 @@ private fun ShellContent(
             session = session,
             runtime = runtime,
             members = members,
+            friends = friendsController,
             spacesController = spacesController,
             items = allItems,
             accounts = accounts,

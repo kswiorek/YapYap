@@ -36,6 +36,14 @@ data class UiPreferences(
     /** The user's order of the spaces in the rail, with their folders. */
     val spaceRail: SpaceRail = SpaceRail(),
     val drafts: Map<String, String> = emptyMap(),
+    /**
+     * Declined friend requests of the local account whose "request rejected" notice was dismissed, each as
+     * "accountId:millis" of when the account may be asked again, so a later rejection shows anew.
+     */
+    // TODO: [Self room] move to the self room so it syncs across devices
+    val dismissedRejections: List<String> = emptyList(),
+    /** Incoming friend requests the Pending tab has shown: account id string → epoch millis the request was sent. */
+    val seenFriendRequests: Map<String, Long> = emptyMap(),
     val schemaVersion: Int = CURRENT_SCHEMA,
 ) {
     fun encode(): String = json.encodeToString(serializer(), this)

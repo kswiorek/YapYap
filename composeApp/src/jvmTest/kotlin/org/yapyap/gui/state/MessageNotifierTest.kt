@@ -124,7 +124,7 @@ class MessageNotifierTest {
             ownStart = false,
         )
 
-    private fun listed(details: RoomDetails) = RoomListItem(
+    private fun listed(details: RoomDetails, placement: RoomPlacement = RoomPlacement.MAIN) = RoomListItem(
         details = details,
         preview = null,
         pinned = false,
@@ -133,6 +133,7 @@ class MessageNotifierTest {
         unread = false,
         mentionDot = false,
         title = details.name,
+        placement = placement,
     )
 
     private val events = MutableSharedFlow<IncomingMessageEvent>()
@@ -181,6 +182,10 @@ class MessageNotifierTest {
         devices = emptyList(),
     )
 
+    private val requestRoom = room.copy(roomId = RoomId(Uuid.random()), name = "Requests")
+    private val blockedRoom = room.copy(roomId = RoomId(Uuid.random()), name = "Blocked")
+    private val hiddenRoom = room.copy(roomId = RoomId(Uuid.random()), name = "Hidden")
+
     private fun TestScope.start() {
         val accounts = listOf(account(me, "Me"), account(alice, "Alice"))
         MessageNotifier(
@@ -188,7 +193,13 @@ class MessageNotifierTest {
             events = events,
             accounts = MutableStateFlow(accounts),
             localAccount = MutableStateFlow(accounts.first()),
-            rooms = MutableStateFlow(listOf(room, unsupportedRoom, spaceRoom).map(::listed)),
+            rooms = MutableStateFlow(
+                listOf(room, unsupportedRoom, spaceRoom).map { listed(it) } + listOf(
+                    listed(requestRoom, RoomPlacement.OTHERS),
+                    listed(blockedRoom, RoomPlacement.BLOCKED),
+                    listed(hiddenRoom, RoomPlacement.HIDDEN),
+                ),
+            ),
             spaces = MutableStateFlow(listOf(space)),
             prefs = prefs,
             windowFocused = focused,
@@ -244,6 +255,27 @@ class MessageNotifierTest {
     fun message_inRoomNotInTheRoomList_isSkipped() = runTest {
         start()
         deliver(inRoom = unlistedRoom)
+        assertNothingNotifiedBeforeProbe()
+    }
+
+    @Test
+    fun message_inMessageRequestRoom_isSkipped() = runTest {
+        start()
+        deliver(inRoom = requestRoom)
+        assertNothingNotifiedBeforeProbe()
+    }
+
+    @Test
+    fun message_inBlockedRoom_isSkipped() = runTest {
+        start()
+        deliver(inRoom = blockedRoom)
+        assertNothingNotifiedBeforeProbe()
+    }
+
+    @Test
+    fun message_inHiddenRoom_isSkipped() = runTest {
+        start()
+        deliver(inRoom = hiddenRoom)
         assertNothingNotifiedBeforeProbe()
     }
 

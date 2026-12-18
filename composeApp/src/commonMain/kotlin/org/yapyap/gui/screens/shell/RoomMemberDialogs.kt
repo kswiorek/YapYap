@@ -78,6 +78,7 @@ import yapyap.composeapp.generated.resources.room_role_member
 @Composable
 fun AddMembersDialog(
     candidates: List<AccountView>,
+    defaults: Set<AccountId>,
     onDismiss: () -> Unit,
     onConfirm: (Map<AccountId, RoomMemberRole>) -> Unit,
 ) {
@@ -110,6 +111,7 @@ fun AddMembersDialog(
     ) {
         AccountMultiPicker(
             candidates = candidates,
+            defaults = defaults,
             selected = selected.keys,
             onToggle = ::toggle,
             searchPlaceholder = stringResource(Res.string.room_add_search),

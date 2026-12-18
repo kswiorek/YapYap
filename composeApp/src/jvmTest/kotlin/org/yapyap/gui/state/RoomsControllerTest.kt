@@ -20,6 +20,7 @@ import org.yapyap.orchestrator.runtime.call.CallService
 import org.yapyap.orchestrator.runtime.config.ConfigService
 import org.yapyap.orchestrator.runtime.file.FileTransferService
 import org.yapyap.orchestrator.runtime.friend.FriendService
+import org.yapyap.orchestrator.runtime.friend.Relations
 import org.yapyap.orchestrator.runtime.identity.AccountAvailability
 import org.yapyap.orchestrator.runtime.identity.AccountProfile
 import org.yapyap.orchestrator.runtime.identity.AccountView
@@ -129,6 +130,7 @@ class RoomsControllerTest {
     private fun TestScope.items(
         rooms: List<RoomDetails>,
         messaging: MessagingService,
+        friends: FriendService = FakeFriendService(),
         configure: (UiPreferencesController) -> Unit = {},
     ): RoomsController {
         val prefs = UiPreferencesController(backgroundScope, { null }, { }, { })
@@ -144,7 +146,7 @@ class RoomsControllerTest {
             override val account: AccountService get() = error(UNUSED)
             override val calls: CallService get() = error(UNUSED)
             override val spaces: SpaceService get() = error(UNUSED)
-            override val friends: FriendService get() = error(UNUSED)
+            override val friends = friends
             override val media: Media get() = error(UNUSED)
         }
         return RoomsController(backgroundScope, runtime, prefs).also { it.start() }
@@ -265,5 +267,22 @@ class RoomsControllerTest {
             mapOf("Alpha" to false, "Beta" to true),
             controller.items.value.associate { it.title to it.hidden },
         )
+    }
+
+    @Test
+    fun items_placementFollowsTheRelationsAsTheyChange() = runTest {
+        val request = RoomFixtures.dm(alice, others = true).copy(roomId = RoomId(Uuid.random())).copy(name = "")
+        val friends = FakeFriendService()
+        val controller = items(listOf(request), PreviewMessaging(emptyMap()), friends)
+        awaitItems(controller)
+        assertEquals(RoomPlacement.OTHERS, controller.items.value.single().placement)
+        friends.relations.value = Relations.EMPTY.copy(friends = setOf(alice))
+        withContext(Dispatchers.Default) {
+            withTimeout(10.seconds) { controller.items.first { it.single().placement == RoomPlacement.MAIN } }
+        }
+        friends.relations.value = Relations.EMPTY.copy(blocked = setOf(alice))
+        withContext(Dispatchers.Default) {
+            withTimeout(10.seconds) { controller.items.first { it.single().placement == RoomPlacement.BLOCKED } }
+        }
     }
 }

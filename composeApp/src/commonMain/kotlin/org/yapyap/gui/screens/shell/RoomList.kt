@@ -26,13 +26,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
+import compose.icons.fontawesomeicons.solid.ArrowLeft
 import compose.icons.fontawesomeicons.solid.Plus
+import compose.icons.fontawesomeicons.solid.Users
 import compose.icons.fontawesomeicons.solid.VolumeUp
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
@@ -58,13 +61,21 @@ import org.yapyap.protocol.RoomType
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.call_live
 import yapyap.composeapp.generated.resources.chat_unreadable_message
+import yapyap.composeapp.generated.resources.desc_back
+import yapyap.composeapp.generated.resources.desc_group_room
 import yapyap.composeapp.generated.resources.desc_new_room
+import yapyap.composeapp.generated.resources.roomlist_blocked
+import yapyap.composeapp.generated.resources.roomlist_blocked_empty
+import yapyap.composeapp.generated.resources.roomlist_blocked_hint
 import yapyap.composeapp.generated.resources.roomlist_dm
 import yapyap.composeapp.generated.resources.roomlist_empty_action
 import yapyap.composeapp.generated.resources.roomlist_empty_title
 import yapyap.composeapp.generated.resources.roomlist_gap_preview
 import yapyap.composeapp.generated.resources.roomlist_member_count
 import yapyap.composeapp.generated.resources.roomlist_mention_badge
+import yapyap.composeapp.generated.resources.roomlist_requests
+import yapyap.composeapp.generated.resources.roomlist_requests_empty
+import yapyap.composeapp.generated.resources.roomlist_requests_hint
 import yapyap.composeapp.generated.resources.roomlist_search_hint
 import yapyap.composeapp.generated.resources.roomlist_sent_file
 import yapyap.composeapp.generated.resources.roomlist_unsupported
@@ -77,12 +88,20 @@ private val COMPACT_ROW_HEIGHT = 64.dp
 private val COMPACT_AVATAR = 40.dp
 private val AVATAR = 32.dp
 
+/** Which standalone rooms the Home list shows: the Main list, or the rooms the other placements keep apart. */
+enum class RoomListView { Main, Requests, Blocked }
+
 /**
- * The Home room list pane: search entry, then the standalone rooms under a header with a new-room button; touch-sized
- * on Compact.
+ * The Home room list pane: search entry, then the standalone rooms of [view] under a header with a new-room button;
+ * touch-sized on Compact. On Main, entries with a count open the message requests and the blocked rooms ([items] is
+ * then that view's rooms); the other views have a back row instead.
  */
 @Composable
 fun RoomList(
+    view: RoomListView,
+    onView: (RoomListView) -> Unit,
+    requestCount: Int,
+    blockedCount: Int,
     items: List<RoomListItem>,
     selectedId: RoomId?,
     localId: AccountId?,
@@ -116,7 +135,36 @@ fun RoomList(
             )
         }
         LazyColumn(Modifier.fillMaxWidth().weight(1f)) {
-            item(key = "dm-header") {
+            if (view == RoomListView.Main) {
+                if (requestCount > 0) {
+                    item(key = "entry-requests") {
+                        ViewEntry(stringResource(Res.string.roomlist_requests), requestCount, compact) {
+                            onView(RoomListView.Requests)
+                        }
+                    }
+                }
+                if (blockedCount > 0) {
+                    item(key = "entry-blocked") {
+                        ViewEntry(stringResource(Res.string.roomlist_blocked), blockedCount, compact) {
+                            onView(RoomListView.Blocked)
+                        }
+                    }
+                }
+            } else {
+                item(key = "view-header") {
+                    ViewHeader(
+                        title = stringResource(
+                            if (view == RoomListView.Requests) Res.string.roomlist_requests else Res.string.roomlist_blocked,
+                        ),
+                        hint = stringResource(
+                            if (view == RoomListView.Requests) Res.string.roomlist_requests_hint else Res.string.roomlist_blocked_hint,
+                        ),
+                        compact = compact,
+                        onBack = { onView(RoomListView.Main) },
+                    )
+                }
+            }
+            if (view == RoomListView.Main) item(key = "dm-header") {
                 Row(
                     Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -138,7 +186,17 @@ fun RoomList(
                     }
                 }
             }
-            if (items.isEmpty()) {
+            if (items.isEmpty() && view != RoomListView.Main) {
+                item(key = "view-empty") {
+                    BasicText(
+                        stringResource(
+                            if (view == RoomListView.Requests) Res.string.roomlist_requests_empty else Res.string.roomlist_blocked_empty,
+                        ),
+                        style = yapType.bodySm.copy(color = colors.textMuted),
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
+            } else if (items.isEmpty()) {
                 item(key = "dm-empty") {
                     Column {
                         BasicText(
@@ -174,6 +232,55 @@ fun RoomList(
     }
 }
 
+/** An entry of the Main list that opens another view of the rooms, with how many rooms it holds. */
+@Composable
+private fun ViewEntry(title: String, count: Int, compact: Boolean, onClick: () -> Unit) {
+    val colors = yapColors
+    Row(
+        Modifier.fillMaxWidth()
+            .heightIn(min = if (compact) COMPACT_ROW_HEIGHT else 40.dp)
+            .clip(RoundedCornerShape(YapRadius.sm))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BasicText(
+            title,
+            style = (if (compact) yapType.bodyMdMedium else yapType.bodySmMedium).copy(color = colors.textSubtle),
+            modifier = Modifier.weight(1f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Box(Modifier.clip(CircleShape).background(colors.modSubtle).padding(horizontal = 8.dp, vertical = 2.dp)) {
+            BasicText(count.toString(), style = yapType.bodyXs.copy(color = colors.textStrong))
+        }
+    }
+}
+
+/** The top of a view other than Main: back to the Main list, the view's name and what it holds. */
+@Composable
+private fun ViewHeader(title: String, hint: String, compact: Boolean, onBack: () -> Unit) {
+    val colors = yapColors
+    Column(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = if (compact) 48.dp else 36.dp)
+                .clip(RoundedCornerShape(YapRadius.sm))
+                .clickable(role = Role.Button, onClick = onBack)
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(FontAwesomeIcons.Solid.ArrowLeft, stringResource(Res.string.desc_back), Modifier.size(14.dp), colors.iconDefault)
+            Spacer(Modifier.width(12.dp))
+            BasicText(title, style = yapType.bodyMdMedium.copy(color = colors.textStrong), maxLines = 1)
+        }
+        BasicText(
+            hint,
+            style = yapType.bodyXs.copy(color = colors.textMuted),
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
+    }
+}
+
 @Composable
 private fun RoomRow(
     item: RoomListItem,
@@ -194,6 +301,7 @@ private fun RoomRow(
         else -> Color.Transparent
     }
     val isGroup = item.details.type != RoomType.DIRECT
+    // TODO: [Self room] "close DM" will hide a DM from Main here
     Row(
         Modifier
             .fillMaxWidth()
@@ -211,7 +319,7 @@ private fun RoomRow(
         }
         val otherId = item.details.directAccount
         if (isGroup || otherId == null) {
-            GroupAvatar(item.title, avatar)
+            GroupAvatar(item.title, item.details.name.isBlank(), avatar)
         } else {
             Box {
                 YapAvatar(otherId, item.title, size = avatar)
@@ -287,12 +395,22 @@ private fun RoomRow(
 }
 
 @Composable
-private fun GroupAvatar(name: String, size: Dp) {
+private fun GroupAvatar(name: String, unnamed: Boolean, size: Dp) {
     val first = name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "#"
     Box(
         Modifier.size(size).clip(CircleShape).background(yapColors.bgAccent),
         contentAlignment = Alignment.Center,
     ) {
-        BasicText(first, style = yapType.bodySmMedium.copy(color = yapColors.textStrong))
+        // A group room named only by its members carries an icon, so it is never mistaken for a conversation with one.
+        if (unnamed) {
+            Icon(
+                FontAwesomeIcons.Solid.Users,
+                stringResource(Res.string.desc_group_room),
+                Modifier.size(size / 2),
+                yapColors.textStrong,
+            )
+        } else {
+            BasicText(first, style = yapType.bodySmMedium.copy(color = yapColors.textStrong))
+        }
     }
 }

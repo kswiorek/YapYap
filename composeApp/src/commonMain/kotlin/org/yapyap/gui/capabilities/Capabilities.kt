@@ -29,7 +29,6 @@ data class Capabilities(
     val customEmoji: Boolean = false,
     val messageEditing: Boolean = false,
     val messageDeletion: Boolean = false,
-    val friends: Boolean = false,
     val guilds: Boolean = false,
     val categories: Boolean = false,
     val voice: Boolean = true,

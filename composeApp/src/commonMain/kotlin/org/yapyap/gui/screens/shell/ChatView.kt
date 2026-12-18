@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -61,7 +62,11 @@ import org.yapyap.gui.state.ChatController
 import org.yapyap.gui.state.MarkController
 import org.yapyap.gui.state.PendingState
 import org.yapyap.gui.state.QuoteCache
+import org.yapyap.gui.components.YapButton
+import org.yapyap.gui.components.YapButtonVariant
+import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.state.RoomAccess
+import org.yapyap.gui.state.RoomPlacement
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
@@ -71,6 +76,8 @@ import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.chat_dismiss
+import yapyap.composeapp.generated.resources.chat_unblock
+import yapyap.composeapp.generated.resources.chat_unblock_to_message
 import yapyap.composeapp.generated.resources.chat_empty_body
 import yapyap.composeapp.generated.resources.chat_jump_to_present
 import yapyap.composeapp.generated.resources.chat_newer_content
@@ -113,6 +120,11 @@ fun ChatView(
     marks: MarkController,
     /** What the local account may do here: the composer, reactions and pins follow it. */
     access: RoomAccess,
+    /** Where the room is listed: only a Main room signals and shows typing. */
+    placement: RoomPlacement,
+    /** The blocked account of a DM: its composer is replaced by an Unblock notice. Null in every other room. */
+    blockedAccount: AccountId?,
+    onUnblock: (AccountId) -> Unit,
     persistDraft: (String) -> Unit,
     initialDraft: String,
     modifier: Modifier = Modifier,
@@ -337,13 +349,15 @@ fun ChatView(
             bottom = {
                 ui.openError?.let { ErrorLine(it) }
                 ui.sendError?.let { ErrorLine(it, onDismiss = controller::dismissSendError) }
-                TypingIndicator(ui.typingNames)
+                if (placement == RoomPlacement.MAIN) TypingIndicator(ui.typingNames)
                 val bottomPadding = if (compact) {
                     Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp, top = 4.dp)
                 } else {
                     Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp, top = 4.dp)
                 }
-                if (access.canWrite) {
+                if (blockedAccount != null) {
+                    UnblockNotice(onUnblock = { onUnblock(blockedAccount) }, modifier = bottomPadding)
+                } else if (access.canWrite) {
                     if (ui.tray.isNotEmpty()) {
                         AttachTray(
                             ui.tray,
@@ -356,7 +370,8 @@ fun ChatView(
                         value = composer,
                         onValueChange = {
                             composer = it
-                            controller.onComposerTyped()
+                            // Typing is told only to a conversation on Main: reading a request does not reveal itself.
+                            if (placement == RoomPlacement.MAIN) controller.onComposerTyped()
                         },
                         title = title,
                         maxBytes = maxBytes,
@@ -405,6 +420,33 @@ internal fun JumpToPresent(onClick: () -> Unit, modifier: Modifier = Modifier) {
         BasicText(
             stringResource(Res.string.chat_jump_to_present),
             style = yapType.bodySmMedium.copy(color = Color.White),
+        )
+    }
+}
+
+/** Stands where the composer would be in a DM with an account the local account blocked. */
+@Composable
+private fun UnblockNotice(onUnblock: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = yapColors
+    Row(
+        modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(YapRadius.sm))
+            .background(colors.bgSurface)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BasicText(
+            stringResource(Res.string.chat_unblock_to_message),
+            style = yapType.bodyMd.copy(color = colors.textMuted),
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(12.dp))
+        YapButton(
+            stringResource(Res.string.chat_unblock),
+            onClick = onUnblock,
+            variant = YapButtonVariant.Secondary,
+            enabled = !LocalReadOnly.current,
+            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
         )
     }
 }

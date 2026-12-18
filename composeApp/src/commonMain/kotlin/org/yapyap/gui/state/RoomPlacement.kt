@@ -1,0 +1,69 @@
+package org.yapyap.gui.state
+
+import org.yapyap.orchestrator.runtime.friend.Relations
+import org.yapyap.orchestrator.runtime.room.RoomDetails
+import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.RoomId
+import org.yapyap.protocol.RoomMemberStatus
+import org.yapyap.protocol.RoomType
+
+/** Which list a room belongs to (docs/friends/friends.md §5.2); every device of an account places a room alike. */
+enum class RoomPlacement {
+    /** The sidebar: notifies, rings and shows typing. */
+    MAIN,
+
+    /** The "Message requests" view: only its entry's count is raised; media loads on click. */
+    OTHERS,
+
+    /** The "Blocked" view: nothing is raised; media loads on click. */
+    BLOCKED,
+
+    /** A DM with nothing in it worth a row (a bare friend request): listed nowhere. */
+    HIDDEN,
+}
+
+/**
+ * Where [details] belongs, first matching rule of friends.md §5.2. Space rooms, rooms of any other kind and rooms the
+ * local account is not an `ACTIVE` member of keep today's behaviour: [RoomPlacement.MAIN].
+ */
+fun placementOf(details: RoomDetails, relations: Relations, localId: AccountId?): RoomPlacement {
+    val localActive = details.members.any { it.accountId == localId && it.status == RoomMemberStatus.ACTIVE }
+    if (details.spaceId != null || !localActive) return RoomPlacement.MAIN
+    return when (details.type) {
+        RoomType.DIRECT -> directPlacement(details, relations)
+        RoomType.TEXT_CHANNEL, RoomType.VOICE_CHANNEL -> groupPlacement(details, relations, localId)
+        else -> RoomPlacement.MAIN
+    }
+}
+
+private fun directPlacement(details: RoomDetails, relations: Relations): RoomPlacement {
+    val other = details.directAccount ?: return RoomPlacement.MAIN
+    return when {
+        other in relations.blocked -> RoomPlacement.BLOCKED
+        other in relations.friends || details.ownContent -> RoomPlacement.MAIN
+        details.othersContent -> RoomPlacement.OTHERS
+        else -> RoomPlacement.HIDDEN
+    }
+}
+
+private fun groupPlacement(details: RoomDetails, relations: Relations, localId: AccountId?): RoomPlacement {
+    val others = details.members.filter { it.status == RoomMemberStatus.ACTIVE && it.accountId != localId }
+    return when {
+        others.any { it.accountId in relations.blocked } -> RoomPlacement.BLOCKED
+        others.any { it.accountId in relations.friends } || details.ownContent || details.ownStart -> RoomPlacement.MAIN
+        else -> RoomPlacement.OTHERS
+    }
+}
+
+/** The standalone rooms of [items] that [placement] lists; a room of a space is always on Main, in its space. */
+fun listedIn(items: List<RoomListItem>, placement: RoomPlacement): List<RoomListItem> =
+    items.filter { it.details.spaceId == null && it.placement == placement }
+
+/**
+ * The rooms of [ringing] that ring, in their order: only a room on Main does (docs/friends/friends.md §5.3). A room
+ * the list does not know rings nothing; the call stays visible inside the room.
+ */
+fun ringableRooms(ringing: Collection<RoomId>, items: List<RoomListItem>): List<RoomId> {
+    val main = items.filter { it.placement == RoomPlacement.MAIN }.map { it.details.roomId }.toSet()
+    return ringing.filter { it in main }
+}

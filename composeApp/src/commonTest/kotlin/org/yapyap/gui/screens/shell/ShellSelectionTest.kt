@@ -1,6 +1,7 @@
 package org.yapyap.gui.screens.shell
 
 import org.yapyap.gui.state.RoomListItem
+import org.yapyap.gui.state.RoomPlacement
 import org.yapyap.gui.state.SpaceListItem
 import org.yapyap.gui.state.SpaceMetadataKeys
 import org.yapyap.orchestrator.runtime.room.RoomDetails
@@ -55,6 +56,7 @@ class ShellSelectionTest {
             unread = unread,
             mentionDot = mention,
             title = "r",
+            placement = RoomPlacement.MAIN,
         )
 
     private fun spaceRoom(

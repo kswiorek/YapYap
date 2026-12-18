@@ -280,9 +280,11 @@ internal fun MessageRow(
                             if (showHeader) {
                                 val online =
                                     context.availability[item.accountId]?.let { it == AvailabilityLabel.ONLINE }
-                                Box {
-                                    YapAvatar(item.accountId, name, size = 40.dp)
-                                    StatusDot(online, Modifier.align(Alignment.BottomEnd).size(12.dp))
+                                AccountMenuArea(item.accountId) {
+                                    Box {
+                                        YapAvatar(item.accountId, name, size = 40.dp)
+                                        StatusDot(online, Modifier.align(Alignment.BottomEnd).size(12.dp))
+                                    }
                                 }
                             } else if (active) {
                                 HoverTime(item, context.timestamps24h)
@@ -416,21 +418,23 @@ internal fun MessageHeader(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        BasicText(
-            name,
-            style = yapType.bodyMdMedium.copy(
-                color = when {
-                    context.names[accountId] == null -> colors.textMuted
-                    else -> context.nameColours[accountId] ?: colors.textStrong
+        AccountMenuArea(accountId) {
+            BasicText(
+                name,
+                style = yapType.bodyMdMedium.copy(
+                    color = when {
+                        context.names[accountId] == null -> colors.textMuted
+                        else -> context.nameColours[accountId] ?: colors.textStrong
+                    },
+                    textDecoration = if (nameHovered) TextDecoration.Underline else null,
+                ),
+                modifier = Modifier.clickable(interactionSource = nameInteraction, indication = null) {
+                    callbacks.onAuthorClick(accountId)
                 },
-                textDecoration = if (nameHovered) TextDecoration.Underline else null,
-            ),
-            modifier = Modifier.clickable(interactionSource = nameInteraction, indication = null) {
-                callbacks.onAuthorClick(accountId)
-            },
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         BasicText(
             groupStampText(timestamp, context.timestamps24h),
             style = yapType.bodyXs.copy(color = colors.textMuted),

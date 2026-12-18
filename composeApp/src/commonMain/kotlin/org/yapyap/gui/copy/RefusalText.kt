@@ -6,6 +6,7 @@ import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.orchestrator.runtime.account.ImageRefusal
 import org.yapyap.orchestrator.runtime.account.ProfileUpdateRefusal
+import org.yapyap.orchestrator.runtime.friend.FriendRefusal
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
 import org.yapyap.orchestrator.runtime.message.SendRefusal
 import org.yapyap.orchestrator.runtime.onboarding.SponsorRefusal
@@ -15,6 +16,11 @@ import org.yapyap.orchestrator.runtime.space.SpaceEventRefusal
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.refusal_create_room_empty_members
 import yapyap.composeapp.generated.resources.refusal_create_room_unknown_member
+import yapyap.composeapp.generated.resources.refusal_friend_cooldown
+import yapyap.composeapp.generated.resources.refusal_friend_local
+import yapyap.composeapp.generated.resources.refusal_friend_not_applicable
+import yapyap.composeapp.generated.resources.refusal_friend_removed
+import yapyap.composeapp.generated.resources.refusal_friend_unknown
 import yapyap.composeapp.generated.resources.refusal_global_not_own_device
 import yapyap.composeapp.generated.resources.refusal_global_onboarding_active
 import yapyap.composeapp.generated.resources.refusal_global_recovery_key_required
@@ -91,6 +97,17 @@ object RefusalText {
             RoomEventRefusal.SpaceRoom -> Res.string.refusal_space_room
             RoomEventRefusal.DirectRoom -> Res.string.refusal_direct_room
             RoomEventRefusal.NotReady -> Res.string.refusal_not_ready
+        },
+    )
+
+    suspend fun friend(r: FriendRefusal): String = getString(
+        when (r) {
+            FriendRefusal.LOCAL_ACCOUNT -> Res.string.refusal_friend_local
+            FriendRefusal.UNKNOWN_ACCOUNT -> Res.string.refusal_friend_unknown
+            FriendRefusal.REMOVED_ACCOUNT -> Res.string.refusal_friend_removed
+            FriendRefusal.NOT_APPLICABLE -> Res.string.refusal_friend_not_applicable
+            FriendRefusal.COOLDOWN -> Res.string.refusal_friend_cooldown
+            FriendRefusal.NOT_READY -> Res.string.refusal_not_ready
         },
     )
 

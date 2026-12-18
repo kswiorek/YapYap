@@ -414,6 +414,7 @@ class SpacesControllerTest {
             unread = false,
             mentionDot = false,
             title = spec.name,
+            placement = RoomPlacement.MAIN,
         ),
     )
 

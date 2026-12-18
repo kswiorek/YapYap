@@ -18,6 +18,7 @@ import kotlinx.io.files.Path
 import org.jetbrains.compose.resources.getString
 import org.yapyap.gui.prefs.UiPreferencesController
 import org.yapyap.gui.state.CallNotifier
+import org.yapyap.gui.state.FriendRequestNotifier
 import org.yapyap.gui.state.MessageNotifier
 import org.yapyap.gui.state.RoomsController
 import org.yapyap.orchestrator.Orchestrator
@@ -252,7 +253,7 @@ class YapSession(
     }
 
     /**
-     * One [MessageNotifier] and one [CallNotifier] per running node: a restart builds a new runtime, and leaving
+     * One [MessageNotifier], one [CallNotifier] and one [FriendRequestNotifier] per running node: a restart builds a new runtime, and leaving
      * Running cancels them.
      */
     private fun notifyWhileRunning(orch: Orchestrator) {
@@ -264,7 +265,8 @@ class YapSession(
                     // The notifier's own room list: the shell's lives only while a window shows it.
                     val rooms = RoomsController(this, runtime, prefsController).also { it.start() }
                     MessageNotifier(this, runtime, this@YapSession, rooms.items).start()
-                    CallNotifier(this, runtime, this@YapSession).start()
+                    CallNotifier(this, runtime, this@YapSession, rooms.items).start()
+                    FriendRequestNotifier(this, runtime, this@YapSession).start()
                 }
             }
         }

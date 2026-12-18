@@ -37,11 +37,15 @@ import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 
-/** One row of a [YapContextMenu]. A [danger] row is red; a [trailing] chip (such as `Soon`) sits at its end. */
+/**
+ * One row of a [YapContextMenu]. A [danger] row is red; a [trailing] chip (such as `Soon`) sits at its end; a row that
+ * is not [enabled] is dimmed and does nothing.
+ */
 class ContextMenuItem(
     val icon: ImageVector,
     val label: String,
     val danger: Boolean = false,
+    val enabled: Boolean = true,
     val trailing: (@Composable () -> Unit)? = null,
     val onClick: () -> Unit,
 )
@@ -100,8 +104,10 @@ private fun MenuDivider() {
 private fun MenuRow(item: ContextMenuItem, onPick: () -> Unit) {
     val colors = yapColors
     val hover = remember { MutableInteractionSource() }
-    val hovered by hover.collectIsHoveredAsState()
+    val pointerOver by hover.collectIsHoveredAsState()
+    val hovered = pointerOver && item.enabled
     val tint = when {
+        !item.enabled -> colors.textMuted
         item.danger && hovered -> Color.White
         item.danger -> colors.danger
         hovered -> colors.textStrong
@@ -117,7 +123,7 @@ private fun MenuRow(item: ContextMenuItem, onPick: () -> Unit) {
             .clip(RoundedCornerShape(YapRadius.sm))
             .background(background)
             .hoverable(hover)
-            .clickable(interactionSource = hover, indication = null, role = Role.Button, onClick = onPick)
+            .clickable(interactionSource = hover, indication = null, enabled = item.enabled, role = Role.Button, onClick = onPick)
             .padding(horizontal = 8.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

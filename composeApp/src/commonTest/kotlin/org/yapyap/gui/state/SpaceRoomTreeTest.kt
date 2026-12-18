@@ -49,6 +49,7 @@ class SpaceRoomTreeTest {
         unread = false,
         mentionDot = false,
         title = "r",
+        placement = RoomPlacement.MAIN,
     )
 
     private fun space(vararg specs: Spec, archived: Boolean = false) = SpaceListItem(

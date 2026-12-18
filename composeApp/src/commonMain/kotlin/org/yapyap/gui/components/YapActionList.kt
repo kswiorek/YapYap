@@ -76,16 +76,20 @@ private fun ActionDivider() {
 @Composable
 private fun ActionRow(item: ContextMenuItem, onPick: () -> Unit) {
     val colors = yapColors
-    val tint = if (item.danger) colors.danger else colors.textDefault
+    val tint = when {
+        !item.enabled -> colors.textMuted
+        item.danger -> colors.danger
+        else -> colors.textDefault
+    }
     Row(
         Modifier.fillMaxWidth().heightIn(min = ROW_HEIGHT)
             .padding(horizontal = 8.dp)
             .clip(RoundedCornerShape(YapRadius.sm))
-            .clickable(role = Role.Button, onClick = onPick)
+            .clickable(enabled = item.enabled, role = Role.Button, onClick = onPick)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(item.icon, null, Modifier.size(18.dp), if (item.danger) colors.danger else colors.iconDefault)
+        Icon(item.icon, null, Modifier.size(18.dp), if (!item.enabled) colors.textMuted else if (item.danger) colors.danger else colors.iconDefault)
         Spacer(Modifier.width(16.dp))
         BasicText(
             item.label,

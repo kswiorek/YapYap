@@ -77,6 +77,8 @@ fun Rail(
     inboxOpen: Boolean,
     /** Invitations not yet accepted; a badge on the bell while above zero. */
     inboxBadge: Int,
+    /** Friend requests the Pending tab has not shown yet; a badge on the Friends entry while above zero. */
+    friendsBadge: Int,
     onFriends: () -> Unit,
     onInbox: () -> Unit,
     onNewSpace: () -> Unit,
@@ -97,6 +99,7 @@ fun Rail(
             destination == RailDestination.Friends,
             onFriends,
             stringResource(Res.string.desc_friends),
+            friendsBadge,
         )
         RailItem(FontAwesomeIcons.Solid.Bell, inboxOpen, onInbox, stringResource(Res.string.desc_inbox), inboxBadge)
         Box(Modifier.padding(vertical = 8.dp).width(32.dp).height(2.dp).background(yapColors.borderNormal))

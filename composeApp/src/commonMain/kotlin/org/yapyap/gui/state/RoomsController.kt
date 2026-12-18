@@ -14,6 +14,7 @@ import org.yapyap.gui.mentions.MentionMatcher
 import org.yapyap.gui.prefs.UiPreferencesController
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
+import org.yapyap.orchestrator.runtime.friend.Relations
 import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.orchestrator.runtime.message.MessagingService
@@ -41,6 +42,8 @@ data class RoomListItem(
     /** Honest mention signal: true = latest preview mentions me (count unknown). */
     val mentionDot: Boolean,
     val title: String,
+    /** The list the room belongs to; only [RoomPlacement.MAIN] rooms notify, ring and show typing. */
+    val placement: RoomPlacement,
 ) {
     /** False for a room of a type this version does not know: it is listed but never opened. */
     val openable: Boolean get() = details.type != RoomType.UNSUPPORTED
@@ -74,6 +77,7 @@ fun roomListItem(
     pinned: List<String>,
     muted: List<String>,
     hidden: List<String>,
+    placement: RoomPlacement,
 ): RoomListItem {
     val key = roomKey(details.roomId)
     val lastRead = lastReadAt[key] ?: 0L
@@ -92,12 +96,14 @@ fun roomListItem(
         unread = unread,
         mentionDot = mentionDot,
         title = title,
+        placement = placement,
     )
 }
 
 /**
  * Composes the one room list, space rooms included: projection order from `rooms.rooms`, sorted by
- * local pins → preview timestamp desc → name (docs/gui/03-ux-patterns.md §2.1).
+ * local pins → preview timestamp desc → name (docs/gui/03-ux-patterns.md §2.1). Each row carries its
+ * [RoomPlacement], decided from the friend relations; the surfaces pick the rows they show.
  */
 class RoomsController(
     private val scope: CoroutineScope,
@@ -115,9 +121,13 @@ class RoomsController(
                 runtime.identity.accounts,
                 runtime.identity.localAccount,
                 prefs.prefs,
-                previewTick,
-            ) { rooms, accounts, local, p, _ ->
-                buildItems(rooms, accounts, local?.accountId, p.lastReadAt, p.pinnedRooms, p.mutedRooms, p.hiddenRooms)
+                // The previews are read again on a tick; the placement follows the relations.
+                combine(previewTick, runtime.friends.relations) { _, relations -> relations },
+            ) { rooms, accounts, local, p, relations ->
+                buildItems(
+                    rooms, accounts, local?.accountId, relations,
+                    p.lastReadAt, p.pinnedRooms, p.mutedRooms, p.hiddenRooms,
+                )
             }.collect { _items.value = it }
         }
         scope.launch {
@@ -129,10 +139,23 @@ class RoomsController(
         previewTick.value = Clock.System.now().toEpochMilliseconds()
     }
 
+    /** The row of one room the list does not hold, such as a DM nothing is stored of yet. */
+    suspend fun itemFor(details: RoomDetails): RoomListItem {
+        val names = runtime.identity.accounts.value.associate { it.accountId to it.displayName }
+        val localId = runtime.identity.localAccount.value?.accountId
+        val p = prefs.prefs.value
+        val title = roomTitle(details, names, localId).ifBlank { getString(Res.string.room_empty_title) }
+        return roomListItem(
+            details, readPreview(runtime.messaging, details), title, localId, p.lastReadAt, p.pinnedRooms,
+            p.mutedRooms, p.hiddenRooms, placementOf(details, runtime.friends.relations.value, localId),
+        )
+    }
+
     private suspend fun buildItems(
         rooms: List<RoomDetails>,
         accounts: List<AccountView>,
         localId: AccountId?,
+        relations: Relations,
         lastReadAt: Map<String, Long>,
         pinned: List<String>,
         muted: List<String>,
@@ -147,7 +170,10 @@ class RoomsController(
         }
         return rooms.zip(previews) { details, preview ->
             val title = roomTitle(details, names, localId).ifBlank { emptyTitle }
-            roomListItem(details, preview, title, localId, lastReadAt, pinned, muted, hidden)
+            roomListItem(
+                details, preview, title, localId, lastReadAt, pinned, muted, hidden,
+                placementOf(details, relations, localId),
+            )
         }.sortedWith(
             compareByDescending<RoomListItem> { it.pinned }
                 .thenByDescending { it.preview?.timestamp?.toEpochMilliseconds() ?: Long.MIN_VALUE }

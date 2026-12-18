@@ -126,7 +126,13 @@ fun CompactTopBar(onMenu: () -> Unit, onFind: () -> Unit) {
  * chats, friends, the inbox, and the local account ([local], null while it loads), whose tab opens the account sheet.
  */
 @Composable
-fun CompactNavBar(local: AccountView?, selected: CompactTab, onSelect: (CompactTab) -> Unit) {
+fun CompactNavBar(
+    local: AccountView?,
+    selected: CompactTab,
+    /** Friend requests not shown yet, a dot on the Friends tab while above zero. */
+    friendsBadge: Int,
+    onSelect: (CompactTab) -> Unit,
+) {
     val colors = yapColors
     Row(
         Modifier.fillMaxWidth().height(NAV_BAR_HEIGHT).background(colors.bgRaised),
@@ -149,7 +155,14 @@ fun CompactNavBar(local: AccountView?, selected: CompactTab, onSelect: (CompactT
                 ) {
                     when (tab) {
                         CompactTab.Chats -> Icon(FontAwesomeIcons.Solid.Comments, null, Modifier.size(20.dp), tint)
-                        CompactTab.Friends -> Icon(FontAwesomeIcons.Solid.Users, null, Modifier.size(20.dp), tint)
+                        CompactTab.Friends -> Box {
+                            Icon(FontAwesomeIcons.Solid.Users, null, Modifier.size(20.dp), tint)
+                            if (friendsBadge > 0) {
+                                Box(
+                                    Modifier.align(Alignment.TopEnd).size(8.dp).clip(CircleShape).background(colors.danger),
+                                )
+                            }
+                        }
                         CompactTab.Inbox -> Icon(FontAwesomeIcons.Solid.Bell, null, Modifier.size(20.dp), tint)
                         CompactTab.You -> if (local == null) {
                             Icon(FontAwesomeIcons.Solid.UserCircle, null, Modifier.size(20.dp), tint)
@@ -193,6 +206,8 @@ fun RailDrawer(
     inboxOpen: Boolean,
     /** Invitations not yet accepted, counted beside the inbox. */
     inboxBadge: Int,
+    /** Friend requests not shown yet, counted beside Friends. */
+    friendsBadge: Int,
     spaces: List<SpaceListItem>,
     onHome: () -> Unit,
     onFriends: () -> Unit,
@@ -243,6 +258,7 @@ fun RailDrawer(
                         FontAwesomeIcons.Solid.Users,
                         stringResource(Res.string.desc_friends),
                         friends,
+                        badge = friendsBadge,
                         onClick = pick(onFriends),
                     )
                     DrawerRow(

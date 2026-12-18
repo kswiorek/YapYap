@@ -19,6 +19,11 @@
     <string name="refusal_invalid_successor">Pick an active member as the new owner.</string>
     <string name="refusal_owner_irrevocable">The owner can\'t be removed or demoted.</string>
     <string name="refusal_space_room">A room of a space is left by leaving the space.</string>
+    <string name="refusal_friend_local">That is your own account.</string>
+    <string name="refusal_friend_unknown">That account is not on the network.</string>
+    <string name="refusal_friend_removed">That account was removed from the network.</string>
+    <string name="refusal_friend_not_applicable">That no longer fits your relation with this account.</string>
+    <string name="refusal_friend_cooldown">They declined your last request. You can ask again later.</string>
     <string name="refusal_direct_room">A direct conversation always has the same two people. Create a group room to add others.</string>
     <string name="refusal_space_not_found">That space doesn\'t exist here anymore.</string>
     <string name="refusal_space_not_member">You\'re not an active member of this space.</string>

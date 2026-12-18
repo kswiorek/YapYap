@@ -1,5 +1,22 @@
 package org.yapyap.gui.screens.createroom
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.ui.Alignment
+import org.yapyap.gui.components.YapButton
+import org.yapyap.gui.components.YapButtonVariant
+import org.yapyap.gui.components.YapModal
+import org.yapyap.gui.theme.yapColors
+import org.yapyap.gui.theme.yapType
+import org.yapyap.protocol.RoomId
+import yapyap.composeapp.generated.resources.common_cancel
+import yapyap.composeapp.generated.resources.create_duplicate_many
+import yapyap.composeapp.generated.resources.create_duplicate_one
+import yapyap.composeapp.generated.resources.create_duplicate_show
+import yapyap.composeapp.generated.resources.create_duplicate_title
+import yapyap.composeapp.generated.resources.create_duplicate_yes
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -30,19 +47,25 @@ import yapyap.composeapp.generated.resources.create_search_hint
 import yapyap.composeapp.generated.resources.create_title
 
 /**
- * Picks members for a new room. While [creating] is set the confirm button and Enter are disabled,
- * so a double press cannot create two rooms. The local account is never offered.
+ * Picks members for a new group room. While [creating] is set the confirm button and Enter are disabled,
+ * so a double press cannot create two rooms. The local account is never offered. When [existing] finds a
+ * conversation with the chosen members already, a prompt asks before a second room is made: Show opens that one
+ * through [onShowExisting], Cancel closes the prompt, Yes creates the room anyway.
  */
 @Composable
 fun CreateRoomDialog(
     accounts: List<AccountView>,
     localId: AccountId?,
+    defaults: Set<AccountId>,
     creating: Boolean,
+    existing: (Set<AccountId>) -> RoomId?,
+    onShowExisting: (RoomId) -> Unit,
     onDismiss: () -> Unit,
     onCreate: (name: String, members: Set<AccountId>) -> Unit,
 ) {
     var name by remember { mutableStateOf("") }
     var selected by remember { mutableStateOf(setOf<AccountId>()) }
+    var duplicate by remember { mutableStateOf<RoomId?>(null) }
     val others = remember(accounts, localId) { accounts.filter { it.accountId != localId } }
     YapFormDialog(
         title = stringResource(Res.string.create_title),
@@ -50,13 +73,17 @@ fun CreateRoomDialog(
         confirmLabel = stringResource(Res.string.common_create),
         confirmIcon = FontAwesomeIcons.Solid.Plus,
         confirmEnabled = selected.isNotEmpty() && !creating,
-        onConfirm = { onCreate(name.trim(), selected) },
+        onConfirm = {
+            val found = existing(selected)
+            if (found == null) onCreate(name.trim(), selected) else duplicate = found
+        },
         onDismiss = onDismiss,
     ) {
         YapTextField(name, { name = it }, placeholder = stringResource(Res.string.create_name_hint))
         Spacer(Modifier.height(8.dp))
         AccountMultiPicker(
             candidates = others,
+            defaults = defaults,
             selected = selected,
             onToggle = { selected = if (it in selected) selected - it else selected + it },
             searchPlaceholder = stringResource(Res.string.create_search_hint),
@@ -67,5 +94,40 @@ fun CreateRoomDialog(
             modifier = Modifier.padding(top = 8.dp),
             subtitle = { AccountText.role(it.role) },
         )
+    }
+    duplicate?.let { room ->
+        DuplicateConversationPrompt(
+            several = selected.size > 1,
+            onShow = { onShowExisting(room) },
+            onCancel = { duplicate = null },
+            onYes = {
+                duplicate = null
+                onCreate(name.trim(), selected)
+            },
+        )
+    }
+}
+
+/** The question when the chosen members already have a conversation: Show it, Cancel, or Yes to create another. */
+@Composable
+private fun DuplicateConversationPrompt(several: Boolean, onShow: () -> Unit, onCancel: () -> Unit, onYes: () -> Unit) {
+    YapModal(onDismiss = onCancel, maxWidth = WIDE_DIALOG_WIDTH) {
+        BasicText(
+            stringResource(Res.string.create_duplicate_title),
+            style = yapType.headingLg.copy(color = yapColors.textStrong),
+        )
+        BasicText(
+            stringResource(if (several) Res.string.create_duplicate_many else Res.string.create_duplicate_one),
+            style = yapType.bodySm.copy(color = yapColors.textSubtle),
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        Row(
+            Modifier.fillMaxWidth().padding(top = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+        ) {
+            YapButton(stringResource(Res.string.create_duplicate_show), onShow, variant = YapButtonVariant.Primary)
+            YapButton(stringResource(Res.string.common_cancel), onCancel, variant = YapButtonVariant.Secondary)
+            YapButton(stringResource(Res.string.create_duplicate_yes), onYes, variant = YapButtonVariant.Secondary)
+        }
     }
 }

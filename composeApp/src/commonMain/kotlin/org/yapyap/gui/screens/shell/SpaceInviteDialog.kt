@@ -29,6 +29,7 @@ import yapyap.composeapp.generated.resources.space_invite_title
 fun SpaceInviteDialog(
     spaceName: String,
     candidates: List<AccountView>,
+    defaults: Set<AccountId>,
     invited: Set<AccountId>,
     sending: Boolean,
     onDismiss: () -> Unit,
@@ -48,6 +49,7 @@ fun SpaceInviteDialog(
     ) {
         AccountMultiPicker(
             candidates = sorted,
+            defaults = defaults,
             selected = selected,
             onToggle = { selected = if (it in selected) selected - it else selected + it },
             searchPlaceholder = stringResource(Res.string.space_invite_search),

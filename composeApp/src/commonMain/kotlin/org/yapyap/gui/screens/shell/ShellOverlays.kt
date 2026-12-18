@@ -15,7 +15,11 @@ import org.yapyap.gui.screens.quickswitcher.QuickSwitcher
 import org.yapyap.gui.screens.settings.SettingsModal
 import org.yapyap.gui.screens.setup.SponsorDialog
 import org.yapyap.gui.session.YapSession
+import org.yapyap.gui.state.FriendsController
 import org.yapyap.gui.state.RoomListItem
+import org.yapyap.gui.state.RoomPlacement
+import org.yapyap.gui.state.existingConversation
+import org.yapyap.gui.state.pickerDefaults
 import org.yapyap.gui.state.RoomMembersController
 import org.yapyap.gui.state.SpaceListItem
 import org.yapyap.gui.state.SpaceRoles
@@ -29,6 +33,9 @@ import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.SpaceId
 import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.block_body
+import yapyap.composeapp.generated.resources.block_confirm
+import yapyap.composeapp.generated.resources.block_title
 import yapyap.composeapp.generated.resources.cancel_join_body
 import yapyap.composeapp.generated.resources.cancel_join_confirm
 import yapyap.composeapp.generated.resources.cancel_join_title
@@ -62,6 +69,9 @@ sealed interface ShellDialog {
     data class ManageMember(val roomId: RoomId, val accountId: AccountId) : ShellDialog
     data class RemoveMember(val roomId: RoomId, val accountId: AccountId) : ShellDialog
     data class LeaveRoom(val roomId: RoomId) : ShellDialog
+
+    /** Blocking [accountId] ends the friendship and moves their rooms to Blocked: asked first. */
+    data class ConfirmBlock(val accountId: AccountId) : ShellDialog
 }
 
 /**
@@ -75,6 +85,7 @@ fun ShellOverlays(
     session: YapSession,
     runtime: OrchestratorRuntime,
     members: RoomMembersController,
+    friends: FriendsController,
     spacesController: SpacesController,
     items: List<RoomListItem>,
     spaces: List<SpaceListItem>,
@@ -89,6 +100,9 @@ fun ShellOverlays(
     onCancelOnboardingConfirmed: () -> Unit,
 ) {
     val close = { onDialog(null) }
+    val relations by friends.relations.collectAsState()
+    // Every account picker lists the friends and the members of the Main list's rooms until a name is typed.
+    val defaults = remember(relations, items, local) { pickerDefaults(relations, items, local?.accountId) }
     when (dialog) {
         null -> Unit
         ShellDialog.Settings -> SettingsModal(
@@ -103,7 +117,13 @@ fun ShellOverlays(
             CreateRoomDialog(
                 accounts = accounts,
                 localId = local?.accountId,
+                defaults = defaults,
                 creating = creating,
+                existing = { chosen -> existingConversation(items, local?.accountId, chosen) },
+                onShowExisting = {
+                    close()
+                    onOpenRoom(it)
+                },
                 onDismiss = close,
                 onCreate = { name, picked ->
                     members.createRoom(name, picked) { roomId ->
@@ -210,6 +230,7 @@ fun ShellOverlays(
                 SpaceInviteDialog(
                     spaceName = space.details.name,
                     candidates = candidates,
+                    defaults = defaults,
                     invited = invited,
                     sending = busy,
                     onDismiss = close,
@@ -219,7 +240,7 @@ fun ShellOverlays(
         }
 
         ShellDialog.QuickSwitcher -> QuickSwitcher(
-            items = items,
+            items = items.filter { it.placement != RoomPlacement.HIDDEN && it.placement != RoomPlacement.BLOCKED },
             onOpen = {
                 close()
                 onOpenRoom(it)
@@ -267,6 +288,21 @@ fun ShellOverlays(
             }
         }
 
+        is ShellDialog.ConfirmBlock -> {
+            val name = accounts.firstOrNull { it.accountId == dialog.accountId }?.displayName
+                ?: stringResource(Res.string.room_unknown_user)
+            ConfirmDialog(
+                title = stringResource(Res.string.block_title, name),
+                body = stringResource(Res.string.block_body),
+                confirmLabel = stringResource(Res.string.block_confirm),
+                onConfirm = {
+                    close()
+                    friends.block(dialog.accountId)
+                },
+                onCancel = close,
+            )
+        }
+
         ShellDialog.Sponsor -> SponsorDialog(runtime = runtime, session = session, onDismiss = close)
         ShellDialog.ConfirmCancelOnboarding -> ConfirmDialog(
             title = stringResource(Res.string.cancel_join_title),
@@ -292,6 +328,7 @@ fun ShellOverlays(
                 }
                 AddMembersDialog(
                     candidates = candidates,
+                    defaults = defaults,
                     onDismiss = close,
                     onConfirm = { picked ->
                         close()
