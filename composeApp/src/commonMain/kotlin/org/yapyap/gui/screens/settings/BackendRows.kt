@@ -1,15 +1,10 @@
 package org.yapyap.gui.screens.settings
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,6 +30,7 @@ import org.yapyap.gui.components.InlineError
 import org.yapyap.gui.components.SettingsRow
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
+import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.components.YapSwitch
 import org.yapyap.gui.components.YapTextField
 import org.yapyap.gui.components.onEnterConfirm
@@ -124,8 +120,8 @@ private fun ReadOnlyRow(title: String, description: String, value: String) {
 }
 
 /**
- * The shared shell of an editable setting: title, "reset to default" link and Save button over the
- * description and the [field]. Enter saves while [canSave].
+ * The shared shell of an editable setting: title and Save button over the description and the [field], which
+ * carries the reset-to-default icon inside its trailing edge (tooltip on hover/focus). Enter saves while [canSave].
  */
 @Composable
 private fun EditableRowFrame(
@@ -133,7 +129,6 @@ private fun EditableRowFrame(
     description: String,
     canSave: Boolean,
     onSave: () -> Unit,
-    onReset: () -> Unit,
     field: @Composable () -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp).onEnterConfirm(enabled = canSave, onConfirm = onSave)) {
@@ -143,17 +138,6 @@ private fun EditableRowFrame(
                 style = yapType.bodySmMedium.copy(color = yapColors.textDefault),
                 modifier = Modifier.weight(1f),
             )
-            Row(
-                Modifier.clickable(onClick = onReset).padding(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(FontAwesomeIcons.Solid.Undo, null, Modifier.size(10.dp), yapColors.textLink)
-                Spacer(Modifier.width(4.dp))
-                BasicText(
-                    stringResource(Res.string.common_reset),
-                    style = yapType.bodyXs.copy(color = yapColors.textLink),
-                )
-            }
             YapButton(
                 stringResource(Res.string.common_save),
                 onClick = onSave,
@@ -171,6 +155,19 @@ private fun EditableRowFrame(
     }
 }
 
+/** The reset-to-default action inside an editable setting's field; the label is its hover/focus tooltip. */
+@Composable
+private fun ResetFieldAction(onReset: () -> Unit) {
+    YapIconButton(
+        icon = FontAwesomeIcons.Solid.Undo,
+        contentDescription = stringResource(Res.string.common_reset),
+        onClick = onReset,
+        size = 14.dp,
+        padding = 8.dp,
+        tint = yapColors.textLink,
+    )
+}
+
 @Composable
 private fun EditableTextRow(
     title: String,
@@ -182,12 +179,13 @@ private fun EditableTextRow(
 ) {
     var text by remember(initial) { mutableStateOf(initial) }
     val dirty = text != initial
-    EditableRowFrame(title, description, canSave = dirty, onSave = { onSave(text) }, onReset = onReset) {
+    EditableRowFrame(title, description, canSave = dirty, onSave = { onSave(text) }) {
         YapTextField(
             value = text,
             onValueChange = { text = it },
             placeholder = title,
             visualTransformation = if (isSecret) PasswordVisualTransformation() else VisualTransformation.None,
+            trailing = { ResetFieldAction(onReset) },
         )
     }
 }
@@ -216,7 +214,6 @@ private fun EditableNumberRow(
         description,
         canSave = saveValue != null,
         onSave = { saveValue?.let(onSave) },
-        onReset = onReset,
     ) {
         YapTextField(
             value = text,
@@ -225,6 +222,7 @@ private fun EditableNumberRow(
             },
             placeholder = initial.toString(),
             isError = rangeError != null,
+            trailing = { ResetFieldAction(onReset) },
         )
         if (rangeError != null) InlineError(rangeError)
     }
@@ -247,13 +245,13 @@ private fun EditablePeriodRow(
         stringResource(Res.string.settings_period_hint, description),
         canSave = saveValue != null,
         onSave = { saveValue?.let(onSave) },
-        onReset = onReset,
     ) {
         YapTextField(
             value = text,
             onValueChange = { text = it },
             placeholder = initial.toString(),
             isError = invalid,
+            trailing = { ResetFieldAction(onReset) },
         )
         if (invalid) InlineError(stringResource(Res.string.settings_period_error))
     }
