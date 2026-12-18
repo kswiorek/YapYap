@@ -15,8 +15,10 @@ The script parses the SVG and rewrites all outputs in place:
 - `../src/commonMain/composeResources/drawable/yap_mark_mono.xml` —
   white-only silhouette for the quiet mono mark (`YapMark` tints it with the
   theme; the dark side is theme grey, never pure black).
-- Android adaptive icon (`../src/androidMain/res/drawable*/ic_launcher_*`)
-  plus legacy `mipmap-*/ic_launcher*.png`, iOS `AppIcon` PNG, desktop
+- Android adaptive icon (`androidApp/src/main/res/drawable*/ic_launcher_*`):
+  the glyph without its disc on the pink background, its body continued to the
+  canvas edge, so the launcher's own mask (rounded square, circle) crops it
+  cleanly; plus legacy `mipmap-*/ic_launcher*.png`, iOS `AppIcon` PNG, desktop
   `icon-*.{png,ico,icns}` here, and `../src/jvmMain/resources/app-icon.png`
   for the dev-window icon.
 
