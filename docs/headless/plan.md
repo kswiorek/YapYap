@@ -146,11 +146,12 @@ line, and also prints every line to the console.
 - **Rotation by size:** `yapyap.log`, `.1`, `.2`; the size and file count are config values (local mechanics, plain
   config fields outside the settings list); the oldest file is deleted.
 - **Level:** a config value; `INFO` by default, `DEBUG` in the dev profiles (`--loopback`/`--keyring-ns`).
-- **One buffered sink** kept open; lines at `WARN` and above flush at once, the rest on a short timer and at stop.
+- **One sink** kept open; every line is flushed to the OS at once (no fsync, so the page cache batches the disk writes
+  and no timer thread is needed). `AppLog.init` closes the logger it replaces; a reset closes it before the wipe.
 - **Relay output:** console only (journald rotates and caps it) or file only, never both; a config value picks it.
-- **Ordering:** the logger is built in `DefaultNodeAssembler` before the `ConfigStore` exists. Either read the log
-  settings from the file before `AppLog.init`, or make the logger take its limits from the config once it is up (the
-  defaults apply until then). Decide while implementing.
+- **Ordering (decided):** the logger is built before the `ConfigStore` exists, so its `LogConfig` is a platform input
+  chosen by the factory, not a settings field: INFO, or DEBUG through the factory's `debugLog` (default on in the dev
+  profile, a launcher option on a relay); 10 MB × 3 files; a relay writes to the console only.
 
 ## 9. Device services on the chain
 
@@ -240,7 +241,7 @@ control socket.
 
 Each phase is its own commit with tests per the testing standards; docs in the same change.
 
-- [ ] **H1 — Logs.** Rotation, level, one buffered sink, console/file choice (§8). Tests: rotation at size, oldest
+- [x] **H1 — Logs.** Rotation, level, one buffered sink, console/file choice (§8). Tests: rotation at size, oldest
   deleted, level filter, no duplicate console output when off.
 - [ ] **H2 — Relay message pledge at admission.** §7. Tests: a copy that does not fit evicts soonest-expiring relay
   rows in the same transaction or is declined; own outbox rows are never touched; the doc wording fixed.

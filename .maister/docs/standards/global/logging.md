@@ -9,7 +9,9 @@ All core logging goes through the internal `AppLog` object facade with named par
 `event = LogEvent.Y`, `message`, optional fields map / throwable). Events and components are closed enums (LogEvent has
 130 entries, LogComponent 13), never free-form strings. `AppLog.init(delegate)` installs a platform `AppLogger`
 (`FileAppLogger`, shared by the desktop and Android, writes a timestamped file log and hands each line to the
-platform's console: standard output on the desktop, logcat on Android); tests use Noop/Printing doubles. No println
+platform's console: standard output on the desktop, logcat on Android; its `LogConfig` sets the level — INFO, DEBUG in
+the dev profile — the outputs — a headless relay logs to the console only — and the size rotation, `yapyap.log` plus
+two numbered files of 10 MB; `AppLog.init` closes the logger it replaces); tests use Noop/Printing doubles. No println
 and no logging framework anywhere in common code — the only println in the codebase is the desktop's console sink. The GUI does not log; it
 surfaces failures as toasts/state.
 

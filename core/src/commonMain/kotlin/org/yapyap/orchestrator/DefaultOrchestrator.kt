@@ -219,6 +219,8 @@ internal class DefaultOrchestrator(
         }
         val current = session
         current?.let { runCatching { it.scope.cancel() } }
+        // The log file is open and the wipe deletes it (Windows refuses to delete an open file): close the logger first.
+        AppLog.reset()
         // The wipe closes the database itself, after reading the key refs it still holds.
         assembler.storeReset(current?.vault).wipe()
         session = null
@@ -231,8 +233,6 @@ internal class DefaultOrchestrator(
         _directLinkStatus.value = DirectLinkStatus.UNKNOWN
         // Land in Stopped, not SetupRequired: the wiped vault is gone, and only start() can
         // reopen the directory (it recreates the schema and re-diagnoses into SetupRequired).
-        // Drop the dead logger with it.
-        AppLog.reset()
         _state.value = OrchestratorState.Stopped
     }
 
