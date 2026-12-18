@@ -5,7 +5,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemTemporaryDirectory
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.file.io.NioFileAccess
@@ -29,7 +28,9 @@ import org.yapyap.protocol.envelopes.MessageAttachment
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeLocalIdentity
 import org.yapyap.testfixtures.FakeMetadataRepository
+import org.yapyap.testfixtures.TempDirs
 import org.yapyap.testfixtures.epochSeconds
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -42,6 +43,11 @@ import kotlin.uuid.Uuid
 /** The routing-facing questions about a file: held coverage, candidate accounts, total bytes and the serve gate. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class DefaultFileRequestSourceTest {
+    private val tempDirs = TempDirs()
+
+    @AfterTest
+    fun deleteTempDirs() = tempDirs.deleteAll()
+
 
     private val fileId = FileId("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
     private val senderAccount = AccountId("coordinator-sender")
@@ -73,8 +79,7 @@ class DefaultFileRequestSourceTest {
         val messages = FakeMessageRepository()
         val rooms = FakeRoomRepository(memberships)
         val files = NioFileAccess()
-        val work = Path(SystemTemporaryDirectory.toString(), "yapyap-sourcetest-${MessageId(Uuid.random())}")
-        files.createDirectories(work)
+        val work = tempDirs.create("yapyap-sourcetest")
         val crypto = DefaultCryptoProvider()
         val config = MutableStateFlow(OrchestratorConfig())
         val store = DefaultFileStore(descriptors, crypto, files, Path(work.toString(), "store"), clock)

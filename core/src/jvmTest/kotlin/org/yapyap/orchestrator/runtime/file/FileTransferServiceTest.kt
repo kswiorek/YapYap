@@ -11,7 +11,6 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemTemporaryDirectory
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.IngestResult
@@ -51,7 +50,9 @@ import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeLocalIdentity
 import org.yapyap.testfixtures.FakeMetadataRepository
 import org.yapyap.testfixtures.NoopFileCarrier
+import org.yapyap.testfixtures.TempDirs
 import org.yapyap.testfixtures.epochSeconds
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -66,6 +67,11 @@ import kotlin.uuid.Uuid
  * and receive engine, the only writers of the tables they change.
  */
 class FileTransferServiceTest {
+    private val tempDirs = TempDirs()
+
+    @AfterTest
+    fun deleteTempDirs() = tempDirs.deleteAll()
+
 
     private val fileId = FileId("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
     private val now = epochSeconds(10_000L)
@@ -104,7 +110,7 @@ class FileTransferServiceTest {
         val descriptors = DefaultFileDescriptorStore(db)
         val pending = DefaultPendingFilePullStore(db)
         val router = RecordingFacadeRouter()
-        val work = Path(SystemTemporaryDirectory.toString(), "yapyap-facade-${MessageId(Uuid.random())}")
+        val work = tempDirs.create("yapyap-facade")
         val config = MutableStateFlow(OrchestratorConfig())
         val crypto = DefaultCryptoProvider()
         val storeDir = Path(work.toString(), "store")

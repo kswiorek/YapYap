@@ -13,7 +13,6 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.IOException
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemTemporaryDirectory
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.IngestResult
@@ -47,9 +46,11 @@ import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeLocalIdentity
 import org.yapyap.testfixtures.FakeMetadataRepository
 import org.yapyap.testfixtures.NoopFileCarrier
+import org.yapyap.testfixtures.TempDirs
 import org.yapyap.testfixtures.TestFileIds
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.testfixtures.importHeld
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -67,6 +68,11 @@ import kotlin.uuid.Uuid
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class FileDeleteAndAdmissionJvmTest {
+    private val tempDirs = TempDirs()
+
+    @AfterTest
+    fun deleteTempDirs() = tempDirs.deleteAll()
+
 
     private val crypto = DefaultCryptoProvider()
     private val files = NioFileAccess()
@@ -92,8 +98,7 @@ class FileDeleteAndAdmissionJvmTest {
     )
 
     private suspend fun newBackend(prefix: String = "yapyap-gate"): Backend {
-        val work = Path(SystemTemporaryDirectory.toString(), "$prefix-${Uuid.random()}")
-        files.createDirectories(work)
+        val work = tempDirs.create(prefix)
         val incoming = Path(work.toString(), "incoming")
         val store = Path(work.toString(), "store")
         files.createDirectories(incoming)

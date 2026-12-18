@@ -2,7 +2,6 @@ package org.yapyap.orchestrator.file
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemTemporaryDirectory
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.orchestrator.file.io.NioFileAccess
@@ -11,8 +10,10 @@ import org.yapyap.persistence.openMemoryDatabase
 import org.yapyap.protocol.blockSizeFor
 import org.yapyap.routing.file.port.PlaintextRead
 import org.yapyap.routing.file.port.PlaintextStream
+import org.yapyap.testfixtures.TempDirs
 import org.yapyap.testfixtures.importHeld
 import java.io.RandomAccessFile
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -20,7 +21,6 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlin.time.Clock
-import kotlin.uuid.Uuid
 
 /** Counts positioned reads: total bytes served, call count, largest single read, lowest offset. */
 internal class CountingAccess(private val delegate: FileAccess = NioFileAccess()) : FileAccess by delegate {
@@ -114,14 +114,12 @@ internal class FlipBetweenPassesAccess(
 }
 
 class FilePlaintextSourceJvmTest {
-    private val crypto = DefaultCryptoProvider()
+    private val tempDirs = TempDirs()
 
-    private suspend fun tempDir(prefix: String): Path {
-        val access = NioFileAccess()
-        val dir = Path(SystemTemporaryDirectory.toString(), "$prefix-${Uuid.random()}")
-        access.createDirectories(dir)
-        return dir
-    }
+    @AfterTest
+    fun deleteTempDirs() = tempDirs.deleteAll()
+
+    private val crypto = DefaultCryptoProvider()
 
     private data class Fixture(
         val descriptors: DefaultFileDescriptorStore,
@@ -132,7 +130,7 @@ class FilePlaintextSourceJvmTest {
 
     private suspend fun fixture(prefix: String, files: FileAccess): Fixture {
         val db = openMemoryDatabase().database
-        val work = tempDir(prefix)
+        val work = tempDirs.create(prefix)
         val storeDir = Path(work.toString(), "store")
         val descriptors = DefaultFileDescriptorStore(db)
         val store = DefaultFileStore(

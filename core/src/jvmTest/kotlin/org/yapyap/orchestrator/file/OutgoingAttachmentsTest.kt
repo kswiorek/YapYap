@@ -14,7 +14,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemTemporaryDirectory
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.VerificationState
@@ -42,10 +41,12 @@ import org.yapyap.protocol.envelopes.MessageAttachment
 import org.yapyap.routing.file.port.FileCarrier
 import org.yapyap.routing.file.port.FileEvent
 import org.yapyap.routing.file.port.FileSendState
+import org.yapyap.testfixtures.TempDirs
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.testfixtures.importHeld
 import java.io.File
 import java.io.IOException
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -156,6 +157,11 @@ private class RecordingFileStore(
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class OutgoingAttachmentsTest {
+    private val tempDirs = TempDirs()
+
+    @AfterTest
+    fun deleteTempDirs() = tempDirs.deleteAll()
+
     private val crypto = DefaultCryptoProvider()
     private val files = NioFileAccess()
 
@@ -200,8 +206,7 @@ class OutgoingAttachmentsTest {
         decorateDescriptors: (FileDescriptorStore) -> FileDescriptorStore = { it },
     ): Rig {
         val db = openMemoryDatabase().database
-        val work = Path(SystemTemporaryDirectory.toString(), "yapyap-send-${Uuid.random()}")
-        files.createDirectories(work)
+        val work = tempDirs.create("yapyap-send")
         val storeDir = Path(work.toString(), "store")
         val descriptors = RecordingDescriptorStore(DefaultFileDescriptorStore(db))
         // Wrapped once: the store and `OutgoingAttachments` must see the same decorated reader.
@@ -305,8 +310,7 @@ class OutgoingAttachmentsTest {
     @Test
     fun importThatRacesThePinTwice_isSendFailed_notFileUnreadable() = runTest {
         val db = openMemoryDatabase().database
-        val work = Path(SystemTemporaryDirectory.toString(), "yapyap-race-${Uuid.random()}")
-        files.createDirectories(work)
+        val work = tempDirs.create("yapyap-race")
         val source = writeSource(work, "raced.bin", 1_000)
         var imports = 0
         val racingStore = object : FileStore {
@@ -542,8 +546,7 @@ class OutgoingAttachmentsTest {
     @Test
     fun importRetry_progressNeverExceedsTheFileTotal_andEndsAtIt() = runTest {
         val db = openMemoryDatabase().database
-        val work = Path(SystemTemporaryDirectory.toString(), "yapyap-progress-${Uuid.random()}")
-        files.createDirectories(work)
+        val work = tempDirs.create("yapyap-progress")
         val total = 300_000L
         val source = writeSource(work, "raced.bin", total.toInt())
         val descriptor = FileDescriptor(

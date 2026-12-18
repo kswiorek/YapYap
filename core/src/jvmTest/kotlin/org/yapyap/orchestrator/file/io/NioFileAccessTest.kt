@@ -3,24 +3,28 @@ package org.yapyap.orchestrator.file.io
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.IOException
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemTemporaryDirectory
 import org.yapyap.orchestrator.file.FileSource
+import org.yapyap.testfixtures.TempDirs
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
-import kotlin.uuid.Uuid
 
 /**
  * (JVM): chunk-shaped I/O boundary over `FileChannel`.
  */
 class NioFileAccessTest {
+    private val tempDirs = TempDirs()
+
+    @AfterTest
+    fun deleteTempDirs() = tempDirs.deleteAll()
+
     private val access = NioFileAccess()
 
     private suspend fun tempPath(name: String): Path {
-        val dir = Path(SystemTemporaryDirectory.toString(), "yapyap-file-io-${Uuid.random()}")
-        access.createDirectories(dir)
+        val dir = tempDirs.create("yapyap-file-io")
         return Path(dir.toString(), name)
     }
 

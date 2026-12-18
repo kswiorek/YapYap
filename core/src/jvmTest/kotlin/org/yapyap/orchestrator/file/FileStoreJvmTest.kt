@@ -8,7 +8,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.IOException
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemTemporaryDirectory
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.file.io.AppendHandle
@@ -32,12 +31,14 @@ import org.yapyap.protocol.envelopes.FileManifest
 import org.yapyap.protocol.envelopes.MediaRef
 import org.yapyap.protocol.envelopes.MessageAttachment
 import org.yapyap.routing.file.port.PlaintextRead
+import org.yapyap.testfixtures.TempDirs
 import org.yapyap.testfixtures.TestFileIds
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.testfixtures.importHeld
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.RandomAccessFile
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -60,14 +61,13 @@ private class TickClock : Clock {
 }
 
 class FileStoreJvmTest {
+    private val tempDirs = TempDirs()
+
+    @AfterTest
+    fun deleteTempDirs() = tempDirs.deleteAll()
+
     private val crypto = DefaultCryptoProvider()
     private val files = NioFileAccess()
-
-    private suspend fun tempDir(prefix: String): Path {
-        val dir = Path(SystemTemporaryDirectory.toString(), "$prefix-${Uuid.random()}")
-        files.createDirectories(dir)
-        return dir
-    }
 
     private fun storeFileNames(storeDir: Path): List<String> =
         File(storeDir.toString()).list()?.sorted().orEmpty()
@@ -84,7 +84,7 @@ class FileStoreJvmTest {
     @Test
     fun copy_thenDeleteOriginal_stillServed() = runTest {
         val db = openMemoryDatabase().database
-        val work = tempDir("yapyap-store-copy")
+        val work = tempDirs.create("yapyap-store-copy")
         val storeDir = Path(work.toString(), "store")
         val descriptors = DefaultFileDescriptorStore(db)
         val store = DefaultFileStore(
@@ -105,7 +105,7 @@ class FileStoreJvmTest {
     @Test
     fun reference_thenEditOriginal_marksSourceLost() = runTest {
         val db = openMemoryDatabase().database
-        val work = tempDir("yapyap-store-ref")
+        val work = tempDirs.create("yapyap-store-ref")
         val storeDir = Path(work.toString(), "store")
         val descriptors = DefaultFileDescriptorStore(db)
         val store =
@@ -132,7 +132,7 @@ class FileStoreJvmTest {
     @Test
     fun markDeleted_copy_keepsTheMarkerAndRemovesItsBytes() = runTest {
         val db = openMemoryDatabase().database
-        val work = tempDir("yapyap-store-mark-deleted-copy")
+        val work = tempDirs.create("yapyap-store-mark-deleted-copy")
         val storeDir = Path(work.toString(), "store")
         val descriptors = DefaultFileDescriptorStore(db)
         val store = DefaultFileStore(descriptors, crypto, files, storeDir, TickClock())
@@ -155,7 +155,7 @@ class FileStoreJvmTest {
     @Test
     fun markDeleted_reference_neverDeletesTheOriginal() = runTest {
         val db = openMemoryDatabase().database
-        val work = tempDir("yapyap-store-mark-deleted-ref")
+        val work = tempDirs.create("yapyap-store-mark-deleted-ref")
         val storeDir = Path(work.toString(), "store")
         val descriptors = DefaultFileDescriptorStore(db)
         val store = DefaultFileStore(descriptors, crypto, files, storeDir, TickClock())
@@ -172,7 +172,7 @@ class FileStoreJvmTest {
     @Test
     fun reimportDeletedDescriptor_reholdsIt() = runTest {
         val db = openMemoryDatabase().database
-        val work = tempDir("yapyap-store-reimport-deleted")
+        val work = tempDirs.create("yapyap-store-reimport-deleted")
         val storeDir = Path(work.toString(), "store")
         val descriptors = DefaultFileDescriptorStore(db)
         val store = DefaultFileStore(descriptors, crypto, files, storeDir, TickClock())
@@ -193,7 +193,7 @@ class FileStoreJvmTest {
     @Test
     fun markDeleted_withoutDescriptor_isANoop() = runTest {
         val db = openMemoryDatabase().database
-        val work = tempDir("yapyap-store-mark-deleted-missing")
+        val work = tempDirs.create("yapyap-store-mark-deleted-missing")
         val descriptors = DefaultFileDescriptorStore(db)
         val store = DefaultFileStore(descriptors, crypto, files, Path(work.toString(), "store"), TickClock())
         val unknown = FileId("ab".repeat(32))
@@ -207,7 +207,7 @@ class FileStoreJvmTest {
     @Test
     fun lostCopy_reimportedWithoutCopy_becomesReference_andItsOriginalIsKept() = runTest {
         val db = openMemoryDatabase().database
-        val work = tempDir("yapyap-store-lostcopy")
+        val work = tempDirs.create("yapyap-store-lostcopy")
         val storeDir = Path(work.toString(), "store")
         val descriptors = DefaultFileDescriptorStore(db)
         val store = DefaultFileStore(descriptors, crypto, files, storeDir, TickClock())
@@ -231,7 +231,7 @@ class FileStoreJvmTest {
     @Test
     fun lostCopy_reimportedWithCopy_restoresTheBytes() = runTest {
         val db = openMemoryDatabase().database
-        val work = tempDir("yapyap-store-restore")
+        val work = tempDirs.create("yapyap-store-restore")
         val storeDir = Path(work.toString(), "store")
         val descriptors = DefaultFileDescriptorStore(db)
         val store =
@@ -251,7 +251,7 @@ class FileStoreJvmTest {
     @Test
     fun reimportHeldCopy_leavesNoTmp() = runTest {
         val db = openMemoryDatabase().database
-        val work = tempDir("yapyap-store-dup")
+        val work = tempDirs.create("yapyap-store-dup")
         val storeDir = Path(work.toString(), "store")
         val store = DefaultFileStore(
             DefaultFileDescriptorStore(db),
@@ -271,7 +271,7 @@ class FileStoreJvmTest {
     @Test
     fun cancelledImport_deletesItsTmp() = runTest {
         val db = openMemoryDatabase().database
-        val work = tempDir("yapyap-store-cancel")
+        val work = tempDirs.create("yapyap-store-cancel")
         val storeDir = Path(work.toString(), "store")
         val firstRead = CompletableDeferred<Unit>()
         // The second read of the source never returns, like a slow disk mid-hash.
@@ -320,7 +320,7 @@ class FileStoreJvmTest {
     @Test
     fun missingSource_isUnreadable_andFullDisk_isNoSpace() = runTest {
         val db = openMemoryDatabase().database
-        val work = tempDir("yapyap-store-refuse")
+        val work = tempDirs.create("yapyap-store-refuse")
         val storeDir = Path(work.toString(), "store")
         val store = DefaultFileStore(DefaultFileDescriptorStore(db), crypto, files, storeDir, TickClock())
         val missing = Path(work.toString(), "gone.bin")
@@ -343,7 +343,7 @@ class FileStoreJvmTest {
     @Test
     fun midReadIoFailure_isUnreadable_andWriteFailurePropagates() = runTest {
         val db = openMemoryDatabase().database
-        val work = tempDir("yapyap-store-io-failure")
+        val work = tempDirs.create("yapyap-store-io-failure")
         val storeDir = Path(work.toString(), "store")
         val original = writeSource(work, "a.bin", ByteArray(200_000) { (it % 37).toByte() })
 
@@ -398,7 +398,7 @@ class FileStoreJvmTest {
     @Test
     fun reimportSourceLost_servesAgain() = runTest {
         val db = openMemoryDatabase().database
-        val work = tempDir("yapyap-store-relost")
+        val work = tempDirs.create("yapyap-store-relost")
         val storeDir = Path(work.toString(), "store")
         val descriptors = DefaultFileDescriptorStore(db)
         val store =
@@ -427,7 +427,7 @@ class FileStoreJvmTest {
     @Test
     fun importExistingReference_withKeepCopy_upgradesToCopy() = runTest {
         val db = openMemoryDatabase().database
-        val work = tempDir("yapyap-store-upgrade")
+        val work = tempDirs.create("yapyap-store-upgrade")
         val storeDir = Path(work.toString(), "store")
         val descriptors = DefaultFileDescriptorStore(db)
         val store =
@@ -448,7 +448,7 @@ class FileStoreJvmTest {
     @Test
     fun adoptReceived_neitherPartNorFinal_isFalse() = runTest {
         val db = openMemoryDatabase().database
-        val work = tempDir("yapyap-store-adopt-missing")
+        val work = tempDirs.create("yapyap-store-adopt-missing")
         val storeDir = Path(work.toString(), "store")
         val descriptors = DefaultFileDescriptorStore(db)
         val store = DefaultFileStore(descriptors, crypto, files, storeDir, TickClock())
@@ -467,7 +467,7 @@ class FileStoreJvmTest {
     @Test
     fun adoptReceived_movesPartIntoStore_andCompletesFromFinalAlone() = runTest {
         val db = openMemoryDatabase().database
-        val work = tempDir("yapyap-store-adopt")
+        val work = tempDirs.create("yapyap-store-adopt")
         val storeDir = Path(work.toString(), "store")
         val descriptors = DefaultFileDescriptorStore(db)
         val store = DefaultFileStore(descriptors, crypto, files, storeDir, TickClock())
@@ -499,7 +499,7 @@ class FileStoreJvmTest {
     @Test
     fun adoptReceived_overExistingDescriptor_keepsCreatedAt_andUpgradesReferenceToCopy() = runTest {
         val db = openMemoryDatabase().database
-        val work = tempDir("yapyap-store-adopt-existing")
+        val work = tempDirs.create("yapyap-store-adopt-existing")
         val storeDir = Path(work.toString(), "store")
         val descriptors = DefaultFileDescriptorStore(db)
         val store = DefaultFileStore(descriptors, crypto, files, storeDir, TickClock())
@@ -530,7 +530,7 @@ class FileStoreJvmTest {
     @Test
     fun adoptReceived_onADeletedDescriptor_refuses_andClearDeletedThenAdoptSucceeds() = runTest {
         val db = openMemoryDatabase().database
-        val work = tempDir("yapyap-store-adopt-deleted")
+        val work = tempDirs.create("yapyap-store-adopt-deleted")
         val storeDir = Path(work.toString(), "store")
         val descriptors = DefaultFileDescriptorStore(db)
         val store = DefaultFileStore(descriptors, crypto, files, storeDir, TickClock())
@@ -574,7 +574,7 @@ class FileStoreJvmTest {
     @Test
     fun markSourceLost_onADeletedDescriptor_leavesItDeleted() = runTest {
         val db = openMemoryDatabase().database
-        val work = tempDir("yapyap-store-lost-deleted")
+        val work = tempDirs.create("yapyap-store-lost-deleted")
         val storeDir = Path(work.toString(), "store")
         val descriptors = DefaultFileDescriptorStore(db)
         val store = DefaultFileStore(descriptors, crypto, files, storeDir, TickClock())
@@ -595,7 +595,7 @@ class FileStoreJvmTest {
     @Test
     fun delete_onADeletedDescriptor_isANoop_andClearDeletedRemovesMarkerAndBytes() = runTest {
         val db = openMemoryDatabase().database
-        val work = tempDir("yapyap-store-delete-marker")
+        val work = tempDirs.create("yapyap-store-delete-marker")
         val storeDir = Path(work.toString(), "store")
         val descriptors = DefaultFileDescriptorStore(db)
         val store = DefaultFileStore(descriptors, crypto, files, storeDir, TickClock())
@@ -628,7 +628,7 @@ class FileStoreJvmTest {
     @Test
     fun delete_copy_removesDescriptorAndBytes() = runTest {
         val db = openMemoryDatabase().database
-        val work = tempDir("yapyap-store-delete-copy")
+        val work = tempDirs.create("yapyap-store-delete-copy")
         val storeDir = Path(work.toString(), "store")
         val descriptors = DefaultFileDescriptorStore(db)
         val store = DefaultFileStore(descriptors, crypto, files, storeDir, TickClock())
@@ -646,7 +646,7 @@ class FileStoreJvmTest {
     @Test
     fun delete_reference_neverDeletesTheOriginal() = runTest {
         val db = openMemoryDatabase().database
-        val work = tempDir("yapyap-store-delete-ref")
+        val work = tempDirs.create("yapyap-store-delete-ref")
         val storeDir = Path(work.toString(), "store")
         val descriptors = DefaultFileDescriptorStore(db)
         val store = DefaultFileStore(descriptors, crypto, files, storeDir, TickClock())
@@ -663,7 +663,7 @@ class FileStoreJvmTest {
     @Test
     fun delete_whenBytesDeleteFails_keepsRetryableSourceLostDescriptor_andARetryRemovesBoth() = runTest {
         val db = openMemoryDatabase().database
-        val work = tempDir("yapyap-store-delete-failure")
+        val work = tempDirs.create("yapyap-store-delete-failure")
         val storeDir = Path(work.toString(), "store")
         val descriptors = DefaultFileDescriptorStore(db)
         var failing = true
@@ -697,7 +697,7 @@ class FileStoreJvmTest {
     @Test
     fun deleteOrphanCopies_removesOnlyDescriptorlessFileIdNames() = runTest {
         val db = openMemoryDatabase().database
-        val work = tempDir("yapyap-store-orphans")
+        val work = tempDirs.create("yapyap-store-orphans")
         val storeDir = Path(work.toString(), "store")
         val descriptors = DefaultFileDescriptorStore(db)
         val store = DefaultFileStore(descriptors, crypto, files, storeDir, TickClock())
@@ -720,7 +720,7 @@ class FileStoreJvmTest {
     @Test
     fun unreferenced_keepsDescriptorNamedOnlyByMediaRef() = runTest {
         val db = openMemoryDatabase().database
-        val work = tempDir("yapyap-store-media")
+        val work = tempDirs.create("yapyap-store-media")
         val descriptors = DefaultFileDescriptorStore(db)
         val store = DefaultFileStore(descriptors, crypto, files, Path(work.toString(), "store"), TickClock())
         val avatar = store.importHeld(
@@ -758,7 +758,7 @@ class FileStoreJvmTest {
     @Test
     fun isReferenced_trueForMessageAttachment_falseForLooseFile() = runTest {
         val db = openMemoryDatabase().database
-        val work = tempDir("yapyap-store-attached")
+        val work = tempDirs.create("yapyap-store-attached")
         val descriptors = DefaultFileDescriptorStore(db)
         val store = DefaultFileStore(descriptors, crypto, files, Path(work.toString(), "store"), TickClock())
         val attached = store.importHeld(
