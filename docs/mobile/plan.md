@@ -6,8 +6,9 @@ Status updated 2026-12-18. This is the **single mobile document**: it replaces t
 - **Done:** implementation Phases 1–9 and finish Phases A–H; all review cleanups (M1–M3, L1–L8 and the
   follow-up pragmatic reviews), spaces-on-a-phone gaps. Phase H was completed by the owner 2026-12-18: GitHub
   secrets set, CI built the signed release APKs and the app installs fine; master's tag-driven versioning is merged.
-- **Next (separate planning round):** push notifications + proper process management so the app does not have to run
-  in the background all the time (see [What is left](#what-is-left), item 1).
+- **Next:** push notifications + proper process management so the app does not have to run in the background all the
+  time; design settled 2026-12-18 (FCM sent by the sending device, one Firebase project per network), implementation
+  next (see [What is left](#what-is-left), item 1).
 - **Then (owner-led):** real-phone session (I), battery measurement (J), tagged release/F-Droid (K). iOS Phases
   10–13 are outlined for later on a Mac.
 
@@ -18,12 +19,13 @@ Session-start prompt (paste with N filled in):
 
 ## What is left
 
-Order of work. Item 1 is the next planning round; item 2 (Phase H) is done; items 3–5 are the remaining owner-led
+Order of work. Item 1 is next (design settled, implementation steps listed); item 2 (Phase H) is done; items 3–5 are the
+remaining owner-led
 release sequence. Items already verified in the 2026-12-18 emulator pass are noted under
 [Verification log](#verification-log-2026-12-18).
 
-- [ ] **1. Push notifications and proper process management** — next planning round; define provider, sender,
-  payload, wake/race, fallback, background mode and lifecycle before coding; goal: no always-running background node.
+- [ ] **1. Push notifications and proper process management** — design settled 2026-12-18: FCM high-priority
+  wake pushed by the sending device, a Firebase project per network, `PUSH` background mode; next is the spike.
 - [x] **2. Phase H** — done 2026-12-18: owner set the four GitHub secrets; CI built signed release APKs and the
   app installs fine. Release version is tag-driven after the master merge (`v<major>.<minor>.<patch>[-suffix]`).
 - [ ] **3. Phase I** — real-phone calls/QR/active + passive soak; judge audio/proximity/Telecom hardware/camera.
@@ -32,52 +34,148 @@ release sequence. Items already verified in the 2026-12-18 emulator pass are not
 - [ ] **6. iOS Phases 10–13** — outline only, later on a Mac.
 - [ ] **7. Future** — mobile video/screen share, optional emulator CI for device tests, push follow-on details.
 
-### 1. Push notifications and proper process management — NEXT (planning round first)
+### 1. Push notifications and proper process management — NEXT (design settled 2026-12-18, implementation next)
 
-**Goal.** Stop relying on an always-running Android foreground service keeping Tor (and WebRTC) alive. Let the OS
-wake the app when there is something to receive, sync quickly, then let it go back to sleep; keep a slow periodic
-sync as fallback and always-on only as an explicit opt-in. This needs a protocol/planning design first.
+**Goal.** Stop relying on an always-running Android foreground service keeping Tor (and WebRTC) alive. The sending
+device wakes the phone through Google's push service (FCM) when it has something for it; the phone boots the node,
+syncs, shows what arrived and stops again. A slow periodic sync stays as the fallback, always-on becomes an opt-in.
+No server of our own and no third-party relay: Google and Apple are the only outside services, accepted because an
+Android or iOS phone already talks to them.
 
-**Reference:** `docs/push notification diagram.mmd` (tracked). Flow:
+**Reference:** `docs/push notification diagram.mmd` (early idea; corrected by the research below).
 
-- A relay sends a generic data push (APNs/FCM style).
-- OS wakes the app in the background with a timeout window; the app boots Tor and requests pending envelopes from
-  the swarm/swarm-relay.
-- Race: if the OS timeout hits before sync finishes, the OS shows a generic fallback ("New encrypted message"),
-  and when the user taps it the app continues with foreground time; if sync finishes in time, the app decrypts via
-  Double Ratchet and dispatches:
-  - text message → local UI notification;
-  - WebRTC voice offer → CallKit/Telecom incoming-call UI;
-  - system/read receipt → silent save and exit.
+#### Research findings (2026-12-18)
 
-**Design questions/decisions needed before coding** (from the former follow-ups §4):
+- **Sending always needs the app developer's credential.** FCM's keyless legacy API was shut down in July 2024;
+  every send now uses the HTTP v1 API with an OAuth2 access token minted from a service-account key. APNs needs a
+  `.p8` key of the team that owns the app's bundle ID (JWT, refreshed every 20–60 min). There is no keyless push to a
+  native app on either platform (Web Push/VAPID is browsers only). Messengers (Signal, Discord, WhatsApp) and Home
+  Assistant all keep the key on a server they run: HA's home server POSTs `{push_token, message}` to a `push_url`
+  operated by the HA project (`mobile-apps-fcm-push`, holds the Firebase credentials, 150 pushes/device/day).
+  We rejected that model: a relay anyone can run leaks the key as surely as the APK does, and a server we or another
+  company run would become an essential dependency.
+- **Cost:** FCM is free on every Firebase plan (Spark, no billing account needed). APNs is free with the Apple
+  developer membership.
+- **What a leaked FCM key allows:** sending pushes only to installs registered in that Firebase project, and only to
+  devices whose tokens are known. It cannot read content, forge a YapYap message, or reach other projects. Worst cases:
+  spam wake-ups (battery) and Google suspending the project. Limit it: a dedicated service account with only the
+  FCM-send role (`roles/firebasecloudmessaging.admin`), project on Spark (no billing, so no bill), rotate on leak.
+- **Android wake rules:** `onMessageReceived` gets a few seconds. A **high-priority** data message briefly exempts
+  the app from the Android 12+ ban on starting a foreground service from the background, and expedited WorkManager
+  jobs scheduled right after it are exempt too. FCM **deprioritizes** high-priority messages that do not lead to a
+  user-visible notification (`RemoteMessage.getPriority()` vs `getOriginalPriority()` shows it).
+- **iOS wake rules (for later):** a Notification Service Extension runs ~30 s with a 24 MB memory limit and always
+  ends in a visible notification (silencing needs Apple's `usernotifications.filtering` entitlement); booting Tor in it
+  is not realistic, so iOS needs the content inside the push. A VoIP (PushKit) push must report a CallKit call in the
+  same handler or iOS kills the app. Background (`content-available`) pushes are throttled and unreliable.
+- **Without Google (considered, not chosen):** UnifiedPush needs a distributor app (ntfy, Sunup on Mozilla's servers,
+  NextPush) and somebody's push server; sending is a keyless encrypted POST (RFC 8291). A distributor, like our
+  always-on service, is an ordinary app under Doze/vendor battery managers; only Play Services is exempt. The owner's
+  experience on Xiaomi is that vendor managers kill background apps whatever the settings, so FCM it is. iOS has no
+  alternative to APNs (local push via `NEAppPushProvider` only on listed Wi-Fi networks, with an entitlement).
 
-- **Push channel:** UnifiedPush (user-picked distributor such as ntfy/self-hosted; fits F-Droid and no Google Play
-  Services), FCM (needs Google project/server credentials; rejected by F-Droid as a dependency), APNs (only iOS
-  option). Every external provider conflicts with the "no dependent servers" premise
-  (`.maister/docs/standards/global/design-constraints.md`): the design must state what still works when it is down
-  (periodic sync fallback).
-- **Who sends and what is sent:** the device holding the ciphertext for the phone (relay or sending device); how a
-  device learns the phone's push endpoint (device-scoped record private to the account's contacts/relays); payload
-  must stay unreadable (wake-up only or sealed payload); abuse/rate limits and stale endpoint handling.
-- **Background mode:** push + slow periodic sync as the default; always-on becomes opt-in. Decide migration of the
-  existing `BackgroundMode` setting, notifications wording and user-facing battery trade-off.
-- **Timing/race and process management:** OS wake window vs Tor bootstrap/sync time (measured on a real phone, not
-  invented); what runs in the woken process; when to acquire/release wake locks/foreground notification; avoid
-  starting a full node/WebRTC/foreground service for every wake; how to handle Doze, boot/update, killed process,
-  timeout, multiple pending pushes, foreground activity vs background wake; fallback notification cleanup when the
-  real message arrives; no duplicate notifications/no missed messages; battery impact.
-- **Protocol/relay work:** push token/endpoint registration and rotating/removing it; push trigger endpoint on a
-  relay or peer; rate/abuse handling; integration with existing pull/outbox/sync; how tests can exercise wake
-  semantics without a real push provider.
-- **Process lifecycle target:** node service runs only while actually needed (active sync window, call, or opt-in
-  always-on); worker/window stops node deterministically after sync; app process itself should not need to stay
-  resident; resume/boot/network changes recover safely. Measurement/soak belongs in this work and Phase J.
+#### Owner decisions (2026-12-18)
+
+1. **FCM, sent by the sending device itself.** No relay, no server of ours.
+2. **One Firebase project per network, owned by the network owner.** When creating the network the owner enters the
+   Firebase client config (project id, app id, API key, sender id) and the scoped service-account key; the owner can
+   change them, and a new owner (handover, `docs/global events.md` owner slot) sets their own. Every member device
+   reads them, so members can extract the key: accepted (no different from shipping it, but no YapYap-wide secret,
+   per-network blast radius, rotation without an app update). A network without a config has no push; its phones use
+   periodic sync.
+3. **Google Play Services becomes a dependency of the push build.** The release APK carries `firebase-messaging`;
+   the F-Droid question (Phase K) is answered by a flavor without it (see Build below).
+4. **iOS deferred to Phases 10–13.** APNs device tokens belong to the app's bundle ID, so only the app owner's team
+   key can send to them (one or two keys per team, not one per network). Options recorded for then: the app owner's
+   key entered only in their own network (other networks' iPhones get no push), the key shipped in the iOS app, or
+   per-network iOS builds (unrealistic).
+
+#### Design
+
+- **Push only what the user sees:** a message that would raise a notification and a ringing call. Never receipts,
+  pings, sync traffic, reactions or edits (FCM deprioritization; iOS later forces a visible notification anyway).
+- **Who pushes and when (router):** the sending device, when an outbox entry for a message push or call ring targets
+  a device that has a push target and **no open link**. One push per target device per coalescing window (measured,
+  config field), so a burst wakes the phone once; nothing when a link is open. A push is a latency optimization like
+  the outbox push (guide §6): a lost or refused push is never a loss; the pull path and the periodic fallback still
+  deliver. Relays do not push for others in the first version.
+- **Push target (device-scoped, on the chain):** the phone publishes its FCM registration token (later: kind APNs)
+  and republishes on `onNewToken`, on reinstall and when the network's Firebase project changes; stale targets are
+  dropped on FCM's `UNREGISTERED`/`NOT_FOUND` answers (locally, and the phone republishes when it next runs). The
+  router reads targets through `DeviceDirectory`, like a device's declared Tor endpoint. Target kind is a closed
+  vocabulary so APNs (and UnifiedPush, if ever) are new kinds, not a new mechanism.
+- **Network push config:** the owner's Firebase client config + service-account key, read from the current owner.
+  Candidate existing mechanism: the owner account's `UpdateAccountMetadata` entries (whole replace, follows the fold,
+  handover moves ownership to the successor's metadata). Check the metadata text budget (a service-account JSON is
+  ~2.3 KB) and whether it fits before adding any new event kind (`design-additions-necessity`).
+- **Payload, stage 1: wake only.** A high-priority data message with no readable content (at most an opaque
+  version byte). The phone does not need to know who pushed: on wake it boots the node, whose links/pings/sync pull
+  everything pending.
+- **Payload, stage 2: sealed envelope (needed for iOS, faster on Android).** When the envelope fits under FCM's 4 KB,
+  the push carries it encrypted to a per-device push key (WebPush-style ECDH + AES-GCM, RFC 8291 shape) published with
+  the push target. The phone feeds it into the normal inbound path and notifies without Tor; the later Tor copy is a
+  ratchet duplicate and is ACKed as such (existing rule). Larger envelopes and call rings stay wake-only. Decide when
+  stage 1 has real-phone timings.
+- **Android receive and process lifecycle:**
+    - A `FirebaseMessagingService` in the push flavor gets the wake and, inside the high-priority exemption, takes a
+      node hold through `BackgroundRunner`: foreground service for a sync window (pick between the existing `specialUse`
+      `NodeService` and a `shortService` (3 min) after checking that `shortService` may start under the FCM exemption).
+      Reuse the periodic `SyncWorker` window logic; stop deterministically when the window ends, extended while traffic
+      keeps arriving or a call rings.
+    - Nothing else keeps the process resident: no `START_STICKY` service and no boot start in push mode. Activity
+      resume still boots the node; the linger after leaving the screen stays.
+    - Multiple pushes during a window extend it; a push while the app is on screen is ignored. Notifications keep the
+      `MessageNotifier` per-room replace, so a wake never duplicates one; the app posts no "new message" placeholder in
+      stage 1 (if the window ends with nothing new, nothing is shown — accepted, the next sync catches up).
+    - Calls: a ringing call wakes the phone like a message; `CallNotifier`/Telecom ring once call presence arrives.
+      Measure wake-to-ring on a real phone; if too slow, stage 2 carries a sealed call hint.
+- **Background modes:** `PUSH` (push + periodic fallback, default when the network has a push config and the build has
+  FCM), `PERIODIC` (default otherwise), `ALWAYS_ON` (opt-in). Decide the migration of stored `BackgroundMode` values
+  (proposal: keep a stored choice, new default only where none was chosen) and the settings wording/battery trade-off.
+- **Sending code (core, all platforms):** the FCM HTTP v1 client is plain HTTPS + an RS256 JWT exchanged for an
+  OAuth2 token (cached ~1 h) — no Google library, so the desktop and headless nodes push too. Ktor client is already
+  in the catalog; sends go direct (IP leak to Google accepted), not over Tor. Layer placement: a sender port the
+  router declares, implemented with the HTTP client; credentials reach it from the orchestrator through a port, like
+  `FrontierSnapshotProvider`.
+- **Build:** product flavors on `:androidApp` (flavors live in the app module; KMP library modules have none):
+  `play` with `firebase-messaging` + the service, `foss` without (periodic/always-on only). Firebase is initialized at
+  runtime from the network's config (`FirebaseApp.initializeApp(context, options, name)`, no `google-services.json`);
+  verify early that `FirebaseMessaging` works on a non-default `FirebaseApp` ("receive from multiple senders"). R8
+  keep rules per `global/release-build.md`, checked on a release build. Release workflow builds both flavors.
+
+#### Implementation steps (each its own commit, tests per the testing standards)
+
+1. **Spike (Android, throwaway):** runtime-initialized Firebase on the owner's test project; get a token; send a
+   high-priority data message from a JVM script via HTTP v1; start a foreground service from `onMessageReceived` on
+   the emulator (Google APIs/Play image) and on a real phone; record timings. Settles `shortService` vs `specialUse`.
+2. **Core:** push target + network push config in the identity model (mechanism from the check above); FCM HTTP v1
+   sender (JWT/token cache, error mapping: `UNREGISTERED`, quota, auth); router push trigger (no open link, user-visible
+   kinds only, coalescing); in-memory fake push channel for tests (router: pushes only without a link, coalesces,
+   never on receipts; sender: request shape, token caching, error mapping).
+3. **Android:** `play`/`foss` flavors, `FirebaseMessagingService`, token publish/refresh, `PUSH` background mode,
+   `BackgroundRunner` wake hold and window, no resident service in push mode.
+4. **GUI:** owner's network push settings (enter/replace config + key), background mode choice, wording.
+5. **Real phone (with Phase I/J):** wake-to-notification and wake-to-ring times, FCM deprioritization check, Xiaomi-
+   style vendor kill behaviour, overnight battery in push mode vs always-on. Then decide stage 2.
+6. **Docs:** guide §6/§8, `docs/transport.md` or a new push doc, `design-constraints.md` (Google/Apple as accepted
+   outside services), tech-stack (`firebase-messaging`), architecture, this file.
+
+**Exit:** a phone in `PUSH` mode with no resident service gets a message notification and a ringing call from a
+desktop sender within measured times; a network without push config and the `foss` build fall back to periodic.
 
 Relevant current code/state: `YapYapApplication`, `NodeService`, `BackgroundRunner`, `SyncWorker`, `LingerWorker`,
 `BootReceiver`, `CallDeclineReceiver`, `CallNotifier`, `MessageNotifier`, `YapSession.start/stop/startIfStopped`,
-`NotificationPrefs.background`/`BackgroundMode`, `docs/mobile/plan.md` below, `.maister/docs/standards/backend/`,
+`NotificationPrefs.background`/`BackgroundMode`, `DeviceDirectory`, `UpdateAccountMetadata`,
+`.maister/docs/standards/backend/`,
 `architecture/config-and-limits.md`.
+
+**Sources:** [FCM v1 migration](https://firebase.google.com/docs/cloud-messaging/migrate-v1),
+[FCM Android priority](https://firebase.google.com/docs/cloud-messaging/android/message-priority),
+[Android FGS background start](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start),
+[APNs token auth](https://developer.apple.com/documentation/usernotifications/establishing-a-token-based-connection-to-apns),
+[Firebase pricing](https://firebase.google.com/pricing),
+[HA push API](https://contributors.home-assistant.io/companion/mobile-app-api/notifications/),
+[UnifiedPush server spec](https://unifiedpush.org/developers/spec/server/).
 
 ### 2. Phase H — release key and CI release build (done 2026-12-18; owner-led)
 
@@ -195,7 +293,7 @@ Outline only; detail when work starts. Compact shell already serves iOS.
 - Mobile video and screen share (camera video, remote video/screen reception, MediaProjection/ReplayKit; see
   `docs/av/design.md` §13.5).
 - Running `:core` device tests (18) in CI on an emulator via action (optional; local command works).
-- Any push details until item 1 planning round is done.
+- Push stage 2 (sealed envelope in the push), APNs/iOS push, UnifiedPush: after item 1's real-phone timings.
 
 ## Current state / architecture
 
@@ -330,9 +428,10 @@ Outline only; detail when work starts. Compact shell already serves iOS.
 1. **Android first.** iOS outlined (Phases 10–13) for later on a Mac.
 2. **Background behaviour is a user setting:** always-on (default today; foreground service keeps node/Tor up) or
    periodic sync (WorkManager ≥15 min). **Next change (item 1): push wake-ups + proper process management;**
-   always-on becomes opt-in, periodic/push becomes default.
+   always-on becomes opt-in, push (or periodic without push) becomes default.
 3. **Voice calls in scope**; camera video/screen share future.
-4. **Distribution sideloaded signed APKs / F-Droid-friendly, not Google Play:** no Google Play Services dependency;
+4. **Distribution sideloaded signed APKs / F-Droid-friendly, not Google Play:** no Google Play Services dependency
+   except FCM in the push flavor (2026-12-18, item 1; a `foss` flavor stays free of it);
    `specialUse` foreground service and battery-optimization exemption are fine; F-Droid submission decision still
    open (Phase K); STUN defaults decision still open (Phase K).
 5. **Phones don't relay for others unless user opts in:** `relayForOthers` setting off by default on phones,
@@ -355,8 +454,11 @@ Outline only; detail when work starts. Compact shell already serves iOS.
   centralized via `yapTouchTarget()`); **layout follows width class**. Responsive standard updated.
 - **Design choices from finish C–G:** apostrophe/quote checks and plain `'`/`"`; notification burst window 2 s;
   `qrcode-kotlin` 4.5.0; CameraX 1.5.3 + ZXing 3.5.3; self-managed Telecom; QR slot 280 dp (docs updated).
-- **Still open for owner later:** STUN defaults (Phase K), F-Droid submission (Phase K), push/process design
-  decisions (item 1), real-phone judgments (Phase I/J); Phase H is done (secrets/CI signed APKs/install confirmed
+- **Push (2026-12-18, item 1):** FCM sent by the sending device, no relay or server of ours; one Firebase project
+  per network set by the owner (members can read the key: accepted); iOS push deferred. Details in item 1.
+- **Still open for owner later:** STUN defaults (Phase K), F-Droid submission (Phase K), push background-mode
+  migration and stage 2 (item 1), real-phone judgments (Phase I/J); Phase H is done (secrets/CI signed APKs/install
+  confirmed
   2026-12-18).
 
 ## Ground rules

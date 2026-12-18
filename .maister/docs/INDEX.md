@@ -28,7 +28,8 @@ The GUI file-transfer surface and link embeds are built on the desktop (`docs/gu
 WebRTC health (session repair, reachability probe, flap backoff) is described in `docs/webrtc-health.md`.
 The mobile version (Android first, iOS outlined) is maintained in the single document `docs/mobile/plan.md`:
 current state, decisions, ground rules, completed outcomes, the emulator verification log and what is left. Priority
-1 is push notifications and proper process management (a separate planning round); then owner-led real-phone
+1 is push notifications and proper process management (design settled 2026-12-18: FCM pushed by the sending device,
+one Firebase project per network; implementation next); then owner-led real-phone
 session, battery measurement and the first tagged release/F-Droid. Phase H (release key, GitHub secrets, signed CI
 build/install) is done (2026-12-18) and master's tag-driven release versioning is merged. The former
 `android-finish.md`, `follow-ups.md` and `pragmatic-review.md` were merged into it and removed on 2026-12-18.
