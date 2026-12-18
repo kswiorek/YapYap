@@ -42,6 +42,7 @@ import org.yapyap.testfixtures.FakeLocalIdentity
 import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.FakeSpaceRepository
 import org.yapyap.testfixtures.NoopMediaTracks
+import org.yapyap.testfixtures.NoopRoomEventProjector
 import org.yapyap.testfixtures.PrintingAppLogger
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.testfixtures.testWebRtcEngine
@@ -298,6 +299,7 @@ class DefaultRouterLiveIntegrationTest {
             config = aliceConfig,
             clock = clock,
             spaceViews = SpaceViewReader(aliceRooms, FakeSpaceRepository(), DefaultCryptoProvider()),
+            roomEvents = NoopRoomEventProjector(),
         )
         val bobService = DefaultCallService(
             callCarrier = bobRouter.calls,
@@ -310,6 +312,7 @@ class DefaultRouterLiveIntegrationTest {
             config = bobConfig,
             clock = clock,
             spaceViews = SpaceViewReader(bobRooms, FakeSpaceRepository(), DefaultCryptoProvider()),
+            roomEvents = NoopRoomEventProjector(),
         )
 
         try {

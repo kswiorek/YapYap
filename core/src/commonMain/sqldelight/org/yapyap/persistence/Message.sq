@@ -487,11 +487,19 @@ WHERE message_id = ?;
 -- A node publishes only what it vouches for: PENDING tips (unverified ancestry or
 -- unresolvable authorship) are never advertised and never built on. Parked orphan
 -- tips are excluded and rejoin automatically once their gap closes *and* they verify.
+-- Without :excluded and its descendants (nothing for NULL): what a blocked account of a DM is pinged with
+-- (docs/friends/friends.md §4.6), so the block never shows in a frontier.
 selectRoomFrontier:
+WITH RECURSIVE excluded(id) AS (
+    SELECT message_id FROM messages WHERE :excluded IS NOT NULL AND message_id = :excluded
+    UNION
+    SELECT message_parents.message_id FROM message_parents JOIN excluded ON message_parents.parent_id = excluded.id
+)
 SELECT * FROM messages m
 WHERE m.room_id = :roomId
   AND m.ancestry_complete = 1
   AND m.verification_state = 'VERIFIED'
+  AND m.message_id NOT IN (SELECT id FROM excluded)
   AND NOT EXISTS (
     SELECT 1 FROM message_parents mp
     JOIN messages c ON c.message_id = mp.message_id
@@ -499,6 +507,7 @@ WHERE m.room_id = :roomId
       AND c.room_id = m.room_id
       AND c.ancestry_complete = 1
       AND c.verification_state = 'VERIFIED'
+      AND c.message_id NOT IN (SELECT id FROM excluded)
   );
 
 updateMessageVerificationState:
@@ -515,13 +524,59 @@ SELECT * FROM messages WHERE verification_state = 'PENDING';
 selectAllUnsupportedInRooms:
 SELECT * FROM messages WHERE verification_state = 'UNSUPPORTED' AND room_id != :globalRoomId;
 
--- True (1) while the room holds a node this version cannot read (the GUI's "newer content" notice).
-selectHasUnsupportedInRoom:
-SELECT EXISTS(SELECT 1 FROM messages WHERE room_id = ? AND verification_state = 'UNSUPPORTED');
+-- Per chat room holding a message (one room when :roomId is set), for the room list (docs/friends/friends.md §5.1): a VERIFIED Text or
+-- Call by :local, one by another account, a VERIFIED genesis by :local, and an UNSUPPORTED node (the GUI's "newer
+-- content" notice). One EXISTS per flag, each stopping at its first match on messages_room_payload_order_idx.
+-- Every VERIFIED room event in :local's DMs, or in :roomId alone, for the friend service to read the relation writes
+-- out of (docs/friends/friends.md §4.4): a DM holds its genesis and a few RelationSets.
+selectDirectRoomEvents:
+SELECT m.room_id, m.message_payload
+FROM messages m
+JOIN rooms r ON r.room_id = m.room_id AND r.type = 'DIRECT'
+JOIN room_members own ON own.room_id = m.room_id AND own.account_id = :local
+WHERE m.payload_type = 'ROOM_EVENT' AND m.verification_state = 'VERIFIED'
+  AND (:roomId IS NULL OR m.room_id = :roomId);
+
+selectRoomContentFlags:
+SELECT
+    r.room_id,
+    EXISTS (
+        SELECT 1 FROM messages m
+        WHERE m.room_id = r.room_id AND m.payload_type IN ('TEXT', 'CALL')
+          AND m.verification_state = 'VERIFIED' AND m.sender_account_id = :local
+    ) AS own_content,
+    EXISTS (
+        SELECT 1 FROM messages m
+        WHERE m.room_id = r.room_id AND m.payload_type IN ('TEXT', 'CALL')
+          AND m.verification_state = 'VERIFIED' AND m.sender_account_id != :local
+    ) AS others_content,
+    EXISTS (
+        SELECT 1 FROM messages m
+        WHERE m.room_id = r.room_id AND m.payload_type = 'ROOM_EVENT'
+          AND m.verification_state = 'VERIFIED' AND m.sender_account_id = :local
+          AND NOT EXISTS (SELECT 1 FROM message_parents mp WHERE mp.message_id = m.message_id)
+    ) AS own_start,
+    EXISTS (
+        SELECT 1 FROM messages m
+        WHERE m.room_id = r.room_id AND m.verification_state = 'UNSUPPORTED'
+    ) AS has_unsupported
+FROM rooms r
+WHERE r.room_id != :globalRoomId AND (:roomId IS NULL OR r.room_id = :roomId)
+  AND EXISTS (SELECT 1 FROM messages m WHERE m.room_id = r.room_id);
 
 -- True (1) if the room holds any message at all (used for genesis/empty-room checks).
 selectHasMessagesInRoom:
 SELECT EXISTS(SELECT 1 FROM messages WHERE room_id = ?);
+
+-- A VERIFIED parentless room event: only a genesis can be one (the engine rejects every other parentless node).
+selectHasVerifiedGenesisInRoom:
+SELECT EXISTS(
+    SELECT 1 FROM messages m
+    WHERE m.room_id = ?
+      AND m.payload_type = 'ROOM_EVENT'
+      AND m.verification_state = 'VERIFIED'
+      AND NOT EXISTS (SELECT 1 FROM message_parents mp WHERE mp.message_id = m.message_id)
+);
 
 selectAllMessagesInRoom:
 SELECT * FROM messages
@@ -792,6 +847,15 @@ WITH RECURSIVE ancestors(id) AS (
     SELECT parent_id FROM message_parents JOIN ancestors ON message_parents.message_id = ancestors.id
 )
 SELECT EXISTS (SELECT 1 FROM ancestors WHERE id = :messageId);
+
+-- :messageId and every stored message descending from it, down the parent index.
+selectDescendantsOrSelf:
+WITH RECURSIVE descendants(id) AS (
+    SELECT message_id FROM messages WHERE message_id = :messageId
+    UNION
+    SELECT message_parents.message_id FROM message_parents JOIN descendants ON message_parents.parent_id = descendants.id
+)
+SELECT messages.message_id FROM messages JOIN descendants ON messages.message_id = descendants.id;
 
 -- The ancestor closure of :messageId (inclusive) without the closure of :excluded (nothing for NULL): what a member
 -- admitted at :messageId still lacks when it already holds everything up to :excluded (orchestrator/sync history push).

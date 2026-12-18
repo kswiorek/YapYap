@@ -279,6 +279,8 @@ internal class InMemoryIdentityStore(
     override suspend fun getAllActiveDeviceIds(): List<PeerId> =
         getAllDeviceIds().filter { getDeviceStatus(it) != IdentityStatus.BANNED }
 
+    override suspend fun getAllAccountIds(): Set<AccountId> = accounts.keys.mapTo(LinkedHashSet()) { AccountId(it) }
+
     override suspend fun getAllAccounts(): List<Account> =
         accounts.keys.map { id ->
             Account(

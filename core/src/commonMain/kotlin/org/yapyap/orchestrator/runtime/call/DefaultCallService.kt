@@ -25,6 +25,8 @@ import org.yapyap.media.CallMedia
 import org.yapyap.media.MediaDeviceId
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.OrchestratorConfig
+import org.yapyap.orchestrator.dag.DagException
+import org.yapyap.orchestrator.fold.room.RoomEventProjector
 import org.yapyap.orchestrator.fold.room.RoomStateChange
 import org.yapyap.orchestrator.space.SpaceViewReader
 import org.yapyap.orchestrator.store.Room
@@ -91,6 +93,7 @@ internal class DefaultCallService(
     private val config: StateFlow<OrchestratorConfig>,
     private val clock: Clock,
     private val spaceViews: SpaceViewReader,
+    private val roomEvents: RoomEventProjector,
 ) : CallService {
 
     /** One device of another account in a room's call, or one of our own account's other devices. */
@@ -289,6 +292,12 @@ internal class DefaultCallService(
     }
 
     override suspend fun join(roomId: RoomId): JoinResult {
+        // A call is the first write to a DM as much as a message is (docs/friends/friends.md §3.3).
+        try {
+            roomEvents.ensureDirectRoom(roomId)
+        } catch (_: DagException) {
+            return JoinResult.Refused(JoinRefusal.NOT_READY)
+        }
         val room = roomRepository.roomOf(roomId)
         if (room == null || !holdsCalls(room)) return JoinResult.Refused(JoinRefusal.ROOM_GONE)
         val local = localIdentity.getLocalAccountId()
@@ -633,7 +642,8 @@ internal class DefaultCallService(
             is RoomStateChange.RoomCommitted,
             is RoomStateChange.MemberRoleChanged,
             is RoomStateChange.AuthorizationChanged,
-            is RoomStateChange.SpaceChanged -> Unit
+            is RoomStateChange.SpaceChanged,
+            is RoomStateChange.RelationChanged -> Unit
         }
     }
 
@@ -684,7 +694,7 @@ internal class DefaultCallService(
             declined.retainAll(calls.keys)
             val ringWindow = config.value.callRingWindow
             val ringing = calls.values.filter { call ->
-                roomTypes[call.roomId] == RoomType.TEXT_CHANNEL &&
+                roomTypes[call.roomId] in RINGING_ROOM_TYPES &&
                         call.roomId !in declined &&
                         call.participants.none { it.account == local } &&
                         call.participants.all { now - it.joinedAt < ringWindow }
@@ -849,5 +859,8 @@ internal class DefaultCallService(
 
     private companion object {
         const val EXPIRY_FACTOR = 2.5
+
+        /** The rooms whose calls ring: conversations, not voice channels one drops into. */
+        val RINGING_ROOM_TYPES = setOf(RoomType.TEXT_CHANNEL, RoomType.DIRECT)
     }
 }

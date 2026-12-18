@@ -306,4 +306,89 @@ class RoomVisibilityTest {
         assertTrue(source.canServe(authorFile, active))
     }
 
+    @Test
+    fun scope_removedAccountInADirectRoom_isExceptTheBlockNode() = runTest {
+        connection = openMemoryDatabase()
+        val db = connection!!.database
+        val messages = DefaultMessageRepository(db)
+        val rooms = DefaultRoomRepository(db)
+        val visibility = DefaultRoomVisibility(messages, rooms)
+        val room = RoomId(Uuid.random())
+        val blocked = AccountId("visibility-blocked")
+        seedLocalAccountAndDevice(db, FixtureAccountId, FixtureDevicePeerId)
+        ensureAccount(blocked)
+        rooms.ensureRoomExists(room, RoomType.DIRECT, "")
+        val block = textMsg(room, FixtureAccountId, 1L)
+        messages.seedLinked(block)
+        rooms.upsertMember(room, blocked, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, block.messageId)
+
+        assertEquals(VisibilityScope.Except(block.messageId), visibility.scope(room, blocked))
+    }
+
+    @Test
+    fun scope_activeAccountInADirectRoom_seesAll() = runTest {
+        connection = openMemoryDatabase()
+        val db = connection!!.database
+        val rooms = DefaultRoomRepository(db)
+        val visibility = DefaultRoomVisibility(DefaultMessageRepository(db), rooms)
+        val room = RoomId(Uuid.random())
+        val friend = AccountId("visibility-friend")
+        seedLocalAccountAndDevice(db, FixtureAccountId, FixtureDevicePeerId)
+        ensureAccount(friend)
+        rooms.ensureRoomExists(room, RoomType.DIRECT, "")
+        rooms.upsertMember(room, friend, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE)
+
+        assertEquals(VisibilityScope.All, visibility.scope(room, friend))
+    }
+
+    @Test
+    fun isVisible_blockedAccountInADirectRoom_seesEverythingButTheBlockAndItsDescendants() = runTest {
+        connection = openMemoryDatabase()
+        val db = connection!!.database
+        val messages = DefaultMessageRepository(db)
+        val rooms = DefaultRoomRepository(db)
+        val visibility = DefaultRoomVisibility(messages, rooms)
+        val room = RoomId(Uuid.random())
+        val blocked = AccountId("visibility-blocked-dm")
+        seedLocalAccountAndDevice(db, FixtureAccountId, FixtureDevicePeerId)
+        ensureAccount(blocked)
+        rooms.ensureRoomExists(room, RoomType.DIRECT, "")
+        val before = textMsg(room, blocked, 1L)
+        messages.seedLinked(before)
+        val block = textMsg(room, FixtureAccountId, 2L, listOf(before.messageId))
+        messages.seedLinked(block)
+        val descendant = textMsg(room, FixtureAccountId, 3L, listOf(block.messageId))
+        messages.seedLinked(descendant)
+        // Written by the blocked account without seeing the block: a sibling branch, still visible to it.
+        val sibling = textMsg(room, blocked, 4L, listOf(before.messageId))
+        messages.seedLinked(sibling)
+        rooms.upsertMember(room, blocked, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, block.messageId)
+
+        assertTrue(visibility.isVisible(before.messageId, blocked))
+        assertTrue(visibility.isVisible(sibling.messageId, blocked))
+        assertFalse(visibility.isVisible(block.messageId, blocked))
+        assertFalse(visibility.isVisible(descendant.messageId, blocked))
+    }
+
+    @Test
+    fun isVisible_removedAccountInATextRoom_stillSeesNothingAfterTheRemoval() = runTest {
+        connection = openMemoryDatabase()
+        val db = connection!!.database
+        val messages = DefaultMessageRepository(db)
+        val rooms = DefaultRoomRepository(db)
+        val visibility = DefaultRoomVisibility(messages, rooms)
+        val room = RoomId(Uuid.random())
+        val removed = AccountId("visibility-removed-text")
+        seedLocalAccountAndDevice(db, FixtureAccountId, FixtureDevicePeerId)
+        ensureAccount(removed)
+        rooms.ensureRoomExists(room, RoomType.TEXT_CHANNEL, "v")
+        val removal = textMsg(room, FixtureAccountId, 1L)
+        messages.seedLinked(removal)
+        val sibling = textMsg(room, FixtureAccountId, 2L)
+        messages.seedLinked(sibling)
+        rooms.upsertMember(room, removed, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, removal.messageId)
+
+        assertEquals(VisibilityScope.UpTo(removal.messageId), visibility.scope(room, removed))
+        assertFalse(visibility.isVisible(sibling.messageId, removed))
+    }
 }

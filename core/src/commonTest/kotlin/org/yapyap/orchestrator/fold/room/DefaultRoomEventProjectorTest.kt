@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -24,6 +25,9 @@ import org.yapyap.orchestrator.file.MediaPush
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.fold.global.IdentityStateChange
 import org.yapyap.orchestrator.metadata.MetadataSubject
+import org.yapyap.orchestrator.store.DirectStanding
+import org.yapyap.orchestrator.store.PairRelation
+import org.yapyap.orchestrator.store.RelationState
 import org.yapyap.orchestrator.store.Room
 import org.yapyap.orchestrator.store.RoomMember
 import org.yapyap.orchestrator.store.RoomRepository
@@ -52,6 +56,7 @@ import org.yapyap.protocol.envelopes.MediaRef
 import org.yapyap.protocol.envelopes.MetadataBounds
 import org.yapyap.protocol.envelopes.MetadataEntry
 import org.yapyap.protocol.envelopes.RecoveryRequest
+import org.yapyap.protocol.envelopes.RelationValue
 import org.yapyap.protocol.envelopes.RoomEventPayload
 import org.yapyap.protocol.envelopes.SettingEntry
 import org.yapyap.protocol.envelopes.SettingKeys
@@ -65,6 +70,7 @@ import org.yapyap.testfixtures.FakeMessageRepository
 import org.yapyap.testfixtures.FakeMetadataRepository
 import org.yapyap.testfixtures.FakeSpaceRepository
 import org.yapyap.testfixtures.InMemoryIdentityStore
+import org.yapyap.testfixtures.NoDirectRooms
 import org.yapyap.testfixtures.NoopMessageCarrier
 import org.yapyap.testfixtures.RecordingOutgoingAttachments
 import org.yapyap.testfixtures.RecordingRoomFoldStore
@@ -148,6 +154,8 @@ private class RecordingRoomRepository : RoomRepository, RoomFoldRowsSink {
         rooms.keys.filter { it != RoomId.GLOBAL }
 
     override suspend fun allChatRooms(): List<Room> = allChatRoomIds().mapNotNull { roomOf(it) }
+
+    override suspend fun directStandings(local: AccountId): List<DirectStanding> = emptyList()
 
     override suspend fun roomOf(roomId: RoomId): Room? =
         rooms[roomId]?.let { Room(roomId, it.spaceId, it.type, it.name, RoomSettings.STANDALONE) }
@@ -233,6 +241,7 @@ private class FakeRouter : NoopMessageCarrier() {
 private class StoringDagEngine(private val messages: FakeMessageRepository) : DagEngine {
     private val changes = MutableSharedFlow<VerificationStateChange>(extraBufferCapacity = 64)
     override val verificationStateChanges: Flow<VerificationStateChange> = changes.asSharedFlow()
+    override val appended: Flow<DagPayload> = emptyFlow()
     var tick = 5_000L
 
     private fun payloadOf(roomId: RoomId, prevIds: List<MessageId>, event: RoomEventPayload) = DagPayload.RoomEvent(
@@ -264,6 +273,8 @@ private class StoringDagEngine(private val messages: FakeMessageRepository) : Da
         messages.insert(payload, false, true, VerificationState.VERIFIED)
         return payload
     }
+
+    override suspend fun ensureDirectGenesis(other: AccountId): DagPayload.RoomEvent? = error("not used")
 
     override suspend fun createRoom(draft: RoomCreatedDraft): DagPayload.RoomEvent {
         val event = RoomEventPayload.RoomCreated(
@@ -301,19 +312,21 @@ private class Harness {
     val globalProjector = FakeGlobalEventProjector()
     val router = FakeRouter()
     val seen = mutableListOf<RoomStateChange>()
+    val foldStore = RecordingRoomFoldStore(roomRepo, spaceRepo, metadataRepo, messageRepo)
     val projector = DefaultRoomEventProjector(
         pipeline = pipeline,
         dagEngine = dagEngine,
         globalEventProjector = globalProjector,
         messageRepository = messageRepo,
         roomRepository = roomRepo,
-        foldStore = RecordingRoomFoldStore(roomRepo, spaceRepo, metadataRepo, messageRepo),
+        foldStore = foldStore,
         identityReader = identityRepo,
         localIdentity = localIdentity,
         cryptoProvider = DefaultCryptoProvider(),
         messageCarrier = router,
         mediaPush = MediaPush(attachments, roomRepo, localIdentity),
         config = MutableStateFlow(OrchestratorConfig()),
+        directRooms = NoDirectRooms,
     )
     private var tick = 1000L
 
@@ -791,6 +804,42 @@ class DefaultRoomEventProjectorTest {
         assertTrue(h.router.sent.any { it.first == RAdmin && it.second.messageId == id })
         assertEquals(cause, (eventOf(h.messageRepo.byId.getValue(id).payload) as RoomEventPayload.MemberInvite).cause)
         assertTrue(h.seen.none { it is RoomStateChange.MemberAdded || it is RoomStateChange.MemberRemoved })
+    }
+
+    @Test
+    fun publishRelation_block_removesTheOtherAccountAndPushesOnlyToOwnDevices() = runTest {
+        val h = Harness()
+        val pair = listOf(ROwner, RMember).sortedBy { it.id }
+        val room = h.bootedRoom(pair, backgroundScope, RoomEventPayload.RoomCreated(pair, "", RoomType.DIRECT, null))
+        runCurrent()
+        h.seen.clear()
+
+        val id = h.projector.publishRelation(room, RelationValue.BLOCKED)
+
+        val row = h.roomRepo.rows.getValue(room to RMember)
+        assertEquals(RoomMemberStatus.REMOVED, row.status)
+        assertEquals(id, row.removalNodeId)
+        assertEquals(PairRelation.NONE.copy(cause = id), h.foldStore.relations[room])
+        assertTrue(h.router.sent.none { it.first == RMember })
+        assertTrue(h.seen.contains(RoomStateChange.MemberRemoved(room, RMember)))
+        assertTrue(h.seen.contains(RoomStateChange.RelationChanged(room)))
+    }
+
+    @Test
+    fun publishRelation_request_commitsTheRelationAndPushesToTheOther() = runTest {
+        val h = Harness()
+        val pair = listOf(ROwner, RMember).sortedBy { it.id }
+        val room = h.bootedRoom(pair, backgroundScope, RoomEventPayload.RoomCreated(pair, "", RoomType.DIRECT, null))
+        runCurrent()
+        assertEquals(PairRelation.NONE, h.foldStore.relations[room])
+        h.seen.clear()
+
+        val id = h.projector.publishRelation(room, RelationValue.FRIEND)
+
+        assertEquals(RelationState.REQUESTED, h.foldStore.relations[room]?.state)
+        assertEquals(ROwner, h.foldStore.relations[room]?.requester)
+        assertTrue(h.router.sent.any { it.first == RMember && it.second.messageId == id })
+        assertEquals(listOf<RoomStateChange>(RoomStateChange.RelationChanged(room)), h.seen)
     }
 
     @Test

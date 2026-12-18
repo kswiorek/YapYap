@@ -2,15 +2,15 @@ package org.yapyap.orchestrator.file.receive
 
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemTemporaryDirectory
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.orchestrator.file.io.AppendHandle
 import org.yapyap.orchestrator.file.io.FileAccess
 import org.yapyap.orchestrator.file.io.NioFileAccess
+import org.yapyap.testfixtures.TempDirs
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
-import kotlin.uuid.Uuid
 
 /** Counts append-handle opens, so handle reuse is observable. */
 private class CountingOpens(private val delegate: FileAccess = NioFileAccess()) : FileAccess by delegate {
@@ -23,20 +23,21 @@ private class CountingOpens(private val delegate: FileAccess = NioFileAccess()) 
 }
 
 class PartWriterTest {
+    private val tempDirs = TempDirs()
+
+    @AfterTest
+    fun deleteTempDirs() = tempDirs.deleteAll()
+
     private val crypto = DefaultCryptoProvider()
     private val files = NioFileAccess()
     private val writer = PartWriter(files, crypto)
-
-    private fun tempDir(prefix: String): Path =
-        Path(SystemTemporaryDirectory.toString(), "$prefix-${Uuid.random()}")
 
     private fun sha256(bytes: ByteArray): ByteArray =
         crypto.sha256Hasher().apply { update(bytes, 0, bytes.size) }.digest()
 
     @Test
     fun appendAndVerify_roundTrip() = runTest {
-        val dir = tempDir("yapyap-part")
-        files.createDirectories(dir)
+        val dir = tempDirs.create("yapyap-part")
         val part = Path(dir.toString(), "f.part")
         val bytes = ByteArray(3000) { (it * 3).toByte() }
         writer.appendAt(part, 0, bytes.copyOfRange(0, 1000))
@@ -55,8 +56,7 @@ class PartWriterTest {
 
     @Test
     fun verifyBlocks_reportsTheFirstBadBlock() = runTest {
-        val dir = tempDir("yapyap-part-blocks")
-        files.createDirectories(dir)
+        val dir = tempDirs.create("yapyap-part-blocks")
         val part = Path(dir.toString(), "h.part")
         val blockSize = 1000
         val first = ByteArray(blockSize) { 1 }
@@ -77,8 +77,7 @@ class PartWriterTest {
 
     @Test
     fun truncateTo_dropsTail() = runTest {
-        val dir = tempDir("yapyap-part")
-        files.createDirectories(dir)
+        val dir = tempDirs.create("yapyap-part")
         val part = Path(dir.toString(), "g.part")
         writer.appendAt(part, 0, ByteArray(1000) { 7 })
         writer.truncateTo(part, 400)
@@ -89,8 +88,7 @@ class PartWriterTest {
     fun appendAt_reusesOneHandleUntilClosed() = runTest {
         val access = CountingOpens()
         val caching = PartWriter(access, crypto)
-        val dir = tempDir("yapyap-part-handles")
-        files.createDirectories(dir)
+        val dir = tempDirs.create("yapyap-part-handles")
         val part = Path(dir.toString(), "i.part")
         caching.appendAt(part, 0, ByteArray(1000))
         caching.appendAt(part, 1000, ByteArray(1000))

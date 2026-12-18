@@ -1,6 +1,7 @@
 package org.yapyap.gui.copy
 
 import kotlinx.coroutines.test.runTest
+import org.yapyap.orchestrator.runtime.friend.FriendRefusal
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
 import org.yapyap.orchestrator.runtime.message.SendRefusal
 import org.yapyap.orchestrator.runtime.onboarding.InviteDefect
@@ -48,6 +49,11 @@ class RefusalTextTest {
             RoomEventRefusal.SpaceRoom,
             RoomEventRefusal.NotReady,
         ).forEach { assertTrue(RefusalText.roomEvent(it).isNotBlank(), "$it") }
+    }
+
+    @Test
+    fun friend_everyRefusal_hasText() = runTest {
+        FriendRefusal.entries.forEach { assertTrue(RefusalText.friend(it).isNotBlank(), "$it") }
     }
 
     @Test

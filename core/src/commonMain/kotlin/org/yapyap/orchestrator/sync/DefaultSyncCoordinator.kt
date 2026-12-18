@@ -171,6 +171,8 @@ internal class DefaultSyncCoordinator(
     private suspend fun rePushRemoval(roomId: RoomId, account: AccountId) {
         val row = roomRepository.memberRowOf(roomId, account) ?: return
         if (row.status == RoomMemberStatus.ACTIVE) return
+        // A DM's removal is a silent block: the blocked account keeps advertising the room, and is never told.
+        if (roomRepository.roomOf(roomId)?.type == RoomType.DIRECT) return
         val node = row.removalNodeId?.let { messageRepository.findById(it) }?.payload ?: return
         val now = clock.now()
         val key = account to roomId

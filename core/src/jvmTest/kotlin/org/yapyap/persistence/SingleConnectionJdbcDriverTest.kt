@@ -5,7 +5,9 @@ import app.cash.sqldelight.db.SqlDriver
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.AccountRole
 import org.yapyap.protocol.IdentityStatus
-import java.nio.file.Files
+import org.yapyap.testfixtures.TempDirs
+import java.nio.file.Path
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -20,9 +22,14 @@ import kotlin.test.assertTrue
  * and listener notification behave like upstream, close ends it.
  */
 class SingleConnectionJdbcDriverTest {
+    private val tempDirs = TempDirs()
+
+    @AfterTest
+    fun deleteTempDirs() = tempDirs.deleteAll()
+
 
     private fun tempFile(): String =
-        Files.createTempDirectory("yapyap-singledriver").resolve("t.db").toString()
+        Path.of(tempDirs.create("yapyap-singledriver").toString(), "t.db").toString()
             .replace('\\', '/')
 
     private fun open(path: String? = null): SingleConnectionJdbcDriver =

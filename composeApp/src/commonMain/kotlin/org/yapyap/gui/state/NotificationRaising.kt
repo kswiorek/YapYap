@@ -1,0 +1,24 @@
+package org.yapyap.gui.state
+
+import org.yapyap.gui.prefs.NotificationPrefs
+import org.yapyap.gui.session.NotificationSink
+import org.yapyap.gui.session.NotificationSound
+import org.yapyap.protocol.RoomId
+
+/** Whether a notification may be raised now: desktop notifications are on, and the window has no focus unless "notify when focused" is on. */
+fun notificationsAllowed(notifications: NotificationPrefs, windowFocused: Boolean): Boolean =
+    notifications.desktopNotifications && (!windowFocused || notifications.notifyWhenFocused)
+
+/** Raises a notification for [room], with the sound if [notifications] wants one; without it the notification is silent. */
+fun raiseNotification(
+    sink: NotificationSink,
+    sound: NotificationSound,
+    notifications: NotificationPrefs,
+    room: RoomId,
+    title: String,
+    body: String,
+) {
+    // Requested before the notification is raised, so the sound is already requested when its text is seen.
+    if (notifications.sound) sound.play()
+    sink.notify(room, title, body, !notifications.sound)
+}

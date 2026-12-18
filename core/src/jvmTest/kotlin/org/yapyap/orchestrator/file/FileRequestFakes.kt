@@ -3,12 +3,16 @@ package org.yapyap.orchestrator.file
 import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.runtime.message.ThreadSummary
 import org.yapyap.orchestrator.store.AttachmentOrigin
+import org.yapyap.orchestrator.store.DirectRelationWrite
+import org.yapyap.orchestrator.store.DirectStanding
 import org.yapyap.orchestrator.store.MessageCursor
 import org.yapyap.orchestrator.store.MessageMark
 import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.orchestrator.store.Room
+import org.yapyap.orchestrator.store.RoomContentFlags
 import org.yapyap.orchestrator.store.RoomMember
 import org.yapyap.orchestrator.store.RoomRepository
+import org.yapyap.orchestrator.store.RoomSettings
 import org.yapyap.orchestrator.store.StoredMessage
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.FileId
@@ -95,7 +99,9 @@ internal class FakeMessageRepository : MessageRepository {
         return rows[messageId]
     }
 
-    override suspend fun findRoomFrontier(roomId: RoomId): List<StoredMessage> = error("not used")
+    override suspend fun findRoomFrontier(roomId: RoomId, excluding: MessageId?): List<StoredMessage> = error("not used")
+
+    override suspend fun findDescendantsOrSelf(messageId: MessageId): Set<MessageId> = error("not used")
     override suspend fun findParents(messageId: MessageId): List<MessageId> = parents[messageId].orEmpty()
     override suspend fun findAncestorClosure(messageId: MessageId, excluding: MessageId?): List<StoredMessage> =
         error("not used")
@@ -169,6 +175,7 @@ internal class FakeMessageRepository : MessageRepository {
         error("not used")
     override suspend fun findFoldableInRoom(roomId: RoomId): List<StoredMessage> = error("not used")
     override suspend fun hasMessages(roomId: RoomId): Boolean = error("not used")
+    override suspend fun hasVerifiedGenesis(roomId: RoomId): Boolean = error("not used")
     override suspend fun updateOrphanedFlag(messageId: MessageId, isOrphaned: Boolean) = error("not used")
     override suspend fun updateAncestryComplete(messageId: MessageId, complete: Boolean) = error("not used")
     override suspend fun updateVerificationState(
@@ -179,7 +186,11 @@ internal class FakeMessageRepository : MessageRepository {
     override suspend fun findPendingByAuthor(deviceId: PeerId): List<StoredMessage> = error("not used")
     override suspend fun findAllPending(): List<StoredMessage> = error("not used")
     override suspend fun findAllUnsupportedInRooms(): List<StoredMessage> = error("not used")
-    override suspend fun hasUnsupported(roomId: RoomId): Boolean = error("not used")
+    override suspend fun contentFlags(local: AccountId, roomId: RoomId?): Map<RoomId, RoomContentFlags> =
+        error("not used")
+
+    override suspend fun relationWrites(local: AccountId, roomId: RoomId?): List<DirectRelationWrite> =
+        error("not used")
 }
 
 internal class FakeRoomRepository(
@@ -216,7 +227,15 @@ internal class FakeRoomRepository(
     override suspend fun removeMember(roomId: RoomId, accountId: AccountId) = error("not used")
     override suspend fun allChatRoomIds(): List<RoomId> = error("not used")
     override suspend fun allChatRooms(): List<Room> = error("not used")
-    override suspend fun roomOf(roomId: RoomId): Room? = error("not used")
+
+    override suspend fun directStandings(local: AccountId): List<DirectStanding> = error("not used")
+    /** Every room with a membership is an ordinary text room. */
+    override suspend fun roomOf(roomId: RoomId): Room? =
+        if (members.keys.any { it.first == roomId }) {
+            Room(roomId, null, RoomType.TEXT_CHANNEL, "", RoomSettings.STANDALONE)
+        } else {
+            null
+        }
 
     override suspend fun roomsOfSpace(spaceId: SpaceId): List<Room> = error("not used")
 

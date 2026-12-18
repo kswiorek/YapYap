@@ -785,6 +785,9 @@ owner, settings and bans) are tags. A later field is a new tag, never a new posi
   narrowest meaning: `joinPolicy` → closed; `archived` → archived; an unparseable `defaultBits` → no
   bits. An old device never grants more than a newer one intends.
 - **Access bits:** R15.
+- **Relation value** (`RelationSet`, friends.md §4.1): an unknown value decodes to the local-only
+  `RelationValue.UNSUPPORTED` and the node is judged `UNSUPPORTED`, like an unknown event kind: no relation value has
+  a narrowest meaning in every state (none can unblock).
 - **Metadata:** keys are free-form and `MediaRef` keeps `unknownExtensions`, so new metadata needs
   neither a new kind nor a new body version.
 - **Space offer:** an unknown offer type is ignored; offers are push-only, so dropping one costs

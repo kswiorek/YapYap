@@ -84,6 +84,6 @@ internal class SpaceViewReader(
     private fun membersByAccount(rows: List<RoomMember>): Map<AccountId, RoomMember> = rows.associateBy { it.accountId }
 
     private companion object {
-        val CALL_ROOM_TYPES = setOf(RoomType.TEXT_CHANNEL, RoomType.VOICE_CHANNEL)
+        val CALL_ROOM_TYPES = setOf(RoomType.TEXT_CHANNEL, RoomType.VOICE_CHANNEL, RoomType.DIRECT)
     }
 }

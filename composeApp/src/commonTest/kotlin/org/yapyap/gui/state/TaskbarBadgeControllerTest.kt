@@ -30,7 +30,11 @@ class TaskbarBadgeControllerTest {
             archived = false,
             members = emptyList(),
             accessBits = emptySet(),
-            hasNewerContent = false
+            hasNewerContent = false,
+            directAccount = null,
+            ownContent = false,
+            othersContent = false,
+            ownStart = false,
         )
     private val someone = AccountId("someone")
 
@@ -47,6 +51,7 @@ class TaskbarBadgeControllerTest {
         muted: Boolean = false,
         hidden: Boolean = false,
         details: RoomDetails = room,
+        placement: RoomPlacement = RoomPlacement.MAIN,
     ) = RoomListItem(
         details = details,
         preview = RoomPreview(
@@ -67,6 +72,7 @@ class TaskbarBadgeControllerTest {
         unread = unread,
         mentionDot = mention,
         title = "General",
+        placement = placement,
     )
 
     @Test
@@ -93,6 +99,13 @@ class TaskbarBadgeControllerTest {
     @Test
     fun taskbarBadgeFor_unreadInMutedRoom_isIgnored() {
         assertEquals(TaskbarBadgeState.None, taskbarBadgeFor(listOf(item(unread = true, muted = true))))
+    }
+
+    @Test
+    fun taskbarBadgeFor_unreadAndMentionOffMain_isIgnored() {
+        val items = listOf(RoomPlacement.OTHERS, RoomPlacement.BLOCKED, RoomPlacement.HIDDEN)
+            .map { item(unread = true, mention = true, placement = it) }
+        assertEquals(TaskbarBadgeState.None, taskbarBadgeFor(items))
     }
 
     private fun spaceRoom(

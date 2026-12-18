@@ -9,6 +9,7 @@ import org.yapyap.media.CallMedia
 import org.yapyap.media.Media
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.DagEngine
+import org.yapyap.orchestrator.dag.DirectRooms
 import org.yapyap.orchestrator.file.FileChanges
 import org.yapyap.orchestrator.file.FileDescriptorReader
 import org.yapyap.orchestrator.file.FileReceiveReader
@@ -35,6 +36,8 @@ import org.yapyap.orchestrator.runtime.config.DefaultConfigService
 import org.yapyap.orchestrator.runtime.config.UserSettings
 import org.yapyap.orchestrator.runtime.file.DefaultFileTransferService
 import org.yapyap.orchestrator.runtime.file.FileTransferService
+import org.yapyap.orchestrator.runtime.friend.DefaultFriendService
+import org.yapyap.orchestrator.runtime.friend.FriendService
 import org.yapyap.orchestrator.runtime.identity.DefaultIdentityService
 import org.yapyap.orchestrator.runtime.identity.IdentityService
 import org.yapyap.orchestrator.runtime.message.DefaultMessagingService
@@ -91,6 +94,9 @@ public interface OrchestratorRuntime {
     /** Spaces: their rooms, members and policy, invitations and offers. */
     public val spaces: SpaceService
 
+    /** Friends, friend requests and blocks. */
+    public val friends: FriendService
+
     /** Media devices (and, with the media work, local sources and remote streams). */
     public val media: Media
     // sync added in a later sprint
@@ -121,6 +127,7 @@ internal class DefaultOrchestratorRuntime(
     cryptoProvider: CryptoProvider,
     globalEventProjector: GlobalEventProjector,
     roomEventProjector: RoomEventProjector,
+    directRooms: DirectRooms,
     roomRepository: RoomRepository,
     spaceRepository: SpaceRepository,
     private val spaceOfferInbox: SpaceOfferInbox,
@@ -153,6 +160,7 @@ internal class DefaultOrchestratorRuntime(
         config = orchestratorConfig,
         clock = clock,
         spaceViews = spaceViews,
+        roomEvents = roomEventProjector,
     )
 
     override val messaging = DefaultMessagingService(
@@ -206,6 +214,19 @@ internal class DefaultOrchestratorRuntime(
         localIdentity = localIdentity,
         spaceViews = spaceViews,
         metadata = metadata,
+        directRooms = directRooms,
+    )
+
+    override val friends = DefaultFriendService(
+        roomRepository = roomRepository,
+        messageRepository = messageRepository,
+        roomEvents = roomEventProjector,
+        globalEvents = globalEventProjector,
+        pipeline = pipeline,
+        dagEngine = dagEngine,
+        directRooms = directRooms,
+        identityReader = identityReader,
+        localIdentity = localIdentity,
     )
 
     // Started after the room projector, whose boot sweep (control rooms first) runs asynchronously: the boot pass may
@@ -292,6 +313,7 @@ internal class DefaultOrchestratorRuntime(
         spaceReconciler.start(scope)
         roomHistoryPush.start(scope)
         spaces.start(scope)
+        friends.start(scope)
     }
 
     suspend fun stop() {
@@ -304,5 +326,6 @@ internal class DefaultOrchestratorRuntime(
         spaceReconciler.stop()
         roomHistoryPush.stop()
         spaceOfferInbox.stop()
+        friends.stop()
     }
 }

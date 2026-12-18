@@ -36,11 +36,18 @@ internal class DefaultSyncPayloadProvider(
         // Membership gate (docs/room events.md §5, narrowed to the removal boundary), decided
         // once per request by the shared RoomVisibility rule: ACTIVE members are served the
         // room; REMOVED members only their member-era history (the ancestor closure of their
-        // removal node, removal event included); never-members get the generic NACK.
+        // removal node, removal event included); a DM's blocked account everything but the block
+        // (docs/friends/friends.md §4.6); never-members get the generic NACK.
         // Denial returns empty so the router declines the request (a generic NACK), without
         // revealing whether the room is empty or access was denied.
+        var excluded: Set<MessageId> = emptySet()
         val removalRoot: MessageId? = when (val scope = visibility.scope(roomId, requester)) {
             VisibilityScope.All -> null
+            is VisibilityScope.Except -> {
+                excluded = messageRepository.findDescendantsOrSelf(scope.blockNode)
+                null
+            }
+
             is VisibilityScope.UpTo -> {
                 AppLog.info(
                     component = LogComponent.ORCHESTRATOR,
@@ -83,6 +90,8 @@ internal class DefaultSyncPayloadProvider(
         // missing ids. The removal event itself always serves (a fresh removed device needs
         // it to flip its own row), and everything collected is member-era history by
         // construction: the walk only goes to parents, so it can never leave the closure.
+        // A DM's blocked account walks from its missing ids like a member, skipping the block and its descendants:
+        // a parent of a node outside them is outside them too.
         val collected = LinkedHashMap<MessageId, DagPayload>()
         val visited = HashSet<MessageId>()
         val queue = ArrayDeque<MessageId>()
@@ -92,7 +101,7 @@ internal class DefaultSyncPayloadProvider(
         }
         while (queue.isNotEmpty() && collected.size < limit) {
             val id = queue.removeFirst()
-            if (id in knownIds) continue
+            if (id in knownIds || id in excluded) continue
             val row = messageRepository.findById(id) ?: continue
             if (row.payload.roomId != roomId) continue
             for (parentId in row.payload.prevIds) {

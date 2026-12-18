@@ -106,6 +106,10 @@ selectAllAccounts:
 SELECT *
 FROM accounts;
 
+selectAllAccountIds:
+SELECT account_id
+FROM accounts;
+
 -- Roster read (unfiltered — BANNED rows stay visible with their status).
 selectAllDevices:
 SELECT *

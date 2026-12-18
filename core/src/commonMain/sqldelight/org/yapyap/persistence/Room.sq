@@ -56,6 +56,18 @@ CREATE TABLE room_access_boundaries (
     PRIMARY KEY (room_id, account_id, bit)
 );
 
+-- A DIRECT room's base relation (docs/friends/friends.md §4.2), one row per DM, written by the room fold's commit.
+-- Blocks are not here: a blocked account is a REMOVED member row of the DM on the blocker's devices.
+-- state is a RelationState name, mapped by the room repository (the type is internal to the orchestrator).
+CREATE TABLE room_relations (
+    room_id TEXT AS RoomId NOT NULL PRIMARY KEY,
+    state TEXT NOT NULL,
+    requester_account_id TEXT AS AccountId,
+    requested_at INTEGER AS Instant,
+    cause_node_id TEXT AS MessageId,
+    FOREIGN KEY (room_id) REFERENCES rooms(room_id)
+);
+
 -- The GLOBAL control room (RoomId.GLOBAL = nil UUID) exists from the start: messages,
 -- sync rows and global membership reference it before any fold runs.
 INSERT OR IGNORE INTO rooms (room_id, space_id, type, name)
@@ -116,10 +128,12 @@ JOIN room_members rm ON rm.room_id = r.room_id AND rm.status = 'ACTIVE'
 JOIN devices d ON d.account_id = rm.account_id
 WHERE d.device_id = :deviceId;
 
+-- The rooms the account is ACTIVE in, and the DIRECT rooms it is blocked in (the pings of a silent block).
 selectRoomsOfAccount:
 SELECT rm.room_id
 FROM room_members rm
-WHERE rm.account_id = :accountId AND rm.status = 'ACTIVE';
+JOIN rooms r ON r.room_id = rm.room_id
+WHERE rm.account_id = :accountId AND (rm.status = 'ACTIVE' OR (rm.status = 'REMOVED' AND r.type = 'DIRECT'));
 
 -- Chat rooms only (GLOBAL is the global projector's). Boot + GLOBAL-commit sweep.
 selectAllChatRoomIds:
@@ -190,3 +204,21 @@ DELETE FROM room_members WHERE room_id = :roomId;
 
 CREATE INDEX rooms_space_idx ON rooms(space_id);
 CREATE INDEX room_members_account_idx ON room_members(account_id);
+
+upsertRelation:
+INSERT OR REPLACE INTO room_relations (room_id, state, requester_account_id, requested_at, cause_node_id)
+VALUES (:roomId, :state, :requesterAccountId, :requestedAt, :causeNodeId);
+
+deleteRelation:
+DELETE FROM room_relations WHERE room_id = :roomId;
+
+-- Every DM of :local with the other account's row and the pair's relation (null while NONE), in one read
+-- (docs/friends/friends.md §6.4). The other account REMOVED is :local's block of it (§4.6).
+selectDirectStandings:
+SELECT other.room_id, other.account_id, other.status,
+       rel.state, rel.requester_account_id, rel.requested_at, rel.cause_node_id
+FROM rooms r
+JOIN room_members own ON own.room_id = r.room_id AND own.account_id = :local
+JOIN room_members other ON other.room_id = r.room_id AND other.account_id != :local
+LEFT JOIN room_relations rel ON rel.room_id = r.room_id
+WHERE r.type = 'DIRECT';

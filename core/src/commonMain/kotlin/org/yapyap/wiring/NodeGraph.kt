@@ -31,6 +31,7 @@ import org.yapyap.orchestrator.boot.BootConfig
 import org.yapyap.orchestrator.boot.Node
 import org.yapyap.orchestrator.boot.ResetRequest
 import org.yapyap.orchestrator.dag.DefaultDagEngine
+import org.yapyap.orchestrator.dag.DefaultDirectRooms
 import org.yapyap.orchestrator.file.DefaultFileDescriptorStore
 import org.yapyap.orchestrator.file.DefaultFilePlaintextSource
 import org.yapyap.orchestrator.file.DefaultFilePullCoordinator
@@ -188,6 +189,9 @@ internal class NodeGraph(
         messages = messageRepository,
         rooms = roomRepository,
     )
+
+    // Which room ids are DMs, and whose (docs/friends/friends.md §3.2).
+    private val directRooms = DefaultDirectRooms(identityStore, localIdentity, crypto)
     private val receivePaths = ReceivePaths(incomingDir = layout.fileIncomingDirectory)
     private val pendingFilePullStore = DefaultPendingFilePullStore(database)
     private val fileReceiveEngine = ReceiveEngine(
@@ -283,7 +287,12 @@ internal class NodeGraph(
             orchestratorConfig = config.orchestratorConfig,
             visibility = roomVisibility,
         ),
-        frontierSnapshotProvider = DefaultFrontierSnapshotProvider(roomRepository, messageRepository, localDeviceId),
+        frontierSnapshotProvider = DefaultFrontierSnapshotProvider(
+            roomRepository,
+            messageRepository,
+            roomVisibility,
+            localDeviceId,
+        ),
         spaceOffers = spaceOfferInbox.takeIf { bootConfig.mode == NodeMode.FULL_CLIENT },
         callPresenceSnapshotProvider = localCallState,
         fileIngest = fileReceiveEngine,
@@ -298,10 +307,12 @@ internal class NodeGraph(
     // History, folds and sync
     // Rewrites the projection of stored messages written by older projection code (docs/message-storage.md §4).
     private val messageReprojector = MessageReprojector(messageRepository)
+
     private val dagEngine = DefaultDagEngine(
         messageRepository = messageRepository,
         causalHoldRepository = causalHoldRepository,
         roomRepository = roomRepository,
+        directRooms = directRooms,
         identityReader = identityStore,
         localIdentity = localIdentity,
         signatureProvider = signatureProvider,
@@ -384,6 +395,7 @@ internal class NodeGraph(
         messageCarrier = router.messages,
         mediaPush = mediaPush,
         config = config.orchestratorConfig,
+        directRooms = directRooms,
     )
 
     private val syncCoordinator = DefaultSyncCoordinator(
@@ -491,6 +503,7 @@ internal class NodeGraph(
             cryptoProvider = crypto,
             globalEventProjector = globalEventProjector,
             roomEventProjector = roomEventProjector,
+            directRooms = directRooms,
             roomRepository = roomRepository,
             spaceRepository = spaceRepository,
             spaceOfferInbox = spaceOfferInbox,

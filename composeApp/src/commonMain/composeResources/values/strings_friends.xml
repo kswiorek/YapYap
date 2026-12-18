@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="friends_title">Friends</string>
+    <string name="friends_action_failed">That did not go through. Try again.</string>
+
+    <string name="friends_tab_online">Online</string>
+    <string name="friends_tab_all">All</string>
+    <string name="friends_tab_pending">Pending</string>
+    <string name="friends_tab_blocked">Blocked</string>
+    <string name="friends_search_hint">Search people on the network</string>
+    <string name="friends_search_empty">Nobody matches "%1$s".</string>
+    <string name="friends_add_hint">Type a name to find someone to message or add.</string>
+
+    <string name="friends_empty_online_headline">Nobody is online</string>
+    <string name="friends_empty_online_body">Friends who are around show up here.</string>
+    <string name="friends_empty_all_headline">No friends yet</string>
+    <string name="friends_empty_all_body">Use Add friend to find people and send a request.</string>
+    <string name="friends_empty_pending_headline">Nothing pending</string>
+    <string name="friends_empty_pending_body">Friend requests you send and receive wait here.</string>
+    <string name="friends_empty_blocked_headline">Nobody is blocked</string>
+    <string name="friends_empty_blocked_body">People you block are listed here, so you can unblock them.</string>
+
+    <string name="friends_section_incoming">Requests to you</string>
+    <string name="friends_section_outgoing">Requests you sent</string>
+    <string name="friends_section_rejected">Declined requests</string>
+    <string name="friends_rejected_notice">Declined your request on %1$s.</string>
+    <string name="friends_request_waiting">Waiting for an answer</string>
+    <string name="friends_request_sent_on">Sent %1$s</string>
+
+    <string name="friends_decline">Decline</string>
+    <string name="friends_dismiss">Dismiss</string>
+
+    <string name="account_profile">Profile</string>
+    <string name="account_message">Message</string>
+    <string name="account_add_friend">Add friend</string>
+    <string name="account_accept_request">Accept request</string>
+    <string name="account_withdraw_request">Withdraw request</string>
+    <string name="account_remove_friend">Remove friend</string>
+    <string name="account_block">Block</string>
+    <string name="account_unblock">Unblock</string>
+
+    <string name="block_title">Block %1$s?</string>
+    <string name="block_body">Your friendship ends. Their DM and every group room they are in move to Blocked, and they stop showing in requests. Nothing more of yours reaches them in the DM, and nothing of theirs shows until you unblock. They are not told.</string>
+
+    <string name="notify_friend_request_title">Friend request</string>
+    <string name="notify_friend_request_body">%1$s wants to be your friend.</string>
+
+    <string name="roomlist_requests">Message requests</string>
+    <string name="roomlist_blocked">Blocked</string>
+    <string name="roomlist_requests_empty">No message requests.</string>
+    <string name="roomlist_blocked_empty">Nothing is blocked.</string>
+    <string name="roomlist_requests_hint">People who are not your friends, and rooms you did not start. Reply to move a conversation to your list.</string>
+    <string name="roomlist_blocked_hint">Conversations with people you blocked.</string>
+
+    <string name="chat_unblock_to_message">Unblock to message</string>
+    <string name="chat_load_media">Load attachments and previews</string>
+
+    <string name="create_duplicate_title">Conversation exists</string>
+    <string name="create_duplicate_one">A conversation with this account already exists, are you sure?</string>
+    <string name="create_duplicate_many">A conversation with these accounts already exists, are you sure?</string>
+    <string name="create_duplicate_show">Show</string>
+    <string name="create_duplicate_yes">Yes</string>
+</resources>

@@ -36,6 +36,11 @@ data class UiPreferences(
     /** The user's order of the spaces in the rail, with their folders. */
     val spaceRail: SpaceRail = SpaceRail(),
     val drafts: Map<String, String> = emptyMap(),
+    /**
+     * Incoming friend requests the Pending tab has shown: account id string → epoch millis the request was sent. Only
+     * accounts whose request is still incoming are kept.
+     */
+    val seenFriendRequests: Map<String, Long> = emptyMap(),
     val schemaVersion: Int = CURRENT_SCHEMA,
 ) {
     fun encode(): String = json.encodeToString(serializer(), this)

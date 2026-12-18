@@ -19,6 +19,7 @@ import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
 import kotlin.time.Clock
+import kotlin.time.Instant
 
 /** One committed `room_members` row: the fold's member-at-some-point record. */
 internal data class RoomMember(
@@ -60,6 +61,39 @@ internal data class RoomSettings(
         )
     }
 }
+
+/** The base relation of a `DIRECT` room's pair (docs/friends/friends.md §4.2); a block is a member row, not a state. */
+internal enum class RelationState {
+    NONE,
+    REQUESTED,
+    FRIENDS,
+}
+
+/** One `room_relations` row: a `DIRECT` room's base relation as the room fold committed it. */
+internal data class PairRelation(
+    val state: RelationState,
+    /** While [RelationState.REQUESTED]: who asked; otherwise null. */
+    val requester: AccountId?,
+    /** While [RelationState.REQUESTED]: the request node's `createdAt`. */
+    val requestedAt: Instant?,
+    /** The node that last changed the relation; null while nothing has. */
+    val cause: MessageId?,
+) {
+    companion object {
+        val NONE: PairRelation = PairRelation(RelationState.NONE, null, null, null)
+    }
+}
+
+/**
+ * The local account's standing with [other] in their DM [roomId]: the pair's [relation], and whether the local account
+ * blocks [other] (its row `REMOVED` by the block, docs/friends/friends.md §4.6).
+ */
+internal data class DirectStanding(
+    val roomId: RoomId,
+    val other: AccountId,
+    val blocked: Boolean,
+    val relation: PairRelation,
+)
 
 /** One `rooms` row: genesis-merged display state (provisional UNKNOWN until the fold commits). */
 internal data class Room(
@@ -104,7 +138,7 @@ internal interface RoomRepository {
     /** Rooms [peerId]'s account belongs to (drives which rooms we exchange frontiers about). */
     suspend fun roomsOfPeer(peerId: PeerId): List<RoomId>
 
-    /** Rooms [accountId] is an ACTIVE member of. */
+    /** Rooms [accountId] is an ACTIVE member of, and the `DIRECT` rooms it is blocked in (a `REMOVED` row there). */
     suspend fun roomsOfAccount(accountId: AccountId): List<RoomId>
     suspend fun ensureRoomExists(roomId: RoomId, type: RoomType, name: String)
 
@@ -133,6 +167,9 @@ internal interface RoomRepository {
 
     /** Every chat room's `rooms` row (GLOBAL excluded), in one read. */
     suspend fun allChatRooms(): List<Room>
+
+    /** The [DirectStanding] of every DM of [local] held here, in one read. */
+    suspend fun directStandings(local: AccountId): List<DirectStanding>
 
     /** The `rooms` row, or null when the room is unknown locally. */
     suspend fun roomOf(roomId: RoomId): Room?
@@ -250,6 +287,25 @@ internal class DefaultRoomRepository(
             database.roomQueries.selectAllChatRoomIds(RoomId.GLOBAL).executeAsList()
         }
 
+    override suspend fun directStandings(local: AccountId): List<DirectStanding> =
+        withContext(dbDispatcher) {
+            database.roomQueries.selectDirectStandings(local).executeAsList().map { row ->
+                DirectStanding(
+                    roomId = row.room_id,
+                    other = row.account_id,
+                    blocked = row.status == RoomMemberStatus.REMOVED,
+                    relation = row.state?.let {
+                        PairRelation(
+                            RelationState.valueOf(it),
+                            row.requester_account_id,
+                            row.requested_at,
+                            row.cause_node_id,
+                        )
+                    } ?: PairRelation.NONE,
+                )
+            }
+        }
+
     override suspend fun allChatRooms(): List<Room> =
         withContext(dbDispatcher) {
             database.roomQueries.selectAllChatRooms(RoomId.GLOBAL).executeAsList().map(::roomFrom)
@@ -277,6 +333,7 @@ internal class DefaultRoomRepository(
         settings: RoomSettings,
         members: Collection<RoomMember>,
         boundaries: Map<Pair<AccountId, AccessBit>, MessageId>,
+        relation: PairRelation?,
     ) {
         require(boundaries.keys.none { it.second == AccessBit.READ }) { "READ boundaries live on the member row" }
         val queries = database.roomQueries
@@ -314,6 +371,17 @@ internal class DefaultRoomRepository(
             queries.deleteBoundariesOfRoom(roomId)
             for ((key, nodeId) in boundaries) {
                 queries.insertBoundary(roomId, key.first, key.second.index.toLong(), nodeId)
+            }
+            if (relation == null) {
+                queries.deleteRelation(roomId)
+            } else {
+                queries.upsertRelation(
+                    roomId = roomId,
+                    state = relation.state.name,
+                    requesterAccountId = relation.requester,
+                    requestedAt = relation.requestedAt,
+                    causeNodeId = relation.cause,
+                )
             }
         }
     }

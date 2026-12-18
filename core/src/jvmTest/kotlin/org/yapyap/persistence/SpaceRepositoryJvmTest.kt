@@ -86,6 +86,7 @@ class SpaceRepositoryJvmTest {
                 RoomMember(bob, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, removal),
             ),
             boundaries = mapOf((bob to AccessBit.WRITE) to boundary),
+            relation = null,
         )
 
         val stored = rooms.roomOf(room)!!
@@ -118,6 +119,7 @@ class SpaceRepositoryJvmTest {
                 RoomMember(bob, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE),
             ),
             boundaries = mapOf((bob to AccessBit.REACT) to newNode(), (alice to AccessBit.PIN) to newNode()),
+            relation = null,
         )
         val keptBoundary = newNode()
 
@@ -133,6 +135,7 @@ class SpaceRepositoryJvmTest {
                 )
             ),
             boundaries = mapOf((alice to AccessBit.PIN) to keptBoundary),
+            relation = null,
         )
 
         assertEquals("renamed", rooms.roomOf(room)!!.name)
@@ -164,6 +167,7 @@ class SpaceRepositoryJvmTest {
             room, "r", RoomType.TEXT_CHANNEL, null, RoomSettings.STANDALONE,
             members = listOf(RoomMember(alice, RoomMemberRole.ADMIN, RoomMemberStatus.ACTIVE)),
             boundaries = emptyMap(),
+            relation = null,
         )
 
         val raw = connection!!.driver.executeQuery(
@@ -187,9 +191,19 @@ class SpaceRepositoryJvmTest {
         rooms.commitFoldNow(
             room, "r", RoomType.TEXT_CHANNEL, null, RoomSettings.STANDALONE,
             listOf(RoomMember(alice, RoomMemberRole.OWNER, RoomMemberStatus.ACTIVE)), emptyMap(),
+            null,
         )
 
-        rooms.commitFoldNow(room, "r", RoomType.TEXT_CHANNEL, null, RoomSettings.STANDALONE, emptyList(), emptyMap())
+        rooms.commitFoldNow(
+            room,
+            "r",
+            RoomType.TEXT_CHANNEL,
+            null,
+            RoomSettings.STANDALONE,
+            emptyList(),
+            emptyMap(),
+            null
+        )
 
         assertTrue(rooms.memberStatusesOfRoom(room).isEmpty())
     }
@@ -204,6 +218,7 @@ class SpaceRepositoryJvmTest {
             rooms.commitFoldNow(
                 newRoom(), "r", RoomType.TEXT_CHANNEL, null, RoomSettings.STANDALONE, emptyList(),
                 mapOf((alice to AccessBit.READ) to newNode()),
+                null,
             )
         }
         assertTrue(failed.exceptionOrNull() is IllegalArgumentException)
@@ -223,7 +238,8 @@ class SpaceRepositoryJvmTest {
             space,
             RoomSettings.STANDALONE,
             emptyList(),
-            emptyMap()
+            emptyMap(),
+            null,
         )
         rooms.commitFoldNow(
             elsewhere,
@@ -232,7 +248,8 @@ class SpaceRepositoryJvmTest {
             newSpace(),
             RoomSettings.STANDALONE,
             emptyList(),
-            emptyMap()
+            emptyMap(),
+            null,
         )
 
         assertEquals(listOf(inSpace), rooms.roomsOfSpace(space).map { it.roomId })

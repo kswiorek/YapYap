@@ -30,6 +30,9 @@ class ReferenceNames(
         is MentionMatcher.Token.RoomRef -> "#" + (rooms[token.roomId] ?: unknownRoom)
     }
 
+    /** [accountId]'s display name; null for an account the shell does not know. */
+    fun accountName(accountId: AccountId): String? = accounts[accountId]
+
     /** [text] with every reference token replaced by its [label]. */
     fun resolve(text: String): String {
         val tokens = MentionMatcher.find(text)

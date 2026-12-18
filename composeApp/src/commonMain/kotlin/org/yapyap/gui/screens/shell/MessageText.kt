@@ -10,12 +10,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.gui.embeds.EmbedExtractor
 import org.yapyap.gui.embeds.MessageEmbeds
 import org.yapyap.gui.files.AttachmentView
 import org.yapyap.gui.theme.yapColors
@@ -46,19 +48,26 @@ fun MessageBody(
     when (item) {
         is MessageDisplayItem.Text -> Column(modifier) {
             if (item.text.isNotEmpty()) MessageMarkdown(item.text, names, roomNames, onRoomRef, highlight = highlight)
-            MessageEmbeds(item.messageId, item.text, Modifier.padding(top = 4.dp))
-            val pressed = LocalPressedTarget.current
-            item.attachments.forEach { attachment ->
-                // In a message row a touch press records the attachment, which the long-press sheet leads with.
-                val recordPress = pressed?.let { target ->
-                    Modifier.pointerInput(attachment, target) {
-                        awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
-                            target.attachment = attachment
+            MediaGate(
+                item.messageId,
+                hasMedia = {
+                    item.attachments.isNotEmpty() || remember(item.text) { EmbedExtractor.extract(item.text).isNotEmpty() }
+                },
+            ) {
+                MessageEmbeds(item.messageId, item.text, Modifier.padding(top = 4.dp))
+                val pressed = LocalPressedTarget.current
+                item.attachments.forEach { attachment ->
+                    // In a message row a touch press records the attachment, which the long-press sheet leads with.
+                    val recordPress = pressed?.let { target ->
+                        Modifier.pointerInput(attachment, target) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                target.attachment = attachment
+                            }
                         }
-                    }
-                } ?: Modifier
-                AttachmentView(attachment, onError, Modifier.padding(top = 4.dp).then(recordPress), highlight)
+                    } ?: Modifier
+                    AttachmentView(attachment, onError, Modifier.padding(top = 4.dp).then(recordPress), highlight)
+                }
             }
         }
 

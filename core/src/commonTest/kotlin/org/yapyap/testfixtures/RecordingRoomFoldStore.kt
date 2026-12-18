@@ -1,6 +1,7 @@
 package org.yapyap.testfixtures
 
 import org.yapyap.orchestrator.store.MetadataRepository
+import org.yapyap.orchestrator.store.PairRelation
 import org.yapyap.orchestrator.store.RoomFoldCommit
 import org.yapyap.orchestrator.store.RoomFoldStore
 import org.yapyap.orchestrator.store.RoomMember
@@ -32,6 +33,9 @@ internal class RecordingRoomFoldStore(
     private val metadata: MetadataRepository,
     private val messages: FakeMessageRepository,
 ) : RoomFoldStore {
+    /** The committed `room_relations` rows: a DM's relation, absent for every other room. */
+    val relations = mutableMapOf<RoomId, PairRelation>()
+
     override suspend fun commit(commit: RoomFoldCommit) {
         rooms.commitFold(
             commit.roomId,
@@ -42,6 +46,8 @@ internal class RecordingRoomFoldStore(
             commit.members,
             commit.boundaries,
         )
+        val relation = commit.relation
+        if (relation == null) relations.remove(commit.roomId) else relations[commit.roomId] = relation
         commit.space?.let { space ->
             spaces.replaceCatalog(space.spaceId, space.catalog)
             for (replacement in space.metadata) {

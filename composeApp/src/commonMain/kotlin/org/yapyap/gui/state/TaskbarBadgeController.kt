@@ -10,10 +10,10 @@ import org.yapyap.gui.session.TaskbarBadgeState
 
 /**
  * The badge for the unified room list: rooms with a mention win (count of them), otherwise any unread room shows a
- * dot. Muted and hidden rooms are ignored, matching the notifier, which stays silent for them.
+ * dot. Muted and hidden rooms and rooms off the Main list are ignored, matching the notifier, which stays silent for them.
  */
 fun taskbarBadgeFor(items: List<RoomListItem>): TaskbarBadgeState {
-    val audible = items.filterNot { it.hidden || it.muted }
+    val audible = items.filter { it.placement == RoomPlacement.MAIN && !it.hidden && !it.muted }
     val mentioned = audible.count { it.mentionDot }
     return when {
         mentioned > 0 -> TaskbarBadgeState.Count(mentioned)

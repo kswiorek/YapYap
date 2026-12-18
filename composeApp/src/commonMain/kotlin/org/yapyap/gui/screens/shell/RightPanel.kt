@@ -32,12 +32,11 @@ import compose.icons.fontawesomeicons.solid.Times
 import compose.icons.fontawesomeicons.solid.UserCog
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.gui.components.ContextMenuItem
 import org.yapyap.gui.components.PanelRow
 import org.yapyap.gui.components.PanelRowDensity
 import org.yapyap.gui.components.StatusDot
 import org.yapyap.gui.components.YapAvatar
-import org.yapyap.gui.components.YapButton
-import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.copy.AccountText
 import org.yapyap.gui.theme.yapColors
@@ -49,6 +48,7 @@ import org.yapyap.orchestrator.runtime.room.RoomMemberView
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
+import org.yapyap.gui.state.isGroupRoom
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.desc_close_panel
 import yapyap.composeapp.generated.resources.desc_copy_room
@@ -56,6 +56,7 @@ import yapyap.composeapp.generated.resources.member_role_admin
 import yapyap.composeapp.generated.resources.member_role_owner
 import yapyap.composeapp.generated.resources.member_you_suffix
 import yapyap.composeapp.generated.resources.room_add_members
+import yapyap.composeapp.generated.resources.refusal_direct_room
 import yapyap.composeapp.generated.resources.room_manage_member
 import yapyap.composeapp.generated.resources.room_members_title
 import yapyap.composeapp.generated.resources.room_offline_count
@@ -79,7 +80,7 @@ fun RightPanel(
     onCopyRoomId: () -> Unit = {},
 ) {
     val colors = yapColors
-    val isGroup = details.isGroup
+    val isGroup = isGroupRoom(details.type)
     // Render policy (docs/room events.md §3): ACTIVE rows render; REMOVED rows
     // are retained by the fold as history and never listed.
     val activeMembers = remember(details) {
@@ -91,7 +92,8 @@ fun RightPanel(
     val isLocalAdmin = localMembership?.role == RoomMemberRole.OWNER ||
             localMembership?.role == RoomMemberRole.ADMIN
     val localActive = localMembership?.status == RoomMemberStatus.ACTIVE
-    val canManage = isLocalAdmin && localActive && !LocalReadOnly.current
+    // A DM's two members are fixed: nothing to add or manage there, the panel says to create a group room instead.
+    val canManage = isGroup && isLocalAdmin && localActive && !LocalReadOnly.current
 
     // Fixed 264 dp pane, flex column: fixed header, weight(1f) list.
     Column(
@@ -108,8 +110,7 @@ fun RightPanel(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            // Solo rooms and DMs can grow into groups: the entry point shows
-            // whenever the local user may manage, not just in the list view.
+            // Solo rooms can grow: the entry point shows whenever the local user may manage, not just in the list view.
             if (canManage) {
                 YapIconButton(
                     FontAwesomeIcons.Solid.Plus,
@@ -154,14 +155,14 @@ fun RightPanel(
                 } ?: selfMember ?: details.members.firstOrNull()
                 val view = otherMember?.let { accounts[it.accountId] }
                 if (view != null) {
-                    ProfileBody(
-                        view = view,
-                        roomRole = otherMember.role,
-                        onManage = if (canManage && otherMember.accountId != localId) {
-                            { onManageMember(otherMember.accountId) }
-                        } else null,
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                    Column(Modifier.fillMaxSize()) {
+                        ProfileBody(view = view, roomRole = otherMember.role, modifier = Modifier.weight(1f))
+                        BasicText(
+                            stringResource(Res.string.refusal_direct_room),
+                            style = yapType.bodyXs.copy(color = colors.textMuted),
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                    }
                 } else BasicText(
                     stringResource(Res.string.room_unknown_user),
                     style = yapType.bodySm.copy(color = colors.textMuted),
@@ -185,6 +186,7 @@ private fun MemberList(
     val (online, offline) = visible.partition {
         accounts[it.accountId]?.availability?.label == AvailabilityLabel.ONLINE
     }
+    val manageLabel = stringResource(Res.string.room_manage_member)
     val sections = listOf(
         MemberSection("online", Res.string.room_online_count, online),
         MemberSection("offline", Res.string.room_offline_count, offline),
@@ -203,6 +205,13 @@ private fun MemberList(
                     onClick = if (canManage && m.accountId != localId) {
                         { onManage(m.accountId) }
                     } else null,
+                    menuExtra = if (canManage && m.accountId != localId) {
+                        listOf(
+                            ContextMenuItem(FontAwesomeIcons.Solid.UserCog, manageLabel) { onManage(m.accountId) },
+                        )
+                    } else {
+                        emptyList()
+                    },
                 )
             }
         }
@@ -232,41 +241,43 @@ fun MemberRow(
     nameColour: Color? = null,
     /** Drawn beside the name. */
     nameBadge: @Composable () -> Unit = {},
+    /** Rows the member's right-click menu ends with, after the account actions. */
+    menuExtra: List<ContextMenuItem> = emptyList(),
 ) {
     val colors = yapColors
     val name = view?.displayName ?: stringResource(Res.string.room_unknown_user)
-    PanelRow(
-        onClick,
-        leading = {
-            Box {
-                YapAvatar(id, name, size = 32.dp)
-                StatusDot(
-                    view?.availability?.label?.let { it == AvailabilityLabel.ONLINE },
-                    Modifier.align(Alignment.BottomEnd).size(10.dp),
+    // A right-click (a long press on touch) opens the account's menu: its actions, then [menuExtra].
+    AccountMenuArea(id, extra = menuExtra) {
+        PanelRow(
+            onClick,
+            leading = {
+                Box {
+                    YapAvatar(id, name, size = 32.dp)
+                    StatusDot(
+                        view?.availability?.label?.let { it == AvailabilityLabel.ONLINE },
+                        Modifier.align(Alignment.BottomEnd).size(10.dp),
+                    )
+                }
+            },
+            density = PanelRowDensity.Compact,
+            trailing = { role?.let { RoleChip(it) } },
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                BasicText(
+                    if (isLocal) stringResource(Res.string.member_you_suffix, name) else name,
+                    style = yapType.bodySmMedium.copy(color = nameColour ?: colors.textDefault),
+                    modifier = Modifier.weight(1f, fill = false),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                nameBadge()
+            }
+            view?.let {
+                BasicText(
+                    AccountText.availability(it.availability.label),
+                    style = yapType.bodyXs.copy(color = colors.textMuted),
                 )
             }
-        },
-        // Desktop right-click opens the same sheet;
-        // touch/long-press users get it via the left-click path.
-        modifier = if (onClick != null) Modifier.secondaryClick(onClick) else Modifier,
-        density = PanelRowDensity.Compact,
-        trailing = { role?.let { RoleChip(it) } },
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            BasicText(
-                if (isLocal) stringResource(Res.string.member_you_suffix, name) else name,
-                style = yapType.bodySmMedium.copy(color = nameColour ?: colors.textDefault),
-                modifier = Modifier.weight(1f, fill = false),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            nameBadge()
-        }
-        view?.let {
-            BasicText(
-                AccountText.availability(it.availability.label),
-                style = yapType.bodyXs.copy(color = colors.textMuted),
-            )
         }
     }
 }
@@ -292,24 +303,12 @@ fun ProfileBody(
     view: AccountView,
     roomRole: RoomMemberRole?,
     modifier: Modifier = Modifier,
-    onManage: (() -> Unit)? = null,
 ) {
     LazyColumn(modifier.fillMaxSize()) {
         item {
             ProfileHeader(view, ringColor = yapColors.bgApp)
             // Room membership only — the global network role is not shown here.
             ProfileDetails(view, Modifier.padding(top = 8.dp)) { if (roomRole != null) RoleChip(roomRole) }
-            // Admins manage a DM peer from the profile — the list view (with the
-            // same sheet) only exists for groups.
-            if (onManage != null) {
-                YapButton(
-                    stringResource(Res.string.room_manage_member),
-                    onClick = onManage,
-                    variant = YapButtonVariant.Secondary,
-                    modifier = Modifier.padding(start = 12.dp, top = 12.dp),
-                    icon = FontAwesomeIcons.Solid.UserCog,
-                )
-            }
         }
     }
 }

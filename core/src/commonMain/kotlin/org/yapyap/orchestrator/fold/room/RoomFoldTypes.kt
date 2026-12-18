@@ -1,5 +1,6 @@
 package org.yapyap.orchestrator.fold.room
 
+import org.yapyap.orchestrator.store.PairRelation
 import org.yapyap.orchestrator.store.RoomSettings
 import org.yapyap.protocol.AccessBit
 import org.yapyap.protocol.AccountId
@@ -11,6 +12,7 @@ import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.envelopes.MediaRef
 import org.yapyap.protocol.envelopes.RoomEventPayload
+import kotlin.time.Instant
 
 /** One fold input node. Null [event] rows (content messages) ride the order as no-ops:
  * they are needed for ancestry closures and canonical positions but never exercise
@@ -18,6 +20,8 @@ import org.yapyap.protocol.envelopes.RoomEventPayload
 internal data class RoomFoldNode(
     val id: MessageId,
     val authorAccountId: AccountId,
+    /** The author's signed time; a DM's relation records when a request was sent and declined (§4.4). */
+    val createdAt: Instant,
     val event: RoomEventPayload?,
     /** The node is a `Pin`; the fold judges its validity by the author's `PIN` bit. Such nodes carry a null [event]. */
     val pin: Boolean,
@@ -103,6 +107,8 @@ internal data class RoomFoldOutput(
     val boundaries: Map<Pair<AccountId, AccessBit>, MessageId>,
     /** Non-null only for `SPACE_CONTROL` rooms. */
     val space: SpaceState?,
+    /** Non-null only for `DIRECT` rooms: the pair's base relation (docs/friends/friends.md §4.2). */
+    val relation: PairRelation?,
 )
 
 /**
@@ -153,6 +159,23 @@ internal sealed interface AccessKey {
 
     /** A room's archive intent in a control room; not archived grants. */
     data class SpaceRoomNotArchived(val roomId: RoomId) : AccessKey {
+        override val initialGrant: Boolean get() = true
+    }
+
+    /**
+     * A `DIRECT` room's base relation (docs/friends/friends.md §4.2). `FRIEND` is its only widening; every other
+     * relation event that changes it narrows, so a request or accept concurrent with a withdraw, decline, removal or
+     * block is void. Fixed direction, no grant history.
+     */
+    data object Relation : AccessKey {
+        override val initialGrant: Boolean get() = false
+    }
+
+    /**
+     * One account's block in a `DIRECT` room; not blocked grants. A block narrows, an unblock widens. Its history says
+     * whether a none was written while its author's block was on, in the author's own view (its ancestry).
+     */
+    data class Block(val accountId: AccountId) : AccessKey {
         override val initialGrant: Boolean get() = true
     }
 }

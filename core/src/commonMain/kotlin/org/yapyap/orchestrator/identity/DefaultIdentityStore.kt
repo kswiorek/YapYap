@@ -589,6 +589,11 @@ internal class DefaultIdentityStore(
             database.identityQueries.selectActiveDeviceIds().executeAsList()
         }
 
+    override suspend fun getAllAccountIds(): Set<AccountId> =
+        withContext(dbDispatcher) {
+            database.identityQueries.selectAllAccountIds().executeAsList().toSet()
+        }
+
     override suspend fun getAllAccounts(): List<Account> =
         withContext(dbDispatcher) {
             database.transactionWithResult {

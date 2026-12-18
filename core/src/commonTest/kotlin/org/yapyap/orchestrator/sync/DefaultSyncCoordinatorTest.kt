@@ -14,6 +14,7 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
+import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SyncId
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.routing.message.FakeInboundMessagePipeline
@@ -26,6 +27,7 @@ import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.hours
 import kotlin.uuid.Uuid
 
 class DefaultSyncCoordinatorTest {
@@ -625,6 +627,44 @@ class DefaultSyncCoordinatorTest {
         coordinator.requestFrontierSync(roomId, emptyList(), remoteAccount)
 
         assertEquals(listOf(remoteAccount to (removal as DagPayload)), router.sent, "once per backoff window")
+    }
+
+    @Test
+    fun requestFrontierSync_fromBlockedAccountOfADirectRoom_rePushesNothing() = runTest {
+        val coordinator = buildCoordinator()
+        roomRepo.ensureRoomExists(roomId, RoomType.DIRECT, "")
+        val block = textMsg(roomId, prevIds = emptyList(), sender = localAccount)
+        messageRepo.insert(
+            block,
+            isOrphaned = false,
+            ancestryComplete = true,
+            verificationState = VerificationState.VERIFIED
+        )
+        roomRepo.upsertMember(roomId, remoteAccount, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, block.messageId)
+
+        coordinator.requestFrontierSync(roomId, emptyList(), remoteAccount)
+        clock.advanceBy(1.hours)
+        coordinator.requestFrontierSync(roomId, emptyList(), remoteAccount)
+
+        assertTrue(router.sent.isEmpty())
+    }
+
+    @Test
+    fun requestFrontierSync_fromRemovedSenderOfATextRoom_stillRePushesTheRemovalNode() = runTest {
+        val coordinator = buildCoordinator()
+        roomRepo.ensureRoomExists(roomId, RoomType.TEXT_CHANNEL, "general")
+        val removal = textMsg(roomId, prevIds = emptyList(), sender = localAccount)
+        messageRepo.insert(
+            removal,
+            isOrphaned = false,
+            ancestryComplete = true,
+            verificationState = VerificationState.VERIFIED
+        )
+        roomRepo.upsertMember(roomId, remoteAccount, RoomMemberRole.MEMBER, RoomMemberStatus.REMOVED, removal.messageId)
+
+        coordinator.requestFrontierSync(roomId, emptyList(), remoteAccount)
+
+        assertEquals(listOf(remoteAccount to (removal as DagPayload)), router.sent)
     }
 
     @Test

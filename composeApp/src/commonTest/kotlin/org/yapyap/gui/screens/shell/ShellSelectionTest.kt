@@ -1,6 +1,7 @@
 package org.yapyap.gui.screens.shell
 
 import org.yapyap.gui.state.RoomListItem
+import org.yapyap.gui.state.RoomPlacement
 import org.yapyap.gui.state.SpaceListItem
 import org.yapyap.gui.state.SpaceMetadataKeys
 import org.yapyap.orchestrator.runtime.room.RoomDetails
@@ -42,7 +43,11 @@ class ShellSelectionTest {
                 archived = false,
                 members = emptyList(),
                 accessBits = setOf(AccessBit.READ),
-                hasNewerContent = false
+                hasNewerContent = false,
+                directAccount = null,
+                ownContent = false,
+                othersContent = false,
+                ownStart = false,
             ),
             preview = null,
             pinned = false,
@@ -51,6 +56,7 @@ class ShellSelectionTest {
             unread = unread,
             mentionDot = mention,
             title = "r",
+            placement = RoomPlacement.MAIN,
         )
 
     private fun spaceRoom(

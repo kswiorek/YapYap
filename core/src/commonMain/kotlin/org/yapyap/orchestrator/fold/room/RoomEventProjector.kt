@@ -20,6 +20,7 @@ import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.DagEngine
+import org.yapyap.orchestrator.dag.DirectRooms
 import org.yapyap.orchestrator.dag.MessageAuthorization
 import org.yapyap.orchestrator.dag.MessageDraft
 import org.yapyap.orchestrator.dag.RoomCreatedDraft
@@ -61,6 +62,7 @@ import org.yapyap.protocol.envelopes.MediaEntry
 import org.yapyap.protocol.envelopes.MediaRef
 import org.yapyap.protocol.envelopes.MetadataBounds
 import org.yapyap.protocol.envelopes.MetadataEntry
+import org.yapyap.protocol.envelopes.RelationValue
 import org.yapyap.protocol.envelopes.RoomEventPayload
 import org.yapyap.protocol.envelopes.SettingEntry
 import org.yapyap.routing.router.MessageCarrier
@@ -120,6 +122,9 @@ internal sealed interface RoomStateChange {
     data class SpaceChanged(val spaceId: SpaceId) : RoomStateChange {
         override val roomId: RoomId get() = spaceId.roomId
     }
+
+    /** A `DIRECT` room's relation changed against the last commit (docs/friends/friends.md §4.2). */
+    data class RelationChanged(override val roomId: RoomId) : RoomStateChange
 }
 
 /**
@@ -232,6 +237,21 @@ internal interface RoomEventProjector {
      * events — append, fold (which judges it and writes its `authorization`), broadcast.
      */
     suspend fun publishPin(roomId: RoomId, target: MessageId, op: MarkOp): MessageId
+
+    /**
+     * Writes the local account's [value] in the DM [roomId] (docs/friends/friends.md §4.2), after [ensureDirectRoom].
+     * The broadcast reads the folded `ACTIVE` members, so a block reaches only the author's own devices: the blocked
+     * account never learns of it.
+     */
+    suspend fun publishRelation(roomId: RoomId, value: RelationValue): MessageId
+
+    /**
+     * Readies the DM [roomId] for a write by the local account (docs/friends/friends.md §3.3): when this device holds
+     * no `DIRECT` genesis for it, mints one, folds it and sends it to both accounts, so the write that follows lands
+     * on a folded room and reaches the other account. Nothing for a room that is not a DM of the local account.
+     * Throws `DagException.LocalDeviceUnconfirmed` while this device is provisional.
+     */
+    suspend fun ensureDirectRoom(roomId: RoomId)
 }
 
 internal class DefaultRoomEventProjector(
@@ -247,6 +267,7 @@ internal class DefaultRoomEventProjector(
     private val messageCarrier: MessageCarrier,
     private val mediaPush: MediaPush,
     private val config: StateFlow<OrchestratorConfig>,
+    private val directRooms: DirectRooms,
 ) : RoomEventProjector {
 
     private val changeStream = MutableSharedFlow<RoomStateChange>(extraBufferCapacity = 64)
@@ -495,6 +516,20 @@ internal class DefaultRoomEventProjector(
     override suspend fun publishPin(roomId: RoomId, target: MessageId, op: MarkOp): MessageId =
         publishNode(roomId, MessageDraft.Pin(target, op), "Pin", mapOf("target" to target, "op" to op))
 
+    override suspend fun publishRelation(roomId: RoomId, value: RelationValue): MessageId {
+        ensureDirectRoom(roomId)
+        return publishEvent(roomId, RoomEventPayload.RelationSet(value), mapOf("value" to value))
+    }
+
+    override suspend fun ensureDirectRoom(roomId: RoomId) {
+        val pair = directRooms.pairOf(roomId) ?: return
+        val local = localIdentity.getLocalAccountId()
+        if (local !in pair) return
+        val genesis = dagEngine.ensureDirectGenesis(pair.other(local)) ?: return
+        foldAndCommit(roomId, "publish")
+        broadcast(roomId, listOf(genesis))
+    }
+
     private suspend fun publishEvent(
         roomId: RoomId,
         event: RoomEventPayload,
@@ -614,6 +649,7 @@ internal class DefaultRoomEventProjector(
             id = payload.messageId,
             // Trusted via §2: the engine binding-checks device↔account before VERIFIED.
             authorAccountId = payload.senderAccountId,
+            createdAt = payload.createdAt,
             event = event,
             pin = payload is DagPayload.Pin,
         )
@@ -622,7 +658,9 @@ internal class DefaultRoomEventProjector(
     /**
      * Genesis: the unique `VERIFIED` empty-`prevIds` `RoomCreated` node. Self-certifying
      * `roomId`s admit exactly one per room (the engine REJECTs forged shapes), so this
-     * is a lookup, not a competition — first in canonical order wins defensively.
+     * is a lookup, not a competition — first in canonical order wins defensively. A DM may
+     * hold several (each account can mint one, docs/friends/friends.md §3.3); they differ
+     * in their author and id, which leave the members and the relation alike.
      */
     private fun resolveGenesis(order: List<MessageId>, byId: Map<MessageId, StoredMessage>): RoomGenesisInfo? {
         for (id in order) {
@@ -696,6 +734,7 @@ internal class DefaultRoomEventProjector(
                     )
                 },
                 boundaries = output.boundaries,
+                relation = output.relation,
                 space = output.space?.let { spaceCommit(roomId, it, prev?.space) },
                 pinVerdicts = pinVerdicts,
             ),
@@ -717,6 +756,7 @@ internal class DefaultRoomEventProjector(
             if (output.space != null && controlStateChanged(prev, committedOutput)) {
                 changes.add(RoomStateChange.SpaceChanged(SpaceId(roomId)))
             }
+            if (prev.relation != output.relation) changes.add(RoomStateChange.RelationChanged(roomId))
         }
         if (pinVerdicts.isNotEmpty()) changes.add(RoomStateChange.AuthorizationChanged(roomId))
         mapMutex.withLock { lastCommits[roomId] = committedOutput }

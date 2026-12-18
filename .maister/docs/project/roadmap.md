@@ -10,6 +10,9 @@
     - DAG-based room history, global + room folds, sponsor-QR onboarding/recovery, pull-based sync
     - SQLCipher-encrypted persistence with keyring-held master key; typed key hierarchy
     - Compose Multiplatform desktop GUI (chat, setup, settings, room creation, quick switcher)
+    - Friends and DMs (Dec 2026, `docs/friends/friends.md`): one pair-derived `DIRECT` room per account pair, friend
+      requests (the GUI holds a declined account's next request back for 30 days), silent blocks, room placement into Main / Message requests / Blocked; the
+      synced self room for private settings is future work
     - Architecture enforcement via governance tests (`ArchitectureTest`, `PublicApiSurfaceTest`, `GuiApiBoundaryTest`)
 - **Recent Updates** (Nov 2026): envelope redesign — single signed `BinaryEnvelope` for all 5 packet families
   (`docs/envelope-redesign.md`); file-transfer redesign implemented; both file sides reviewed and cleaned up

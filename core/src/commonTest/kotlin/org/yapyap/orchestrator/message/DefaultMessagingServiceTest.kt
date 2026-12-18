@@ -85,6 +85,7 @@ import org.yapyap.testfixtures.FakeLocalConfirmation
 import org.yapyap.testfixtures.FakeMessageRepository
 import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.InMemoryMessageDeliveryRepository
+import org.yapyap.testfixtures.NoDirectRooms
 import org.yapyap.testfixtures.NoopMessageCarrier
 import org.yapyap.testfixtures.NoopRoomEventProjector
 import org.yapyap.testfixtures.epochSeconds
@@ -137,6 +138,7 @@ class DefaultMessagingServiceTest {
             messageRepository = messageRepo,
             causalHoldRepository = causalHoldRepo,
             roomRepository = roomMembershipRepo,
+            directRooms = NoDirectRooms,
             identityReader = FakeLocalConfirmation(),
             localIdentity = identityResolver,
             clock = clock,

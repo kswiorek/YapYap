@@ -30,6 +30,7 @@ class DatabaseInitializerJvmTest {
     @Test
     fun initialize_storeBeforeMetadataTables_migratesThemIn() {
         initializer.initialize(driver)
+        revertRelationSchema()
         revertSpaceSchema()
         dropMarkSchema()
         exec("DROP TABLE media_refs")
@@ -47,6 +48,7 @@ class DatabaseInitializerJvmTest {
     @Test
     fun initialize_storeBeforeMarks_migratesColumnsAndTableIn() {
         initializer.initialize(driver)
+        revertRelationSchema()
         revertSpaceSchema()
         dropMarkSchema()
         exec("PRAGMA user_version = 3")
@@ -104,6 +106,7 @@ class DatabaseInitializerJvmTest {
     @Test
     fun initialize_storeBeforeScopedMetadata_keepsRowsAndAllowsOneSubjectPerScope() {
         initializer.initialize(driver)
+        revertRelationSchema()
         revertScopedMetadata()
         exec("INSERT INTO metadata_entries VALUES ('ROOM', 'r1', 'c1', 'name', 'one')")
         exec("INSERT INTO media_refs VALUES ('ROOM', 'r1', 'c1', 'avatar', 'f1', 'image/png', 10, NULL, NULL)")
@@ -127,10 +130,31 @@ class DatabaseInitializerJvmTest {
     }
 
     @Test
+    fun initialize_storeBeforeRelations_addsRelationTable() {
+        initializer.initialize(driver)
+        revertRelationSchema()
+        exec("INSERT INTO rooms (room_id, type, name) VALUES ('dm', 'DIRECT', '')")
+        exec("PRAGMA user_version = 7")
+
+        assertFalse(initializer.initialize(driver))
+
+        assertEquals(YapYapDatabase.Schema.version, longPragma("user_version"))
+        assertEquals(1L, longPragma("foreign_keys"))
+        assertTrue(tableExists("room_relations"))
+        exec("INSERT INTO room_relations (room_id, state) VALUES ('dm', 'NONE')")
+        assertEquals(0L, count("SELECT count(*) FROM pragma_foreign_key_check"))
+    }
+
+    @Test
     fun initialize_currentStore_leavesItAsIs() {
         initializer.initialize(driver)
         assertFalse(initializer.initialize(driver))
         assertEquals(YapYapDatabase.Schema.version, longPragma("user_version"))
+    }
+
+    /** Undoes migration 7 on a current store: the DM relation table goes. */
+    private fun revertRelationSchema() {
+        exec("DROP TABLE room_relations")
     }
 
     /** Undoes migrations 4 and 5 on a current store: the space tables go, the legacy `spaces` table comes back. */

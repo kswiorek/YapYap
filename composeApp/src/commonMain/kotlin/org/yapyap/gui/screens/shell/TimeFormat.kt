@@ -1,10 +1,13 @@
 package org.yapyap.gui.screens.shell
 
+import androidx.compose.runtime.Composable
 import kotlinx.datetime.Month
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.stringResource
 import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.chat_date
 import yapyap.composeapp.generated.resources.month_april
 import yapyap.composeapp.generated.resources.month_august
 import yapyap.composeapp.generated.resources.month_december
@@ -48,4 +51,11 @@ fun monthRes(m: Month): StringResource = when (m) {
     Month.OCTOBER -> Res.string.month_october
     Month.NOVEMBER -> Res.string.month_november
     Month.DECEMBER -> Res.string.month_december
+}
+
+/** "18 March 2027": the calendar date of [at], localized via resources. */
+@Composable
+fun dateText(at: Instant): String {
+    val local = at.toLocalDateTime(TimeZone.currentSystemDefault())
+    return stringResource(Res.string.chat_date, local.day, stringResource(monthRes(local.month)), local.year)
 }

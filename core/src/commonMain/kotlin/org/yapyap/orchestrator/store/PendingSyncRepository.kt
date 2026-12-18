@@ -122,7 +122,7 @@ internal class DefaultPendingSyncRepository(
             if (database.messageQueries.selectMessageById(row.target_message_id).executeAsOneOrNull() != null) {
                 return@withContext null // Target already present — stale row.
             }
-            val knownIds = database.messageQueries.selectRoomFrontier(row.room_id)
+            val knownIds = database.messageQueries.selectRoomFrontier(null, row.room_id)
                 .executeAsList().map { it.message_id }.take(MAX_WIRE_ID_LIST)
             SyncPayload.Request(
                 roomId = row.room_id,

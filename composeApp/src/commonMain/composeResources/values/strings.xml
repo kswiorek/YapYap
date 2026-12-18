@@ -322,9 +322,6 @@
     <!-- Misc toasts resolved in composition -->
     <string name="toast_room_copied">Room ID copied.</string>
     <!-- Stubs / misc -->
-    <string name="stub_friends_title">Friends</string>
-    <string name="stub_friends_headline">Friends are coming soon</string>
-    <string name="stub_friends_body">You'll be able to add people you know and see who's around.</string>
     <string name="typed_confirm_hint">Type "%1$s" to confirm</string>
     <string name="toast_invite_copied">Invite code copied.</string>
     <string name="toast_key_copied">Recovery key copied.</string>

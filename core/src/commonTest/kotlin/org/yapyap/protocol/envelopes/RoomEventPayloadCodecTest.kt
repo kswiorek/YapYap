@@ -62,7 +62,8 @@ class RoomEventPayloadCodecTest {
         RoomEventPayload.RoleAssign(AccountId("a"), RoleId(Uuid.random())),
         RoomEventPayload.RoleUnassign(AccountId("a"), RoleId(Uuid.random())),
         RoomEventPayload.RoleDeleted(RoleId(Uuid.random())),
-    )
+        RoomEventPayload.RoomCreated(listOf(AccountId("a"), AccountId("b")), "", RoomType.DIRECT, null),
+    ) + RelationValue.entries.filter { it != RelationValue.UNSUPPORTED }.map { RoomEventPayload.RelationSet(it) }
 
     private val withCause: List<RoomEventPayload> = listOf(
         RoomEventPayload.MemberAdd(AccountId("a"), cause),
@@ -104,6 +105,7 @@ class RoomEventPayloadCodecTest {
         is RoomEventPayload.RoleAssign -> unknownExtensions
         is RoomEventPayload.RoleUnassign -> unknownExtensions
         is RoomEventPayload.RoleDeleted -> unknownExtensions
+        is RoomEventPayload.RelationSet -> unknownExtensions
         is RoomEventPayload.Unknown -> error("not a known kind")
     }
 
@@ -111,6 +113,27 @@ class RoomEventPayloadCodecTest {
         val bytes = RoomEventPayload.RoomCreated(emptyList(), "room", RoomType.TEXT_CHANNEL, null).encode()
         // the room type is followed only by the absent-spaceId flag
         return bytes.copyOf().also { it[it.size - 2] = type }
+    }
+
+    @Test
+    fun decode_relationSetWithUnknownValue_readsAsUnsupported() {
+        val bytes = byteArrayOf(22, 0x7F)
+
+        val decoded = RoomEventPayload.decode(bytes)
+
+        assertEquals(RoomEventPayload.RelationSet(RelationValue.UNSUPPORTED), decoded)
+    }
+
+    @Test
+    fun decode_relationSetWithNegativeValueByte_readsAsUnsupported() {
+        val decoded = RoomEventPayload.decode(byteArrayOf(22, -1))
+
+        assertEquals(RoomEventPayload.RelationSet(RelationValue.UNSUPPORTED), decoded)
+    }
+
+    @Test
+    fun encode_relationSetUnsupported_throws() {
+        assertFailsWith<IllegalArgumentException> { RoomEventPayload.RelationSet(RelationValue.UNSUPPORTED).encode() }
     }
 
     @Test
@@ -172,7 +195,7 @@ class RoomEventPayloadCodecTest {
 
     @Test
     fun roomCreatedDecode_unknownRoomTypeByte_yieldsUnsupported() {
-        listOf<Byte>(0x40, 3).forEach { type ->
+        listOf<Byte>(0x40, 5).forEach { type ->
             val decoded = RoomEventPayload.RoomCreated.decode(roomCreatedWithTypeByte(type))
 
             assertEquals(RoomType.UNSUPPORTED, decoded.roomType, "type $type")

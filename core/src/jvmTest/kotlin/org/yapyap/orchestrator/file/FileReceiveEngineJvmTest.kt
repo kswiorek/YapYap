@@ -11,7 +11,6 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.IOException
 import kotlinx.io.files.Path
-import kotlinx.io.files.SystemTemporaryDirectory
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.file.io.AppendHandle
@@ -29,9 +28,11 @@ import org.yapyap.routing.file.port.FileIngestResult
 import org.yapyap.routing.file.port.FileOfferVerdict
 import org.yapyap.routing.file.port.FileRefusalReason
 import org.yapyap.testfixtures.FakeClock
+import org.yapyap.testfixtures.TempDirs
 import org.yapyap.testfixtures.TestFileIds
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.testfixtures.importHeld
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -44,7 +45,6 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
-import kotlin.uuid.Uuid
 
 /** The receives the engine ended, as routing would collect them. */
 private class RecordedEnds {
@@ -166,6 +166,11 @@ private class CrashingReceiveStore(
 }
 
 class FileReceiveEngineJvmTest {
+    private val tempDirs = TempDirs()
+
+    @AfterTest
+    fun deleteTempDirs() = tempDirs.deleteAll()
+
     private val crypto = DefaultCryptoProvider()
 
     private data class Harness(
@@ -195,11 +200,7 @@ class FileReceiveEngineJvmTest {
     ): Harness {
         val b = backend ?: run {
             val db = openMemoryDatabase().database
-            val work = Path(
-                SystemTemporaryDirectory.toString(),
-                "yapyap-recv-${Uuid.random()}",
-            )
-            files.createDirectories(work)
+            val work = tempDirs.create("yapyap-recv")
             val incomingDir = Path(work.toString(), "incoming")
             val storeDir = Path(work.toString(), "store")
             files.createDirectories(incomingDir)

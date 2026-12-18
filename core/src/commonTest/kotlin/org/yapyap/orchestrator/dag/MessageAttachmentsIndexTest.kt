@@ -15,6 +15,7 @@ import org.yapyap.testfixtures.FakeLocalConfirmation
 import org.yapyap.testfixtures.FakeMessageRepository
 import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.FakeSignatureProvider
+import org.yapyap.testfixtures.NoDirectRooms
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -37,6 +38,7 @@ class MessageAttachmentsIndexTest {
             messageRepository = messageRepo,
             causalHoldRepository = FakeCausalHoldRepository(messageRepo),
             roomRepository = roomRepo,
+            directRooms = NoDirectRooms,
             identityReader = FakeLocalConfirmation(),
             localIdentity = FakeIdentityResolver(testAccount, testDeviceId),
             signatureProvider = FakeSignatureProvider(),

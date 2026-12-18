@@ -14,6 +14,8 @@ import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.runtime.message.ThreadSummary
 import org.yapyap.orchestrator.store.AttachmentOrigin
 import org.yapyap.orchestrator.store.CausalHoldRepository
+import org.yapyap.orchestrator.store.DirectRelationWrite
+import org.yapyap.orchestrator.store.DirectStanding
 import org.yapyap.orchestrator.store.Gap
 import org.yapyap.orchestrator.store.MessageCursor
 import org.yapyap.orchestrator.store.MessageDeliveryRepository
@@ -21,7 +23,9 @@ import org.yapyap.orchestrator.store.MessageMark
 import org.yapyap.orchestrator.store.MessageProjection
 import org.yapyap.orchestrator.store.MessageRepository
 import org.yapyap.orchestrator.store.MessageSearchQuery
+import org.yapyap.orchestrator.store.PairRelation
 import org.yapyap.orchestrator.store.Room
+import org.yapyap.orchestrator.store.RoomContentFlags
 import org.yapyap.orchestrator.store.RoomMember
 import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.orchestrator.store.RoomSettings
@@ -140,11 +144,28 @@ internal class FakeMessageRepository : MessageRepository {
 
     override suspend fun findById(messageId: MessageId): StoredMessage? = byId[messageId]
 
-    override suspend fun findRoomFrontier(roomId: RoomId): List<StoredMessage> {
+    override suspend fun findRoomFrontier(roomId: RoomId, excluding: MessageId?): List<StoredMessage> =
+        frontierWithout(roomId, excluding?.let { findDescendantsOrSelf(it) }.orEmpty())
+
+    override suspend fun findDescendantsOrSelf(messageId: MessageId): Set<MessageId> {
+        if (messageId !in byId) return emptySet()
+        val found = linkedSetOf(messageId)
+        var grew = true
+        while (grew) {
+            grew = false
+            for ((child, parents) in parentIds) {
+                if (child !in found && parents.any { it in found }) grew = found.add(child) || grew
+            }
+        }
+        return found
+    }
+
+    private fun frontierWithout(roomId: RoomId, excluded: Set<MessageId>): List<StoredMessage> {
         // Mirror selectRoomFrontier: VERIFIED-chainable messages no VERIFIED-chainable
         // message references as a parent. PENDING tips are never advertised nor built on.
         val chainable = byId.values.filter {
-            it.payload.roomId == roomId && it.ancestryComplete && it.verificationState == VerificationState.VERIFIED
+            it.payload.roomId == roomId && it.ancestryComplete && it.verificationState == VerificationState.VERIFIED &&
+                it.payload.messageId !in excluded
         }
         val referenced = chainable
             .flatMap { child -> parentIds[child.payload.messageId].orEmpty() }
@@ -370,6 +391,11 @@ internal class FakeMessageRepository : MessageRepository {
     override suspend fun hasMessages(roomId: RoomId): Boolean =
         byId.values.any { it.payload.roomId == roomId }
 
+    override suspend fun hasVerifiedGenesis(roomId: RoomId): Boolean = byId.values.any {
+        it.payload.roomId == roomId && it.payload is DagPayload.RoomEvent && it.payload.prevIds.isEmpty() &&
+                it.verificationState == VerificationState.VERIFIED
+    }
+
     override suspend fun findFoldableInRoom(roomId: RoomId): List<StoredMessage> =
         // Mirror selectFoldableInRoom: VERIFIED ∧ stored flag, all payload types.
         byId.values.filter {
@@ -477,8 +503,28 @@ internal class FakeMessageRepository : MessageRepository {
             .filter { it.verificationState == VerificationState.UNSUPPORTED && it.payload.roomId != RoomId.GLOBAL }
             .toList()
 
-    override suspend fun hasUnsupported(roomId: RoomId): Boolean =
-        byId.values.any { it.payload.roomId == roomId && it.verificationState == VerificationState.UNSUPPORTED }
+    /** The DMs' `RelationSet` writes the friend service reads, set by the test. */
+    val relationWriteRows = mutableListOf<DirectRelationWrite>()
+
+    override suspend fun relationWrites(local: AccountId, roomId: RoomId?): List<DirectRelationWrite> =
+        relationWriteRows.filter { roomId == null || it.roomId == roomId }
+
+    override suspend fun contentFlags(local: AccountId, roomId: RoomId?): Map<RoomId, RoomContentFlags> =
+        byId.values.filter { it.payload.roomId != RoomId.GLOBAL && (roomId == null || it.payload.roomId == roomId) }
+            .groupBy { it.payload.roomId }
+            .mapValues { (_, rows) ->
+                val verified = rows.filter { it.verificationState == VerificationState.VERIFIED }
+                val content = verified.filter { it.payload is DagPayload.Text || it.payload is DagPayload.Call }
+                RoomContentFlags(
+                    ownContent = content.any { it.payload.senderAccountId == local },
+                    othersContent = content.any { it.payload.senderAccountId != local },
+                    ownStart = verified.any {
+                        it.payload is DagPayload.RoomEvent && it.payload.prevIds.isEmpty() &&
+                                it.payload.senderAccountId == local
+                    },
+                    hasUnsupported = rows.any { it.verificationState == VerificationState.UNSUPPORTED },
+                )
+            }
 }
 
 /**
@@ -538,8 +584,10 @@ internal class FakeRoomRepository(
     }
 
     override suspend fun roomsOfAccount(accountId: AccountId): List<RoomId> =
-        cells.filter { (key, cell) -> key.second == accountId && cell.status == RoomMemberStatus.ACTIVE }
-            .map { it.key.first }
+        cells.filter { (key, cell) ->
+            key.second == accountId && (cell.status == RoomMemberStatus.ACTIVE ||
+                (cell.status == RoomMemberStatus.REMOVED && roomCells[key.first]?.type == RoomType.DIRECT))
+        }.map { it.key.first }
 
     override suspend fun ensureRoomExists(roomId: RoomId, type: RoomType, name: String) {
         roomsFound.add(roomId)
@@ -569,6 +617,21 @@ internal class FakeRoomRepository(
         (cells.keys.map { it.first } + roomsFound).filter { it != RoomId.GLOBAL }.toSet().toList()
 
     override suspend fun allChatRooms(): List<Room> = allChatRoomIds().mapNotNull { roomCells[it] }
+
+    /** The relation of each DM, as the fold would commit it; a DM absent here stands at [PairRelation.NONE]. */
+    val relations: MutableMap<RoomId, PairRelation> = mutableMapOf()
+
+    override suspend fun directStandings(local: AccountId): List<DirectStanding> =
+        roomCells.values.filter { it.type == RoomType.DIRECT && cells[it.roomId to local] != null }.mapNotNull { room ->
+            val other = cells.entries.firstOrNull { it.key.first == room.roomId && it.key.second != local }
+                ?: return@mapNotNull null
+            DirectStanding(
+                room.roomId,
+                other.key.second,
+                other.value.status == RoomMemberStatus.REMOVED,
+                relations[room.roomId] ?: PairRelation.NONE,
+            )
+        }
 
     override suspend fun roomOf(roomId: RoomId): Room? = roomCells[roomId]
 

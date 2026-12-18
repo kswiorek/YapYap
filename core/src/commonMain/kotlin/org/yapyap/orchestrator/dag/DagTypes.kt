@@ -76,6 +76,22 @@ internal sealed interface MessageDraft {
     data class Pin(val target: MessageId, val op: MarkOp) : MessageDraft
 }
 
+/** The two accounts of a `DIRECT` room (docs/friends/friends.md §3.1), in no particular order. */
+internal data class DirectPair(val first: AccountId, val second: AccountId) {
+    init {
+        require(first != second) { "a DIRECT room needs two distinct accounts" }
+    }
+
+    operator fun contains(account: AccountId): Boolean = account == first || account == second
+
+    /** The pair's account that is not [account]; [account] must be one of the pair. */
+    fun other(account: AccountId): AccountId = when (account) {
+        first -> second
+        second -> first
+        else -> throw IllegalArgumentException("$account is not in the pair")
+    }
+}
+
 /**
  * Genesis input for [DagEngine.createRoom]. The roomId is derived from the minted
  * genesis messageId, never supplied — mirroring

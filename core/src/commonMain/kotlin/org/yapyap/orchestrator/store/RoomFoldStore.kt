@@ -31,7 +31,7 @@ internal data class SpaceCommit(
 )
 
 /**
- * Everything one room fold writes: the `rooms` row, the members and boundaries ([DefaultRoomRepository.commitFoldNow]), a
+ * Everything one room fold writes: the `rooms` row, the members, boundaries and a DM's relation ([DefaultRoomRepository.commitFoldNow]), a
  * control room's [space] state, and the pin verdicts ([DefaultMessageRepository.updateAuthorizationNow]) as value to ids.
  */
 internal class RoomFoldCommit(
@@ -42,6 +42,8 @@ internal class RoomFoldCommit(
     val settings: RoomSettings,
     val members: Collection<RoomMember>,
     val boundaries: Map<Pair<AccountId, AccessBit>, MessageId>,
+    /** A `DIRECT` room's relation (`room_relations`); null for every other room. */
+    val relation: PairRelation?,
     val space: SpaceCommit?,
     val pinVerdicts: Map<MessageAuthorization, List<MessageId>>,
 )
@@ -74,6 +76,7 @@ internal class DefaultRoomFoldStore(
                     commit.settings,
                     commit.members,
                     commit.boundaries,
+                    commit.relation,
                 )
                 commit.space?.let { space ->
                     spaces.replaceCatalogNow(space.spaceId, space.catalog)

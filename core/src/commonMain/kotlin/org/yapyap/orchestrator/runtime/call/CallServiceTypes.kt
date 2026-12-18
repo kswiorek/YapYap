@@ -101,4 +101,7 @@ public enum class JoinRefusal {
 
     /** The room is not known here, or holds no calls: a space's text channels, and rooms of other types. */
     ROOM_GONE,
+
+    /** This device is not confirmed by the global chain yet, so it cannot write the DM's first node. */
+    NOT_READY,
 }

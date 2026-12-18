@@ -37,6 +37,10 @@ class SpaceRoomTreeTest {
             members = emptyList(),
             accessBits = setOf(AccessBit.READ),
             hasNewerContent = false,
+            directAccount = null,
+            ownContent = false,
+            othersContent = false,
+            ownStart = false,
         ),
         preview = null,
         pinned = false,
@@ -45,6 +49,7 @@ class SpaceRoomTreeTest {
         unread = false,
         mentionDot = false,
         title = "r",
+        placement = RoomPlacement.MAIN,
     )
 
     private fun space(vararg specs: Spec, archived: Boolean = false) = SpaceListItem(

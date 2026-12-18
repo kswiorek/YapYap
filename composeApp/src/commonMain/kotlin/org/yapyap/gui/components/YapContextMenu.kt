@@ -30,18 +30,26 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 
-/** One row of a [YapContextMenu]. A [danger] row is red; a [trailing] chip (such as `Soon`) sits at its end. */
+/**
+ * One row of a [YapContextMenu]. A [danger] row is red; a [trailing] chip (such as `Soon`) sits at its end; a row that
+ * is not [enabled] is dimmed and does nothing.
+ */
 class ContextMenuItem(
     val icon: ImageVector,
     val label: String,
     val danger: Boolean = false,
+    val enabled: Boolean = true,
     val trailing: (@Composable () -> Unit)? = null,
     val onClick: () -> Unit,
 )
@@ -58,11 +66,33 @@ fun YapContextMenu(
     onDismiss: () -> Unit,
     header: (@Composable () -> Unit)? = null,
 ) {
-    Popup(offset = offset, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
+    val position = remember(offset) { CursorMenuPosition(offset) }
+    Popup(position, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
         // A popup is its own layout hierarchy but inherits the selection registrar of a SelectionContainer
         // around its caller (a message group): its labels must not join that selection, or pressing one
         // starts a selection across two hierarchies and Compose throws.
         DisableSelection { MenuItems(items, onDismiss, header) }
+    }
+}
+
+/**
+ * Opens a menu at [offset] from its anchor's top-left, the cursor, the way a desktop does: to its right and below it,
+ * or to its left and above it where the window has no room, rather than shifted away from the cursor.
+ */
+private class CursorMenuPosition(private val offset: IntOffset) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize,
+    ): IntOffset {
+        val at = anchorBounds.topLeft + offset
+        val x = if (at.x + popupContentSize.width <= windowSize.width) at.x else at.x - popupContentSize.width
+        val y = if (at.y + popupContentSize.height <= windowSize.height) at.y else at.y - popupContentSize.height
+        return IntOffset(
+            x.coerceIn(0, maxOf(0, windowSize.width - popupContentSize.width)),
+            y.coerceIn(0, maxOf(0, windowSize.height - popupContentSize.height)),
+        )
     }
 }
 
@@ -100,8 +130,10 @@ private fun MenuDivider() {
 private fun MenuRow(item: ContextMenuItem, onPick: () -> Unit) {
     val colors = yapColors
     val hover = remember { MutableInteractionSource() }
-    val hovered by hover.collectIsHoveredAsState()
+    val pointerOver by hover.collectIsHoveredAsState()
+    val hovered = pointerOver && item.enabled
     val tint = when {
+        !item.enabled -> colors.textMuted
         item.danger && hovered -> Color.White
         item.danger -> colors.danger
         hovered -> colors.textStrong
@@ -117,7 +149,7 @@ private fun MenuRow(item: ContextMenuItem, onPick: () -> Unit) {
             .clip(RoundedCornerShape(YapRadius.sm))
             .background(background)
             .hoverable(hover)
-            .clickable(interactionSource = hover, indication = null, role = Role.Button, onClick = onPick)
+            .clickable(interactionSource = hover, indication = null, enabled = item.enabled, role = Role.Button, onClick = onPick)
             .padding(horizontal = 8.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

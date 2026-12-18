@@ -150,6 +150,12 @@ public enum class RoomType(public val wireValue: Byte) {
     VOICE_CHANNEL(1),
     GLOBAL_CONTROL(2),
 
+    /**
+     * A direct conversation between exactly two accounts (docs/friends/friends.md §3): its id is derived from the pair,
+     * so a pair has one, and its membership is fixed by that id.
+     */
+    DIRECT(3),
+
     /** The control room of a space: its membership, roles and room links; never listed as a chat. */
     SPACE_CONTROL(4),
 

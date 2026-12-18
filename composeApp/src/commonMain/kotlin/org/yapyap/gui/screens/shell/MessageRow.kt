@@ -2,9 +2,6 @@ package org.yapyap.gui.screens.shell
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitLongPressOrCancellation
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -41,7 +38,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -260,7 +256,13 @@ internal fun MessageRow(
             .then(if (surface == MessageSurface.Search) Modifier.clickable { callbacks.onOpen(item) } else Modifier)
             .onSizeChanged { width = it.width }
             .onMessageSecondaryPress { menuAt = IntOffset(it.x.roundToInt(), it.y.roundToInt()) }
-            .then(if (touchInput()) Modifier.onTouchLongPress(pressed) { longPress() } else Modifier),
+            .then(if (touchInput()) Modifier.onTouchLongPress(
+                        pressed,
+                        onDown = {
+                            pressed.url = null
+                            pressed.attachment = null
+                        },
+                    ) { longPress() } else Modifier),
     ) {
         // The text and the attachments record what a touch press lands on, for the long-press sheet.
         CompositionLocalProvider(LocalPressedTarget provides pressed) {
@@ -280,9 +282,11 @@ internal fun MessageRow(
                             if (showHeader) {
                                 val online =
                                     context.availability[item.accountId]?.let { it == AvailabilityLabel.ONLINE }
-                                Box {
-                                    YapAvatar(item.accountId, name, size = 40.dp)
-                                    StatusDot(online, Modifier.align(Alignment.BottomEnd).size(12.dp))
+                                AccountMenuArea(item.accountId) {
+                                    Box {
+                                        YapAvatar(item.accountId, name, size = 40.dp)
+                                        StatusDot(online, Modifier.align(Alignment.BottomEnd).size(12.dp))
+                                    }
                                 }
                             } else if (active) {
                                 HoverTime(item, context.timestamps24h)
@@ -416,21 +420,23 @@ internal fun MessageHeader(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        BasicText(
-            name,
-            style = yapType.bodyMdMedium.copy(
-                color = when {
-                    context.names[accountId] == null -> colors.textMuted
-                    else -> context.nameColours[accountId] ?: colors.textStrong
+        AccountMenuArea(accountId) {
+            BasicText(
+                name,
+                style = yapType.bodyMdMedium.copy(
+                    color = when {
+                        context.names[accountId] == null -> colors.textMuted
+                        else -> context.nameColours[accountId] ?: colors.textStrong
+                    },
+                    textDecoration = if (nameHovered) TextDecoration.Underline else null,
+                ),
+                modifier = Modifier.clickable(interactionSource = nameInteraction, indication = null) {
+                    callbacks.onAuthorClick(accountId)
                 },
-                textDecoration = if (nameHovered) TextDecoration.Underline else null,
-            ),
-            modifier = Modifier.clickable(interactionSource = nameInteraction, indication = null) {
-                callbacks.onAuthorClick(accountId)
-            },
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         BasicText(
             groupStampText(timestamp, context.timestamps24h),
             style = yapType.bodyXs.copy(color = colors.textMuted),
@@ -532,30 +538,6 @@ internal class PressedTarget {
 
 /** The [PressedTarget] of the message row around this content; null outside one. */
 internal val LocalPressedTarget = staticCompositionLocalOf<PressedTarget?> { null }
-
-/**
- * Calls [onLongPress] on a touch long-press anywhere on the message, its links, name and chips included. The press is
- * not consumed, so a tap still reaches them, and a scroll cancels it; once it fires the rest of the gesture is
- * consumed before the children see it, so the one under the finger takes no click on release. [pressed] is
- * cleared as the press begins, before the text under it records its link.
- */
-private fun Modifier.onTouchLongPress(pressed: PressedTarget, onLongPress: () -> Unit): Modifier =
-    pointerInput(pressed) {
-        awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            pressed.url = null
-            pressed.attachment = null
-            // The children see this press first and may consume it (a link, a name): wait it out, so only a later
-            // consumption (a scroll) cancels the long-press.
-            awaitPointerEvent(PointerEventPass.Main)
-            if (down.type != PointerType.Touch || awaitLongPressOrCancellation(down.id) == null) return@awaitEachGesture
-            onLongPress()
-            do {
-                val event = awaitPointerEvent(PointerEventPass.Initial)
-                event.changes.forEach { it.consume() }
-            } while (event.changes.any { it.pressed })
-        }
-    }
 
 /**
  * Calls [onPress] with the pointer position on a right-click that nothing below consumed. It runs in
