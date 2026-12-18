@@ -27,6 +27,8 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.InlineError
+import org.yapyap.gui.components.LocalWidthClass
+import org.yapyap.gui.components.WidthClass
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.WIDE_DIALOG_WIDTH
@@ -150,7 +152,9 @@ fun SponsorDialog(
                 enabled = !scanning,
                 loading = scanning,
                 variant = YapButtonVariant.Secondary,
-                modifier = Modifier.padding(top = 8.dp),
+                modifier = Modifier.padding(top = 8.dp).then(
+                    if (LocalWidthClass.current == WidthClass.Compact) Modifier.fillMaxWidth() else Modifier,
+                ),
             )
         }
         when (val s = state) {

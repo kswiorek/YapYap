@@ -75,7 +75,11 @@ fun NotificationsPane(session: YapSession) {
         stringResource(Res.string.settings_badges_desc)
     ) { SoonChip() }
     if (backgroundModeChoice()) {
-        SettingsRow(stringResource(Res.string.settings_background), stringResource(Res.string.settings_background_desc)) {
+        SettingsRow(
+            stringResource(Res.string.settings_background),
+            stringResource(Res.string.settings_background_desc),
+            stackOnCompact = true,
+        ) {
             YapChipChoice(
                 options = listOf(
                     stringResource(Res.string.settings_background_always_on) to BackgroundMode.ALWAYS_ON,

@@ -2,7 +2,8 @@ package org.yapyap.gui.screens.setup
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -25,7 +26,9 @@ import compose.icons.fontawesomeicons.solid.ArrowRight
 import compose.icons.fontawesomeicons.solid.Check
 import compose.icons.fontawesomeicons.solid.Copy
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.gui.components.LocalWidthClass
 import org.yapyap.gui.components.ScrimOverlay
+import org.yapyap.gui.components.WidthClass
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapDialogCard
@@ -78,35 +81,69 @@ fun RecoveryKeyModal(
                         .padding(12.dp),
                 )
             }
-            // Wraps on a phone-width screen; the spacer keeps Continue apart from the others on one line.
-            FlowRow(
-                Modifier.fillMaxWidth().padding(top = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                YapButton(
-                    if (ack) stringResource(Res.string.setup_stored_done) else stringResource(Res.string.setup_stored),
-                    onClick = { ack = !ack },
-                    variant = YapButtonVariant.Secondary,
-                    icon = FontAwesomeIcons.Solid.Check,
-                )
-                YapButton(
-                    if (copied) stringResource(Res.string.invite_copied) else stringResource(Res.string.recovery_copy),
-                    onClick = {
-                        copyToClipboard(recoveryKey)
-                        copied = true
-                        onCopied()
-                    },
-                    variant = YapButtonVariant.Secondary,
-                    icon = FontAwesomeIcons.Solid.Copy,
-                )
-                Spacer(Modifier.weight(1f))
-                YapButton(
-                    stringResource(Res.string.common_continue),
-                    onClick = onAcknowledge,
-                    enabled = ack,
-                    icon = FontAwesomeIcons.Solid.ArrowRight,
-                )
+            // On a phone all three actions stack as full-width buttons: aligning two secondary actions and a
+            // wrapped primary action across lines reads as a broken grid. Wide windows keep the single row.
+            if (LocalWidthClass.current == WidthClass.Compact) {
+                Column(
+                    Modifier.fillMaxWidth().padding(top = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    YapButton(
+                        if (ack) stringResource(Res.string.setup_stored_done) else stringResource(Res.string.setup_stored),
+                        onClick = { ack = !ack },
+                        variant = YapButtonVariant.Secondary,
+                        icon = FontAwesomeIcons.Solid.Check,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    YapButton(
+                        if (copied) stringResource(Res.string.invite_copied) else stringResource(Res.string.recovery_copy),
+                        onClick = {
+                            copyToClipboard(recoveryKey)
+                            copied = true
+                            onCopied()
+                        },
+                        variant = YapButtonVariant.Secondary,
+                        icon = FontAwesomeIcons.Solid.Copy,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    YapButton(
+                        stringResource(Res.string.common_continue),
+                        onClick = onAcknowledge,
+                        enabled = ack,
+                        icon = FontAwesomeIcons.Solid.ArrowRight,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            } else {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    YapButton(
+                        if (ack) stringResource(Res.string.setup_stored_done) else stringResource(Res.string.setup_stored),
+                        onClick = { ack = !ack },
+                        variant = YapButtonVariant.Secondary,
+                        icon = FontAwesomeIcons.Solid.Check,
+                    )
+                    YapButton(
+                        if (copied) stringResource(Res.string.invite_copied) else stringResource(Res.string.recovery_copy),
+                        onClick = {
+                            copyToClipboard(recoveryKey)
+                            copied = true
+                            onCopied()
+                        },
+                        variant = YapButtonVariant.Secondary,
+                        icon = FontAwesomeIcons.Solid.Copy,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    YapButton(
+                        stringResource(Res.string.common_continue),
+                        onClick = onAcknowledge,
+                        enabled = ack,
+                        icon = FontAwesomeIcons.Solid.ArrowRight,
+                    )
+                }
             }
         }
     }
