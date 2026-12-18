@@ -763,9 +763,14 @@ density afterwards):
   `InboxPopout`) with Online/All/Pending/Blocked icons and the Pending count; Add friend/Close is a round icon
   button beside the title on Compact; the presence dot sits on the avatar instead of floating before row actions
   (screenshots 33, 34, 63, 70). Row actions remain 48 dp targets.
-- **Onboarding:** the recovery-key modal stacks its three actions as full-width buttons on Compact (no wrapped
-  Continue button across from the secondary actions); Sponsor's Scan QR code button spans the form width on
-  Compact (screenshots 32, 57). Fresh-data walkthrough: Create a new network + recovery key, Join with a new
+- **Onboarding / secret fields:** the recovery-key modal stacks its three actions as full-width buttons on Compact
+  (no wrapped Continue button across from the secondary actions). The pending invite code is a one-line masked copy
+  field on every width (`YapCopyField`): tapping it or Copy invite puts the full code on the clipboard without
+  drawing it or growing the dialog; the QR slot shrinks to fit narrow/zoomed windows and the dialog scrolls.
+  Sponsor's Scan QR code action is the QR icon inside the right edge of the masked invite field (tooltip and
+  accessibility label, no separate button; screenshots 00-onboarding-*, 21, 21b). Advanced backend editable
+  settings put Reset as an inline icon inside the field's right edge with a hover/focus tooltip instead of a text
+  link beside Save (screenshot 16). Fresh-data walkthrough: Create a new network + recovery key, Join with a new
   account (QR invite overlay and bottom actions), Add this device to my account, Restore from a recovery key
   (screenshots 31, 32, 58, 59, 60, 62), then owner flow: create space, create text room in space, send message
   with keyboard, space members/invite sheets, quick switcher, Inbox tabs (45–56, 69, 70). The emulator's app data
