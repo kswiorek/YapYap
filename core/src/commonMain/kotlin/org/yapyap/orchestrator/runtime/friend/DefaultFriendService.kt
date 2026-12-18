@@ -10,11 +10,14 @@ import org.yapyap.crypto.identity.LocalIdentity
 import org.yapyap.logging.AppLog
 import org.yapyap.logging.LogComponent
 import org.yapyap.logging.LogEvent
+import org.yapyap.orchestrator.dag.DagEngine
 import org.yapyap.orchestrator.dag.DagException
 import org.yapyap.orchestrator.dag.DirectRooms
+import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.fold.room.RoomEventProjector
 import org.yapyap.orchestrator.identity.IdentityReader
+import org.yapyap.orchestrator.pipeline.InboundMessagePipeline
 import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.store.DirectRelationWrite
 import org.yapyap.orchestrator.store.DirectStanding
@@ -24,7 +27,9 @@ import org.yapyap.orchestrator.store.RelationState
 import org.yapyap.orchestrator.store.RoomRepository
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.IdentityStatus
+import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.RelationValue
+import org.yapyap.protocol.envelopes.RoomEventPayload
 import kotlin.time.Instant
 
 /**
@@ -38,6 +43,8 @@ internal class DefaultFriendService(
     private val messageRepository: MessageRepository,
     private val roomEvents: RoomEventProjector,
     private val globalEvents: GlobalEventProjector,
+    private val pipeline: InboundMessagePipeline,
+    private val dagEngine: DagEngine,
     private val directRooms: DirectRooms,
     private val identityReader: IdentityReader,
     private val localIdentity: LocalIdentity,
@@ -54,6 +61,19 @@ internal class DefaultFriendService(
             refresh()
             launch { roomEvents.stateChanges.collect { refresh() } }
             launch { globalEvents.stateChanges.collect { refresh() } }
+            // A relation write that changes no state (a dismissal: none at none) still changes the decline times,
+            // so the writes themselves refresh too: those ingested, those appended here, and those verified later.
+            launch {
+                pipeline.ingestResults.collect {
+                    if (it.verificationState == VerificationState.VERIFIED && isRelationSet(it.payload)) refresh()
+                }
+            }
+            launch { dagEngine.appended.collect { if (isRelationSet(it)) refresh() } }
+            launch {
+                dagEngine.verificationStateChanges.collect {
+                    if (it.toState == VerificationState.VERIFIED && directRooms.pairOf(it.roomId) != null) refresh()
+                }
+            }
         }
     }
 
@@ -95,6 +115,9 @@ internal class DefaultFriendService(
         }
         _relations.value = Relations(friends, incoming, outgoing, rejected, declined, blocked)
     }
+
+    private fun isRelationSet(payload: DagPayload): Boolean =
+        payload is DagPayload.RoomEvent && runCatching { payload.decodeEvent() }.getOrNull() is RoomEventPayload.RelationSet
 
     /** When [author] last declined a request in the DM, if ever. */
     private fun lastDecline(writes: List<DirectRelationWrite>, author: AccountId): Instant? =

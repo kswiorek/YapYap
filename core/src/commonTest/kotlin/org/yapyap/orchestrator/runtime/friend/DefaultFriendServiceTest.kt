@@ -28,14 +28,18 @@ import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.TorEndpoint
+import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.Invite
 import org.yapyap.protocol.envelopes.MediaEntry
 import org.yapyap.protocol.envelopes.MetadataEntry
 import org.yapyap.protocol.envelopes.RecoveryRequest
 import org.yapyap.protocol.envelopes.RelationValue
+import org.yapyap.protocol.envelopes.RoomEventPayload
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.SignedPreKey
+import org.yapyap.routing.message.FakeInboundMessagePipeline
+import org.yapyap.testfixtures.FakeDagEngine
 import org.yapyap.testfixtures.FakeIdentityResolver
 import org.yapyap.testfixtures.FakeMessageRepository
 import org.yapyap.testfixtures.FakeRoomRepository
@@ -77,8 +81,10 @@ class DefaultFriendServiceTest {
         }
     }
     private val globalEvents = NoopGlobalEventProjector(identityChanges)
+    private val pipeline = FakeInboundMessagePipeline()
+    private val dagEngine = FakeDagEngine()
     private val service = DefaultFriendService(
-        rooms, messages, roomEvents, globalEvents, directRooms, identities, resolver,
+        rooms, messages, roomEvents, globalEvents, pipeline, dagEngine, directRooms, identities, resolver,
     )
 
     init {
@@ -203,6 +209,33 @@ class DefaultFriendServiceTest {
 
         assertEquals(emptyMap(), service.relations.value.rejected)
     }
+
+    @Test
+    fun relations_dismissalAppendedAfterStart_endsRejection() = runTest {
+        seedDm(alice)
+        write(alice, alice, RelationValue.DECLINED, now - 2.days)
+        startService()
+        assertEquals(setOf(alice), service.relations.value.rejected.keys)
+
+        // A none at none changes no room state: the appended write itself must refresh the relations.
+        write(alice, local, RelationValue.NONE, now - 1.days)
+        dagEngine.emitAppended(relationNode(alice, local, RelationValue.NONE, now - 1.days))
+        runCurrent()
+
+        assertEquals(emptyMap(), service.relations.value.rejected)
+    }
+
+    private suspend fun relationNode(account: AccountId, author: AccountId, value: RelationValue, at: Instant) =
+        DagPayload.RoomEvent(
+            messageId = MessageId(Uuid.random()),
+            roomId = roomOf(account),
+            senderAccountId = author,
+            authorDeviceId = PeerId("device"),
+            prevIds = listOf(MessageId(Uuid.random())),
+            createdAt = at,
+            eventBytes = RoomEventPayload.RelationSet(value).encode(),
+            authorSignature = byteArrayOf(0x01),
+        )
 
     @Test
     fun relations_localDeclinedOthersRequest_isInDeclinedNotRejected() = runTest {

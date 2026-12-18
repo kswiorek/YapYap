@@ -222,6 +222,8 @@ internal class DefaultOrchestratorRuntime(
         messageRepository = messageRepository,
         roomEvents = roomEventProjector,
         globalEvents = globalEventProjector,
+        pipeline = pipeline,
+        dagEngine = dagEngine,
         directRooms = directRooms,
         identityReader = identityReader,
         localIdentity = localIdentity,
