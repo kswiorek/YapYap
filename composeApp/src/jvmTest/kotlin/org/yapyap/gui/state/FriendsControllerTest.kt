@@ -19,6 +19,8 @@ import org.yapyap.protocol.AccountId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -80,7 +82,7 @@ class FriendsControllerTest {
     @Test
     fun action_refused_showsTheRefusalAsAnErrorToast() = runTest {
         val h = harness()
-        service.refusal = FriendRefusal.COOLDOWN
+        service.refusal = FriendRefusal.NOT_APPLICABLE
         h.controller.request(alice)
         runCurrent()
         val (text, kind) = nextToast()
@@ -100,30 +102,25 @@ class FriendsControllerTest {
     }
 
     @Test
-    fun dismissRejection_hidesTheNoticeAndKeepsItInThePreferences() = runTest {
-        val h = harness()
-        service.relations.value = Relations.EMPTY.copy(rejected = mapOf(alice to at(5000)))
+    fun listing_requestWithinCooldownOfLocalDecline_isHeldBackUntilItPasses() = runTest {
+        val declined = at(1000)
+        var now = declined + 1.days
+        val prefs = UiPreferencesController(backgroundScope, { null }, { }, { })
+        val clock = object : Clock {
+            override fun now() = now
+        }
+        val controller = FriendsController(backgroundScope, service, accounts, prefs, clock) { _, _ -> }
+        service.relations.value = Relations.EMPTY.copy(
+            incoming = mapOf(alice to at(2000)),
+            declined = mapOf(alice to declined),
+        )
         runCurrent()
-        val rejected = h.controller.listing.value.rejected.single()
-        h.controller.dismissRejection(rejected)
-        runCurrent()
-        assertEquals(emptyList(), h.controller.listing.value.rejected)
-        assertEquals(mapOf("alice" to 5000L), h.prefs.prefs.value.dismissedRejections)
-        // A later rejection of the same account has another date and shows again.
-        service.relations.value = Relations.EMPTY.copy(rejected = mapOf(alice to at(9000)))
-        runCurrent()
-        assertEquals(1, h.controller.listing.value.rejected.size)
-    }
+        assertEquals(emptyList(), controller.listing.value.incoming)
 
-    @Test
-    fun dismissRejection_dropsEntriesOfAccountsNoLongerRejected() = runTest {
-        val h = harness()
-        h.prefs.update { it.copy(dismissedRejections = mapOf("alice" to 5000L)) }
-        service.relations.value = Relations.EMPTY.copy(rejected = mapOf(bob to at(7000)))
+        now = declined + FRIEND_REQUEST_COOLDOWN
+        service.relations.value = Relations.EMPTY.copy(incoming = mapOf(alice to at(2001)), declined = mapOf(alice to declined))
         runCurrent()
-        h.controller.dismissRejection(h.controller.listing.value.rejected.single())
-        runCurrent()
-        assertEquals(mapOf("bob" to 7000L), h.prefs.prefs.value.dismissedRejections)
+        assertEquals(listOf(alice), controller.listing.value.incoming.map { it.account.accountId })
     }
 
     @Test

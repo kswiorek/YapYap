@@ -14,6 +14,7 @@ import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.runtime.message.ThreadSummary
 import org.yapyap.orchestrator.store.AttachmentOrigin
 import org.yapyap.orchestrator.store.CausalHoldRepository
+import org.yapyap.orchestrator.store.DirectRelationWrite
 import org.yapyap.orchestrator.store.DirectStanding
 import org.yapyap.orchestrator.store.Gap
 import org.yapyap.orchestrator.store.MessageCursor
@@ -501,6 +502,12 @@ internal class FakeMessageRepository : MessageRepository {
         byId.values
             .filter { it.verificationState == VerificationState.UNSUPPORTED && it.payload.roomId != RoomId.GLOBAL }
             .toList()
+
+    /** The DMs' `RelationSet` writes the friend service reads, set by the test. */
+    val relationWriteRows = mutableListOf<DirectRelationWrite>()
+
+    override suspend fun relationWrites(local: AccountId, roomId: RoomId?): List<DirectRelationWrite> =
+        relationWriteRows.filter { roomId == null || it.roomId == roomId }
 
     override suspend fun contentFlags(local: AccountId, roomId: RoomId?): Map<RoomId, RoomContentFlags> =
         byId.values.filter { it.payload.roomId != RoomId.GLOBAL && (roomId == null || it.payload.roomId == roomId) }

@@ -10,6 +10,7 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.RelationValue
 import org.yapyap.protocol.envelopes.RoomEventPayload
 import org.yapyap.protocol.envelopes.SettingEntry
 import org.yapyap.protocol.envelopes.SettingKeys
@@ -197,6 +198,27 @@ class DefaultDagEngineDirectTest {
             assertEquals(VerificationState.VERIFIED, row.verificationState)
             assertEquals(true, row.ancestryComplete)
         }
+    }
+
+    @Test
+    fun ingest_relationSetWithUnknownValue_isUnsupported() = runTest {
+        val room = dmId()
+        val genesis = directGenesis(room)
+        engine.ingest(genesis)
+        // kind byte, a value byte this version does not know, then the empty extension block
+        val bytes = RoomEventPayload.RelationSet(RelationValue.NONE).encode().also { it[1] = 0x7F }
+        val relation = DagPayload.RoomEvent(
+            messageId = MessageId(Uuid.random()),
+            roomId = room,
+            senderAccountId = peer,
+            authorDeviceId = peerDevice,
+            prevIds = listOf(genesis.messageId),
+            createdAt = clock.now(),
+            eventBytes = bytes,
+            authorSignature = byteArrayOf(0x01, 0x02, 0x03),
+        )
+
+        assertEquals(VerificationState.UNSUPPORTED, stateOf(relation))
     }
 
     @Test

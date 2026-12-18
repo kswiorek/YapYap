@@ -181,10 +181,10 @@ class RoomFoldQueriesJvmTest {
             room, "", RoomType.DIRECT, null, RoomSettings.STANDALONE, members, emptyMap(), relation,
         )
 
-        commit(PairRelation(RelationState.REQUESTED, requester, epochSeconds(5), null, first))
-        val rejected = PairRelation(RelationState.REJECTED, requester, null, epochSeconds(9), second)
-        commit(rejected)
-        assertEquals(listOf(DirectStanding(room, requester, false, rejected)), rooms.directStandings(local))
+        commit(PairRelation(RelationState.REQUESTED, requester, epochSeconds(5), first))
+        val friends = PairRelation(RelationState.FRIENDS, null, null, second)
+        commit(friends)
+        assertEquals(listOf(DirectStanding(room, requester, false, friends)), rooms.directStandings(local))
 
         commit(null)
         assertEquals(listOf(DirectStanding(room, requester, false, PairRelation.NONE)), rooms.directStandings(local))

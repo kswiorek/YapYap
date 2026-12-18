@@ -126,7 +126,7 @@ class DirectRoomFoldTest {
         val request = w.relation(Alice, RelationValue.FRIEND)
 
         assertEquals(
-            PairRelation(RelationState.REQUESTED, Alice, w.createdAt(request), null, request),
+            PairRelation(RelationState.REQUESTED, Alice, w.createdAt(request), request),
             w.fold().output.relation,
         )
     }
@@ -138,7 +138,7 @@ class DirectRoomFoldTest {
         w.relation(Alice, RelationValue.FRIEND)
         val accept = w.relation(Bob, RelationValue.FRIEND)
 
-        assertEquals(PairRelation(RelationState.FRIENDS, null, null, null, accept), w.fold().output.relation)
+        assertEquals(PairRelation(RelationState.FRIENDS, null, null, accept), w.fold().output.relation)
     }
 
     @Test
@@ -173,16 +173,13 @@ class DirectRoomFoldTest {
     }
 
     @Test
-    fun relationSet_declinedAnsweringRequest_rejectsWithItsTime() {
+    fun relationSet_declinedAnsweringRequest_returnsToNone() {
         val w = DirectWorld()
         w.genesis()
         w.relation(Alice, RelationValue.FRIEND)
         val decline = w.relation(Bob, RelationValue.DECLINED)
 
-        assertEquals(
-            PairRelation(RelationState.REJECTED, Alice, null, w.createdAt(decline), decline),
-            w.fold().output.relation,
-        )
+        assertEquals(PairRelation.NONE.copy(cause = decline), w.fold().output.relation)
     }
 
     @Test
@@ -196,21 +193,21 @@ class DirectRoomFoldTest {
     }
 
     @Test
-    fun relationSet_requestAfterOwnRejection_keepsRejectionTime() {
+    fun relationSet_requestAfterDecline_isFreshRequest() {
         val w = DirectWorld()
         w.genesis()
         w.relation(Alice, RelationValue.FRIEND)
-        val decline = w.relation(Bob, RelationValue.DECLINED)
+        w.relation(Bob, RelationValue.DECLINED)
         val again = w.relation(Alice, RelationValue.FRIEND)
 
         assertEquals(
-            PairRelation(RelationState.REQUESTED, Alice, w.createdAt(again), w.createdAt(decline), again),
+            PairRelation(RelationState.REQUESTED, Alice, w.createdAt(again), again),
             w.fold().output.relation,
         )
     }
 
     @Test
-    fun relationSet_requestByRejectedAccountsPeer_startsFreshRequest() {
+    fun relationSet_requestByDecliningAccount_startsFreshRequest() {
         val w = DirectWorld()
         w.genesis()
         w.relation(Alice, RelationValue.FRIEND)
@@ -218,20 +215,20 @@ class DirectRoomFoldTest {
         val request = w.relation(Bob, RelationValue.FRIEND)
 
         assertEquals(
-            PairRelation(RelationState.REQUESTED, Bob, w.createdAt(request), null, request),
+            PairRelation(RelationState.REQUESTED, Bob, w.createdAt(request), request),
             w.fold().output.relation,
         )
     }
 
     @Test
-    fun relationSet_noneByRejectedRequester_clearsRejection() {
+    fun relationSet_noneByRequesterAfterDecline_staysNone() {
         val w = DirectWorld()
         w.genesis()
         w.relation(Alice, RelationValue.FRIEND)
         w.relation(Bob, RelationValue.DECLINED)
-        val dismiss = w.relation(Alice, RelationValue.NONE)
+        w.relation(Alice, RelationValue.NONE)
 
-        assertEquals(PairRelation.NONE.copy(cause = dismiss), w.fold().output.relation)
+        assertEquals(RelationState.NONE, w.fold().output.relation?.state)
     }
 
     @Test
@@ -392,7 +389,7 @@ class DirectRoomFoldTest {
         ).map { w.fold(it).output }
 
         for (output in outputs) {
-            assertEquals(PairRelation(RelationState.FRIENDS, null, null, null, accept), output.relation)
+            assertEquals(PairRelation(RelationState.FRIENDS, null, null, accept), output.relation)
             assertEquals(setOf(Alice, Bob), output.members.keys)
             for (member in output.members.values) {
                 assertEquals(RoomMemberRole.MEMBER, member.role)

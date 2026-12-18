@@ -685,6 +685,8 @@ private class RoomFoldWalk(
 
             RelationValue.FRIEND -> if (!blocked && author !in blocks) befriend(node, other)
             RelationValue.DECLINED -> if (!blocked) decline(node, other)
+            // The engine judges a value this version does not know UNSUPPORTED, so it never reaches the fold.
+            RelationValue.UNSUPPORTED -> Unit
         }
     }
 
@@ -722,13 +724,13 @@ private class RoomFoldWalk(
         }
     }
 
-    /** None by a non-blocking author: withdraws its request, removes the friendship, or clears its rejection. */
+    /** None by a non-blocking author: withdraws its request or removes the friendship. */
     private fun dropRelation(node: RoomFoldNode) {
         val author = node.authorAccountId
         recordNarrowing(AccessKey.Relation, node.id)
         val applies = when (relation.state) {
             RelationState.FRIENDS -> true
-            RelationState.REQUESTED, RelationState.REJECTED -> relation.requester == author
+            RelationState.REQUESTED -> relation.requester == author
             RelationState.NONE -> false
         }
         if (!applies) return
@@ -739,35 +741,32 @@ private class RoomFoldWalk(
     private fun befriend(node: RoomFoldNode, other: AccountId) {
         val author = node.authorAccountId
         if (voidedWidening(AccessKey.Relation, node.id)) return
-        val request = PairRelation(RelationState.REQUESTED, author, node.createdAt, null, node.id)
+        val request = PairRelation(RelationState.REQUESTED, author, node.createdAt, node.id)
         relation = when (relation.state) {
             RelationState.NONE -> request
             RelationState.REQUESTED -> if (relation.requester == other) {
-                PairRelation(RelationState.FRIENDS, null, null, null, node.id)
+                PairRelation(RelationState.FRIENDS, null, null, node.id)
             } else {
                 return
             }
 
             RelationState.FRIENDS -> return
-            // A request after its own rejection keeps the rejection's time, for the cooldown (§4.4).
-            RelationState.REJECTED -> if (relation.requester == author) request.copy(rejectedAt = relation.rejectedAt) else request
         }
     }
 
-    /** Declines [other]'s pending request, or ends the friendship. */
+    /**
+     * Declines [other]'s pending request, or ends the friendship: either way the pair is back at none. Nothing of the
+     * decline is kept here; the friend service reads its time from the event itself.
+     */
     private fun decline(node: RoomFoldNode, other: AccountId) {
         recordNarrowing(AccessKey.Relation, node.id)
-        val next = when (relation.state) {
-            RelationState.REQUESTED -> if (relation.requester == other) {
-                PairRelation(RelationState.REJECTED, other, null, node.createdAt, node.id)
-            } else {
-                return
-            }
-
-            RelationState.FRIENDS -> PairRelation.NONE.copy(cause = node.id)
-            RelationState.NONE, RelationState.REJECTED -> return
+        val applies = when (relation.state) {
+            RelationState.REQUESTED -> relation.requester == other
+            RelationState.FRIENDS -> true
+            RelationState.NONE -> false
         }
-        relation = next
+        if (!applies) return
+        relation = PairRelation.NONE.copy(cause = node.id)
     }
 
     // ------------------------------------------------------------------

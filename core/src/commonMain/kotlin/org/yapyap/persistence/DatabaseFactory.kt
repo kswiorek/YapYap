@@ -124,7 +124,6 @@ internal class DatabaseFactory(
                     room_idAdapter = RoomIdAdapter(),
                     requester_account_idAdapter = AccountIdAdapter(),
                     requested_atAdapter = InstantEpochSecondsAdapter,
-                    rejected_atAdapter = InstantEpochSecondsAdapter,
                     cause_node_idAdapter = MessageIdAdapter,
                 ),
                 room_access_boundariesAdapter = Room_access_boundaries.Adapter(

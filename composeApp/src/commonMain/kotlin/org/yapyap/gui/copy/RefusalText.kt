@@ -16,7 +16,6 @@ import org.yapyap.orchestrator.runtime.space.SpaceEventRefusal
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.refusal_create_room_empty_members
 import yapyap.composeapp.generated.resources.refusal_create_room_unknown_member
-import yapyap.composeapp.generated.resources.refusal_friend_cooldown
 import yapyap.composeapp.generated.resources.refusal_friend_local
 import yapyap.composeapp.generated.resources.refusal_friend_not_applicable
 import yapyap.composeapp.generated.resources.refusal_friend_removed
@@ -106,7 +105,6 @@ object RefusalText {
             FriendRefusal.UNKNOWN_ACCOUNT -> Res.string.refusal_friend_unknown
             FriendRefusal.REMOVED_ACCOUNT -> Res.string.refusal_friend_removed
             FriendRefusal.NOT_APPLICABLE -> Res.string.refusal_friend_not_applicable
-            FriendRefusal.COOLDOWN -> Res.string.refusal_friend_cooldown
             FriendRefusal.NOT_READY -> Res.string.refusal_not_ready
         },
     )

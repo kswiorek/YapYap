@@ -864,7 +864,7 @@ internal sealed interface RoomEventPayload {
      * Sets what the author wants of its relation with the other account of a `DIRECT` room
      * (docs/friends/friends.md §4.1); what it does depends on the pair's state at its position, decided by the room
      * fold. Ignored in every other room type. A [value] byte this version does not know decodes to
-     * [RelationValue.NONE], the narrowest meaning.
+     * [RelationValue.UNSUPPORTED], and the node is judged `UNSUPPORTED` until an upgrade.
      */
     data class RelationSet(
         val value: RelationValue,
@@ -874,6 +874,7 @@ internal sealed interface RoomEventPayload {
         val kind: RoomEventKind = RoomEventKind.RELATION_SET
 
         override fun encode(): ByteArray {
+            require(value != RelationValue.UNSUPPORTED) { "relation value UNSUPPORTED is local-only and never written" }
             val writer = ByteWriter(16)
             writer.writeByte(kind.wireValue)
             writer.writeByte(value.wireValue)
@@ -985,11 +986,15 @@ internal enum class RelationValue(val wireValue: Byte) {
     DECLINED(2),
 
     /** Block the other account (silently, docs/friends/friends.md §4.6). */
-    BLOCKED(3);
+    BLOCKED(3),
+
+    /** Local-only: a value this version does not know. Never written; its node is judged `UNSUPPORTED`. */
+    UNSUPPORTED(-1);
 
     companion object {
-        /** The value written as [value]; one this version does not know reads as [NONE], the narrowest meaning. */
-        fun fromWireValue(value: Byte): RelationValue = entries.firstOrNull { it.wireValue == value } ?: NONE
+        /** The value written as [value]; one this version does not know is [UNSUPPORTED], never a failure. */
+        fun fromWireValue(value: Byte): RelationValue =
+            entries.firstOrNull { it.wireValue >= 0 && it.wireValue == value } ?: UNSUPPORTED
     }
 }
 

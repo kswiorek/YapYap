@@ -1191,9 +1191,9 @@ The design is [`friends/friends.md`](friends/friends.md); these are the exceptio
   holds: the author and the room id are both in the node).
 - **Fold.** The room is frozen: only the genesis, `RelationSet` and pins apply; every membership, access and settings
   event is ignored. `RelationSet` (`NONE` / `FRIEND` / `DECLINED` / `BLOCKED`) drives one pair state machine
-  (`NONE` / `REQUESTED` / `FRIENDS` / `REJECTED`) through two access keys of §12's narrowing rule: the relation and each
+  (`NONE` / `REQUESTED` / `FRIENDS`; a decline returns to `NONE`) through two access keys of §12's narrowing rule: the relation and each
   account's block. A block makes the other account `REMOVED` with the block as its removal node; an unblock restores
-  it. Relation events by a blocked account are ignored.
+  it. Relation events by a blocked account are ignored. An unknown relation value is `UNSUPPORTED`, never folded.
 - **Serve and sync.** The block is silent: the blocked account is served the room except the block and its
   descendants (`VisibilityScope.Except`), its pings are answered with the frontier of that set, and §6's removal
   re-push is skipped. On unblock the history push of §6 delivers what was written meanwhile.

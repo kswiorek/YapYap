@@ -219,13 +219,12 @@ internal class DefaultOrchestratorRuntime(
 
     override val friends = DefaultFriendService(
         roomRepository = roomRepository,
+        messageRepository = messageRepository,
         roomEvents = roomEventProjector,
         globalEvents = globalEventProjector,
         directRooms = directRooms,
         identityReader = identityReader,
         localIdentity = localIdentity,
-        config = orchestratorConfig,
-        clock = clock,
     )
 
     // Started after the room projector, whose boot sweep (control rooms first) runs asynchronously: the boot pass may

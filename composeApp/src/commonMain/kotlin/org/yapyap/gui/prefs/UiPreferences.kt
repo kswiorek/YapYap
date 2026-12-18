@@ -37,13 +37,6 @@ data class UiPreferences(
     val spaceRail: SpaceRail = SpaceRail(),
     val drafts: Map<String, String> = emptyMap(),
     /**
-     * Declined friend requests of the local account whose "request rejected" notice was dismissed: account id string →
-     * epoch millis of when the account may be asked again, so a later rejection shows anew. Only accounts that are
-     * still rejected are kept.
-     */
-    // TODO: [Self room] move to the self room so it syncs across devices
-    val dismissedRejections: Map<String, Long> = emptyMap(),
-    /**
      * Incoming friend requests the Pending tab has shown: account id string → epoch millis the request was sent. Only
      * accounts whose request is still incoming are kept.
      */

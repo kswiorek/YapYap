@@ -22,6 +22,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -113,6 +115,17 @@ class FriendRequestNotifierTest {
         relations.value = Relations.EMPTY.copy(incoming = mapOf(alice to at(10), bob to at(20)))
         runCurrent()
         assertTrue("Bob" in next().third)
+        nothing()
+    }
+
+    @Test
+    fun request_withinCooldownOfLocalDecline_isNotNotified() = runTest {
+        start()
+        relations.value = Relations.EMPTY.copy(
+            incoming = mapOf(alice to at(10)),
+            declined = mapOf(alice to Clock.System.now() - 1.days),
+        )
+        runCurrent()
         nothing()
     }
 }

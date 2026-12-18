@@ -36,7 +36,6 @@ import org.yapyap.gui.state.relationOption
 import org.yapyap.protocol.AccountId
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.account_add_friend
-import yapyap.composeapp.generated.resources.account_add_friend_later
 import yapyap.composeapp.generated.resources.account_block
 import yapyap.composeapp.generated.resources.account_accept_request
 import yapyap.composeapp.generated.resources.account_message
@@ -62,8 +61,7 @@ class AccountActions(
 val LocalAccountActions = staticCompositionLocalOf<AccountActions?> { null }
 
 /**
- * The one mapping of the relation with [account] to a control: Add friend, Accept, Withdraw or Remove friend (or the
- * disabled Add friend of a cooldown); null for a blocked account, which only offers [blockItem]'s Unblock. Menus show
+ * The one mapping of the relation with [account] to a control: Add friend, Accept, Withdraw or Remove friend; null for a blocked account, which only offers [blockItem]'s Unblock. Menus show
  * the item as a row, [ItemButton] renders it as a button.
  */
 @Composable
@@ -71,17 +69,11 @@ fun relationItem(account: AccountId, actions: AccountActions): ContextMenuItem? 
     val relations by actions.friends.relations.collectAsState()
     val readOnly = LocalReadOnly.current
     val friends = actions.friends
-    return when (val option = relationOption(relations, account, remember { Clock.System.now() })) {
+    return when (relationOption(relations, account, remember { Clock.System.now() })) {
         null -> null
         RelationOption.AddFriend -> ContextMenuItem(
             FontAwesomeIcons.Solid.UserPlus, stringResource(Res.string.account_add_friend), enabled = !readOnly,
         ) { friends.request(account) }
-
-        is RelationOption.AddFriendLater -> ContextMenuItem(
-            FontAwesomeIcons.Solid.UserPlus,
-            stringResource(Res.string.account_add_friend_later, dateText(option.at)),
-            enabled = false,
-        ) { }
 
         RelationOption.Accept -> ContextMenuItem(
             FontAwesomeIcons.Solid.UserCheck, stringResource(Res.string.account_accept_request), enabled = !readOnly,

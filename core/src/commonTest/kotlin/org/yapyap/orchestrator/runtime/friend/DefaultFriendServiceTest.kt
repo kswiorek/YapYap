@@ -4,12 +4,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
-import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.DagException
 import org.yapyap.orchestrator.dag.DefaultDirectRooms
 import org.yapyap.orchestrator.dag.RoomIds
@@ -17,6 +15,7 @@ import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.fold.global.IdentityStateChange
 import org.yapyap.orchestrator.fold.room.RoomStateChange
 import org.yapyap.orchestrator.runtime.Outcome
+import org.yapyap.orchestrator.store.DirectRelationWrite
 import org.yapyap.orchestrator.store.PairRelation
 import org.yapyap.orchestrator.store.RelationState
 import org.yapyap.protocol.AccountId
@@ -37,8 +36,8 @@ import org.yapyap.protocol.envelopes.RelationValue
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.SignedPreKey
-import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeIdentityResolver
+import org.yapyap.testfixtures.FakeMessageRepository
 import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.InMemoryIdentityStore
 import org.yapyap.testfixtures.NoopRoomEventProjector
@@ -46,7 +45,6 @@ import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.days
-import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
@@ -58,15 +56,13 @@ class DefaultFriendServiceTest {
     private val alice = AccountId("alice")
     private val bob = AccountId("bob")
     private val stranger = AccountId("stranger")
-    private val cooldown = 30.days
     private val now = epochSeconds(10_000_000L)
 
-    private val clock = FakeClock(now)
     private val identities = InMemoryIdentityStore()
     private val resolver = FakeIdentityResolver(local, PeerId("local-device"))
     private val rooms = FakeRoomRepository()
     private val directRooms = DefaultDirectRooms(identities, resolver, crypto)
-    private val config = MutableStateFlow(OrchestratorConfig(friendRequestCooldown = cooldown))
+    private val messages = FakeMessageRepository()
     private val roomChanges = MutableSharedFlow<RoomStateChange>(extraBufferCapacity = 8)
     private val identityChanges = MutableSharedFlow<IdentityStateChange>(extraBufferCapacity = 8)
     private val published = mutableListOf<Pair<RoomId, RelationValue>>()
@@ -82,7 +78,7 @@ class DefaultFriendServiceTest {
     }
     private val globalEvents = NoopGlobalEventProjector(identityChanges)
     private val service = DefaultFriendService(
-        rooms, roomEvents, globalEvents, directRooms, identities, resolver, config, clock,
+        rooms, messages, roomEvents, globalEvents, directRooms, identities, resolver,
     )
 
     init {
@@ -112,13 +108,14 @@ class DefaultFriendServiceTest {
         rooms.relations[roomId] = relation
     }
 
-    private fun requested(by: AccountId, at: Instant, rejectedAt: Instant? = null) =
-        PairRelation(RelationState.REQUESTED, by, at, rejectedAt, null)
+    private fun requested(by: AccountId, at: Instant) =
+        PairRelation(RelationState.REQUESTED, by, at, null)
 
-    private fun rejected(requester: AccountId, at: Instant) =
-        PairRelation(RelationState.REJECTED, requester, null, at, null)
+    private val friends = PairRelation(RelationState.FRIENDS, null, null, null)
 
-    private val friends = PairRelation(RelationState.FRIENDS, null, null, null, null)
+    private suspend fun write(account: AccountId, author: AccountId, value: RelationValue, at: Instant) {
+        messages.relationWriteRows += DirectRelationWrite(roomOf(account), author, value, at)
+    }
 
     private fun TestScope.startService() {
         service.start(backgroundScope)
@@ -173,22 +170,96 @@ class DefaultFriendServiceTest {
     }
 
     @Test
-    fun relations_declinedRequestOfLocal_isRejectedWithRequestAgainAtAfterCooldown() = runTest {
-        val at = now - 2.days
-        seedDm(alice, rejected(local, at))
+    fun relations_otherDeclinedLocalsRequest_isRejectedWithDeclineTime() = runTest {
+        seedDm(alice)
+        write(alice, local, RelationValue.FRIEND, now - 5.days)
+        write(alice, alice, RelationValue.DECLINED, now - 2.days)
 
         startService()
 
-        assertEquals(mapOf(alice to at + cooldown), service.relations.value.rejected)
+        assertEquals(mapOf(alice to now - 2.days), service.relations.value.rejected)
+        assertEquals(emptyMap(), service.relations.value.declined)
     }
 
     @Test
-    fun relations_declinedRequestOfTheOther_isListedNowhere() = runTest {
-        seedDm(alice, rejected(alice, now - 2.days))
+    fun relations_localRequestedAgainAfterDecline_endsRejection() = runTest {
+        seedDm(alice, requested(local, now))
+        write(alice, alice, RelationValue.DECLINED, now - 2.days)
+        write(alice, local, RelationValue.FRIEND, now - 1.days)
 
         startService()
 
-        assertEquals(Relations.EMPTY, service.relations.value)
+        assertEquals(emptyMap(), service.relations.value.rejected)
+        assertEquals(setOf(alice), service.relations.value.outgoing)
+    }
+
+    @Test
+    fun relations_localWithdrewAfterDecline_endsRejection() = runTest {
+        seedDm(alice)
+        write(alice, alice, RelationValue.DECLINED, now - 2.days)
+        write(alice, local, RelationValue.NONE, now - 1.days)
+
+        startService()
+
+        assertEquals(emptyMap(), service.relations.value.rejected)
+    }
+
+    @Test
+    fun relations_localDeclinedOthersRequest_isInDeclinedNotRejected() = runTest {
+        seedDm(alice)
+        write(alice, alice, RelationValue.FRIEND, now - 5.days)
+        write(alice, local, RelationValue.DECLINED, now - 3.days)
+
+        startService()
+
+        assertEquals(mapOf(alice to now - 3.days), service.relations.value.declined)
+        assertEquals(emptyMap(), service.relations.value.rejected)
+    }
+
+    @Test
+    fun relations_localDeclinedTwice_declinedHoldsTheLastTime() = runTest {
+        seedDm(alice)
+        write(alice, local, RelationValue.DECLINED, now - 9.days)
+        write(alice, local, RelationValue.DECLINED, now - 3.days)
+
+        startService()
+
+        assertEquals(mapOf(alice to now - 3.days), service.relations.value.declined)
+    }
+
+    @Test
+    fun relations_requestAfterLocalDecline_isStillIncoming() = runTest {
+        val at = now - 1.days
+        seedDm(alice, requested(alice, at))
+        write(alice, local, RelationValue.DECLINED, now - 10.days)
+        write(alice, alice, RelationValue.FRIEND, at)
+
+        startService()
+
+        assertEquals(mapOf(alice to at), service.relations.value.incoming)
+        assertEquals(mapOf(alice to now - 10.days), service.relations.value.declined)
+    }
+
+    @Test
+    fun relations_blockedAfterDecline_keepsDeclinedAndNoRejection() = runTest {
+        seedDm(alice, blocked = true)
+        write(alice, local, RelationValue.DECLINED, now - 3.days)
+        write(alice, alice, RelationValue.DECLINED, now - 1.days)
+
+        startService()
+
+        assertEquals(mapOf(alice to now - 3.days), service.relations.value.declined)
+        assertEquals(emptyMap(), service.relations.value.rejected)
+    }
+
+    @Test
+    fun relations_otherDeclinedWhileFriends_isNotRejected() = runTest {
+        seedDm(alice, friends)
+        write(alice, alice, RelationValue.DECLINED, now - 1.days)
+
+        startService()
+
+        assertEquals(emptyMap(), service.relations.value.rejected)
     }
 
     @Test
@@ -208,27 +279,6 @@ class DefaultFriendServiceTest {
 
         assertEquals(emptyMap(), service.relations.value.incoming)
         assertEquals(setOf(alice), service.relations.value.blocked)
-    }
-
-    @Test
-    fun relations_requestWithinCooldownAfterLocalDecline_isNotIncoming() = runTest {
-        val declinedAt = now - 10.days
-        seedDm(alice, requested(alice, declinedAt + cooldown - 1.seconds, rejectedAt = declinedAt))
-
-        startService()
-
-        assertEquals(emptyMap(), service.relations.value.incoming)
-    }
-
-    @Test
-    fun relations_requestAfterCooldownFollowingLocalDecline_isIncoming() = runTest {
-        val declinedAt = now - 40.days
-        val at = declinedAt + cooldown
-        seedDm(alice, requested(alice, at, rejectedAt = declinedAt))
-
-        startService()
-
-        assertEquals(mapOf(alice to at), service.relations.value.incoming)
     }
 
     @Test
@@ -293,19 +343,14 @@ class DefaultFriendServiceTest {
     }
 
     @Test
-    fun request_rejectedAndCooldownPassed_publishesFriend() = runTest {
-        seedDm(alice, rejected(local, now - cooldown))
+    fun request_afterOthersDecline_publishesFriend() = runTest {
+        seedDm(alice)
+        write(alice, local, RelationValue.FRIEND, now - 5.days)
+        write(alice, alice, RelationValue.DECLINED, now - 1.days)
 
         assertEquals(Outcome.Published, service.request(alice))
 
         assertPublished(alice, RelationValue.FRIEND)
-    }
-
-    @Test
-    fun request_rejectedWithinCooldown_refusesCooldown() = runTest {
-        seedDm(alice, rejected(local, now - cooldown + 1.seconds))
-
-        assertRefused(FriendRefusal.COOLDOWN, service.request(alice))
     }
 
     @Test
@@ -362,6 +407,34 @@ class DefaultFriendServiceTest {
         assertEquals(Outcome.Published, service.withdraw(alice))
 
         assertPublished(alice, RelationValue.NONE)
+    }
+
+    @Test
+    fun withdraw_standingRejection_publishesNone() = runTest {
+        seedDm(alice)
+        write(alice, local, RelationValue.FRIEND, now - 5.days)
+        write(alice, alice, RelationValue.DECLINED, now - 1.days)
+
+        assertEquals(Outcome.Published, service.withdraw(alice))
+
+        assertPublished(alice, RelationValue.NONE)
+    }
+
+    @Test
+    fun withdraw_rejectionEndedByLocalsLaterWrite_refusesNotApplicable() = runTest {
+        seedDm(alice)
+        write(alice, alice, RelationValue.DECLINED, now - 2.days)
+        write(alice, local, RelationValue.NONE, now - 1.days)
+
+        assertRefused(FriendRefusal.NOT_APPLICABLE, service.withdraw(alice))
+    }
+
+    @Test
+    fun withdraw_rejectionOfBlockedAccount_refusesNotApplicable() = runTest {
+        seedDm(alice, blocked = true)
+        write(alice, alice, RelationValue.DECLINED, now - 1.days)
+
+        assertRefused(FriendRefusal.NOT_APPLICABLE, service.withdraw(alice))
     }
 
     @Test

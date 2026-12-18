@@ -31,7 +31,6 @@ import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.Ban
 import compose.icons.fontawesomeicons.solid.UserPlus
 import compose.icons.fontawesomeicons.solid.Users
-import kotlin.time.Clock
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.ContextMenuItem
@@ -76,7 +75,6 @@ import yapyap.composeapp.generated.resources.friends_empty_online_headline
 import yapyap.composeapp.generated.resources.friends_empty_pending_body
 import yapyap.composeapp.generated.resources.friends_empty_pending_headline
 import yapyap.composeapp.generated.resources.friends_rejected_notice
-import yapyap.composeapp.generated.resources.friends_rejected_notice_again
 import yapyap.composeapp.generated.resources.friends_request_sent_on
 import yapyap.composeapp.generated.resources.friends_request_waiting
 import yapyap.composeapp.generated.resources.friends_search_empty
@@ -251,14 +249,10 @@ private fun IncomingRow(request: IncomingRequest, actions: AccountActions) {
 
 @Composable
 private fun RejectedRow(rejected: RejectedRequest, actions: AccountActions) {
-    val notice = if (rejected.askAgainAt > remember { Clock.System.now() }) {
-        stringResource(Res.string.friends_rejected_notice, dateText(rejected.askAgainAt))
-    } else {
-        stringResource(Res.string.friends_rejected_notice_again)
-    }
+    val notice = stringResource(Res.string.friends_rejected_notice, dateText(rejected.declinedAt))
     Person(rejected.account, notice, actions.onProfile) {
         ActionButton(stringResource(Res.string.friends_dismiss), YapButtonVariant.Secondary) {
-            actions.friends.dismissRejection(rejected)
+            actions.friends.withdraw(rejected.account.accountId)
         }
     }
 }

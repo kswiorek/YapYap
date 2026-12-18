@@ -9,8 +9,11 @@ sealed vocabularies, hand-written test doubles, no extensions on our own types) 
 same change; F7 collects what is left.
 
 Future-work markers: the self room (§10) is not built here. Where it will plug in, leave a
-`// TODO: [Self room] …` comment saying what moves there (F1 `directRoomId`, F6 the rejected-request dismissal, F5 the
-room list where "close DM" will go).
+`// TODO: [Self room] …` comment saying what moves there (F1 `directRoomId`, F5 the room list where "close DM" will
+go).
+
+After the pragmatic review ([`pragmatic-review.md`](pragmatic-review.md) §10) the fold lost its rejected state and the
+cooldown moved to the GUI (friends.md §4.4); the phase notes below describe what was built first.
 
 ---
 

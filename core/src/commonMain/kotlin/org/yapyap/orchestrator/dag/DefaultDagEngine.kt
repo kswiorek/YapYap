@@ -25,6 +25,7 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.RelationValue
 import org.yapyap.protocol.envelopes.RoomEventPayload
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
@@ -507,6 +508,9 @@ internal class DefaultDagEngine(
             return VerificationState.REJECTED
         }
         if (event is RoomEventPayload.Unknown) return VerificationState.UNSUPPORTED
+        if (event is RoomEventPayload.RelationSet && event.value == RelationValue.UNSUPPORTED) {
+            return VerificationState.UNSUPPORTED
+        }
         if (event !is RoomEventPayload.RoomCreated && payload.prevIds.isEmpty()) {
             return VerificationState.REJECTED
         }

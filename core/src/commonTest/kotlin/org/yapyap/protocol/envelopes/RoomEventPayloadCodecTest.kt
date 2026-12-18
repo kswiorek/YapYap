@@ -63,7 +63,7 @@ class RoomEventPayloadCodecTest {
         RoomEventPayload.RoleUnassign(AccountId("a"), RoleId(Uuid.random())),
         RoomEventPayload.RoleDeleted(RoleId(Uuid.random())),
         RoomEventPayload.RoomCreated(listOf(AccountId("a"), AccountId("b")), "", RoomType.DIRECT, null),
-    ) + RelationValue.entries.map { RoomEventPayload.RelationSet(it) }
+    ) + RelationValue.entries.filter { it != RelationValue.UNSUPPORTED }.map { RoomEventPayload.RelationSet(it) }
 
     private val withCause: List<RoomEventPayload> = listOf(
         RoomEventPayload.MemberAdd(AccountId("a"), cause),
@@ -116,12 +116,24 @@ class RoomEventPayloadCodecTest {
     }
 
     @Test
-    fun decode_relationSetWithUnknownValue_readsAsNone() {
+    fun decode_relationSetWithUnknownValue_readsAsUnsupported() {
         val bytes = byteArrayOf(22, 0x7F)
 
         val decoded = RoomEventPayload.decode(bytes)
 
-        assertEquals(RoomEventPayload.RelationSet(RelationValue.NONE), decoded)
+        assertEquals(RoomEventPayload.RelationSet(RelationValue.UNSUPPORTED), decoded)
+    }
+
+    @Test
+    fun decode_relationSetWithNegativeValueByte_readsAsUnsupported() {
+        val decoded = RoomEventPayload.decode(byteArrayOf(22, -1))
+
+        assertEquals(RoomEventPayload.RelationSet(RelationValue.UNSUPPORTED), decoded)
+    }
+
+    @Test
+    fun encode_relationSetUnsupported_throws() {
+        assertFailsWith<IllegalArgumentException> { RoomEventPayload.RelationSet(RelationValue.UNSUPPORTED).encode() }
     }
 
     @Test

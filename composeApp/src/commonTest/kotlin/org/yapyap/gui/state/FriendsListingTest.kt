@@ -12,6 +12,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
 
@@ -35,7 +36,7 @@ class FriendsListingTest {
 
     @Test
     fun friendsListing_friendsByNameAndOnlineAmongThem() {
-        val listing = friendsListing(Relations.EMPTY.copy(friends = setOf(carol, bob, alice)), accounts, emptyMap())
+        val listing = friendsListing(Relations.EMPTY.copy(friends = setOf(carol, bob, alice)), accounts, at(0))
         assertEquals(listOf("alice", "bob", "carol"), ids(listing.friends))
         assertEquals(listOf("alice", "carol"), ids(listing.online))
     }
@@ -47,7 +48,7 @@ class FriendsListingTest {
             outgoing = setOf(carol),
             blocked = setOf(dave),
         )
-        val listing = friendsListing(relations, accounts, emptyMap())
+        val listing = friendsListing(relations, accounts, at(0))
         assertEquals(listOf("bob", "alice"), listing.incoming.map { it.account.accountId.id })
         assertEquals(listOf("carol"), ids(listing.outgoing))
         assertEquals(listOf("dave"), ids(listing.blocked))
@@ -60,24 +61,51 @@ class FriendsListingTest {
             friends = setOf(removed, me, AccountId("stranger")),
             incoming = mapOf(removed to at(1)),
         )
-        val listing = friendsListing(relations, accounts, emptyMap())
+        val listing = friendsListing(relations, accounts, at(0))
         assertEquals(FriendsListing.EMPTY, listing)
     }
 
     @Test
-    fun friendsListing_dismissedRejection_hidesOnlyThatRejection() {
-        val relations = Relations.EMPTY.copy(rejected = mapOf(alice to at(5000), bob to at(6000)))
-        val dismissed = mapOf("alice" to 5000L)
-        assertEquals(listOf("bob"), friendsListing(relations, accounts, dismissed).rejected.map { it.account.accountId.id })
-        // The same account rejecting again has another date, so the notice shows anew.
-        val again = Relations.EMPTY.copy(rejected = mapOf(alice to at(9000)))
-        assertEquals(listOf("alice"), friendsListing(again, accounts, dismissed).rejected.map { it.account.accountId.id })
+    fun friendsListing_rejected_carriesDeclineTimeByName() {
+        val relations = Relations.EMPTY.copy(rejected = mapOf(bob to at(6000), alice to at(5000)))
+        val rejected = friendsListing(relations, accounts, at(0)).rejected
+        assertEquals(listOf("alice", "bob"), rejected.map { it.account.accountId.id })
+        assertEquals(listOf(at(5000), at(6000)), rejected.map { it.declinedAt })
+    }
+
+    @Test
+    fun shownIncoming_withinCooldownOfLocalDecline_hidesRequest() {
+        val declined = at(1000)
+        val relations = Relations.EMPTY.copy(
+            incoming = mapOf(alice to at(2000), bob to at(2000)),
+            declined = mapOf(alice to declined),
+        )
+        assertEquals(setOf(bob), shownIncoming(relations, declined + FRIEND_REQUEST_COOLDOWN - 1.milliseconds).keys)
+    }
+
+    @Test
+    fun shownIncoming_atCooldownEnd_showsRequest() {
+        val declined = at(1000)
+        val relations = Relations.EMPTY.copy(
+            incoming = mapOf(alice to at(2000)),
+            declined = mapOf(alice to declined),
+        )
+        assertEquals(setOf(alice), shownIncoming(relations, declined + FRIEND_REQUEST_COOLDOWN).keys)
+    }
+
+    @Test
+    fun friendsListing_heldBackRequest_isNotListed() {
+        val relations = Relations.EMPTY.copy(
+            incoming = mapOf(alice to at(2000)),
+            declined = mapOf(alice to at(1000)),
+        )
+        assertEquals(emptyList(), friendsListing(relations, accounts, at(5000)).incoming)
     }
 
     @Test
     fun unseenRequestCount_countsRequestsNotShownWithTheirSendTime() {
         val relations = Relations.EMPTY.copy(incoming = mapOf(alice to at(100), bob to at(300)))
-        val listing = friendsListing(relations, accounts, emptyMap())
+        val listing = friendsListing(relations, accounts, at(0))
         assertEquals(2, unseenRequestCount(listing, emptyMap()))
         assertEquals(1, unseenRequestCount(listing, mapOf("alice" to 100L, "bob" to 250L)))
         assertEquals(0, unseenRequestCount(listing, mapOf("alice" to 100L, "bob" to 300L)))
@@ -97,14 +125,20 @@ class FriendsListingTest {
         assertEquals(RelationOption.Accept, relationOption(relations, bob, now))
         assertEquals(RelationOption.Withdraw, relationOption(relations, carol, now))
         assertNull(relationOption(relations, dave, now))
-        assertEquals(RelationOption.AddFriendLater(at(5000)), relationOption(relations, removed, now))
+        assertEquals(RelationOption.AddFriend, relationOption(relations, removed, now))
         assertEquals(RelationOption.AddFriend, relationOption(relations, AccountId("other"), now))
     }
 
     @Test
-    fun relationOption_cooldownPassed_offersAddFriendAgain() {
-        val relations = Relations.EMPTY.copy(rejected = mapOf(alice to at(500)))
-        assertEquals(RelationOption.AddFriend, relationOption(relations, alice, at(1000)))
+    fun relationOption_requestHeldBackByCooldown_offersAddFriend() {
+        val relations = Relations.EMPTY.copy(incoming = mapOf(alice to at(2000)), declined = mapOf(alice to at(1000)))
+        assertEquals(RelationOption.AddFriend, relationOption(relations, alice, at(5000)))
+    }
+
+    @Test
+    fun relationOption_requestAfterCooldown_offersAccept() {
+        val relations = Relations.EMPTY.copy(incoming = mapOf(alice to at(2000)), declined = mapOf(alice to at(1000)))
+        assertEquals(RelationOption.Accept, relationOption(relations, alice, at(1000) + FRIEND_REQUEST_COOLDOWN))
     }
 
     @Test

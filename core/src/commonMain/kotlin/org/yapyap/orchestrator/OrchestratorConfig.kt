@@ -103,11 +103,6 @@ internal data class OrchestratorConfig(
      * its history, oldest first; anything older is pulled. A local mechanic bounding one membership's burst of sends.
      */
     val historyPushMax: Int = 500,
-    /**
-     * After an account declines a friend request, the requester's further requests within this long of the decline
-     * are ignored, and the requester may not ask again until it has passed (docs/friends/friends.md §4.4). Local.
-     */
-    val friendRequestCooldown: Duration = 30.days,
 ) {
     init {
         require(maintenanceInterval > Duration.ZERO) { "maintenanceIntervalSeconds must be > 0" }
@@ -135,7 +130,6 @@ internal data class OrchestratorConfig(
         require(spaceOfferLifetime > Duration.ZERO) { "spaceOfferLifetime must be > 0" }
         require(maxSpaceOffersPerInviter > 0) { "maxSpaceOffersPerInviter must be > 0" }
         require(historyPushMax > 0) { "historyPushMax must be > 0" }
-        require(friendRequestCooldown > Duration.ZERO) { "friendRequestCooldown must be > 0" }
         require(maxSpaceOffersTotal >= maxSpaceOffersPerInviter) { "maxSpaceOffersTotal must be >= maxSpaceOffersPerInviter" }
     }
 }

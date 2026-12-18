@@ -23,8 +23,7 @@
     <string name="friends_section_incoming">Requests to you</string>
     <string name="friends_section_outgoing">Requests you sent</string>
     <string name="friends_section_rejected">Declined requests</string>
-    <string name="friends_rejected_notice">Request rejected. You can ask again from %1$s.</string>
-    <string name="friends_rejected_notice_again">Request rejected. You can ask again.</string>
+    <string name="friends_rejected_notice">Declined your request on %1$s.</string>
     <string name="friends_request_waiting">Waiting for an answer</string>
     <string name="friends_request_sent_on">Sent %1$s</string>
 
@@ -34,7 +33,6 @@
     <string name="account_profile">Profile</string>
     <string name="account_message">Message</string>
     <string name="account_add_friend">Add friend</string>
-    <string name="account_add_friend_later">Add friend (from %1$s)</string>
     <string name="account_accept_request">Accept request</string>
     <string name="account_withdraw_request">Withdraw request</string>
     <string name="account_remove_friend">Remove friend</string>

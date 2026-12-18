@@ -21,6 +21,8 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MarkOp
 import org.yapyap.protocol.envelopes.MessageAttachment
+import org.yapyap.protocol.envelopes.RelationValue
+import org.yapyap.protocol.envelopes.RoomEventPayload
 import kotlin.time.Instant
 
 /**
@@ -90,6 +92,14 @@ internal data class RoomContentFlags(
             RoomContentFlags(ownContent = false, othersContent = false, ownStart = false, hasUnsupported = false)
     }
 }
+
+/** One `VERIFIED` `RelationSet` of a DM: [author] wrote [value] at [at] (its `createdAt`). */
+internal data class DirectRelationWrite(
+    val roomId: RoomId,
+    val author: AccountId,
+    val value: RelationValue,
+    val at: Instant,
+)
 
 internal interface MessageRepository {
 
@@ -275,6 +285,9 @@ internal interface MessageRepository {
      * read. A room absent from the map holds nothing: [RoomContentFlags.NONE].
      */
     suspend fun contentFlags(local: AccountId, roomId: RoomId? = null): Map<RoomId, RoomContentFlags>
+
+    /** Every `VERIFIED` `RelationSet` in [local]'s DMs, or in [roomId] alone, in no order. */
+    suspend fun relationWrites(local: AccountId, roomId: RoomId? = null): List<DirectRelationWrite>
 }
 
 internal class DefaultMessageRepository(
@@ -722,6 +735,15 @@ internal class DefaultMessageRepository(
                     ownStart = row.own_start == true,
                     hasUnsupported = row.has_unsupported == true,
                 )
+            }
+        }
+
+    override suspend fun relationWrites(local: AccountId, roomId: RoomId?): List<DirectRelationWrite> =
+        withContext(dbDispatcher) {
+            queries.selectDirectRoomEvents(local, roomId).executeAsList().mapNotNull { row ->
+                val payload = DagPayload.decode(row.message_payload) as? DagPayload.RoomEvent ?: return@mapNotNull null
+                val event = payload.decodeEvent() as? RoomEventPayload.RelationSet ?: return@mapNotNull null
+                DirectRelationWrite(row.room_id, payload.senderAccountId, event.value, payload.createdAt)
             }
         }
 

@@ -16,7 +16,10 @@ public interface FriendService {
     /** Sends a friend request to [account], or accepts the one it sent. */
     public suspend fun request(account: AccountId): Outcome<FriendRefusal>
 
-    /** Withdraws the local account's pending request to [account]. */
+    /**
+     * Withdraws the local account's pending request to [account], or dismisses [account]'s decline of it
+     * ([Relations.rejected]); either way a none, synced to the account's other devices.
+     */
     public suspend fun withdraw(account: AccountId): Outcome<FriendRefusal>
 
     /** Declines [account]'s pending request. */

@@ -67,28 +67,20 @@ internal enum class RelationState {
     NONE,
     REQUESTED,
     FRIENDS,
-
-    /** The requester's request was declined. */
-    REJECTED,
 }
 
 /** One `room_relations` row: a `DIRECT` room's base relation as the room fold committed it. */
 internal data class PairRelation(
     val state: RelationState,
-    /** [RelationState.REQUESTED]: who asked; [RelationState.REJECTED]: whose request was declined; otherwise null. */
+    /** While [RelationState.REQUESTED]: who asked; otherwise null. */
     val requester: AccountId?,
     /** While [RelationState.REQUESTED]: the request node's `createdAt`. */
     val requestedAt: Instant?,
-    /**
-     * When the requester's last request was declined: set while [RelationState.REJECTED], and kept through that
-     * requester's next request, so the declining account can ignore one sent within the cooldown (§4.4).
-     */
-    val rejectedAt: Instant?,
     /** The node that last changed the relation; null while nothing has. */
     val cause: MessageId?,
 ) {
     companion object {
-        val NONE: PairRelation = PairRelation(RelationState.NONE, null, null, null, null)
+        val NONE: PairRelation = PairRelation(RelationState.NONE, null, null, null)
     }
 }
 
@@ -307,7 +299,6 @@ internal class DefaultRoomRepository(
                             RelationState.valueOf(it),
                             row.requester_account_id,
                             row.requested_at,
-                            row.rejected_at,
                             row.cause_node_id,
                         )
                     } ?: PairRelation.NONE,
@@ -389,7 +380,6 @@ internal class DefaultRoomRepository(
                     state = relation.state.name,
                     requesterAccountId = relation.requester,
                     requestedAt = relation.requestedAt,
-                    rejectedAt = relation.rejectedAt,
                     causeNodeId = relation.cause,
                 )
             }

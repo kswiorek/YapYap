@@ -3,6 +3,7 @@ package org.yapyap.orchestrator.file
 import org.yapyap.orchestrator.dag.VerificationState
 import org.yapyap.orchestrator.runtime.message.ThreadSummary
 import org.yapyap.orchestrator.store.AttachmentOrigin
+import org.yapyap.orchestrator.store.DirectRelationWrite
 import org.yapyap.orchestrator.store.DirectStanding
 import org.yapyap.orchestrator.store.MessageCursor
 import org.yapyap.orchestrator.store.MessageMark
@@ -186,6 +187,9 @@ internal class FakeMessageRepository : MessageRepository {
     override suspend fun findAllPending(): List<StoredMessage> = error("not used")
     override suspend fun findAllUnsupportedInRooms(): List<StoredMessage> = error("not used")
     override suspend fun contentFlags(local: AccountId, roomId: RoomId?): Map<RoomId, RoomContentFlags> =
+        error("not used")
+
+    override suspend fun relationWrites(local: AccountId, roomId: RoomId?): List<DirectRelationWrite> =
         error("not used")
 }
 

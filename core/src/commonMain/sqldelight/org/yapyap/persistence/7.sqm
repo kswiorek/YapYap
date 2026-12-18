@@ -5,7 +5,6 @@ CREATE TABLE room_relations (
     state TEXT NOT NULL,
     requester_account_id TEXT,
     requested_at INTEGER,
-    rejected_at INTEGER,
     cause_node_id TEXT,
     FOREIGN KEY (room_id) REFERENCES rooms(room_id)
 );

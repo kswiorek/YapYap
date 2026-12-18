@@ -14,6 +14,7 @@ import org.yapyap.orchestrator.runtime.friend.Relations
 import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
+import kotlin.time.Clock
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.files_unknown_sender
 import yapyap.composeapp.generated.resources.notify_friend_request_body
@@ -34,6 +35,7 @@ class FriendRequestNotifier(
     private val directRoom: suspend (AccountId) -> RoomId?,
     private val sink: NotificationSink,
     private val sound: NotificationSound,
+    private val clock: Clock = Clock.System,
 ) {
     constructor(scope: CoroutineScope, runtime: OrchestratorRuntime, session: YapSession) : this(
         scope = scope,
@@ -51,9 +53,10 @@ class FriendRequestNotifier(
             var known: Set<AccountId>? = null
             relations.collect { current ->
                 val before = known
-                known = current.incoming.keys
+                val shown = shownIncoming(current, clock.now())
+                known = shown.keys
                 if (before == null) return@collect
-                current.incoming.filterKeys { it !in before }.forEach { (account, sentAt) ->
+                shown.filterKeys { it !in before }.forEach { (account, sentAt) ->
                     if (isRequestUnseen(prefs.value.seenFriendRequests, account, sentAt)) notify(account)
                 }
             }

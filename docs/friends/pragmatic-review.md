@@ -341,3 +341,15 @@ reasons. The work left is:
   simplifies the design itself; together they are about 1 to 2 days including the doc updates.
 - **Should (local)**: H3, M3 to M9 and M11. About 1 day of mechanical cleanup.
 - **Could**: the Low items, opportunistically.
+
+## 10. Outcome of the owner decisions (December 2026)
+
+- **H2**: taken in part. The fold has no `REJECTED` state and no `rejected_at`; a decline returns the pair to none.
+  The decline times are read from the DM's `RelationSet` nodes by `FriendService`, the "declined your request" notice
+  stays (dismissed by a withdraw, which syncs) and the 30-day cooldown moved to the GUI, which holds a request back
+  until it has passed. `friendRequestCooldown`, `FriendRefusal.COOLDOWN`, the dismissal preference and its self-room
+  TODO are gone.
+- **M1**: no `UNBLOCK` value; none is unambiguous while its author's block is on. An unknown relation value now
+  decodes as a local-only `RelationValue.UNSUPPORTED` and the engine judges its node `UNSUPPORTED`, as for unknown
+  room types and event kinds.
+- **M2**: not taken; the DM is minted on the first write, as decided.

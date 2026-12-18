@@ -46,7 +46,7 @@ exactly one DM, known to every device of both without any exchange. Concurrent c
 extra roots of that same DAG, merged by the next message. The DM's membership is fixed by its id: its fold ignores
 every membership and admin event, and the engine rejects nodes by anyone outside the pair, judged from the node's
 bytes and a lookup of pair ids. Both accounts write a new room event `RelationSet`; the fold reads all of them in
-canonical order as one **pair state machine** (none, requested, friends, rejected), so both accounts hold the same
+canonical order as one **pair state machine** (none, requested, friends), so both accounts hold the same
 state. A **block** is silent: the blocker's fold makes the other account `REMOVED` in the DM, which stops every push
 to it through the existing removal machinery, and the blocker's devices never serve or advertise the block. Where a
 room is listed (Main, Others, Blocked, hidden) is a GUI decision over flags the core serves — its members, the
@@ -168,7 +168,9 @@ mint write through the engine, so they inherit it.
 
 `RelationSet` (room event kind **22**) carries a value byte — `0` none, `1` `FRIEND`, `2` `DECLINED`, `3` `BLOCKED` —
 and the optional `WireExtensions` block. Its subject is the author's account; it has no target (the target is the
-DM's other account). An unknown value reads as none. It takes effect only in a `DIRECT` room; anywhere else (group
+DM's other account). A value this version does not know decodes as the local-only `UNSUPPORTED`, and the engine
+judges the node `UNSUPPORTED` (stored, never folded, judged again after an upgrade), like an unknown event kind. It
+takes effect only in a `DIRECT` room; anywhere else (group
 rooms, space rooms) it is stored and ignored. Its authors are the pair by §3.5.
 
 The value is what its author wants; what it *does* depends on the pair state at its position (§4.2).
@@ -178,22 +180,19 @@ The value is what its author wants; what it *does* depends on the pair state at 
 The fold reads every `RelationSet` of both accounts in canonical order against one **base state** of the pair, plus a
 **block** per account on top of it (§4.6). X is the event's author, Y the other account:
 
-| Base state        | X writes   | New base state                                                     |
-|-------------------|------------|--------------------------------------------------------------------|
-| none              | `FRIEND`   | X requested                                                        |
-| X requested       | none       | none (withdrawn)                                                   |
-| Y requested       | `FRIEND`   | friends                                                            |
-| Y requested       | `DECLINED` | X rejected Y's request (the row keeps the rejection's `createdAt`) |
-| friends           | none       | none (removed)                                                     |
-| friends           | `DECLINED` | none (removed)                                                     |
-| Y rejected X      | `FRIEND`   | X requested (a request after a rejection, §4.4)                    |
-| Y rejected X      | none       | none                                                               |
-| X rejected Y      | `FRIEND`   | X requested                                                        |
-| any               | `BLOCKED`  | none, and X's block is on (§4.6)                                   |
-| any, X's block on | none       | unchanged, and X's block is off (unblock)                          |
+| Base state        | X writes   | New base state                            |
+|-------------------|------------|-------------------------------------------|
+| none              | `FRIEND`   | X requested                               |
+| X requested       | none       | none (withdrawn)                          |
+| Y requested       | `FRIEND`   | friends                                   |
+| Y requested       | `DECLINED` | none (declined)                           |
+| friends           | none       | none (removed)                            |
+| friends           | `DECLINED` | none (removed)                            |
+| any               | `BLOCKED`  | none, and X's block is on (§4.6)          |
+| any, X's block on | none       | unchanged, and X's block is off (unblock) |
 
 Every other combination is a no-op (a second request, a decline of nothing, any relation event by an account while the
-other's block is on). Unknown values read as none.
+other's block is on). The fold keeps nothing of a decline: its time is read from the `DECLINED` node itself (§4.4).
 
 **Concurrency** uses the existing rule of [`room events.md`](../room%20events.md) §12, "Concurrent narrowing beats
 widening", with two keys:
@@ -211,13 +210,13 @@ unblock racing a re-block stays blocked, and two first requests sent at once end
 
 ### 4.3 What each side sees
 
-| Base state   | Me (X)                                | Them (Y)                                     |
-|--------------|---------------------------------------|----------------------------------------------|
-| none         | strangers                             | strangers                                    |
-| X requested  | my outgoing request (Withdraw)        | an incoming request (Accept, Decline, Block) |
-| friends      | friends                               | friends                                      |
-| Y rejected X | "request rejected" until I dismiss it | nothing                                      |
-| my block on  | blocked (Unblock)                     | whatever the base state was before my block  |
+| Base state                  | Me (X)                                      | Them (Y)                                     |
+|-----------------------------|---------------------------------------------|----------------------------------------------|
+| none                        | strangers                                   | strangers                                    |
+| X requested                 | my outgoing request (Withdraw)              | an incoming request (Accept, Decline, Block) |
+| friends                     | friends                                     | friends                                      |
+| none, after Y declined mine | "declined your request" until I dismiss it  | strangers                                    |
+| my block on                 | blocked (Unblock)                           | whatever the base state was before my block  |
 
 No DM, or no relation events in it: strangers.
 
@@ -233,23 +232,27 @@ No DM, or no relation events in it: strangers.
 | Unblock             | none       |
 
 - Sending a request to someone whose request to me is pending is an accept.
-- **A request after a rejection** is a request again in the fold, but within `friendRequestCooldown` (30 days, a local
-  orchestrator setting) of the rejection it is ignored: a request whose `createdAt` is less than the cooldown after
-  the rejection's `createdAt` appears in no Pending list and raises no notification, and the requester's GUI disables
-  Add friend until the cooldown has passed. The comparison uses the two nodes' signed times, so every device of the
-  rejecting account decides alike; a modified client faking its time affects only its own pair (F-R4). The cooldown
-  never enters the fold: two devices with different settings fold the same state.
-- The rejecting account adding the other later is a fresh request from it (the rejected request does not stand).
+- **Decline times are read, not folded.** `FriendService` reads the DM's `VERIFIED` `RelationSet` nodes (a DM holds
+  only a handful) and serves two times per account: when I last declined theirs, and when they last declined mine.
+  The second shows as "declined your request" while it is newer than anything I wrote in the DM since; a new request
+  or a dismissal ends it. The comparison uses the nodes' signed times; a race between a decline and my withdraw may
+  show the notice wrongly, which only affects display.
+- **The cooldown is the GUI's.** A request from an account I declined less than 30 days ago is held back: it appears
+  in no Pending list, badge or notification until the 30 days have passed, then shows like any request. Menus offer
+  Add friend for it, which accepts it. The requester is not restricted. Every device of the account reads the same
+  nodes, so they hold back alike; nothing of it enters the fold or the wire.
+- The declining account adding the other later is a fresh request from it (the declined request does not stand).
 - Every action writes into the pair's DM, minting a genesis first when this device has none (§3.3). A request alone
   carries no message, so on the other side the DM stays hidden and the request shows only in the Pending view (§5.3).
-- Dismissing "request rejected" is local to the device (persisted in the GUI's preferences) until account-private
-  synced state exists (§10).
+- Dismissing "declined your request" writes none (Withdraw), so it reaches every device of the account. A none at none
+  changes nothing in the fold, but is a narrowing: a request from the other account concurrent with the dismissal is
+  void.
 
 ### 4.5 What is visible
 
 Relation states live inside the DM: end-to-end encrypted to its two accounts, invisible to everyone else (F-R2).
-Requests, rejections and removals are seen by both accounts; a rejection is shown to the requester as "request
-rejected", a removal only as the friendship being gone. A block is not seen by the blocked account (§4.6).
+Requests, declines and removals are seen by both accounts; a decline is shown to the requester as "declined your
+request", a removal only as the friendship being gone. A block is not seen by the blocked account (§4.6).
 
 ### 4.6 Silent blocks
 
@@ -337,8 +340,8 @@ ignored, and the friends list, Pending and the pickers show `ACTIVE` accounts on
 
 - **Pending view.** Friend requests are read from relations, never from placement: an incoming request whose DM has no
   content still appears in Friends → Pending (with a badge and a notification, seen-state kept locally like read
-  state). Requests within the cooldown after my rejection (§4.4) and requests while I block do not.
-- **Rejections.** "Request rejected" shows in Pending → outgoing until dismissed.
+  state). Requests within the cooldown after my decline (§4.4) and requests while I block do not.
+- **Declines.** "Declined your request" shows in Pending until dismissed.
 - **Notifications**: Main as today; Others no toast or sound, only the count on its entry; Blocked and hidden rooms
   nothing (the notifier and the taskbar badge both).
 - **Calls** ring only in Main rooms. Call presence in other rooms is still shown inside the room.
@@ -353,8 +356,8 @@ ignored, and the friends list, Pending and the pickers show `ACTIVE` accounts on
 
 A new runtime service, one concern like `SpaceService`:
 
-- a hot `StateFlow` of relations: friends, incoming requests (the cooldown applied), outgoing requests, my rejected
-  requests (with when Add friend is possible again), blocked accounts;
+- a hot `StateFlow` of relations: friends, incoming requests, outgoing requests, my declined requests (with when),
+  when I last declined each account (for the GUI's cooldown), blocked accounts;
 - suspend actions `request`, `withdraw`, `decline`, `removeFriend`, `block`, `unblock`, each answering with a sealed
   result (refusals such as an unknown or removed account, the local account, not ready).
 
@@ -380,9 +383,8 @@ A new runtime service, one concern like `SpaceService`:
 - The room fold: the freeze (§3.4), the pair state machine with its two keys (§4.2), the block as a removal and the
   unblock as a restore (§4.6), each narrowing recorded through the existing fixpoint like every access key.
 - The projection seats both accounts of a `DIRECT` room as `MEMBER` (§3.3).
-- `room_relations`, one row per DM: room id, base state, the requester (of the pending or the declined request), the
-  request's time, the rejection's time (kept through the rejected account's next request, for the cooldown) and the
-  cause node. A block has no column: it is the other account's `REMOVED` row with the block as its removal node.
+- `room_relations`, one row per DM: room id, base state, the requester and the request's time (while requested) and
+  the cause node. A block has no column: it is the other account's `REMOVED` row with the block as its removal node.
   Written by the room projector's commit inside the same `RoomFoldStore` transaction. Owner: orchestrator; writer: the
   room fold through the room projector. Guide §4 gains
   the row in the same change.
@@ -395,7 +397,6 @@ A new runtime service, one concern like `SpaceService`:
 
 - `RoomType.DIRECT` and `RelationSet` (kind 22) are new protocol values with codecs and round-trip tests. They live in
   DAG content and add no routing metadata, so no observability profile changes.
-- `friendRequestCooldown` (30 days) in `OrchestratorConfig`: a local value, read by `FriendService` only.
 - `FriendService`, the placement flags and the new `RoomService` members join the GUI API (`PublicApiSurfaceTest`,
   [`gui-api.md`](../gui-api.md)).
 
@@ -411,7 +412,7 @@ A new runtime service, one concern like `SpaceService`:
 
 A home screen in the Discord shape, tabs **Online / All / Pending / Blocked**, and **Add friend**: a search over every
 `ACTIVE` account on the network, each result offering Message and Add friend. Pending lists incoming requests (Accept,
-Decline, Block), outgoing ones (Withdraw) and rejected ones (Dismiss).
+Decline, Block), outgoing ones (Withdraw) and declined ones (Dismiss).
 
 ### 7.3 Room list
 
@@ -449,7 +450,8 @@ until you unblock, and they are not told. A blocked DM's composer is replaced by
 
 ## 8. Tests
 
-- Codec round trips for `RoomType.DIRECT` and `RelationSet`, including unknown values and extensions.
+- Codec round trips for `RoomType.DIRECT` and `RelationSet`, including extensions; an unknown value decodes as
+  `UNSUPPORTED` and its node is judged `UNSUPPORTED`.
 - `directRoomId`: symmetric in its arguments, distinct from genesis-derived ids, refuses a pair of one account. The
   pair directory: rebuilt on account changes, removed accounts kept.
 - Engine: every malformed `DIRECT` genesis (three accounts, author outside the pair, wrong id, space id, owner,
@@ -471,7 +473,8 @@ until you unblock, and they are not told. A blocked DM's composer is replaced by
 - Placement (GUI): a decision table over every rule in §5.2, plus the transitions (reply, befriend, unfriend, friend
   joins a group, block, unblock, account removed); notifier, ringing, typing and media-on-click filters; the pickers'
   default list and exact-name match.
-- Services: action results and refusals, Pending from a content-less DM, the cooldown, rejected requests.
+- Services: action results and refusals, Pending from a content-less DM, the decline times and dismissal; the GUI's
+  cooldown.
 
 ## 9. Alternatives considered
 
@@ -499,6 +502,11 @@ until you unblock, and they are not told. A blocked DM's composer is replaced by
   `FRIEND`). After a friend is removed, the remover's side sees the other's old `FRIEND` as a new incoming request, and
   an unblock resurfaces old requests. Replaced by the pair state machine (§4.2).
 - **A sticky decline** (a declined account's requests hidden for good). Replaced by the cooldown (§4.4).
+- **A rejected state in the fold** (the decline kept in `room_relations`, carried through the requester's next request,
+  the cooldown and its refusal in the core, the dismissal in the GUI's preferences). Replaced by reading the decline
+  nodes and a GUI cooldown (§4.4), after the pragmatic review.
+- **An `UNBLOCK` value.** None already means only unblock while its author's block is on, since a block ends every
+  request and friendship. The real gap was an unknown value reading as none, closed by `UNSUPPORTED` (§4.1).
 - **Visible blocks** (the block event reaches the blocked account). Replaced by silent blocks on the removal
   machinery (§4.6).
 - **A manual per-room "move to Main" / "hide".** Needs account-private synced state, and replying already moves a
@@ -509,7 +517,7 @@ until you unblock, and they are not told. A blocked DM's composer is replaced by
 - **Account-private synced state: the self room.** A DM of an account with itself (`directRoomId(a, a)`, today
   refused), synced by every device of the account like any room. It carries notes to self (`Text`) and private
   settings: a new room event setting a key to a value, folded last-writer-wins into one projected table, behind a small
-  service. Planned uses: dismissing "request rejected" on every device (§4.4), a "close DM" that hides a DM from Main
+  service. Planned uses: a "close DM" that hides a DM from Main
   without blocking, mutes. Not for high-rate state such as per-message read markers: every change is a DAG node kept
   forever. Its own short design comes after friends.
 - Collapsing a blocked account's messages inside space rooms.

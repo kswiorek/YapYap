@@ -527,6 +527,16 @@ SELECT * FROM messages WHERE verification_state = 'UNSUPPORTED' AND room_id != :
 -- Per chat room holding a message (one room when :roomId is set), for the room list (docs/friends/friends.md §5.1): a VERIFIED Text or
 -- Call by :local, one by another account, a VERIFIED genesis by :local, and an UNSUPPORTED node (the GUI's "newer
 -- content" notice). One EXISTS per flag, each stopping at its first match on messages_room_payload_order_idx.
+-- Every VERIFIED room event in :local's DMs, or in :roomId alone, for the friend service to read the relation writes
+-- out of (docs/friends/friends.md §4.4): a DM holds its genesis and a few RelationSets.
+selectDirectRoomEvents:
+SELECT m.room_id, m.message_payload
+FROM messages m
+JOIN rooms r ON r.room_id = m.room_id AND r.type = 'DIRECT'
+JOIN room_members own ON own.room_id = m.room_id AND own.account_id = :local
+WHERE m.payload_type = 'ROOM_EVENT' AND m.verification_state = 'VERIFIED'
+  AND (:roomId IS NULL OR m.room_id = :roomId);
+
 selectRoomContentFlags:
 SELECT
     r.room_id,

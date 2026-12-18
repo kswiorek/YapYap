@@ -64,7 +64,6 @@ CREATE TABLE room_relations (
     state TEXT NOT NULL,
     requester_account_id TEXT AS AccountId,
     requested_at INTEGER AS Instant,
-    rejected_at INTEGER AS Instant,
     cause_node_id TEXT AS MessageId,
     FOREIGN KEY (room_id) REFERENCES rooms(room_id)
 );
@@ -207,8 +206,8 @@ CREATE INDEX rooms_space_idx ON rooms(space_id);
 CREATE INDEX room_members_account_idx ON room_members(account_id);
 
 upsertRelation:
-INSERT OR REPLACE INTO room_relations (room_id, state, requester_account_id, requested_at, rejected_at, cause_node_id)
-VALUES (:roomId, :state, :requesterAccountId, :requestedAt, :rejectedAt, :causeNodeId);
+INSERT OR REPLACE INTO room_relations (room_id, state, requester_account_id, requested_at, cause_node_id)
+VALUES (:roomId, :state, :requesterAccountId, :requestedAt, :causeNodeId);
 
 deleteRelation:
 DELETE FROM room_relations WHERE room_id = :roomId;
@@ -217,7 +216,7 @@ DELETE FROM room_relations WHERE room_id = :roomId;
 -- (docs/friends/friends.md §6.4). The other account REMOVED is :local's block of it (§4.6).
 selectDirectStandings:
 SELECT other.room_id, other.account_id, other.status,
-       rel.state, rel.requester_account_id, rel.requested_at, rel.rejected_at, rel.cause_node_id
+       rel.state, rel.requester_account_id, rel.requested_at, rel.cause_node_id
 FROM rooms r
 JOIN room_members own ON own.room_id = r.room_id AND own.account_id = :local
 JOIN room_members other ON other.room_id = r.room_id AND other.account_id != :local
