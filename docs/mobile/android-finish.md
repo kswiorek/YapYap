@@ -642,7 +642,8 @@ question is settled.
 
 1. Decision 3 (STUN). If the defaults change, that is a small change to `WebRtcBackendConfig` with its doc, made
    and checked before the tag.
-2. `appVersion` bumped as the owner chooses, on `master`. The owner tags `v<appVersion>` and pushes the tag. Both
+2. The owner tags the version they choose (`v<major>.<minor>.<patch>`, which the workflows pass on as `appVersion`)
+   and pushes the tag. Both
    release workflows run. If one fails on the release already existing (the race plan.md Phase 9 names), rerun it.
    Optionally fix the race: one workflow makes the release and the other waits for it.
 3. Claude checks the release: the APKs, the checksums, and an install of the arm64 APK on the phone over the H build
