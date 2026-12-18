@@ -319,6 +319,12 @@ Each phase is its own commit with tests per the testing standards; docs in the s
       leaves headroom under the cap (the margin is set from the 1 GB run's numbers).
     - What the containers cannot show (SD card write speed and wear, thermal throttling, the board's real network) is
       left to a run on a real board, noted here as not yet done until it happens.
+    - *Measured so far (2026-12-18, x86_64 host, the H6 image, real Tor, a fresh relay waiting for its sponsor):*
+      at `--memory=600m --memory-swap=600m` it reaches Running with Tor online in 16 s; JVM RSS 165 MB (peak 166 MB),
+      Tor RSS 63 MB, container about 195 MB a minute later, idle CPU about 7 %; `stop` exits 0, no OOM kill. With
+      `--cpus=1.0` online in 13 s, with `--cpus=0.3` in 26 s, memory unchanged. *Not done yet:* the aarch64 image
+      under qemu-user (the host has no `qemu-user-static`), the sysbench calibration, the scenario with a sponsor,
+      two clients and a relayed message, the restart with a full relay store, and the 24-hour soak.
 
 ## 13. Docs to update with the implementation
 
