@@ -143,7 +143,10 @@ None — a distributed P2P app has no server infrastructure by design.
 ### CI/CD
 
 **GitHub Actions**, both on the JetBrains Runtime 25 that the daemon JVM criteria name (Gradle downloads it; no
-`setup-java`). `desktop-release.yml`: `jpackage` native installers on tag (Msi/Deb/Rpm/AppImage/Exe).
+`setup-java`). `desktop-release.yml`: `jpackage` native installers on tag (Msi/Exe on Windows; on Linux the RPM, built
+by
+`:composeApp:packageReleaseLinuxRpm` from the release distributable with our own spec in `composeApp/packaging/linux`,
+so the menu entry is a packaged file rather than an `xdg-desktop-menu` call that fails silently under PackageKit).
 `android.yml`: on each pull request and push to `master`, builds the debug APK (`:androidApp:assembleDebug`) and runs
 the Android host tests (`:core:testAndroidHostTest`, `:composeApp:testAndroidHostTest`). `android-release.yml`: on
 a `v*` tag that matches `appVersion`, builds the signed release APKs (the keystore and its passwords from repository

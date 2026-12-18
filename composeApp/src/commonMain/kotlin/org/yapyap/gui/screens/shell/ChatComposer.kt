@@ -259,8 +259,16 @@ fun ChatComposer(
                             }
                             if (!isConfirmKeyPress(ev.key)) return@onPreviewKeyEvent false
                             val send = if (sendWithEnter) !ev.isShiftPressed else ev.isCtrlPressed || ev.isMetaPressed
-                            if (send) onSend()
-                            send
+                            when {
+                                send -> onSend()
+                                // The text field's key mapping has no command for Shift+Enter: the newline is ours.
+                                ev.isShiftPressed -> apply(
+                                    insertText(field.text, field.selection.start, field.selection.end, "\n"),
+                                )
+
+                                else -> return@onPreviewKeyEvent false
+                            }
+                            true
                         },
                     textStyle = yapType.bodyMd.copy(color = colors.textDefault),
                     cursorBrush = SolidColor(colors.textDefault),

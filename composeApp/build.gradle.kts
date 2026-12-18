@@ -173,10 +173,8 @@ compose.desktop {
         }
 
         nativeDistributions {
-            targetFormats(
-                TargetFormat.Msi, TargetFormat.Deb, TargetFormat.Rpm, TargetFormat.AppImage,
-                TargetFormat.Exe
-            )
+            // No Rpm here: packageReleaseLinuxRpm below builds it with our own spec.
+            targetFormats(TargetFormat.Msi, TargetFormat.Deb, TargetFormat.AppImage, TargetFormat.Exe)
             packageName = "YapYap"
             packageVersion = providers.gradleProperty("appVersion").get()
             // Ship the full JDK runtime instead of a jdeps-stripped image.
@@ -205,6 +203,41 @@ compose.desktop {
             }
         }
     }
+}
+
+// The RPM ships its menu entry in /usr/share/applications from a spec of our own
+// (packaging/linux/yapyap.spec says why). The plugin clears its jpackage resource
+// directory right before it runs jpackage and has no setting for another one, so
+// the RPM is packaged here, by jpackage, from the release distributable.
+tasks.register<Exec>("packageReleaseLinuxRpm") {
+    group = "compose desktop"
+    description = "Packages the release distributable as an RPM with its menu entry in the payload."
+    dependsOn("createReleaseDistributable")
+    val app = compose.desktop.application
+    val appImage = layout.buildDirectory.dir("compose/binaries/main-release/app/${app.nativeDistributions.packageName}")
+    val packagingDir = layout.projectDirectory.dir("packaging/linux")
+    val icon = layout.projectDirectory.file("icons/icon-linux.png")
+    val dest = layout.buildDirectory.dir("compose/binaries/main-release/rpm").get().asFile
+    inputs.dir(appImage)
+    inputs.dir(packagingDir)
+    inputs.file(icon)
+    outputs.dir(dest)
+    // jpackage refuses to overwrite a package it built before.
+    doFirst { dest.listFiles()?.forEach { it.delete() } }
+    executable = File(app.javaHome, "bin/jpackage").path
+    args(
+        "--type", "rpm",
+        "--app-image", appImage.get().asFile.path,
+        "--resource-dir", packagingDir.asFile.path,
+        "--name", app.nativeDistributions.packageName!!,
+        "--app-version", app.nativeDistributions.packageVersion!!,
+        "--icon", icon.asFile.path,
+        "--linux-menu-group", app.nativeDistributions.linux.menuGroup!!,
+        "--linux-app-category", app.nativeDistributions.linux.appCategory!!,
+        // From an app image jpackage writes the menu entry only when asked.
+        "--linux-shortcut",
+        "--dest", dest.path,
+    )
 }
 
 // Newlines inside <string>/<item> values render as blank lines in the app (CMP

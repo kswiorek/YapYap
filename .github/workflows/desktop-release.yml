@@ -36,7 +36,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           chmod +x gradlew
-          ./gradlew :composeApp:createReleaseDistributable :composeApp:packageReleaseRpm --console=plain
+          ./gradlew :composeApp:createReleaseDistributable :composeApp:packageReleaseLinuxRpm --console=plain
         shell: bash
 
       - name: Build distributable + native installer (Windows)

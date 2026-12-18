@@ -141,7 +141,9 @@ TOML files parsed via tomlkt into typed config objects, injected as `StateFlow`.
 
 ## Deployment Architecture
 
-- Desktop installers via GitHub Actions `desktop-release.yml` (`jpackage`: Msi/Deb/Rpm/AppImage/Exe on tag)
+- Desktop installers via GitHub Actions `desktop-release.yml` on tag (`jpackage`: Msi/Exe on Windows; on Linux the
+  RPM from `packageReleaseLinuxRpm` and our own spec, `composeApp/packaging/linux/yapyap.spec`, which ships the menu
+  entry in `/usr/share/applications` instead of registering it in `%post`)
 - Headless relay nodes run the same core (e.g. on Raspberry Pis) to anchor availability
 - Android/iOS packaging exists (`iosApp` Xcode shell; the `androidApp` module, included only with an Android SDK);
   the core runs on Android (backup off: `allowBackup="false"` and data-extraction rules exclude everything); mobile
