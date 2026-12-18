@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -17,11 +18,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -66,7 +70,8 @@ val LocalOpenLightbox = staticCompositionLocalOf<(LightboxMedia) -> Unit> { erro
 
 /**
  * W22: the media fit to the window over a 92 % black scrim; Esc, the close button or a click
- * outside the media closes it. A video plays here with its controls.
+ * outside the media closes it. A video plays here with its controls. An image or GIF zooms: pinch, double tap,
+ * the scroll wheel or `+`, `-` and `0`, and pans by dragging once zoomed.
  */
 @Composable
 fun Lightbox(
@@ -77,6 +82,8 @@ fun Lightbox(
 ) {
     val colors = yapColors
     val focus = remember { FocusRequester() }
+    val zoomable = media.kind != MediaKind.Video
+    val zoom = remember(media) { ZoomState() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     BackPressHandler(onBack = onClose)
     Box(
@@ -84,7 +91,19 @@ fun Lightbox(
             .fillMaxSize()
             .background(colors.scrimStrong)
             .onPreviewKeyEvent { event ->
-                (event.key == Key.Escape).also { if (it) onClose() }
+                if (event.key == Key.Escape) {
+                    onClose()
+                    return@onPreviewKeyEvent true
+                }
+                if (!zoomable) return@onPreviewKeyEvent false
+                val step = when (event.key) {
+                    Key.Equals, Key.Plus, Key.NumPadAdd -> KEY_ZOOM_STEP
+                    Key.Minus, Key.NumPadSubtract -> 1 / KEY_ZOOM_STEP
+                    Key.Zero, Key.NumPad0 -> 0f
+                    else -> return@onPreviewKeyEvent false
+                }
+                if (event.type == KeyEventType.KeyDown) if (step == 0f) zoom.reset() else zoom.zoomBy(step)
+                true
             }
             .focusRequester(focus)
             .focusable()
@@ -96,8 +115,12 @@ fun Lightbox(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             // Only the media itself swallows clicks: a click anywhere around it closes the lightbox.
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                LightboxContent(media)
+            Box(
+                Modifier.weight(1f).fillMaxWidth().clipToBounds()
+                    .then(if (zoomable) Modifier.zoomViewport(zoom, onTapBeside = onClose) else Modifier),
+                contentAlignment = Alignment.Center,
+            ) {
+                LightboxContent(media, if (zoomable) Modifier.zoomed(zoom) else Modifier.swallowTaps())
             }
             Row(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -128,7 +151,8 @@ fun Lightbox(
                 )
             }
         }
-        Box(Modifier.align(Alignment.TopEnd).padding(16.dp)) {
+        // A dark disc, so the close button shows over a white image zoomed in beneath it.
+        Box(Modifier.align(Alignment.TopEnd).padding(16.dp).background(colors.scrim, CircleShape)) {
             YapIconButton(
                 FontAwesomeIcons.Solid.Times,
                 stringResource(Res.string.desc_close_lightbox),
@@ -141,15 +165,14 @@ fun Lightbox(
 }
 
 @Composable
-private fun LightboxContent(media: LightboxMedia) {
-    val swallow = Modifier.swallowTaps()
+private fun LightboxContent(media: LightboxMedia, modifier: Modifier) {
     when (media.kind) {
         MediaKind.Video -> VideoPlayer(
             source = media.source,
             // A video that played inline but not here is rare; the bar below still opens it.
             onError = {},
             startAt = media.startAt,
-            modifier = swallow,
+            modifier = modifier,
         )
 
         MediaKind.Animated -> AnimatedImage(
@@ -157,7 +180,7 @@ private fun LightboxContent(media: LightboxMedia) {
             contentDescription = stringResource(Res.string.desc_lightbox_image, media.name),
             contentScale = ContentScale.Fit,
             onError = {},
-            modifier = swallow,
+            modifier = modifier,
         )
 
         MediaKind.Image, MediaKind.Other -> AsyncImage(
@@ -165,7 +188,7 @@ private fun LightboxContent(media: LightboxMedia) {
             contentDescription = stringResource(Res.string.desc_lightbox_image, media.name),
             imageLoader = LocalYapImageLoader.current,
             contentScale = ContentScale.Fit,
-            modifier = swallow,
+            modifier = modifier,
         )
     }
 }
