@@ -44,7 +44,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Regular
 import compose.icons.fontawesomeicons.Solid
@@ -62,6 +61,7 @@ import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.FloatingSurface
 import org.yapyap.gui.components.YapTooltip
+import org.yapyap.gui.components.popupProperties
 import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
@@ -119,7 +119,7 @@ internal fun EmojiPickerPopup(onPick: (Emoji) -> Unit, onDismiss: () -> Unit) {
     Popup(
         popupPositionProvider = rememberAbovePositionProvider(alignEnd = true),
         onDismissRequest = onDismiss,
-        properties = PopupProperties(focusable = true),
+        properties = popupProperties(focusable = true),
     ) {
         // A popup is its own layout hierarchy but inherits the selection registrar of a SelectionContainer
         // around its caller (a message group): its text must not join that selection (see YapContextMenu).

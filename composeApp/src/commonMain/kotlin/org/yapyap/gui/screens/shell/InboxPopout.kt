@@ -51,6 +51,7 @@ import org.yapyap.gui.components.BackPressHandler
 import org.yapyap.gui.components.EmptyState
 import org.yapyap.gui.components.SoonChip
 import org.yapyap.gui.components.YapIconButton
+import org.yapyap.gui.components.swallowTaps
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -153,7 +154,7 @@ fun InboxPopout(
                 .clip(RoundedCornerShape(YapRadius.md))
                 .background(colors.bgSurface)
                 .border(1.dp, colors.borderNormal, RoundedCornerShape(YapRadius.md))
-                .clickable(interactionSource = null, indication = null) { },
+                .swallowTaps(),
         )
     }
 }

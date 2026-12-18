@@ -36,11 +36,13 @@ import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.capabilities.LocalCapabilities
 import org.yapyap.gui.capabilities.platformCapabilities
 import org.yapyap.gui.components.LocalWidthClass
+import org.yapyap.gui.components.MeasuredWindow
 import org.yapyap.gui.components.ToastHost
 import org.yapyap.gui.components.WidthClass
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapLogo
+import org.yapyap.gui.components.tapOutsideClearsFocus
 import org.yapyap.gui.prefs.UiPreferences
 import org.yapyap.gui.screens.reset.FailureScreen
 import org.yapyap.gui.screens.reset.ResetScreen
@@ -87,19 +89,21 @@ fun App(session: YapSession?) {
     }
     val prefs by session.prefsController.prefs.collectAsState()
     YapTheme(darkTheme = resolveDarkTheme(prefs.appearance.theme)) {
-        CompositionLocalProvider(
-            LocalCapabilities provides platformCapabilities(),
-        ) {
-            WithUiZoom(prefs) {
-                val orchState by session.orchestratorFlow.collectAsState()
-                val orch = orchState
-                if (orch == null) {
-                    // Something else may have started it since (Android's node service): start() twice would boot twice.
-                    LaunchedEffect(session) { if (session.orchestrator == null) session.start() }
-                    SplashScreen(stringResource(Res.string.splash_starting))
-                } else {
-                    val state by orch.state.collectAsState()
-                    AppRoot(session, orch, state)
+        MeasuredWindow {
+            CompositionLocalProvider(
+                LocalCapabilities provides platformCapabilities(),
+            ) {
+                WithUiZoom(prefs) {
+                    val orchState by session.orchestratorFlow.collectAsState()
+                    val orch = orchState
+                    if (orch == null) {
+                        // Something else may have started it since (Android's node service): start() twice would boot twice.
+                        LaunchedEffect(session) { if (session.orchestrator == null) session.start() }
+                        SplashScreen(stringResource(Res.string.splash_starting))
+                    } else {
+                        val state by orch.state.collectAsState()
+                        AppRoot(session, orch, state)
+                    }
                 }
             }
         }
@@ -135,7 +139,8 @@ private fun AppRoot(session: YapSession, orch: Orchestrator, state: Orchestrator
     BoxWithConstraints(
         Modifier.fillMaxSize()
             .background(yapColors.bgApp)
-            .windowInsetsPadding(WindowInsets.safeDrawing),
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .tapOutsideClearsFocus(),
     ) {
         CompositionLocalProvider(LocalWidthClass provides WidthClass.of(maxWidth)) {
             when (state) {

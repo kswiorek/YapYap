@@ -36,7 +36,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
-import androidx.compose.ui.window.PopupProperties
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -66,8 +65,9 @@ fun YapContextMenu(
     onDismiss: () -> Unit,
     header: (@Composable () -> Unit)? = null,
 ) {
-    val position = remember(offset) { CursorMenuPosition(offset) }
-    Popup(position, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
+    val window = LocalWindowPixels.current
+    val position = remember(offset, window) { CursorMenuPosition(offset, window) }
+    Popup(position, onDismissRequest = onDismiss, properties = popupProperties(focusable = true)) {
         // A popup is its own layout hierarchy but inherits the selection registrar of a SelectionContainer
         // around its caller (a message group): its labels must not join that selection, or pressing one
         // starts a selection across two hierarchies and Compose throws.
@@ -79,7 +79,7 @@ fun YapContextMenu(
  * Opens a menu at [offset] from its anchor's top-left, the cursor, the way a desktop does: to its right and below it,
  * or to its left and above it where the window has no room, rather than shifted away from the cursor.
  */
-private class CursorMenuPosition(private val offset: IntOffset) : PopupPositionProvider {
+private class CursorMenuPosition(private val offset: IntOffset, private val window: IntSize) : PopupPositionProvider {
     override fun calculatePosition(
         anchorBounds: IntRect,
         windowSize: IntSize,
@@ -87,11 +87,12 @@ private class CursorMenuPosition(private val offset: IntOffset) : PopupPositionP
         popupContentSize: IntSize,
     ): IntOffset {
         val at = anchorBounds.topLeft + offset
-        val x = if (at.x + popupContentSize.width <= windowSize.width) at.x else at.x - popupContentSize.width
-        val y = if (at.y + popupContentSize.height <= windowSize.height) at.y else at.y - popupContentSize.height
+        val bounds = popupWindowSize(windowSize, window)
+        val x = if (at.x + popupContentSize.width <= bounds.width) at.x else at.x - popupContentSize.width
+        val y = if (at.y + popupContentSize.height <= bounds.height) at.y else at.y - popupContentSize.height
         return IntOffset(
-            x.coerceIn(0, maxOf(0, windowSize.width - popupContentSize.width)),
-            y.coerceIn(0, maxOf(0, windowSize.height - popupContentSize.height)),
+            x.coerceIn(0, maxOf(0, bounds.width - popupContentSize.width)),
+            y.coerceIn(0, maxOf(0, bounds.height - popupContentSize.height)),
         )
     }
 }

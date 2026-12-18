@@ -1,7 +1,7 @@
 package org.yapyap.gui.screens.shell
 
-import androidx.compose.foundation.border
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,7 +27,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.Pen
@@ -38,6 +37,7 @@ import org.yapyap.gui.components.FloatingSurface
 import org.yapyap.gui.components.YapContextMenu
 import org.yapyap.gui.components.YapTextField
 import org.yapyap.gui.components.onEnterConfirm
+import org.yapyap.gui.components.popupProperties
 import org.yapyap.gui.prefs.SpaceRailEntry
 import org.yapyap.gui.state.SpaceRoles
 import org.yapyap.gui.theme.yapColors
@@ -130,7 +130,7 @@ private fun RenameFolderPopup(current: String, onDismiss: () -> Unit, onRename: 
     var name by remember { mutableStateOf(current) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(focus) { focus.requestFocus() }
-    Popup(onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
+    Popup(onDismissRequest = onDismiss, properties = popupProperties(focusable = true)) {
         FloatingSurface {
             YapTextField(
                 name,

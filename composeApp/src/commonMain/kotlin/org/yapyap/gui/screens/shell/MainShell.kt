@@ -1,7 +1,6 @@
 package org.yapyap.gui.screens.shell
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -48,6 +47,7 @@ import org.yapyap.gui.components.LocalWidthClass
 import org.yapyap.gui.components.SheetContent
 import org.yapyap.gui.components.WidthClass
 import org.yapyap.gui.components.YapBottomSheet
+import org.yapyap.gui.components.swallowTaps
 import org.yapyap.gui.composer.MentionCandidate
 import org.yapyap.gui.composer.RoomCandidate
 import org.yapyap.gui.embeds.EmbedPreviews
@@ -72,6 +72,7 @@ import org.yapyap.gui.platform.pickImage
 import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.prefs.LocalUiPreferences
 import org.yapyap.gui.prefs.SpaceRailEntry
+import org.yapyap.gui.screens.friends.FriendsHome
 import org.yapyap.gui.screens.setup.Base64Encoder
 import org.yapyap.gui.screens.setup.NewcomerStatusBanner
 import org.yapyap.gui.screens.setup.copyToClipboard
@@ -81,6 +82,7 @@ import org.yapyap.gui.session.YapSession
 import org.yapyap.gui.session.runGuarded
 import org.yapyap.gui.state.CallController
 import org.yapyap.gui.state.CallVideoKey
+import org.yapyap.gui.state.FriendsController
 import org.yapyap.gui.state.ImageSourceCache
 import org.yapyap.gui.state.LocalImageSources
 import org.yapyap.gui.state.LocalProfileImages
@@ -92,18 +94,16 @@ import org.yapyap.gui.state.ReadStateStore
 import org.yapyap.gui.state.RoomAccess
 import org.yapyap.gui.state.RoomListItem
 import org.yapyap.gui.state.RoomMembersController
-import org.yapyap.gui.state.RoomsController
-import org.yapyap.gui.screens.friends.FriendsHome
-import org.yapyap.gui.state.FriendsController
 import org.yapyap.gui.state.RoomPlacement
-import org.yapyap.gui.state.listedIn
-import org.yapyap.gui.state.offersFromUnblocked
-import org.yapyap.gui.state.ringableRooms
+import org.yapyap.gui.state.RoomsController
 import org.yapyap.gui.state.SearchController
 import org.yapyap.gui.state.SpaceRoles
 import org.yapyap.gui.state.SpacesController
 import org.yapyap.gui.state.TaskbarBadgeController
 import org.yapyap.gui.state.ThreadsController
+import org.yapyap.gui.state.listedIn
+import org.yapyap.gui.state.offersFromUnblocked
+import org.yapyap.gui.state.ringableRooms
 import org.yapyap.gui.state.roomKey
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.orchestrator.OnboardingState
@@ -971,7 +971,7 @@ private fun ShellContent(
                             if (showRight && panel != SidePanelKind.Members) {
                                 rightPanel(
                                     chatItem.details,
-                                    Modifier.fillMaxSize().clickable(interactionSource = null, indication = null) { },
+                                    Modifier.fillMaxSize().swallowTaps(),
                                 )
                             }
                         }

@@ -38,12 +38,14 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
-import androidx.compose.ui.window.PopupProperties
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.FloatingSurface
+import org.yapyap.gui.components.LocalWindowPixels
 import org.yapyap.gui.components.PersonRow
 import org.yapyap.gui.components.YapTextField
 import org.yapyap.gui.components.isConfirmKeyPress
+import org.yapyap.gui.components.popupProperties
+import org.yapyap.gui.components.popupWindowSize
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -56,16 +58,18 @@ private val DROPDOWN_MAX_HEIGHT = 240.dp
 private val DROPDOWN_GAP = 4.dp
 
 /** Places a popup under its anchor, flush with the left edge, or above it when there is no room below. */
-internal class BelowAnchorPositionProvider(private val gapPx: Int) : PopupPositionProvider {
+internal class BelowAnchorPositionProvider(private val gapPx: Int, private val window: IntSize) :
+    PopupPositionProvider {
     override fun calculatePosition(
         anchorBounds: IntRect,
         windowSize: IntSize,
         layoutDirection: LayoutDirection,
         popupContentSize: IntSize,
     ): IntOffset {
-        val x = anchorBounds.left.coerceIn(0, maxOf(0, windowSize.width - popupContentSize.width))
+        val bounds = popupWindowSize(windowSize, window)
+        val x = anchorBounds.left.coerceIn(0, maxOf(0, bounds.width - popupContentSize.width))
         val below = anchorBounds.bottom + gapPx
-        val fitsBelow = below + popupContentSize.height <= windowSize.height
+        val fitsBelow = below + popupContentSize.height <= bounds.height
         val y = if (fitsBelow) below else maxOf(0, anchorBounds.top - popupContentSize.height - gapPx)
         return IntOffset(x, y)
     }
@@ -134,9 +138,10 @@ internal fun MemberPicker(
         )
         if (focused && enabled) {
             val gap = with(LocalDensity.current) { DROPDOWN_GAP.roundToPx() }
+            val window = LocalWindowPixels.current
             Popup(
-                popupPositionProvider = remember(gap) { BelowAnchorPositionProvider(gap) },
-                properties = PopupProperties(focusable = false),
+                popupPositionProvider = remember(gap, window) { BelowAnchorPositionProvider(gap, window) },
+                properties = popupProperties(focusable = false),
             ) {
                 FloatingSurface(Modifier.width(with(LocalDensity.current) { fieldWidth.toDp() })) {
                     CandidateList(candidates, index, nameOf, onHover = { requestedIndex = it }, onPick = ::pick)

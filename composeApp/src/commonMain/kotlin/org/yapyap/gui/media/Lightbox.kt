@@ -36,6 +36,7 @@ import org.yapyap.gui.components.BackPressHandler
 import org.yapyap.gui.components.YapButton
 import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapIconButton
+import org.yapyap.gui.components.swallowTaps
 import org.yapyap.gui.files.FileActions
 import org.yapyap.gui.files.formatBytes
 import org.yapyap.gui.theme.yapColors
@@ -141,7 +142,7 @@ fun Lightbox(
 
 @Composable
 private fun LightboxContent(media: LightboxMedia) {
-    val swallow = Modifier.clickable(interactionSource = null, indication = null) { }
+    val swallow = Modifier.swallowTaps()
     when (media.kind) {
         MediaKind.Video -> VideoPlayer(
             source = media.source,

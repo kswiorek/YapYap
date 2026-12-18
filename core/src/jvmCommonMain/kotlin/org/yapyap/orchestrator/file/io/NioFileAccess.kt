@@ -34,8 +34,9 @@ internal class NioFileAccess : FileAccess {
     override suspend fun listFileNames(dir: Path): List<String> = withContext(Dispatchers.IO) {
         val nioDir = nio(dir)
         if (!Files.isDirectory(nioDir)) return@withContext emptyList()
+        // Kotlin's sequence, not Stream.toList(): Android has that only from API 34.
         Files.list(nioDir).use { entries ->
-            entries.filter { Files.isRegularFile(it) }.map { it.fileName.toString() }.toList()
+            entries.iterator().asSequence().filter { Files.isRegularFile(it) }.map { it.fileName.toString() }.toList()
         }
     }
 

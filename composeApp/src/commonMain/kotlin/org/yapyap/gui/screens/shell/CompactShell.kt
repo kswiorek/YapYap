@@ -57,6 +57,7 @@ import org.yapyap.gui.components.YapBottomSheet
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.components.YapLogo
 import org.yapyap.gui.components.YapSpaceIcon
+import org.yapyap.gui.components.swallowTaps
 import org.yapyap.gui.copy.AccountText
 import org.yapyap.gui.state.SpaceListItem
 import org.yapyap.gui.theme.YapRadius
@@ -232,7 +233,7 @@ fun RailDrawer(
                     Modifier.width(width).fillMaxHeight()
                         .background(colors.bgApp)
                         // Swallows clicks: the scrim beneath would take them as a dismissal.
-                        .clickable(interactionSource = null, indication = null) { }
+                        .swallowTaps()
                         .padding(horizontal = 8.dp, vertical = 8.dp),
                 ) {
                     Row(

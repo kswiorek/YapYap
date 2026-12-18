@@ -4,7 +4,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
@@ -71,7 +70,7 @@ fun YapBottomSheet(onDismiss: () -> Unit, modifier: Modifier = Modifier, content
                         .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
                         .background(colors.bgApp)
                         // Swallows clicks: the scrim beneath would take them as a dismissal.
-                        .clickable(interactionSource = null, indication = null) { },
+                        .swallowTaps(),
                 ) {
                     Box(
                         Modifier.fillMaxWidth().height(24.dp).draggable(

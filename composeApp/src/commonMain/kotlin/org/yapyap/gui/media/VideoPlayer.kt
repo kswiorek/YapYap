@@ -55,6 +55,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.YapIconButton
+import org.yapyap.gui.components.swallowTaps
 import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -216,7 +217,7 @@ private fun VideoControls(state: VideoPlayerState, onFullView: ((Float) -> Unit)
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .background(Color.Black.copy(alpha = 0.6f))
                     // Clicks on the bar stay on the bar instead of toggling playback underneath.
-                    .clickable(interactionSource = null, indication = null) { }
+                    .swallowTaps()
                     .padding(horizontal = 6.dp),
             ) {
                 val showTime = maxWidth >= TIME_TEXT_MIN_WIDTH

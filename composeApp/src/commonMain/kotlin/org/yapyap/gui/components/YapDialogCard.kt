@@ -1,15 +1,12 @@
 package org.yapyap.gui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
@@ -27,7 +24,7 @@ fun YapDialogCard(modifier: Modifier = Modifier, content: @Composable ColumnScop
             .fillMaxWidth()
             .clip(RoundedCornerShape(YapRadius.md))
             .background(yapColors.bgSurface)
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { }
+            .swallowTaps()
             .padding(20.dp),
         content = content,
     )

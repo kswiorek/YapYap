@@ -39,7 +39,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
-import androidx.compose.ui.window.PopupProperties
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.Hashtag
@@ -47,7 +46,10 @@ import compose.icons.fontawesomeicons.solid.Users
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.FloatingSurface
+import org.yapyap.gui.components.LocalWindowPixels
 import org.yapyap.gui.components.YapAvatar
+import org.yapyap.gui.components.popupProperties
+import org.yapyap.gui.components.popupWindowSize
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
@@ -65,6 +67,7 @@ private val PopupGap = 8.dp
 internal class AboveAnchorPositionProvider(
     private val alignEnd: Boolean,
     private val gapPx: Int,
+    private val window: IntSize,
 ) : PopupPositionProvider {
     override fun calculatePosition(
         anchorBounds: IntRect,
@@ -73,7 +76,7 @@ internal class AboveAnchorPositionProvider(
         popupContentSize: IntSize,
     ): IntOffset {
         val wanted = if (alignEnd) anchorBounds.right - popupContentSize.width else anchorBounds.left
-        val x = wanted.coerceIn(0, maxOf(0, windowSize.width - popupContentSize.width))
+        val x = wanted.coerceIn(0, maxOf(0, popupWindowSize(windowSize, window).width - popupContentSize.width))
         val y = maxOf(0, anchorBounds.top - popupContentSize.height - gapPx)
         return IntOffset(x, y)
     }
@@ -82,7 +85,8 @@ internal class AboveAnchorPositionProvider(
 @Composable
 internal fun rememberAbovePositionProvider(alignEnd: Boolean): PopupPositionProvider {
     val gap = with(LocalDensity.current) { PopupGap.roundToPx() }
-    return remember(alignEnd, gap) { AboveAnchorPositionProvider(alignEnd, gap) }
+    val window = LocalWindowPixels.current
+    return remember(alignEnd, gap, window) { AboveAnchorPositionProvider(alignEnd, gap, window) }
 }
 
 /**
@@ -107,7 +111,7 @@ internal fun SuggestionPopup(
     }
     Popup(
         popupPositionProvider = rememberAbovePositionProvider(alignEnd = false),
-        properties = PopupProperties(focusable = false),
+        properties = popupProperties(focusable = false),
     ) {
         FloatingSurface(Modifier.width(PopupWidth)) {
             Column(Modifier.padding(vertical = 8.dp)) {
