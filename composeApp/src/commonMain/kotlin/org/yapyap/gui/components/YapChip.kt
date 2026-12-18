@@ -38,10 +38,11 @@ fun YapChip(label: String, selected: Boolean, onClick: () -> Unit, modifier: Mod
             .clip(RoundedCornerShape(YapRadius.sm))
             .background(if (selected) colors.brand else colors.modSubtle)
             .clickable(role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        BasicText(label, style = yapType.bodyXsMedium.copy(color = colors.textStrong), maxLines = 1)
+        BasicText(label, style = yapType.bodySmMedium.copy(color = colors.textStrong), maxLines = 1)
         if (count > 0) {
             Box(
                 Modifier.padding(start = 6.dp)
@@ -73,8 +74,8 @@ fun <T> YapChipChoice(
 ) {
     FlowRow(
         modifier,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         options.forEach { (label, value) -> YapChip(label, value == selected, { onSelect(value) }) }
     }
