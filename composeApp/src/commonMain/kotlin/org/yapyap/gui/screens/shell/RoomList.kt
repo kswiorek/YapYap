@@ -26,8 +26,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -35,9 +36,10 @@ import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.ArrowLeft
 import compose.icons.fontawesomeicons.solid.Plus
+import compose.icons.fontawesomeicons.solid.Users
 import compose.icons.fontawesomeicons.solid.VolumeUp
-import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.LocalWidthClass
 import org.yapyap.gui.components.StatusDot
@@ -50,6 +52,7 @@ import org.yapyap.gui.markdown.DiscordMarkdownTransformer
 import org.yapyap.gui.mentions.LocalReferenceNames
 import org.yapyap.gui.state.RoomListItem
 import org.yapyap.gui.state.RoomPlacement
+import org.yapyap.gui.state.isGroupRoom
 import org.yapyap.gui.state.roomKey
 import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
@@ -58,7 +61,7 @@ import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.RoomId
-import org.yapyap.gui.state.isGroupRoom
+import org.yapyap.protocol.RoomMemberStatus
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.call_live
 import yapyap.composeapp.generated.resources.chat_unreadable_message
@@ -321,7 +324,10 @@ private fun RoomRow(
         }
         val otherId = item.details.directAccount
         if (isGroup || otherId == null) {
-            GroupAvatar(item.title, avatar)
+            val others = item.details.members
+                .filter { it.status == RoomMemberStatus.ACTIVE && it.accountId != localId }
+                .map { it.accountId }
+            GroupAvatar(others, item.title, bg.compositeOver(colors.bgApp), avatar)
         } else {
             Box {
                 YapAvatar(otherId, item.title, size = avatar)
@@ -331,17 +337,16 @@ private fun RoomRow(
         }
         Spacer(Modifier.width(if (compact) 12.dp else 8.dp))
         Column(Modifier.weight(1f)) {
-            BasicText(
+            RoomTitle(
                 item.title,
-                style = (if (compact) yapType.bodyMdMedium else yapType.bodySmMedium).copy(
+                item.memberTitled,
+                (if (compact) yapType.bodyMdMedium else yapType.bodySmMedium).copy(
                     color = when {
                         item.muted -> colors.textMuted
                         item.unread || selected -> colors.textStrong
                         else -> colors.textSubtle
                     },
                 ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
             val previewText = if (!item.openable) {
                 stringResource(Res.string.roomlist_unsupported)
@@ -397,13 +402,38 @@ private fun RoomRow(
 }
 
 @Composable
-private fun GroupAvatar(title: String, size: Dp) {
-    // The first letter of the title, past the mark of a group titled by its members.
-    val first = title.firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString() ?: "#"
-    Box(
-        Modifier.size(size).clip(CircleShape).background(yapColors.bgAccent),
-        contentAlignment = Alignment.Center,
-    ) {
-        BasicText(first, style = yapType.bodySmMedium.copy(color = yapColors.textStrong))
+private fun GroupAvatar(others: List<AccountId>, title: String, ring: Color, size: Dp) {
+    val names = LocalReferenceNames.current
+    when (others.size) {
+        1 -> YapAvatar(others[0], names.accountName(others[0]).orEmpty(), size = size)
+        // Two members: both pictures, the second over the first behind a ring of the row's background.
+        2 -> Box(Modifier.size(size)) {
+            val small = size * PAIR_AVATAR_SCALE
+            YapAvatar(others[0], names.accountName(others[0]).orEmpty(), Modifier.align(Alignment.TopStart), small)
+            Box(
+                Modifier.align(Alignment.BottomEnd).size(small + PAIR_RING * 2).clip(CircleShape).background(ring),
+                contentAlignment = Alignment.Center,
+            ) {
+                YapAvatar(others[1], names.accountName(others[1]).orEmpty(), size = small)
+            }
+        }
+
+        else -> Box(
+            Modifier.size(size).clip(CircleShape).background(yapColors.bgAccent),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (others.isEmpty()) {
+                val first = title.firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString() ?: "#"
+                BasicText(first, style = yapType.bodySmMedium.copy(color = yapColors.textStrong))
+            } else {
+                Icon(FontAwesomeIcons.Solid.Users, null, Modifier.size(size / 2), yapColors.textStrong)
+            }
+        }
     }
 }
+
+/** The size of each picture of a two-member group's avatar against the whole avatar. */
+private const val PAIR_AVATAR_SCALE = 0.68f
+
+/** The ring that separates the front picture of a two-member group's avatar from the back one. */
+private val PAIR_RING = 2.dp

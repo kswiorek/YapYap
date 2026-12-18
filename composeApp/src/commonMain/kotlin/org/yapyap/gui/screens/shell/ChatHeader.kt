@@ -17,7 +17,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
@@ -68,6 +67,8 @@ private val COMPACT_ICON_PADDING = 14.dp
 @Composable
 fun ChatHeader(
     title: String,
+    /** The title is the members' names of an unnamed group room ([RoomTitle]). */
+    memberTitled: Boolean,
     activePanel: SidePanelKind?,
     onOpenThreads: () -> Unit,
     onOpenPinned: () -> Unit,
@@ -85,7 +86,7 @@ fun ChatHeader(
     val colors = yapColors
     if (LocalWidthClass.current == WidthClass.Compact && onBack != null) {
         CompactChatHeader(
-            title, onOpenThreads, onOpenPinned, onOpenMembers, onOpenSearch, onLeave, onStartCall, onBack, modifier,
+            title, memberTitled, onOpenThreads, onOpenPinned, onOpenMembers, onOpenSearch, onLeave, onStartCall, onBack, modifier,
         )
         return
     }
@@ -103,12 +104,11 @@ fun ChatHeader(
             )
             Spacer(Modifier.width(4.dp))
         }
-        BasicText(
+        RoomTitle(
             title,
-            style = yapType.bodyMdMedium.copy(color = colors.textStrong),
-            modifier = Modifier.weight(1f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            memberTitled,
+            yapType.bodyMdMedium.copy(color = colors.textStrong),
+            Modifier.weight(1f),
         )
         onStartCall?.let { StartCallButton(it) }
         YapIconButton(
@@ -198,6 +198,7 @@ private fun SearchEntry(active: Boolean, onClick: () -> Unit) {
 @Composable
 private fun CompactChatHeader(
     title: String,
+    memberTitled: Boolean,
     onOpenThreads: () -> Unit,
     onOpenPinned: () -> Unit,
     onOpenMembers: () -> Unit,
@@ -220,12 +221,11 @@ private fun CompactChatHeader(
             size = HEADER_ICON_SIZE,
             padding = COMPACT_ICON_PADDING,
         )
-        BasicText(
+        RoomTitle(
             title,
-            style = yapType.headingMd.copy(color = colors.textStrong),
-            modifier = Modifier.weight(1f).padding(start = 4.dp),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            memberTitled,
+            yapType.headingMd.copy(color = colors.textStrong),
+            Modifier.weight(1f).padding(start = 4.dp),
         )
         onStartCall?.let { StartCallButton(it, padding = COMPACT_ICON_PADDING) }
         if (LocalCapabilities.current.search) {

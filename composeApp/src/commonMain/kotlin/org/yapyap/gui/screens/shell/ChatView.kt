@@ -98,6 +98,8 @@ fun ChatView(
     quotes: QuoteCache,
     roomId: RoomId,
     title: String,
+    /** The title is the members' names of an unnamed group room ([RoomTitle]). */
+    memberTitled: Boolean,
     localId: AccountId?,
     names: Map<AccountId, String>,
     /** The name colours the roles of a space give their holders; empty outside a space. */
@@ -296,6 +298,7 @@ fun ChatView(
                 Column {
                     ChatHeader(
                         title,
+                        memberTitled,
                         activePanel,
                         onOpenThreads,
                         onOpenPinned,

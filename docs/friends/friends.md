@@ -147,7 +147,7 @@ nothing. A DM's existence shows only in traffic between the two accounts' device
 existing two-person rooms stay what their genesis says they are: ordinary two-person group rooms (`TEXT_CHANNEL`).
 Nothing is rewritten — genesis bytes are fixed by their author and the room id is their hash. Existing messages were
 test data; testers start new DMs. The GUI stops guessing DMs from the member count (`RoomDetails.isGroup`): an unnamed
-group room is titled by its members' names after a 👥 mark (§7.3). No store needs clearing; the schema change
+group room is titled by its members' names after the people icon (§7.3). No store needs clearing; the schema change
 is the new `room_relations` table (§6.4) and its migration.
 
 Devices on an older version see a DM as `UNSUPPORTED` ("update to open") and store `RelationSet` as `UNSUPPORTED`;
@@ -418,9 +418,10 @@ Decline, Block), outgoing ones (Withdraw) and declined ones (Dismiss).
 
 Main lists the rooms §5.2 places there. **Message requests** (Others) and **Blocked** are separate views, each reached
 from one entry with a count. A DM shows the other account's name and avatar and has no add-member action; its
-place says to create a group room instead. A group room without a name is titled by its other members' names after a
-👥 mark, wherever the title shows, so it is never mistaken for a DM; its avatar is a letter, while a DM's is the other
-account's picture.
+place says to create a group room instead. A group room without a name is titled by its other members' names, shown
+after the people icon in the room list, the chat header and the switcher, so it is never mistaken for a DM. A group room's avatar is built from its other
+`ACTIVE` members: one member's picture, two members' pictures overlapping, the people icon for three or more; a DM's is
+the other account's picture.
 
 ### 7.4 Account pickers
 

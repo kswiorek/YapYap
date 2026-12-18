@@ -48,26 +48,22 @@ data class RoomListItem(
     /** False for a room of a type this version does not know: it is listed but never opened. */
     val openable: Boolean get() = details.type != RoomType.UNSUPPORTED
 
+    /** A group room with no name, titled by its members' names: shown with the people icon. */
+    val memberTitled: Boolean get() = isGroupRoom(details.type) && details.name.isBlank()
+
     /** What the local account may do here; the core's effective archive (own or space) makes it read only. */
     val access: RoomAccess get() = roomAccess(details.accessBits, details.archived)
 }
 
 fun roomKey(id: RoomId): String = id.value.toString()
 
-/** Marks a group room titled by its members' names, so it is never mistaken for a DM. */
-const val GROUP_TITLE_MARK: String = "\uD83D\uDC65"
-
-/**
- * A room's name, or for an unnamed room the other members' names (never yourself), after [GROUP_TITLE_MARK] for a group
- * room; blank when neither.
- */
+/** A room's name, or for an unnamed room the other members' names (never yourself); blank when neither. */
 fun roomTitle(details: RoomDetails, names: Map<AccountId, String>, localId: AccountId?): String =
     details.name.ifBlank {
-        val members = details.members.filter { it.accountId != localId }
+        details.members.filter { it.accountId != localId }
             .mapNotNull { names[it.accountId] }
             .sorted()
             .joinToString(", ")
-        if (members.isNotEmpty() && isGroupRoom(details.type)) "$GROUP_TITLE_MARK $members" else members
     }
 
 /** A room's preview; a failed read shows the room without one, and the next message event reads it again. */

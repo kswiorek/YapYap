@@ -843,6 +843,7 @@ private fun ShellContent(
                     quotes = quotes,
                     roomId = roomId,
                     title = item.title,
+                    memberTitled = item.memberTitled,
                     localId = localId,
                     names = names,
                     nameColours = nameColours,

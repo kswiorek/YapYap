@@ -30,6 +30,7 @@ import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.YapModal
 import org.yapyap.gui.components.YapTextField
 import org.yapyap.gui.components.isConfirmKeyPress
+import org.yapyap.gui.screens.shell.RoomTitle
 import org.yapyap.gui.state.RoomListItem
 import org.yapyap.gui.state.roomKey
 import org.yapyap.gui.theme.YapRadius
@@ -99,9 +100,10 @@ fun QuickSwitcher(
         )
         LazyColumn(Modifier.fillMaxWidth().heightIn(max = RESULT_LIST_MAX_HEIGHT).padding(top = 8.dp)) {
             itemsIndexed(filtered, key = { _, it -> roomKey(it.details.roomId) }) { i, item ->
-                BasicText(
+                RoomTitle(
                     item.title,
-                    style = yapType.bodyMd.copy(
+                    item.memberTitled,
+                    yapType.bodyMd.copy(
                         color = if (i == index) colors.textStrong else colors.textSubtle,
                     ),
                     modifier = Modifier.fillMaxWidth()
