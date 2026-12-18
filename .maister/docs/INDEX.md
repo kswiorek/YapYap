@@ -28,9 +28,10 @@ The GUI file-transfer surface and link embeds are built on the desktop (`docs/gu
 WebRTC health (session repair, reachability probe, flap backoff) is described in `docs/webrtc-health.md`.
 The mobile version (Android first, iOS outlined) is maintained in the single document `docs/mobile/plan.md`:
 current state, decisions, ground rules, completed outcomes, the emulator verification log and what is left. Priority
-1 is push notifications and proper process management (a separate planning round); then owner-led release key/CI,
-real-phone session, battery measurement and the first tagged release/F-Droid. The former `android-finish.md`,
-`follow-ups.md` and `pragmatic-review.md` were merged into it and removed on 2026-12-18.
+1 is push notifications and proper process management (a separate planning round); then owner-led real-phone
+session, battery measurement and the first tagged release/F-Droid. Phase H (release key, GitHub secrets, signed CI
+build/install) is done (2026-12-18) and master's tag-driven release versioning is merged. The former
+`android-finish.md`, `follow-ups.md` and `pragmatic-review.md` were merged into it and removed on 2026-12-18.
 
 ### Vision (`project/vision.md`)
 
@@ -48,8 +49,9 @@ file-transfer surface), and project evolution.
 Where the project stands and what's next: working features (Tor/WebRTC transports, router with outbox/relays/ACK/sync,
 1:1 and group E2EE, DAG-based history, sponsor-QR onboarding, SQLCipher persistence, Compose GUI); owner-selected high
 priorities (file-transfer review done on both sides — see the roadmap; wire the GUI file-transfer surface; the mobile
-version, maintained in `docs/mobile/plan.md`: Phases 1–9 and finish A–G done; push/process redesign is the next
-planning round, then owner release/real-phone/battery/tagged-release checks); medium priorities (desktop ProGuard,
+version, maintained in `docs/mobile/plan.md`: Phases 1–9 and finish A–G done; Phase H release secrets/CI signed
+build/install done; push/process redesign is the next planning round, then owner real-phone/battery/tagged-release
+checks); medium priorities (desktop ProGuard,
 E2EE backlog, docs drift fixes); technical debt (the WebRTC lost-offer and restart gaps fixed in finish Phases A
 and B; three Tor gaps after a peer restarts or re-publishes, found in their soaks); future considerations
 (AV/media, hardening).
@@ -437,6 +439,9 @@ config/code/docs/external analysis; three new categories added — architecture/
 files backend/api.md and frontend/css.md pruned; INDEX regenerated)
 **Last Updated**: 2026-12-18 — friends and DMs implemented (`docs/friends/friends.md`, plan phases F1–F7): vision
 and roadmap summaries; `docs/room events.md` §13 holds the `DIRECT` exceptions.
+2026-12-18 — mobile Phase H done: owner set the four GitHub release secrets, CI built the signed APKs and the app
+installs fine; master merged into mobile with tag-driven release versioning (`v<major>.<minor>.<patch>` passed as
+`-PappVersion` by both release workflows; `appVersion` local fallback) and icon/test fixes.
 2026-12-18 — mobile Android finish Phases C–G and the post-merge cleanup implemented: string escapes and
 notification bursts, speaking ring without a detector, invite QR and CameraX/ZXing scanning, self-managed Telecom
 account; review cleanups M1–M3/L1–L8, spaces touch/reorder, touch targets and call-audio ownership

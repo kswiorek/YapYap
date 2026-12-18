@@ -42,10 +42,12 @@ configured as below.
 
 ### Releasing
 
-1. Set `appVersion` in `gradle.properties`; the Android `versionCode` follows from it.
-2. Tag the commit `v<appVersion>` and push the tag. `desktop-release.yml` builds the desktop packages and
-   `android-release.yml` the signed APKs; both attach them to the tag's release. The Android one refuses a tag that
-   does not match `appVersion`.
+1. Tag the commit `v<major>.<minor>.<patch>` (a suffix such as `-beta` is allowed) and push the tag. The tag is the
+   version: both release workflows read it and pass it to Gradle as `appVersion`, and the Android `versionCode`
+   follows from it. A tag without three numbers fails the release.
+2. `desktop-release.yml` builds the desktop packages and `android-release.yml` the signed APKs; both attach them to
+   the tag's release. `appVersion` in `gradle.properties` is only for local builds and runs without a tag; keep it
+   near the latest release.
 
 The Android release key never enters the repository. The workflow reads it from four repository secrets:
 `ANDROID_KEYSTORE_BASE64` (the keystore file, `base64 -w0 release.jks`), `ANDROID_KEYSTORE_PASSWORD`,

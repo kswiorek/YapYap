@@ -14,11 +14,12 @@ What it produces (do not hand-edit the outputs):
 * ``src/commonMain/composeResources/drawable/yap_mark_mono.xml``
   white-only silhouette for the quiet mono mark (tinted by the theme; the
   dark side is theme grey, never pure black).
-* ``src/androidMain/res/drawable-v24/ic_launcher_foreground.xml``
-  full icon incl. disc, scaled to the 108 dp adaptive-viewport.
-* ``src/androidMain/res/drawable/ic_launcher_background.xml``
-  solid Yap pink (adaptive background).
-* ``src/androidMain/res/mipmap-*/ic_launcher{,_round}.png`` (48–192 px),
+* ``androidApp/src/main/res/drawable-v24/ic_launcher_foreground.xml``
+  the glyph without its disc, centred in the 108 dp adaptive viewport, the body
+  continued to the canvas edge so any launcher mask crops it cleanly.
+* ``androidApp/src/main/res/drawable/ic_launcher_background.xml``
+  solid Yap pink (adaptive background: the icon's shape is the launcher's).
+* ``androidApp/src/main/res/mipmap-*/ic_launcher{,_round}.png`` (48–192 px),
   iOS ``AppIcon`` 1024 px, ``src/jvmMain/resources/app-icon.png`` (256 px,
   dev-window icon), ``icons/icon-linux.png`` (512), ``icons/icon-windows.ico``
   (multi-size), ``icons/icon-macos.icns``.
@@ -31,6 +32,7 @@ After tweaking the icon: edit ``yap_icon.svg``, re-run, rebuild the app
 (``./gradlew :composeApp:compileKotlinJvm`` picks up the CMP drawables).
 """
 
+import math
 import re
 import shutil
 import subprocess
@@ -45,6 +47,34 @@ SRC = HERE / "yap_icon.svg"
 
 PINK = "#FF4A74"
 SVG_NS = "{http://www.w3.org/2000/svg}"
+
+# The source disc (yap_icon.svg's ellipse) and where the white body runs into its edge, in source units. The body's
+# top edge meets the disc at BODY_TOP heading down-left at BODY_TOP_SLOPE (dy per dx); the neck's right edge meets
+# it at NECK_BOTTOM flaring right at NECK_SLOPE (dx per dy). Measured from the source; re-measure if the glyph changes.
+DISC_CX, DISC_CY, DISC_R = 460.286, 460.038, 460.286
+BODY_TOP, BODY_TOP_SLOPE = (37.0, 640.0), 0.3
+NECK_BOTTOM, NECK_SLOPE = (460.0, 920.0), 0.4
+# The disc's diameter on the 108 dp adaptive canvas: the glyph stays inside the 72 dp a launcher's mask shows.
+ADAPTIVE_DISC = 72
+
+
+def body_extension(scale: float) -> str:
+    """The white body continued beyond the disc to the adaptive canvas's left and bottom edges, as a polygon in
+    source units: out along the body's top edge and the neck's right edge, back along the disc's arc."""
+    margin = (108 - ADAPTIVE_DISC) / 2 / scale + 20  # source units from the disc to past the canvas edge
+    left = DISC_CX - DISC_R - margin
+    bottom = DISC_CY + DISC_R + margin
+    (ax, ay), (bx, by) = BODY_TOP, NECK_BOTTOM
+    pts = [(ax, ay), (left, ay + BODY_TOP_SLOPE * (ax - left)), (left, bottom),
+           (bx + NECK_SLOPE * (bottom - by), bottom), (bx, by)]
+    a0 = math.atan2(by - DISC_CY, bx - DISC_CX)
+    a1 = math.atan2(ay - DISC_CY, ax - DISC_CX)
+    steps = 24
+    inner = DISC_R - 2  # just inside the edge, so no hairline shows between the fill and the glyph
+    pts += [(DISC_CX + inner * math.cos(a0 + (a1 - a0) * i / steps),
+             DISC_CY + inner * math.sin(a0 + (a1 - a0) * i / steps)) for i in range(steps + 1)]
+    return "M" + "L".join(f"{x:.2f} {y:.2f}" for x, y in pts) + "Z"
+
 
 # ---------------------------------------------------------------- SVG parsing
 
@@ -183,17 +213,17 @@ def main() -> None:
     write(ROOT / "composeApp/src/commonMain/composeResources/drawable/yap_mark_mono.xml",
           vector_xml([(f, scale_path(d, k)) for f, d in paths if f == "#FFFFFF"], 920, "48dp"))
 
-    # 3–4. Android adaptive icon (viewport 108, full-bleed, disc included).
-    s = 108 / vb_w
-    r, c = 460.286 * s, 460.286 * s  # disc geometry matches the source ellipse
-    # Disc as two half-arcs (robust across renderers; avoids degenerate full arc).
-    disc = (f"M{fmt(c - r)},{fmt(c)}"
-            f"a{fmt(r)},{fmt(r)} 0 1,0 {fmt(2 * r)},0"
-            f"a{fmt(r)},{fmt(r)} 0 1,0 {fmt(-2 * r)},0Z")
-    fg = [(PINK, disc)] + [(f, scale_path(d, s)) for f, d in paths]
-    write(ROOT / "composeApp/src/androidMain/res/drawable-v24/ic_launcher_foreground.xml",
-          vector_xml(fg, 108, "108dp"))
-    write(ROOT / "composeApp/src/androidMain/res/drawable/ic_launcher_background.xml",
+    # 3–4. Android adaptive icon (viewport 108). The launcher crops it to its own shape (a rounded square on most),
+    # so the disc is not drawn: the pink background is the shape, and the glyph sits in the middle at
+    # ADAPTIVE_DISC dp, inside what every mask keeps. Where the glyph meets the disc's edge (the body, lower left)
+    # it is continued to the canvas edge instead of being cut along a circle no one sees.
+    s = ADAPTIVE_DISC / vb_w
+    tx, ty = 54 - DISC_CX * s, 54 - DISC_CY * s
+    fg = [("#FFFFFF", scale_path(body_extension(s), s, tx, ty))]
+    fg += [(f, scale_path(d, s, tx, ty)) for f, d in paths]
+    res = ROOT / "androidApp/src/main/res"
+    write(res / "drawable-v24/ic_launcher_foreground.xml", vector_xml(fg, 108, "108dp"))
+    write(res / "drawable/ic_launcher_background.xml",
           '<vector xmlns:android="http://schemas.android.com/apk/res/android"\n'
           '        android:width="108dp"\n'
           '        android:height="108dp"\n'
@@ -212,7 +242,6 @@ def main() -> None:
         raster(SRC, p1024, 1024)
         raster(SRC, p256, 256)
 
-        res = ROOT / "composeApp/src/androidMain/res"
         for d, size in [("mipmap-mdpi", 48), ("mipmap-hdpi", 72),
                         ("mipmap-xhdpi", 96), ("mipmap-xxhdpi", 144),
                         ("mipmap-xxxhdpi", 192)]:

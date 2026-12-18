@@ -232,20 +232,28 @@ tasks.register<Exec>("packageReleaseLinuxRpm") {
     val packagingDir = layout.projectDirectory.dir("packaging/linux")
     val icon = layout.projectDirectory.file("icons/icon-linux.png")
     val dest = layout.buildDirectory.dir("compose/binaries/main-release/rpm").get().asFile
+    // From an app image jpackage ignores --icon and installs Java's own icon as the menu entry's, unless the
+    // resource directory holds <app name>.png: so the directory jpackage reads is our spec plus the icon by that name.
+    val resources = layout.buildDirectory.dir("jpackage-rpm-resources").get().asFile
+    val appName = app.nativeDistributions.packageName!!
     inputs.dir(appImage)
     inputs.dir(packagingDir)
     inputs.file(icon)
     outputs.dir(dest)
-    // jpackage refuses to overwrite a package it built before.
-    doFirst { dest.listFiles()?.forEach { it.delete() } }
+    doFirst {
+        // jpackage refuses to overwrite a package it built before.
+        dest.listFiles()?.forEach { it.delete() }
+        resources.deleteRecursively()
+        packagingDir.asFile.copyRecursively(resources)
+        icon.asFile.copyTo(resources.resolve("$appName.png"))
+    }
     executable = File(app.javaHome, "bin/jpackage").path
     args(
         "--type", "rpm",
         "--app-image", appImage.get().asFile.path,
-        "--resource-dir", packagingDir.asFile.path,
-        "--name", app.nativeDistributions.packageName!!,
+        "--resource-dir", resources.path,
+        "--name", appName,
         "--app-version", app.nativeDistributions.packageVersion!!,
-        "--icon", icon.asFile.path,
         "--linux-menu-group", app.nativeDistributions.linux.menuGroup!!,
         "--linux-app-category", app.nativeDistributions.linux.appCategory!!,
         // From an app image jpackage writes the menu entry only when asked.

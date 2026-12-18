@@ -98,7 +98,9 @@ No backend framework — the core is a hand-layered network stack. Key libraries
   build only when an SDK is configured (`sdk.dir` in local.properties, `ANDROID_HOME`, or `-PenableAndroid`):
   `settings.gradle.kts` decides once, includes `:androidApp` and hands the flag to the multiplatform modules, so
   clones without the Android SDK still build and sync
-- App version: `appVersion` in `gradle.properties`, shared by the desktop package and Android's `versionName`
+- App version: release version is taken from the pushed tag (`v<major>.<minor>.<patch>`, optional suffix)
+  and passed to Gradle as `-PappVersion` by both release workflows; `appVersion` in `gradle.properties` is the
+  local/untagged fallback shared by the desktop package and Android's `versionName`
 - Plugin deprecations that fail only from Gradle 10 (attribute value types in Kotlin Gradle Plugin 2.3.20 and Compose
   Hot Reload 1.0.0, `Configuration.setVisible`) clear with newer plugin releases (KGP 2.5.0 for the native one)
 
@@ -125,7 +127,8 @@ No backend framework — the core is a hand-layered network stack. Key libraries
   `local.properties` or `-PenableAndroid=true` with `ANDROID_HOME`
 - ABIs: `arm64-v8a` and `x86_64` only (`abiFilters` in `androidApp`). The release build splits by ABI: one APK
   each plus a universal one (a debug build makes only the universal `androidApp-universal-debug.apk`). `versionCode` is
-  `appVersion` as a number (1.2.3 is 10203) times ten, plus 1 for arm64 and 2 for x86_64
+  the release version (from the tag in release workflows, otherwise `appVersion`) as a number (1.2.3 is 10203)
+  times ten, plus 1 for arm64 and 2 for x86_64
 - Release build (mobile plan Phase 9): R8 shrinks, optimizes and obfuscates it, resources shrunk too. The libraries
   bring their own keep rules (org.webrtc, SQLCipher, kmp-tor, WorkManager, ktor, kotlinx-serialization, coroutines,
   Coil, Media3); `androidApp/proguard-rules.pro` adds BouncyCastle's JCA provider package, whose algorithm classes
@@ -155,8 +158,11 @@ by
 so the menu entry is a packaged file rather than an `xdg-desktop-menu` call that fails silently under PackageKit).
 `android.yml`: on each pull request and push to `master`, builds the debug APK (`:androidApp:assembleDebug`) and runs
 the Android host tests (`:core:testAndroidHostTest`, `:composeApp:testAndroidHostTest`). `android-release.yml`: on
-a `v*` tag that matches `appVersion`, builds the signed release APKs (the keystore and its passwords from repository
-secrets), checks each signature and attaches them with their checksums to the tag's release.
+a `v*` tag (the tag supplies the version or the run fails without three numbers; untagged dispatch uses
+`gradle.properties` `appVersion`), builds the signed release APKs (the keystore and its passwords from repository
+secrets), checks each signature and attaches them with their checksums to the tag's release; `desktop-release.yml`
+resolves the version the same way. The four release secrets are set on the repository and the signed CI APKs
+install (Phase H done 2026-12-18).
 The desktop app itself runs and ships on the **JetBrains Runtime 25** (`compose.desktop.application.javaHome` from a
 `JvmVendorSpec.JETBRAINS` toolchain, provisioned by foojay), with **jbr-api 1.12.0** so the custom title bar can merge
 into
@@ -187,8 +193,8 @@ through ktor-client-okhttp needs it), targetSdk 36, minSdk 28 (ktor-client-webrt
 
 ## Version Management
 
-Single version catalog (`gradle/libs.versions.toml`); application version `appVersion` in `gradle.properties`,
-currently **0.2.2** (pre-release)
+Single version catalog (`gradle/libs.versions.toml`); releases take their version from the pushed tag and pass it
+as `appVersion`; `gradle.properties` `appVersion` is the local/untagged fallback, currently **0.2.2** (pre-release)
 
 ## Migration Path
 
@@ -201,6 +207,6 @@ Deliberately pending: ProGuard is disabled for the desktop release build (reflec
 `composeApp/build.gradle.kts`); the Android release build runs R8 since the mobile plan's Phase 9.
 
 ---
-*Last Updated*: 2026-12-14 (the Android release build: R8, signing, ABI splits, `android-release.yml`; mobile
-plan phase 9) *Auto-detected*: technologies and versions auto-detected from build files and source; "20–40
+*Last Updated*: 2026-12-18 (tag-driven release version and configured release secrets/CI from mobile Phase H;
+Android release build: R8, signing, ABI splits, `android-release.yml`; mobile plan phase 9) *Auto-detected*: technologies and versions auto-detected from build files and source; "20–40
 people" scope user-confirmed.

@@ -3,12 +3,13 @@
 Status updated 2026-12-18. This is the **single mobile document**: it replaces the former `plan.md`,
 `android-finish.md`, `follow-ups.md` and `pragmatic-review.md` (merged here and removed 2026-12-18).
 
-- **Done:** implementation Phases 1–9 and finish Phases A–G; all review cleanups (M1–M3, L1–L8 and the
-  follow-up pragmatic reviews), spaces-on-a-phone gaps.
+- **Done:** implementation Phases 1–9 and finish Phases A–H; all review cleanups (M1–M3, L1–L8 and the
+  follow-up pragmatic reviews), spaces-on-a-phone gaps. Phase H was completed by the owner 2026-12-18: GitHub
+  secrets set, CI built the signed release APKs and the app installs fine; master's tag-driven versioning is merged.
 - **Next (separate planning round):** push notifications + proper process management so the app does not have to run
   in the background all the time (see [What is left](#what-is-left), item 1).
-- **Then (owner-led):** release key/CI (H), real-phone session (I), battery measurement (J), tagged release/F-Droid
-  (K). iOS Phases 10–13 are outlined for later on a Mac.
+- **Then (owner-led):** real-phone session (I), battery measurement (J), tagged release/F-Droid (K). iOS Phases
+  10–13 are outlined for later on a Mac.
 
 Session-start prompt (paste with N filled in):
 
@@ -17,12 +18,14 @@ Session-start prompt (paste with N filled in):
 
 ## What is left
 
-Order of work. Item 1 is the next planning round; items 2–5 are the owner-led release sequence. Items already
-verified in the 2026-12-18 emulator pass are noted under [Verification log](#verification-log-2026-12-18).
+Order of work. Item 1 is the next planning round; item 2 (Phase H) is done; items 3–5 are the remaining owner-led
+release sequence. Items already verified in the 2026-12-18 emulator pass are noted under
+[Verification log](#verification-log-2026-12-18).
 
 - [ ] **1. Push notifications and proper process management** — next planning round; define provider, sender,
   payload, wake/race, fallback, background mode and lifecycle before coding; goal: no always-running background node.
-- [ ] **2. Phase H** — owner release key + GitHub secrets + manual `android-release.yml` run (signed APKs).
+- [x] **2. Phase H** — done 2026-12-18: owner set the four GitHub secrets; CI built signed release APKs and the
+  app installs fine. Release version is tag-driven after the master merge (`v<major>.<minor>.<patch>[-suffix]`).
 - [ ] **3. Phase I** — real-phone calls/QR/active + passive soak; judge audio/proximity/Telecom hardware/camera.
 - [ ] **4. Phase J** — real-phone overnight battery measurement and `WOKE`/Tor refresh question.
 - [ ] **5. Phase K** — tag/release + install over H; decide STUN defaults and F-Droid submission.
@@ -76,7 +79,7 @@ Relevant current code/state: `YapYapApplication`, `NodeService`, `BackgroundRunn
 `NotificationPrefs.background`/`BackgroundMode`, `docs/mobile/plan.md` below, `.maister/docs/standards/backend/`,
 `architecture/config-and-limits.md`.
 
-### 2. Phase H — release key and CI release build (owner-led)
+### 2. Phase H — release key and CI release build (done 2026-12-18; owner-led)
 
 **Goal.** The release key exists (owner holds it) and GitHub secrets carry it; a manual run of
 `android-release.yml` produces signed APKs.
@@ -97,6 +100,13 @@ Steps:
 **Exit:** green run with three signed APKs (`arm64-v8a`, `x86_64`, universal) and `SHA256SUMS-android.txt`.
 **Verify:** run log/artifact; `apksigner verify --print-certs` shows the owner's certificate.
 
+**Outcome (2026-12-18).** Owner created and stored the release key, set the four GitHub secrets, and confirmed that
+CI builds the signed APKs and that the app installs fine. Master's auto-version-tagging change (merged 2026-12-18)
+makes the tag the release version: `v<major>.<minor>.<patch>` with an optional suffix (e.g. `-beta`) is resolved by
+both `android-release.yml` and `desktop-release.yml` and passed to Gradle as `-PappVersion`; a tag without three
+numbers fails. `appVersion` in `gradle.properties` is only the local/untagged fallback (keep it near the latest
+release); README/workflows/gradle.properties updated. Phase H is complete.
+
 ### 3. Phase I — real-phone session: calls, soak, QR (owner + Claude)
 
 **Goal.** Judge what the emulator cannot: call audio (echo cancellation, earpiece/proximity, speaker, wired/Bluetooth
@@ -104,7 +114,7 @@ switching, reconnects), speaking ring (Phase D), locked-phone incoming call thro
 cellular call hold (`gsm call`), camera QR scanning, real networks/Doze/vendor battery managers, active and passive
 soaks.
 
-**Depends on:** A, B, D, F completed (done); ideally H first so the phone keeps the release build.
+**Depends on:** A, B, D, F and H completed (done); use the release build from H for the phone.
 
 Steps:
 1. Install release APK (or debug, note which) on owner's phone on USB; onboard against desktop node; start
@@ -157,8 +167,10 @@ Steps:
 1. Decide STUN defaults (`stun.l.google.com` currently in `WebRtcBackendConfig.iceServers`; F-Droid may tag
    `NonFreeNet`): keep and explain, replace with other public servers, or ship none/user-configured (direct links
    only on open networks). If changed, update config/docs and verify before tag.
-2. Bump `appVersion` on `master` as owner chooses; owner tags `v<appVersion>` and pushes; both release workflows
-   run (if release already exists race occurs, rerun).
+2. Choose the version and tag it on `master` as `v<major>.<minor>.<patch>` (optional suffix such as `-beta`) and
+   push the tag; both release workflows resolve the version from the tag and pass `-PappVersion` (no need to bump
+   `gradle.properties` `appVersion`; keep it near the latest release for local/untagged builds). If a release
+   already exists race occurs, rerun the workflow.
 3. Claude checks release APKs/checksums and arm64 APK installs over H build.
 4. If F-Droid yes: prepare metadata recipe for `fdroiddata` (one ABI per build, versionCode scheme, commit, STUN
    explanation, prebuilt natives names); owner opens GitLab MR and answers reviewers (weeks).
@@ -196,13 +208,15 @@ Outline only; detail when work starts. Compact shell already serves iOS.
   `applicationId`, ABI filters, packaging, build types, AGP built-in Kotlin). Android actuals and
   `YapYapApplication` stay in `composeApp`; components declared in manifest may live in either module; manifest is
   `androidApp`'s. `enableAndroid` decided once in `settings.gradle.kts`; without an SDK `:androidApp` is omitted.
-- Version metadata: `appVersion` in `gradle.properties` (currently 0.2.2), `versionCode` derived from it;
-  no Google Play Services; F-Droid-friendly. Dependencies added this cycle:
+- Version metadata: release workflows take the version from the pushed tag (`v<major>.<minor>.<patch>`, optional
+  suffix; `-PappVersion`), Android `versionCode` follows from it; `appVersion` in `gradle.properties` (currently
+  0.2.2) is the local/untagged fallback. No Google Play Services; F-Droid-friendly. Dependencies added this cycle:
   `io.github.g0dkar:qrcode-kotlin:4.5.0` (MIT), CameraX 1.5.3, ZXing core 3.5.3 (Apache-2.0).
-- Release build (Phase 9 + finish): R8 with `androidApp/proguard-rules.pro` (BouncyCastle provider rule), resource
-  shrinking, signing from `yapyap*` Gradle properties when set (unsigned locally otherwise), per-ABI APKs
-  (`arm64-v8a`, `x86_64`) plus universal, `.github/workflows/android-release.yml` on `v*` tags. `assembleRelease`
-  passes locally after Phase G/QR work (unsigned APKs).
+- Release build (Phase 9 + finish + Phase H): R8 with `androidApp/proguard-rules.pro` (BouncyCastle provider rule),
+  resource shrinking, signing from `yapyap*` Gradle properties locally or GitHub secrets in CI, per-ABI APKs
+  (`arm64-v8a`, `x86_64`) plus universal; both release workflows run on `v*` tags and take the tag as version.
+  CI with the real owner key built and installed signed APKs (Phase H done 2026-12-18); `assembleRelease` also
+  passes locally (unsigned without signing properties).
 
 ### Core platform
 
@@ -341,8 +355,9 @@ Outline only; detail when work starts. Compact shell already serves iOS.
   centralized via `yapTouchTarget()`); **layout follows width class**. Responsive standard updated.
 - **Design choices from finish C–G:** apostrophe/quote checks and plain `'`/`"`; notification burst window 2 s;
   `qrcode-kotlin` 4.5.0; CameraX 1.5.3 + ZXing 3.5.3; self-managed Telecom; QR slot 280 dp (docs updated).
-- **Still open for owner later:** STUN defaults (Phase K), when `mobile` merges/pushes to default branch (Phase H),
-  F-Droid submission (Phase K), push/process design decisions (item 1), real-phone judgments (Phase I/J).
+- **Still open for owner later:** STUN defaults (Phase K), F-Droid submission (Phase K), push/process design
+  decisions (item 1), real-phone judgments (Phase I/J); Phase H is done (secrets/CI signed APKs/install confirmed
+  2026-12-18).
 
 ## Ground rules
 
@@ -509,9 +524,9 @@ Docs/standards:
   `CallDeclineReceiver`, NodeService microphone type during calls; calls survive screen off; **updated in finish
   D/G/M3** (speaking ring, Telecom, audio ownership). Real-phone audio judgment left Phase I.
 - **9 — Release hardening/soak/docs:** R8 minify/resource shrink, BouncyCastle keep rule, signing properties,
-  ABI+universal APKs, versionCode from appVersion, CI release workflow on tags; soak on emulator/desktop found
+  ABI+universal APKs, versionCode from app version, CI release workflow on tags; soak on emulator/desktop found
   WebRTC lost-offer and peer-restart/reinstall gaps (fixed in finish A/B); release docs/workflows. CI with real
-  owner key still Phase H.
+  owner key completed in Phase H (2026-12-18); tag-driven version/auto versioning merged from master 2026-12-18.
 
 ### Finish Phases A–G (done 2026-12-14/18)
 
@@ -583,6 +598,12 @@ Old `pragmatic-review.md` (2026-12-16) found no critical/high; all its items don
   reports were in `/tmp` and not committed; old `docs/mobile/pragmatic-review.md` removed in consolidation.
 
 ## Verification log (2026-12-18)
+
+**Master merge and Phase H:** merged `master` (`ea704b94`) into `mobile`; only `docs/mobile/android-finish.md`
+conflicted (modify/delete) — file stays deleted and master's tag-driven release note was folded into this document.
+Master's auto-versioning (`README`, both release workflows, `gradle.properties` comment), icon fixes and
+`BelowAnchorPositionProviderTest` measured-window test merged; the leftover unused test field from auto-merge was
+removed. Owner confirmed the GitHub secrets are set, CI builds the signed APKs and installs fine (Phase H done).
 
 Commands run on the worktree (all Android with `ANDROID_HOME=/home/krzys/.local/bin/Android/Sdk`,
 `-PenableAndroid=true`):

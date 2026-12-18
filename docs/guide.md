@@ -497,8 +497,10 @@ Not done yet:
   Bluetooth), a call that goes on with the screen off (the node service records as a `microphone` service), and a
   ringing call notification while the app is off screen. The Android release build is minified by R8 and signed
   with a key kept out of the repository; a version tag builds an APK per ABI and a universal one and attaches them
-  to the GitHub release (`android-release.yml`, mobile plan Phase 9). The iOS `OrchestratorFactory` is a stub. Push is not planned. The mobile work is planned phase by phase in
-  [`mobile/plan.md`](mobile/plan.md) (Android first; iOS outlined).
+  to the GitHub release (`android-release.yml`, mobile plan Phase 9); the pushed tag sets the release version. The
+  iOS `OrchestratorFactory` is a stub. Push wake-ups and proper process management are the next planning round (not
+  built yet). Mobile state, history, ground rules and what is left are in the single [`mobile/plan.md`](mobile/plan.md)
+  (Android first; iOS outlined).
 - `file/design.md` rewritten on seals and hops ([`envelope-redesign.md`](envelope-redesign.md) is the
   newer decision where they differ).
 - Metadata minimization beyond the current observability profiles (desirable, not a v1 blocker).

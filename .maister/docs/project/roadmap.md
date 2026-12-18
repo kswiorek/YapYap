@@ -35,8 +35,8 @@
 - [ ] **Mobile version** (owner-selected 2026-12-13) — phased in `docs/mobile/plan.md`: Android first (core
   platform, background modes, compact shell, files, voice calls, signed sideload/F-Droid APKs with R8), iOS outlined
   for later on a Mac; mobile video stays future work, and push wake-ups + proper process management are the next
-  planning round (`docs/mobile/plan.md` item 1), then the owner-led release key/CI, real-phone session, battery and
-  first tagged release. Phase 1 done
+  planning round (`docs/mobile/plan.md` item 1), then the owner-led real-phone session, battery and first tagged
+  release. Phase 1 done
   2026-12-13: the Android app builds and launches, CI (`android.yml`) keeps it building. Phase 2 done 2026-12-13:
   the core runs on Android (Keystore keyring, SQLCipher for Android, network monitor); a desktop and the tablet
   emulator onboard, message both ways over Tor and send a file. Phase 3 done 2026-12-13: the node outlives the
@@ -55,16 +55,17 @@
   background mode), checked on the emulator; the real-phone call (echo, earpiece, Bluetooth) is left for the owner.
   Phase 9 done 2026-12-14: the release build runs R8 (one keep rule of our own, for BouncyCastle's provider), is
   signed with a key from Gradle properties or CI secrets, splits into an APK per ABI plus a universal one with
-  `versionCode` derived from `appVersion`, and builds reproducibly; `android-release.yml` attaches the signed APKs to a
-  tag's GitHub release. The release APK passed the onboarding, message, file and call checks against the desktop;
+  `versionCode` derived from the version, and builds reproducibly; `android-release.yml` attaches the signed APKs to a
+  tag's GitHub release (the tag supplies the version since master's auto-versioning, 2026-12-18). The release APK passed the onboarding, message, file and call checks against the desktop;
   the emulator soak (network switches, airplane mode, Doze, a killed process, a full disk) found WebRTC links that
   don't recover after a lost offer or a killed process (technical debt below; the lost offer fixed in mobile
   finish Phase A, the killed process in Phase B, 2026-12-14). Finish Phases C–G (2026-12-18) completed the small
   fixes, speaking ring, invite QR + Android QR scanner, self-managed Telecom calls and the post-merge cleanup/spaces
   phone work; `core:connectedAndroidDeviceTest` passed 18/18 and the Compact emulator walkthrough was recorded
-  (2026-12-18). What is left is in `docs/mobile/plan.md`: **push notifications + proper process management (next
-  planning round)**, then the owner-led release key/CI, real-phone session, battery measurement and first tagged
-  release/F-Droid (old android-finish/follow-ups docs were consolidated into it).
+  (2026-12-18). Phase H done 2026-12-18: owner set the four release secrets, CI built the signed APKs and the app
+  installs fine. What is left is in `docs/mobile/plan.md`: **push notifications + proper process management (next
+  planning round)**, then the owner-led real-phone session, battery measurement and first tagged release/F-Droid
+  (old android-finish/follow-ups docs were consolidated into it).
 
 ### Medium Priority (from project analysis; not yet owner-prioritized)
 
