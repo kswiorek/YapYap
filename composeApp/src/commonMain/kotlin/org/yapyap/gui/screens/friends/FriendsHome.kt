@@ -43,6 +43,7 @@ import compose.icons.fontawesomeicons.solid.UserPlus
 import compose.icons.fontawesomeicons.solid.Users
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.gui.components.BackPressHandler
 import org.yapyap.gui.components.ContextMenuItem
 import org.yapyap.gui.components.EmptyState
 import org.yapyap.gui.components.PAGE_CONTENT_WIDTH
@@ -73,6 +74,7 @@ import org.yapyap.orchestrator.runtime.identity.AvailabilityLabel
 import org.yapyap.protocol.AccountId
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.account_add_friend
+import yapyap.composeapp.generated.resources.desc_close
 import yapyap.composeapp.generated.resources.friends_add_hint
 import yapyap.composeapp.generated.resources.friends_decline
 import yapyap.composeapp.generated.resources.friends_dismiss
@@ -124,6 +126,7 @@ fun FriendsHome(
     var tab by remember { mutableStateOf(FriendsTab.Online) }
     var adding by remember { mutableStateOf(false) }
     LaunchedEffect(tab, listing.incoming) { if (tab == FriendsTab.Pending) controller.markPendingSeen() }
+    BackPressHandler(enabled = adding) { adding = false }
     Column(modifier.fillMaxSize().background(colors.bgChat), horizontalAlignment = Alignment.CenterHorizontally) {
         Column(Modifier.widthIn(max = PAGE_CONTENT_WIDTH * 1.5f).fillMaxSize().padding(horizontal = 16.dp)) {
             Row(
@@ -135,11 +138,12 @@ fun FriendsHome(
                     style = yapType.headingLg.copy(color = colors.textStrong),
                     modifier = Modifier.weight(1f),
                 )
+                // While the search is open the button closes it, as Back and Esc do.
                 YapButton(
-                    stringResource(Res.string.account_add_friend),
+                    stringResource(if (adding) Res.string.desc_close else Res.string.account_add_friend),
                     onClick = { adding = !adding },
                     variant = if (adding) YapButtonVariant.Secondary else YapButtonVariant.Primary,
-                    icon = FontAwesomeIcons.Solid.UserPlus,
+                    icon = if (adding) FontAwesomeIcons.Solid.Times else FontAwesomeIcons.Solid.UserPlus,
                     modifier = Modifier.defaultMinSize(minHeight = if (touchInput()) TOUCH_TARGET else 0.dp),
                 )
             }
