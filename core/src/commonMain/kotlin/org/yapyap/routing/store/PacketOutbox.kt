@@ -19,12 +19,18 @@ internal interface PacketOutbox {
     suspend fun enqueue(
         envelope: BinaryEnvelope,
         nextRetryAt: Instant,
-        relayMessage: Boolean = false,
         targetEndpoint: TorEndpoint? = null,
         relayBackup: RelayBackup = RelayBackup.NONE,
         tag: OutboxTag? = null,
         retryClass: RetryClass = RetryClass.STANDARD,
     )
+
+    /**
+     * Stores [envelope], a message relayed for another device, as a relay copy held to [budgetBytes] (the message share
+     * of the relay pledge): in the same transaction, the relay copies that expire soonest are evicted until it fits.
+     * False, storing nothing, when the copy alone is larger than the budget.
+     */
+    suspend fun enqueueRelayCopy(envelope: BinaryEnvelope, nextRetryAt: Instant, budgetBytes: Long): Boolean
 
     /**
      * Moves [packetId]'s relay backup from [RelayBackup.PENDING] to [RelayBackup.DEPOSITED];
@@ -79,6 +85,8 @@ internal interface PacketOutbox {
     /** Earliest retry time strictly after [after], ignoring entries already due. */
     suspend fun earliestPendingRetryAfter(after: Instant): Instant?
     suspend fun relayCacheBytes(): Long
+
+    /** Evicts relay copies, soonest to expire first, until they fit [maxBytes] (a pledge lowered since they came). */
     suspend fun pruneRelayOverCapacity(maxBytes: Long): Int
 }
 

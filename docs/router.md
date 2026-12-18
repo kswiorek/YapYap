@@ -193,7 +193,9 @@ Owns outbox retry orchestration and the internal `RetryLoop`:
 - `recordSendAttempt(packetId, nextRetryAt, now)` — record dispatch attempt after immediate send
 - `wake()` — notify retry loop
 
-- `pruneRelayOverCapacityOnBoot()` — relay cache prune on router start (Sprint 3 boot recovery hook)
+- `enqueueRelayCopyAndWake(envelope, nextRetryAt, budgetBytes)` — store a message relayed for another device within
+  the message share of the relay pledge, evicting the relay copies that expire soonest; false (the transit is
+  `DECLINED`) when it alone is larger than the share (`MessageService.onRelayCopy`)
 
 `OutboxProcessor` owns the dispatch/retry path over `PacketOutbox`; the file machinery (`FileService`,
 the transfer actors) uses `PacketOutbox` directly for its tag-shaped lookups and deletes.
@@ -246,7 +248,7 @@ Subscribes to `webRtcTransport.outgoingSignals` in its own `runIn(scope)`.
 
 | Sprint              | Extension point                                                                |
 |---------------------|--------------------------------------------------------------------------------|
-| 3 Boot recovery     | `OutboxProcessor.processDue()` and `pruneRelayOverCapacityOnBoot()` on startup |
+| 3 Boot recovery     | `OutboxProcessor.processDue()` on startup; `PacketStoreMaintenance` prunes relay copies over a lowered pledge |
 | 5 Files             | `FileInboundHandler` + outbound file enqueue via `OutboundMessenger`           |
 | 6 WebRTC resilience | `WebRtcSignaler`, `OutboxProcessor.onWebRtcSessionConnected`          |
 | 4 Relay / firewall  | Tor endpoint update stays in Tor ingress wrapper                               |

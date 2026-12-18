@@ -23,14 +23,57 @@ internal class DefaultPacketOutbox(
     override suspend fun enqueue(
         envelope: BinaryEnvelope,
         nextRetryAt: Instant,
-        relayMessage: Boolean,
         targetEndpoint: TorEndpoint?,
         relayBackup: RelayBackup,
         tag: OutboxTag?,
         retryClass: RetryClass,
     ) {
         withContext(dbDispatcher) {
+            insert(envelope.encode(), envelope, nextRetryAt, false, targetEndpoint, relayBackup, tag, retryClass)
+        }
+    }
+
+    override suspend fun enqueueRelayCopy(envelope: BinaryEnvelope, nextRetryAt: Instant, budgetBytes: Long): Boolean =
+        withContext(dbDispatcher) {
             val envelopeBlob = envelope.encode()
+            val size = envelopeBlob.size.toLong()
+            if (size > budgetBytes) return@withContext false
+            val evicted = database.transactionWithResult {
+                val overflow = queries.getCacheSize().executeAsOne() + size - budgetBytes
+                val victims = mutableListOf<Uuid>()
+                if (overflow > 0) {
+                    var freed = 0L
+                    for (row in queries.listRelayEvictionCandidates(Long.MAX_VALUE).executeAsList()) {
+                        if (freed >= overflow) break
+                        victims += row.packet_id
+                        freed += row.blob_size
+                    }
+                    queries.deleteByPacketIds(victims)
+                }
+                insert(envelopeBlob, envelope, nextRetryAt, true, null, RelayBackup.NONE, null, RetryClass.STANDARD)
+                victims.size
+            }
+            if (evicted > 0) {
+                AppLog.info(
+                    component = LogComponent.DATABASE,
+                    event = LogEvent.OUTBOX_RELAY_EVICTED,
+                    message = "Evicted relay copies to fit a new one in the pledge",
+                    fields = mapOf("evictedCount" to evicted, "budgetBytes" to budgetBytes),
+                )
+            }
+            true
+        }
+
+    private fun insert(
+        envelopeBlob: ByteArray,
+        envelope: BinaryEnvelope,
+        nextRetryAt: Instant,
+        relayMessage: Boolean,
+        targetEndpoint: TorEndpoint?,
+        relayBackup: RelayBackup,
+        tag: OutboxTag?,
+        retryClass: RetryClass,
+    ) {
             queries.insertOutbox(
                 packet_id = envelope.packetId,
                 target_device_id = envelope.target.id,
@@ -64,7 +107,6 @@ internal class DefaultPacketOutbox(
                     "tag" to tag,
                 ),
             )
-        }
     }
 
     override suspend fun remove(packetId: Uuid): OutboxEntry? =

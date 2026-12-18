@@ -153,9 +153,6 @@ internal data class BootstrapPacketEvent(
 )
 
 internal sealed interface InboundSideEffect {
-    /** A relayed message's forward to its final target, signed by us (an `is_relay` outbox row). */
-    data class EnqueueForRelay(val envelope: BinaryEnvelope) : InboundSideEffect
-
     /**
      * Direct reply to the source (FILE ACK/CANCEL/COMPLETE): ordinary routable packet, enqueued
      * untagged with no relay backup — control packets are politeness, bounded by the TTL.

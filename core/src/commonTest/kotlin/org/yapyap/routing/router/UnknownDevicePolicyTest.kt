@@ -403,6 +403,50 @@ class UnknownDevicePolicyTest {
         router.stop()
     }
 
+    @Test
+    fun relayTransit_largerThanMessagePledge_declinedAndNotStored() = runBlocking {
+        val tor = RecordingTorTransport(TorEndpoint("self.onion", 80))
+        val identity = FakeIdentityResolverForRouter(
+            localDevice = localDevice(),
+            peersByAccount = mapOf(account to listOf(knownPeer, knownPeer2)),
+            torByPeer = mutableMapOf(
+                knownPeer to TorEndpoint("sender.onion", 80),
+                knownPeer2 to TorEndpoint("peer2.onion", 80),
+            ),
+        )
+        val outbox = TrackingPacketOutbox()
+        // A 16-byte pledge, half of it for messages: no relay copy fits.
+        val config = RouterConfig(relayStoragePledgeBytes = 16, fileRelayShare = 0.5)
+        val router = defaultRouterUnderTest(tor = tor, identity = identity, outbox = outbox, routerConfig = config)
+        router.start()
+
+        val packetId = Uuid.random()
+        tor.tryEmitIncoming(
+            TorIncomingEnvelope(
+                TorEndpoint("sender.onion", 80),
+                BinaryEnvelope(
+                    packetId = packetId,
+                    packetType = PacketType.MESSAGE,
+                    dispositionRequested = true,
+                    createdAt = epochSeconds(10_000L),
+                    expiresAt = epochSeconds(11_000L),
+                    source = knownPeer,
+                    target = localPeer,
+                    routingHeader = messageRoutingHeader(origin = knownPeer, finalTarget = knownPeer2),
+                    content = ByteArray(64),
+                    signature = ByteArray(BinaryEnvelope.SIGNATURE_BYTES),
+                ),
+            ),
+        )
+        delay(400.milliseconds)
+
+        assertEquals(0L, outbox.relayCacheBytes())
+        val nack = tor.sendsExcludingHeartbeat().single { it.second.packetType == PacketType.SYSTEM }.second
+        assertSystemNack(nack, packetId, PacketNackReason.DECLINED)
+
+        router.stop()
+    }
+
     private fun assertSystemNack(
         envelope: BinaryEnvelope,
         expectedPacketId: Uuid,

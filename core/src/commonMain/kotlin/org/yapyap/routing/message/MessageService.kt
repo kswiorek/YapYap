@@ -11,6 +11,7 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.SyncId
+import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.PacketNackReason
 import org.yapyap.protocol.envelopes.SpaceOfferPayload
@@ -160,6 +161,16 @@ internal class MessageService(
             outboundMessenger.sendMessageToPeer(sourceDevice, message, supplementRelays = false)
         }
         return InboundHandleResult.Success()
+    }
+
+    override suspend fun onRelayCopy(forward: BinaryEnvelope): InboundHandleResult {
+        val config = ctx.routerConfig.value
+        val stored = outboxProcessor.enqueueRelayCopyAndWake(
+            forward,
+            nextRetryAt = ctx.clock.now() + config.ackLifetime,
+            budgetBytes = config.messageRelayBudgetBytes,
+        )
+        return if (stored) InboundHandleResult.Success() else InboundHandleResult.Rejected(PacketNackReason.DECLINED)
     }
 
     // --- kernel seams -------------------------------------------------------------------

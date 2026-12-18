@@ -130,8 +130,9 @@ roster or picker changes are needed, because the relay is not an account.
 - Today `messageRelayBudgetBytes` is enforced only by `PacketStoreMaintenance.pruneRelayOverCapacity`, run every
   `maintenanceInterval` (1 hour): relay copies can exceed the pledge for up to an hour by whatever arrives meanwhile.
 - Change: storing a relay copy evicts in the same transaction until the copy fits (soonest-to-expire relay rows first,
-  the current prune order), and declines it when it cannot fit, as the file side does. The hourly prune stays only if
-  something else can still push the total over; otherwise it goes.
+  the current prune order), and declines it when it cannot fit, as the file side does. Done through
+  `PacketOutbox.enqueueRelayCopy` and `MessageInbound.onRelayCopy` (the `EnqueueForRelay` side effect is gone). The
+  hourly prune stays: a pledge lowered in the settings can still leave the total over.
 - Docs: `docs/file/design.md` §15 calls the message side "per-row LRU"; it evicts by expiry. Fix the wording.
 - Relay defaults: `runtimeDefaultsFor(DeviceType.HEADLESS)` gets a relay-sized pledge (the "relay-profile presets"
   deferred in `docs/file/design.md` §18). The value is the owner's call, taken from the target SD card sizes; it is
@@ -243,7 +244,7 @@ Each phase is its own commit with tests per the testing standards; docs in the s
 
 - [x] **H1 — Logs.** Rotation, level, one buffered sink, console/file choice (§8). Tests: rotation at size, oldest
   deleted, level filter, no duplicate console output when off.
-- [ ] **H2 — Relay message pledge at admission.** §7. Tests: a copy that does not fit evicts soonest-expiring relay
+- [x] **H2 — Relay message pledge at admission.** §7. Tests: a copy that does not fit evicts soonest-expiring relay
   rows in the same transaction or is declined; own outbox rows are never touched; the doc wording fixed.
 - [ ] **H3 — Device role and audiences.** `DeviceRole`, `Audience`, `DeviceDirectory` role, fanout filters, frontier
   and serve-gate role, WebRTC link-keeper filter, the authoring rule, `LocalSetup` relay setup path (§5). Tests per

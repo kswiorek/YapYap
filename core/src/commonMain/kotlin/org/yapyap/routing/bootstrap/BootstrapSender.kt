@@ -48,7 +48,6 @@ internal class BootstrapSender(
         outboxProcessor.enqueueAndWake(
             envelope,
             nextRetryAt = now,
-            relayMessage = false,
             targetEndpoint = targetEndpoint,
             tag = OutboxTag.Bootstrap,
         )

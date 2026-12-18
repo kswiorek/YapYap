@@ -493,7 +493,7 @@ class PersistenceContractsJvmTest {
         val relayPayload = ByteArray(400) { 0x01 }
         val localPayload = ByteArray(800) { 0x02 }
 
-        outbox.enqueue(
+        outbox.enqueueRelayCopy(
             envelope = sampleOutboxEnvelope(
                 packetId = Uuid.random(),
                 target = FixtureDevicePeerId,
@@ -501,7 +501,7 @@ class PersistenceContractsJvmTest {
                 payload = relayPayload,
             ),
             nextRetryAt = epochSeconds(now + 60),
-            relayMessage = true,
+            budgetBytes = Long.MAX_VALUE,
         )
         outbox.enqueue(
             envelope = sampleOutboxEnvelope(
@@ -511,7 +511,6 @@ class PersistenceContractsJvmTest {
                 payload = localPayload,
             ),
             nextRetryAt = epochSeconds(now + 60),
-            relayMessage = false,
         )
 
         val relayEnvelopeSize = sampleOutboxEnvelope(
@@ -539,7 +538,7 @@ class PersistenceContractsJvmTest {
         val relayLater = Uuid.random()
         val localId = Uuid.random()
 
-        outbox.enqueue(
+        outbox.enqueueRelayCopy(
             envelope = sampleOutboxEnvelope(
                 packetId = relaySoon,
                 target = FixtureDevicePeerId,
@@ -548,9 +547,9 @@ class PersistenceContractsJvmTest {
                 payload = relayPayload,
             ),
             nextRetryAt = epochSeconds(now + 60),
-            relayMessage = true,
+            budgetBytes = Long.MAX_VALUE,
         )
-        outbox.enqueue(
+        outbox.enqueueRelayCopy(
             envelope = sampleOutboxEnvelope(
                 packetId = relayLater,
                 target = FixtureDevicePeerId,
@@ -559,7 +558,7 @@ class PersistenceContractsJvmTest {
                 payload = relayPayload,
             ),
             nextRetryAt = epochSeconds(now + 60),
-            relayMessage = true,
+            budgetBytes = Long.MAX_VALUE,
         )
         outbox.enqueue(
             envelope = sampleOutboxEnvelope(
@@ -569,7 +568,6 @@ class PersistenceContractsJvmTest {
                 payload = localPayload,
             ),
             nextRetryAt = epochSeconds(now + 60),
-            relayMessage = false,
         )
 
         val relayBlobSize = sampleOutboxEnvelope(
@@ -585,5 +583,56 @@ class PersistenceContractsJvmTest {
         assertTrue(outbox.relayCacheBytes() <= relayBlobSize)
         assertEquals(1, outbox.listAllForTarget(FixtureDevicePeerId).size)
         assertEquals(localId, outbox.listAllForTarget(FixtureDevicePeerId).single().packetId)
+    }
+
+    @Test
+    fun packetOutbox_enqueueRelayCopy_overBudget_evictsSoonestExpiringRelayRowsOnly() = runTest {
+        connection = openMemoryDatabase()
+        val db = connection!!.database
+        seedLocalAccountAndDevice(db, FixtureAccountId, FixtureDevicePeerId)
+
+        val outbox = DefaultPacketOutbox(db)
+        val now = 8_000L
+        val payload = ByteArray(500) { 0x01 }
+        fun envelope(id: Uuid, expiresAt: Long) = sampleOutboxEnvelope(
+            packetId = id,
+            target = FixtureDevicePeerId,
+            now = now,
+            expiresAt = expiresAt,
+            payload = payload,
+        )
+        val size = envelope(Uuid.random(), now + 100).encode().size.toLong()
+        val budget = 2 * size
+
+        val soonest = Uuid.random()
+        val later = Uuid.random()
+        val newest = Uuid.random()
+        val own = Uuid.random()
+        outbox.enqueue(envelope(own, now + 50), nextRetryAt = epochSeconds(now + 60))
+        assertTrue(outbox.enqueueRelayCopy(envelope(soonest, now + 100), epochSeconds(now + 60), budget))
+        assertTrue(outbox.enqueueRelayCopy(envelope(later, now + 300), epochSeconds(now + 60), budget))
+        assertTrue(outbox.enqueueRelayCopy(envelope(newest, now + 200), epochSeconds(now + 60), budget))
+
+        val queued = outbox.listAllForTarget(FixtureDevicePeerId).map { it.packetId }.toSet()
+        assertEquals(setOf(own, later, newest), queued)
+        assertEquals(budget, outbox.relayCacheBytes())
+    }
+
+    @Test
+    fun packetOutbox_enqueueRelayCopy_largerThanBudget_declinedAndNothingEvicted() = runTest {
+        connection = openMemoryDatabase()
+        val db = connection!!.database
+        seedLocalAccountAndDevice(db, FixtureAccountId, FixtureDevicePeerId)
+
+        val outbox = DefaultPacketOutbox(db)
+        val now = 9_000L
+        val small = sampleOutboxEnvelope(Uuid.random(), FixtureDevicePeerId, now, payload = ByteArray(100))
+        val large = sampleOutboxEnvelope(Uuid.random(), FixtureDevicePeerId, now, payload = ByteArray(2_000))
+        val budget = small.encode().size.toLong() + 500
+
+        assertTrue(outbox.enqueueRelayCopy(small, epochSeconds(now + 60), budget))
+        assertFalse(outbox.enqueueRelayCopy(large, epochSeconds(now + 60), budget))
+
+        assertEquals(listOf(small.packetId), outbox.listAllForTarget(FixtureDevicePeerId).map { it.packetId })
     }
 }

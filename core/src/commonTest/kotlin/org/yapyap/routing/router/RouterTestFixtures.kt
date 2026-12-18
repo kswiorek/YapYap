@@ -981,6 +981,23 @@ internal class TrackingPacketOutbox : PacketOutbox {
     override suspend fun enqueue(
         envelope: BinaryEnvelope,
         nextRetryAt: Instant,
+        targetEndpoint: TorEndpoint?,
+        relayBackup: RelayBackup,
+        tag: OutboxTag?,
+        retryClass: RetryClass,
+    ) = store(envelope, nextRetryAt, false, targetEndpoint, relayBackup, tag, retryClass)
+
+    override suspend fun enqueueRelayCopy(envelope: BinaryEnvelope, nextRetryAt: Instant, budgetBytes: Long): Boolean {
+        val size = envelope.encode().size.toLong()
+        if (size > budgetBytes) return false
+        pruneRelayOverCapacity(budgetBytes - size)
+        store(envelope, nextRetryAt, true, null, RelayBackup.NONE, null, RetryClass.STANDARD)
+        return true
+    }
+
+    private fun store(
+        envelope: BinaryEnvelope,
+        nextRetryAt: Instant,
         relayMessage: Boolean,
         targetEndpoint: TorEndpoint?,
         relayBackup: RelayBackup,

@@ -16,7 +16,6 @@ import org.yapyap.routing.inbound.InboundEnvelopeHandler
 import org.yapyap.routing.inbound.inboundResultForProtectionFailure
 import org.yapyap.routing.inbound.logInboundProtectionFailure
 import org.yapyap.routing.router.InboundHandleResult
-import org.yapyap.routing.router.InboundSideEffect
 import org.yapyap.routing.router.RoutingContext
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -79,7 +78,7 @@ internal class MessageInboundHandler(
     /**
      * Store-and-forward for another device (docs/envelope-redesign.md §3.2): admitted only from
      * its origin (one hop, ever — relays never accept from relays), for a known final target. The
-     * forward is our own envelope with the same header and content and the same expiry.
+     * forward is our own envelope with the same header and content and the same expiry, held to the pledge.
      */
     private suspend fun relay(env: BinaryEnvelope, header: MessageHeader): InboundHandleResult {
         if (env.source != header.origin ||
@@ -106,6 +105,6 @@ internal class MessageInboundHandler(
             expiresAt = env.expiresAt,
             dispositionRequested = true,
         )
-        return InboundHandleResult.Success(sideEffects = listOf(InboundSideEffect.EnqueueForRelay(forward)))
+        return inbound.onRelayCopy(forward)
     }
 }

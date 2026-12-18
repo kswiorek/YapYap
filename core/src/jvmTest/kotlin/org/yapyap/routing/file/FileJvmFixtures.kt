@@ -414,7 +414,6 @@ internal class InMemoryPacketOutbox : PacketOutbox {
     override suspend fun enqueue(
         envelope: BinaryEnvelope,
         nextRetryAt: Instant,
-        relayMessage: Boolean,
         targetEndpoint: TorEndpoint?,
         relayBackup: RelayBackup,
         tag: OutboxTag?,
@@ -515,6 +514,9 @@ internal class InMemoryPacketOutbox : PacketOutbox {
     override suspend fun earliestPendingRetryAfter(after: Instant): Instant? = lock.withLock {
         rows.values.mapNotNull { it.nextRetryAt }.filter { it > after }.minOrNull()
     }
+
+    override suspend fun enqueueRelayCopy(envelope: BinaryEnvelope, nextRetryAt: Instant, budgetBytes: Long): Boolean =
+        error("not used by the transfer engine")
 
     override suspend fun relayCacheBytes(): Long = 0L
 

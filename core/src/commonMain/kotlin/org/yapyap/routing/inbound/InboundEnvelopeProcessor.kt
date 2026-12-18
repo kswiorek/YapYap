@@ -504,13 +504,6 @@ internal class InboundEnvelopeProcessor(
     private suspend fun applySideEffects(sideEffects: List<InboundSideEffect>) {
         sideEffects.forEach { effect ->
             when (effect) {
-                is InboundSideEffect.EnqueueForRelay ->
-                    outboxProcessor.enqueueAndWake(
-                        effect.envelope,
-                        nextRetryAt = ctx.clock.now() + ctx.routerConfig.value.ackLifetime,
-                        relayMessage = true,
-                    )
-
                 is InboundSideEffect.EnqueueDirect ->
                     outboxProcessor.enqueueAndWake(
                         effect.envelope,
