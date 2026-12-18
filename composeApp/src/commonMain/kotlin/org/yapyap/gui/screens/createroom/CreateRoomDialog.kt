@@ -2,29 +2,17 @@ package org.yapyap.gui.screens.createroom
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.text.BasicText
-import androidx.compose.ui.Alignment
-import org.yapyap.gui.components.YapButton
-import org.yapyap.gui.components.YapButtonVariant
-import org.yapyap.gui.components.YapModal
-import org.yapyap.gui.theme.yapColors
-import org.yapyap.gui.theme.yapType
-import org.yapyap.protocol.RoomId
-import yapyap.composeapp.generated.resources.common_cancel
-import yapyap.composeapp.generated.resources.create_duplicate_many
-import yapyap.composeapp.generated.resources.create_duplicate_one
-import yapyap.composeapp.generated.resources.create_duplicate_show
-import yapyap.composeapp.generated.resources.create_duplicate_title
-import yapyap.composeapp.generated.resources.create_duplicate_yes
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
@@ -33,13 +21,25 @@ import compose.icons.fontawesomeicons.solid.Plus
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.AccountMultiPicker
 import org.yapyap.gui.components.WIDE_DIALOG_WIDTH
+import org.yapyap.gui.components.YapButton
+import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapFormDialog
+import org.yapyap.gui.components.YapModal
 import org.yapyap.gui.components.YapTextField
-import org.yapyap.gui.copy.AccountText
+import org.yapyap.gui.screens.shell.profileExcerpt
+import org.yapyap.gui.theme.yapColors
+import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.protocol.AccountId
+import org.yapyap.protocol.RoomId
 import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.common_cancel
 import yapyap.composeapp.generated.resources.common_create
+import yapyap.composeapp.generated.resources.create_duplicate_many
+import yapyap.composeapp.generated.resources.create_duplicate_one
+import yapyap.composeapp.generated.resources.create_duplicate_show
+import yapyap.composeapp.generated.resources.create_duplicate_title
+import yapyap.composeapp.generated.resources.create_duplicate_yes
 import yapyap.composeapp.generated.resources.create_empty_roster
 import yapyap.composeapp.generated.resources.create_name_hint
 import yapyap.composeapp.generated.resources.create_no_match
@@ -92,7 +92,7 @@ fun CreateRoomDialog(
                 else stringResource(Res.string.create_no_match, query)
             },
             modifier = Modifier.padding(top = 8.dp),
-            subtitle = { AccountText.role(it.role) },
+            subtitle = { profileExcerpt(it.accountId) },
         )
     }
     duplicate?.let { room ->

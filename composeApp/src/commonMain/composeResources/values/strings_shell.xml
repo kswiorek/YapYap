@@ -11,9 +11,6 @@
         <item quantity="other">%1$d members</item>
     </plurals>
     <string name="roomlist_mention_badge">!</string>
-    <string name="account_role_member">Member</string>
-    <string name="account_role_admin">Admin</string>
-    <string name="account_role_owner">Owner</string>
     <string name="create_failed">Couldn't create the room.</string>
     <string name="toast_onboarding_cancel_failed">Couldn't cancel onboarding — try again.</string>
     <string name="call_failed">Couldn't complete the call action — try again.</string>

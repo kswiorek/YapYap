@@ -41,7 +41,12 @@ fun PersonRow(
                 overflow = TextOverflow.Ellipsis,
             )
             if (subtitle != null) {
-                BasicText(subtitle, style = yapType.bodyXs.copy(color = yapColors.textMuted))
+                BasicText(
+                    subtitle,
+                    style = yapType.bodyXs.copy(color = yapColors.textMuted),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
         trailing()

@@ -62,6 +62,7 @@ import org.yapyap.orchestrator.file.FileSource
 import org.yapyap.orchestrator.runtime.identity.AccountProfile
 import org.yapyap.orchestrator.runtime.identity.AccountView
 import org.yapyap.orchestrator.runtime.identity.ProfileImage
+import org.yapyap.protocol.AccountId
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.desc_close
 import yapyap.composeapp.generated.resources.member_device_count
@@ -237,6 +238,15 @@ fun ProfileDetails(account: AccountView, modifier: Modifier = Modifier, trailing
         )
         if (profile != null) ProfileSections(profile)
     }
+}
+
+/** One line about [accountId] for a picker row: their pronouns and the start of their about me, or null if neither. */
+@Composable
+fun profileExcerpt(accountId: AccountId): String? {
+    val fields = rememberProfileView(accountId)?.profile?.fields ?: return null
+    val pronouns = fields[PRONOUNS_FIELD]?.trim()?.takeIf { it.isNotEmpty() }
+    val bio = fields[BIO_FIELD]?.lineSequence()?.map { it.trim() }?.firstOrNull { it.isNotEmpty() }
+    return listOfNotNull(pronouns, bio).joinToString(" · ").ifEmpty { null }
 }
 
 @Composable
