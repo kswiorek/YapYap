@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
@@ -67,6 +68,7 @@ import org.yapyap.gui.state.FriendsListing
 import org.yapyap.gui.state.IncomingRequest
 import org.yapyap.gui.state.RejectedRequest
 import org.yapyap.gui.state.searchAccounts
+import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.identity.AccountView
@@ -364,12 +366,18 @@ private fun Person(
     actions: @Composable RowScope.() -> Unit,
 ) {
     val online = account.availability.label == AvailabilityLabel.ONLINE
+    val interaction = remember { MutableInteractionSource() }
+    val hovered by interaction.collectIsHoveredAsState()
     AccountMenuArea(account.accountId) {
+        // The hover highlight is a rounded card around the row's content, like the room list's rows.
         PersonRow(
             account.accountId,
             account.displayName,
-            modifier = Modifier.heightIn(min = TOUCH_TARGET).padding(vertical = 4.dp)
-                .clickable { onProfile(account.accountId) },
+            modifier = Modifier.heightIn(min = TOUCH_TARGET)
+                .clip(RoundedCornerShape(YapRadius.md))
+                .background(if (hovered) yapColors.modHover else Color.Transparent)
+                .clickable(interactionSource = interaction, indication = null) { onProfile(account.accountId) }
+                .padding(horizontal = 10.dp, vertical = 6.dp),
             avatarSize = 36.dp,
             subtitle = subtitle ?: AccountText.availability(account.availability.label),
             trailing = {
