@@ -114,7 +114,7 @@ Steps:
 1. Evening: debug build installed and onboarded, room open, always-on, battery exemption granted;
    `adb shell dumpsys batterystats --reset`, unplug, screen off; desktop sends occasionally noting times.
 2. Morning: plug in and immediately capture `dumpsys batterystats > all.txt`,
-   `dumpsys batterystats org.yapyap > yapyap.txt`, `dumpsys battery`. Read hours on battery, level drop, app mAh and
+   `dumpsys batterystats org.yapyap.debug > yapyap.txt`, `dumpsys battery`. Read hours on battery, level drop, app mAh and
    share, CPU time, wake locks, Wi-Fi/mobile bytes, deep-idle time; read night's `NETWORK_CHANGED` lines for
    `change=WOKE` (read log file via `run-as` on debug, or `adb logcat -G 16M` before night on release).
 3. If `WOKE` shows on most resumes, record follow-up about refreshing Tor and 30 s gap; do not fix in this phase.
@@ -188,6 +188,12 @@ Outline only; detail when work starts. Compact shell already serves iOS.
   (`arm64-v8a`, `x86_64`) plus universal; both release workflows run on `v*` tags and take the tag as version.
   CI with the real owner key built and installed signed APKs (Phase H done 2026-12-18); `assembleRelease` also
   passes locally (unsigned without signing properties).
+- Debug build (2026-12-19): package `org.yapyap.debug` (`applicationIdSuffix` in `androidApp`), launcher name
+  "YapYap Debug" (`androidApp/src/debug/res/values/strings.xml`). It installs beside the release `org.yapyap`
+  with its own data, keyring and identity, so a phone can run the release app and still be debugged. The
+  behaviour is the same: the file provider authority is `${applicationId}.files` (read back from
+  `context.packageName`), and notification and call intents are explicit, so the two apps never act on each
+  other's intents. The release build is unchanged: `org.yapyap`, "YapYap", R8, per-ABI and universal APKs.
 
 ### Core platform
 
@@ -366,11 +372,21 @@ Outline only; detail when work starts. Compact shell already serves iOS.
   1080x2340; adb shell wm density 420`, reset with `wm size reset; wm density reset`. Use `adb shell uiautomator
   dump /sdcard/window.xml` + parse `text`/`content-desc`/bounds to tap by label (`input tap x y`); `input swipe x y
   x y+1 900` for long press; `input text` (`%s` for space); home keyevent 4 can exit app at root, sheet back first.
-  Debug build allows `run-as org.yapyap`.
-- **Real phone (I/J):** owner's phone on USB, use `-s`/`ANDROID_SERIAL`; touch only `org.yapyap`; never `pm clear`/
-  uninstall without asking (identity may be kept); release build is non-debuggable so read logs from logcat tag
-  `YapYap` (`adb logcat -v time -s YapYap > phone.log`), not `run-as`; release and debug use different keys so
-  switching requires uninstall and loses identity. Decide build before onboarding.
+  Debug build allows `run-as org.yapyap.debug`.
+- **On the phone itself (Termux + proot-distro Fedora, aarch64):** the build runs there, with no root. JDK 25 is a
+  Temurin tarball (`JAVA_HOME`); the SDK comes from cmdline-tools 13114758, because newer ones hand off to an
+  x86_64-only `android` binary. adb is Fedora's aarch64 `android-tools` unpacked by hand, and the SDK's x86_64
+  `platform-tools/adb` is swapped for it. AGP ships aapt2 only for x86_64, so `~/.gradle/gradle.properties` sets
+  `android.aapt2FromMavenOverride` to a static aarch64 aapt2 (`lzhiyong/android-sdk-tools`). Connect with Wireless
+  debugging to the phone itself (`adb pair 127.0.0.1:<port> <code>`, then `adb connect 127.0.0.1:<port>`). adb
+  then lists the phone twice (`127.0.0.1` and mDNS), so set `ANDROID_SERIAL=127.0.0.1:<port>`.
+  `:androidApp:installDebug`, `adb logcat --pid=$(adb shell pidof org.yapyap.debug)` and
+  `jdb -attach` through `adb forward tcp:8700 jdwp:<pid>` all work. Kotlin/Native (iOS) is disabled on that host.
+- **Real phone (I/J):** owner's phone on USB, use `-s`/`ANDROID_SERIAL`; touch only `org.yapyap` and
+  `org.yapyap.debug`; never `pm clear`/uninstall without asking (identity may be kept); release build is
+  non-debuggable so read logs from logcat tag `YapYap` (`adb logcat -v time -s YapYap > phone.log`), not `run-as`.
+  Release and debug are separate apps (`org.yapyap`, `org.yapyap.debug`) with separate identities, so both can be
+  installed; each is onboarded on its own.
 - **Network/soak tools:** Wi-Fi `svc wifi disable/enable`; airplane `cmd connectivity airplane-mode enable/disable`;
   deep idle `dumpsys deviceidle force-idle` with screen off + `dumpsys battery unplug` (`battery reset`);
   `am kill org.yapyap` or `kill -9` under `adb root`; timings from logs not screen. `adb emu gsm call <number>`
@@ -624,3 +640,11 @@ density afterwards):
   emulator account is a non-admin member; shared picker path verified via profile editor), locked-screen incoming
   Telecom call/cellular hold/headset controls, real camera QR decode, real-phone audio/proximity/echo, notification
   delivery/space-room naming with second node, plain-room call (voice-room join tested).
+
+**Debug package beside release (2026-12-19):** on the owner's phone (SM-S936B, Android 17), built in Termux +
+proot. `:androidApp:installDebug` installed `org.yapyap.debug` beside the release-signed `org.yapyap` 0.3.4,
+which stays installed and untouched. The debug app launched with an empty crash buffer, `jdb` attached through
+`adb forward tcp:8700 jdwp:<pid>`, and `run-as org.yapyap.debug` read its files. `:androidApp:assembleRelease`
+(unsigned, no signing properties) still produces `org.yapyap`, label "YapYap", not debuggable, with versionCode
+…1/…2/…0 for the arm64/x86_64/universal APKs. Debug authorities are all `org.yapyap.debug.*`, so the two apps
+share none.

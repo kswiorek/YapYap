@@ -126,7 +126,8 @@ No backend framework — the core is a hand-layered network stack. Key libraries
 - SDK packages: `platforms;android-37.0` (compileSdk 37) and build-tools 37; `sdk.dir` in the gitignored
   `local.properties` or `-PenableAndroid=true` with `ANDROID_HOME`
 - ABIs: `arm64-v8a` and `x86_64` only (`abiFilters` in `androidApp`). The release build splits by ABI: one APK
-  each plus a universal one (a debug build makes only the universal `androidApp-universal-debug.apk`). `versionCode` is
+  each plus a universal one (a debug build makes only the universal `androidApp-universal-debug.apk`, package
+  `org.yapyap.debug` named "YapYap Debug", so it installs beside the release `org.yapyap`). `versionCode` is
   the release version (from the tag in release workflows, otherwise `appVersion`) as a number (1.2.3 is 10203)
   times ten, plus 1 for arm64 and 2 for x86_64
 - Release build (mobile plan Phase 9): R8 shrinks, optimizes and obfuscates it, resources shrunk too. The libraries

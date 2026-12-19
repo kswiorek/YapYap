@@ -75,6 +75,10 @@ android {
         }
     }
     buildTypes {
+        // Its own package id, so it installs beside the release app (other key, other data) instead of replacing it.
+        getByName("debug") {
+            applicationIdSuffix = ".debug"
+        }
         getByName("release") {
             // R8: shrinks, optimizes and obfuscates; what it cannot see is kept in proguard-rules.pro.
             isMinifyEnabled = true

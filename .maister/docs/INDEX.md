@@ -445,7 +445,10 @@ overrides them.**
 **Last Generated**: 2026-11-25 — standards-discover Phase 8 (153 standards applied from discovery findings in
 config/code/docs/external analysis; three new categories added — architecture/, protocol/, build/; web-only baseline
 files backend/api.md and frontend/css.md pruned; INDEX regenerated)
-**Last Updated**: 2026-12-18 — push P0 Android spike done (`docs/mobile/push-notifications.md`, Spike Findings);
+**Last Updated**: 2026-12-19 — the Android debug build is `org.yapyap.debug` ("YapYap Debug") and installs
+beside the release `org.yapyap`; building and debugging on the phone itself (Termux + proot, aarch64 aapt2
+override, Wireless debugging to `127.0.0.1`) recorded in `docs/mobile/plan.md` ground rules (tech-stack updated).
+2026-12-18 — push P0 Android spike done (`docs/mobile/push-notifications.md`, Spike Findings);
 new frontend standard `background-work.md` (background-started WorkManager work that needs the network declares
 `NetworkType.CONNECTED`); the push plan's gateway event generalized to `SetDeviceServices` (push gateways now, ICE
 servers later).

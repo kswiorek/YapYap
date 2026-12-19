@@ -49,7 +49,10 @@ Session-start prompt (paste with `N` filled in, e.g. `P0`..`P9`):
   separate Firebase projects to register the same Android package name (`org.yapyap`) as long as SHA-1 signing
   fingerprints are not bound across projects (pure FCM does not require SHA-1). Keeping the service-account key strictly
   local on the gateway node and advertising only the 4 public client identifiers is ToS-compliant and eliminates key
-  distribution.
+  distribution. The debug build is a separate package, `org.yapyap.debug`, which installs beside the release app
+  (`docs/mobile/plan.md`, Build and versions). For FCM wakes it needs its own Android app registered under that
+  package in the network's Firebase project, with its own `applicationId`. Open: whether a network's published
+  client config carries that second `applicationId` or only the release one.
 - **iOS (APNs) reality — honest caveat:** Apple binds APNs `.p8` Auth Keys to the **Apple Developer Team ID + Bundle ID**
   that signed the `.ipa` (requiring a $99/yr Apple Developer membership). Therefore:
   - On **Android (FCM)**, any user can create a free Spark Firebase project, run their own gateway, and advertise it in
@@ -768,7 +771,7 @@ enable headless (`NodeMode.RELAY`) nodes to configure and advertise a push gatew
 - Unit tests for `BackgroundRunner` wake hold state transitions (coalesced wakes extend window, wake ignored while
   focused, active call prevents stop, node stops cleanly at window end, UnifiedPush falls back to the expedited worker
   when the foreground-service start is refused).
-- Emulator walkthrough: kill process (`am kill org.yapyap`), send FCM wake (on Google APIs image) and UnifiedPush wake
+- Emulator walkthrough: kill process (`am kill org.yapyap.debug`), send FCM wake (on Google APIs image) and UnifiedPush wake
   (on `foss` build with `ntfy`), verify node boots, syncs real message from loopback/Tor peer, posts notification, and
   stops cleanly after the window with no lingering service.
 - Run `./gradlew -PenableAndroid=true check :core:testAndroidHostTest :composeApp:testAndroidHostTest`.
