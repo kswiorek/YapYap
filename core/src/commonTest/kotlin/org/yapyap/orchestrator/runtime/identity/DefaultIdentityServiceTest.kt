@@ -23,11 +23,13 @@ import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.TorEndpoint
+import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.protocol.envelopes.Invite
 import org.yapyap.protocol.envelopes.MediaEntry
 import org.yapyap.protocol.envelopes.MediaRef
 import org.yapyap.protocol.envelopes.MediaSize
 import org.yapyap.protocol.envelopes.MetadataEntry
+import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.protocol.envelopes.RecoveryRequest
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
@@ -75,6 +77,8 @@ private class FakeProjector : GlobalEventProjector {
     override suspend fun publishRemoveAccount(targetAccountId: AccountId, successorAccountId: AccountId?) = Unit
     override suspend fun publishUpdateAccountMetadata(entries: List<MetadataEntry>, media: List<MediaEntry>) = Unit
     override suspend fun publishSetSignedPreKey(spk: SignedPreKey) = Unit
+    override suspend fun publishSetDeviceServices(services: List<DeviceService>) = Unit
+    override suspend fun publishSetPushTarget(target: PushTarget?) = Unit
     override suspend fun publishRemoveDevice(targetDeviceId: PeerId) = Unit
     override suspend fun activeDevicesAddedBy(authorDeviceId: PeerId): List<PeerId> = emptyList()
     override suspend fun seedProvisionalMember(accountId: AccountId) = Unit

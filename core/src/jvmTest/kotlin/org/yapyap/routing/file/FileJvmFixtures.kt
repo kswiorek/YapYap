@@ -31,11 +31,13 @@ import org.yapyap.protocol.SyncId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.protocol.envelopes.FileManifest
 import org.yapyap.protocol.envelopes.FileRequest
 import org.yapyap.protocol.envelopes.FileSeal
 import org.yapyap.protocol.envelopes.MessagePayload
 import org.yapyap.protocol.envelopes.PacketNackReason
+import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.protocol.envelopes.SignalHeader
 import org.yapyap.protocol.envelopes.SyncPayload
 import org.yapyap.protocol.envelopes.UnsignedEnvelope
@@ -142,6 +144,8 @@ internal open class JvmRouterIdentity(
         accountStatuses[accountId]
 
     override suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint? = torByPeer[deviceId]
+    override suspend fun getPushTarget(deviceId: PeerId): PushTarget? = null
+    override suspend fun getPushGateway(deviceId: PeerId): DeviceService.PushGateway? = null
 
     override suspend fun resolveTorEndpointForDevice(deviceId: PeerId): TorEndpoint? = torByPeer[deviceId]
 

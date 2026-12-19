@@ -6,6 +6,8 @@ import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
+import org.yapyap.protocol.envelopes.DeviceService
+import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
@@ -57,6 +59,15 @@ internal interface IdentityReader {
     /** Every account id with a row, any status: the cheap read behind the DM pair directory. */
     suspend fun getAllAccountIds(): Set<AccountId>
     suspend fun getActiveSignedPreKeyForDevice(deviceId: PeerId): SignedPreKey?
+
+    /**
+     * The services every device not BANNED offers, from the chain, keyed by device; a device that offers none has
+     * no entry. A service of a kind this version does not know is not among them.
+     */
+    suspend fun getActiveDeviceServices(): Map<PeerId, List<DeviceService>>
+
+    /** The device's push target from the chain, or null when it has none this version can use. */
+    suspend fun getPushTarget(deviceId: PeerId): PushTarget?
 }
 
 /** Chain-derived identity writes. Handed only to the global fold's projector, the sole writer of these columns. */
@@ -93,7 +104,10 @@ internal interface IdentityWriter {
     /** Status flip to BANNED with admin revoked, keys stay resolvable. No-op when the row is absent. */
     suspend fun tombstoneAccount(accountId: AccountId)
 
-    /** Status flip to BANNED, keys stay resolvable. No-op when the row is absent. */
+    /**
+     * Status flip to BANNED, keys stay resolvable. The device's services and push target are deleted with it: a
+     * banned device offers nothing and is never woken. No-op when the row is absent.
+     */
     suspend fun tombstoneDevice(deviceId: PeerId)
 
     /**
@@ -102,6 +116,18 @@ internal interface IdentityWriter {
      * the device row is absent.
      */
     suspend fun setDeviceSignedPreKey(spk: SignedPreKey)
+
+    /**
+     * Replaces the services the device offers with [services], the fold's current list; an empty list withdraws
+     * them all. Takes known kinds only (an [DeviceService.Unknown] is refused). No-op when the device row is absent.
+     */
+    suspend fun setDeviceServices(deviceId: PeerId, services: List<DeviceService>)
+
+    /**
+     * Makes [target] the device's push target, the fold's current one, or deletes it when null. Takes a known kind
+     * only (a [PushTarget.Unknown] is refused). No-op when the device row is absent.
+     */
+    suspend fun setDevicePushTarget(deviceId: PeerId, target: PushTarget?)
 }
 
 /**

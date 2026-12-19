@@ -21,6 +21,8 @@ import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
+import org.yapyap.protocol.envelopes.DeviceService
+import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
@@ -87,6 +89,8 @@ internal class InMemoryIdentityStore(
     private val peersForAccount = mutableMapOf<String, MutableSet<String>>()
     private val torForDevice = mutableMapOf<String, TorEndpoint>()
     private val deviceTypes = mutableMapOf<String, DeviceType>()
+    private val deviceServices = mutableMapOf<String, List<DeviceService>>()
+    private val pushTargets = mutableMapOf<String, PushTarget>()
 
     override suspend fun getAccountIdentity(accountId: AccountId): AccountIdentity? =
         accounts[accountId.id]
@@ -177,7 +181,31 @@ internal class InMemoryIdentityStore(
         if (!devices.containsKey(deviceId.id)) return
         deviceStatuses[deviceId.id] = IdentityStatus.BANNED
         provisionalDevices.remove(deviceId.id)
+        deviceServices.remove(deviceId.id)
+        pushTargets.remove(deviceId.id)
     }
+
+    override suspend fun setDeviceServices(deviceId: PeerId, services: List<DeviceService>) {
+        require(services.none { it is DeviceService.Unknown }) { "an unknown device service kind is not committed" }
+        if (!devices.containsKey(deviceId.id)) return
+        if (services.isEmpty()) deviceServices.remove(deviceId.id) else deviceServices[deviceId.id] = services
+    }
+
+    override suspend fun setDevicePushTarget(deviceId: PeerId, target: PushTarget?) {
+        require(target !is PushTarget.Unknown) { "a push target of an unknown kind is not committed" }
+        if (!devices.containsKey(deviceId.id)) return
+        if (target == null) pushTargets.remove(deviceId.id) else pushTargets[deviceId.id] = target
+    }
+
+    override suspend fun getActiveDeviceServices(): Map<PeerId, List<DeviceService>> =
+        deviceServices
+            .filterKeys { deviceStatuses[it] != IdentityStatus.BANNED }
+            .mapKeys { PeerId(it.key) }
+
+    override suspend fun getPushTarget(deviceId: PeerId): PushTarget? = pushTargets[deviceId.id]
+
+    override suspend fun getPushGateway(deviceId: PeerId): DeviceService.PushGateway? =
+        deviceServices[deviceId.id].orEmpty().filterIsInstance<DeviceService.PushGateway>().firstOrNull()
 
     override suspend fun getDeviceIdentity(deviceId: PeerId): DeviceIdentity? =
         devices[deviceId.id]?.let { device ->

@@ -78,6 +78,16 @@ internal data class FoldDevice(
      * canonical order, else the defining `AddDevice` when it carries the SPK trio, else null.
      */
     val signedPreKeyNodeId: MessageId?,
+    /**
+     * The last valid `SetDeviceServices` in canonical order, the source of the services the device offers at
+     * commit, or null when none applied (it offers none).
+     */
+    val servicesNodeId: MessageId? = null,
+    /**
+     * The last valid `SetPushTarget` in canonical order, the source of the device's push target at commit, or null
+     * when none applied (it has none).
+     */
+    val pushTargetNodeId: MessageId? = null,
 )
 
 internal data class FoldOutput(
@@ -630,11 +640,24 @@ internal suspend fun replayFold(
                 verdicts[id] = VerificationState.VERIFIED
             }
 
-            is GlobalEventPayload.SetDeviceServices,
+            is GlobalEventPayload.SetDeviceServices -> {
+                // The author is the subject, as for SetSignedPreKey. A ban seal already voided it above;
+                // here it needs a live shadow device. The latest valid one replaces the whole list.
+                if (shadowAuthor == null || shadowAuthor.status != IdentityStatus.ACTIVE) {
+                    verdicts[id] = VerificationState.VERIFIED
+                    continue
+                }
+                devices[authorId] = shadowAuthor.copy(servicesNodeId = id)
+                verdicts[id] = VerificationState.VERIFIED
+            }
+
             is GlobalEventPayload.SetPushTarget -> {
-                // Authentic, and without effect: this version does not fold device services or push
-                // targets. The fold replays every node on each run, so a version that folds them picks
-                // these up on its first run.
+                // Same rules as SetDeviceServices. The latest valid one wins, a clearing one included.
+                if (shadowAuthor == null || shadowAuthor.status != IdentityStatus.ACTIVE) {
+                    verdicts[id] = VerificationState.VERIFIED
+                    continue
+                }
+                devices[authorId] = shadowAuthor.copy(pushTargetNodeId = id)
                 verdicts[id] = VerificationState.VERIFIED
             }
 

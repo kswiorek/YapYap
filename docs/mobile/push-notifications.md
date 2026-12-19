@@ -3,7 +3,9 @@
 Status updated 2026-12-19 (architecture revised 2026-12-18: user-run Stateless Blind Push Gateways + UnifiedPush
 fallback; step-by-step plan ready for fresh contexts). **P0 spike done 2026-12-18** (see
 [Spike Findings](#spike-findings-p0-2026-12-18)); **P1 done 2026-12-19** (wire types, keyring slots, schema; see its
-[Status](#phase-p1--protocol-wire-types-keyslot-and-sqldelight-schema)); **P2 is next.** The gateway announcement
+[Status](#phase-p1--protocol-wire-types-keyslot-and-sqldelight-schema)); **P2 done 2026-12-19** (fold, commit, read
+views; see its [Status](#phase-p2--global-fold-identity-projection-and-read-views)); **P3 is next.** The gateway
+announcement
 was generalized on 2026-12-18 into `SetDeviceServices`, one global event that lists everything a device offers the
 network (Settled Decision 3). Item 1 of [`plan.md`](plan.md).
 
@@ -169,7 +171,8 @@ Session-start prompt (paste with `N` filled in, e.g. `P0`..`P9`):
   — done 2026-12-18, see [Spike Findings](#spike-findings-p0-2026-12-18)
 - [x] **P1** — Protocol wire types (`SetDeviceServices`, `SetPushTarget`, `PushWake`), `KeySlot`, SQLDelight schema & migration
   — done 2026-12-19, see its Status
-- [ ] **P2** — Global fold, identity projection, `DeviceDirectory` & `IdentityReader` views
+- [x] **P2** — Global fold, identity projection, `DeviceDirectory` & `IdentityReader` views
+  — done 2026-12-19, see its Status
 - [ ] **P3** — Core HTTP push clients (`FcmClient` HTTP v1 + `WebPushClient` RFC 8291/VAPID)
 - [ ] **P4** — Router push engine (`PushWakeDispatcher` + `PushGatewayService` + `SystemInboundHandler` hook)
 - [ ] **P5** — Runtime API (`PushService`), `OrchestratorRuntime` wiring & headless relay CLI/config bootstrap
@@ -426,6 +429,72 @@ and `PublicApiSurfaceTest` green.
 ---
 
 ### Phase P2 — Global fold, identity projection, and read views
+
+**Status: done 2026-12-19.** What landed, and where it differs from the plan below:
+
+- **Fold** (`GlobalFold.kt`). `FoldDevice` gains `servicesNodeId` and `pushTargetNodeId`: the last valid
+  `SetDeviceServices` and `SetPushTarget` in canonical order, tracked apart.
+  - Both have `SetSignedPreKey`'s rules without its signature over a key. The author device is the subject and must
+    be ACTIVE in shadow state, and the ban cut voids them first (after the ban, or backdated outside its ancestry).
+  - A banned device, or a device of a removed account, leaves the fold output, so it has neither.
+  - An unknown author stays PENDING, like any node.
+- **Decided here: an unknown target kind wins.** A `SetPushTarget` carrying `PushTarget.Unknown` is VERIFIED (never
+  UNSUPPORTED, so nothing after it waits) and becomes the device's latest. It is committed as no target. The device
+  moved to a target this version cannot use, and keeping its older token would wake a registration it replaced.
+- **Commit** (`GlobalEventProjector.kt`).
+  - `IdentityWriter.setDeviceServices` writes known kinds only; the first fold after an upgrade commits the rest.
+    `IdentityWriter.setDevicePushTarget` deletes the row when the target is null.
+  - Both are written when the defining node moves, and always for a device that was absent from the last commit, so
+    the boot fold rewrites them all.
+  - `tombstoneDevice` deletes both in its own transaction: a banned device offers nothing and is never woken.
+  - The commit emits `IdentityStateChange.DeviceServicesChanged` and `PushTargetChanged(deviceId)`, a ban included;
+    the boot baseline stays silent.
+  - The plan's "existing projector transaction" does not exist: every commit write, these included, is its own
+    transaction.
+- **Publish helpers.** `publishSetDeviceServices(services)` and `publishSetPushTarget(target)`, the latter with null
+  to clear. Both refuse an `Unknown` entry or target before appending anything. Nothing calls them yet (P5).
+- **Read views.**
+  - `DeviceDirectory.getPushTarget` and `getPushGateway`; `IdentityReader.getActiveDeviceServices` and
+    `getPushTarget`.
+  - The orchestrator's read is `getPushTarget`, not the plan's `getPushTargetForDevice`. One store implements both
+    views, and reads they share keep one name (`getDeviceStatus`, `getAccountIdForDevice`).
+  - `selectActiveDeviceServices` gained an `ORDER BY`, so each device's list comes in kind order. No schema change,
+    so no migration.
+- **Docs.**
+  - `docs/global events.md` §7 gains "Device services and push targets follow the fold", and its `stateChanges`
+    list gains the new changes.
+  - Its merge rule, and `.maister/docs/standards/backend/events.md`, no longer list a local-only `push_token`. No
+    such column ever existed, and the push target is chain-derived.
+- **Tests.**
+  - `GlobalFoldDeviceServicesTest` (11) and `GlobalFoldPushTargetTest` (10):
+    - the latest event wins, and a concurrent pair resolves by canonical order (swapping the order swaps the
+      winner);
+    - withdrawal and clearing;
+    - an unknown target kind is VERIFIED without holding back later events;
+    - services and target are tracked apart, and an SPK rotation keeps the services node;
+    - an unknown author stays PENDING;
+    - events of a banned device, after the ban or backdated, and account removal.
+  - `DefaultGlobalEventProjectorTest` (+11):
+    - commits and change events;
+    - an empty list and an unknown-only list both withdraw the gateway;
+    - an unknown kind beside a gateway commits only the gateway;
+    - an unknown target kind leaves no target;
+    - publish refuses unknown kinds and appends nothing;
+    - a ban clears both and emits both changes;
+    - a reboot commits them silently.
+  - `DefaultIdentityStoreDeviceServicesJvmTest` (13) covers the SQL store: round trips, replace, withdraw, refusals,
+    a device without a row, banned devices left out, and the tombstone.
+  - The doubles that implement `DeviceDirectory` read no push target, and the `GlobalEventProjector` doubles follow
+    each one's style. `InMemoryIdentityStore` models the tables. The dynamics fuzzer ran unchanged.
+- **Verification** (2026-12-19, gate run on the phone, `docs/mobile/plan.md` ground rules):
+  - Passed: `core:jvmTest` 2795/2795, `core:testAndroidHostTest` 2213/2213 and `composeApp:testAndroidHostTest`
+    584/584. `ArchitectureTest`, `PublicApiSurfaceTest`, `GuiApiBoundaryTest`, `checkComposeStringValues` and
+    `androidApp` lint also passed.
+  - Not passing there, as in P1 and for the same reasons:
+    - `composeApp:jvmTest`: the same 85 of 884 fail, from AWT having no display. P2 changes nothing in
+      `composeApp`.
+    - `:core:verifyCommonMainYapYapDatabaseMigration` cannot load SQLite there. P2 changes no schema.
+  - Both are still to run on a desktop or CI.
 
 **Goal.** Fold `SetDeviceServices` and `SetPushTarget` deterministically in the global control plane, commit them in
 `IdentityStore`, and expose read-only views to routing and orchestrator.

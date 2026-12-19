@@ -53,11 +53,13 @@ import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.TransferId
 import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.protocol.envelopes.FileManifest
 import org.yapyap.protocol.envelopes.FileRequest
 import org.yapyap.protocol.envelopes.FileSeal
 import org.yapyap.protocol.envelopes.MessagePayload
 import org.yapyap.protocol.envelopes.PacketNackReason
+import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.protocol.envelopes.SignalHeader
 import org.yapyap.protocol.envelopes.SyncPayload
 import org.yapyap.protocol.envelopes.SystemPayload
@@ -952,6 +954,8 @@ internal class FakeIdentityResolverForRouter(
 
 
     override suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint? = resolveTorEndpointForDevice(deviceId)
+    override suspend fun getPushTarget(deviceId: PeerId): PushTarget? = null
+    override suspend fun getPushGateway(deviceId: PeerId): DeviceService.PushGateway? = null
 }
 
 @OptIn(InternalCoroutinesApi::class)
@@ -1241,6 +1245,8 @@ internal class E2eeIdentityResolverForRouter(
 
 
     override suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint? = resolveTorEndpointForDevice(deviceId)
+    override suspend fun getPushTarget(deviceId: PeerId): PushTarget? = null
+    override suspend fun getPushGateway(deviceId: PeerId): DeviceService.PushGateway? = null
 }
 
 internal data class E2eeRouterTestStack(

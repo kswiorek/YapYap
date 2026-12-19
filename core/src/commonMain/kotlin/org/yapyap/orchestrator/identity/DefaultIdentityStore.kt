@@ -18,6 +18,10 @@ import org.yapyap.protocol.DeviceType
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
+import org.yapyap.protocol.envelopes.DeviceService
+import org.yapyap.protocol.envelopes.DeviceServiceKind
+import org.yapyap.protocol.envelopes.PushTarget
+import org.yapyap.protocol.envelopes.PushTargetKind
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.SignedPreKey
@@ -220,6 +224,8 @@ internal class DefaultIdentityStore(
                     status = IdentityStatus.BANNED,
                     provisional = false,
                 )
+                queries.deleteDeviceServicesForDevice(deviceId)
+                queries.deleteDevicePushTarget(deviceId)
             }
             AppLog.info(
                 component = LogComponent.DATABASE,
@@ -578,6 +584,118 @@ internal class DefaultIdentityStore(
             }
         }
     }
+
+    override suspend fun setDeviceServices(deviceId: PeerId, services: List<DeviceService>) {
+        require(services.none { it is DeviceService.Unknown }) {
+            "a device service of an unknown kind is not committed"
+        }
+        withContext(dbDispatcher) {
+            val queries = database.identityQueries
+            val written = database.transactionWithResult {
+                val known = queries.selectDeviceStatusById(deviceId).executeAsOneOrNull() != null
+                if (!known) return@transactionWithResult false
+                queries.deleteDeviceServicesForDevice(deviceId)
+                for (service in services) {
+                    queries.putDeviceService(
+                        device_id = deviceId,
+                        kind = service.kindWire.toLong(),
+                        body = service.encodeBody(),
+                    )
+                }
+                true
+            }
+            if (written) {
+                AppLog.info(
+                    component = LogComponent.DATABASE,
+                    event = LogEvent.IDENTITY_DEVICE_RECORD_CREATED,
+                    message = "Committed the services a device offers",
+                    fields = mapOf("deviceId" to deviceId, "services" to services.size),
+                )
+            }
+        }
+    }
+
+    override suspend fun setDevicePushTarget(deviceId: PeerId, target: PushTarget?) {
+        withContext(dbDispatcher) {
+            val queries = database.identityQueries
+            val written = database.transactionWithResult {
+                val known = queries.selectDeviceStatusById(deviceId).executeAsOneOrNull() != null
+                if (!known) return@transactionWithResult false
+                when (target) {
+                    null -> queries.deleteDevicePushTarget(deviceId)
+                    is PushTarget.Fcm -> queries.putDevicePushTarget(
+                        device_id = deviceId,
+                        target_kind = target.kindWire.toLong(),
+                        gateway_device_id = target.gatewayDeviceId,
+                        token_or_endpoint = target.token,
+                        p256dh_pub_key = null,
+                        auth_secret = null,
+                    )
+
+                    is PushTarget.UnifiedPush -> queries.putDevicePushTarget(
+                        device_id = deviceId,
+                        target_kind = target.kindWire.toLong(),
+                        gateway_device_id = target.gatewayDeviceId,
+                        token_or_endpoint = target.endpointUrl,
+                        p256dh_pub_key = target.p256dhPublicKey,
+                        auth_secret = target.authSecret,
+                    )
+
+                    is PushTarget.Unknown ->
+                        throw IllegalArgumentException("a push target of an unknown kind is not committed")
+                }
+                true
+            }
+            if (written) {
+                AppLog.info(
+                    component = LogComponent.DATABASE,
+                    event = LogEvent.IDENTITY_DEVICE_RECORD_CREATED,
+                    message = "Committed a device's push target",
+                    // The kind only: a token or endpoint lets its holder push to the device.
+                    fields = mapOf("deviceId" to deviceId, "targetKind" to target?.kindWire),
+                )
+            }
+        }
+    }
+
+    override suspend fun getActiveDeviceServices(): Map<PeerId, List<DeviceService>> =
+        withContext(dbDispatcher) {
+            database.identityQueries
+                .selectActiveDeviceServices { deviceId, kind, body ->
+                    deviceId to DeviceService.decode(kind.toByte(), body)
+                }
+                .executeAsList()
+                .groupBy({ it.first }, { it.second })
+        }
+
+    override suspend fun getPushGateway(deviceId: PeerId): DeviceService.PushGateway? =
+        withContext(dbDispatcher) {
+            database.identityQueries.selectDeviceServicesForDevice(deviceId).executeAsList()
+                .firstOrNull { it.kind == DeviceServiceKind.PUSH_GATEWAY.wireValue.toLong() }
+                ?.let { DeviceService.PushGateway.decodeBody(it.body) }
+        }
+
+    override suspend fun getPushTarget(deviceId: PeerId): PushTarget? =
+        withContext(dbDispatcher) {
+            val queries = database.identityQueries
+            queries.selectDevicePushTarget(deviceId) { _, kind, gateway, tokenOrEndpoint, p256dh, auth ->
+                when (PushTargetKind.fromWireValue(kind.toByte())) {
+                    PushTargetKind.FCM -> PushTarget.Fcm(
+                        gatewayDeviceId = requireNotNull(gateway) { "stored FCM push target without a gateway" },
+                        token = tokenOrEndpoint,
+                    )
+
+                    PushTargetKind.UNIFIED_PUSH -> PushTarget.UnifiedPush(
+                        endpointUrl = tokenOrEndpoint,
+                        p256dhPublicKey = requireNotNull(p256dh) { "stored UnifiedPush target without p256dh" },
+                        authSecret = requireNotNull(auth) { "stored UnifiedPush target without auth" },
+                        gatewayDeviceId = gateway,
+                    )
+
+                    null -> error("stored push target of unknown kind $kind")
+                }
+            }.executeAsOneOrNull()
+        }
 
     override suspend fun getAllDeviceIds(): List<PeerId> =
         withContext(dbDispatcher) {

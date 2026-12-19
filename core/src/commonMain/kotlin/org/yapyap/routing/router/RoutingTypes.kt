@@ -12,7 +12,9 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.BootstrapPayload
+import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.protocol.envelopes.PacketNackReason
+import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.protocol.envelopes.UnsignedEnvelope
 import org.yapyap.routing.link.PeerLinks
@@ -251,6 +253,12 @@ internal interface DeviceDirectory {
 
     /** The endpoint the device declared (chain AddDevice or intro), or null when the device is unknown. */
     suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint?
+
+    /** The device's push target from the chain, or null when it has none this version can use. */
+    suspend fun getPushTarget(deviceId: PeerId): PushTarget?
+
+    /** The push gateway the device offers on the chain, or null when it offers none. */
+    suspend fun getPushGateway(deviceId: PeerId): DeviceService.PushGateway?
 
     /**
      * Relay admission (docs/envelope-redesign.md §3.2): a device we know, whose own status and whose

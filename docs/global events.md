@@ -473,7 +473,8 @@ RbacProjector(
 
 - `stateChanges: Flow<RbacStateChange>` — emits `DeviceAdded`, `DeviceRemoved`, `AccountAdded`,
   `AccountRemoved`, `AdminGranted`, `AdminRevoked`, `OwnerTransferred` (owner handover: the
-  successor also emits `AdminGranted`; the genesis commit from an empty baseline is silent).
+  successor also emits `AdminGranted`; the genesis commit from an empty baseline is silent),
+  `AccountMetadataChanged`, `DeviceServicesChanged` and `PushTargetChanged`.
   Consumers: banned-source check, sprint 4d socket
   firewall, UI, and (once wired) the pending-reverify trigger. (Crypto forgets banned peers by a
   maintenance sweep over `devices.status`, not through this flow — [`e2ee.md`](e2ee.md#bans-and-keys).)
@@ -499,9 +500,24 @@ RbacProjector(
     - **Hot media:** after the commit the publisher pushes the `avatar` and `bg` refs to the other ACTIVE GLOBAL member
       accounts; receivers pull them on `AccountMetadataChanged` (and at boot), only when the declared size is within the
       small-file cap and the MIME type is an image. Mechanics: [`spaces/spaces.md`](spaces/spaces.md) Module A.
+- **Device services and push targets follow the fold** ([`mobile/push-notifications.md`](mobile/push-notifications.md)).
+  `SetDeviceServices` and `SetPushTarget` have the rules of `SetSignedPreKey`, without a signature over a key: the
+  author device is the subject, and an event is valid iff that device is ACTIVE and no ban seal voids it at that
+  position. The two are tracked apart. For each, the last valid one in canonical order wins:
+    - `SetDeviceServices` replaces the device's whole list. An entry left out is withdrawn, and an empty list withdraws
+      everything. Entries of a kind this version does not know are not committed; the fold replays every node, so the
+      first fold after an upgrade commits them.
+    - `SetPushTarget` sets the device's push target, and one without a target clears it. A target of a kind this
+      version does not know wins like any other, and is committed as no target (the device has moved to a target this
+      version cannot use). Either way the event stays VERIFIED, so nothing after it waits on it.
+    - **Commit:** `device_services` (one row per entry, its wire body) and `device_push_targets`, rewritten when the
+      defining node moves, through `IdentityWriter.setDeviceServices` / `setDevicePushTarget`. A ban's tombstone
+      deletes both, so a banned device offers nothing and is never woken. The commit emits `DeviceServicesChanged` /
+      `PushTargetChanged(deviceId)`, a ban included. Routing reads them through `DeviceDirectory` (`getPushTarget`,
+      `getPushGateway`), the orchestrator through `IdentityReader` (`getActiveDeviceServices`, `getPushTarget`).
 - **Commit is a merge, never a blind swap.** Preserve local-only fields:
-  `is_local_account` / `is_local_device`, `reliability_score`, `last_seen_timestamp`, `push_token`,
-  and the `signed_prekeys` table. Chain-derived fields: account pub key,
+  `is_local_account` / `is_local_device`, `reliability_score`, `last_seen_timestamp`,
+  and the `signed_prekeys` table (a device's push target is chain-derived: `SetPushTarget`, above). Chain-derived fields: account pub key,
   `role` (`AccountRole`: MEMBER / ADMIN / OWNER — owner implies admin), status, display name; device keys, account
   binding, device_type, status — and the
   onion endpoint only for fresh/provisional rows (a live-updated onion on a confirmed row is

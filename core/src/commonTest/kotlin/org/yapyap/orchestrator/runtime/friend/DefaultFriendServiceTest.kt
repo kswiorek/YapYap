@@ -29,9 +29,11 @@ import org.yapyap.protocol.RoomMemberStatus
 import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.protocol.envelopes.Invite
 import org.yapyap.protocol.envelopes.MediaEntry
 import org.yapyap.protocol.envelopes.MetadataEntry
+import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.protocol.envelopes.RecoveryRequest
 import org.yapyap.protocol.envelopes.RelationValue
 import org.yapyap.protocol.envelopes.RoomEventPayload
@@ -729,6 +731,8 @@ private class NoopGlobalEventProjector(
 
     override suspend fun publishRemoveDevice(targetDeviceId: PeerId) = error(UNUSED)
     override suspend fun publishSetSignedPreKey(spk: SignedPreKey) = error(UNUSED)
+    override suspend fun publishSetDeviceServices(services: List<DeviceService>) = error(UNUSED)
+    override suspend fun publishSetPushTarget(target: PushTarget?) = error(UNUSED)
     override suspend fun publishUpdateAccountMetadata(
         entries: List<MetadataEntry>,
         media: List<MediaEntry>,

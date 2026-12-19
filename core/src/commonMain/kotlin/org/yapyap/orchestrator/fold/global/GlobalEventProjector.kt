@@ -44,11 +44,13 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.RoomMemberRole
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.DagPayload
+import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.protocol.envelopes.GlobalEventPayload
 import org.yapyap.protocol.envelopes.Invite
 import org.yapyap.protocol.envelopes.MediaEntry
 import org.yapyap.protocol.envelopes.MetadataBounds
 import org.yapyap.protocol.envelopes.MetadataEntry
+import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.protocol.envelopes.RecoveryRequest
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
@@ -75,6 +77,12 @@ internal sealed interface IdentityStateChange {
 
     /** The account's committed metadata node changed (its profile text or media may differ now). */
     data class AccountMetadataChanged(val accountId: AccountId) : IdentityStateChange
+
+    /** The services the device offers changed: a new list, or none once it withdrew them or was banned. */
+    data class DeviceServicesChanged(val deviceId: PeerId) : IdentityStateChange
+
+    /** The device's push target changed: a new one, or none once it cleared it or was banned. */
+    data class PushTargetChanged(val deviceId: PeerId) : IdentityStateChange
 }
 
 /**
@@ -156,6 +164,18 @@ internal interface GlobalEventProjector {
      * other active global members. The pull leg covers a push that fails.
      */
     suspend fun publishUpdateAccountMetadata(entries: List<MetadataEntry>, media: List<MediaEntry>)
+
+    /**
+     * Whole-replaces the services this device offers: appends `SetDeviceServices`; the fold commits it. An empty
+     * list withdraws them all. A [DeviceService.Unknown] is refused: a device publishes only kinds it knows.
+     */
+    suspend fun publishSetDeviceServices(services: List<DeviceService>)
+
+    /**
+     * Publishes this device's push target, or clears it with null: appends `SetPushTarget`; the fold commits it. A
+     * [PushTarget.Unknown] is refused.
+     */
+    suspend fun publishSetPushTarget(target: PushTarget?)
 
     /**
      * Provisional GLOBAL membership for an account the chain has not committed yet: the
@@ -393,6 +413,16 @@ internal class DefaultGlobalEventProjector(
     override suspend fun publishUpdateAccountMetadata(entries: List<MetadataEntry>, media: List<MediaEntry>) {
         publish(listOf(GlobalEventPayload.UpdateAccountMetadata(entries, media)))
         mediaPush.pushHot(RoomId.GLOBAL, media)
+    }
+
+    override suspend fun publishSetDeviceServices(services: List<DeviceService>) {
+        require(services.none { it is DeviceService.Unknown }) { "a device publishes only service kinds it knows" }
+        publish(listOf(GlobalEventPayload.SetDeviceServices(services)))
+    }
+
+    override suspend fun publishSetPushTarget(target: PushTarget?) {
+        require(target !is PushTarget.Unknown) { "a device publishes only push target kinds it knows" }
+        publish(listOf(GlobalEventPayload.SetPushTarget(target)))
     }
 
     override suspend fun activeDevicesAddedBy(authorDeviceId: PeerId): List<PeerId> =
@@ -662,6 +692,28 @@ internal class DefaultGlobalEventProjector(
         }
     }
 
+    /**
+     * The services the device offers at commit: the list [FoldDevice.servicesNodeId] names, without the kinds this
+     * version does not know (the first fold after an upgrade commits those), or none without a services node.
+     */
+    private fun committedServices(dev: FoldDevice, nodes: Map<MessageId, FoldNode>): List<DeviceService> {
+        val nodeId = dev.servicesNodeId ?: return emptyList()
+        val event = nodes[nodeId]?.event as? GlobalEventPayload.SetDeviceServices
+            ?: error("fold invariant violated: device ${dev.deviceId} services node is not a SetDeviceServices")
+        return event.services.filter { it !is DeviceService.Unknown }
+    }
+
+    /**
+     * The device's push target at commit: the one [FoldDevice.pushTargetNodeId] names, or none when that event
+     * cleared it, when it is of a kind this version does not know, or without a push target node.
+     */
+    private fun committedPushTarget(dev: FoldDevice, nodes: Map<MessageId, FoldNode>): PushTarget? {
+        val nodeId = dev.pushTargetNodeId ?: return null
+        val event = nodes[nodeId]?.event as? GlobalEventPayload.SetPushTarget
+            ?: error("fold invariant violated: device ${dev.deviceId} push target node is not a SetPushTarget")
+        return event.target.takeUnless { it is PushTarget.Unknown }
+    }
+
     /** What one account commits from its defining and metadata nodes. */
     private class AccountMaterial(
         val displayName: String,
@@ -744,11 +796,21 @@ internal class DefaultGlobalEventProjector(
                 status = IdentityStatus.ACTIVE,
             )
             currentSignedPreKey(dev, nodes)?.let { identityWriter.setDeviceSignedPreKey(it) }
+            // Rewritten only when the defining node moved; a device absent from the last commit is always written,
+            // so rows left from before a gap never outlive it.
+            val before = lastCommit?.devices?.get(dev.deviceId)
+            if (before == null || before.servicesNodeId != dev.servicesNodeId) {
+                identityWriter.setDeviceServices(dev.deviceId, committedServices(dev, nodes))
+            }
+            if (before == null || before.pushTargetNodeId != dev.pushTargetNodeId) {
+                identityWriter.setDevicePushTarget(dev.deviceId, committedPushTarget(dev, nodes))
+            }
         }
         for (accountId in result.tombstonedAccounts) {
             identityWriter.tombstoneAccount(accountId)
             roomRepository.removeMember(RoomId.GLOBAL, accountId)
         }
+        // The tombstone deletes the device's services and push target too.
         for (deviceId in result.tombstonedDevices) {
             identityWriter.tombstoneDevice(deviceId)
         }
@@ -800,13 +862,22 @@ internal class DefaultGlobalEventProjector(
             }
         }
         for ((deviceId, dev) in output.devices) {
-            if (deviceId !in baseline.devices) {
+            val before = baseline.devices[deviceId]
+            if (before == null) {
                 changes.add(IdentityStateChange.DeviceAdded(dev.accountId, deviceId))
             }
+            if (dev.servicesNodeId != before?.servicesNodeId) {
+                changes.add(IdentityStateChange.DeviceServicesChanged(deviceId))
+            }
+            if (dev.pushTargetNodeId != before?.pushTargetNodeId) {
+                changes.add(IdentityStateChange.PushTargetChanged(deviceId))
+            }
         }
-        for (deviceId in baseline.devices.keys) {
+        for ((deviceId, before) in baseline.devices) {
             if (deviceId !in output.devices && deviceId in result.tombstonedDevices) {
                 changes.add(IdentityStateChange.DeviceRemoved(deviceId))
+                if (before.servicesNodeId != null) changes.add(IdentityStateChange.DeviceServicesChanged(deviceId))
+                if (before.pushTargetNodeId != null) changes.add(IdentityStateChange.PushTargetChanged(deviceId))
             }
         }
         lastCommit = output

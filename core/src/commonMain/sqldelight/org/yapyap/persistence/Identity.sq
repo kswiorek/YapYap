@@ -284,7 +284,8 @@ selectActiveDeviceServices:
 SELECT device_services.device_id, device_services.kind, device_services.body
 FROM device_services
 JOIN devices ON devices.device_id = device_services.device_id
-WHERE devices.status != 'BANNED';
+WHERE devices.status != 'BANNED'
+ORDER BY device_services.device_id, device_services.kind;
 
 putDevicePushTarget:
 INSERT OR REPLACE INTO device_push_targets (
