@@ -49,6 +49,7 @@ import org.yapyap.routing.router.TypingIndicatorEvent
 import org.yapyap.routing.router.testRoutingContext
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.NoopMessageCarrier
+import org.yapyap.testfixtures.RecordingPushWakeDispatcher
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.transport.tor.RecordingTorTransport
 import org.yapyap.transport.webrtc.RecordingWebRtcTransport
@@ -190,9 +191,13 @@ internal class RecordingSyncRouter {
             reopened += syncId to account
         }
 
-        override suspend fun sendMessage(target: AccountId, payload: DagPayload): AccountPushReport {
+        override suspend fun sendMessage(
+            target: AccountId,
+            payload: DagPayload,
+            wakeOnOffline: Boolean,
+        ): AccountPushReport {
             sent += target to payload
-            return super.sendMessage(target, payload)
+            return super.sendMessage(target, payload, wakeOnOffline)
         }
     }
 }
@@ -226,6 +231,7 @@ internal class SyncRoutingStack(
     val systemSender: SystemSender,
     val torLinkKeeper: LinkKeeper,
     val webRtcLinkKeeper: LinkKeeper,
+    val pushWakes: RecordingPushWakeDispatcher,
 )
 
 internal fun buildSyncRoutingStack(
@@ -278,10 +284,12 @@ internal fun buildSyncRoutingStack(
         linkKeeper = torLinkKeeper,
         relaySelection = NoRelaySelection,
     )
+    val pushWakes = RecordingPushWakeDispatcher()
     val outboundMessenger = OutboundMessenger(
         ctx,
         outboxProcessor = outboxProcessor,
         webRtcLinks = webRtcLinkKeeper,
+        pushWakes = pushWakes,
     )
     val dedup = InMemoryPacketDeduplicator()
     val systemSender = SystemSender(ctx, policy, dispatcher, dedup)
@@ -296,5 +304,6 @@ internal fun buildSyncRoutingStack(
         systemSender = systemSender,
         torLinkKeeper = torLinkKeeper,
         webRtcLinkKeeper = webRtcLinkKeeper,
+        pushWakes = pushWakes,
     )
 }

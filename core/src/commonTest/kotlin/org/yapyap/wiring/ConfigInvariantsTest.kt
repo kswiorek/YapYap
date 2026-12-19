@@ -26,6 +26,22 @@ class ConfigInvariantsTest {
     }
 
     @Test
+    fun callPushWakeTtl_longerThanTheRingWindow_isReported() {
+        val config = defaults.copy(
+            router = defaults.router.copy(pushWakeCallTtl = defaults.orchestrator.callRingWindow + 1.seconds),
+        )
+        assertBreaksOne(config, "Call push wake TTL")
+    }
+
+    @Test
+    fun callPushWakeTtl_equalToTheRingWindow_holds() {
+        val config = defaults.copy(
+            router = defaults.router.copy(pushWakeCallTtl = defaults.orchestrator.callRingWindow),
+        )
+        assertEquals(emptyList(), ConfigInvariants.violations(config))
+    }
+
+    @Test
     fun transferTtl_mustBeShorterThanSupersededSessionRetention() {
         val config =
             defaults.copy(crypto = defaults.crypto.copy(supersededSessionRetention = defaults.router.fileTransferTtl))

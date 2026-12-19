@@ -82,6 +82,9 @@ import org.yapyap.routing.store.PacketOutbox
 import org.yapyap.routing.store.RelayBackup
 import org.yapyap.routing.store.RetryClass
 import org.yapyap.testfixtures.FakeClock
+import org.yapyap.testfixtures.FakePushGatewayCredentials
+import org.yapyap.testfixtures.RecordingFcmClient
+import org.yapyap.testfixtures.RecordingWebPushClient
 import org.yapyap.transport.tor.RecordingTorTransport
 import org.yapyap.transport.tor.transport.TorTransport
 import org.yapyap.transport.webrtc.RecordingWebRtcTransport
@@ -385,6 +388,9 @@ internal fun jvmRouterUnderTest(
     fileTransferStore = DefaultFileTransferStore(db),
     fileIncomingStore = DefaultFileIncomingStore(db),
     filePullAttemptStore = DefaultFilePullAttemptStore(db),
+    fcm = RecordingFcmClient(),
+    webPush = RecordingWebPushClient(),
+    pushGatewayCredentials = FakePushGatewayCredentials(),
 )
 
 internal fun jvmAvailabilityRegistry(

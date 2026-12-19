@@ -292,7 +292,11 @@ private class TestIdentities : LocalIdentity, LocalKeys, PeerKeys, DeviceDirecto
 private class RecordingProjectorRouter : NoopMessageCarrier() {
     val sent = mutableListOf<Pair<AccountId, DagPayload>>()
 
-    override suspend fun sendMessage(target: AccountId, payload: DagPayload): AccountPushReport {
+    override suspend fun sendMessage(
+        target: AccountId,
+        payload: DagPayload,
+        wakeOnOffline: Boolean,
+    ): AccountPushReport {
         sent.add(target to payload)
         return AccountPushReport(devicesTotal = 0, devicesQueued = 0, devicesDeferred = 0, devicesFailed = 0)
     }

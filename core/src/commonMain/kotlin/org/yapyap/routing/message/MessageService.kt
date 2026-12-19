@@ -22,6 +22,7 @@ import org.yapyap.routing.message.port.SyncPayloadProvider
 import org.yapyap.routing.outbound.OutboxProcessor
 import org.yapyap.routing.outbound.SystemSender
 import org.yapyap.routing.policy.SyncPeerPolicy
+import org.yapyap.routing.push.PushWakeDispatcher
 import org.yapyap.routing.router.AccountPushReport
 import org.yapyap.routing.router.InboundHandleResult
 import org.yapyap.routing.router.MessageAck
@@ -61,6 +62,7 @@ internal class MessageService(
     torLinkKeeper: LinkKeeper,
     webRtcLinkKeeper: LinkKeeper,
     override val frontiers: Flow<PingFrontiers>,
+    pushWakes: PushWakeDispatcher,
 ) : MessageCarrier, MessageInbound, OutcomeConsumer {
 
     override val outcomeTags: Set<OutboxTag.Kind> = setOf(OutboxTag.Kind.MESSAGE, OutboxTag.Kind.SYNC)
@@ -71,7 +73,7 @@ internal class MessageService(
 
     private val outcomes = OutcomeMailbox()
 
-    private val outboundMessenger = OutboundMessenger(ctx, outboxProcessor, webRtcLinkKeeper)
+    private val outboundMessenger = OutboundMessenger(ctx, outboxProcessor, webRtcLinkKeeper, pushWakes)
     private val typingDispatcher = TypingIndicatorDispatcher(ctx, systemSender, webRtcLinkKeeper)
     private val pullProcessor = MessagePullProcessor(
         ctx = ctx,
@@ -90,9 +92,9 @@ internal class MessageService(
     override val deliveries: Flow<MessageAck> = deliveryFlow.asSharedFlow()
     override val typingIndicators: Flow<TypingIndicatorEvent> = typingIndicatorFlow.asSharedFlow()
 
-    override suspend fun sendMessage(target: AccountId, payload: DagPayload): AccountPushReport {
+    override suspend fun sendMessage(target: AccountId, payload: DagPayload, wakeOnOffline: Boolean): AccountPushReport {
         lifecycle.requireStarted("sending messages")
-        return outboundMessenger.sendMessage(target, payload)
+        return outboundMessenger.sendMessage(target, payload, wakeOnOffline)
     }
 
     override suspend fun sendSpaceOffer(target: AccountId, offer: SpaceOfferPayload.Offer): AccountPushReport {

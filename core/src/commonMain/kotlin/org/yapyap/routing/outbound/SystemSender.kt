@@ -159,6 +159,17 @@ internal class SystemSender(
         )
     }
 
+    /**
+     * Asks the push gateway [gateway] to wake [payload]'s target. Like a ping, it takes the preferred open link and
+     * otherwise has Tor dial a stream on demand: a wake that waited for a link would be late.
+     */
+    suspend fun sendPushWake(
+        gateway: PeerId,
+        payload: SystemPayload.PushWake,
+    ) {
+        sendSystemEnvelope(payload, gateway, transportFor(gateway))
+    }
+
     suspend fun sendPing(
         target: PeerId,
         payload: SystemPayload.Ping,

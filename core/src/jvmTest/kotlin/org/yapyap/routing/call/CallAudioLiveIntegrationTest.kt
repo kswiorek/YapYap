@@ -79,10 +79,13 @@ import org.yapyap.routing.router.RoutingContext
 import org.yapyap.routing.router.TrackingPacketOutbox
 import org.yapyap.routing.router.testTorPeers
 import org.yapyap.testfixtures.FakeLocalIdentity
+import org.yapyap.testfixtures.FakePushGatewayCredentials
 import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.FakeSpaceRepository
 import org.yapyap.testfixtures.NoopRoomEventProjector
 import org.yapyap.testfixtures.PrintingAppLogger
+import org.yapyap.testfixtures.RecordingFcmClient
+import org.yapyap.testfixtures.RecordingWebPushClient
 import org.yapyap.transport.tor.backend.KmpTorBackend
 import org.yapyap.transport.tor.backend.TorBackendConfig
 import org.yapyap.transport.tor.transport.DefaultTorTransport
@@ -656,6 +659,9 @@ class CallAudioLiveIntegrationTest {
             fileTransferStore = InMemoryFileTransferStore(),
             fileIncomingStore = InMemoryFileIncomingStore(),
             filePullAttemptStore = InMemoryFilePullAttemptStore(),
+            fcm = RecordingFcmClient(),
+            webPush = RecordingWebPushClient(),
+            pushGatewayCredentials = FakePushGatewayCredentials(),
         )
     }
 

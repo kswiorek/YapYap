@@ -188,6 +188,17 @@ class DefaultMessagingServiceTest {
     }
 
     @Test
+    fun sendTextMessage_wakesOtherMembersButNotOurOwnDevices() = runTest(UnconfinedTestDispatcher()) {
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+
+        service.sendMessage(roomId, Message("wake up"))
+
+        assertEquals(listOf(remoteAccount), router.wakeTargets)
+    }
+
+    @Test
     fun sendTextMessage_appendsToDag_andFansOutToAllMembers() = runTest(UnconfinedTestDispatcher()) {
         val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
         val service = newService(pipeline)
@@ -2561,6 +2572,19 @@ class DefaultMessagingServiceTest {
     }
 
     @Test
+    fun react_member_wakesNobody() = runTest(UnconfinedTestDispatcher()) {
+        val target = seedText(remoteAccount, "hi", tick = 1L)
+        val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
+        val service = newService(pipeline)
+        startStack(this, pipeline, service)
+
+        service.react(roomId, target.messageId, "+1", add = true)
+
+        assertEquals(setOf(localAccount, remoteAccount), router.sentTargets.toSet())
+        assertTrue(router.wakeTargets.isEmpty())
+    }
+
+    @Test
     fun react_removedMember_isRefusedNotMember() = runTest(UnconfinedTestDispatcher()) {
         roomMembershipRepo.removeMember(roomId, localAccount)
         val pipeline = DefaultInboundMessagePipeline(router.messages, dagEngine)
@@ -2886,14 +2910,22 @@ private class RecordingRouter {
     /** Runs on every text fan-out send, so a test can record the send's place in the sequence. */
     var onSendMessage: ((AccountId) -> Unit)? = null
 
+    /** The targets of the sends that asked the router to wake offline devices, in order. */
+    val wakeTargets = mutableListOf<AccountId>()
+
     val messages: MessageCarrier = object : NoopMessageCarrier() {
         override val incomingMessages: Flow<DagPayload> = _incomingMessages.asSharedFlow()
         override val typingIndicators: Flow<TypingIndicatorEvent> = _typingIndicators.asSharedFlow()
 
-        override suspend fun sendMessage(target: AccountId, payload: DagPayload): AccountPushReport {
+        override suspend fun sendMessage(
+            target: AccountId,
+            payload: DagPayload,
+            wakeOnOffline: Boolean,
+        ): AccountPushReport {
             onSendMessage?.invoke(target)
             sentTargets.add(target)
-            return super.sendMessage(target, payload)
+            if (wakeOnOffline) wakeTargets.add(target)
+            return super.sendMessage(target, payload, wakeOnOffline)
         }
 
         override suspend fun sendTypingIndicator(targets: Collection<AccountId>, roomId: RoomId, interval: Duration) {

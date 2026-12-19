@@ -63,7 +63,8 @@ Lower layers declare ports that upper layers implement (`DeviceDirectory`, `Sync
 - **Purpose**: device-level delivery. Router = lifecycle + 4 carriers (messages, bootstrap, presence, files);
   `OutboxProcessor` retries until ACK; relay store-and-forward with uptime-based peer selection; pings advertise
   self-reported reliability and DAG frontiers; `PeerAvailabilityRegistry` tracks uptime; `sync/` handles sync
-  request/retry/payload
+  request/retry/payload; `push/` wakes offline devices by push (`PushWakeDispatcher`) and, on a gateway node,
+  forwards wakes to FCM or WebPush (`PushGatewayService`)
 - **Key files**: `Router.kt`, `outbound/`, `inbound/`, `sync/`, `DefaultRouter.kt`
 
 ### Transports (`org.yapyap.transport.*`)
@@ -72,7 +73,7 @@ Lower layers declare ports that upper layers implement (`DeviceDirectory`, `Sync
 - **Purpose**: `SessionTransport<K>` implementations — Tor (long-lived streams via kmp-tor) and WebRTC (data channels
   via the Ktor WebRTC client, signaling over Tor). Beside them, the push senders (`transport/push`: `FcmClient` for
   FCM HTTP v1, `WebPushClient` for WebPush with RFC 8291 encryption and VAPID), which post one wake per call over
-  Ktor's HTTP client; the router's push engine uses them from push phase P4
+  Ktor's HTTP client; the router's push engine (`routing/push`) uses them
 
 ### Protocol (`org.yapyap.protocol.*`)
 

@@ -41,7 +41,11 @@ internal open class NoopMessageCarrier : MessageCarrier {
     override suspend fun sendSpaceOffer(target: AccountId, offer: SpaceOfferPayload.Offer): AccountPushReport =
         AccountPushReport(devicesTotal = 1, devicesQueued = 1, devicesDeferred = 0, devicesFailed = 0)
 
-    override suspend fun sendMessage(target: AccountId, payload: DagPayload): AccountPushReport =
+    override suspend fun sendMessage(
+        target: AccountId,
+        payload: DagPayload,
+        wakeOnOffline: Boolean,
+    ): AccountPushReport =
         AccountPushReport(devicesTotal = 1, devicesQueued = 1, devicesDeferred = 0, devicesFailed = 0)
 
     override suspend fun sendTypingIndicator(targets: Collection<AccountId>, roomId: RoomId, interval: Duration) = Unit

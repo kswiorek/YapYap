@@ -91,6 +91,9 @@ import org.yapyap.routing.store.DefaultPacketDeduplicator
 import org.yapyap.routing.store.DefaultPacketOutbox
 import org.yapyap.routing.store.DefaultSyncAttemptStore
 import org.yapyap.routing.store.PacketStoreMaintenance
+import org.yapyap.transport.push.DefaultFcmClient
+import org.yapyap.transport.push.DefaultWebPushClient
+import org.yapyap.transport.push.pushHttpClient
 import org.yapyap.transport.tor.transport.DefaultTorTransport
 import org.yapyap.transport.webrtc.transport.DefaultWebRtcTransport
 import kotlin.time.Clock
@@ -243,6 +246,9 @@ internal class NodeGraph(
         file = RatchetFileProtection(ratchet, crypto),
     )
 
+    // Push senders (docs/mobile/push-notifications.md): one HTTP client for both, closed on stop.
+    private val pushHttp = pushHttpClient()
+
     // Router, with the orchestrator-side content it advertises and serves
     // The router's ambient world: wiring supplies the facts routing does not build (identity,
     // the device directory, transports, live links, sealing, time and rules), and the router
@@ -302,6 +308,9 @@ internal class NodeGraph(
         fileTransferStore = fileTransferStore,
         fileIncomingStore = fileIncomingStore,
         filePullAttemptStore = filePullAttemptStore,
+        fcm = DefaultFcmClient(pushHttp, clock),
+        webPush = DefaultWebPushClient(pushHttp, clock),
+        pushGatewayCredentials = DefaultPushGatewayCredentialsProvider(vault.keyStore),
     )
 
     // History, folds and sync
@@ -568,6 +577,8 @@ internal class NodeGraph(
             // After the router: the transports it stopped borrowed the engine and the local tracks. Also when a stop
             // before it failed, so the native stack is not left behind.
             media.stop()
+            // After the router too, whose push sends it cancelled and joined.
+            pushHttp.close()
         }
     }
 }

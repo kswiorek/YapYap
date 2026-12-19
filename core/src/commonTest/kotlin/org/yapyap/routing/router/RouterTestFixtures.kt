@@ -117,8 +117,11 @@ import org.yapyap.routing.store.SyncAttempt
 import org.yapyap.routing.store.SyncAttemptStore
 import org.yapyap.routing.store.relayReservedBytes
 import org.yapyap.testfixtures.FakeClock
+import org.yapyap.testfixtures.FakePushGatewayCredentials
 import org.yapyap.testfixtures.InMemoryOneTimePreKeyStore
 import org.yapyap.testfixtures.InMemoryPeerOneTimePreKeyStore
+import org.yapyap.testfixtures.RecordingFcmClient
+import org.yapyap.testfixtures.RecordingWebPushClient
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.transport.tor.RecordingTorTransport
 import org.yapyap.transport.tor.transport.TorTransport
@@ -877,6 +880,8 @@ internal class FakeIdentityResolverForRouter(
     val accountStatuses: MutableMap<AccountId, IdentityStatus> = mutableMapOf(),
     private val deviceStatuses: Map<PeerId, IdentityStatus> = emptyMap(),
     private val localAccount: AccountId = AccountId("local-account"),
+    /** Each device's committed push target; a test may change it, as a new `SetPushTarget` would. */
+    val pushTargets: MutableMap<PeerId, PushTarget> = mutableMapOf(),
 ) : LocalIdentity, LocalKeys, PeerKeys, DeviceDirectory, DeviceRouteStore {
     private val lock = SynchronizedObject()
 
@@ -954,7 +959,7 @@ internal class FakeIdentityResolverForRouter(
 
 
     override suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint? = resolveTorEndpointForDevice(deviceId)
-    override suspend fun getPushTarget(deviceId: PeerId): PushTarget? = null
+    override suspend fun getPushTarget(deviceId: PeerId): PushTarget? = synchronized(lock) { pushTargets[deviceId] }
     override suspend fun getPushGateway(deviceId: PeerId): DeviceService.PushGateway? = null
 }
 
@@ -1163,6 +1168,8 @@ internal class E2eeIdentityResolverForRouter(
     private val accountStatuses: Map<AccountId, IdentityStatus> = emptyMap(),
     private val deviceStatuses: Map<PeerId, IdentityStatus> = emptyMap(),
     private val localAccount: AccountId = AccountId("local-account"),
+    /** Each device's committed push target; a test may change it, as a new `SetPushTarget` would. */
+    val pushTargets: MutableMap<PeerId, PushTarget> = mutableMapOf(),
 ) : LocalIdentity, LocalKeys, PeerKeys, DeviceDirectory, DeviceRouteStore {
     private val lock = SynchronizedObject()
     /** Every peer endpoint this directory knows right now. */
@@ -1245,7 +1252,7 @@ internal class E2eeIdentityResolverForRouter(
 
 
     override suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint? = resolveTorEndpointForDevice(deviceId)
-    override suspend fun getPushTarget(deviceId: PeerId): PushTarget? = null
+    override suspend fun getPushTarget(deviceId: PeerId): PushTarget? = synchronized(lock) { pushTargets[deviceId] }
     override suspend fun getPushGateway(deviceId: PeerId): DeviceService.PushGateway? = null
 }
 
@@ -1419,6 +1426,9 @@ internal fun e2eeRouterUnderTest(
         fileTransferStore = fileTransferStore,
         fileIncomingStore = fileIncomingStore,
         filePullAttemptStore = fileRequestAttemptStore,
+        fcm = RecordingFcmClient(),
+        webPush = RecordingWebPushClient(),
+        pushGatewayCredentials = FakePushGatewayCredentials(),
     )
 }
 
@@ -1510,6 +1520,9 @@ internal fun defaultRouterUnderTest(
         fileTransferStore = fileTransferStore,
         fileIncomingStore = fileIncomingStore,
         filePullAttemptStore = fileRequestAttemptStore,
+        fcm = RecordingFcmClient(),
+        webPush = RecordingWebPushClient(),
+        pushGatewayCredentials = FakePushGatewayCredentials(),
     )
 }
 

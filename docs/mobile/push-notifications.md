@@ -5,8 +5,10 @@ fallback; step-by-step plan ready for fresh contexts). **P0 spike done 2026-12-1
 [Spike Findings](#spike-findings-p0-2026-12-18)); **P1 done 2026-12-19** (wire types, keyring slots, schema; see its
 [Status](#phase-p1--protocol-wire-types-keyslot-and-sqldelight-schema)); **P2 done 2026-12-19** (fold, commit, read
 views; see its [Status](#phase-p2--global-fold-identity-projection-and-read-views)); **P3 done 2026-12-19** (FCM and
-WebPush senders; see its [Status](#phase-p3--core-http-push-clients-fcmclient--webpushclient)); **P4 is next.** The
-gateway announcement
+WebPush senders; see its [Status](#phase-p3--core-http-push-clients-fcmclient--webpushclient)); **P4 done 2026-12-19**
+(router wake dispatcher and push gateway; see its
+[Status](#phase-p4--router-push-engine-pushwakedispatcher--pushgatewayservice)); **P5 is next.** The gateway
+announcement
 was generalized on 2026-12-18 into `SetDeviceServices`, one global event that lists everything a device offers the
 network (Settled Decision 3). Item 1 of [`plan.md`](plan.md).
 
@@ -176,7 +178,7 @@ Session-start prompt (paste with `N` filled in, e.g. `P0`..`P9`):
   — done 2026-12-19, see its Status
 - [x] **P3** — Core HTTP push clients (`FcmClient` HTTP v1 + `WebPushClient` RFC 8291/VAPID)
   — done 2026-12-19, see its Status
-- [ ] **P4** — Router push engine (`PushWakeDispatcher` + `PushGatewayService` + `SystemInboundHandler` hook)
+- [x] **P4** — Router push engine (`PushWakeDispatcher` + `PushGatewayService` + `SystemInboundHandler` hook)
 - [ ] **P5** — Runtime API (`PushService`), `OrchestratorRuntime` wiring & headless relay CLI/config bootstrap
 - [ ] **P6** — Android `play`/`foss` flavors, cold-start Firebase init, `YapFirebaseMessagingService` & UnifiedPush receiver
 - [ ] **P7** — Android process management (`BackgroundMode.PUSH`, wake sync hold, non-sticky `NodeService`, `BootReceiver`)
@@ -733,6 +735,106 @@ Google Admin SDK, zero extra crypto libraries).
 ---
 
 ### Phase P4 — Router push engine (`PushWakeDispatcher` + `PushGatewayService`)
+
+**Status: done 2026-12-19.** What landed, and where it differs from the plan below:
+
+- **Package** `routing/push`.
+  - `PushWakeDispatcher`/`DefaultPushWakeDispatcher` is the sender side.
+  - `PushGatewayService`/`DefaultPushGatewayService` is the gateway side.
+  - `WakeCoalescer` holds the per-`(device, urgency)` windows, and `StalePushTargets` the targets a push service
+    refused.
+  - `PushGatewayStats` is in `PushRoutingTypes.kt`.
+  - The port `routing/push/port/PushGatewayCredentialsProvider` reads the gateway's keys.
+  - Both components are router services: `DefaultRouter` builds them, and each runs a mailbox loop (`runIn`) that
+    launches one guarded child per send. `wake` and `onPushWake` only decide and enqueue, so they never hold up an
+    outbox send, call presence or the inbound pipeline.
+- **The wake hint** is `wakeOnOffline: Boolean = false` on `MessageCarrier.sendMessage` and `CallCarrier.sendPresence`.
+  The orchestrator decides:
+  - **Messages:** a text message wakes, with or without attachments (`DefaultMessagingService.sendText`). It wakes
+    the devices of every member but our own account: a message we wrote needs no notification on our own phone.
+    Reactions, pins, edits, deletes, history pushes, global events and space offers never wake.
+  - **Calls:** only starting a call wakes, which is the first join in a room type that rings (`RINGING_ROOM_TYPES`:
+    text channels and DMs). A voice channel never rings, so it never wakes. Joining a call already in progress, the
+    presence refresh and `LEFT` never wake. When a call starts ringing, presence goes out twice: to the others with
+    the wake, then to our own account without it.
+  - The router asks the dispatcher for every device of each target account after the fan-out is queued
+    (`OutboundMessenger`), or before the call presence fan-out (`CallPresenceService`). The dispatcher skips a device
+    that has an open link.
+- **`RouterConfig`** (local mechanics, outside the `FIELDS` of `wiring/Settings.kt`, each one `require`d > 0):
+  - `pushWakeMessageCoalesce = 30 s` and `pushWakeCallCoalesce = 5 s` are the sender's windows.
+  - `pushGatewayMessageCoalesce = 15 s` and `pushGatewayCallCoalesce = 3 s` are the gateway's windows. The plan's one
+    `pushGatewayPerTargetCoalesce` with two values became two fields.
+  - `pushGatewayMaxInFlight = 8` caps the gateway's concurrent sends, with a semaphore.
+  - These are the plan's values. In P0, a woken emulator had the message 4.9–6.4 s after the wake, and was online
+    in at most 15.8 s, so a 30 s message window covers a wake and its sync. P9 tunes them on a real phone.
+- **TTLs** (`RouterConfig.pushWakeTtl(urgency)`), capped at `FCM_MAX_TTL`:
+  - **A message wake lives as long as the message,** `binaryEnvelopeLifetime` (2 days). This replaces the example
+    values from P3. A wake that outlives what it announces would wake the phone for nothing, and one that dies
+    sooner would miss a phone that comes back online within the message's lifetime.
+  - **A call wake lives `pushWakeCallTtl` = 45 s,** the call's ring window (`OrchestratorConfig.callRingWindow`).
+    `ConfigInvariants` reports a call TTL longer than the ring window, since a later wake would ring for a call
+    that has stopped ringing.
+- **Every send is bounded by its coalescing window** (`withTimeoutOrNull`). This is the time bound P3 left for P4, and
+  it is derived rather than invented: once the window is over, the next wake goes out anyway. A send cut off at the
+  end of its window is logged as `PUSH_WAKE_FAILED` ("abandoned").
+- **Sender** (`DefaultPushWakeDispatcher.dispatch`):
+  - It does nothing for this device, for a device with an open link, or for a device without a push target.
+    `PushTarget.Unknown` is skipped too.
+  - FCM, and UnifiedPush with a gateway, send a `SystemPayload.PushWake` to the gateway. The gateway must be this
+    device or an active device. When it is this device, the wake goes straight to the local `PushGatewayService`.
+  - UnifiedPush without a gateway is posted straight to the endpoint, without VAPID. A `TokenUnregistered` endpoint
+    is not posted again until the device publishes another target.
+  - `SystemSender.sendPushWake` takes an open link, or Tor dials a stream, like a ping or a log-off. The delivery
+    rule "sends never open connections" covers outbox entries, and a push wake is fire-and-forget SYSTEM traffic;
+    `docs/guide.md` §6 and `.maister/docs/standards/protocol/delivery.md` now say so (owner decision). A gateway is
+    an always-on node, so its link is usually open.
+- **Gateway** (`DefaultPushGatewayService.onPushWake`). It drops the wake (`PUSH_WAKE_DROPPED`, with a reason) when:
+  - the source is not an active device, or the target is not;
+  - the target has no push target, or its target names another gateway or none (no open relay);
+  - the target was refused before (`TokenUnregistered`) and has not published another since;
+  - the target's `(device, urgency)` window is still open.
+  - Otherwise the send is queued. An FCM target needs the service account. A UnifiedPush target needs the gateway's
+    VAPID key, because the gateway signs every post it makes. Without the key the wake is dropped ("no FCM key" /
+    "no VAPID key"), which is how "no credentials configured" turned out: the keys are read only when there is
+    something to send.
+  - `Delivered` counts in `stats.forwarded` (logged at debug as `PUSH_WAKE_SENT`). `TokenUnregistered` marks the
+    target stale and is logged at info. Every other result is logged at warn. Each result other than `Delivered`
+    becomes `stats.lastFailure` with its time.
+  - `SystemInboundHandler` hands a `PushWake` to `pushGateway.onPushWake(source, wake)` and answers `Success`. SYSTEM
+    traffic is never NACKed for a decision of the gateway's.
+- **Stale targets live in memory** as `device → PushTarget`, compared as a whole target (deviation from a
+  `(device, token)` key; it is the same rule). A restart forgets them, so after a restart one more wake goes to the
+  dead token, and its answer marks the target stale again.
+- **Credentials.**
+  - The port returns the slots' raw bytes: the service account's JSON and the VAPID key's PKCS#8 DER. Routing may not
+    import `crypto.store.KeyStore`, so wiring implements the port (`DefaultPushGatewayCredentialsProvider`).
+  - Routing parses them (`FcmServiceAccount.parse`, `VapidKeyPair.decodePrivateKey`) and keeps a parse only once it
+    succeeds. The FCM sender's access-token cache is keyed by the parsed account, so every wake reuses one token.
+  - An empty or unusable slot is read again on the next wake. An unusable one is logged at error with the parser's
+    message, which names a field and never the key.
+- **Wiring** (`NodeGraph`) builds one `pushHttpClient()`, the two senders and the credentials provider for the router,
+  and closes the HTTP client in `stop()`.
+- **Tests** (hand-written doubles in `testfixtures/PushTestDoubles.kt`: `RecordingPushWakeDispatcher`,
+  `RecordingPushGatewayService`, `RecordingFcmClient`, `RecordingWebPushClient`, `FakePushGatewayCredentials`):
+  - `DefaultPushWakeDispatcherTest` (12, one through this device's own real gateway) and
+    `DefaultPushGatewayServiceTest` (18) cover every bullet under "Tests & verification" below. They also cover the
+    TTLs, credentials caching, the in-flight cap, abandonment at the window's end and the stats.
+  - `SystemInboundPushWakeTest`, `RouterConfigPushTest`, `OutboundMessengerWakeTest` and two new
+    `CallPresenceServiceTest` cases cover the router's side. `ConfigInvariantsTest` covers the call TTL rule.
+  - `DefaultCallServiceTest` and `DefaultMessagingServiceTest` cover which sends wake.
+  - `FakeIdentityResolverForRouter` gained `pushTargets`. There is no `RecordingSystemSender`: the dispatcher tests use
+    a real `SystemSender` over `RecordingTorTransport` and decode the `PushWake` that went out.
+- **Left for P5 and later.**
+  - **P5:** the credentials are cached once parsed, so P5's gateway setup needs a reload (or a fresh router) when it
+    replaces a key. P5 may also move the port's implementation next to the keyring code it adds. `stats` is a
+    `StateFlow` on `PushGatewayService`, but nothing reaches it from the runtime yet; P5 exposes it.
+  - **P6 or P9:** FCM keeps at most 100 pending non-collapsible messages per device. Past that it drops them all and
+    calls `onDeletedMessages`. With 2-day message TTLs and a 30 s window, a phone offline for a long time could reach
+    that. A `collapse_key` per urgency in `DefaultFcmClient` would keep only the latest one; decide with the
+    real-phone measurements.
+  - **Release build:** `:androidApp:assembleRelease` minifies with R8 and reports no missing classes now that the node
+    builds the OkHttp push client at start. Whether a wake goes out from the minified app needs a run on a phone,
+    which the owner does (P6 or P9).
 
 **Goal.** Wire push wake triggers (sender side) and stateless blind wake forwarding (gateway side) inside `DefaultRouter`
 without violating layer separation.

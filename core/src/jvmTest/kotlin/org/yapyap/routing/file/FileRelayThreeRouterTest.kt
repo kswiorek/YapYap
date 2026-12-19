@@ -77,9 +77,12 @@ import org.yapyap.routing.store.DefaultFileSealStore
 import org.yapyap.routing.store.DefaultFileTransferStore
 import org.yapyap.routing.store.FileSealStatus
 import org.yapyap.testfixtures.FakeClock
+import org.yapyap.testfixtures.FakePushGatewayCredentials
 import org.yapyap.testfixtures.InMemoryOneTimePreKeyStore
 import org.yapyap.testfixtures.InMemoryPeerOneTimePreKeyStore
 import org.yapyap.testfixtures.PrintingAppLogger
+import org.yapyap.testfixtures.RecordingFcmClient
+import org.yapyap.testfixtures.RecordingWebPushClient
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.testfixtures.importHeld
 import org.yapyap.transport.tor.RecordingTorTransport
@@ -332,6 +335,9 @@ class FileRelayThreeRouterTest {
                 fileTransferStore = transferStore,
                 fileIncomingStore = incomingOverride ?: DefaultFileIncomingStore(db),
                 filePullAttemptStore = DefaultFilePullAttemptStore(db),
+                fcm = RecordingFcmClient(),
+                webPush = RecordingWebPushClient(),
+                pushGatewayCredentials = FakePushGatewayCredentials(),
             )
         }
 

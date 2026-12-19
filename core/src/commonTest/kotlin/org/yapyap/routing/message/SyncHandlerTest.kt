@@ -19,6 +19,7 @@ import org.yapyap.routing.policy.DefaultSyncPeerPolicy
 import org.yapyap.routing.router.InMemorySyncAttemptStore
 import org.yapyap.routing.router.InboundHandleResult
 import org.yapyap.routing.router.RouterLifecycle
+import org.yapyap.testfixtures.RecordingPushWakeDispatcher
 import org.yapyap.testfixtures.epochSeconds
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -76,6 +77,7 @@ class SyncHandlerTest {
             torLinkKeeper = stack.torLinkKeeper,
             webRtcLinkKeeper = stack.webRtcLinkKeeper,
             frontiers = emptyFlow(),
+            pushWakes = RecordingPushWakeDispatcher(),
         )
     }
 

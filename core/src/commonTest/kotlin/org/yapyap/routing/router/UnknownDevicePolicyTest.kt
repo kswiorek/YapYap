@@ -22,6 +22,9 @@ import org.yapyap.protocol.identity.EncryptionPublicKey
 import org.yapyap.protocol.identity.SigningPublicKey
 import org.yapyap.routing.presence.FakePeerAvailabilityStore
 import org.yapyap.testfixtures.FakeClock
+import org.yapyap.testfixtures.FakePushGatewayCredentials
+import org.yapyap.testfixtures.RecordingFcmClient
+import org.yapyap.testfixtures.RecordingWebPushClient
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.transport.tor.RecordingTorTransport
 import org.yapyap.transport.tor.TorIncomingEnvelope
@@ -167,6 +170,9 @@ class UnknownDevicePolicyTest {
             fileSealStore = InMemoryFileSealStore(),
             fileTransferStore = InMemoryFileTransferStore(),
             filePullAttemptStore = InMemoryFilePullAttemptStore(),
+            fcm = RecordingFcmClient(),
+            webPush = RecordingWebPushClient(),
+            pushGatewayCredentials = FakePushGatewayCredentials(),
         )
         router.start()
 

@@ -20,6 +20,7 @@ import org.yapyap.routing.policy.DefaultSyncPeerPolicy
 import org.yapyap.routing.router.InMemorySyncAttemptStore
 import org.yapyap.routing.router.InboundHandleResult
 import org.yapyap.routing.router.RouterLifecycle
+import org.yapyap.testfixtures.RecordingPushWakeDispatcher
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -64,6 +65,7 @@ class SpaceOfferInboundTest {
         torLinkKeeper = local.torLinkKeeper,
         webRtcLinkKeeper = local.webRtcLinkKeeper,
         frontiers = emptyFlow(),
+        pushWakes = RecordingPushWakeDispatcher(),
     )
 
     private class RecordingMessageInbound : MessageInbound {
@@ -178,6 +180,7 @@ class SpaceOfferInboundTest {
         torLinkKeeper = remote.torLinkKeeper,
         webRtcLinkKeeper = remote.webRtcLinkKeeper,
         frontiers = emptyFlow(),
+        pushWakes = RecordingPushWakeDispatcher(),
     )
 }
 

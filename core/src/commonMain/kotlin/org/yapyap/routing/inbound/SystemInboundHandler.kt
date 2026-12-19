@@ -10,6 +10,7 @@ import org.yapyap.routing.call.CallPresenceInbound
 import org.yapyap.routing.message.MessageInbound
 import org.yapyap.routing.policy.NackAction
 import org.yapyap.routing.policy.nackActionFor
+import org.yapyap.routing.push.PushGatewayService
 import org.yapyap.routing.router.InboundHandleResult
 import org.yapyap.routing.router.InboundSideEffect
 
@@ -20,12 +21,14 @@ import org.yapyap.routing.router.InboundSideEffect
  * This handler sits with the kernel's inbound pipeline rather than in a service package: SYSTEM
  * is a family whose meaning the kernel owns (ACK/NACK are outbox obligations; ping/log-off are
  * availability obligations). Every branch either maps to a kernel side effect or delegates to
- * the owning service's inbound face — typing is the only delegate. Sync requests are sealed
- * MESSAGE-family content (`SyncPayload.Request`) and never reach this handler.
+ * the owning service's inbound face: typing, call presence, and push wakes to this device's push
+ * gateway. Sync requests are sealed MESSAGE-family content (`SyncPayload.Request`) and never reach
+ * this handler.
  */
 internal class SystemInboundHandler(
     private val messages: MessageInbound,
     private val calls: CallPresenceInbound,
+    private val pushGateway: PushGatewayService,
 ) : InboundEnvelopeHandler {
     override suspend fun handle(env: BinaryEnvelope): InboundHandleResult {
         val payload = runCatching { SystemPayload.decode(env.routingHeader) }.getOrNull() ?: run {
@@ -156,18 +159,7 @@ internal class SystemInboundHandler(
             }
 
             is SystemPayload.PushWake -> {
-                // No push gateway runs on this device, so nothing forwards the wake. Push only shortens
-                // the wait: the target still gets its message by pull sync.
-                AppLog.debug(
-                    component = LogComponent.ROUTER,
-                    event = LogEvent.PUSH_WAKE_DROPPED,
-                    message = "Dropped push wake: no push gateway on this device",
-                    fields = mapOf(
-                        "source" to env.source,
-                        "targetDeviceId" to payload.targetDeviceId,
-                        "urgency" to payload.urgency,
-                    ),
-                )
+                pushGateway.onPushWake(env.source, payload)
                 InboundHandleResult.Success()
             }
         }

@@ -39,11 +39,14 @@ import org.yapyap.routing.call.port.CallPresenceSnapshotProvider
 import org.yapyap.routing.presence.FakePeerAvailabilityStore
 import org.yapyap.testfixtures.FakeClock
 import org.yapyap.testfixtures.FakeLocalIdentity
+import org.yapyap.testfixtures.FakePushGatewayCredentials
 import org.yapyap.testfixtures.FakeRoomRepository
 import org.yapyap.testfixtures.FakeSpaceRepository
 import org.yapyap.testfixtures.NoopMediaTracks
 import org.yapyap.testfixtures.NoopRoomEventProjector
 import org.yapyap.testfixtures.PrintingAppLogger
+import org.yapyap.testfixtures.RecordingFcmClient
+import org.yapyap.testfixtures.RecordingWebPushClient
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.testfixtures.testWebRtcEngine
 import org.yapyap.transport.tor.backend.KmpTorBackend
@@ -401,6 +404,9 @@ class DefaultRouterLiveIntegrationTest {
             fileTransferStore = InMemoryFileTransferStore(),
             fileIncomingStore = InMemoryFileIncomingStore(),
             filePullAttemptStore = InMemoryFilePullAttemptStore(),
+            fcm = RecordingFcmClient(),
+            webPush = RecordingWebPushClient(),
+            pushGatewayCredentials = FakePushGatewayCredentials(),
         )
     }
 

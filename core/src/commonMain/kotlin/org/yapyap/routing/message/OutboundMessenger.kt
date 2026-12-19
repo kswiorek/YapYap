@@ -15,9 +15,11 @@ import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.DagPayload
 import org.yapyap.protocol.envelopes.MessageHeader
 import org.yapyap.protocol.envelopes.MessagePayload
+import org.yapyap.protocol.envelopes.PushWakeUrgency
 import org.yapyap.protocol.envelopes.SpaceOfferPayload
 import org.yapyap.routing.link.LinkKeeper
 import org.yapyap.routing.outbound.OutboxProcessor
+import org.yapyap.routing.push.PushWakeDispatcher
 import org.yapyap.routing.router.AccountPushReport
 import org.yapyap.routing.router.PeerSendOutcome
 import org.yapyap.routing.router.RoutingContext
@@ -30,22 +32,25 @@ internal class OutboundMessenger(
     private val ctx: RoutingContext,
     private val outboxProcessor: OutboxProcessor,
     private val webRtcLinks: LinkKeeper,
+    private val pushWakes: PushWakeDispatcher,
 ) {
     suspend fun sendMessage(
         target: AccountId,
         payload: DagPayload,
-    ): AccountPushReport = pushToAccount(target, payload, OutboxTag.Message(payload.messageId))
+        wakeOnOffline: Boolean,
+    ): AccountPushReport = pushToAccount(target, payload, OutboxTag.Message(payload.messageId), wakeOnOffline)
 
     /** Pushes a space offer through the same outbox path as a message, untagged: nobody waits for its outcome. */
     suspend fun sendSpaceOffer(
         target: AccountId,
         offer: SpaceOfferPayload.Offer,
-    ): AccountPushReport = pushToAccount(target, offer, tag = null)
+    ): AccountPushReport = pushToAccount(target, offer, tag = null, wakeOnOffline = false)
 
     private suspend fun pushToAccount(
         target: AccountId,
         payload: MessagePayload,
         tag: OutboxTag?,
+        wakeOnOffline: Boolean,
     ): AccountPushReport {
         val peers = ctx.devices.getAllPeerDevicesForAccount(target)
             .filter { it != ctx.localDeviceId }   // skip originating device only
@@ -88,6 +93,9 @@ internal class OutboundMessenger(
                 }
             }.awaitAll()
         }
+        // Whatever each send's outcome: a queued message goes out once the device's link comes up, and a deferred
+        // one reaches it by pull sync, which a woken device runs too.
+        if (wakeOnOffline) peers.forEach { pushWakes.wake(it, PushWakeUrgency.MESSAGE) }
         return aggregateSendResults(outcomes)
     }
 

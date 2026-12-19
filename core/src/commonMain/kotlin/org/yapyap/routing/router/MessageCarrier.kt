@@ -34,8 +34,12 @@ internal interface MessageCarrier {
      * and sync) delivers even when every count is zero. The local device is never a
      * target (own-account sends reach the account's other devices only); an
      * own-account send with no other devices is a normal, quiet outcome.
+     *
+     * With [wakeOnOffline], each device of [target] that has no open link is woken by push
+     * (docs/mobile/push-notifications.md). Only for what that account's user is notified of: a push service
+     * deprioritizes high-priority wakes that lead to no notification.
      */
-    suspend fun sendMessage(target: AccountId, payload: DagPayload): AccountPushReport
+    suspend fun sendMessage(target: AccountId, payload: DagPayload, wakeOnOffline: Boolean = false): AccountPushReport
 
     /**
      * Pushes [offer] to every device of [target] through the same outbox path as [sendMessage],

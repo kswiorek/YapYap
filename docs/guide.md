@@ -96,6 +96,11 @@ lose the boundary that matters most here: who knows about devices and packets, a
   the
   WebRTC reachability probe into `DirectLinkStatus` (`Presence.directLinkStatus`); both are public types the
   orchestrator and the GUI use as they are, and transport types stop at the router.
+- Wakes an offline device by push when the orchestrator asks (`wakeOnOffline` on `sendMessage` and `sendPresence`;
+  the orchestrator decides which content is worth a wake). With no open link to a device, the router sends a
+  `PushWake` to the gateway its push target names, or posts a gateway-less UnifiedPush endpoint itself. As a push
+  gateway it forwards a wake only between active devices and only for a target that names it, never as an open relay
+  (`routing/push`; [`mobile/push-notifications.md`](mobile/push-notifications.md) P4).
 - Beside the outbox it owns a direct channel path: large files are pulled over per-fetch WebRTC data channels (fetch
   frames straight between the transport channel and the file code, no envelopes, no outbox rows, no
   routing rows — files now, AV later). The same per-account vocabulary applies; devices and channels stay inside.
@@ -397,7 +402,11 @@ never a loss.
   target. Sends never open a connection: an entry whose peer has no open link waits for one, with two exceptions.
   Bootstrap packets with an explicit endpoint are the first: Tor dials a stream for them on demand. Large-file
   fetches are the second: the requesting device opens a WebRTC session (signaled over Tor) and pulls the bytes
-  on a dedicated data channel, which never touches the outbox, the envelope pipeline or Tor payloads.
+  on a dedicated data channel, which never touches the outbox, the envelope pipeline or Tor payloads. The rule
+  covers outbox entries. Fire-and-forget SYSTEM packets never enter the outbox: a ping, a log-off or a push wake
+  takes an open link to its target, and with none Tor dials a stream on demand (`SystemSender`). A typing
+  indicator and call presence go only over an open link, or not at all. An ACK or NACK answers over the link
+  the packet came in on.
 - Unknown devices: an ACK/NACK from a device with no row is accepted only when it refers to a bootstrap packet
   in our outbox addressed to exactly that device (a recovering device can't verify its sponsor's hop signature yet;
   the unguessable packet id authenticates the reply). It is never answered. Accepted bootstrap ACKs are

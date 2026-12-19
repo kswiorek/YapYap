@@ -200,15 +200,67 @@ class DefaultCallServiceTest {
         h.settle()
 
         assertEquals(JoinResult.Joined, result)
-        assertEquals(1, h.carrier.sends.size)
-        val sent = h.carrier.sends.single()
-        assertEquals(setOf(local, peer), sent.targets)
-        assertEquals(textRoom, sent.presence.roomId)
-        assertEquals(CallPresenceState.JOINED, sent.presence.state)
+        assertEquals(setOf(local, peer), h.carrier.sends.flatMap { it.targets }.toSet())
+        h.carrier.sends.forEach { sent ->
+            assertEquals(textRoom, sent.presence.roomId)
+            assertEquals(CallPresenceState.JOINED, sent.presence.state)
+        }
         assertEquals(
             CurrentCall(textRoom, SelfCallState(muted = false, deafened = false, transmitting = true, published = emptyMap(), watching = emptyMap()), emptyList()),
             h.service.current.value
         )
+    }
+
+    @Test
+    fun join_startsCallInRingingRoom_wakesOtherMembersButNotOurOwnDevices() = runTest {
+        val h = harness(standardRooms())
+
+        h.service.join(textRoom)
+        h.settle()
+
+        assertEquals(
+            listOf(setOf(peer) to true, setOf(local) to false),
+            h.carrier.sends.map { it.targets to it.wakeOnOffline },
+        )
+    }
+
+    @Test
+    fun join_callAlreadyInProgress_wakesNobody() = runTest {
+        val h = harness(standardRooms())
+        h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
+
+        h.service.join(textRoom)
+        h.settle()
+
+        assertTrue(h.carrier.sends.isNotEmpty())
+        assertTrue(h.carrier.sends.none { it.wakeOnOffline })
+    }
+
+    @Test
+    fun join_voiceChannel_wakesNobody() = runTest {
+        val h = harness(standardRooms())
+
+        h.service.join(voiceRoom)
+        h.settle()
+
+        assertEquals(listOf(setOf(local, peer)), h.carrier.sends.map { it.targets })
+        assertTrue(h.carrier.sends.none { it.wakeOnOffline })
+    }
+
+    @Test
+    fun leave_andPresenceRefresh_wakeNobody() = runTest {
+        val h = harness(standardRooms())
+        h.service.join(textRoom)
+        h.settle()
+        val afterJoin = h.carrier.sends.size
+
+        h.advanceSeconds(16)
+        h.service.leave()
+        h.settle()
+
+        val later = h.carrier.sends.drop(afterJoin)
+        assertTrue(later.any { it.presence.state == CallPresenceState.LEFT })
+        assertTrue(later.none { it.wakeOnOffline })
     }
 
     @Test
@@ -243,11 +295,14 @@ class DefaultCallServiceTest {
         h.service.join(otherTextRoom)
         h.settle()
 
+        // A ringing start goes out twice: to the others with a wake, then to our own devices.
         val sequence = h.carrier.sends.map { it.presence.roomId to it.presence.state }
         assertEquals(
             listOf(
                 textRoom to CallPresenceState.JOINED,
+                textRoom to CallPresenceState.JOINED,
                 textRoom to CallPresenceState.LEFT,
+                otherTextRoom to CallPresenceState.JOINED,
                 otherTextRoom to CallPresenceState.JOINED,
             ),
             sequence,

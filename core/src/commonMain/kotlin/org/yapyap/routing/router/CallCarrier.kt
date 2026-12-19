@@ -21,8 +21,15 @@ internal interface CallCarrier {
      * Sends [presence] to every device of [targets] that has an open link, the local account's other
      * devices included; never to this device. Devices without a link are skipped: presence that waits
      * would be stale on arrival, and the link-up snapshot ([org.yapyap.routing.call.port.CallPresenceSnapshotProvider]) catches them up.
+     *
+     * With [wakeOnOffline], each of those devices is woken by push instead (docs/mobile/push-notifications.md), so it
+     * comes online and gets the snapshot. Only for a call that rings for every account in [targets].
      */
-    suspend fun sendPresence(targets: Collection<AccountId>, presence: SystemPayload.CallPresence)
+    suspend fun sendPresence(
+        targets: Collection<AccountId>,
+        presence: SystemPayload.CallPresence,
+        wakeOnOffline: Boolean = false,
+    )
 
     /**
      * Which local sources to send to whom (docs/av/design.md §7.3): each source goes to the devices behind its

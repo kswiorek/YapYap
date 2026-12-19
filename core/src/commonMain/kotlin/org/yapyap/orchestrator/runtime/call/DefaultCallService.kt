@@ -319,7 +319,9 @@ internal class DefaultCallService(
             mic = media.openMic(inputOptions)
             restartSpeechLocked()
             applyFlags(own.flags)
-            announce(own, CallPresenceState.JOINED)
+            // Starting a call that rings wakes the other members' offline devices; joining one in progress doesn't,
+            // since whoever started it woke them already.
+            announce(own, CallPresenceState.JOINED, ring = first && room.type in RINGING_ROOM_TYPES)
             guarded(LogComponent.CALLS, LogEvent.CALL_HANDLING_FAILED, "Failed to write the call join") {
                 log.write(roomId, CallChange.JOINED, boundary = first)
             }
@@ -541,8 +543,12 @@ internal class DefaultCallService(
         streaming = SourceKind.SCREEN in published,
     )
 
-    /** Sends [own] as [state] to the room's members, our own account's other devices included. */
-    private suspend fun announce(own: OwnCall, state: CallPresenceState) {
+    /**
+     * Sends [own] as [state] to the room's members, our own account's other devices included. With [ring] the call
+     * rings for the others, so their offline devices are woken by push (docs/mobile/push-notifications.md); ours
+     * aren't, since a call we are in never rings for us.
+     */
+    private suspend fun announce(own: OwnCall, state: CallPresenceState, ring: Boolean = false) {
         val members = roomRepository.membersOfRoom(own.roomId)
         if (members.isEmpty()) return
         guarded(
@@ -552,7 +558,15 @@ internal class DefaultCallService(
             fields = mapOf("roomId" to own.roomId),
             level = LogLevel.WARN,
         ) {
-            callCarrier.sendPresence(members, localCallState.presenceOf(own, state))
+            val presence = localCallState.presenceOf(own, state)
+            if (ring) {
+                val local = localIdentity.getLocalAccountId()
+                val (ours, others) = members.partition { it == local }
+                callCarrier.sendPresence(others, presence, wakeOnOffline = true)
+                callCarrier.sendPresence(ours, presence)
+            } else {
+                callCarrier.sendPresence(members, presence)
+            }
         }
     }
 

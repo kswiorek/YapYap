@@ -30,7 +30,8 @@ The mobile version (Android first, iOS outlined) is maintained in the single doc
 state, decisions, ground rules, completed outcomes, the emulator verification log and what is left. Priority 1 is push
 notifications and proper process management (design settled 2026-12-18: user-run push gateways offered as device
 services on the global chain, with their keys kept on the gateway, plus a UnifiedPush fallback; P0 Android spike and P1
-wire types/keyring slots/schema, P2 fold/commit/read views and P3 FCM/WebPush senders done, P4 next — see
+wire types/keyring slots/schema, P2 fold/commit/read views, P3 FCM/WebPush senders and P4 router wake dispatcher/push
+gateway done, P5 next — see
 `docs/mobile/push-notifications.md`); then owner-led real-phone
 session, battery measurement and the first tagged release/F-Droid. Phase H (release key, GitHub secrets, signed CI
 build/install) is done (2026-12-18) and master's tag-driven release versioning is merged. The former
@@ -152,7 +153,9 @@ docs/e2ee.md. The orchestrator and routing layers must honor these rules togethe
 Effectively-once delivery rests on the pull path, sync split (orchestrator owns what, router owns asking), outbox
 outcomes reported once by tag, only push-path ACKs reported per account, relay backup is a message mechanism only,
 two-valued protection verdicts (PERMANENT/DEFER), silent DEFER (never NACK a DEFER), ACK means processed, hop signature
-before dedup, no inbound hold queue, NACK semantics as a pure function of reason, sends never open connections,
+before dedup, no inbound hold queue, NACK semantics as a pure function of reason, outbox sends never open connections
+(fire-and-forget SYSTEM packets — ping, log-off, push wake — may let Tor dial; typing and call presence go only over
+an open link),
 hop-level dedup keyed by (source, packetId).
 
 #### Envelope (`standards/protocol/envelope.md`)
@@ -447,7 +450,16 @@ overrides them.**
 **Last Generated**: 2026-11-25 — standards-discover Phase 8 (153 standards applied from discovery findings in
 config/code/docs/external analysis; three new categories added — architecture/, protocol/, build/; web-only baseline
 files backend/api.md and frontend/css.md pruned; INDEX regenerated)
-**Last Updated**: 2026-12-19 — push P3 done (`docs/mobile/push-notifications.md`, Phase P3 Status): `transport/push`
+**Last Updated**: 2026-12-19 — push P4 done (`docs/mobile/push-notifications.md`, Phase P4 Status): `routing/push`
+holds the sender's `PushWakeDispatcher` (skips a device with an open link, coalesces per device and urgency, sends a
+`PushWake` to the target's gateway or posts a gateway-less UnifiedPush endpoint) and the gateway's `PushGatewayService`
+(forwards only for active devices whose target names it, coalesces, caps sends in flight, suppresses refused targets);
+the orchestrator asks for a wake with `wakeOnOffline` on `sendMessage`/`sendPresence` (text messages to other accounts,
+a ringing call start); wiring builds the HTTP client and implements the keyring port (`docs/guide.md` §2 Router,
+architecture). The delivery standard now says its "sends never open connections" rule covers outbox entries:
+fire-and-forget SYSTEM packets (ping, log-off, push wake) take an open link or let Tor dial on demand, and typing and
+call presence go only over an open link (owner decision; `docs/guide.md` §6).
+2026-12-19 — push P3 done (`docs/mobile/push-notifications.md`, Phase P3 Status): `transport/push`
 holds the FCM HTTP v1 sender (RS256 assertion, cached access token, one retry on 401) and the WebPush sender (RFC 8291
 `aes128gcm`, VAPID ES256), with a closed `PushSendResult` that carries no token or endpoint; core gains ktor-client
 and kotlinx-serialization-json (tech-stack, architecture, `docs/guide.md` §2). The layering standard now allows

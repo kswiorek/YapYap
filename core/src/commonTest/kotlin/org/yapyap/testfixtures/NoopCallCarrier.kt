@@ -19,7 +19,11 @@ import org.yapyap.routing.router.PeerConnectionState
 internal open class NoopCallCarrier : CallCarrier {
     override val inbound: Flow<CallInbound> = emptyFlow()
 
-    override suspend fun sendPresence(targets: Collection<AccountId>, presence: SystemPayload.CallPresence) = Unit
+    override suspend fun sendPresence(
+        targets: Collection<AccountId>,
+        presence: SystemPayload.CallPresence,
+        wakeOnOffline: Boolean,
+    ) = Unit
 
     override fun setOutgoingMedia(routes: Map<LocalSourceId, Set<CallHandle>>) = Unit
 

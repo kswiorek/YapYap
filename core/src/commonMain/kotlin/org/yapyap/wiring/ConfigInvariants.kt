@@ -100,5 +100,14 @@ internal object ConfigInvariants {
                         "the bootstrap intro lifetime (${router.bootstrapIntroLifetime})",
             )
         }
+
+        // A call rings for callRingWindow after it starts; a push service holding the call's wake longer would
+        // wake the device to a call that no longer rings (docs/mobile/push-notifications.md, P4).
+        if (router.pushWakeCallTtl > orchestrator.callRingWindow) {
+            add(
+                "Call push wake TTL (${router.pushWakeCallTtl}) must not be longer than the call ring window " +
+                        "(${orchestrator.callRingWindow})",
+            )
+        }
     }
 }

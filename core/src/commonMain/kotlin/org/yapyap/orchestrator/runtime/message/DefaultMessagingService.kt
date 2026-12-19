@@ -536,7 +536,7 @@ internal class DefaultMessagingService(
         val item = checkNotNull(MessageDisplayItem.of(payload)) { "Text draft appended as non-displayable payload" }
         notifyWindowsNewItem(IngestResult.Inserted(payload), item)
 
-        val reports = pushToMembers(roomId, payload)
+        val reports = pushToMembers(roomId, payload, wakeOthers = true)
         if (reports.isEmpty()) {
             return TextSend.Sent(
                 payload.messageId,
@@ -557,8 +557,16 @@ internal class DefaultMessagingService(
      * Pushes [payload] to every ACTIVE member of [roomId], in parallel. The local account's own other devices get
      * the push too (multi-device latency); the pull path converges them regardless. Reports are paired by member
      * so a caller can drop the self report.
+     *
+     * With [wakeOthers], the offline devices of every member but us are woken by push
+     * (docs/mobile/push-notifications.md): only for what those members are notified of, a text message. Reactions
+     * and our own other devices wake nobody, since a push service deprioritizes wakes that show no notification.
      */
-    private suspend fun pushToMembers(roomId: RoomId, payload: DagPayload): List<Pair<AccountId, AccountPushReport>> {
+    private suspend fun pushToMembers(
+        roomId: RoomId,
+        payload: DagPayload,
+        wakeOthers: Boolean = false,
+    ): List<Pair<AccountId, AccountPushReport>> {
         val members = roomRepository.membersOfRoom(roomId)
         if (members.isEmpty()) {
             AppLog.debug(
@@ -573,10 +581,11 @@ internal class DefaultMessagingService(
             return emptyList()
         }
 
+        val local = localIdentity.getLocalAccountId()
         val reports = coroutineScope {
             members.map { member ->
                 async {
-                    member to messageCarrier.sendMessage(member, payload)
+                    member to messageCarrier.sendMessage(member, payload, wakeOnOffline = wakeOthers && member != local)
                 }
             }.awaitAll()
         }

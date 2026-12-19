@@ -27,7 +27,11 @@ import org.yapyap.routing.router.PeerConnectionState
 import kotlin.uuid.Uuid
 
 /** One `sendPresence` call as the carrier received it. */
-internal data class SentPresence(val targets: Set<AccountId>, val presence: SystemPayload.CallPresence)
+internal data class SentPresence(
+    val targets: Set<AccountId>,
+    val presence: SystemPayload.CallPresence,
+    val wakeOnOffline: Boolean = false,
+)
 
 /** Call carrier that records every send and lets a test push inbound presence into the service. */
 internal class RecordingCallCarrier : CallCarrier {
@@ -61,8 +65,12 @@ internal class RecordingCallCarrier : CallCarrier {
         events.emit(event)
     }
 
-    override suspend fun sendPresence(targets: Collection<AccountId>, presence: SystemPayload.CallPresence) {
-        sends += SentPresence(targets.toSet(), presence)
+    override suspend fun sendPresence(
+        targets: Collection<AccountId>,
+        presence: SystemPayload.CallPresence,
+        wakeOnOffline: Boolean,
+    ) {
+        sends += SentPresence(targets.toSet(), presence, wakeOnOffline)
         sendGate?.await()
     }
 

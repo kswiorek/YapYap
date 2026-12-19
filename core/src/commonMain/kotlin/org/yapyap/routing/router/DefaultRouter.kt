@@ -48,6 +48,9 @@ import org.yapyap.routing.policy.OutboundPolicy
 import org.yapyap.routing.presence.PeerAvailabilityRegistry
 import org.yapyap.routing.presence.PingProvider
 import org.yapyap.routing.presence.PresenceService
+import org.yapyap.routing.push.DefaultPushGatewayService
+import org.yapyap.routing.push.DefaultPushWakeDispatcher
+import org.yapyap.routing.push.port.PushGatewayCredentialsProvider
 import org.yapyap.routing.store.FileIncomingStore
 import org.yapyap.routing.store.FilePullAttemptStore
 import org.yapyap.routing.store.FileSealStore
@@ -57,6 +60,8 @@ import org.yapyap.routing.store.PacketDeduplicator
 import org.yapyap.routing.store.PacketOutbox
 import org.yapyap.routing.store.PeerAvailabilityStore
 import org.yapyap.routing.store.SyncAttemptStore
+import org.yapyap.transport.push.FcmClient
+import org.yapyap.transport.push.WebPushClient
 import org.yapyap.transport.tor.TorSessionState
 import org.yapyap.transport.tor.backend.TorHealth
 import kotlin.coroutines.cancellation.CancellationException
@@ -65,7 +70,8 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * The routing layer's composition root and lifecycle. Builds the shared kernel (links, outbox,
- * inbound pipeline, policies), the five services, and starts/stops them in dependency order.
+ * inbound pipeline, policies), the five services and the two push components, and starts/stops
+ * them in dependency order.
  * Everything concern-specific lives in its service; everything here serves at least two.
  *
  * Takes the ambient world ([RoutingContext], built by the composition root) plus the stores
@@ -100,6 +106,10 @@ internal class DefaultRouter(
     fileTransferStore: FileTransferStore,
     fileIncomingStore: FileIncomingStore,
     filePullAttemptStore: FilePullAttemptStore,
+    // Push (docs/mobile/push-notifications.md): the HTTP senders, and the gateway's secrets from the keyring.
+    fcm: FcmClient,
+    webPush: WebPushClient,
+    pushGatewayCredentials: PushGatewayCredentialsProvider,
 ) : Router {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -212,6 +222,12 @@ internal class DefaultRouter(
         relaySelection = relaySelectionPolicy,
     )
 
+    /** This device's push gateway: forwards members' wakes for devices that chose it. Idle on a device that runs none. */
+    private val pushGateway = DefaultPushGatewayService(ctx, fcm, webPush, pushGatewayCredentials)
+
+    /** Wakes offline devices by push for user-visible messages and ringing calls. */
+    private val pushWakes = DefaultPushWakeDispatcher(ctx, systemSender, webPush, pushGateway)
+
     private val messageService = MessageService(
         ctx = ctx,
         lifecycle = lifecycle,
@@ -225,6 +241,7 @@ internal class DefaultRouter(
         torLinkKeeper = torLinkKeeper,
         webRtcLinkKeeper = webRtcLinkKeeper,
         frontiers = pingProvider.frontiers,
+        pushWakes = pushWakes,
     )
 
     private val bootstrapService = BootstrapService(
@@ -271,6 +288,7 @@ internal class DefaultRouter(
         callPresenceSnapshotProvider,
         callHandles,
         CallMediaRouter(ctx, callHandles, webRtcLinkKeeper),
+        pushWakes,
     )
 
     /**
@@ -278,7 +296,8 @@ internal class DefaultRouter(
      * are fed outcomes by the tag kinds they declare. Presence is not here: it starts before the
      * transports (see [start]).
      */
-    private val services: List<RouterService> = listOf(messageService, bootstrapService, fileService, callService)
+    private val services: List<RouterService> =
+        listOf(messageService, bootstrapService, fileService, callService, pushGateway, pushWakes)
 
     private val outcomeServices: Map<OutboxTag.Kind, OutcomeConsumer> =
         services.filterIsInstance<OutcomeConsumer>().let { consumers ->
@@ -295,7 +314,7 @@ internal class DefaultRouter(
             PacketType.MESSAGE to messageService.inboundHandler,
             PacketType.SIGNAL to SignalInboundHandler(ctx),
             PacketType.FILE to fileService.inboundHandler,
-            PacketType.SYSTEM to SystemInboundHandler(messageService, callService),
+            PacketType.SYSTEM to SystemInboundHandler(messageService, callService, pushGateway),
             PacketType.BOOTSTRAP to bootstrapService.inboundHandler,
         ),
         outboxProcessor = outboxProcessor,

@@ -232,9 +232,13 @@ private class FakeGlobalEventProjector : GlobalEventProjector {
 private class FakeRouter : NoopMessageCarrier() {
     val sent = mutableListOf<Pair<AccountId, DagPayload>>()
 
-    override suspend fun sendMessage(target: AccountId, payload: DagPayload): AccountPushReport {
+    override suspend fun sendMessage(
+        target: AccountId,
+        payload: DagPayload,
+        wakeOnOffline: Boolean,
+    ): AccountPushReport {
         sent.add(target to payload)
-        return super.sendMessage(target, payload)
+        return super.sendMessage(target, payload, wakeOnOffline)
     }
 }
 

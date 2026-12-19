@@ -18,6 +18,7 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.CallFlags
 import org.yapyap.protocol.envelopes.CallPresenceState
+import org.yapyap.protocol.envelopes.PushWakeUrgency
 import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.protocol.identity.DeviceIdentity
 import org.yapyap.protocol.identity.EncryptionPublicKey
@@ -37,6 +38,7 @@ import org.yapyap.routing.router.RouterLifecycle
 import org.yapyap.routing.router.RoutingContext
 import org.yapyap.routing.router.testTorPeers
 import org.yapyap.testfixtures.FakeClock
+import org.yapyap.testfixtures.RecordingPushWakeDispatcher
 import org.yapyap.testfixtures.epochSeconds
 import org.yapyap.transport.tor.RecordingTorTransport
 import org.yapyap.transport.webrtc.RecordingWebRtcTransport
@@ -75,6 +77,7 @@ class CallPresenceServiceTest {
         val webRtc: RecordingWebRtcTransport,
         val service: CallPresenceService,
         val snapshots: RecordingSnapshots,
+        val pushWakes: RecordingPushWakeDispatcher,
     )
 
     private fun setup(
@@ -125,7 +128,8 @@ class CallPresenceServiceTest {
             clock = ctx.clock,
         )
         val media = CallMediaRouter(ctx, handles, linkKeeper)
-        return Setup(webRtc, CallPresenceService(ctx, lifecycle, sender, snapshots, handles, media), snapshots)
+        val pushWakes = RecordingPushWakeDispatcher()
+        return Setup(webRtc, CallPresenceService(ctx, lifecycle, sender, snapshots, handles, media, pushWakes), snapshots, pushWakes)
     }
 
     private fun presence(joinedAgoMillis: Long = 0): SystemPayload.CallPresence = SystemPayload.CallPresence(
@@ -173,6 +177,30 @@ class CallPresenceServiceTest {
         s.service.sendPresence(listOf(peerAccount), presence())
 
         assertEquals(listOf(peerDevice), s.webRtc.sendEnvelopeCalls.map { it.first })
+    }
+
+    @Test
+    fun sendPresence_wakeOnOffline_asksToWakeEveryDeviceOfTheTargets() = runBlocking {
+        val s = setup()
+        openWebRtcLink(s.webRtc, peerDevice)
+
+        s.service.sendPresence(listOf(peerAccount), presence(), wakeOnOffline = true)
+
+        // The dispatcher skips a device with a link itself, so the open one is asked about too.
+        assertEquals(
+            setOf(peerDevice to PushWakeUrgency.CALL, silentDevice to PushWakeUrgency.CALL),
+            s.pushWakes.wakes.toSet(),
+        )
+        assertEquals(listOf(peerDevice), s.webRtc.sendEnvelopeCalls.map { it.first })
+    }
+
+    @Test
+    fun sendPresence_withoutWake_wakesNobody() = runBlocking {
+        val s = setup()
+
+        s.service.sendPresence(listOf(localAccount, peerAccount), presence())
+
+        assertTrue(s.pushWakes.wakes.isEmpty())
     }
 
     @Test
