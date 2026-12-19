@@ -26,6 +26,18 @@ internal sealed class KeySlot(val keyringName: String) {
     /** This node's own onboarding session (secret + deadline), see `BootstrapSessionStore`. */
     data object BootstrapSession : KeySlot("bootstrap_secret:yapyap:bootstrap:secret:private")
 
+    /**
+     * The Firebase service-account JSON of the push gateway this device runs: the gateway's FCM secret. Never in
+     * the database, the settings or on the chain (docs/mobile/push-notifications.md, Settled Decision 2).
+     */
+    data object PushGatewayFcmServiceAccount : KeySlot("push:yapyap:gateway:fcm:service_account")
+
+    /**
+     * The PKCS#8 P-256 private key the push gateway this device runs signs VAPID with; its public half is on the
+     * chain.
+     */
+    data object PushGatewayVapidPrivate : KeySlot("push:yapyap:gateway:vapid:private")
+
     data class SignedPreKeyPrivate(val id: SignedPreKeyId) : KeySlot("encryption:${id.value}:private")
 
     data class OneTimePreKeyPrivate(val id: OneTimePreKeyId) : KeySlot("encryption:${id.value}:private")
@@ -33,7 +45,7 @@ internal sealed class KeySlot(val keyringName: String) {
     // Getters, not stored lists: a stored list in the companion is built during KeySlot's class
     // init, which a nested object can trigger before its own INSTANCE is set (the list then holds null).
     companion object {
-        /** The local device and account keys: everything well-known except the master key and bootstrap session. */
+        /** The local device and account keys. */
         val localIdentity: List<KeySlot>
             get() = listOf(
                 DeviceSigningPrivate,
@@ -50,7 +62,8 @@ internal sealed class KeySlot(val keyringName: String) {
          * harmless, as fresh provisioning mints new ids and the master-key wipe retires the old DB.
          */
         val wellKnown: List<KeySlot>
-            get() = listOf(DatabaseMasterKey) + localIdentity
+            get() = listOf(DatabaseMasterKey) + localIdentity +
+                    listOf(PushGatewayFcmServiceAccount, PushGatewayVapidPrivate)
     }
 }
 

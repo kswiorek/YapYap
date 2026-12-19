@@ -71,6 +71,13 @@ internal class DatabaseFactory(
                     signing_pub_keyAdapter = SigningPublicKeyAdapter,
                     encryption_pub_keyAdapter = EncryptionPublicKeyAdapter,
                 ),
+                device_servicesAdapter = Device_services.Adapter(
+                    device_idAdapter = PeerIdAdapter(),
+                ),
+                device_push_targetsAdapter = Device_push_targets.Adapter(
+                    device_idAdapter = PeerIdAdapter(),
+                    gateway_device_idAdapter = PeerIdAdapter(),
+                ),
                 device_routesAdapter = Device_routes.Adapter(
                     device_idAdapter = PeerIdAdapter(),
                     last_seen_timestampAdapter = InstantEpochSecondsAdapter,

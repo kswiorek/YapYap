@@ -26,11 +26,11 @@ end to end: the routing side in `docs/file/cleanup.md` and the orchestrator side
 `docs/file/orchestrator-cleanup.md` with its follow-up review in `docs/file/code-review-report.md` (November 2026).
 The GUI file-transfer surface and link embeds are built on the desktop (`docs/gui/11-files-and-embeds.md`).
 WebRTC health (session repair, reachability probe, flap backoff) is described in `docs/webrtc-health.md`.
-The mobile version (Android first, iOS outlined) is maintained in the single document `docs/mobile/plan.md`:
-current state, decisions, ground rules, completed outcomes, the emulator verification log and what is left. Priority
-1 is push notifications and proper process management (design settled 2026-12-18: user-run push gateways offered as
-device services on the global chain, with their keys kept on the gateway, plus a UnifiedPush fallback; P0 Android
-spike done, P1 next — see `docs/mobile/push-notifications.md`); then owner-led real-phone
+The mobile version (Android first, iOS outlined) is maintained in the single document `docs/mobile/plan.md`: current
+state, decisions, ground rules, completed outcomes, the emulator verification log and what is left. Priority 1 is push
+notifications and proper process management (design settled 2026-12-18: user-run push gateways offered as device
+services on the global chain, with their keys kept on the gateway, plus a UnifiedPush fallback; P0 Android spike and P1
+wire types/keyring slots/schema done, P2 next — see `docs/mobile/push-notifications.md`); then owner-led real-phone
 session, battery measurement and the first tagged release/F-Droid. Phase H (release key, GitHub secrets, signed CI
 build/install) is done (2026-12-18) and master's tag-driven release versioning is merged. The former
 `android-finish.md`, `follow-ups.md` and `pragmatic-review.md` were merged into it and removed on 2026-12-18.
@@ -113,10 +113,11 @@ generated SQLDelight queries stay in their owner's package; the ownership excerp
 
 #### Data Types (`standards/architecture/data-types.md`)
 
-Keys, ids and entities are typed with fail-fast `require()` validation (never raw bytes/strings), time values are
-`Instant`/`Duration` (bare millisecond/second numbers only at the wire and storage columns), keyring entries are
-KeySlots with stable names, one entity per table named for what it is, generated SQLDelight classes never leave their
-store.
+Keys, ids and entities are typed with fail-fast `require()` validation (never raw bytes/strings), secrets and
+capabilities (private and seal keys, push tokens, WebPush endpoints) are never printed (`toString`, log fields,
+exception messages), time values are `Instant`/`Duration` (bare millisecond/second numbers only at the wire and storage
+columns), keyring entries are KeySlots with stable names, one entity per table named for what it is, generated
+SQLDelight classes never leave their store.
 
 #### Composition Root (`standards/architecture/composition-root.md`)
 
@@ -445,7 +446,12 @@ overrides them.**
 **Last Generated**: 2026-11-25 — standards-discover Phase 8 (153 standards applied from discovery findings in
 config/code/docs/external analysis; three new categories added — architecture/, protocol/, build/; web-only baseline
 files backend/api.md and frontend/css.md pruned; INDEX regenerated)
-**Last Updated**: 2026-12-19 — the Android debug build is `org.yapyap.debug` ("YapYap Debug") and installs
+**Last Updated**: 2026-12-19 — push P1 done (`docs/mobile/push-notifications.md`, Phase P1 Status): global events
+`SetDeviceServices` (9) and `SetPushTarget` (10), SYSTEM `PushWake` (9), the push gateway's two `KeySlot`s and the
+`device_services`/`device_push_targets` tables (migration 8; `docs/guide.md` §4 ownership, `docs/global events.md`
+event table); on-phone JVM tests need sqlite-jdbc's glibc native (`docs/mobile/plan.md` ground rules). New
+architecture standard in `data-types.md` (owner decision): secrets and capabilities are never printed.
+2026-12-19 — the Android debug build is `org.yapyap.debug` ("YapYap Debug") and installs
 beside the release `org.yapyap`; building and debugging on the phone itself (Termux + proot, aarch64 aapt2
 override, Wireless debugging to `127.0.0.1`) recorded in `docs/mobile/plan.md` ground rules (tech-stack updated).
 2026-12-18 — push P0 Android spike done (`docs/mobile/push-notifications.md`, Spike Findings);

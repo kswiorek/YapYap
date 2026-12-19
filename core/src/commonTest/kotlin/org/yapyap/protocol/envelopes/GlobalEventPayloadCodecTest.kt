@@ -207,6 +207,10 @@ class GlobalEventPayloadCodecTest {
             GlobalEventPayload.RemoveDevice(device.deviceId),
             GlobalEventPayload.SetSignedPreKey(key, key),
             GlobalEventPayload.UpdateAccountMetadata(listOf(MetadataEntry("name", "Ada")), emptyList()),
+            GlobalEventPayload.SetDeviceServices(
+                listOf(DeviceService.PushGateway(null, ByteArray(P256_UNCOMPRESSED_POINT_BYTES) { 4 })),
+            ),
+            GlobalEventPayload.SetPushTarget(PushTarget.Fcm(device.deviceId, "token")),
         )
     }
 
@@ -219,6 +223,8 @@ class GlobalEventPayloadCodecTest {
         is GlobalEventPayload.RemoveDevice -> unknownExtensions
         is GlobalEventPayload.SetSignedPreKey -> unknownExtensions
         is GlobalEventPayload.UpdateAccountMetadata -> unknownExtensions
+        is GlobalEventPayload.SetDeviceServices -> unknownExtensions
+        is GlobalEventPayload.SetPushTarget -> unknownExtensions
         is GlobalEventPayload.Unknown -> error("not a known kind")
     }
 

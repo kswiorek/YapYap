@@ -8,6 +8,7 @@ import org.yapyap.protocol.MAX_PING_ROOMS
 import org.yapyap.protocol.MAX_WIRE_ID_LIST
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.PacketType
+import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.RoomId
 import kotlin.math.roundToInt
 import kotlin.time.Instant
@@ -15,8 +16,8 @@ import kotlin.uuid.Uuid
 
 /**
  * The SYSTEM family's routing header — the whole packet: SYSTEM traffic is hop-to-hop control
- * (dispositions, pings, typing, log-off), never relayed and never end-to-end encrypted, so it has
- * no content. The hop signature authenticates it.
+ * (dispositions, pings, typing, log-off, call presence, push wakes), never relayed and never end-to-end
+ * encrypted, so it has no content. The hop signature authenticates it.
  */
 internal sealed interface SystemPayload {
     val kind: SystemEnvelopeKind
@@ -277,6 +278,64 @@ internal sealed interface SystemPayload {
         }
     }
 
+    /**
+     * Asks a push gateway to wake [targetDeviceId] (docs/mobile/push-notifications.md). It names the device, never
+     * a token: the gateway forwards only when the target's push target on the chain names this gateway. Sent
+     * only for a user-visible message or a ringing call. [sealedPayload] is opaque to the gateway, for an
+     * end-to-end encrypted envelope carried inside the push; absent, the push is a bare wake.
+     */
+    data class PushWake(
+        val targetDeviceId: PeerId,
+        val urgency: PushWakeUrgency,
+        val sealedPayload: ByteArray? = null,
+    ) : SystemPayload {
+        override val kind: SystemEnvelopeKind = SystemEnvelopeKind.PUSH_WAKE
+
+        init {
+            if (sealedPayload != null) {
+                require(sealedPayload.size in 1..MAX_PUSH_SEALED_PAYLOAD_BYTES) {
+                    "sealedPayload of ${sealedPayload.size} bytes is outside 1..$MAX_PUSH_SEALED_PAYLOAD_BYTES"
+                }
+            }
+        }
+
+        override fun encode(): ByteArray {
+            val writer = ByteWriter(1 + 66 + 1 + 1 + 4 + (sealedPayload?.size ?: 0))
+            writer.writeByte(kind.wireValue)
+            writer.writePeerId(targetDeviceId)
+            writer.writeByte(urgency.wireValue)
+            writer.writeNullableByteArray(sealedPayload)
+            return writer.toByteArray()
+        }
+
+        override fun equals(other: Any?): Boolean =
+            other is PushWake &&
+                    targetDeviceId == other.targetDeviceId &&
+                    urgency == other.urgency &&
+                    sealedPayload.contentEquals(other.sealedPayload)
+
+        override fun hashCode(): Int {
+            var result = targetDeviceId.hashCode()
+            result = 31 * result + urgency.hashCode()
+            result = 31 * result + (sealedPayload?.contentHashCode() ?: 0)
+            return result
+        }
+
+        companion object {
+            fun decode(bytes: ByteArray): PushWake {
+                val reader = ByteReader(bytes)
+                require(SystemEnvelopeKind.fromWireValue(reader.readByte()) == SystemEnvelopeKind.PUSH_WAKE) {
+                    "Expected PUSH_WAKE payload kind"
+                }
+                val targetDeviceId = reader.readPeerId()
+                val urgency = PushWakeUrgency.fromWireValue(reader.readByte())
+                val sealedPayload = reader.readNullableByteArray(MAX_PUSH_SEALED_PAYLOAD_BYTES)
+                reader.requireFullyRead()
+                return PushWake(targetDeviceId, urgency, sealedPayload)
+            }
+        }
+    }
+
     object LogOff : SystemPayload {
         override val kind: SystemEnvelopeKind = SystemEnvelopeKind.LOG_OFF
         override fun encode(): ByteArray {
@@ -305,6 +364,7 @@ internal sealed interface SystemPayload {
                 SystemEnvelopeKind.PING -> Ping.decode(bytes)
                 SystemEnvelopeKind.LOG_OFF -> LogOff.decode(bytes)
                 SystemEnvelopeKind.CALL_PRESENCE -> CallPresence.decode(bytes)
+                SystemEnvelopeKind.PUSH_WAKE -> PushWake.decode(bytes)
             }
         }
     }
@@ -319,7 +379,8 @@ internal enum class SystemEnvelopeKind(val wireValue: Byte) {
     TYPING_INDICATOR(5),
     PING(6),
     LOG_OFF(7),
-    CALL_PRESENCE(8);
+    CALL_PRESENCE(8),
+    PUSH_WAKE(9);
 
     companion object {
         fun fromWireValue(value: Byte): SystemEnvelopeKind =

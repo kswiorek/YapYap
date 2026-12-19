@@ -15,7 +15,7 @@ import org.yapyap.routing.router.InboundSideEffect
 
 /**
  * The header-only, hop-signed SYSTEM family: fire-and-forget control traffic, never an outbox row. ACK/NACK
- * dispositions, pings, log-off and typing.
+ * dispositions, pings, log-off, typing, call presence and push wakes.
  *
  * This handler sits with the kernel's inbound pipeline rather than in a service package: SYSTEM
  * is a family whose meaning the kernel owns (ACK/NACK are outbox obligations; ping/log-off are
@@ -152,6 +152,22 @@ internal class SystemInboundHandler(
                     ),
                 )
                 calls.onCallPresence(env.source, payload)
+                InboundHandleResult.Success()
+            }
+
+            is SystemPayload.PushWake -> {
+                // No push gateway runs on this device, so nothing forwards the wake. Push only shortens
+                // the wait: the target still gets its message by pull sync.
+                AppLog.debug(
+                    component = LogComponent.ROUTER,
+                    event = LogEvent.PUSH_WAKE_DROPPED,
+                    message = "Dropped push wake: no push gateway on this device",
+                    fields = mapOf(
+                        "source" to env.source,
+                        "targetDeviceId" to payload.targetDeviceId,
+                        "urgency" to payload.urgency,
+                    ),
+                )
                 InboundHandleResult.Success()
             }
         }

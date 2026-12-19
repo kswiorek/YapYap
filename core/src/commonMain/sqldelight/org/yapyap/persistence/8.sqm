@@ -1,0 +1,21 @@
+-- Push notifications (docs/mobile/push-notifications.md, Phase P1): the services each device offers and each
+-- device's push target, projections of the global fold like `devices`. The migration runs with foreign keys off
+-- inside one transaction, followed by foreign_key_check (DatabaseInitializer); both tables start empty.
+
+CREATE TABLE device_services (
+    device_id TEXT NOT NULL,
+    kind INTEGER NOT NULL,
+    body BLOB NOT NULL,
+    PRIMARY KEY (device_id, kind),
+    FOREIGN KEY (device_id) REFERENCES devices(device_id)
+);
+
+CREATE TABLE device_push_targets (
+    device_id TEXT NOT NULL PRIMARY KEY,
+    target_kind INTEGER NOT NULL,
+    gateway_device_id TEXT,
+    token_or_endpoint TEXT NOT NULL,
+    p256dh_pub_key BLOB,
+    auth_secret BLOB,
+    FOREIGN KEY (device_id) REFERENCES devices(device_id)
+);

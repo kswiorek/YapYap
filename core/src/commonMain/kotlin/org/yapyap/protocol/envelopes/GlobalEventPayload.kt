@@ -499,6 +499,80 @@ internal sealed interface GlobalEventPayload {
     }
 
     /**
+     * The whole list of services the author device offers the network (docs/mobile/push-notifications.md,
+     * Settled Decision 3). The author IS the subject — no target field. The device's latest event replaces its
+     * whole list: an entry left out is withdrawn, and an empty list withdraws everything. At most one entry per
+     * kind, known or not.
+     */
+    data class SetDeviceServices(
+        val services: List<DeviceService>,
+        /** Fields from a newer writer that this version does not know, kept so the event encodes back unchanged. */
+        val unknownExtensions: List<WireExtension> = emptyList(),
+    ) : GlobalEventPayload {
+        val kind: GlobalEventKind = GlobalEventKind.SET_DEVICE_SERVICES
+
+        init {
+            require(services.size <= MAX_DEVICE_SERVICES) { "more than $MAX_DEVICE_SERVICES device services" }
+            require(services.map { it.kindWire }.toSet().size == services.size) { "two device services of one kind" }
+        }
+
+        override fun encode(): ByteArray {
+            val writer = ByteWriter(64)
+            writer.writeByte(kind.wireValue)
+            DeviceService.writeList(writer, services)
+            WireExtensions.writeTrailing(writer, emptyList(), unknownExtensions)
+            return writer.toByteArray()
+        }
+
+        companion object {
+            fun decode(bytes: ByteArray): SetDeviceServices {
+                val reader = ByteReader(bytes)
+                require(reader.readByte() == GlobalEventKind.SET_DEVICE_SERVICES.wireValue) {
+                    "Expected SET_DEVICE_SERVICES event kind"
+                }
+                val services = DeviceService.readList(reader)
+                val unknownExtensions = WireExtensions.readTrailing(reader)
+                reader.requireFullyRead()
+                return SetDeviceServices(services, unknownExtensions)
+            }
+        }
+    }
+
+    /**
+     * Publishes the author device's push target, or clears it when [target] is null. The author IS the subject —
+     * no target field. Separate from [SetDeviceServices]: a push target is something the device uses, not
+     * something it offers.
+     */
+    data class SetPushTarget(
+        val target: PushTarget?,
+        /** Fields from a newer writer that this version does not know, kept so the event encodes back unchanged. */
+        val unknownExtensions: List<WireExtension> = emptyList(),
+    ) : GlobalEventPayload {
+        val kind: GlobalEventKind = GlobalEventKind.SET_PUSH_TARGET
+
+        override fun encode(): ByteArray {
+            val writer = ByteWriter(64)
+            writer.writeByte(kind.wireValue)
+            writer.writeNullable(target) { PushTarget.write(writer, it) }
+            WireExtensions.writeTrailing(writer, emptyList(), unknownExtensions)
+            return writer.toByteArray()
+        }
+
+        companion object {
+            fun decode(bytes: ByteArray): SetPushTarget {
+                val reader = ByteReader(bytes)
+                require(reader.readByte() == GlobalEventKind.SET_PUSH_TARGET.wireValue) {
+                    "Expected SET_PUSH_TARGET event kind"
+                }
+                val target = reader.readNullable { PushTarget.read(reader) }
+                val unknownExtensions = WireExtensions.readTrailing(reader)
+                reader.requireFullyRead()
+                return SetPushTarget(target, unknownExtensions)
+            }
+        }
+    }
+
+    /**
      * An event of a kind this version does not know, produced only by [decode]; this device never
      * builds one. Its node is never folded: it gets the `UNSUPPORTED` verdict, and is judged again
      * after an upgrade. The bytes are kept so the event encodes back unchanged.
@@ -529,6 +603,8 @@ internal sealed interface GlobalEventPayload {
                 GlobalEventKind.REMOVE_DEVICE -> RemoveDevice.decode(bytes)
                 GlobalEventKind.SET_SIGNED_PRE_KEY -> SetSignedPreKey.decode(bytes)
                 GlobalEventKind.UPDATE_ACCOUNT_METADATA -> UpdateAccountMetadata.decode(bytes)
+                GlobalEventKind.SET_DEVICE_SERVICES -> SetDeviceServices.decode(bytes)
+                GlobalEventKind.SET_PUSH_TARGET -> SetPushTarget.decode(bytes)
             }
         }
     }
@@ -542,7 +618,9 @@ internal enum class GlobalEventKind(val wireValue: Byte) {
     REMOVE_ACCOUNT(5),
     REMOVE_DEVICE(6),
     SET_SIGNED_PRE_KEY(7),
-    UPDATE_ACCOUNT_METADATA(8);
+    UPDATE_ACCOUNT_METADATA(8),
+    SET_DEVICE_SERVICES(9),
+    SET_PUSH_TARGET(10);
 
     companion object {
         /** The kind written as [value], or null for a kind this version does not know. */

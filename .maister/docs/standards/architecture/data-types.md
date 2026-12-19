@@ -38,6 +38,30 @@ public data class PeerId(val id: String) {
 }
 ```
 
+### Secrets and capabilities are never printed
+
+A value that lets its holder do something is never printed. That covers private keys, seal keys and onboarding
+secrets. It also covers capabilities that are not keys: with an FCM registration token, or a WebPush endpoint and
+its `auth` secret, anyone can push to the device. A type holding such a value overrides `toString` to say what it is
+without the value: `SealKey(redacted)`, the token's length, the gateway device it names. A data class holding one
+overrides it too, because the generated `toString` prints every property. The value never goes into a log field or
+an exception message either. Public keys and ids may be printed (a public key as a short hex prefix).
+
+Sources: code, owner decision (2026-12-19, push P1) · confidence 90.
+Evidence:
+
+- crypto/keys/Keys.kt prints `SigningPrivateKey(redacted)` and `EncryptionPrivateKey(redacted)`; protocol/SealKey.kt
+  prints `SealKey(redacted)`.
+- protocol/envelopes/PushTypes.kt: `PushTarget.Fcm` prints the token's length and `PushTarget.UnifiedPush` only its
+  gateway device. docs/mobile/push-notifications.md P3: the FCM client "never logs tokens or private keys".
+- protocol/identity/PublicKeys.kt: public keys print a hex prefix.
+
+```kotlin
+data class Fcm(val gatewayDeviceId: PeerId, val token: String) : PushTarget {
+    override fun toString(): String = "Fcm(gatewayDeviceId=$gatewayDeviceId, token of ${token.length} chars)"
+}
+```
+
 ### Time values are typed
 
 A point in time is `kotlin.time.Instant` and a span is `kotlin.time.Duration`, in fields, parameters, constants and

@@ -28,7 +28,7 @@ release sequence. Items already verified in the 2026-12-18 emulator pass are not
 - [ ] **1. Push notifications and proper process management** — design revised 2026-12-18: user-run Stateless Blind
   Push Gateways (FCM, keys strictly local on gateway node) + UnifiedPush fallback (GrapheneOS/F-Droid), `PUSH`
   background mode; Phases P0–P9 in [`push-notifications.md`](push-notifications.md). P0 (Android spike) done
-  2026-12-18, results in its Spike Findings; P1 next.
+  2026-12-18, results in its Spike Findings; P1 (wire types, keyring slots, schema) done 2026-12-19; P2 next.
 - [x] **2. Phase H** — done 2026-12-18: owner set the four GitHub secrets; CI built signed release APKs and the
   app installs fine. Release version is tag-driven after the master merge (`v<major>.<minor>.<patch>[-suffix]`).
 - [ ] **3. Phase I** — real-phone calls/QR/active + passive soak; judge audio/proximity/Telecom hardware/camera.
@@ -382,6 +382,12 @@ Outline only; detail when work starts. Compact shell already serves iOS.
   then lists the phone twice (`127.0.0.1` and mDNS), so set `ANDROID_SERIAL=127.0.0.1:<port>`.
   `:androidApp:installDebug`, `adb logcat --pid=$(adb shell pidof org.yapyap.debug)` and
   `jdb -attach` through `adb forward tcp:8700 jdwp:<pid>` all work. Kotlin/Native (iOS) is disabled on that host.
+  JVM tests that open SQLite need the glibc native of sqlite-jdbc: it sees `/system/bin/app_process` through
+  proot, takes the host for Android and loads its bionic `Linux-Android` build, so every `JdbcSqliteDriver` fails
+  with `UnsatisfiedLinkError`. Unpack `org/sqlite/native/Linux/aarch64/libsqlitejdbc.so` from the sqlite-jdbc jar
+  and run Gradle with `JAVA_TOOL_OPTIONS="-Dorg.sqlite.lib.path=<its dir> -Dorg.sqlite.lib.name=libsqlitejdbc.so"`.
+  Two checks still fail there, and need a desktop or CI. SQLDelight's `verify…Migration` task ignores the override
+  inside Gradle. The desktop `composeApp:jvmTest` needs a display (`HeadlessException`).
 - **Real phone (I/J):** owner's phone on USB, use `-s`/`ANDROID_SERIAL`; touch only `org.yapyap` and
   `org.yapyap.debug`; never `pm clear`/uninstall without asking (identity may be kept); release build is
   non-debuggable so read logs from logcat tag `YapYap` (`adb logcat -v time -s YapYap > phone.log`), not `run-as`.

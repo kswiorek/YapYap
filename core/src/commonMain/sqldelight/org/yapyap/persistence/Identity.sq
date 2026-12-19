@@ -60,6 +60,29 @@ CREATE TABLE signed_prekeys (
     FOREIGN KEY (device_id) REFERENCES devices(device_id)
 );
 
+-- The services each device offers the network, one row per entry of its latest SetDeviceServices
+-- (docs/mobile/push-notifications.md). `kind` is the entry's kind byte and `body` its wire encoding, which the
+-- store decodes into a DeviceService: one table for every kind, so a new kind needs no schema change.
+CREATE TABLE device_services (
+    device_id TEXT AS PeerId NOT NULL,
+    kind INTEGER NOT NULL,
+    body BLOB NOT NULL,
+    PRIMARY KEY (device_id, kind),
+    FOREIGN KEY (device_id) REFERENCES devices(device_id)
+);
+
+-- Each device's push target, from its latest SetPushTarget. `token_or_endpoint` is the FCM token or the
+-- WebPush endpoint, by `target_kind` (the PushTarget kind byte); the WebPush keys are set only for UnifiedPush.
+CREATE TABLE device_push_targets (
+    device_id TEXT AS PeerId NOT NULL PRIMARY KEY,
+    target_kind INTEGER NOT NULL,
+    gateway_device_id TEXT AS PeerId,
+    token_or_endpoint TEXT NOT NULL,
+    p256dh_pub_key BLOB,
+    auth_secret BLOB,
+    FOREIGN KEY (device_id) REFERENCES devices(device_id)
+);
+
 putAccount:
 INSERT OR REPLACE INTO accounts (
     account_id,
@@ -243,6 +266,44 @@ selectActiveDeviceIds:
 SELECT device_id
 FROM devices
 WHERE status != 'BANNED';
+
+putDeviceService:
+INSERT OR REPLACE INTO device_services (device_id, kind, body) VALUES (?, ?, ?);
+
+deleteDeviceServicesForDevice:
+DELETE FROM device_services
+WHERE device_id = ?;
+
+selectDeviceServicesForDevice:
+SELECT kind, body
+FROM device_services
+WHERE device_id = ?;
+
+-- Every device's services, banned devices left out.
+selectActiveDeviceServices:
+SELECT device_services.device_id, device_services.kind, device_services.body
+FROM device_services
+JOIN devices ON devices.device_id = device_services.device_id
+WHERE devices.status != 'BANNED';
+
+putDevicePushTarget:
+INSERT OR REPLACE INTO device_push_targets (
+    device_id,
+    target_kind,
+    gateway_device_id,
+    token_or_endpoint,
+    p256dh_pub_key,
+    auth_secret
+) VALUES (?, ?, ?, ?, ?, ?);
+
+deleteDevicePushTarget:
+DELETE FROM device_push_targets
+WHERE device_id = ?;
+
+selectDevicePushTarget:
+SELECT *
+FROM device_push_targets
+WHERE device_id = ?;
 
 CREATE INDEX devices_account_idx ON devices(account_id);
 CREATE INDEX signed_prekeys_device_idx ON signed_prekeys(device_id);

@@ -537,6 +537,8 @@ internal class DefaultGlobalEventProjector(
             is GlobalEventPayload.RemoveDevice,
             is GlobalEventPayload.SetSignedPreKey,
             is GlobalEventPayload.UpdateAccountMetadata,
+            is GlobalEventPayload.SetDeviceServices,
+            is GlobalEventPayload.SetPushTarget,
             is GlobalEventPayload.Unknown,
             null -> true
         }

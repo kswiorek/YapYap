@@ -1,10 +1,11 @@
 # Push notifications and proper process management
 
-Status updated 2026-12-18 (architecture revised: user-run Stateless Blind Push Gateways + UnifiedPush fallback;
-step-by-step plan ready for fresh contexts). **P0 spike done 2026-12-18** (see
-[Spike Findings](#spike-findings-p0-2026-12-18)); **P1 is next.** The gateway announcement was generalized on
-2026-12-18 into `SetDeviceServices`, one global event that lists everything a device offers the network (Settled
-Decision 3). Item 1 of [`plan.md`](plan.md).
+Status updated 2026-12-19 (architecture revised 2026-12-18: user-run Stateless Blind Push Gateways + UnifiedPush
+fallback; step-by-step plan ready for fresh contexts). **P0 spike done 2026-12-18** (see
+[Spike Findings](#spike-findings-p0-2026-12-18)); **P1 done 2026-12-19** (wire types, keyring slots, schema; see its
+[Status](#phase-p1--protocol-wire-types-keyslot-and-sqldelight-schema)); **P2 is next.** The gateway announcement
+was generalized on 2026-12-18 into `SetDeviceServices`, one global event that lists everything a device offers the
+network (Settled Decision 3). Item 1 of [`plan.md`](plan.md).
 
 Session-start prompt (paste with `N` filled in, e.g. `P0`..`P9`):
 
@@ -166,7 +167,8 @@ Session-start prompt (paste with `N` filled in, e.g. `P0`..`P9`):
 
 - [x] **P0** — Android spike (runtime Firebase without `google-services.json`, FGS exemption, UnifiedPush `ntfy`/`Sunup`)
   — done 2026-12-18, see [Spike Findings](#spike-findings-p0-2026-12-18)
-- [ ] **P1** — Protocol wire types (`SetDeviceServices`, `SetPushTarget`, `PushWake`), `KeySlot`, SQLDelight schema & migration
+- [x] **P1** — Protocol wire types (`SetDeviceServices`, `SetPushTarget`, `PushWake`), `KeySlot`, SQLDelight schema & migration
+  — done 2026-12-19, see its Status
 - [ ] **P2** — Global fold, identity projection, `DeviceDirectory` & `IdentityReader` views
 - [ ] **P3** — Core HTTP push clients (`FcmClient` HTTP v1 + `WebPushClient` RFC 8291/VAPID)
 - [ ] **P4** — Router push engine (`PushWakeDispatcher` + `PushGatewayService` + `SystemInboundHandler` hook)
@@ -295,6 +297,56 @@ clean working tree apart from findings recorded in this file.
 ---
 
 ### Phase P1 — Protocol wire types, `KeySlot`, and SQLDelight schema
+
+**Status: done 2026-12-19.** What landed, and where it differs from the plan below:
+
+- **Wire types.**
+  - `protocol/envelopes/PushTypes.kt`: `FcmClientConfig`, `PushTarget` (`Fcm`, `UnifiedPush`, `Unknown`) with
+    `PushTargetKind`, and `PushWakeUrgency`. `DeviceServiceTypes.kt`: `DeviceService` (`PushGateway`, `Unknown`)
+    with `DeviceServiceKind`.
+  - Global kinds `SET_DEVICE_SERVICES(9)` and `SET_PUSH_TARGET(10)`; SYSTEM kind `PUSH_WAKE(9)`. The SYSTEM
+    observability profile gains `targetDeviceId`, `urgency` and `sealedPayload`, all routing-visible.
+  - `docs/global events.md` (event table) and `docs/envelope-redesign.md` §4 (SYSTEM row) list them.
+- **Additions to the plan.**
+  - The `PushGateway` body ends in an optional `WireExtensions` block (`unknownExtensions`). A field added later is
+    then a new tag that older nodes keep, not a new kind. One example is a second `applicationId` for
+    `org.yapyap.debug`, the open question in the research notes.
+  - A push target is framed like a device service entry: its kind byte, then a length-prefixed body.
+    `MAX_PUSH_TARGET_BYTES = 8192` bounds the body; either known kind fits at its field bounds.
+  - Decode bounds chosen: `MAX_DEVICE_SERVICES = 32` (one entry per kind) and `MAX_DEVICE_SERVICE_BYTES = 4096`.
+  - Each `Unknown` refuses a known kind byte. `PushTarget.toString` leaves out the token, the endpoint and the keys,
+    since whoever holds them can push to the device.
+- **Behaviour until later phases.**
+  - The global fold stores both new events `VERIFIED` with no effect. It replays every node on each run, so P2's
+    fold picks up any already stored.
+  - `SystemInboundHandler` drops a `PushWake` (`LogEvent.PUSH_WAKE_DROPPED`); P4 adds the gateway.
+  - Nothing publishes the events yet: the publish helpers come in P2.
+- **Keyring.** `KeySlot.PushGatewayFcmServiceAccount` and `KeySlot.PushGatewayVapidPrivate`, both in
+  `KeySlot.wellKnown`, so `deleteAll` (reset) removes them.
+- **Schema.** `device_services` and `device_push_targets` in `Identity.sq`, migration `8.sqm` (schema version 9),
+  and a row in `docs/guide.md` §4.
+  - Queries for P2's store: `putDeviceService`, `deleteDeviceServicesForDevice`, `selectDeviceServicesForDevice`,
+    `selectActiveDeviceServices` (banned devices left out), `putDevicePushTarget`, `deleteDevicePushTarget` and
+    `selectDevicePushTarget`. Nothing calls them yet.
+- **Tests.**
+  - `PushTypesCodecTest` covers round trips (each gateway shape, an empty list, every target shape, clearing).
+  - It also checks that an unknown service beside a gateway, an unknown target kind and gateway extensions come
+    back byte for byte.
+  - Refused: two entries of one kind (known or unknown), a gateway with neither field, a bad VAPID point, blank or
+    over-bound fields, counts and bodies, and bad endpoints and keys.
+  - `SystemEnvelopeCodecTest` covers `PushWake`, `GlobalEventPayloadCodecTest` runs its extension tests over the
+    new kinds, `DefaultKeyStoreIntegrationTest` covers the reset, and `DatabaseInitializerJvmTest` covers the
+    upgrade from version 8 (`foreign_key_check` passes, the device foreign key holds).
+- **Verification** (2026-12-19, gate run on the phone, `docs/mobile/plan.md` ground rules):
+  - Passed: `core:jvmTest` 2750/2750, `core:testAndroidHostTest` 2181/2181 and `composeApp:testAndroidHostTest`
+    584/584. `ArchitectureTest`, `PublicApiSurfaceTest`, `GuiApiBoundaryTest`, `checkComposeStringValues` and
+    `androidApp` lint also passed.
+  - Not passing there, for reasons of the environment, not this change:
+    - `composeApp:jvmTest`: 85 of 884 fail, all from AWT having no display (`HeadlessException` in Compose
+      string resources, then missing toasts and timeouts). P1 changes nothing in `composeApp`.
+    - `:core:verifyCommonMainYapYapDatabaseMigration` cannot load SQLite there. Instead, migration 8's tables
+      were compared with `Identity.sq`'s through the plugin's own driver: same columns, keys and foreign keys.
+  - Both are still to run on a desktop or CI.
 
 **Goal.** Define the hand-written wire types, keyring slots, and database tables for device services (push gateways
 first), push targets, and push wake packets.

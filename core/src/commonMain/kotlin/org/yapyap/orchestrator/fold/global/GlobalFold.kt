@@ -630,6 +630,14 @@ internal suspend fun replayFold(
                 verdicts[id] = VerificationState.VERIFIED
             }
 
+            is GlobalEventPayload.SetDeviceServices,
+            is GlobalEventPayload.SetPushTarget -> {
+                // Authentic, and without effect: this version does not fold device services or push
+                // targets. The fold replays every node on each run, so a version that folds them picks
+                // these up on its first run.
+                verdicts[id] = VerificationState.VERIFIED
+            }
+
             is GlobalEventPayload.Unknown ->
                 error("fold invariant violated: an unknown event must be marked unsupported by the adapter")
         }
