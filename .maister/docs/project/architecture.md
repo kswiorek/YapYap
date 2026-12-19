@@ -70,7 +70,9 @@ Lower layers declare ports that upper layers implement (`DeviceDirectory`, `Sync
 
 - **Location**: `core/src/commonMain/kotlin/org/yapyap/transport/`
 - **Purpose**: `SessionTransport<K>` implementations — Tor (long-lived streams via kmp-tor) and WebRTC (data channels
-  via the Ktor WebRTC client, signaling over Tor)
+  via the Ktor WebRTC client, signaling over Tor). Beside them, the push senders (`transport/push`: `FcmClient` for
+  FCM HTTP v1, `WebPushClient` for WebPush with RFC 8291 encryption and VAPID), which post one wake per call over
+  Ktor's HTTP client; the router's push engine uses them from push phase P4
 
 ### Protocol (`org.yapyap.protocol.*`)
 

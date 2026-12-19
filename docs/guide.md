@@ -107,6 +107,10 @@ lose the boundary that matters most here: who knows about devices and packets, a
 - Implement `SessionTransport<K>`: per-remote session states, idempotent open/close, send on an open session.
 - Know nothing about the database, accounts, identity, crypto sessions or retry policy. The only key a transport
   holds is its own (the onion key, kept in Tor's state directory).
+- The push senders (`transport/push`: FCM HTTP v1 and WebPush over Ktor's HTTP client) are not session transports.
+  Each call posts one wake to a push service, with the target and the gateway's credentials the caller hands in; the
+  FCM sender keeps only its OAuth2 access token, in memory. Google's JSON is read with kotlinx.serialization there
+  and nowhere on YapYap's wire ([`mobile/push-notifications.md`](mobile/push-notifications.md) P3).
 - Details: [`transport.md`](transport.md).
 
 ### Services beside the layers

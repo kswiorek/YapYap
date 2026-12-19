@@ -103,15 +103,20 @@ kotlin {
             implementation(libs.ktor.network)
             implementation(libs.ktor.io)
             implementation(libs.ktor.client.webrtc)
+            // The push gateway's HTTP senders (transport/push): FCM HTTP v1 and WebPush.
+            implementation(libs.ktor.client.core)
             implementation(libs.coroutines.extensions)
             implementation(libs.cryptography.core)
             implementation(libs.cryptography.provider.optimal)
             implementation(libs.tomlkt)
             implementation(libs.kotlinx.serialization.core)
+            // Google's OAuth2 and FCM JSON in transport/push only; YapYap's own wire stays hand-written.
+            implementation(libs.kotlinx.serialization.json)
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)
             implementation(libs.kotlinx.coroutinesTest)
+            implementation(libs.ktor.client.mock)
         }
         if (enableAndroid) {
             androidMain.dependencies {
@@ -119,6 +124,7 @@ kotlin {
                 implementation(libs.androidx.sqlite)
                 implementation(libs.sqlcipher.android)
                 implementation(libs.cryptography.provider.jdk.bc)
+                implementation(libs.ktor.client.okhttp)
             }
             // Host tests run on the local JVM: plain SQLite through JDBC, as the desktop tests do.
             getByName("androidHostTest").dependencies {
@@ -132,9 +138,11 @@ kotlin {
         }
         iosMain.dependencies {
             implementation(libs.native.driver)
+            implementation(libs.ktor.client.darwin)
         }
         jvmMain.dependencies {
             implementation(libs.cryptography.provider.jdk.bc)
+            implementation(libs.ktor.client.java)
             // ktor-client-webrtc brings webrtc-java 0.16; this lifts it to our line. Its natives are per-OS
             // classifier jars Gradle can't pick.
             implementation("dev.onvoid.webrtc:webrtc-java:${libs.versions.webrtcJava.get()}")

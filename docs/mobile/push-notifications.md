@@ -4,8 +4,9 @@ Status updated 2026-12-19 (architecture revised 2026-12-18: user-run Stateless B
 fallback; step-by-step plan ready for fresh contexts). **P0 spike done 2026-12-18** (see
 [Spike Findings](#spike-findings-p0-2026-12-18)); **P1 done 2026-12-19** (wire types, keyring slots, schema; see its
 [Status](#phase-p1--protocol-wire-types-keyslot-and-sqldelight-schema)); **P2 done 2026-12-19** (fold, commit, read
-views; see its [Status](#phase-p2--global-fold-identity-projection-and-read-views)); **P3 is next.** The gateway
-announcement
+views; see its [Status](#phase-p2--global-fold-identity-projection-and-read-views)); **P3 done 2026-12-19** (FCM and
+WebPush senders; see its [Status](#phase-p3--core-http-push-clients-fcmclient--webpushclient)); **P4 is next.** The
+gateway announcement
 was generalized on 2026-12-18 into `SetDeviceServices`, one global event that lists everything a device offers the
 network (Settled Decision 3). Item 1 of [`plan.md`](plan.md).
 
@@ -173,7 +174,8 @@ Session-start prompt (paste with `N` filled in, e.g. `P0`..`P9`):
   — done 2026-12-19, see its Status
 - [x] **P2** — Global fold, identity projection, `DeviceDirectory` & `IdentityReader` views
   — done 2026-12-19, see its Status
-- [ ] **P3** — Core HTTP push clients (`FcmClient` HTTP v1 + `WebPushClient` RFC 8291/VAPID)
+- [x] **P3** — Core HTTP push clients (`FcmClient` HTTP v1 + `WebPushClient` RFC 8291/VAPID)
+  — done 2026-12-19, see its Status
 - [ ] **P4** — Router push engine (`PushWakeDispatcher` + `PushGatewayService` + `SystemInboundHandler` hook)
 - [ ] **P5** — Runtime API (`PushService`), `OrchestratorRuntime` wiring & headless relay CLI/config bootstrap
 - [ ] **P6** — Android `play`/`foss` flavors, cold-start Firebase init, `YapFirebaseMessagingService` & UnifiedPush receiver
@@ -560,6 +562,117 @@ tests green.
 ---
 
 ### Phase P3 — Core HTTP push clients (`FcmClient` + `WebPushClient`)
+
+**Status: done 2026-12-19.** What landed, and where it differs from the plan below:
+
+- **Package** `transport/push`, which imports only `protocol`.
+  - The crypto is cryptography-kotlin used directly, since transport may not import the `crypto` layer.
+  - `FcmClient`/`DefaultFcmClient` and `WebPushClient`/`DefaultWebPushClient` are the senders.
+  - `FcmServiceAccount`, `VapidKeyPair`, `WebPushEncryption`, `PushWakeMarker`, `PushJwt` and `PushHttp` support
+    them. `PushHttp` holds `expect fun pushHttpClient()`: the Java engine on the desktop, OkHttp on Android, Darwin
+    on iOS.
+  - The vocabulary is in `PushTransportTypes.kt`.
+- **Result vocabulary** (`PushSendResult`):
+  - `Delivered`, `TokenUnregistered`, `AuthFailed`, `QuotaExceeded`, `Rejected(statusCode, detail)` and
+    `TransientFailure(statusCode?, detail)`. A send never throws for an HTTP or network failure.
+  - **`InvalidConfig` was dropped.** The clients take parsed credentials, so they never meet an unusable config.
+  - `FcmServiceAccount.parse` refuses an unusable key file with an `IllegalArgumentException` that names the field.
+    That covers a missing or blank field, a `type` other than `service_account`, a non-https `token_uri` and a key
+    that does not decode. P5's `InvalidServiceAccountJson` comes from this.
+  - **`Rejected` was added** for a 4xx that is neither a token verdict nor an auth verdict (FCM `INVALID_ARGUMENT`,
+    WebPush 400 or 413). P4 then doesn't retry it as transient.
+  - **FCM `SENDER_ID_MISMATCH` (403) is `TokenUnregistered`.** The token belongs to another Firebase project, and this
+    gateway can't push to it until the phone registers again.
+  - `TransientFailure.statusCode` is null when no answer came back.
+- **FCM** (`DefaultFcmClient`).
+  - **Assertion:** an RS256 JWT with `iss`, `scope`, `aud = token_uri`, `iat` and `exp = iat + 1 h` (Google's
+    maximum). It is exchanged at `token_uri` for an access token.
+  - **Token cache:** the access token is kept in memory, under a `Mutex`, for the parsed account in use.
+  - **No "~5 min" refresh margin** (deviation). The token's lifetime is measured from just before its exchange, so
+    it never outlives Google's own expiry. A token that expires in flight gets a 401: FCM refusing a token drops it,
+    and the wake gets one fresh token and one more try. A second 401 is `AuthFailed`, and that token is dropped too.
+    A margin would have been an invented number.
+  - **Message:** `android.priority = HIGH`, `android.ttl` from the caller, `data = {"v":"1","u":"m"|"c"}`, and no
+    `notification` block.
+  - **The TTL is a parameter,** bounded to FCM's 0..28 days. P4 sets the value per urgency as a `RouterConfig` local
+    mechanic; the plan's 60 s and 3600 s were only examples.
+  - **Stage 1 only:** there is no `"p"` field. If P9 decides on Stage 2, it adds the sealed payload to both senders.
+- **WebPush** (`DefaultWebPushClient`, `WebPushEncryption`).
+  - **Encryption:** RFC 8291 `aes128gcm` as one record, with `rs = 4096` and no padding. 4096 is the RFC's example and
+    the payload size every push service accepts, so the plaintext is bounded to 3993 bytes.
+  - **Plaintext:** the same marker JSON as FCM's data, `{"v":"1","u":"m"}`, with string values as in Settled
+    Decision 7. The plan's P3 text had `"v":1`.
+  - **Headers:** `Content-Encoding: aes128gcm`, `TTL` from the caller, and `Urgency: high`.
+  - **VAPID (RFC 8292):** an ES256 JWT with `aud` (the endpoint's origin, with the port only when it is not the
+    default), `exp = now + 12 h` and `sub = mailto:push@yapyap.invalid`, sent as `Authorization: vapid t=…, k=…`.
+  - **Status map:**
+    - 2xx is `Delivered`. Autopush answers 201, ntfy 200.
+    - 404 and 410 are `TokenUnregistered`.
+    - 401 and 403 are `AuthFailed`.
+    - 429 is `QuotaExceeded`.
+    - Any other 4xx is `Rejected`, and anything else is `TransientFailure`.
+    - An endpoint Ktor cannot parse is `TokenUnregistered`.
+  - **Key pair for P5:** `VapidKeyPair.generate`, `encodePrivateKey` (PKCS#8 DER, the form
+    `KeySlot.PushGatewayVapidPrivate` stores) and `decodePrivateKey`, which derives the public key.
+  - **No `decryptWebPushAes128Gcm` in main code** (deviation). P0 found that the UnifiedPush connector decrypts on
+    the phone itself, so only tests need decryption. It is a test fixture in `PushTestFixtures.kt`, checked against
+    RFC 8291 Appendix A.
+- **Secrets are never printed** (`data-types.md`).
+  - A result carries no token, endpoint or response body.
+  - An FCM detail is only an upper-case error code. A network failure's detail is the exception's class, since
+    Ktor's messages quote the URL.
+  - The parsers' messages never quote their input. kotlinx.serialization's own message does, so it is replaced.
+  - `FcmServiceAccount` prints only its project and account, and `VapidKeyPair` only a prefix of its public key.
+- **Left for P4.**
+  - Nothing constructs the clients or calls `pushHttpClient()` yet. Wiring builds them and closes the client in P4.
+  - **Every send needs a time bound from P4.** The clients set no HTTP timeout, and the Java engine has none by
+    default. A token mint also runs under the lock, so that concurrent wakes share one. P4 bounds each send with a
+    `RouterConfig` local mechanic rather than P3 inventing a timeout.
+  - No R8 keep rules: nothing is loaded by name. The engines are explicit, the JSON is read as trees, and there are
+    no `@Serializable` classes. The release-build check comes once Android reaches this code (P4 wiring, P6
+    flavors).
+- **Dependencies** (`core/build.gradle.kts`):
+  - commonMain: `ktor-client-core` and `kotlinx-serialization-json`.
+  - One engine per platform: Java on the JVM, OkHttp on Android, Darwin on iOS.
+  - commonTest: `ktor-client-mock`.
+- **Docs.**
+  - `docs/guide.md` §2 (Transports): the push senders are not session transports.
+  - `.maister/docs/standards/architecture/layering.md`: kotlinx.serialization is now also for Google's JSON in
+    `transport/push`, never on YapYap's wire.
+  - `tech-stack.md` and `architecture.md`.
+- **Tests:** 54, offline on Ktor's `MockEngine`.
+  - `WebPushEncryptionTest` (7):
+    - RFC 8291 Appendix A, byte for byte;
+    - random round trips, each with a fresh salt and sender key;
+    - the header fields;
+    - the largest plaintext fills exactly 4096 bytes;
+    - refusals.
+    - Changing the key-info label made three of them fail.
+  - `WebPushClientTest` (11):
+    - the headers and the decrypted body, and the call marker with its TTL;
+    - the VAPID claims and signature, and the port in the audience;
+    - the status map;
+    - a network failure reported without the endpoint.
+  - `FcmClientTest` (22), against a fake Google token endpoint and FCM:
+    - the assertion's claims and its RS256 signature;
+    - token reuse, expiry, and a second account;
+    - the 401 retry once, then `AuthFailed`, with both refused tokens dropped;
+    - the token endpoint's refusal, rate limit, outage and malformed answer (nothing is cached);
+    - the message JSON, and the TTL bounds;
+    - the error map, with only codes as details;
+    - a network failure reported without the token.
+  - `FcmServiceAccountTest` (9) and `VapidKeyPairTest` (5).
+  - The test RSA key is generated at run time, so no key or service-account file is committed.
+- **Verification** (2026-12-19, gate run on the phone, `docs/mobile/plan.md` ground rules):
+  - Passed: `core:jvmTest` 2849/2849, `core:testAndroidHostTest` 2267/2267 and `composeApp:testAndroidHostTest`
+    584/584. `ArchitectureTest`, `PublicApiSurfaceTest`, `GuiApiBoundaryTest`, `checkComposeStringValues` and
+    `androidApp` lint also passed.
+  - `core:compileAndroidMain` built the OkHttp engine file.
+  - Not passing there, as in P1 and P2 and for the same reasons:
+    - `composeApp:jvmTest`: the same 85 of 884 fail, from AWT having no display. P3 changes nothing in `composeApp`.
+    - `:core:verifyCommonMainYapYapDatabaseMigration` cannot load SQLite there. P3 changes no schema.
+  - Still to run on a desktop or CI: those two, and the iOS compile. iOS compilation is skipped on the Linux phone,
+    so the Darwin engine file has not been compiled.
 
 **Goal.** Implement dependency-light, multiplatform Ktor HTTP push senders in `:core` using `cryptography-core` (zero
 Google Admin SDK, zero extra crypto libraries).

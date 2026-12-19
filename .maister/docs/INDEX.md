@@ -30,7 +30,7 @@ The mobile version (Android first, iOS outlined) is maintained in the single doc
 state, decisions, ground rules, completed outcomes, the emulator verification log and what is left. Priority 1 is push
 notifications and proper process management (design settled 2026-12-18: user-run push gateways offered as device
 services on the global chain, with their keys kept on the gateway, plus a UnifiedPush fallback; P0 Android spike and P1
-wire types/keyring slots/schema and P2 fold/commit/read views done, P3 next — see
+wire types/keyring slots/schema, P2 fold/commit/read views and P3 FCM/WebPush senders done, P4 next — see
 `docs/mobile/push-notifications.md`); then owner-led real-phone
 session, battery measurement and the first tagged release/F-Droid. Phase H (release key, GitHub secrets, signed CI
 build/install) is done (2026-12-18) and master's tag-driven release versioning is merged. The former
@@ -447,7 +447,12 @@ overrides them.**
 **Last Generated**: 2026-11-25 — standards-discover Phase 8 (153 standards applied from discovery findings in
 config/code/docs/external analysis; three new categories added — architecture/, protocol/, build/; web-only baseline
 files backend/api.md and frontend/css.md pruned; INDEX regenerated)
-**Last Updated**: 2026-12-19 — push P2 done (`docs/mobile/push-notifications.md`, Phase P2 Status): the global fold
+**Last Updated**: 2026-12-19 — push P3 done (`docs/mobile/push-notifications.md`, Phase P3 Status): `transport/push`
+holds the FCM HTTP v1 sender (RS256 assertion, cached access token, one retry on 401) and the WebPush sender (RFC 8291
+`aes128gcm`, VAPID ES256), with a closed `PushSendResult` that carries no token or endpoint; core gains ktor-client
+and kotlinx-serialization-json (tech-stack, architecture, `docs/guide.md` §2). The layering standard now allows
+kotlinx.serialization for Google's JSON in `transport/push`, never on YapYap's wire.
+2026-12-19 — push P2 done (`docs/mobile/push-notifications.md`, Phase P2 Status): the global fold
 folds `SetDeviceServices`/`SetPushTarget` (author device is the subject, latest valid wins, a ban clears both), the
 commit writes `device_services`/`device_push_targets` and emits `DeviceServicesChanged`/`PushTargetChanged`, and
 `DeviceDirectory`/`IdentityReader` read them (`docs/global events.md` §7); the events standard no longer lists a

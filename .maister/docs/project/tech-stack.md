@@ -53,8 +53,12 @@ No backend framework — the core is a hand-layered network stack. Key libraries
   one common backend (signaling over Tor); the JVM engine wraps **webrtc-java 1.0.2** (dev.onvoid.webrtc), declared in `core` above the 0.16 line
   Ktor is built on (binary compatible: every member Ktor's engine uses resolves in 1.0.2), with its per-OS native
   classifiers; Android and iOS have their own engines
-- **cryptography 0.6.0** (dev.whyoleg; core + provider-optimal, jdk-bc on JVM/Android) — X3DH + Double Ratchet E2EE
+- **cryptography 0.6.0** (dev.whyoleg; core + provider-optimal, jdk-bc on JVM/Android) — X3DH + Double Ratchet E2EE;
+  also the push senders' RS256, ES256 and RFC 8291 WebPush encryption (P-256 ECDH, HKDF, AES-128-GCM)
 - **Ktor 3.6.2** (ktor-network, ktor-io) — network plumbing beneath transports
+- **ktor-client 3.6.2** (core: the Java engine on the desktop, OkHttp on Android, Darwin on iOS) +
+  **kotlinx-serialization-json 1.11.0** — the push senders in `transport/push` (FCM HTTP v1 and WebPush), JSON for
+  Google's OAuth2 and FCM bodies only, never YapYap's wire
 - **tomlkt 0.5.0** — TOML configuration
 - **java-keyring 1.0.4** — OS keychain-backed key storage
 

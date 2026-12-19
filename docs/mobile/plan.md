@@ -29,7 +29,7 @@ release sequence. Items already verified in the 2026-12-18 emulator pass are not
   Push Gateways (FCM, keys strictly local on gateway node) + UnifiedPush fallback (GrapheneOS/F-Droid), `PUSH`
   background mode; Phases P0–P9 in [`push-notifications.md`](push-notifications.md). P0 (Android spike) done
   2026-12-18, results in its Spike Findings; P1 (wire types, keyring slots, schema) done 2026-12-19; P2 (fold,
-  commit, read views) done 2026-12-19; P3 next.
+  commit, read views) done 2026-12-19; P3 (FCM and WebPush senders) done 2026-12-19; P4 next.
 - [x] **2. Phase H** — done 2026-12-18: owner set the four GitHub secrets; CI built signed release APKs and the
   app installs fine. Release version is tag-driven after the master merge (`v<major>.<minor>.<patch>[-suffix]`).
 - [ ] **3. Phase I** — real-phone calls/QR/active + passive soak; judge audio/proximity/Telecom hardware/camera.
