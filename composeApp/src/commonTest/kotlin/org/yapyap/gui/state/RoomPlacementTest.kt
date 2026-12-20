@@ -176,6 +176,14 @@ class RoomPlacementTest {
     }
 
     @Test
+    fun isCallChatRoom_textAndDirectOnly() {
+        assertEquals(
+            listOf(RoomType.TEXT_CHANNEL, RoomType.DIRECT),
+            RoomType.entries.filter(::isCallChatRoom),
+        )
+    }
+
+    @Test
     fun ringableRooms_onlyRoomsOnMainRing() {
         val main = item(group(alice, own = true))
         val request = item(dm(bob, others = true), RoomPlacement.OTHERS)

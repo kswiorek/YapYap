@@ -9,7 +9,8 @@ package org.yapyap.orchestrator.space
  * @property isLinked the room belongs to a space by the link rule.
  * @property isStandalone the room is an ordinary chat: not a control room, not linked, and not a space room still
  * arriving (it claims a space whose control room is not committed here yet).
- * @property holdsCalls the room may host a call: a TEXT_CHANNEL or VOICE_CHANNEL that is not a linked text channel.
+ * @property holdsCalls the room may host a call: a TEXT_CHANNEL, VOICE_CHANNEL or DIRECT room; a linked text channel
+ * does not.
  */
 internal data class RoomPolicy(
     val isControlRoom: Boolean,
