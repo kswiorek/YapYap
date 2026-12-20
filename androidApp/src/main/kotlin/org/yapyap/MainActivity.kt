@@ -3,12 +3,14 @@ package org.yapyap
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
@@ -17,8 +19,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -45,10 +45,13 @@ private const val BATTERY_EXEMPTION_ASKED = "batteryExemptionAsked"
 class MainActivity : ComponentActivity() {
     private val session: YapSession get() = (application as YapYapApplication).session
     private val permissionScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private var darkTheme = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        // Transparent system bars let the app background (drawn edge to edge) show behind them. A non-auto style is
+        // what turns off Android's contrast scrim behind the 3-button navigation bar — an auto style keeps it, painting
+        // black or white behind the buttons. The icon appearance follows the app's theme in applySystemBars().
+        val transparentSystemBars = SystemBarStyle.dark(Color.TRANSPARENT)
+        enableEdgeToEdge(statusBarStyle = transparentSystemBars, navigationBarStyle = transparentSystemBars)
         super.onCreate(savedInstanceState)
         DocumentRequests.register(this) { ShareIntents.offer(session, it) }
         PermissionRequests.register(this)
@@ -62,30 +65,19 @@ class MainActivity : ComponentActivity() {
         setContent {
             val prefs by session.prefsController.prefs.collectAsState()
             val dark = resolveDarkTheme(prefs.appearance.theme)
-            SideEffect {
-                darkTheme = dark
-                applySystemBars()
-            }
+            SideEffect { applySystemBars(dark) }
             App(session)
         }
     }
 
     /**
-     * Keeps the status bar readable against the app's own background (light icons on the dark palette, dark icons on
-     * the light one) and hides the navigation bar: the app draws edge to edge and its own controls are the bottom
-     * navigation. A swipe from an edge still shows the system bars transiently (Android's immersive behaviour).
+     * Keeps the system bar icons readable against the app's own background (light icons on the dark palette, dark
+     * icons on the light one). The bars stay visible and transparent over the edge-to-edge app background.
      */
-    private fun applySystemBars() {
+    private fun applySystemBars(darkTheme: Boolean) {
         val controller = WindowCompat.getInsetsController(window, window.decorView)
         controller.isAppearanceLightStatusBars = !darkTheme
         controller.isAppearanceLightNavigationBars = !darkTheme
-        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        controller.hide(WindowInsetsCompat.Type.navigationBars())
-    }
-
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) applySystemBars()
     }
 
     override fun onDestroy() {

@@ -748,11 +748,16 @@ density afterwards):
 
 **Mobile UX pass (2026-12-18, after the log above):** same emulator resized to phone (`wm size 1080x2340`,
 `wm density 420`, debug APK). Screenshots are in `/tmp/yapyap-mobile-screenshots` (before/after; not committed).
-- **Fullscreen and system bars:** the activity stays edge-to-edge and hides the navigation bar in immersive mode
-  (an edge swipe still reveals it transiently); the status bar icon appearance follows the app's theme (light icons
-  on the dark palette, dark icons on the light palette), verified by switching Dark/Light in Appearance. The bars
-  stay hidden after Home and returning to the app. The soft keyboard still shows the system navigation row while
-  it is open, as Android requires (screenshot 51).
+- **System bars (updated 2026-12-20):** the activity stays edge-to-edge with both system bars visible and
+  transparent over the app's own background (`bgApp`: #2C2D32 dark, #DBDEE4 light), so the navigation buttons sit on
+  the app background instead of a black or white strip. A non-auto `SystemBarStyle` with transparent scrims turns off
+  Android's contrast scrim behind the 3-button navigation bar (the default `auto` style keeps it); the earlier
+  immersive hide of the navigation bar was reverted. The status and navigation bar icon appearance follows the app's
+  theme (light icons on the dark palette, dark icons on the light palette), verified by switching Dark/Light in
+  Appearance on the phone-sized emulator (`tablet_test`, API 31, 3-button navigation, 1080×2340 at 420 dpi;
+  screenshots in `/tmp/yapyap-system-bars-screenshots`: onboarding dark, shell dark, settings light, shell light,
+  keyboard light; the navigation bar band pixels match `bgApp` in both themes). The soft keyboard still shows the
+  system navigation row while it is open, as Android requires (screenshot 51 of the earlier pass).
 - **Settings wrapping:** `SettingsRow` takes `stackOnCompact` for wide controls (chip groups, clear-cache button), and
   `YapChipChoice` is a wrapping `FlowRow` instead of a horizontally clipped row; `YapChip` centres its 14 sp label
   and uses 8 dp gaps (screenshots 37, 38, 40). Checked Appearance, Chat, Notifications, Voice, Files, Advanced,
