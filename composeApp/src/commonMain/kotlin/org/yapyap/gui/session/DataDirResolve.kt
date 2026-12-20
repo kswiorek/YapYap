@@ -6,14 +6,15 @@ import kotlinx.io.files.SystemFileSystem
 /**
  * Data-directory resolution order (plan §1):
  * 1) `YAPYAP_DATA` env / `-Dyapyap.dataDir` (multi-instance dev)
- * 2) packaged app → `<compose.application.compose.dir>/data`
- * 3) app root not writable → `~/.yapyap`
- * 4) dev `gradlew run` → `./.yapyap`
+ * 2) packaged app → the platform's packaged data directory: `~/Library/Application Support/YapYap` on macOS
+ *    (writing inside the `.app` bundle would break its code signature); elsewhere
+ *    `<compose.application.compose.dir>/data` when the runtime supplies that property
+ * 3) fallback → `~/.yapyap` (dev runs included), or `./.yapyap` if the home directory is unavailable
  * Android/iOS have their own actuals (app-private dirs).
  */
 fun defaultDataDirectory(): Path {
     dataDirOverride()?.takeIf { it.isNotBlank() }?.let { return Path(it) }
-    packagedAppDir()?.let { return Path(it, "data") }
+    packagedDataDirectory()?.let { return Path(it) }
     val home = userHome()?.let { Path(it, ".yapyap") }
     if (home != null) {
         val probeOk = runCatching {
@@ -27,6 +28,6 @@ fun defaultDataDirectory(): Path {
     return Path(".yapyap")
 }
 
-expect fun packagedAppDir(): String?
+expect fun packagedDataDirectory(): String?
 
 expect fun userHome(): String?

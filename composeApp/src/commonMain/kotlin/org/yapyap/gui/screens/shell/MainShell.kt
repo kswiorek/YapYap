@@ -239,11 +239,13 @@ private fun ShellContent(
     val screenShare = LocalCapabilities.current.screenShare
     val callOutputRoutes = LocalCapabilities.current.callOutputRoutes
     val voiceDetector = LocalCapabilities.current.voiceDetection
+    val desktopAudio = LocalCapabilities.current.desktopAudio
     val calls = remember(runtime) {
         CallController(
             scope, runtime.calls, runtime.media, session.prefsController,
             askPermissions = ::askCallPermissions,
             voiceDetector = voiceDetector,
+            desktopAudio = desktopAudio,
         ) { session.showToast(it, ToastKind.Error) }
     }
     LaunchedEffect(calls) { calls.start() }

@@ -9,8 +9,19 @@ on:
 jobs:
   build:
     strategy:
+      fail-fast: false
       matrix:
-        os: [ ubuntu-latest, windows-latest ]
+        include:
+          - os: ubuntu-latest
+            name: Linux
+          - os: windows-latest
+            name: Windows
+          # jpackage builds for the runner's architecture only: macOS packages an Apple Silicon dmg on the arm64
+          # runner and an Intel dmg on the x86_64 runner.
+          - os: macos-15
+            name: macOS-arm64
+          - os: macos-15-intel
+            name: macOS-x64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
@@ -57,16 +68,53 @@ jobs:
         shell: bash
 
       - name: Build distributable + native installer (Windows)
-        if: runner.os != 'Linux'
+        if: runner.os == 'Windows'
         run: |
           chmod +x gradlew
           ./gradlew :composeApp:createReleaseDistributable :composeApp:packageReleaseDistributionForCurrentOS -PappVersion="$APP_VERSION" --console=plain
         shell: bash
 
+      # packageReleaseDmg depends on createReleaseDistributable and, on Intel, adhocSignMacApp, so the dmg is
+      # packaged from the signed app image. packageReleaseDistributionForCurrentOS is avoided on macOS: it would
+      # also run packageReleaseAppImage over the same app dir with its non-release configuration.
+      - name: Build distributable + native installer (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          chmod +x gradlew
+          ./gradlew :composeApp:packageReleaseDmg -PappVersion="$APP_VERSION" --console=plain
+        shell: bash
+
+      - name: Check macOS bundle (Info.plist and signature)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          app=composeApp/build/compose/binaries/main-release/app/YapYap.app
+          test -f "$app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :NSMicrophoneUsageDescription" "$app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :NSCameraUsageDescription" "$app/Contents/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :NSScreenCaptureUsageDescription" "$app/Contents/Info.plist"
+          codesign --verify --strict --verbose=2 "$app"
+          codesign -d --entitlements :- "$app" | grep -q "com.apple.security.device.audio-input"
+
+      # Both architectures package the same file name (YapYap-<version>.dmg); name it per architecture so the
+      # two do not collide in the GitHub release.
+      - name: Name the macOS installer
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          mkdir -p dist
+          dmg="$(ls composeApp/build/compose/binaries/main-release/dmg/YapYap-*.dmg)"
+          cp "$dmg" "dist/YapYap-${APP_VERSION}-${{ matrix.name }}.dmg"
+          ls -lh dist
+
+      # macOS ships the signed .app inside the dmg; the artifact zip does not preserve the bundle's symlinks
+      # and executable bits.
       - name: Upload portable
+        if: runner.os != 'macOS'
         uses: actions/upload-artifact@v5
         with:
-          name: YapYap-portable-${{ runner.os }}
+          name: YapYap-portable-${{ matrix.name }}
           path: composeApp/build/compose/binaries/main-release/app/**
           if-no-files-found: warn
 
@@ -88,6 +136,14 @@ jobs:
             composeApp/build/compose/binaries/main-release/exe/**
           if-no-files-found: warn
 
+      - name: Upload macOS installer (dmg)
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v5
+        with:
+          name: YapYap-installer-${{ matrix.name }}
+          path: dist/*.dmg
+          if-no-files-found: error
+
   release:
     needs: build
     if: startsWith(github.ref, 'refs/tags/v')
@@ -107,7 +163,7 @@ jobs:
           for d in YapYap-portable-*; do
             [ -d "$d" ] && zip -r "$d.zip" "$d"
           done
-          ls -lh *.zip */*.rpm */*.msi */*.exe 2>/dev/null || true
+          ls -lh *.zip */*.rpm */*.msi */*.exe */*.dmg 2>/dev/null || true
         shell: bash
 
       - name: Publish GitHub Release
@@ -118,4 +174,5 @@ jobs:
             dist/YapYap-installer-Linux-rpm/**/*.rpm
             dist/YapYap-installer-Windows/**/*.msi
             dist/YapYap-installer-Windows/**/*.exe
+            dist/YapYap-installer-macOS-*/*.dmg
           generate_release_notes: true

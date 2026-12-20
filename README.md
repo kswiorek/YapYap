@@ -28,7 +28,13 @@ The design choices made here rely on the assumption that there are arount 20-40 
 
 Releases are on the repository's GitHub Releases page, one per `v<version>` tag.
 
-- **Desktop:** the Linux `.rpm` or the portable zip (Linux, Windows), or the Windows `.msi`/`.exe` installer.
+- **Desktop:** the Linux `.rpm` or the portable zip (Linux, Windows), the Windows `.msi`/`.exe` installer, or the
+  macOS `.dmg` (`YapYap-<version>-macOS-arm64.dmg` for Apple Silicon, `YapYap-<version>-macOS-x64.dmg` for Intel).
+  macOS builds are ad-hoc signed but not notarized yet: after copying YapYap to Applications, the first launch needs
+  approval in **System Settings → Privacy & Security → Open Anyway** (or
+  `xattr -dr com.apple.quarantine /Applications/YapYap.app`); later launches are normal. Because the signature is
+  ad-hoc, macOS may ask again to allow YapYap to use your Keychain after installing a new version. Screen-share sound
+  is not captured on macOS (the share goes out silent and that setting is hidden).
 - **Android** (9 or newer): `YapYap-<version>-arm64-v8a.apk` for a phone, `-x86_64.apk` for an emulator or an x86
   Chromebook, `-universal.apk` for either. Not on Google Play: allow your browser or file manager to install apps,
   then open the APK. `SHA256SUMS-android.txt` beside them holds their checksums. Every release is signed with the

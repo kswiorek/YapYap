@@ -97,6 +97,7 @@
     <string name="call_share_choose_screen">Choose a screen…</string>
     <string name="call_share_choose_window">Choose a window…</string>
     <string name="call_share_system_hint">Your system will ask what to share.</string>
+    <string name="call_share_screen_recording_hint">On macOS, allow YapYap in System Settings → Privacy and Security → Screen Recording; if the capture stays black, restart YapYap after granting it.</string>
     <string name="call_share_screen">Screen</string>
     <string name="call_share_window">Window</string>
     <string name="call_share_cancel">Cancel</string>

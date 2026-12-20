@@ -144,6 +144,7 @@ import yapyap.composeapp.generated.resources.settings_voice_output_desc
 import yapyap.composeapp.generated.resources.settings_voice_processing
 import yapyap.composeapp.generated.resources.settings_voice_processing_note
 import yapyap.composeapp.generated.resources.settings_voice_ptt
+import yapyap.composeapp.generated.resources.settings_voice_ptt_accessibility
 import yapyap.composeapp.generated.resources.settings_voice_ptt_key
 import yapyap.composeapp.generated.resources.settings_voice_ptt_key_desc
 import yapyap.composeapp.generated.resources.settings_voice_ptt_none
@@ -222,7 +223,7 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
                 onSelect = { quality -> updateVoice(session) { it.copy(cameraQuality = quality) } },
             )
         }
-        if (capabilities.screenShare) {
+        if (capabilities.screenShare && capabilities.desktopAudio) {
             SettingsRow(
                 stringResource(Res.string.settings_voice_stream_audio),
                 stringResource(Res.string.settings_voice_stream_audio_desc),
@@ -296,6 +297,13 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
             PushToTalkKeyButton(voice.pushToTalkKey) { code -> updateVoice(session) { it.copy(pushToTalkKey = code) } }
         }
         SystemPushToTalkRow(voice.pushToTalkKey)
+        if (capabilities.pushToTalkNeedsAccessibility) {
+            BasicText(
+                stringResource(Res.string.settings_voice_ptt_accessibility),
+                style = yapType.bodySm.copy(color = yapColors.textMuted),
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
     } else if (capabilities.voiceDetection) {
         // Without the native detector (Android) the microphone sends whenever it is unmuted, so nothing to choose.
         SettingsRow(

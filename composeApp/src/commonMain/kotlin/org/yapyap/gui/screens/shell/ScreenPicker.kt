@@ -42,6 +42,7 @@ import compose.icons.fontawesomeicons.solid.Desktop
 import compose.icons.fontawesomeicons.solid.Times
 import compose.icons.fontawesomeicons.solid.WindowMaximize
 import org.jetbrains.compose.resources.stringResource
+import org.yapyap.gui.capabilities.LocalCapabilities
 import org.yapyap.gui.components.ScrimOverlay
 import org.yapyap.gui.components.StreamFrameRateChips
 import org.yapyap.gui.components.StreamResolutionChips
@@ -75,6 +76,7 @@ import yapyap.composeapp.generated.resources.call_share_none
 import yapyap.composeapp.generated.resources.call_share_quality
 import yapyap.composeapp.generated.resources.call_share_resolution
 import yapyap.composeapp.generated.resources.call_share_screen
+import yapyap.composeapp.generated.resources.call_share_screen_recording_hint
 import yapyap.composeapp.generated.resources.call_share_screens
 import yapyap.composeapp.generated.resources.call_share_system_hint
 import yapyap.composeapp.generated.resources.call_share_title
@@ -113,6 +115,13 @@ fun ScreenPickerDialog(
                 stringResource(Res.string.call_share_title),
                 style = yapType.headingMd.copy(color = colors.textStrong),
             )
+            if (LocalCapabilities.current.screenCaptureNeedsPermission) {
+                BasicText(
+                    stringResource(Res.string.call_share_screen_recording_hint),
+                    style = yapType.bodySm.copy(color = colors.textMuted),
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
             if (loaded == null) {
                 BasicText(
                     stringResource(Res.string.call_share_loading),

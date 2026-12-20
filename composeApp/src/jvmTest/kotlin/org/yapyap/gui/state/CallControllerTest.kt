@@ -214,6 +214,7 @@ class CallControllerTest {
         prefs: UiPreferencesController,
         microphoneAllowed: Boolean = true,
         voiceDetector: Boolean = true,
+        desktopAudio: Boolean = true,
     ): CallController = CallController(
         scope = backgroundScope,
         calls = service,
@@ -222,6 +223,7 @@ class CallControllerTest {
         clock = { testScheduler.currentTime.milliseconds },
         askPermissions = { microphoneAllowed },
         voiceDetector = voiceDetector,
+        desktopAudio = desktopAudio,
         onError = { errors += it },
     )
 
@@ -680,6 +682,23 @@ class CallControllerTest {
             listOf<Pair<SourceKind, LocalSourceId?>>(SourceKind.SCREEN to screen, SourceKind.SCREEN_AUDIO to sound),
             service.publishes,
         )
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test
+    fun shareScreen_desktopAudioUnavailable_sharesScreenWithoutSoundOrError() = runTest {
+        val service = RecordingCallService()
+        service.current.value = call()
+        val media = RecordingMedia()
+        val screen = LocalSourceId(Uuid.random())
+        media.screenResult = OpenResult.Opened(screen)
+        val prefs = newPrefs()
+        prefs.updateVoice { copy(streamAudio = StreamAudio.ALL_EXCEPT_YAPYAP) }
+        newController(service, media, prefs, desktopAudio = false).shareScreen(MediaDeviceId("screen-1"))
+        runCurrent()
+
+        assertTrue(media.desktopTargets.isEmpty())
+        assertEquals(listOf<Pair<SourceKind, LocalSourceId?>>(SourceKind.SCREEN to screen), service.publishes)
         assertTrue(errors.isEmpty())
     }
 
