@@ -23,6 +23,7 @@ import org.yapyap.orchestrator.fold.room.RoomEventProjector
 import org.yapyap.orchestrator.identity.IdentityReader
 import org.yapyap.orchestrator.onboarding.OnboardingProvider
 import org.yapyap.orchestrator.pipeline.InboundMessagePipeline
+import org.yapyap.orchestrator.push.PushGatewaySetup
 import org.yapyap.orchestrator.runtime.account.AccountService
 import org.yapyap.orchestrator.runtime.account.DefaultAccountService
 import org.yapyap.orchestrator.runtime.admin.AdminService
@@ -44,6 +45,8 @@ import org.yapyap.orchestrator.runtime.message.DefaultMessagingService
 import org.yapyap.orchestrator.runtime.message.MessagingService
 import org.yapyap.orchestrator.runtime.onboarding.DefaultOnboardingService
 import org.yapyap.orchestrator.runtime.onboarding.OnboardingService
+import org.yapyap.orchestrator.runtime.push.DefaultPushService
+import org.yapyap.orchestrator.runtime.push.PushService
 import org.yapyap.orchestrator.runtime.room.DefaultRoomService
 import org.yapyap.orchestrator.runtime.room.RoomService
 import org.yapyap.orchestrator.runtime.space.DefaultSpaceService
@@ -62,6 +65,7 @@ import org.yapyap.orchestrator.sync.DefaultRoomHistoryPush
 import org.yapyap.protocol.DeviceType
 import org.yapyap.routing.router.BootstrapCarrier
 import org.yapyap.routing.router.CallCarrier
+import org.yapyap.routing.router.LocalPushGateway
 import org.yapyap.routing.router.MessageCarrier
 import org.yapyap.routing.router.Presence
 import kotlin.time.Clock
@@ -96,6 +100,9 @@ public interface OrchestratorRuntime {
 
     /** Friends, friend requests and blocks. */
     public val friends: FriendService
+
+    /** Push wakes: the network's push gateways, where this device is woken, and this device's own gateway. */
+    public val push: PushService
 
     /** Media devices (and, with the media work, local sources and remote streams). */
     public val media: Media
@@ -141,6 +148,8 @@ internal class DefaultOrchestratorRuntime(
     fileAccess: FileAccess,
     metadata: MetadataReader,
     smallFileMaxBytes: StateFlow<Long>,
+    pushGatewaySetup: PushGatewaySetup,
+    localPushGateway: LocalPushGateway,
 ) : OrchestratorRuntime {
 
     private val spaceViews = SpaceViewReader(roomRepository, spaceRepository, cryptoProvider)
@@ -294,6 +303,16 @@ internal class DefaultOrchestratorRuntime(
         onboardingState = onboardingProvider.state,
     )
 
+    // Views off the committed services and targets (re-read on fold events) and the router's gateway stats.
+    override val push = DefaultPushService(
+        identityReader = identityReader,
+        projector = globalEventProjector,
+        localIdentity = localIdentity,
+        onboardingState = onboardingProvider.state,
+        gatewaySetup = pushGatewaySetup,
+        localGateway = localPushGateway,
+    )
+
     // Read-only roster: rows + router presence + fold events.
     override val identity = DefaultIdentityService(
         identityReader = identityReader,
@@ -314,6 +333,7 @@ internal class DefaultOrchestratorRuntime(
         roomHistoryPush.start(scope)
         spaces.start(scope)
         friends.start(scope)
+        push.start(scope)
     }
 
     suspend fun stop() {
@@ -327,5 +347,6 @@ internal class DefaultOrchestratorRuntime(
         roomHistoryPush.stop()
         spaceOfferInbox.stop()
         friends.stop()
+        push.stop()
     }
 }

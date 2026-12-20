@@ -42,6 +42,7 @@ import org.yapyap.orchestrator.runtime.identity.ProfileImage
 import org.yapyap.orchestrator.runtime.message.MessagingService
 import org.yapyap.orchestrator.runtime.message.PickedFile
 import org.yapyap.orchestrator.runtime.onboarding.OnboardingService
+import org.yapyap.orchestrator.runtime.push.PushService
 import org.yapyap.orchestrator.runtime.room.RoomDetails
 import org.yapyap.orchestrator.runtime.room.RoomService
 import org.yapyap.orchestrator.runtime.space.SpaceDetails
@@ -373,6 +374,7 @@ class SpacesControllerTest {
             override val account: AccountService get() = error(UNUSED)
             override val calls: CallService get() = error(UNUSED)
             override val media: Media get() = error(UNUSED)
+            override val push: PushService get() = error(UNUSED)
         }
         val items = MutableStateFlow(rooms.map { it.item })
         val images = ImageDoubles()

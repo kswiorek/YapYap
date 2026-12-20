@@ -11,6 +11,8 @@ import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.protocol.envelopes.PushWakeUrgency
 import org.yapyap.protocol.envelopes.SystemPayload
+import org.yapyap.routing.router.PushGatewayFailure
+import org.yapyap.routing.router.PushGatewayStats
 import org.yapyap.routing.router.RouterConfig
 import org.yapyap.testfixtures.FakePushGatewayCredentials
 import org.yapyap.testfixtures.RecordingFcmClient
@@ -193,6 +195,27 @@ class DefaultPushGatewayServiceTest {
     }
 
     @Test
+    fun reloadCredentials_afterTheKeyIsReplaced_theNextWakeSignsWithTheNewKey() = runTest {
+        val first = VapidKeyPair.generate()
+        val second = VapidKeyPair.generate()
+        val credentials = FakePushGatewayCredentials(vapidSlot = first.encodePrivateKey())
+        val g = gateway(credentials = credentials)
+        g.world.identity.pushTargets[PHONE_DEVICE] = unifiedPushTarget(gateway = LOCAL_DEVICE)
+        g.service.onPushWake(SENDER_DEVICE, wake())
+        settleUntil { g.webPush.wakes.size == 1 }
+
+        credentials.vapidSlot = second.encodePrivateKey()
+        g.service.reloadCredentials()
+        g.world.clock.advanceBy(g.world.config.pushGatewayMessageCoalesce)
+        g.service.onPushWake(SENDER_DEVICE, wake())
+        settleUntil { g.webPush.wakes.size == 2 }
+
+        assertContentEquals(first.publicKey, g.webPush.wakes[0].vapid?.publicKey)
+        assertContentEquals(second.publicKey, g.webPush.wakes[1].vapid?.publicKey)
+        assertEquals(2, credentials.vapidReads)
+    }
+
+    @Test
     fun onPushWake_unifiedPushWithoutVapidKey_isDropped() = runTest {
         val credentials = FakePushGatewayCredentials()
         val g = gateway(credentials = credentials)
@@ -241,7 +264,7 @@ class DefaultPushGatewayServiceTest {
         g.world.identity.pushTargets[PHONE_DEVICE] = fcmTarget()
 
         g.service.onPushWake(SENDER_DEVICE, wake())
-        settleUntil { g.service.stats.value.lastFailure == PushSendResult.TokenUnregistered }
+        settleUntil { g.service.stats.value.lastFailure == PushGatewayFailure.TOKEN_UNREGISTERED }
         g.world.clock.advanceBy(g.world.config.pushGatewayMessageCoalesce)
         g.service.onPushWake(SENDER_DEVICE, wake())
         runCurrent()
@@ -263,7 +286,31 @@ class DefaultPushGatewayServiceTest {
         g.service.onPushWake(SENDER_DEVICE, wake())
         settleUntil { g.service.stats.value.lastFailure != null }
 
-        assertEquals(PushGatewayStats(0, failure, g.world.clock.now()), g.service.stats.value)
+        assertEquals(
+            PushGatewayStats(0, PushGatewayFailure.TRANSIENT_FAILURE, g.world.clock.now()),
+            g.service.stats.value,
+        )
+    }
+
+    @Test
+    fun onPushWake_eachRefusal_isRecordedAsItsFailureKind() = runTest {
+        val kinds = listOf(
+            PushSendResult.TokenUnregistered to PushGatewayFailure.TOKEN_UNREGISTERED,
+            PushSendResult.AuthFailed to PushGatewayFailure.AUTH_FAILED,
+            PushSendResult.QuotaExceeded to PushGatewayFailure.QUOTA_EXCEEDED,
+            PushSendResult.Rejected(statusCode = 400, detail = "INVALID_ARGUMENT") to PushGatewayFailure.REJECTED,
+            PushSendResult.TransientFailure(statusCode = null, detail = "IOException") to
+                    PushGatewayFailure.TRANSIENT_FAILURE,
+        )
+        for ((result, failure) in kinds) {
+            val g = gateway(fcm = RecordingFcmClient(answer = { result }))
+            g.world.identity.pushTargets[PHONE_DEVICE] = fcmTarget()
+
+            g.service.onPushWake(SENDER_DEVICE, wake())
+            settleUntil { g.service.stats.value.lastFailure != null }
+
+            assertEquals(failure, g.service.stats.value.lastFailure, "for $result")
+        }
     }
 
     @Test

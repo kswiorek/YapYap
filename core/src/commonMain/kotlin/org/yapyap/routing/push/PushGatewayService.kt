@@ -1,6 +1,5 @@
 package org.yapyap.routing.push
 
-import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.SystemPayload
 
@@ -11,9 +10,6 @@ import org.yapyap.protocol.envelopes.SystemPayload
  * wakes devices that chose it, for members of the network.
  */
 internal interface PushGatewayService {
-    /** What the gateway has forwarded since the node started. */
-    val stats: StateFlow<PushGatewayStats>
-
     /**
      * [source] asks the gateway to wake [wake]'s target. The checks and coalescing run here; a wake they let
      * through is sent in the background, so this never waits for a push service. A wake that can't be forwarded is

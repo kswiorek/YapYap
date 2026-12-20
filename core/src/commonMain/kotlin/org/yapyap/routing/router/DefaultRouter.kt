@@ -223,10 +223,10 @@ internal class DefaultRouter(
     )
 
     /** This device's push gateway: forwards members' wakes for devices that chose it. Idle on a device that runs none. */
-    private val pushGateway = DefaultPushGatewayService(ctx, fcm, webPush, pushGatewayCredentials)
+    private val pushGatewayService = DefaultPushGatewayService(ctx, fcm, webPush, pushGatewayCredentials)
 
     /** Wakes offline devices by push for user-visible messages and ringing calls. */
-    private val pushWakes = DefaultPushWakeDispatcher(ctx, systemSender, webPush, pushGateway)
+    private val pushWakes = DefaultPushWakeDispatcher(ctx, systemSender, webPush, pushGatewayService)
 
     private val messageService = MessageService(
         ctx = ctx,
@@ -297,7 +297,7 @@ internal class DefaultRouter(
      * transports (see [start]).
      */
     private val services: List<RouterService> =
-        listOf(messageService, bootstrapService, fileService, callService, pushGateway, pushWakes)
+        listOf(messageService, bootstrapService, fileService, callService, pushGatewayService, pushWakes)
 
     private val outcomeServices: Map<OutboxTag.Kind, OutcomeConsumer> =
         services.filterIsInstance<OutcomeConsumer>().let { consumers ->
@@ -314,7 +314,7 @@ internal class DefaultRouter(
             PacketType.MESSAGE to messageService.inboundHandler,
             PacketType.SIGNAL to SignalInboundHandler(ctx),
             PacketType.FILE to fileService.inboundHandler,
-            PacketType.SYSTEM to SystemInboundHandler(messageService, callService, pushGateway),
+            PacketType.SYSTEM to SystemInboundHandler(messageService, callService, pushGatewayService),
             PacketType.BOOTSTRAP to bootstrapService.inboundHandler,
         ),
         outboxProcessor = outboxProcessor,
@@ -341,6 +341,7 @@ internal class DefaultRouter(
     override val presence: Presence get() = presenceService
     override val files: FileCarrier get() = fileService
     override val calls: CallCarrier get() = callService
+    override val pushGateway: LocalPushGateway get() = pushGatewayService
 
     // --- lifecycle ----------------------------------------------------------------------
 

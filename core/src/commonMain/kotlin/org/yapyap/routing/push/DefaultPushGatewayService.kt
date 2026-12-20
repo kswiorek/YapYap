@@ -23,6 +23,9 @@ import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.protocol.envelopes.PushWakeUrgency
 import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.routing.push.port.PushGatewayCredentialsProvider
+import org.yapyap.routing.router.LocalPushGateway
+import org.yapyap.routing.router.PushGatewayFailure
+import org.yapyap.routing.router.PushGatewayStats
 import org.yapyap.routing.router.RouterService
 import org.yapyap.routing.router.RoutingContext
 import org.yapyap.transport.push.FcmClient
@@ -38,7 +41,7 @@ import kotlin.time.Duration
  * went out within `RouterConfig.pushGatewayCoalesce`. What passes is handed to a background send, at most
  * `pushGatewayMaxInFlight` at once, each abandoned when its window ends.
  *
- * The secrets are read from the keyring on first use and kept while the node runs. Keeping the parsed
+ * The secrets are read from the keyring on first use and kept until [reloadCredentials]. Keeping the parsed
  * [FcmServiceAccount] is what lets the FCM sender reuse its access token. A read that finds nothing is tried again
  * on the next wake.
  */
@@ -47,7 +50,7 @@ internal class DefaultPushGatewayService(
     private val fcm: FcmClient,
     private val webPush: WebPushClient,
     private val credentials: PushGatewayCredentialsProvider,
-) : PushGatewayService, RouterService {
+) : PushGatewayService, LocalPushGateway, RouterService {
 
     private class Send(
         val source: PeerId,
@@ -134,7 +137,7 @@ internal class DefaultPushGatewayService(
 
     private suspend fun record(send: Send, result: PushSendResult) {
         val fields = mapOf("targetDeviceId" to send.device, "urgency" to send.urgency, "result" to result)
-        when (result) {
+        val failure = when (result) {
             PushSendResult.Delivered -> {
                 statsFlow.update { it.copy(forwarded = it.forwarded + 1) }
                 AppLog.debug(LogComponent.ROUTER, LogEvent.PUSH_WAKE_SENT, "Push gateway forwarded a wake", fields)
@@ -149,16 +152,28 @@ internal class DefaultPushGatewayService(
                     "Push target is unregistered; not pushed again until its device publishes another",
                     fields,
                 )
+                PushGatewayFailure.TOKEN_UNREGISTERED
             }
 
-            PushSendResult.AuthFailed,
-            PushSendResult.QuotaExceeded,
-            is PushSendResult.Rejected,
-            is PushSendResult.TransientFailure ->
-                AppLog.warn(LogComponent.ROUTER, LogEvent.PUSH_WAKE_FAILED, "Push gateway wake not accepted", fields)
+            PushSendResult.AuthFailed -> notAccepted(fields, PushGatewayFailure.AUTH_FAILED)
+            PushSendResult.QuotaExceeded -> notAccepted(fields, PushGatewayFailure.QUOTA_EXCEEDED)
+            is PushSendResult.Rejected -> notAccepted(fields, PushGatewayFailure.REJECTED)
+            is PushSendResult.TransientFailure -> notAccepted(fields, PushGatewayFailure.TRANSIENT_FAILURE)
         }
         val at = ctx.clock.now()
-        statsFlow.update { it.copy(lastFailure = result, lastFailureAt = at) }
+        statsFlow.update { it.copy(lastFailure = failure, lastFailureAt = at) }
+    }
+
+    private fun notAccepted(fields: Map<String, Any?>, failure: PushGatewayFailure): PushGatewayFailure {
+        AppLog.warn(LogComponent.ROUTER, LogEvent.PUSH_WAKE_FAILED, "Push gateway wake not accepted", fields)
+        return failure
+    }
+
+    override suspend fun reloadCredentials() {
+        credentialsLock.withLock {
+            cachedFcmAccount = null
+            cachedVapidKeys = null
+        }
     }
 
     private suspend fun fcmAccount(): FcmServiceAccount? = credentialsLock.withLock {

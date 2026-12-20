@@ -70,6 +70,11 @@ lose the boundary that matters most here: who knows about devices and packets, a
   intro or recovery request is sent to a device id plus an out-of-band `TorEndpoint`.
 - Fans out per room; the router fans out per account. Whoever authors a room or global event reads the room's
   members after the fold commits, so a just-added member is included and a removed one is not.
+- Sets this device up as a push gateway (`orchestrator/push`): it writes the gateway's keys to the keyring and
+  publishes the device's `SetDeviceServices` list with only the push-gateway entry changed. At start, in every node
+  mode, it applies a one-time import file and makes the committed entry match the keyring. `runtime.push` exposes
+  the gateways and this device's push target and gateway ([`mobile/push-notifications.md`](mobile/push-notifications.md)
+  P5).
 - Never sees `BinaryEnvelope`, packet ids, link or session state, transport types, or Tor types.
 
 ### Router — "get this payload there"
@@ -78,7 +83,8 @@ lose the boundary that matters most here: who knows about devices and packets, a
 - `Router` is only a lifecycle plus one service per concern: `messages` (`MessageCarrier`, both push and pull),
   `bootstrap` (`BootstrapCarrier`), `presence` (`Presence`), `files` (`FileCarrier`) and `calls` (`CallCarrier`:
   call presence, handed up per sending device under an opaque handle, never a `PeerId` to address; and which
-  local media sources go to which handles, kept applied on the WebRTC sessions).
+  local media sources go to which handles, kept applied on the WebRTC sessions), plus `pushGateway`
+  (`LocalPushGateway`: this device's push-gateway stats and a credential reload, for the gateway setup).
   An orchestrator component takes the services it uses, never the whole router.
 - Fans a payload out to every device of the target account, protects it (via protection), queues it in the
   outbox, picks a link, retries, deposits relay copies, and handles ACK/NACK and dedup.
@@ -512,8 +518,9 @@ Not done yet:
   ringing call notification while the app is off screen. The Android release build is minified by R8 and signed
   with a key kept out of the repository; a version tag builds an APK per ABI and a universal one and attaches them
   to the GitHub release (`android-release.yml`, mobile plan Phase 9); the pushed tag sets the release version. The
-  iOS `OrchestratorFactory` is a stub. Push wake-ups and proper process management are the next planning round (not
-  built yet). Mobile state, history, ground rules and what is left are in the single [`mobile/plan.md`](mobile/plan.md)
+  iOS `OrchestratorFactory` is a stub. Push wake-ups are built in the core (wire types, fold, senders, the router's
+  wakes and gateway, `runtime.push` and the headless gateway import: push-notifications.md P1–P5); the Android
+  receivers and process management are next (P6–P9). Mobile state, history, ground rules and what is left are in the single [`mobile/plan.md`](mobile/plan.md)
   (Android first; iOS outlined).
 - `file/design.md` rewritten on seals and hops ([`envelope-redesign.md`](envelope-redesign.md) is the
   newer decision where they differ).

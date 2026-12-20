@@ -12,9 +12,10 @@ import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.protocol.envelopes.PushWakeUrgency
 import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.routing.push.PushGatewayService
-import org.yapyap.routing.push.PushGatewayStats
 import org.yapyap.routing.push.PushWakeDispatcher
 import org.yapyap.routing.push.port.PushGatewayCredentialsProvider
+import org.yapyap.routing.router.LocalPushGateway
+import org.yapyap.routing.router.PushGatewayStats
 import org.yapyap.transport.push.FcmClient
 import org.yapyap.transport.push.FcmServiceAccount
 import org.yapyap.transport.push.PushSendResult
@@ -43,10 +44,23 @@ internal class RecordingPushGatewayService : PushGatewayService {
     /** Every `(source, wake)` handed to [onPushWake], in order. */
     val wakes: List<Pair<PeerId, SystemPayload.PushWake>> get() = synchronized(lock) { recorded.toList() }
 
-    override val stats: StateFlow<PushGatewayStats> = MutableStateFlow(PushGatewayStats())
-
     override suspend fun onPushWake(source: PeerId, wake: SystemPayload.PushWake) {
         synchronized(lock) { recorded += source to wake }
+    }
+}
+
+/** This device's push gateway as the orchestrator sees it: [stats] are set by the test, reloads are counted. */
+internal class RecordingLocalPushGateway : LocalPushGateway {
+    val statsFlow = MutableStateFlow(PushGatewayStats())
+
+    /** How often [reloadCredentials] was called. */
+    var reloads: Int = 0
+        private set
+
+    override val stats: StateFlow<PushGatewayStats> = statsFlow
+
+    override suspend fun reloadCredentials() {
+        reloads++
     }
 }
 

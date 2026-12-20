@@ -7,8 +7,9 @@ fallback; step-by-step plan ready for fresh contexts). **P0 spike done 2026-12-1
 views; see its [Status](#phase-p2--global-fold-identity-projection-and-read-views)); **P3 done 2026-12-19** (FCM and
 WebPush senders; see its [Status](#phase-p3--core-http-push-clients-fcmclient--webpushclient)); **P4 done 2026-12-19**
 (router wake dispatcher and push gateway; see its
-[Status](#phase-p4--router-push-engine-pushwakedispatcher--pushgatewayservice)); **P5 is next.** The gateway
-announcement
+[Status](#phase-p4--router-push-engine-pushwakedispatcher--pushgatewayservice)); **P5 done 2026-12-19** (runtime
+`PushService`, gateway setup and the headless import bootstrap; see its
+[Status](#phase-p5--runtime-api-pushservice--headless-gateway-bootstrap)); **P6 is next.** The gateway announcement
 was generalized on 2026-12-18 into `SetDeviceServices`, one global event that lists everything a device offers the
 network (Settled Decision 3). Item 1 of [`plan.md`](plan.md).
 
@@ -179,7 +180,9 @@ Session-start prompt (paste with `N` filled in, e.g. `P0`..`P9`):
 - [x] **P3** — Core HTTP push clients (`FcmClient` HTTP v1 + `WebPushClient` RFC 8291/VAPID)
   — done 2026-12-19, see its Status
 - [x] **P4** — Router push engine (`PushWakeDispatcher` + `PushGatewayService` + `SystemInboundHandler` hook)
-- [ ] **P5** — Runtime API (`PushService`), `OrchestratorRuntime` wiring & headless relay CLI/config bootstrap
+  — done 2026-12-19, see its Status
+- [x] **P5** — Runtime API (`PushService`), `OrchestratorRuntime` wiring & headless relay CLI/config bootstrap
+  — done 2026-12-19, see its Status
 - [ ] **P6** — Android `play`/`foss` flavors, cold-start Firebase init, `YapFirebaseMessagingService` & UnifiedPush receiver
 - [ ] **P7** — Android process management (`BackgroundMode.PUSH`, wake sync hold, non-sticky `NodeService`, `BootReceiver`)
 - [ ] **P8** — GUI settings (Gateway setup/status on desktop; Push mode, gateway picker & UnifiedPush on Android)
@@ -916,6 +919,142 @@ governance tests green.
 
 ### Phase P5 — Runtime API (`PushService`) & Headless gateway bootstrap
 
+**Status: done 2026-12-19.** What landed, and where it differs from the plan below:
+
+- **Runtime API** (`orchestrator/runtime/push/`, public): `PushService` and `DefaultPushService`, and the vocabulary
+  in `PushTypes.kt`. `OrchestratorRuntime.push` is wired in `DefaultOrchestratorRuntime`, which starts and stops it.
+  - `gateways` lists the push-gateway entries of `IdentityReader.getActiveDeviceServices()` (this device's own
+    included), sorted by owner name, then account, then device. It is recomputed on every
+    `GlobalEventProjector.stateChanges`.
+  - **`PushGatewayView` has no `online`**: presence is account-level by design, so there is no device-level online
+    state to show. P8's picker shows the owner instead. It has no `hasVapid` either: `vapidPublicKey` (unpadded
+    base64url of the uncompressed point) is null when the gateway has no VAPID key. `fcm` is
+    `FcmGatewayPublicConfig`, the four public identifiers.
+  - **`LocalPushTargetView.Fcm` has no `tokenPrefix`**: a token is a capability and is never printed (the secrets
+    standard), and nothing needs part of it. `UnifiedPush` shows only the endpoint's host (and port, without any
+    userinfo). A target this version can't read shows as `None`.
+  - **`LocalPushGatewayStatus.Active`** has `lastFailure: PushGatewayFailure?` and `lastFailureAt: Instant?`
+    in place of `lastError`. It comes from this device's committed entry plus the router's gateway stats.
+  - `registerFcmTarget` and `registerUnifiedPushTarget` validate the target first (`IllegalArgumentException`, like
+    the wire types). They refuse `OnboardingActive`, or `NotReady` while this device is provisional. The gateway
+    is then checked: a device that isn't active is `TargetNotFound`, and one that offers no gateway of that kind
+    (no FCM project, or no VAPID key for a UnifiedPush target that names a gateway) is `TargetNotEligible`. The
+    `GlobalEventRefusal` KDoc says so. A target equal to the committed one publishes nothing; `clearPushTarget`
+    with no target publishes nothing either.
+  - The three gateway methods refuse `NotOnboarded` (`OnboardingActive` for `disableGateway`) while onboarding,
+    then hand over to the setup below.
+- **Gateway setup** (`orchestrator/push/`, internal): `PushGatewaySetup` and `DefaultPushGatewaySetup` do the
+  keyring and chain work, so the headless node uses it without a runtime. It reaches the keyring through
+  `crypto.store.KeyStore` and the key formats through the `PushGatewayKeys` port (`wiring/DefaultPushGatewayKeys`
+  over `FcmServiceAccount` and `VapidKeyPair`). Each operation runs under one lock.
+  - `configureFcm` refuses, before touching anything: `NotOnboarded`, then `InvalidFcmConfig`, then
+    `InvalidServiceAccountJson`, then `ProjectIdMismatch`, then `KeyringUnavailable`. It keeps a stored VAPID key
+    that still decodes and makes a new one otherwise. It writes the changed slots, has the router reload its
+    credentials, and then publishes the entry if it differs.
+  - **The same identifiers with a new key file of the same project** replace the key without a chain event.
+    Configuring the same thing again writes and publishes nothing.
+  - **A refused publish rolls back**: the slots go back to what they held, the router reloads, and the refusal is
+    `PublishFailed(NotReady)`.
+  - `enableVapidOnly` publishes `PushGateway(fcm = null, …)` and then deletes the FCM key.
+  - `disable` publishes the list without the entry (only if there was one), then deletes both slots and reloads. A
+    delete that fails is logged.
+  - **Every publish keeps the device's other committed services** and changes only the push-gateway entry.
+    `PUSH_GATEWAY` is the only kind known today, so the test stands an `Unknown(2, …)` entry in for a future one.
+  - `reconcile` (at start, below) makes the committed entry match the keyring. The FCM project stays only if the
+    stored key file is of that project. The VAPID key published is the stored key's. With neither left, the entry is
+    withdrawn. It looks up with `lookupKey` and changes nothing while the keyring doesn't answer, so a locked keyring
+    never withdraws a working gateway.
+- **Router side.**
+  - `Router.pushGateway: LocalPushGateway` (`routing/router`) gives the setup `stats` and `reloadCredentials()`.
+    `reloadCredentials()` drops the credentials P4 cached, so the next wake reads the keyring again.
+  - `PushGatewayStats` moved from `routing/push/PushRoutingTypes.kt` (deleted) to `routing/router/PushGatewayTypes.kt`.
+    It records a `PushGatewayFailure` (`TOKEN_UNREGISTERED`, `AUTH_FAILED`, `QUOTA_EXCEEDED`, `REJECTED`,
+    `TRANSIENT_FAILURE`) and when it happened. `PushGatewayFailure` is public and reused by the GUI, like
+    `TransportProblemKind`.
+  - `DefaultPushGatewayCredentialsProvider` stays in wiring for the router.
+  - New log events: `PUSH_GATEWAY_CHANGED` and `PUSH_GATEWAY_SETUP_FAILED`.
+- **Headless bootstrap.**
+  - `PushGatewayBootstrap` (`orchestrator/push`) is built and started by `NodeGraph` in every node mode, after the
+    recovery responder and before the runtime. It waits until the global chain confirms this device: at once on an
+    established node, or when the fold commits the device's own `DeviceAdded` on a new one (subscribed before the
+    provisional check, so the commit can't slip between them). It then applies an import, if one is there, and
+    reconciles. Each step is `guarded`: a keyring or file error is logged as `PUSH_GATEWAY_SETUP_FAILED`, the next
+    step still runs, and nothing reaches the node scope (on Android an uncaught exception there ends the process).
+  - The import file is `push-gateway-import.toml` in the data directory, read by
+    `wiring/DefaultPushGatewayImportSource` (tomlkt; format below). An applied import is deleted with the key file
+    it names. **Deleting does not scrub the disk blocks**: kotlinx-io has no portable in-place overwrite, and on
+    flash or a journaling file system an overwrite wouldn't reach the old blocks anyway. An invalid or refused import
+    is logged as `PUSH_GATEWAY_SETUP_FAILED` and kept, so the operator can fix it and restart.
+  - `PushGatewayImport.Fcm.toString()` names only the project, never the key file's contents.
+  - **There is no headless launcher yet.** `NodeMode.HEADLESS_RELAY` (the plan's `RELAY`) is accepted by the JVM
+    `OrchestratorFactory`, but nothing in the repo starts a node in it; the desktop app starts `FULL_CLIENT`. The
+    bootstrap runs on the desktop app too, so the import file works there today.
+- **Tests.**
+  - `DefaultPushGatewaySetupTest` (25) covers each refusal (a mismatched `project_id` touches no slot) and the key
+    written before the publish. It also covers: the same config twice publishing once; a new key file replacing the
+    key without an event; rollback on a refused publish; keeping or replacing a stored VAPID key; keeping another
+    service on configure and disable; VAPID-only dropping the FCM key; disable withdrawing the entry and deleting
+    both slots; and each reconcile case.
+  - `DefaultPushServiceTest` (21) covers: idempotent FCM and UnifiedPush registration (one event); a new token
+    publishing; `TargetNotFound`/`TargetNotEligible`; onboarding and provisional refusals; clear as a no-op; the
+    target view hiding the token and showing the host; `gateways` at start and after a fold change; and
+    `localGatewayStatus` following the entry and the stats.
+  - `PushGatewayBootstrapTest` (9) covers each import kind applied and deleted, invalid and refused imports kept,
+    the wait for this device's own `DeviceAdded`, reconcile running, and an unreadable import logged with reconcile
+    still running.
+  - `DefaultPushGatewayImportSourceTest` (9, real files) and `DefaultPushGatewayKeysTest` (4) cover the wiring.
+  - Two `DefaultPushGatewayServiceTest` cases were added for the reload and the failure kinds.
+  - The shared doubles are `CommittingProjector`, `FakePushGatewayKeys` and `PushSetupWorld`
+    (`orchestrator/push/PushSetupTestFixtures.kt`), and `RecordingLocalPushGateway` (testfixtures).
+- **Whitelists.** `PublicApiSurfaceTest` lists the six `runtime.push` types and `routing.router.PushGatewayFailure`.
+  `GuiApiBoundaryTest` allows `PushGatewayFailure`.
+
+#### Headless gateway setup (Raspberry Pi or any always-on node)
+
+Run by the operator of the node that becomes the network's gateway. The Firebase steps are needed only for FCM. A
+VAPID-only gateway (UnifiedPush through ntfy, Sunup and the like, no Google account) skips them.
+
+1. **Firebase project** (once per network): in the Firebase console create a project and add an Android app with
+   package `org.yapyap` (add `org.yapyap.debug` too if debug builds should get pushes). No `google-services.json`
+   is shipped: the app is initialized at run time from the four identifiers (P0).
+2. **The four public identifiers**, from the app's settings or its `google-services.json`: project ID
+   (`project_info.project_id`), application ID (`client[].client_info.mobilesdk_app_id`), API key
+   (`client[].api_key[].current_key`) and sender ID (`project_info.project_number`). These are public: they go on
+   the global chain.
+3. **Service-account key:** Project settings → Service accounts → Generate new private key. The JSON file is the
+   gateway's secret. It never leaves this node's keyring once imported, so copy it over a channel you trust (`scp`),
+   not through chat or e-mail.
+4. **Import file:** with the node stopped, write `push-gateway-import.toml` into the node's data directory, next to
+   the key file:
+
+   ```toml
+   gateway = "fcm"                  # or "vapid-only" (needs no other key), or "off"
+   projectId = "my-network-push"
+   applicationId = "1:1234567890:android:0123456789abcdef"
+   apiKey = "AIza..."
+   gcmSenderId = "1234567890"
+   serviceAccountFile = "my-network-push-firebase-adminsdk.json"   # absolute, or relative to the data directory
+   ```
+
+5. **Start the node.** Once the device is confirmed on the global chain, the log shows `PUSH_GATEWAY_CHANGED`
+   ("import applied and deleted"), and both files are gone. On a refusal it shows `PUSH_GATEWAY_SETUP_FAILED` with
+   the reason (`ProjectIdMismatch`, `InvalidServiceAccountJson`, `KeyringUnavailable`, …) and keeps the files: fix
+   them and restart. The deleted file's blocks are not scrubbed, so on a shared or untrusted disk use an encrypted
+   or tmpfs data directory.
+6. **Replacing the key** (rotation): write the same identifiers with the new key file and restart. The key is
+   replaced in the keyring without a chain event. Revoke the old key in the Firebase console afterwards.
+7. **Turning it off:** a file with only `gateway = "off"` withdraws the entry and deletes both keyring slots at the
+   next start. Phones that named this gateway fall back as P6 describes.
+
+Caveats:
+- On Linux the keyring is the Secret Service (java-keyring over D-Bus). A headless Pi has one only with a keyring
+  daemon running and unlocked in the node's session; the setup has not been tried on a Pi yet.
+- While the keyring doesn't answer, an `fcm` or `vapid-only` import is refused as `KeyringUnavailable` and kept, and
+  reconcile leaves the committed entry as it is. `off` still withdraws the entry. A slot it can't delete is logged
+  (`PUSH_GATEWAY_SETUP_FAILED`) and stays in the keyring, unused, until the next `off`.
+- Until a headless launcher exists, the node is the desktop app (`FULL_CLIENT`). The import file goes in its data
+  directory.
+
 **Goal.** Expose push gateway management and mobile push target registration through `OrchestratorRuntime.push`, plus
 enable headless (`NodeMode.RELAY`) nodes to configure and advertise a push gateway without a GUI.
 
@@ -1025,8 +1164,8 @@ enable headless (`NodeMode.RELAY`) nodes to configure and advertise a push gatew
      - `onNewEndpoint(endpoint, instance)`: extract `endpoint.url`, `pubKeySet.pubKey`, `pubKeySet.auth` and
        store/publish `registerUnifiedPushTarget(...)`.
      - `onRegistrationFailed(reason, instance)`: if `reason == FailedReason.VAPID_REQUIRED` (not seen from ntfy or
-       Sunup in P0; kept for other distributors), check for an advertised network gateway with `hasVapid == true` and
-       retry registration once with that gateway's `vapidPublicKey`; otherwise surface error state to settings UI.
+       Sunup in P0; kept for other distributors), check for an advertised network gateway whose `vapidPublicKey` is
+       set (P5 dropped `hasVapid`) and retry registration once with that gateway's `vapidPublicKey`; otherwise surface error state to settings UI.
      - `onUnregistered(instance)`: clear local UnifiedPush registration and call `clearPushTarget()`.
      - `onMessage(message, instance)`: the connector has already decrypted RFC 8291 (`message.decrypted`); parse the
        wake marker and call `app.onPushWake(PushWakeSource.UNIFIED_PUSH, urgency)`.
@@ -1147,8 +1286,8 @@ mode, gateway selection, and UnifiedPush distributor selection.
      descriptions.
    - When `PUSH` is selected:
      - **Push method:** Auto / FCM (via network gateway; hidden in `foss` flavor) / UnifiedPush.
-     - **FCM Gateway picker:** lists `OrchestratorRuntime.push.gateways` (showing owner display name, online status,
-       auto-selected badge; clear empty state if no peer in the network is advertising a gateway yet).
+     - **FCM Gateway picker:** lists `OrchestratorRuntime.push.gateways` (showing owner display name, auto-selected
+       badge; P5 dropped the online status, see its Status; clear empty state if no peer in the network is advertising a gateway yet).
      - **UnifiedPush section (both `play` and `foss`):** lists detected distributors (`ntfy`, `Sunup`, `NextPush`,
        `gCompat-UP`), registration status, clear guidance if no distributor is installed or if `Sunup` needs a
        VAPID-enabled gateway, and battery-optimization shortcut for reliable cold-wake syncing.

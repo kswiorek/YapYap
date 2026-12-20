@@ -34,8 +34,8 @@
   mobile plan's Phase 7 (Dec 2026); iOS's stay stubs.
 - [ ] **Mobile version** (owner-selected 2026-12-13) — phased in `docs/mobile/plan.md`: Android first (core
   platform, background modes, compact shell, files, voice calls, signed sideload/F-Droid APKs with R8), iOS outlined
-  for later on a Mac; mobile video stays future work, and push wake-ups + proper process management are the next
-  planning round (`docs/mobile/plan.md` item 1), then the owner-led real-phone session, battery and first tagged
+  for later on a Mac; mobile video stays future work, and push wake-ups + proper process management are in progress
+  (`docs/mobile/plan.md` item 1: the core side, P1–P5, done 2026-12-19; the Android side, P6–P9, next), then the owner-led real-phone session, battery and first tagged
   release. Phase 1 done
   2026-12-13: the Android app builds and launches, CI (`android.yml`) keeps it building. Phase 2 done 2026-12-13:
   the core runs on Android (Keystore keyring, SQLCipher for Android, network monitor); a desktop and the tablet
@@ -63,8 +63,8 @@
   fixes, speaking ring, invite QR + Android QR scanner, self-managed Telecom calls and the post-merge cleanup/spaces
   phone work; `core:connectedAndroidDeviceTest` passed 18/18 and the Compact emulator walkthrough was recorded
   (2026-12-18). Phase H done 2026-12-18: owner set the four release secrets, CI built the signed APKs and the app
-  installs fine. What is left is in `docs/mobile/plan.md`: **push notifications + proper process management (next
-  planning round)**, then the owner-led real-phone session, battery measurement and first tagged release/F-Droid
+  installs fine. What is left is in `docs/mobile/plan.md`: **push notifications + proper process management (in
+  progress: core side P1–P5 done, Android P6–P9 next)**, then the owner-led real-phone session, battery measurement and first tagged release/F-Droid
   (old android-finish/follow-ups docs were consolidated into it).
 
 ### Medium Priority (from project analysis; not yet owner-prioritized)

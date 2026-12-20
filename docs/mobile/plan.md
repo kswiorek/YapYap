@@ -30,7 +30,8 @@ release sequence. Items already verified in the 2026-12-18 emulator pass are not
   background mode; Phases P0–P9 in [`push-notifications.md`](push-notifications.md). P0 (Android spike) done
   2026-12-18, results in its Spike Findings; P1 (wire types, keyring slots, schema) done 2026-12-19; P2 (fold,
   commit, read views) done 2026-12-19; P3 (FCM and WebPush senders) done 2026-12-19; P4 (router wake dispatcher
-  and push gateway) done 2026-12-19; P5 next.
+  and push gateway) done 2026-12-19; P5 (runtime `push`, gateway setup, headless import bootstrap) done
+  2026-12-19; P6 next. No headless launcher exists yet (`NodeMode.HEADLESS_RELAY` is never started).
 - [x] **2. Phase H** — done 2026-12-18: owner set the four GitHub secrets; CI built signed release APKs and the
   app installs fine. Release version is tag-driven after the master merge (`v<major>.<minor>.<patch>[-suffix]`).
 - [ ] **3. Phase I** — real-phone calls/QR/active + passive soak; judge audio/proximity/Telecom hardware/camera.

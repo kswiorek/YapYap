@@ -51,16 +51,20 @@ Lower layers declare ports that upper layers implement (`DeviceDirectory`, `Sync
 ### Orchestrator (`org.yapyap.orchestrator.*`)
 
 - **Location**: `core/src/commonMain/kotlin/org/yapyap/orchestrator/`
-- **Purpose**: owns accounts/rooms/message history. `OrchestratorRuntime` exposes 8 services (messaging, config,
-  onboarding, identity, rooms, files, admin, account); `DagEngine` keeps per-room DAGs (all messages flow through them);
+- **Purpose**: owns accounts/rooms/message history. `OrchestratorRuntime` exposes 13 services (messaging, config,
+  onboarding, identity, rooms, files, admin, account, calls, spaces, friends, push, media); `DagEngine` keeps per-room
+  DAGs (all messages flow through them);
   global + room folds project event chains into state; `InboundMessagePipeline` appends router output to DAGs;
-  onboarding/recovery; sync decisions; `MaintenanceScheduler` prunes stale rows
+  onboarding/recovery; sync decisions; `MaintenanceScheduler` prunes stale rows; `push/` sets this device up as a
+  push gateway (keyring keys plus its `SetDeviceServices` entry) and, through `PushGatewayBootstrap` in every node
+  mode, applies a one-time import file at start and reconciles the entry with the keyring
 - **Key files**: `OrchestratorRuntime.kt`, `DagEngine.kt`, `fold/`, `pipeline/`, `onboarding/`, `sync/`, `runtime/`
 
 ### Router (`org.yapyap.routing.*`)
 
 - **Location**: `core/src/commonMain/kotlin/org/yapyap/routing/`
-- **Purpose**: device-level delivery. Router = lifecycle + 4 carriers (messages, bootstrap, presence, files);
+- **Purpose**: device-level delivery. Router = lifecycle + one service per concern (messages, bootstrap, presence,
+  files, calls, and `pushGateway`: this device's gateway stats and credential reload);
   `OutboxProcessor` retries until ACK; relay store-and-forward with uptime-based peer selection; pings advertise
   self-reported reliability and DAG frontiers; `PeerAvailabilityRegistry` tracks uptime; `sync/` handles sync
   request/retry/payload; `push/` wakes offline devices by push (`PushWakeDispatcher`) and, on a gateway node,
