@@ -535,12 +535,10 @@ Not done yet:
   flavor, and attaches them to the GitHub release (`android-release.yml`, mobile plan Phase 9); the pushed tag sets
   the release version. The
   iOS `OrchestratorFactory` is a stub. Push wake-ups are built in the core (wire types, fold, senders, the router's
-  wakes and gateway, `runtime.push` and the headless gateway import: push-notifications.md P1–P5). The Android app
-  receives them and keeps its push target published (P6), and a wake boots the node for a sync window (P7). The
-  desktop sets up its push gateway in Settings → Push gateway, and a phone picks its push method, gateway and
-  UnifiedPush app under Notifications (P8). No wake has been delivered on a real phone yet: the real-phone matrix
-  (latency, FCM priority, vendor kills, battery) and the decision on putting a sealed envelope in the push (Stage 2)
-  are the owner's, run from P9's runbook. Mobile state, history, ground rules and what is left are in the single [`mobile/plan.md`](mobile/plan.md)
+  wakes and gateway, `runtime.push` and the headless gateway import), received on Android and set up in Settings. No
+  wake has been delivered on a real phone yet. A review led to a redesign (December 2026), not implemented yet:
+  [`mobile/push-notifications.md`](mobile/push-notifications.md). Until its phases land, this guide describes the
+  first build. Mobile state, history, ground rules and what is left are in the single [`mobile/plan.md`](mobile/plan.md)
   (Android first; iOS outlined).
 - `file/design.md` rewritten on seals and hops ([`envelope-redesign.md`](envelope-redesign.md) is the
   newer decision where they differ).

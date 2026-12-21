@@ -1,205 +1,1112 @@
-# Push notifications and proper process management
+# Push notifications and process management
 
-Status updated 2026-12-21 (architecture revised 2026-12-18: user-run Stateless Blind Push Gateways + UnifiedPush
-fallback; step-by-step plan ready for fresh contexts). **P0 spike done 2026-12-18** (see
-[Spike Findings](#spike-findings-p0-2026-12-18)); **P1 done 2026-12-19** (wire types, keyring slots, schema; see its
-[Status](#phase-p1--protocol-wire-types-keyslot-and-sqldelight-schema)); **P2 done 2026-12-19** (fold, commit, read
-views; see its [Status](#phase-p2--global-fold-identity-projection-and-read-views)); **P3 done 2026-12-19** (FCM and
-WebPush senders; see its [Status](#phase-p3--core-http-push-clients-fcmclient--webpushclient)); **P4 done 2026-12-19**
-(router wake dispatcher and push gateway; see its
-[Status](#phase-p4--router-push-engine-pushwakedispatcher--pushgatewayservice)); **P5 done 2026-12-19** (runtime
-`PushService`, gateway setup and the headless import bootstrap; see its
-[Status](#phase-p5--runtime-api-pushservice--headless-gateway-bootstrap)); **P6 done 2026-12-20** (`play`/`foss`
-flavors, cold-start Firebase, the FCM and UnifiedPush services and `AndroidPushManager`; on-device wake delivery is
-left to the owner; see its [Status](#phase-p6--android-playfoss-flavors-cold-start-fcm-init--unifiedpush-receiver));
-**P7 done 2026-12-20** (the push background mode, wake windows held by `NodeService` or an expedited worker, a
-non-sticky service outside always-on; the device walkthrough is left to the owner; see its
-[Status](#phase-p7--android-process-management-backgroundmodepush--wake-hold)); **P8 done 2026-12-20** (the desktop's
-push gateway pane and the Android push rows; seeing them is left to the owner; see its
-[Status](#phase-p8--gui-settings-gateway-management--mobile-push-controls)); **P9's docs done 2026-12-21**, and its
-real-phone matrix and Stage 2 decision are the owner's, run from the runbook in its
-[Status](#phase-p9--real-phone-verification-stage-2-decision--docs). The gateway announcement
-was generalized on 2026-12-18 into `SetDeviceServices`, one global event that lists everything a device offers the
-network (Settled Decision 3). Item 1 of [`plan.md`](plan.md).
+**Status: redesigned 2026-12-21, not implemented yet.** Push was first built in Phases P0–P9 (December 2026). A review
+found gaps in it, and this document replaces that plan with the design agreed with the owner. The code still works the
+old way until the phases in [Build order](#build-order) are done; [What is built today](#what-is-built-today) lists what
+exists. Item 1 of [`plan.md`](plan.md).
 
-Session-start prompt (paste with `N` filled in, e.g. `P0`..`P9`):
+Comments in the code that cite "P1"–"P9", "Settled Decision n" or a "P<n> Status" mean the previous version of this
+file, at commit `ad67682a`. Each phase below rewrites the comments of the code it touches.
 
-> Work on Phase P<N> of `docs/mobile/push-notifications.md`. Read its Architecture, Decisions, Ground rules, and Phase
-> P<N> first. Follow `AGENTS.md` and `.maister/docs/INDEX.md`, read the standards named by the phase, keep all
-> governance tests green, and update the phase status/notes in `docs/mobile/push-notifications.md` when done.
+Session-start prompt (paste with `N` filled in):
 
-**Goal.** Stop relying on an always-running Android foreground service keeping Tor (and WebRTC) alive. Instead:
+> Work on Phase N of `docs/mobile/push-notifications.md`. Read the whole document first, then `.maister/docs/INDEX.md`
+> and the standards the phase names. Don't reopen decisions marked Owner or Agreed. Update this document when done.
 
-1. **User-run Stateless Blind Push Gateways (primary Android path, APNs-ready for iOS later):** any user running an
-   always-on YapYap node (headless Raspberry Pi, VPS, or desktop) may enable the push-gateway role with their own
-   Firebase project, keeping the service-account private key strictly local in that node's OS keyring (never on the
-   chain, never shared with members). On the global chain it advertises only the 4 public Firebase client identifiers,
-   as a push-gateway entry in the services its device offers (`SetDeviceServices`).
-   Multiple users in one network can run independent gateways with separate keys; each phone picks one gateway and
-   publishes its push target. Senders send hop-signed `SystemPayload.PushWake` packets over Tor to the target phone's
-   chosen gateway, which validates network membership and forwards a high-priority wake to FCM.
-2. **UnifiedPush fallback (GrapheneOS / de-Googled Android / F-Droid):** phones without Google Play Services (or users
-   who prefer not to use FCM) register with any installed UnifiedPush distributor (`ntfy`, `NextPush`, `Sunup`,
-   `gCompat-UP`, etc.) and publish a WebPush endpoint (`RFC 8030` / `RFC 8291`). Senders deliver encrypted wakes either
-   directly (VAPID-optional distributors like `ntfy`/`NextPush`, zero gateway needed) or via a network gateway that
-   holds a self-generated local VAPID keypair (for `VAPID_REQUIRED` distributors like `Sunup` and to hide sender IPs).
-3. **Proper process management:** in `PUSH` mode nothing keeps the process resident (`NodeService` runs only during a
-   wake sync window or active call, never `START_STICKY`, no boot start). A slow periodic sync stays as fallback;
-   `ALWAYS_ON` becomes opt-in.
+**How to read it:** [Decisions](#decisions) says what was decided, by whom and why. Sections 1–7 are the design, and
+[Build order](#build-order) says how to build it.
 
-**Reference:** `docs/push notification diagram.mmd` (early sketch; superseded by this document).
+## Goals
 
----
+1. Nothing keeps the app running in the background. A phone sleeps until something wakes it.
+2. A wake is tried until the phone shows up or there is no point any more, not sent once and hoped for.
+3. You are alerted on the device you are using, and your phone takes over when you leave your PC.
+4. The push service (Google, or a UnifiedPush server) learns as little as possible.
+5. Only a volunteer who runs a push provider sets up Firebase. Everyone else installs the app and allows notifications.
+6. Push uses the paths the core already has. It adds no queue, retry loop or score of its own.
 
-## Research & Architecture Notes (2026-12-18)
+Push stays a latency optimization (`docs/guide.md` §6). A lost wake never loses a message: the phone gets it at its next
+periodic sync or when the app opens.
 
-### Why per-network keys distributed to members were rejected
+## Vocabulary
 
-- **Google Cloud / Firebase ToS & abuse risk:** FCM's keyless legacy API ended July 2024; HTTP v1 requires OAuth2 tokens
-  minted from a service-account private key. Under Google APIs / Google Cloud / Firebase terms, a service-account
-  private key is a server-side secret that must stay confidential and never be embedded in or distributed to end-user
-  clients. Having dozens of residential member IPs mint OAuth2 tokens from one key risks automated compromise detection
-  and suspension of the owner's Google account.
-- **Public client config vs. private key:** Google explicitly treats the 4 Firebase client config fields (`projectId`,
-  `applicationId`, `apiKey`, `gcmSenderId`) as **public identifiers**, not secrets. Firebase also allows multiple
-  separate Firebase projects to register the same Android package name (`org.yapyap`) as long as SHA-1 signing
-  fingerprints are not bound across projects (pure FCM does not require SHA-1). Keeping the service-account key strictly
-  local on the gateway node and advertising only the 4 public client identifiers is ToS-compliant and eliminates key
-  distribution. The debug build is a separate package, `org.yapyap.debug`, which installs beside the release app
-  (`docs/mobile/plan.md`, Build and versions). For FCM wakes it needs its own Android app registered under that
-  package in the network's Firebase project, with its own `applicationId`. Open: whether a network's published
-  client config carries that second `applicationId` or only the release one.
-- **iOS (APNs) reality — honest caveat:** Apple binds APNs `.p8` Auth Keys to the **Apple Developer Team ID + Bundle ID**
-  that signed the `.ipa` (requiring a $99/yr Apple Developer membership). Therefore:
-  - On **Android (FCM)**, any user can create a free Spark Firebase project, run their own gateway, and advertise it in
-    the network without rebuilding the APK.
-  - On **iOS (APNs, deferred to Phases 10–13)**, a third-party user can only run their own APNs gateway if they also
-    compile and sign their own iOS binary under their own Team ID & Bundle ID; for an official App Store / TestFlight
-    `org.yapyap` binary, only the app publisher's gateway can hold the APNs `.p8` key. The polymorphic `PushTarget`
-    vocabulary supports adding `APNs` and `ExternalGateway` later without re-architecting.
-- **Cold-start Firebase initialization on Android:** omitting `google-services.json` requires stripping
-  `FirebaseInitProvider` (`tools:node="remove"`) and initializing the default `FirebaseApp` synchronously in
-  `YapYapApplication.onCreate()` from a lightweight cached plain JSON file (never waiting on SQLCipher/Tor boot) so an
-  FCM wake into a dead process never hits `IllegalStateException` before `FirebaseMessagingService.onMessageReceived()`.
-  Using the `[DEFAULT]` `FirebaseApp` ensures `onNewToken()` fires reliably (named non-default apps do not trigger
-  `onNewToken()`).
-- **Android 12+ wake & UnifiedPush nuances:**
-  - A **high-priority FCM data message** grants a brief background foreground-service start exemption (and expedited
-    WorkManager exemption). FCM deprioritizes high-priority messages that do not lead to user-visible notifications —
-    so push **only** user-visible messages and ringing calls (never receipts, pings, sync, global events, typing,
-    reactions, or silent edits).
-  - A **UnifiedPush broadcast** from an external distributor does not carry Android's FCM exemption to `org.yapyap`.
-    The connector (3.x) ships `RaiseToForegroundService`. A distributor running a foreground service binds it for 5 s,
-    and on API 36 that let a cold `org.yapyap` start its foreground service without a battery exemption (ntfy 1.25.2
-    and Sunup 1.3.3). On API 31 ntfy did not bind it and the start was refused (P0). So a UnifiedPush wake **tries**
-    the foreground service and, on `ForegroundServiceStartNotAllowedException`, enqueues an **expedited `WorkManager`**
-    request (`OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST`) with a `CONNECTED` network constraint; without the
-    constraint it has no network in Doze (P0).
-  - **UnifiedPush VAPID (`RFC 8292`) & encryption (`RFC 8291`):** modern UnifiedPush uses WebPush `aes128gcm`
-    encryption. In P0, Sunup / Mozilla autopush did **not** reply `VAPID_REQUIRED` to a registration without VAPID. It
-    returned an unauthenticated `v1` endpoint. Registering with a P-256 VAPID public key returns a `v2` endpoint that
-    then requires the ES256 VAPID JWT. A YapYap push gateway still generates a local P-256 VAPID keypair (no external
-    account needed) and advertises its public key in its push-gateway entry, for VAPID endpoints, sender-IP hiding and any
-    distributor that does require it. Distributors without VAPID (`ntfy`, `NextPush`, Sunup `v1`) also work directly
-    peer to peer, with no gateway in the network.
+- **Provider:** a device that sends pushes for others. The code calls it a push gateway.
+- **Wake:** the empty push that makes a phone start and sync. It never says what is new.
+- **Phone:** any device with a push target, tablets included.
+- **Desktop:** a device of type `DESKTOP`. A `HEADLESS` device is never counted as one: it cannot know whether its
+  owner has seen anything.
+- **Handover:** a desktop waking its own account's phones because its user is not there.
+
+## Overview
+
+| Situation                                           | What happens                                                                          |
+|-----------------------------------------------------|---------------------------------------------------------------------------------------|
+| None of the person's desktops can be reached        | The sender wakes the phone at once                                                    |
+| A desktop confirmed the message, and they are at it | Only the desktop alerts                                                               |
+| A desktop confirmed the message, and they are away  | The desktop wakes the phone                                                           |
+| They leave with unread messages                     | The desktop wakes the phone then                                                      |
+| A linked desktop does not confirm in time           | The sender wakes the phone                                                            |
+| A call                                              | Every device rings at once; the sender wakes the phones without waiting for a desktop |
+
+The sender cannot tell "there" from "away": the desktop's ACK is the same.
 
 ---
 
-## Settled Decisions
+## Background for a reader without context
 
-1. **In-mesh Stateless Blind Push Gateways (no open HTTP ports, no external auth server):** push gateways are ordinary
-   YapYap nodes (headless relays or always-on desktops) that opt in locally. Senders reach them with hop-signed
-   `SystemPayload.PushWake` envelopes over Tor — inheriting Tor anonymity (senders never expose their IPs to Google) and
-   network-membership authentication (banned/unknown senders are dropped at the firewall; internet strangers cannot spam
-   gateway quota).
-2. **Secrets stay strictly local in the gateway's OS keyring:** `KeySlot.PushGatewayFcmServiceAccount` (Firebase
-   service-account JSON) and `KeySlot.PushGatewayVapidPrivate` (PKCS#8 EC P-256 key) never enter SQLite, `userSettings.toml`,
-   or the global chain.
-3. **Device-scoped chain announcements (same trust model as `SetSignedPreKey`):**
-   - `GlobalEventPayload.SetDeviceServices` (kind 9): the author device publishes the whole list of services it offers
-     the network, `services: List<DeviceService>`. A push gateway is one kind of service; a STUN/TURN server is
-     another, so the network has one event kind for both rather than one per service.
-     - The variants form a closed set, like `PushTarget`:
-       - `PushGateway(fcm: FcmClientConfig?, vapidPublicKey)`, the push gateway's public `FcmClientConfig` and/or
-         VAPID public key.
-       - `IceServer(urls, username, credential)` for STUN/TURN. Its kind is reserved now, but the variant is added
-         with the WebRTC work that reads it, not by this plan. WebRTC then uses the published ICE servers plus the
-         built-in Google STUN fallback ([`plan.md`](plan.md) Phase K decides the STUN defaults).
-       - `Unknown(kind, bytes)`, so older nodes pass newer kinds through unchanged.
-     - One fold rule: the latest event from a device wins and replaces its whole list. An entry left out is withdrawn,
-       and an empty list withdraws everything. A removed or banned device's services are cleared.
-     - Several devices in one network may each offer an independent gateway.
-     - Everything in an entry is readable by every member. A gateway's entry holds only public identifiers. A TURN
-       credential would be shared with the whole network by design. A secret, such as the FCM service-account key or
-       the VAPID private key, never goes into an entry.
-   - `GlobalEventPayload.SetPushTarget` (kind 10) stays its own event, because a push target is something a device
-     uses, not something it offers. The author device publishes (or clears) its `PushTarget`: `Fcm` names one chosen
-     `gatewayDeviceId` plus a token; `UnifiedPush` carries a WebPush endpoint, `p256dh`, `auth` and an optional
-     `gatewayDeviceId`.
-   - Gateway authorization check: on receiving `PushWake(targetDeviceId, urgency)`, the gateway looks up
-     `targetDeviceId`'s committed `PushTarget` from its own `DeviceDirectory` and forwards **only** if the target is
-     `ACTIVE` and names **this** gateway device. Senders never supply raw FCM tokens in `PushWake`.
-4. **Push is strictly a latency optimization (`delivery.md`):** a lost, throttled, or offline gateway never causes
-   message loss; pull sync and periodic fallback still deliver.
-5. **Layering contract (`layering.md`):** the router never inspects `DagPayload` contents to guess user visibility. The
-   orchestrator passes a `wake: Boolean` hint on `MessageCarrier.sendMessage` (true only for user-visible room messages)
-   and `CallCarrier.sendPresence` (true only for active ringing/join broadcasts).
-6. **Two Android build flavors (`:androidApp` only — KMP libraries stay flavor-free):**
-   - `play`: bundles `firebase-messaging` **and** `org.unifiedpush.android:connector` (supports both FCM via network
-     gateway and UnifiedPush).
-   - `foss`: bundles **only** `org.unifiedpush.android:connector` (100% FOSS / F-Droid / GrapheneOS without Play
-     Services).
-7. **Stage 1 wake-only first; Stage 2 sealed 4 KB envelope after real-phone timings:** Stage 1 sends an opaque wake
-   marker (`{"v":"1","u":"m"|"c"}`) and boots the node to sync. `SystemPayload.PushWake` reserves an optional bounded
-   `sealedPayload` field (`<= 4096` bytes) so Stage 2 (carrying an E2EE envelope inside the push to notify without
-   booting Tor — useful for UnifiedPush/GrapheneOS, fast Android previews, and mandatory later for iOS) adds no wire
-   break.
-8. **Background modes:** `PUSH` (push + periodic fallback; default when push is configured), `PERIODIC` (default
-   otherwise), `ALWAYS_ON` (opt-in). Existing saved user preferences are preserved on upgrade.
+YapYap is a messenger for 20–40 people who know each other. There is no server: every device runs the same Kotlin core
+and talks to the others over Tor, sometimes over WebRTC. What this document relies on:
+
+| Term                   | Meaning                                                                                                                                       |
+|------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------|
+| **Account, device**    | A person has one account and several devices: phones, PCs, perhaps a headless relay. Messages are encrypted per device                        |
+| **Link**               | An open Tor or WebRTC session to a device. It can look open for up to 2 minutes after the other side died                                     |
+| **Outbox**             | The sender's stored queue, one row per message and target device, kept until an ACK, a final NACK or expiry (2 days)                          |
+| **ACK / NACK**         | The receiver's signed answer. ACK means processed, not merely received                                                                        |
+| **Relay copy**         | When a device can't be reached or doesn't ACK, the outbox leaves encrypted copies with other members' devices                                 |
+| **DAG, tip, frontier** | Each room's history is a graph in which a message names the ones before it. Tips have nothing after them, and the frontier is the set of tips |
+| **Ping, sync**         | Devices advertise frontiers in pings. One that sees an unknown tip asks for what is missing. This pull path guarantees delivery               |
+| **Candidate loop**     | `CandidateRequestCore`: picks a linked device that may have something, asks it, and tries the next if it refuses or stays silent              |
+| **SYSTEM packet**      | Small, signed, not end-to-end encrypted, normally not stored: ping, typing, call presence, ACK                                                |
+| **MESSAGE envelope**   | End-to-end encrypted content that goes through the outbox and relays                                                                          |
+| **Global chain**       | The signed log every member has: accounts, devices, the services devices offer, push targets                                                  |
+
+The code's layers keep their own vocabulary (`docs/guide.md` §2). The **orchestrator** knows accounts, rooms and
+content. The **router** knows devices and envelopes and never looks at content. The **GUI** decides what the user sees.
+Tests enforce this.
 
 ---
 
-## Ground Rules for Every Phase
+## Decisions
 
-- Read `.maister/docs/INDEX.md` and the specific standard files listed in the phase before writing code.
-- Respect all governance gates:
-  - `./gradlew -PenableAndroid=true check :core:testAndroidHostTest :composeApp:testAndroidHostTest`
-  - `ArchitectureTest` (layer imports + `queryOwners`), `PublicApiSurfaceTest` (`explicitApi()` whitelist),
-    `GuiApiBoundaryTest` (scans `composeApp/src` and `androidApp/src`), `checkComposeStringValues`.
-- Hand-written codecs in `protocol` (`ByteReader`/`ByteWriter`, never `kotlinx.serialization` on the wire).
-- Interface + `Default*` pairs; data-only types grouped into `[Concern]Types.kt`; no extension functions on owned types;
-  no star imports.
-- Hand-written `Fake*`/`Noop*`/`Recording*` test doubles (no mockito/mockk); `method_state_expectation` test names.
-- Never invent magic timeouts/limits — document measured timings or put local mechanics in `RouterConfig` outside
-  `wiring/Settings.kt` `FIELDS` (`architecture/config-and-limits.md`).
-- Release builds: any new reflectively/name-loaded class gets a commented R8 keep rule in `androidApp/proguard-rules.pro`
-  and is verified on `:androidApp:assemblePlayRelease` and `:androidApp:assembleFossRelease` (`global/release-build.md`).
-- Do **not** make owner-decided choices (Play/F-Droid policy, Firebase test credentials, real-phone runs) autonomously.
+Quotes are the owner's own words from the design conversation of 2026-12-21, unedited, typos included; "…" marks a cut.
+Where a short answer means little alone, the question it answered is given.
+
+- **Owner:** the owner said it.
+- **Agreed:** proposed by the assistant and accepted by the owner, directly or in the final round ("It does make sense,
+  ok, so are there any open questions left for the design?" and "Let's agree on those and then you can write it").
+- **Details U1–U11:** added while writing and settled with the owner afterwards.
+  The [list below](#details-settled-later)
+  holds them; treat them as Agreed.
+
+**Do not reopen an Owner or Agreed decision while implementing.** If the code makes one impossible, stop and ask.
+
+### The original idea
+
+> "A peer that sends a message to a device that is marked as android on the peer table … if it has no link to the target
+> peer, it sends a system envelope to a push provider with the highest reliability (and has a link with) that requests
+> it sends a push with some encrypted data to the peer"
+
+> "either the push has actually the content of the message or it just tells the app to wake up and download the message
+> the normal path … the app shows the actual content in a notification to the user and closes the process. This also
+> needs to work in a similar way for calls."
+
+> "The important part here is proper process management, nothing should require the app to run constantly in the
+> background and notifications should be reliably sent while revealing as little metadata as possible to the push
+> provider."
+
+The review compared the P0–P9 build with this. Delivery matched. Choosing the most reliable linked provider, retrying,
+and closing as soon as the work is done did not.
+
+### Principles
+
+**D1. Reuse the core's paths.** *Owner.*
+
+> "The important part is that the code actually uses the existing paths in the code not invents a whole bunch of things
+> glued on top that is just for the push, it can work a little bit differently"
+
+Before adding a queue, timer, table, packet or score, look for the mechanism that exists. Each new wire type below says
+why no existing one fits.
+
+**D2. Only the volunteer who runs a provider does any setup.** *Owner.*
+
+> "I don't want to ask people "here is the nice app I made, but do give me all your details and add your phone there" it
+> is not a great setup. … My dream is that only the one creating the push provider has to do the google setup (and that
+> is voluntary), for everyone else it just works."
+
+> "Ok, so the most important part is that the technically difficult part - setting up the firebase project stays for
+> volunteers who set up their push providers, right? The users do not have to care about the details?"
+
+Everyone else sees Android's "allow notifications?" prompt, and a phone without Google services also needs a
+UnifiedPush app. No screen may ask an ordinary user for a key, a project, an account or a provider. The phone's
+provider picker is optional and starts on automatic.
+
+**D3. Do our best to wake the phone.** *Owner.*
+
+> "I think we should do our best to either send a push notification or wait until the phone comes online, perhaps it
+> should not be that urgent for messages, but for calls definitely."
+
+Hence separate timings for messages and calls (§1.3).
+
+### Sending
+
+**D4. Wakes run on the sync retry loop.** *Owner.*
+
+> "I think we can reuse a part of the sync retry loop here, it should be a similar mechanism, just with a different
+> policy here, what do you think? We try the next available push provider that we have a link to"
+
+> "How do we do that so that it does not create a whole mess? Maybe make the retry loop even more universal with
+> candidates of some type?"
+
+Answer agreed: candidates need no types, because every candidate is already a device. Only the account lookup and the
+fixed backoff have to leave the loop. *Rejected:* a separate dispatcher with its own queue and window (the P4 design; it
+never retried), and generic candidate
+types.
+
+**D5. Use the reliability score, and only providers with a link.** *Owner.*
+
+> "we do need to change the logic about the provider's reliability, it is reported so we may as well use it, if we don't
+> have a link with them there is no point to send to them, so that check can also be there"
+
+**D6. The triggers are those of the relay copies.** *Owner.*
+
+> "We do need a wake on the same trigger as the relays here"
+
+*Rejected:* checking for a link once, at send time. A dead link then suppressed the wake for up to 2 minutes.
+
+**D7. A provider is judged by whether the phone shows up.** *Owner.* The owner raised that a genuine provider may not
+work, and that reliability doesn't measure it:
+
+> "there can be quite a few steps in there that may mean even with someone who genuinely sets up a provider, a provider
+> may not work at all, and the reliability does not measure that at all. … We cannot send the push notifications as
+> cheaply as pings test the reliability and get another score value"
+
+Three checks were proposed: a provider's self-test, a daily test by each phone, and judging every real wake by whether
+the phone connects. The answer:
+
+> "the third one is good enough, I don't think it makes sense to do the test once per day and keep all the states there"
+
+*Rejected:* test pushes, stored test results, a second score. *Kept (Agreed):* one validate-only send when the volunteer
+saves the setup, since otherwise nobody tells them the key is wrong.
+
+**D8. Only text messages and ringing calls wake a phone.** *Owner.* Asked "Should friend requests and space invitations
+wake the phone?":
+
+> "No, that should remain once the app opens"
+
+**D9. Tell the user when nobody can be notified.** *Owner* for the idea, *Agreed* for the form.
+
+> "perhaps give a return to the gui if there are none available so the user knows the notification cannot be sent if
+> that
+> does not make too much of a mess in the code structure."
+
+Agreed form ("Yes, I agree with the design"): a live status rather than a send result, because a provider may link
+seconds later; a quiet line in DMs only, which clears itself. *Rejected:* an error on send, and group rooms.
+
+### Providers
+
+**D10. Anyone can run a provider, with the same project or another.** *Owner.*
+
+> "Here the idea was that the device does not really care what key it gets."
+
+> "in theory everyone should be able to set up their push provider, would individual users have to do anything to
+> register with both? The push providers on the network can be as many as devices, having the same key, or each one
+> having different."
+
+What Google allows, and so what was agreed: a phone registers with one project, but another project's key may send to it
+once that project's owner approves its service-account email. The phone therefore publishes its **project**, never a
+provider. Users register with nobody by hand. Providers of different projects without that approval cannot replace each
+other, so setup offers to join an existing project first. *Rejected:* registering a phone with several projects.
+Firebase does not support it, and it was checked in the library.
+
+**D11. UnifiedPush uses the same mechanism.** *Owner.*
+
+> "About the UnifiedPush, that is meant as a fallback, could that work in the same way as the push providers? Also to
+> reuse the same mechanism."
+
+Asked whether desktops and relays should send UnifiedPush wakes by default, with a switch to turn it off:
+
+> "Yes, we can do that with the optional toggle"
+
+*Rejected:* the sender posting straight to the endpoint, which showed its IP address to the push server.
+
+**D12. VAPID is removed.** *Owner:* "But ok, we can drop the VAPID". It ties an endpoint to one sender key, so providers
+could not replace each other. Without it, someone who learns an endpoint could send junk that briefly wakes the app; the
+endpoint is published only inside the network, and the phone ignores what is not encrypted to it.
+
+**D13. No setup file.** *Owner.*
+
+> "About the setup file, I think we can remove that completely, the gui gets the settings, the headless relay will get
+> its toml config as usual"
+
+### The phone
+
+**D14. A wake shows no "running in the background" notification.** *Owner.*
+
+> "I don't like the "running in background" notifications, is it possible to remove them completely?"
+
+Android ties that notification to foreground services, so wakes stop using one and run as an expedited job.
+Notifications
+remain for calls in progress and the always-on mode. Asked about the job design, whose main risk is that Android delays
+jobs started by UnifiedPush:
+
+> "Yes, if unified push doesn't work we can make some other mode that adapts to it, for now let's do that for firebase."
+
+So both paths use the job, Firebase is the one that has to work, and UnifiedPush gets its own mode only if real phones
+show it needs one. Don't build that mode in advance.
+
+**D15. A 30-second timer decides when the phone stops.** *Owner.*
+
+> "we should optimize it so that it has a timer of some 30s that gets reset on each new message (or meaningful packet)
+> and if it gets nothing new before it expires, it shuts down."
+
+*Agreed additions:* it starts at the first link, because Tor may use up 30 seconds by itself; a ringing call, a running
+sync or an owed wake holds it; it gives up after 3 minutes; it replaces the periodic sync's fixed window and the linger.
+
+**D16. No special care for old Android versions.** *Owner.* Asked whether a brief notification on Android 9 to 11 is
+acceptable:
+
+> "Yes, I don't think anyone will use the older androids, the earliest one that is expected is 13"
+
+**D17. Both process bugs are fixed.** *Owner.* On the missing wake lock: "That should be fixed, definitely, perhaps
+optimized as I mentioned". On the swallowed call wake: "We do need to address that as well".
+
+### Away and read state
+
+**D18. The problem.** *Owner.* This is the "difficult part" of the design; test every away change against it.
+
+> "discord, for example does not send a phone notification when the pc app is online, but then I start my pc, discord
+> auto starts, I leave for work and I sometimes get the notification if discord correctly detects that I am away from
+> the pc or sometimes it just sends the notification to the pc and the phone gets nothing, on the other hand if the
+> phone gets pushes all the time it would be annoying while in a game or something when I do have the app open and I am
+> clearly using the PC."
+
+> "The simple way would be to detect links, but that does not solve having the app open while away from the pc, so we
+> would need to detect and transmit the "away" state somehow, possibly with pings and then also the edge case if the app
+> has an unread notifications and the pc turns to "away", it should send a push to the phone to wake it up and pick up
+> the messages."
+
+**D19. Your own devices handle your pushes.** *Owner.*
+
+> "If any of the account's devices is online (not counting relays), the push is skipped ant the account's devices handle
+> the pushes. Does that make sense?"
+
+*Agreed refinements:* "online" means a desktop **ACKed** the message, since a link can look open after the PC died; and
+only desktops count, since a tablet awake for 30 seconds must not take responsibility for the phone. *Rejected:* telling
+friends whether you are away. They would learn when you are at your PC, and pings are 5 minutes
+apart. *Exception (Agreed):* calls ring everywhere at once, because waiting uses up the ring.
+
+**D20. Own devices do tell each other about activity and reading.** *Agreed.* The owner asked whether it could be
+avoided:
+
+> "In this case perhaps we do not even need the packet, if the pc is the last online device, it sends the push, would
+> that work, or does it have any edge cases?"
+
+It was kept for three cases: the phone's periodic sync would alert again for messages read on the PC; with two PCs, both
+or neither would wake the phone; and the phone would alert for messages the PC is already showing.
+
+**D21. Losing power is an accepted gap.** *Owner.*
+
+> "I guess the sudden power loss would be accepted, the user is most often there when shutting down, so you would see
+> that you have messages there before you close."
+
+**D22. "New" means not seen on any of your devices.** *Owner* for the question, *Agreed* for the answer.
+
+> "The push does not notify the phone about any particular message anyways, it just lets it fetch the new ones, so we
+> need something to distinguish what is considered "new ones" to the user, because that does not necessarily mean "newly
+> received messages on this device""
+
+**D23. Read state is stored as the chainable frontier.** *Owner.*
+
+> "Could we store the chainable frontier there? that should be the most accurate description of what the user has read"
+
+*Rejected:* the current timestamp. A message written offline at 10:00 that arrives at 10:10 counts as read if you opened
+the room at 10:05.
+
+**D24. A room is read only while someone is reading it.** *Owner.* Told that an open room is marked read even with
+nobody
+at the PC, which would silence the phone:
+
+> "Yes, we definitely need to do that"
+
+**D25. Read state travels in the message envelope.** *Owner.*
+
+> "I think the message envelope as you suggest is good"
+
+It must reach a phone that syncs after the PC is off, so it needs relay copies; the owner had asked whether it should be
+"fire and forget or something that goes through relays". *Rejected:* a SYSTEM packet (no end-to-end encryption, no
+relay copies), a room message (kept forever), and the self room, of which the owner said "it may not need to be as
+robust" and which `docs/friends/friends.md` §10 rules out for read markers.
+
+**D26. "Loading new messages".** *Owner* for the idea, *Agreed* for the form.
+
+> "I think it can alert anyways, possibly show "loading new messages" in that case, unless that is problematic … or just
+> reuse the gap machinery that if the core knows there should be messages there, but it has no information about them,
+> to
+> show the Gap, which the gui renders as "Loading new messages""
+
+*Agreed:* the core's pending syncs already know, so they drive it, but the `Gap` item does not fit (§4.3). Alerting
+anyway is right after a wake. On a periodic sync the unknown messages in a read position are ones already read, so the
+phone waits up to about 10 seconds first.
+
+**D27. Declining a call is a SYSTEM packet to your own devices.** *Owner.*
+
+> "we do need a message for that as well, but I don't think it has to be the outbox-relay kind, just a systemEnvelope?
+> All ringing apps should be online at that point, so there is no need"
+
+### Settings and numbers
+
+**D28. Detailed notification settings.** *Owner.*
+
+> "Let's have quite detailed settings on what to do with the notifications, because each user may want something
+> different - for example the shutdown behaviour."
+
+The options and defaults in §6 are *Agreed*.
+
+**D29. Where a setting lives.** *Owner.*
+
+> "the settings that influence the core, should be added to the appropriate config in the appropriate layer and that can
+> then be tweaked from the settings, but it does depend on the concern, if it is a gui concern (nothing in the "data
+> access layer" core and not concerning the network transfer itself), it should go to the gui settings"
+
+**D30. An invented value is not a constant.** *Owner.*
+
+> "The criterion is essentially that if it is an invented value, it most likely should not be a constant"
+
+Protocol constants are for things "like key lengths etc", and sizes that depend on limits are derived "like text message
+length".
+
+### Order and privacy
+
+**D31. `headless` merges first.** *Owner.* An earlier message put that merge after this work; this one replaces it:
+
+> "Ok, then I will merge it after the design doc is written, but before it is implemented."
+
+**D32. Google cannot tell a call from a message.** *Agreed* ("That makes sense"): no marker, and one expiry for both.
+*Accepted cost (Agreed):* relays and providers may guess when someone leaves their PC.
+
+**D33. The core exposes the state it has; the GUI decides how to show it.** *Owner.*
+
+> "I don't think it makes sense to add another state to the core , because this is a gui concern … maybe we can apply
+> that policy everywhere - the network exposes the existing state and gui handles the display, core config only changes
+> the things directly in the core and we limit new states that support some gui views to a minimum"
+
+It is now a project standard (`frontend/gui-boundary.md`). Here it means that the "loading" line, its time limit and
+what a phone has alerted for stay out of the core.
+
+**D34. A value on the wire has a reader.** *Owner.*
+
+> "Just make sure something reads it on the other end, I did already clean up some of the values which are supposed to
+> be
+> nice and informative, but nothing reacts to them or they get grouped with other values and end up doing nothing"
+
+Also a project standard (`protocol/envelope.md`). It is why a provider's detailed failure (bad key, used-up quota) stays
+on its own status screen, and only what changes the sender's next step is sent.
+
+*One deliberate exception (Owner):* `PushWake.sealedPayload` stays, though nothing reads it yet:
+
+> "We can leave the sealedPayload for later, explicitly mark it as future proofing"
+
+It is reserved for [Stage 2](#stage-2-undecided). Don't remove it as unused, and don't start using it before that is
+decided.
+
+### Details settled later
+
+| #   | Detail                                                                                                                                                                                          | Why                                                                                                                                                                                 | Phase |
+|-----|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-------|
+| U1  | `minSdk` goes from 28 to 31                                                                                                                                                                     | follows from D16: before Android 12 the job must show a notification, so this removes that code                                                                                     | 3     |
+| U2  | Active/away shares one packet with declined calls. The conversation had it as a bit in the ping                                                                                                 | the ping goes to everyone, so a mistake would leak it; D27 needs a packet anyway                                                                                                    | 5     |
+| U3  | "Notify my phone" and "When I quit with unread messages" are core settings; the other notification settings are the GUI's. An earlier draft had both in `UiPreferences`                         | they decide whether a wake is sent, which is a network action (D29). The GUI only says what deserves an alert                                                                       | 5     |
+| U4  | Forwarding UnifiedPush is not announced on the chain                                                                                                                                            | a device that doesn't forward answers `DECLINED`, which the loop already handles                                                                                                    | 2     |
+| U5  | Providers post only to public `https` addresses and follow no redirects. The check sits in the WebPush client, where it connects. The URL stays in the phone's push target, not in its services | every desktop now posts to URLs that members supply. Services are what a device offers others; a push target is how to reach it                                                     | 2     |
+| U6  | `PushWake` loses its urgency label, and the provider has one short coalescing window                                                                                                            | both kinds already go out at high priority, and calls stay fast through the sender's own timing (§1.3), so nothing needs the label once D32 holds                                   | 2     |
+| U7  | If the sending device can itself push to the phone (it holds a key for the phone's Firebase project, or forwards UnifiedPush), it does so instead of asking another device                      | one hop fewer                                                                                                                                                                       | 2     |
+| U8  | What a phone has already alerted for is one position per room in the GUI's preferences, not a core table                                                                                        | only that phone's GUI needs it (D33). It must be stored, or a notification swiped away would return with the next wake                                                              | 4     |
+| U9  | The GUI hides the "loading" line after 2 minutes, while the sync goes on. The core only lists the rooms that miss messages                                                                      | a message nobody has would show it forever; the core already knows what is missing (D33)                                                                                            | 4     |
+| U10 | Every starting value in §6                                                                                                                                                                      | to be measured                                                                                                                                                                      | all   |
+| U11 | A new NACK reason, `UNAVAILABLE`                                                                                                                                                                | the sender asks the next provider now and may ask this one again later. `DECLINED` rules it out for this wake, `EXPIRED` would be untrue, and silence costs a whole attempt timeout | 2     |
 
 ---
 
-## Phase Checklist
+## Walkthroughs
 
-- [x] **P0** — Android spike (runtime Firebase without `google-services.json`, FGS exemption, UnifiedPush `ntfy`/`Sunup`)
-  — done 2026-12-18, see [Spike Findings](#spike-findings-p0-2026-12-18)
-- [x] **P1** — Protocol wire types (`SetDeviceServices`, `SetPushTarget`, `PushWake`), `KeySlot`, SQLDelight schema & migration
-  — done 2026-12-19, see its Status
-- [x] **P2** — Global fold, identity projection, `DeviceDirectory` & `IdentityReader` views
-  — done 2026-12-19, see its Status
-- [x] **P3** — Core HTTP push clients (`FcmClient` HTTP v1 + `WebPushClient` RFC 8291/VAPID)
-  — done 2026-12-19, see its Status
-- [x] **P4** — Router push engine (`PushWakeDispatcher` + `PushGatewayService` + `SystemInboundHandler` hook)
-  — done 2026-12-19, see its Status
-- [x] **P5** — Runtime API (`PushService`), `OrchestratorRuntime` wiring & headless relay CLI/config bootstrap
-  — done 2026-12-19, see its Status
-- [x] **P6** — Android `play`/`foss` flavors, cold-start Firebase init, `YapFirebaseMessagingService` & UnifiedPush receiver
-  — done 2026-12-20, see its Status (wake delivery on a device still to be seen by the owner)
-- [x] **P7** — Android process management (`BackgroundMode.PUSH`, wake sync hold, non-sticky `NodeService`, `BootReceiver`)
-  — done 2026-12-20, see its Status (the device walkthrough is the owner's)
-- [x] **P8** — GUI settings (Gateway setup/status on desktop; Push mode, gateway picker & UnifiedPush on Android)
-  — done 2026-12-20, see its Status (seeing the screens is the owner's)
-- [ ] **P9** — Real-phone verification (Xiaomi + GrapheneOS), battery & Stage 2 decision, documentation updates
-  — docs done 2026-12-21, see its Status (the real-phone matrix and the Stage 2 decision are the owner's)
+How the pieces work together. Use them as acceptance cases.
+
+1. **Phone asleep, PC off.** Ann writes to Ben. His phone's row finds no link, and none of his desktops is linked, so
+   the wake is owed at once. Ann's device asks its most reliable linked provider. The provider pushes, then ACKs. The
+   phone's job starts, Tor connects, Ann's outbox delivers, and the phone alerts. 30 seconds after the last message the
+   phone stops.
+2. **Broken provider.** As above, but the provider ACKs and nothing arrives. After the arrival wait Ann's device asks
+   the next one. The first stays behind the others until a phone it woke shows up.
+3. **Ben plays a game with YapYap open.** His PC ACKs, so Ann's device cancels the wake. The PC is active, so only the
+   PC alerts. If the phone happens to sync, it hears "active" from the PC and stays quiet.
+4. **The Discord case.** Ben's PC starts YapYap by itself and he leaves for work. The PC locks or sits idle for 2
+   minutes: away. Ann writes; the PC ACKs, sees that Ben is away, and wakes his phone.
+5. **He leaves with unread messages.** The PC alerted but Ben had gone to make tea. When the PC turns away, it hands
+   those messages over once, and the phone alerts even for messages it had already fetched quietly.
+6. **Read, then shut down.** Ben reads everything and turns the PC off. The read state went out with relay copies.
+   Ten minutes later the phone's periodic sync fetches the messages and the read state, and does not alert.
+7. **PC crashed a minute ago.** Its link still looks open. No ACK comes within `pushDesktopAckWait`, so Ann's device
+   wakes the phone.
+8. **A call.** Ann calls. All of Ben's phones are woken and his PC rings at once. He declines on the PC, and the phone
+   stops, or never starts if it links to the PC before it hears of the call.
+9. **Two PCs.** Ben works on one while the other idles at home. Both ACK. The idle one sees that the other is active and
+   does not wake the phone.
+10. **Nobody can wake him.** No provider is linked. Ann's DM shows the quiet line. A provider links later, is asked at
+    once, and the line goes away.
+
+---
+
+## 1. Sending a wake
+
+### 1.1 What asks for a wake
+
+A text message to another account, and a call that starts to ring. Reactions, room events, receipts, friend requests
+and space invitations do not: those wait until the app next syncs or opens (owner decision). The orchestrator says so
+with a flag on the send, as today; the router never looks at content.
+
+### 1.2 When a wake is owed
+
+**Messages** use the triggers that make relay copies (`OutboxProcessor`: no link, a failed dispatch, no ACK within
+`relayBackupAfter`), so an open link that is really dead no longer suppresses the wake. A wake to phone P for message M
+is owed when a trigger fired for P's outbox row and no desktop of the same account has ACKed M:
+
+- No desktop of the account is linked: owed at once.
+- A desktop is linked: owed after `pushDesktopAckWait` unless a desktop ACKs M first.
+- A desktop's ACK clears the marker on the rows of that account's phones for the same message, so a later ACK still
+  cancels a wake not yet sent.
+
+A relay's ACK confirms a relay copy, so it never counts. Neither does another phone's or a headless device's ACK. For
+this `DeviceDirectory` must tell the router a device's type, which the identity tables already hold.
+
+The outbox row carries a **wake marker** (not wanted / wanted / owed) beside `relay_backup`, so a restarted sender
+continues. A message deferred because its crypto session is not ready has no row; its wake lives in memory only.
+
+**Calls** are owed as soon as ringing starts, whatever links look open, and end with the ring window. They are never
+persisted.
+
+### 1.3 The retry loop
+
+Wakes run on `CandidateRequestCore`, the loop that already asks devices for syncs and files. Three changes make it
+general, and syncs and files must behave exactly as before:
+
+1. **Candidates are devices.** `CandidateStrategy.candidateAccounts` and `idsWithCandidate(account)` become device
+   based. The sync and file strategies do their account lookup themselves.
+2. **Retry timing belongs to the strategy.** Today's 30 s, doubling to an hour, becomes the syncs' and files' config.
+3. **The picking order is already pluggable** (`SyncPeerPolicy`). Wakes use linked devices only, ones that did not
+   just fail first, then by reliability (`PeerAvailabilityRegistry`).
+
+The wake strategy:
+
+| Part                                       | Value                                                                                                   |
+|--------------------------------------------|---------------------------------------------------------------------------------------------------------|
+| Key                                        | the phone, and whether it is a message or a call wake                                                   |
+| Ledger                                     | in memory, rebuilt at start from outbox rows that owe a wake                                            |
+| Candidates                                 | the providers that can reach this phone (§2)                                                            |
+| Attempt                                    | a `PushWake` through the outbox with a short lifetime and a disposition requested                       |
+| ACK                                        | "the push service accepted it": WAITING until the phone shows up, as a file request waits for its OFFER |
+| `DECLINED`                                 | the provider cannot send for this phone: not asked again for this wake                                  |
+| Other NACK, expiry, or a wait that ran out | the next provider                                                                                       |
+| Wanted while                               | the phone has not linked or ACKed, the message has not expired, the ringing has not ended               |
+
+Many messages to one phone are one entry. If this device is itself a provider for the phone, it sends first, without a
+packet; if that fails, the loop asks the others.
+
+**No tests and no score for providers** (owner decision). A provider works when the phone shows up. One that accepted
+a wake with no result goes behind the others, in memory, until a phone it woke shows up.
+
+**A phone that is off** makes every provider look silent. Each provider that accepted is asked once; then the entry
+rests until a new message arrives, an untried provider links, or the phone connects. The push service holds the
+accepted wake meanwhile.
+
+### 1.4 The provider's side
+
+`PushGatewayService` keeps its checks: the source is an active member, and the target is active with a push target this
+device can serve. What changes:
+
+- It ACKs only after Google or the UnifiedPush server accepted the push ("ACK means processed"). A temporary failure
+  gets a new NACK reason, `UNAVAILABLE`: the sender drops the packet and asks the next provider. A target it cannot
+  serve, or a token the service calls gone, gets `DECLINED`.
+- A repeat for the same phone within `pushGatewayCoalesce` is ACKed without a second push. One short window covers
+  messages and calls. Only an accepted push opens it: a wake that arrives while another is being sent waits for that
+  result, and is sent itself if the first failed. A call is therefore never lost to a message's failed push.
+- A cap on sends in flight stays.
+
+### 1.5 When nobody can wake them
+
+If a message's wake has no linked provider to ask, the core lists the account in a `StateFlow` on `runtime.push`. The
+GUI shows one quiet line in that DM ("Their phone can't be notified right now. They'll get this when it next syncs.").
+It shows in DMs only and clears by itself.
+
+---
+
+## 2. Providers and targets
+
+### 2.1 Firebase
+
+A phone registers with **one** Firebase project, using its public client identifiers, and gets a token. A provider
+sends to that token with a service-account key. The phone never sees the key and never learns whose key was used.
+
+- **The phone publishes its project, not a provider.** `PushTarget.Fcm` holds the project ID and the token. Every
+  device whose `SetDeviceServices` entry offers that project is a candidate.
+- **Several providers can serve one project:** with copies of one key, or each with its own key. For the second, the
+  project's owner gives the other provider's service-account email the "Firebase Cloud Messaging API Admin" role in the
+  Google console. So the setup stops refusing a key whose `project_id` differs (`ProjectIdMismatch`), and the sender
+  posts to the configured project rather than the key's.
+- **Setup offers to join** a project the network already has, before creating a new one, and shows the email its owner
+  has to approve.
+- **One check when the volunteer saves:** a validate-only send, which Google checks without delivering. A failure is
+  shown there, since nobody else would tell them the key is wrong. Nothing is stored and it is not repeated.
+- **Choosing a project** is automatic. A phone keeps its project while any provider offers it. Otherwise it takes the
+  one with the most providers, ties by lowest project ID. The user may pick one. A change restarts the idle process,
+  since Firebase cannot switch projects in a running one.
+
+> **Not tried yet:** sending with another project's key is documented by Google but untested here. Test it with two real
+> projects before building the join flow. If it fails, providers of one project share a key, and the rest stands.
+
+### 2.2 UnifiedPush
+
+For phones without Google services, or by choice. A distributor app (ntfy, Sunup and others) gives a unique endpoint
+URL.
+
+- **Always through a provider,** on the same loop. Senders no longer post to the endpoint themselves, which showed
+  their address to the push server.
+- **Any linked desktop or headless device is a candidate.** They forward by default (`forwardUnifiedPush`, a user
+  toggle). Nothing is announced on the chain: a device with it off answers `DECLINED`, and the loop moves on.
+- **VAPID is removed:** its key, keyring slot, field in the service entry, and VAPID-only gateways. A VAPID endpoint
+  accepts one key only, which would stop providers from replacing each other. The spike met no distributor that needs
+  it. If one does, the phone says that distributor is not supported.
+- **The endpoint is untrusted input,** and every desktop now posts to it. A provider posts only to `https` URLs that
+  resolve to a public address, and follows no redirects. The WebPush client checks this where it connects, since only
+  there is the address known. The URL itself stays in the phone's push target.
+
+### 2.3 What a push carries
+
+Nothing but a version. The message/call marker goes, and both kinds use the same priority and expiry, so the push
+service cannot tell them apart. That priority is high for both, as today. An expired call's wake
+arriving late does no harm: the phone syncs and shows a missed call. `PushWake` loses its urgency.
+Its `sealedPayload` is **future-proofing**: kept on purpose, always null and read by nobody until
+[Stage 2](#stage-2-undecided) is decided.
+
+### 2.4 Setup without a GUI
+
+`push-gateway-import.toml` and its importer are removed. A desktop uses its settings; a headless relay uses its own
+configuration. The start-up step that keeps the keyring and the published entry in step stays.
+
+---
+
+## 3. The phone
+
+### 3.1 Waking
+
+Every wake, FCM or UnifiedPush, enqueues **one expedited WorkManager job** with `NetworkType.CONNECTED` (without it the
+app has no network in Doze). The job runs the node. There is no foreground service and no notification for it, and
+WorkManager holds the wake lock. This fixes two faults: the old wake window held no wake lock, and a wake that arrived
+while an earlier job was still queued was swallowed. A new wake replaces a job that has not started and extends a
+running one.
+
+- **`minSdk` goes from 28 to 31.** Before Android 12 an expedited job must show a notification, and the oldest phone
+  expected is on Android 13. Raising it removes that path rather than maintaining it.
+- `onDeletedMessages` (Google dropped a backlog) counts as a wake.
+- The foreground service, with its notification, remains for calls in progress and for the always-on mode.
+
+### 3.2 When it stops
+
+`BackgroundRunner` decides, from what the core reports.
+
+- **Idle timer, 30 s.** It starts at the first link, and every meaningful packet resets it: messages, sync replies, file
+  data, call presence. Pings, ACKs and other upkeep do not.
+- **Held open** by a ringing or active call, a sync that is running **or waiting for its first attempt**, and a wake
+  this phone still owes for a message it sent.
+- **Gives up after 3 minutes** without a link, or without progress on what holds it open.
+
+Waiting syncs must count, because a new sync is first asked only after `syncGracePeriod` (60 s), longer than the idle
+timer. Without that rule the phone would stop before asking for a message it knows it lacks.
+
+The same rule replaces the fixed 3-minute window of the periodic sync and the 1-minute linger after the app closes.
+
+### 3.3 What it alerts for
+
+A message is **new until you have seen it on any of your devices** (§4). The phone keeps, per
+room, the position up to which it has alerted. It is the GUI's state and lives in its preferences, since the process
+ends between wakes and a notification you swiped away must not come back.
+
+- **After a wake:** alert at once for everything unread and not yet alerted, including messages an earlier sync fetched
+  quietly.
+- **On a periodic sync:** if a desktop of yours is linked and says you are active, stay quiet. Otherwise alert, but if
+  a read position names messages this phone lacks, wait up to `readCatchUpWait` (10 s) for them, since those are
+  messages you have already read.
+- Alerts are cleared when the message is read elsewhere.
+- If the run ends knowing that messages are missing, it shows "You may have new messages".
+
+---
+
+## 4. Read state
+
+### 4.1 What is stored
+
+Per room, the **read frontier**: the DAG tips you have seen, meaning those messages and everything before them. It
+replaces the GUI's `lastReadAt` time and lives in the core's database, orchestrator-owned.
+
+- A message is unread when another account sent it and it is not the read frontier or an ancestor of it. A late message
+  written offline therefore stays new, whatever its timestamp, and clocks do not matter.
+- The core computes unread with the same kind of bounded walk `DeliveryTracker` does.
+- Two frontiers merge by union, dropping tips that are ancestors of others. Merging is idempotent and order-free.
+- Thread replies count as read with their room, as today.
+
+**Marking read** saves the room's current chainable frontier, and only when all of these hold: the room is open, the
+window is focused, the user is active (§5.1), and the view is at the bottom. Today an open room is marked read with
+nobody there, which would silence the phone. This is fixed first.
+
+**Starting points.** At the upgrade, everything held counts as read. In a room you join, everything before your join
+does. On a new device, everything older than the device does, until another of your devices sends its read state.
+
+### 4.2 How it travels
+
+A new `MessagePayload` family, `READ_STATE`: rooms with their read frontiers. It goes through the message envelope to
+the account's own devices, end-to-end encrypted, with retries and relay copies, and enters no DAG. Space offers already
+travel this way. A device accepts it only from its own account.
+
+- Sent when you go away or quit, for the rooms that changed.
+- Sent soon after a change while another own device is linked.
+- Sent whole when another own device links.
+
+An unknown tip is kept, and requested through the path a ping's unknown tip takes (`requestFrontierSync`), with the own
+account as a candidate.
+
+The self room is not used: it keeps everything forever, and `docs/friends/friends.md` §10 rules out read markers there.
+
+### 4.3 "Loading new messages"
+
+The core already stores which messages it is missing (`pending_syncs`). It exposes that as a read-only list of rooms,
+leaving out older holes, which the chat already shows as a `MessageDisplayItem.Gap`. A `Gap` does not fit here, since it
+sits before a later message and here the newest are missing.
+
+Everything else is the GUI's: the line "Loading new messages…" at the bottom of the chat, hiding it after 2 minutes
+while
+the sync goes on, the 10-second wait of §3.3, and "You may have new messages".
+
+---
+
+## 5. Active, away and handover
+
+### 5.1 Active or away
+
+Desktops only. The GUI decides and tells the core one thing, active or away. Away means the screen is locked, or there
+was no input anywhere on the computer for the set time (2 min by default). Playing a game with YapYap in the background
+is active.
+
+| Platform  | Idle time                              | Lock                      |
+|-----------|----------------------------------------|---------------------------|
+| Windows   | `GetLastInputInfo`                     | session notifications     |
+| GNOME     | Mutter's `IdleMonitor` over D-Bus      | the screen saver's signal |
+| KDE       | the freedesktop screen saver interface | the same interface        |
+| Elsewhere | input inside YapYap only               | none                      |
+
+The fallback errs towards waking the phone too often. None of this has been tried yet.
+
+### 5.2 One packet between own devices
+
+`OWN_DEVICE_STATE`, a new SYSTEM packet: whether the sender is active, and which calls ringing now its user declined.
+It goes only to the account's own devices, only over open links, when either changes and whenever an own device links.
+It asks for no ACK and gets no relay copy. A receiver ignores it from any other account.
+
+- Active/away is not a bit in the ping, because the ping goes to everyone. In its own packet, nobody else can receive
+  it by mistake.
+- When the link to a desktop closes, its state is forgotten, and it no longer counts as active.
+
+**Declined calls.** Declining stops the ringing on all your devices. Ringing devices are online, so a link is enough. A
+phone still waking up gets the state when it links. It must keep a decline for a call it has not heard of yet, for
+`callRingWindow`; today `DefaultCallService` drops those. If it links to the caller first, it rings briefly.
+
+### 5.3 Handover
+
+Two parts, each deciding what it knows:
+
+- **The GUI says what deserves an alert.** Its notifier already judges mutes and focus, and passes each such message to
+  the core.
+- **The core decides whether to wake the phones.** It knows whether the user is active here or on another own desktop,
+  what has been read, and the "Notify my phone" setting. It keeps the passed messages in memory until they are read or
+  handed over.
+
+With "when I'm away", it wakes the account's own phones when such a message arrives and the user is away, and when the
+user goes away with such messages unread. With "always" it wakes them at once, active or not. With "only when this PC is
+off" it never does. Quitting hands over what is left only if that setting is on.
+
+- Muted rooms are skipped.
+- Each message is handed over once per run, so old unread messages do not wake the phone every time you step away.
+- If another own desktop is linked and active, nothing is sent, unless the setting is "always". If several are away,
+  each
+  may send; the phone treats the wakes as one.
+- The wake is an ordinary entry in the loop of §1.3, wanted until the phone links.
+
+**Accepted gap:** if the desktop loses power after confirming a message and before handing it over, the phone finds it
+at its next periodic sync.
+
+---
+
+## 6. Settings
+
+A setting goes to the core's config of the layer that reads it if it changes what the core stores or sends by itself.
+What to show and when to alert is the GUI's (`UiPreferences`).
+
+| Setting                           | On                | Options (default first)                            | Lives in                             |
+|-----------------------------------|-------------------|----------------------------------------------------|--------------------------------------|
+| Notify my phone                   | desktop           | when I'm away · always · only when this PC is off  | `OrchestratorConfig`, a `USER` field |
+| Away after                        | desktop           | 2 min · 1 · 5 · 10                                 | `UiPreferences`                      |
+| Locking the screen counts as away | desktop           | on · off                                           | `UiPreferences`                      |
+| When I quit with unread messages  | desktop           | do nothing · send them to my phone                 | `OrchestratorConfig`, a `USER` field |
+| While I'm active on a PC          | phone             | stay quiet · alert anyway                          | `UiPreferences`                      |
+| Alert me for                      | phone             | all messages · DMs and mentions                    | `UiPreferences`                      |
+| Show message text                 | phone             | always · not on the lock screen · never            | `UiPreferences`                      |
+| Ring here for calls               | both              | always · only when I'm active here or nowhere else | `UiPreferences`                      |
+| Forward UnifiedPush for others    | desktop, headless | on · off                                           | `RouterConfig`, a `USER` field       |
+
+"Only when this PC is off" needs no message to anyone: the desktop confirms messages and hands nothing over. When a PC
+is off, senders cannot see its settings, so a message in a muted room still wakes the phone, which then stays quiet.
+
+The test for each row: does the value change what the core sends or stores? "Notify my phone" does. The others change
+only this device's own alerts, or when the GUI reports the user as away.
+
+"Notify my phone" has three options, and the core's settings know only toggles, numbers and periods today, so
+`wiring/SettingFields.kt` gains a choice type.
+
+### New config values
+
+Local mechanics, not shown to users. The values are starting points, to be set by the
+[real-phone matrix](#real-phone-matrix).
+
+| Field                                    | Start                            | Layer         |
+|------------------------------------------|----------------------------------|---------------|
+| `pushDesktopAckWait`                     | 10 s                             | router        |
+| `pushWakeAttemptTimeout`, message / call | 30 s / 5 s                       | router        |
+| `pushWakeArrivalWait`, message / call    | 60 s / 15 s                      | router        |
+| Wake retry backoff, message / call       | 30 s doubling to 1 h / 5 s fixed | router        |
+| `pushGatewayCoalesce`                    | 5 s                              | router        |
+| `readCatchUpWait`                        | 10 s                             | GUI           |
+| Idle timer / give-up                     | 30 s / 3 min                     | Android shell |
+| `catchUpHintWindow`                      | 2 min                            | GUI           |
+
+### Constants to move first
+
+Rule (owner, 2026-12-21): **an invented value is not a constant.** A number stays one when a format, an algorithm or an
+outside specification fixes it, or when every device must agree on it, such as the longest reaction or file name.
+
+| To                             | Values                                                                                                                                                                                    |
+|--------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `RouterConfig`                 | `CandidateRequestCore.computeBackoff` (30 s–1 h), `WebRtcSignaler.SIGNAL_LIFETIME` (600 s), the log-off wait in `DefaultRouter` (8 s), `TICKS_PER_SWEEP` (3), `DEFAULT_RELIABILITY` (0.5) |
+| `OrchestratorConfig`           | `DeliveryTracker`'s `MAX_PENDING_CHECKED` (200), `MAX_WALK` (5,000) and `CLOCK_SKEW_SLACK` (10 min); `DefaultCallService.EXPIRY_FACTOR` (2.5)                                             |
+| `TorBackendConfig`             | `SOCKS_REOPEN_TIMEOUT` (10 s), `FETCH_STALL_POLL` (1 s), `TIMEOUTS_BEFORE_REFRESH` (2), `RECHECK_ATTEMPTS` (3)                                                                            |
+| `WebRtcBackendConfig`          | `EVENT_BUFFER` (256), `FileChannelInbox.RECHECK` (250 ms), `MIN_BUDGET_SHARE_BPS` (100,000)                                                                                               |
+| A small network-monitor config | `PollingNetworkMonitor`'s `POLL_INTERVAL` (2 s) and `WAKE_GAP` (30 s)                                                                                                                     |
+| An Android background config   | `BackgroundRunner`'s `LINGER` and `SYNC_WINDOW`, replaced by §3.2                                                                                                                         |
+| `UiPreferences`                | `FRIEND_REQUEST_COOLDOWN` (30 days)                                                                                                                                                       |
+
+Purely visual numbers may stay beside their screens.
+
+---
+
+## 7. What others can learn
+
+| Who                  | Learns                                                                                                          |
+|----------------------|-----------------------------------------------------------------------------------------------------------------|
+| Google               | A phone on this project was woken, when, and by which provider. Not by whom, for what, or whether it was a call |
+| A UnifiedPush server | The endpoint, the time and the provider's address                                                               |
+| A provider           | Which member asked to wake which phone, and when                                                                |
+| Relays               | That a device sent something to another of the same account, often when its user leaves                         |
+| Other members        | Every phone's token or endpoint, from the chain, as today. Not whether anyone is active                         |
+
+Accepted: relays and providers may guess when someone leaves their PC, because read state and handovers are sent then.
+Secrets stay in the provider's keyring, and tokens and endpoints are never printed.
+
+---
+
+## Build order
+
+Rules for every phase:
+
+- Read this document whole, then `CLAUDE.md`, `.maister/docs/INDEX.md` and the standards named by the phase.
+- Interfaces are paired with `Default*` implementations. No star imports, and no extension functions on the project's
+  own types. Test doubles are written by hand; no mocking library.
+- Fix tests rather than bending production code to a fake. Wire and schema changes need no backward compatibility
+  before the first fleet, but a schema change always ships with a migration.
+- Never print a token, endpoint or key.
+- Checks: `./gradlew -PenableAndroid=true check :core:testAndroidHostTest :composeApp:testAndroidHostTest`. New public
+  core types go on `PublicApiSurfaceTest`'s list, and on `GuiApiBoundaryTest`'s if the GUI uses them.
+- Update the docs, and the code comments that cite the old P-numbers, in the same change. Tick the phase here.
+
+Paths below are under `core/src/commonMain/kotlin/org/yapyap/` unless they start with `composeApp` or `androidApp`.
+
+### - [ ] Phase 0: merge `headless` (owner, D31)
+
+1. Both branches define `SetDeviceServices` (kind 9 on `mobile`, 11 on `headless`) and a `device_services` table. Keep
+   one event and one table with both entry kinds, `PushGateway` and `IceServer`.
+2. Both have a migration 8. Renumber one.
+3. `DeviceServicesPublisher` publishes the push entry too, and takes over the reconcile step of `PushGatewayBootstrap`.
+4. `docs/headless/plan.md` §9.3 and H8 describe the same merge from the other side. H8 may stay open until phase 2
+   settles the entry's shape.
+
+**Done when:** the merged tree passes the checks, and a relay and a desktop read each other's services.
+
+### - [ ] Phase 1: constants to config (D30)
+
+Move the values listed in [Constants to move first](#constants-to-move-first). No behaviour changes and no new user
+settings.
+
+1. Each value becomes a field with its current default and a short comment. None joins `FIELDS` in `wiring/Settings.kt`.
+2. Read it where it is used, from the layer's config flow, as its neighbours do.
+3. Add an invariant to `wiring/ConfigInvariants` only for a real dependency: `WAKE_GAP` must exceed `POLL_INTERVAL`.
+4. Leave `LINGER` and `SYNC_WINDOW` to phase 3. The ratchet's `MAX_SKIP` and `MAX_SKIPPED_KEYS_COUNT` belong to a
+   separate fix.
+5. Add the rule to the `config-and-limits.md` standard.
+
+**Done when:** no listed constant is left, and existing tests pass without changed assertions.
+
+### - [ ] Phase 2: sending (D4–D8, D10–D13, D32, U4–U7)
+
+Standards: `protocol/delivery.md`, `protocol/envelope.md`, `architecture/layering.md`, `backend/persistence.md`,
+`backend/events.md`.
+
+**2a. Generalize the loop** (`routing/candidate/`), as its own commit.
+
+1. `CandidateStrategy.candidateAccounts(id)` becomes `candidateDevices(id): List<PeerId>`, and
+   `idsWithCandidate(account)` takes a device. The core still drops the local device.
+2. `MessagePullProcessor`, `FileRequestStrategy` and `LargeFileStrategy` do the account lookup themselves. `onLinkUp`
+   passes the device through. Reopening a declined candidate stays account-based for syncs.
+3. The backoff comes from the strategy.
+4. `CandidateCoreTest`, `SyncRetryProcessorTest`, `FilePullProcessorTest`, `LargeFileStrategyTest`,
+   `DefaultSyncPeerPolicyTest` and `SyncIntegrationTest` may change their setup, not what they assert.
+
+**2b. The wire and the chain** (`protocol/envelopes/`).
+
+1. `PushTarget.Fcm(projectId, token)`; `PushTarget.UnifiedPush` loses its gateway device.
+2. `DeviceService.PushGateway` loses its VAPID key, so its Firebase config is no longer optional.
+3. `PushWake(targetDeviceId, sealedPayload?)`, without urgency. Keep `sealedPayload` and say in its KDoc that it is
+   future-proofing for Stage 2: senders leave it null and providers ignore it (D34).
+4. A migration for `device_push_targets`: `gateway_device_id` goes and the project ID comes. Existing targets can be
+   dropped, since phones publish theirs again.
+5. Round-trip tests for each type. Update `docs/global events.md`.
+
+**2c. The wake marker** (`Outbox.sq`, `routing/store/`, `routing/outbound/OutboxProcessor.kt`).
+
+1. A column beside `relay_backup`: 0 not wanted, 1 wanted, 2 owed.
+2. `OutboundMessenger` sets 1 on the rows of devices that have a push target, when the orchestrator asked for a wake.
+3. The three places that call `backUpToRelays` ("no link", "retry", "no ACK in time") also raise the wake. It must not
+   depend on `claimRelayBackup`: a wake is owed even when no relay was available.
+4. If a desktop of the account is linked, wait `pushDesktopAckWait` before moving to 2.
+5. When a desktop ACKs an `OutboxTag.Message`, set the marker to 0 on the same message's rows for that account's phones.
+   Storing it there makes it survive a restart.
+6. `DeviceDirectory` gains a device's type, which the identity tables already hold. A sent message that is `Deferred`
+   has no row, so its wake is filed in memory only.
+
+**2d. The wake strategy** (`routing/push/`), replacing `DefaultPushWakeDispatcher` and the sender's `WakeCoalescer`.
+
+1. Implement the table in §1.3 as a `CandidateStrategy` and an `OutboxAttemptStrategy`, with an in-memory
+   `CandidateLedger` rebuilt at start from rows marked 2.
+2. Add `OutboxTag.PushWake` with stored code 6. Code 3 is missing from the list; don't reuse it.
+3. On ACK return `SuccessAction.AwaitUntil(now + arrival wait)`. The loop already moves to the next candidate when that
+   wait runs out.
+4. A provider that accepted without result is not asked again for this entry until a new message arrives. The strategy
+   leaves it out of `candidateDevices`, because the loop itself asks silent devices again, only last. A provider whose
+   phone showed up loses its "behind the others" mark.
+5. If this device can push to the phone itself, the strategy uses its own `PushGatewayService` first (U7); the loop
+   leaves the local device out of the candidates.
+6. `onExhausted` returns false: with every provider declined, the entry waits for a new provider.
+7. `CallPresenceService` files a call entry whatever links are open. The entry ends with `callRingWindow`.
+
+**2e. The provider** (`DefaultPushGatewayService`, `transport/push/`).
+
+1. Hold the ACK until the push service answered, without blocking the inbound path:
+
+   | Result | Answer |
+      |---|---|
+   | `Delivered`, or a repeat within the window | ACK |
+   | `TokenUnregistered`, no key, not my project, forwarding off, source or target not active | `DECLINED` |
+   | `AuthFailed`, `QuotaExceeded`, `Rejected`, `TransientFailure` | `UNAVAILABLE`, a new `PacketNackReason` (U11) |
+
+   `nackActionFor(UNAVAILABLE)` is `REMOVE`, and it stays out of the loop's `DECLINES`, so the loop counts the provider
+   as unanswered and asks the next. Today `SystemInboundHandler` returns `Success`, and so ACKs, before the push is
+   sent. **Trap:** `sendDispositionForDuplicate` answers repeated packets; a repeat of a wake still being sent must not
+   be ACKed early. The coalescing window opens on an accepted push only (§1.4): test a call that arrives while a
+   message's push is failing.
+2. `DefaultFcmClient` posts to the target's project, not the key's. Remove the `ProjectIdMismatch` refusal in
+   `DefaultPushGatewaySetup` and the matching check in its reconcile.
+3. Remove `VapidKeyPair`, `PushWakeMarker`'s urgency, `KeySlot.PushGatewayVapidPrivate` (delete a stored one once),
+   `enableVapidOnlyGateway`, and the import (`PushGatewayImportSource`, `PushGatewayImportTypes`,
+   `DefaultPushGatewayImportSource` and the import half of `PushGatewayBootstrap`).
+4. `RouterConfig.forwardUnifiedPush`, a `USER` toggle, on for desktops and headless devices through
+   `runtimeDefaultsFor`.
+5. The public-address check in `DefaultWebPushClient` (U5), tested with loopback, private, link-local and redirecting
+   addresses.
+6. The validate-only send when a volunteer saves.
+7. `AndroidPushManager` and `PushService`: register a project and token; `PushPrefs.preferredGatewayId` becomes a
+   preferred project. The GUI parts that use the removed calls change with it: `PushGatewayPane`,
+   `PushGatewayController`, `PushWakeRows`, `RefusalText` and their tests.
+
+**Tests that must exist:** the first provider declines, stays silent, or accepts without result, and the next is asked;
+no linked provider, then one links; a wake owed across a restart; a dead link; a desktop's ACK cancels, a headless
+device's and a relay's do not; a call while a message entry waits; a phone that is off asks each provider once;
+`UNAVAILABLE` lets a provider be asked again later, and `DECLINED` does not.
+
+**Done when:** walkthroughs 1, 2, 7 and 10 (without the GUI line) pass as router tests.
+
+### - [ ] Phase 3: the phone (D14–D17, U1)
+
+Standards: `frontend/background-work.md`, `frontend/state.md`, `global/release-build.md`. Files:
+`composeApp/src/androidMain/kotlin/org/yapyap/` `BackgroundRunner.kt`, `AndroidBackgroundPlatform.kt`,
+`PushWakeWorker.kt`, `SyncWorker.kt`, `LingerWorker.kt`, `NodeService.kt`; the FCM service in `androidApp/src/play`.
+
+1. `minSdk` 31 in `gradle/libs.versions.toml`. Remove code that exists only for older versions.
+2. `onPushWake()` always schedules the expedited job and no longer starts `NodeService`. Drop the `waking` flag that
+   swallowed wakes. A job not yet started is replaced; a running one gets its timer reset.
+3. Keep `NetworkType.CONNECTED` and `RUN_AS_NON_EXPEDITED_WORK_REQUEST`. The job must be safe to run twice.
+4. The core reports what the timer needs, in a small runtime type the GUI may use: the time of the last meaningful
+   packet, whether a sync is running or waiting for its first attempt, and whether a wake is owed.
+5. `BackgroundRunner` applies §3.2 to wakes, the periodic sync and leaving the app. The times go into one config object.
+6. Handle `onDeletedMessages` as a wake.
+7. `NodeService` stays for calls and the always-on mode, and never shows "Getting new messages".
+
+**Trap:** a sync is first asked after `syncGracePeriod` (60 s), so a waiting sync has to hold the timer.
+
+**Tests that must exist** (`BackgroundRunnerTest`): two wakes while a job is queued; a reset by a message but not by a
+ping; no link for 3 minutes; a waiting sync; a ringing call; a wake during an active call.
+
+**Done when:** the checks pass and a wake on an emulator syncs with no notification but the message's. Then the owner
+can start the real-phone runs.
+
+### - [ ] Phase 4: read state (D20, D22–D26, U8, U9)
+
+Standards: `backend/persistence.md`, `backend/migrations.md`, `protocol/envelope.md`, `frontend/gui-boundary.md`.
+
+1. **First, on its own:** mark a room read only when it is open, the window is focused and the view is at the bottom.
+   The places are `MainShell`'s `LaunchedEffect` that calls `store.markRead`, and `MessagePane`'s `onFollowed`. Phase 5
+   adds "the user is active".
+2. One orchestrator-owned table: the read tips per room. Add it to the ownership table in `docs/guide.md` §4.
+3. `MessagingService`: mark a room read (it reads `findRoomFrontier` itself), and expose unread per room and the first
+   unread message. The unread query also takes a position from the caller, so the phone can ask what is unread and not
+   yet alerted. These replace `lastReadAt` in `ReadStateStore`, `RoomsController` and `ChatRows.firstUnreadId`,
+   and `UiPreferences.lastReadAt` goes.
+4. The unread walk goes down from the room's tips and leaves out everything the read tips descend to. Bound it as
+   `DeliveryTracker` does. When the bound is hit, call the rest unread.
+5. `MessagePayloadFamily.READ_STATE(4)` with its codec and bounds, sent as `sendSpaceOffer` is: untagged, to the own
+   account, with relay copies. Refuse it from any other account.
+6. On receipt, merge, then request unknown tips with `requestFrontierSync`, own account as a candidate.
+7. The starting points of §4.1, once each: at the upgrade, on joining a room, on a new device.
+8. The core exposes the rooms that miss messages, read from `pending_syncs`; no new stored state and no flag on
+   `RoomMessageWindow`. `ChatView` shows the line and times it (§4.3).
+9. The alerted position per room goes into `UiPreferences` in place of `lastReadAt`, starting at what the device holds
+   at the upgrade. Make sure it is written before the node stops. Clear a room's notification when it is read elsewhere.
+
+**Tests that must exist:** a late message with an old timestamp is unread; merging in either order gives the same
+result; an unknown tip; concurrent branches; read state from another account is refused; an upgrade raises no alerts;
+the first message of a new DM is unread; a notification swiped away does not return with the next wake; an older hole
+does
+not list its room as missing messages.
+
+**Done when:** reading on one desktop clears the unread mark on another, also through a relay with the first one off.
+
+### - [ ] Phase 5: away and handover (D18–D21, D27–D29, U2, U3)
+
+1. Idle and lock detection per platform behind one common interface (§5.1). `jna` and `dbus-java` are already
+   dependencies. The fallback is input inside YapYap.
+2. `SystemEnvelopeKind.OWN_DEVICE_STATE` with its codec: active or not, and the rooms whose ringing call was declined.
+   Send it on a change and when an own device links. Accept it only from the own account.
+3. `DefaultCallService.decline` tells the other devices. A decline for an unknown call is kept for `callRingWindow`:
+   today `declined.retainAll(calls.keys)` drops it.
+4. The handover (§5.3). `runtime.push` takes the messages the notifier found worth an alert, and whether the user is
+   active. The core checks the setting, other active desktops, what has been read and "once per run", then files
+   entries for the own phones.
+5. The phone's alert rule (§3.3).
+6. Send read state when going away and when quitting; on quitting only within the existing shutdown time.
+7. The settings of §6, with strings in the resources: two in `OrchestratorConfig` (with the new choice type), the rest
+   in
+   `UiPreferences`.
+
+**Tests that must exist:** walkthroughs 3–6, 8 and 9; no `OWN_DEVICE_STATE` to another account; a desktop whose link
+closed no longer counts as active; muted rooms are not handed over; a message is handed over once;
+each option of "Notify my phone".
+
+**Done when:** those pass, and the owner has seen away detection on GNOME, KDE and Windows.
+
+### - [ ] Phase 6: finish (D7, D9, D10)
+
+1. The accounts nobody can wake, as a `StateFlow` on `runtime.push` read from the wakes already waiting, and the line in
+   DMs.
+2. The setup's "join this project" flow, only after the owner's test with two Firebase projects.
+3. The remaining docs: `docs/guide.md` §4 and §6–§8, `docs/gui-api.md`, `docs/gui/05-settings.md`, the standards
+   `delivery.md`, `design-constraints.md` and `background-work.md`, `.maister/docs/project/*`, and `plan.md`.
+4. The full [real-phone matrix](#real-phone-matrix), then the starting values are set from it.
+
+---
+
+## What needs real devices
+
+| Test                                                                               | If it fails                                                                      |
+|------------------------------------------------------------------------------------|----------------------------------------------------------------------------------|
+| One Firebase project's key sending for another project (needs two projects, owner) | Providers of one project share a key                                             |
+| An expedited job lasting a whole wake, in Doze and on cellular                     | Start the foreground service from FCM wakes again, with its notification         |
+| Android's quota for expedited jobs started by UnifiedPush                          | A separate mode for UnifiedPush phones (D14), for example the foreground service |
+| The 30 s idle timer on a slow mobile Tor connection                                | Raise it                                                                         |
+| Away detection on GNOME, KDE and Windows                                           | Input inside YapYap only                                                         |
+
+### Firebase setup, for a provider's owner
+
+1. In the Firebase console create a project and add an Android app with package `org.yapyap` (and `org.yapyap.debug` if
+   debug builds should get pushes; whether an entry can carry both application IDs is open).
+2. Take the four public identifiers from its `google-services.json`. They go on the chain.
+3. Project settings → Service accounts → Generate new private key. This file is the secret. It never leaves the
+   provider's keyring once entered, so move it only over a channel you trust.
+4. Enter both in the desktop's Settings → Push gateway, or the relay's configuration.
+
+### Real-phone matrix
+
+Owner-led. Use the release APKs and note the model and OS. Per run: `adb logcat -G 16M`, unplug (a phone on USB power
+never dozes), screen off, 15 minutes still for deep idle, send, wait, then dump:
+
+`adb logcat -d -v time -v year -v UTC -b main -b events -s YapYapPush YapYap notification_enqueue device_idle am_proc_start > <case>.log`
+
+Keep the sender's, provider's and desktop's `yapyap.log` (UTC). Points to time: `MESSAGE_APPENDED` or `CALL_JOINED`
+(sent), `PUSH_WAKE_SENT` (sender, then provider), the `YapYapPush` line (woken), `MESSAGE_INGESTED` or
+`CALL_PRESENCE_RECEIVED`, `notification_enqueue` (alerted). Within one device the times are exact; across devices they
+rest on network time.
+
+| Case                                                   | Phone and path    | Wake → ingested   | Wake → alert | End to end |
+|--------------------------------------------------------|-------------------|-------------------|--------------|------------|
+| Message, Wi-Fi, deep idle                              | Xiaomi, FCM       | —                 | —            | —          |
+| Message, cellular, deep idle                           | Xiaomi, FCM       | —                 | —            | —          |
+| Call, deep idle                                        | Xiaomi, FCM       | —                 | —            | —          |
+| Best provider broken, second one works                 | Xiaomi, FCM       | —                 | —            | —          |
+| Message, deep idle, with and without battery exemption | GrapheneOS, ntfy  | —                 | —            | —          |
+| Message, deep idle                                     | GrapheneOS, Sunup | —                 | —            | —          |
+| Call, deep idle                                        | GrapheneOS, ntfy  | —                 | —            | —          |
+| Desktop on, user leaves with an unread message         | any               | —                 | —            | —          |
+| Message read on the PC, then a periodic sync           | any               | no alert expected | —            | —          |
+
+Also record: Xiaomi with Autostart off and on, and after a swipe from recents (a force stop drops wakes); FCM priority
+over a day (delivered against sent), which matters more now that quiet wakes are possible; and battery over a night in
+the push mode against always on, sharing [`plan.md`](plan.md)'s Phase J nights.
+
+### Stage 2, undecided
+
+A sealed message inside the push would let the phone alert without waiting for Tor. `PushWake.sealedPayload` is reserved
+and unused. About 3 KB would fit. It costs a second way for messages to arrive on the phone, and the push service would
+see sizes. iOS would need it. The owner decides from the matrix.
+
+### iOS
+
+Later, on a Mac. Apple ties push keys to the developer account that signed the app, so for an official build only its
+publisher could run a provider. `PushTarget` can gain an APNs kind.
+
+---
+
+## What is built today
+
+From P0–P9, on `mobile` at `ad67682a`. It works in tests and on emulators; no wake has reached a real phone.
+
+| Part                                                                              | Fate                                  |
+|-----------------------------------------------------------------------------------|---------------------------------------|
+| `SetDeviceServices`, `SetPushTarget`, their fold, tables and read views           | kept, shapes change (§2)              |
+| `DefaultFcmClient`, `DefaultWebPushClient`                                        | kept, without VAPID and the marker    |
+| `PushGatewayService`                                                              | kept, answers with ACK or NACK (§1.4) |
+| `PushWakeDispatcher`, `WakeCoalescer` on the sender                               | replaced by the wake strategy (§1.3)  |
+| `runtime.push`, the gateway pane, the phone's push rows                           | kept, adjusted                        |
+| `PushGatewayBootstrap`'s import, `push-gateway-import.toml`                       | removed                               |
+| `play` and `foss` flavors, `AndroidPushManager`, the FCM and UnifiedPush services | kept                                  |
+| `BackgroundRunner`, `NodeService`, `PushWakeWorker`                               | wake handling replaced (§3)           |
+
+The review's findings that led here: no wake lock during a wake window; a failed wake never retried; a dead link
+suppressing wakes for up to 2 minutes; a wake swallowed while a job was queued; one provider chosen once, with no
+replacement; message or call visible to Google; UnifiedPush posts showing the sender's address.
 
 ---
 
@@ -259,1587 +1166,19 @@ message arrives when the woken node's own outbound Tor session to the sender con
 the sender's outbox, accelerated by `OUTBOX_ONLINE_DUE_SET`, flushes over it. That does not wait for our own
 descriptor. From the sender's tap to ingestion took about 8.5 s, including 1.6 s before the wake was sent.
 
-### What this changes in later phases
-
-- **P6:** implement the receiver as `PushService`, not `MessagingReceiver`. Keep the `VAPID_REQUIRED` retry
-  defensively; no distributor tested requires it. A gateway change (Firebase project switch) writes the new cached
-  config and restarts the process; it never re-initializes in process.
-- **P7:** the FCM wake starts `NodeService` (`specialUse`) directly. The UnifiedPush wake **tries** `NodeService`
-  first and falls back to an expedited `PushWakeWorker` on `ForegroundServiceStartNotAllowedException`. A battery
-  exemption check is not the test: spec-compliant distributors grant the start on API 34+ even without it, and older
-  APIs refuse it. `PushWakeWorker` sets `NetworkType.CONNECTED`. The wake window comes from the table above: a message
-  is in about 5–6.5 s, and the self-dial can take up to 16 s.
-- **P9:** force-stop (and any OEM kill that force-stops) drops wakes. FCM deprioritization (`priority` vs
-  `originalPriority` over a day) cannot be seen in a spike.
-
----
-
-## Detailed Phase Plan
-
-### Phase P0 — Spike (throwaway; Android + emulator / real phone)
-
-**Status: done 2026-12-18** on emulators (API 36 and API 31). The results are in
-[Spike Findings](#spike-findings-p0-2026-12-18); the spike code was discarded.
-
-**Goal.** Confirm every Android OS assumption on real binaries before writing production code, and record measured
-numbers here.
-
-**Depends on:** Owner providing a throwaway Spark Firebase project (4 public client config values + scoped
-`roles/firebasecloudmessaging.admin` service-account JSON) for testing.
-
-**Read first:** `docs/mobile/plan.md` (Ground rules: emulator/adb commands), `androidApp/build.gradle.kts`,
-`androidApp/src/main/AndroidManifest.xml`, `composeApp/src/androidMain/kotlin/org/yapyap/NodeService.kt`.
-
-**Work:**
-1. In a throwaway branch/spike (never committed to main), strip `FirebaseInitProvider` with `tools:node="remove"`, add
-   `firebase-messaging` with **no** `google-services.json` and **no** compile-time `google_app_id` string resource, and
-   call `FirebaseApp.initializeApp(context, options)` in `Application.onCreate()`.
-2. Confirm:
-   - `FirebaseMessaging.getInstance().token` succeeds and returns a valid token.
-   - A JVM test script minting an RS256 OAuth2 token from the service-account JSON sends a **high-priority data-only**
-     FCM HTTP v1 message (`android.priority = "HIGH"`, no `notification` block).
-   - After force-stopping or killing (`am kill`) the app process (**cold start**), `Application.onCreate()` initializes
-     Firebase in time and `FirebaseMessagingService.onMessageReceived()` runs without crashing.
-   - Starting a foreground service (`shortService` vs existing `specialUse` `NodeService`) from `onMessageReceived()`
-     succeeds on API 31+ (and API 34+ if available) under the FCM high-priority exemption without battery exemption.
-   - Switching Firebase projects at runtime (`FirebaseApp.getInstance().delete()` + re-`initializeApp` with second
-     config) works cleanly — or document if a process restart is needed on gateway switch.
-3. Install a UnifiedPush distributor (`ntfy` and `Sunup`) on an emulator (or GrapheneOS device if available), register
-   via `org.unifiedpush.android:connector:3.3.6`, confirm:
-   - `ntfy` registration works with `vapid = null` and delivers an RFC 8291 POST from a JVM script.
-   - `Sunup` returns `VAPID_REQUIRED` when `vapid = null`, and succeeds when given a self-generated P-256 VAPID public
-     key + ES256 VAPID JWT.
-   - Enqueueing an expedited `OneTimeWorkRequest` from `MessagingReceiver.onMessage()` runs reliably without throwing
-     `ForegroundServiceStartNotAllowedException`.
-4. Record measured timings (FCM wake latency, Tor cached-state boot-to-sync time, `shortService` vs `specialUse`
-   verdict, project-switch verdict) in a `## Spike Findings` section in this file, then discard throwaway spike code.
-
-**Exit criteria:** Every question in steps 2–3 answered with recorded evidence; `shortService` vs `specialUse` settled;
-clean working tree apart from findings recorded in this file.
-
----
-
-### Phase P1 — Protocol wire types, `KeySlot`, and SQLDelight schema
-
-**Status: done 2026-12-19.** What landed, and where it differs from the plan below:
-
-- **Wire types.**
-  - `protocol/envelopes/PushTypes.kt`: `FcmClientConfig`, `PushTarget` (`Fcm`, `UnifiedPush`, `Unknown`) with
-    `PushTargetKind`, and `PushWakeUrgency`. `DeviceServiceTypes.kt`: `DeviceService` (`PushGateway`, `Unknown`)
-    with `DeviceServiceKind`.
-  - Global kinds `SET_DEVICE_SERVICES(9)` and `SET_PUSH_TARGET(10)`; SYSTEM kind `PUSH_WAKE(9)`. The SYSTEM
-    observability profile gains `targetDeviceId`, `urgency` and `sealedPayload`, all routing-visible.
-  - `docs/global events.md` (event table) and `docs/envelope-redesign.md` §4 (SYSTEM row) list them.
-- **Additions to the plan.**
-  - The `PushGateway` body ends in an optional `WireExtensions` block (`unknownExtensions`). A field added later is
-    then a new tag that older nodes keep, not a new kind. One example is a second `applicationId` for
-    `org.yapyap.debug`, the open question in the research notes.
-  - A push target is framed like a device service entry: its kind byte, then a length-prefixed body.
-    `MAX_PUSH_TARGET_BYTES = 8192` bounds the body; either known kind fits at its field bounds.
-  - Decode bounds chosen: `MAX_DEVICE_SERVICES = 32` (one entry per kind) and `MAX_DEVICE_SERVICE_BYTES = 4096`.
-  - Each `Unknown` refuses a known kind byte. `PushTarget.toString` leaves out the token, the endpoint and the keys,
-    since whoever holds them can push to the device.
-- **Behaviour until later phases.**
-  - The global fold stores both new events `VERIFIED` with no effect. It replays every node on each run, so P2's
-    fold picks up any already stored.
-  - `SystemInboundHandler` drops a `PushWake` (`LogEvent.PUSH_WAKE_DROPPED`); P4 adds the gateway.
-  - Nothing publishes the events yet: the publish helpers come in P2.
-- **Keyring.** `KeySlot.PushGatewayFcmServiceAccount` and `KeySlot.PushGatewayVapidPrivate`, both in
-  `KeySlot.wellKnown`, so `deleteAll` (reset) removes them.
-- **Schema.** `device_services` and `device_push_targets` in `Identity.sq`, migration `8.sqm` (schema version 9),
-  and a row in `docs/guide.md` §4.
-  - Queries for P2's store: `putDeviceService`, `deleteDeviceServicesForDevice`, `selectDeviceServicesForDevice`,
-    `selectActiveDeviceServices` (banned devices left out), `putDevicePushTarget`, `deleteDevicePushTarget` and
-    `selectDevicePushTarget`. Nothing calls them yet.
-- **Tests.**
-  - `PushTypesCodecTest` covers round trips (each gateway shape, an empty list, every target shape, clearing).
-  - It also checks that an unknown service beside a gateway, an unknown target kind and gateway extensions come
-    back byte for byte.
-  - Refused: two entries of one kind (known or unknown), a gateway with neither field, a bad VAPID point, blank or
-    over-bound fields, counts and bodies, and bad endpoints and keys.
-  - `SystemEnvelopeCodecTest` covers `PushWake`, `GlobalEventPayloadCodecTest` runs its extension tests over the
-    new kinds, `DefaultKeyStoreIntegrationTest` covers the reset, and `DatabaseInitializerJvmTest` covers the
-    upgrade from version 8 (`foreign_key_check` passes, the device foreign key holds).
-- **Verification** (2026-12-19, gate run on the phone, `docs/mobile/plan.md` ground rules):
-  - Passed: `core:jvmTest` 2750/2750, `core:testAndroidHostTest` 2181/2181 and `composeApp:testAndroidHostTest`
-    584/584. `ArchitectureTest`, `PublicApiSurfaceTest`, `GuiApiBoundaryTest`, `checkComposeStringValues` and
-    `androidApp` lint also passed.
-  - Not passing there, for reasons of the environment, not this change:
-    - `composeApp:jvmTest`: 85 of 884 fail, all from AWT having no display (`HeadlessException` in Compose
-      string resources, then missing toasts and timeouts). P1 changes nothing in `composeApp`.
-    - `:core:verifyCommonMainYapYapDatabaseMigration` cannot load SQLite there. Instead, migration 8's tables
-      were compared with `Identity.sq`'s through the plugin's own driver: same columns, keys and foreign keys.
-  - Both are still to run on a desktop or CI.
-
-**Goal.** Define the hand-written wire types, keyring slots, and database tables for device services (push gateways
-first), push targets, and push wake packets.
-
-**Depends on:** P0 (only for confirming field shapes if needed; code has zero Android dependency).
-
-**Read first:**
-- `.maister/docs/standards/architecture/layering.md`
-- `.maister/docs/standards/architecture/data-ownership.md`
-- `.maister/docs/standards/architecture/data-types.md`
-- `.maister/docs/standards/backend/persistence.md`
-- `.maister/docs/standards/testing/governance-tests.md`
-- `core/src/commonMain/kotlin/org/yapyap/protocol/envelopes/GlobalEventPayload.kt`
-- `core/src/commonMain/kotlin/org/yapyap/protocol/envelopes/SystemPayload.kt`
-- `core/src/commonMain/kotlin/org/yapyap/crypto/keys/KeySlot.kt`
-- `core/src/commonMain/sqldelight/org/yapyap/persistence/Identity.sq`
-
-**Work:**
-1. **Protocol vocabulary (`core/src/commonMain/kotlin/org/yapyap/protocol/envelopes/PushTypes.kt`):**
-   - `FcmClientConfig(projectId: String, applicationId: String, apiKey: String, gcmSenderId: String)` with fail-fast
-     `require()` non-blank and bounded length checks (protocol constants, e.g. `MAX_PUSH_CONFIG_FIELD_BYTES = 256`).
-   - `PushTarget` sealed interface with `PushTargetKind` (`FCM(1)`, `UNIFIED_PUSH(2)`):
-     - `PushTarget.Fcm(gatewayDeviceId: PeerId, token: String)` (`token` non-blank, `<= MAX_PUSH_TOKEN_BYTES = 4096`).
-     - `PushTarget.UnifiedPush(endpointUrl: String, p256dhPublicKey: ByteArray, authSecret: ByteArray, gatewayDeviceId: PeerId? = null)`
-       (`endpointUrl` starts with `https://`, `<= MAX_PUSH_ENDPOINT_BYTES = 2048`; `p256dhPublicKey.size == 65` with
-       `0x04` prefix; `authSecret.size == 16`).
-     - `PushTarget.Unknown(kindWire: Byte, bytes: ByteArray)` so older nodes round-trip newer target kinds without
-       failing decode.
-   - `PushWakeUrgency` enum (`MESSAGE(1)`, `CALL(2)`).
-   - Hand-written `ByteReader`/`ByteWriter` encode/decode helpers with `MAX_PUSH_SEALED_PAYLOAD_BYTES = 4096`.
-   - **Device services (`protocol/envelopes/DeviceServiceTypes.kt`):** the `DeviceService` sealed interface with
-     `DeviceServiceKind`:
-     - The only kind this plan adds is `PUSH_GATEWAY(1)`. Kind 2 is reserved for `IceServer` (STUN/TURN), which the
-       WebRTC work adds with its reader, so a kind-2 entry decodes as `Unknown` until then. The enum gets no
-       placeholder value.
-     - `DeviceService.PushGateway(fcm: FcmClientConfig?, vapidPublicKey: ByteArray?)`. It `require()`s at least one of
-       the two, because a gateway is withdrawn by leaving its entry out of the list. `vapidPublicKey` is null or a
-       65-byte uncompressed P-256 point.
-     - `DeviceService.Unknown(kindWire: Byte, bytes: ByteArray)` is produced only by decode and encodes back unchanged.
-     - Encoding: a count, then each entry as its kind byte and a length-prefixed body, so a decoder skips a kind it
-       does not know and keeps its bytes. Decode refuses two entries of one kind, known or not. It bounds the count and
-       each body by protocol constants (`MAX_DEVICE_SERVICES`, `MAX_DEVICE_SERVICE_BYTES`).
-2. **Global event kinds (`GlobalEventPayload.kt`):**
-   - `GlobalEventKind.SET_DEVICE_SERVICES(9)` → `GlobalEventPayload.SetDeviceServices(services: List<DeviceService>, unknownExtensions: List<WireExtension> = emptyList())`
-     (the device's whole list; an empty list withdraws everything it offered).
-   - `GlobalEventKind.SET_PUSH_TARGET(10)` → `GlobalEventPayload.SetPushTarget(target: PushTarget?, unknownExtensions: List<WireExtension> = emptyList())`
-     (null clears the device's push target).
-   - Wire both into `GlobalEventPayload.decode` and trailing `WireExtensions`.
-3. **System payload (`SystemPayload.kt`):**
-   - `SystemEnvelopeKind.PUSH_WAKE(9)` → `SystemPayload.PushWake(targetDeviceId: PeerId, urgency: PushWakeUrgency, sealedPayload: ByteArray? = null)`.
-   - Wire into `SystemPayload.decode` with `MAX_PUSH_SEALED_PAYLOAD_BYTES` bound check.
-4. **Keyring slots (`KeySlot.kt`):**
-   - Add `KeySlot.PushGatewayFcmServiceAccount("push:yapyap:gateway:fcm:service_account")` and
-     `KeySlot.PushGatewayVapidPrivate("push:yapyap:gateway:vapid:private")`.
-   - Include both in `KeySlot.wellKnown` so `resetApp()` wipes them cleanly.
-5. **SQLDelight schema & migration (`Identity.sq` + next `<N>.sqm`):**
-   - Add tables owned by `orchestrator.identity` (in `Identity.sq`, keeping `ArchitectureTest.queryOwners["identityQueries"]` intact):
-     - `device_services` (`device_id TEXT AS PeerId NOT NULL REFERENCES devices(device_id)`, `kind INTEGER NOT NULL`,
-       `body BLOB NOT NULL`, `PRIMARY KEY (device_id, kind)`). It holds one row per service a device offers. `body` is
-       the entry's wire encoding, which the store decodes into `DeviceService`; the generated class never leaves the
-       store. One table rather than one per kind, so a later kind (ICE servers) needs no schema change.
-     - `device_push_targets` (`device_id TEXT AS PeerId PRIMARY KEY REFERENCES devices(device_id)`, `target_kind INTEGER NOT NULL`,
-       `gateway_device_id TEXT AS PeerId`, `token_or_endpoint TEXT NOT NULL`, `p256dh_pub_key BLOB`, `auth_secret BLOB`)
-   - Add targeted CRUD queries in `Identity.sq` and a numbered SQLDelight migration file (FKs off + `foreign_key_check`).
-
-**Tests & verification:**
-- Codec round-trip and malformed/over-bound negative tests for `SetDeviceServices`, `SetPushTarget`,
-  `PushTarget.Unknown` and `PushWake`.
-- `SetDeviceServices` cases: an empty list; a `DeviceService.Unknown` entry beside a push gateway round-trips byte for
-  byte; two entries of one kind are refused; a `PushGateway` with neither field is refused.
-- Migration test verifying upgrade from previous schema version passes `PRAGMA foreign_key_check`.
-- Run `./gradlew -PenableAndroid=true :core:jvmTest :core:testAndroidHostTest`.
-
-**Exit criteria:** All new wire types, keyring slots, and schema/migration compile and pass tests; `ArchitectureTest`
-and `PublicApiSurfaceTest` green.
-
----
-
-### Phase P2 — Global fold, identity projection, and read views
-
-**Status: done 2026-12-19.** What landed, and where it differs from the plan below:
-
-- **Fold** (`GlobalFold.kt`). `FoldDevice` gains `servicesNodeId` and `pushTargetNodeId`: the last valid
-  `SetDeviceServices` and `SetPushTarget` in canonical order, tracked apart.
-  - Both have `SetSignedPreKey`'s rules without its signature over a key. The author device is the subject and must
-    be ACTIVE in shadow state, and the ban cut voids them first (after the ban, or backdated outside its ancestry).
-  - A banned device, or a device of a removed account, leaves the fold output, so it has neither.
-  - An unknown author stays PENDING, like any node.
-- **Decided here: an unknown target kind wins.** A `SetPushTarget` carrying `PushTarget.Unknown` is VERIFIED (never
-  UNSUPPORTED, so nothing after it waits) and becomes the device's latest. It is committed as no target. The device
-  moved to a target this version cannot use, and keeping its older token would wake a registration it replaced.
-- **Commit** (`GlobalEventProjector.kt`).
-  - `IdentityWriter.setDeviceServices` writes known kinds only; the first fold after an upgrade commits the rest.
-    `IdentityWriter.setDevicePushTarget` deletes the row when the target is null.
-  - Both are written when the defining node moves, and always for a device that was absent from the last commit, so
-    the boot fold rewrites them all.
-  - `tombstoneDevice` deletes both in its own transaction: a banned device offers nothing and is never woken.
-  - The commit emits `IdentityStateChange.DeviceServicesChanged` and `PushTargetChanged(deviceId)`, a ban included;
-    the boot baseline stays silent.
-  - The plan's "existing projector transaction" does not exist: every commit write, these included, is its own
-    transaction.
-- **Publish helpers.** `publishSetDeviceServices(services)` and `publishSetPushTarget(target)`, the latter with null
-  to clear. Both refuse an `Unknown` entry or target before appending anything. Nothing calls them yet (P5).
-- **Read views.**
-  - `DeviceDirectory.getPushTarget`; `IdentityReader.getActiveDeviceServices` and `getPushTarget`. The planned
-    `DeviceDirectory.getPushGateway` was removed in the standards review (2026-12-21): nothing outside tests read it,
-    since routing needs only the target and the orchestrator reads every device's services.
-  - The orchestrator's read is `getPushTarget`, not the plan's `getPushTargetForDevice`. One store implements both
-    views, and reads they share keep one name (`getDeviceStatus`, `getAccountIdForDevice`).
-  - `selectActiveDeviceServices` gained an `ORDER BY`, so each device's list comes in kind order. No schema change,
-    so no migration.
-- **Docs.**
-  - `docs/global events.md` §7 gains "Device services and push targets follow the fold", and its `stateChanges`
-    list gains the new changes.
-  - Its merge rule, and `.maister/docs/standards/backend/events.md`, no longer list a local-only `push_token`. No
-    such column ever existed, and the push target is chain-derived.
-- **Tests.**
-  - `GlobalFoldDeviceServicesTest` (11) and `GlobalFoldPushTargetTest` (10):
-    - the latest event wins, and a concurrent pair resolves by canonical order (swapping the order swaps the
-      winner);
-    - withdrawal and clearing;
-    - an unknown target kind is VERIFIED without holding back later events;
-    - services and target are tracked apart, and an SPK rotation keeps the services node;
-    - an unknown author stays PENDING;
-    - events of a banned device, after the ban or backdated, and account removal.
-  - `DefaultGlobalEventProjectorTest` (+11):
-    - commits and change events;
-    - an empty list and an unknown-only list both withdraw the gateway;
-    - an unknown kind beside a gateway commits only the gateway;
-    - an unknown target kind leaves no target;
-    - publish refuses unknown kinds and appends nothing;
-    - a ban clears both and emits both changes;
-    - a reboot commits them silently.
-  - `DefaultIdentityStoreDeviceServicesJvmTest` (13) covers the SQL store: round trips, replace, withdraw, refusals,
-    a device without a row, banned devices left out, and the tombstone.
-  - The doubles that implement `DeviceDirectory` read no push target, and the `GlobalEventProjector` doubles follow
-    each one's style. `InMemoryIdentityStore` models the tables. The dynamics fuzzer ran unchanged.
-- **Verification** (2026-12-19, gate run on the phone, `docs/mobile/plan.md` ground rules):
-  - Passed: `core:jvmTest` 2795/2795, `core:testAndroidHostTest` 2213/2213 and `composeApp:testAndroidHostTest`
-    584/584. `ArchitectureTest`, `PublicApiSurfaceTest`, `GuiApiBoundaryTest`, `checkComposeStringValues` and
-    `androidApp` lint also passed.
-  - Not passing there, as in P1 and for the same reasons:
-    - `composeApp:jvmTest`: the same 85 of 884 fail, from AWT having no display. P2 changes nothing in
-      `composeApp`.
-    - `:core:verifyCommonMainYapYapDatabaseMigration` cannot load SQLite there. P2 changes no schema.
-  - Both are still to run on a desktop or CI.
-
-**Goal.** Fold `SetDeviceServices` and `SetPushTarget` deterministically in the global control plane, commit them in
-`IdentityStore`, and expose read-only views to routing and orchestrator.
-
-**Depends on:** P1.
-
-**Read first:**
-- `.maister/docs/standards/backend/events.md`
-- `.maister/docs/standards/architecture/data-ownership.md`
-- `.maister/docs/standards/testing/governance-tests.md`
-- `docs/global events.md`
-- `core/src/commonMain/kotlin/org/yapyap/orchestrator/fold/global/` (fold + projector + commit files)
-- `core/src/commonMain/kotlin/org/yapyap/orchestrator/identity/IdentityStore.kt`
-- `core/src/commonMain/kotlin/org/yapyap/routing/router/RoutingTypes.kt` (`DeviceDirectory`)
-
-**Work:**
-1. **Global fold (`orchestrator/fold/global/`):**
-   - Mirror `SetSignedPreKey`'s exact authorization and seal rules for both `SetDeviceServices` and `SetPushTarget`:
-     - Author device is the subject (no target field).
-     - Valid iff the author device is `ACTIVE` and unsealed at that fold position.
-     - The last valid event in canonical order per device wins.
-       - `SetDeviceServices` replaces the device's whole service list. An entry left out is withdrawn, and an empty
-         list withdraws everything.
-       - Entries of a kind this version does not know are not committed. The fold re-reads every node on each fold,
-         so the first re-fold after an upgrade commits them.
-       - `SetPushTarget(null)` clears its push target. `PushTarget.Unknown` is stored as ignored/unsupported without
-         breaking the chainable graph.
-     - If a device (or its account) is later removed/banned, its projected services and push target are cleared in
-       shadow state so banned devices can neither offer gateways nor receive wakes.
-   - Add `IdentityStateChange.DeviceServicesChanged` and `IdentityStateChange.PushTargetChanged` (or include in existing
-     projector state changes) so UI and Android push manager react live.
-2. **Projector commit (`IdentityWriter` / `DefaultIdentityStore`):**
-   - Merge-commit `device_services` and `device_push_targets` inside the existing projector transaction without
-     clobbering local-only columns (`events.md`: fold commit is a merge).
-   - Add `publishSetDeviceServices(services)` and `publishSetPushTarget(...)` helpers on `GlobalEventProjector` (same
-     pattern as `SetSignedPreKey` / `UpdateAccountMetadata`).
-3. **Read views:**
-   - Extend `DeviceDirectory` (`routing/router/RoutingTypes.kt`):
-     - `suspend fun getPushTarget(deviceId: PeerId): PushTarget?`
-     - `suspend fun getPushGateway(deviceId: PeerId): DeviceService.PushGateway?` (the device's push-gateway entry,
-       if it offers one)
-   - Extend `IdentityReader` (`orchestrator/identity/`):
-     - `suspend fun getActiveDeviceServices(): Map<PeerId, List<DeviceService>>` (every `ACTIVE` device's committed
-       services; `PushService.gateways` filters them to push gateways, and the later WebRTC reader to ICE servers)
-     - `suspend fun getPushTargetForDevice(deviceId: PeerId): PushTarget?`
-
-**Tests & verification:**
-- Unit tests covering:
-  - canonical-order tiebreak (concurrent updates);
-  - a newer `SetDeviceServices` without the gateway entry withdraws it;
-  - an empty list withdraws all;
-  - an unknown entry kind is skipped while the known ones commit;
-  - clearing a push target;
-  - a banned device's services and target are cleared;
-  - a sealed/backdated event by a banned device is ignored;
-  - an unauthorized/unresolvable author stays `PENDING`.
-- Re-run the existing global-fold dynamics fuzzer tests unchanged to confirm zero regressions.
-- Run `./gradlew -PenableAndroid=true check :core:testAndroidHostTest`.
-
-**Exit criteria:** Fold deterministically projects device services and push targets; read views wired; all global-fold + governance
-tests green.
-
----
-
-### Phase P3 — Core HTTP push clients (`FcmClient` + `WebPushClient`)
-
-**Status: done 2026-12-19.** What landed, and where it differs from the plan below:
-
-- **Package** `transport/push`, which imports only `protocol`.
-  - The crypto is cryptography-kotlin used directly, since transport may not import the `crypto` layer.
-  - `FcmClient`/`DefaultFcmClient` and `WebPushClient`/`DefaultWebPushClient` are the senders.
-  - `FcmServiceAccount`, `VapidKeyPair`, `WebPushEncryption`, `PushWakeMarker`, `PushJwt` and `PushHttp` support
-    them. `PushHttp` holds `expect fun pushHttpClient()`: the Java engine on the desktop, OkHttp on Android, Darwin
-    on iOS.
-  - The vocabulary is in `PushTransportTypes.kt`.
-- **Result vocabulary** (`PushSendResult`):
-  - `Delivered`, `TokenUnregistered`, `AuthFailed`, `QuotaExceeded`, `Rejected(statusCode, detail)` and
-    `TransientFailure(statusCode?, detail)`. A send never throws for an HTTP or network failure.
-  - **`InvalidConfig` was dropped.** The clients take parsed credentials, so they never meet an unusable config.
-  - `FcmServiceAccount.parse` refuses an unusable key file with an `IllegalArgumentException` that names the field.
-    That covers a missing or blank field, a `type` other than `service_account`, a non-https `token_uri` and a key
-    that does not decode. P5's `InvalidServiceAccountJson` comes from this.
-  - **`Rejected` was added** for a 4xx that is neither a token verdict nor an auth verdict (FCM `INVALID_ARGUMENT`,
-    WebPush 400 or 413). P4 then doesn't retry it as transient.
-  - **FCM `SENDER_ID_MISMATCH` (403) is `TokenUnregistered`.** The token belongs to another Firebase project, and this
-    gateway can't push to it until the phone registers again.
-  - `TransientFailure.statusCode` is null when no answer came back.
-- **FCM** (`DefaultFcmClient`).
-  - **Assertion:** an RS256 JWT with `iss`, `scope`, `aud = token_uri`, `iat` and `exp = iat + 1 h` (Google's
-    maximum). It is exchanged at `token_uri` for an access token.
-  - **Token cache:** the access token is kept in memory, under a `Mutex`, for the parsed account in use.
-  - **No "~5 min" refresh margin** (deviation). The token's lifetime is measured from just before its exchange, so
-    it never outlives Google's own expiry. A token that expires in flight gets a 401: FCM refusing a token drops it,
-    and the wake gets one fresh token and one more try. A second 401 is `AuthFailed`, and that token is dropped too.
-    A margin would have been an invented number.
-  - **Message:** `android.priority = HIGH`, `android.ttl` from the caller, `data = {"v":"1","u":"m"|"c"}`, and no
-    `notification` block.
-  - **The TTL is a parameter,** bounded to FCM's 0..28 days. P4 sets the value per urgency as a `RouterConfig` local
-    mechanic; the plan's 60 s and 3600 s were only examples.
-  - **Stage 1 only:** there is no `"p"` field. If P9 decides on Stage 2, it adds the sealed payload to both senders.
-- **WebPush** (`DefaultWebPushClient`, `WebPushEncryption`).
-  - **Encryption:** RFC 8291 `aes128gcm` as one record, with `rs = 4096` and no padding. 4096 is the RFC's example and
-    the payload size every push service accepts, so the plaintext is bounded to 3993 bytes.
-  - **Plaintext:** the same marker JSON as FCM's data, `{"v":"1","u":"m"}`, with string values as in Settled
-    Decision 7. The plan's P3 text had `"v":1`.
-  - **Headers:** `Content-Encoding: aes128gcm`, `TTL` from the caller, and `Urgency: high`.
-  - **VAPID (RFC 8292):** an ES256 JWT with `aud` (the endpoint's origin, with the port only when it is not the
-    default), `exp = now + 12 h` and `sub = mailto:push@yapyap.invalid`, sent as `Authorization: vapid t=…, k=…`.
-  - **Status map:**
-    - 2xx is `Delivered`. Autopush answers 201, ntfy 200.
-    - 404 and 410 are `TokenUnregistered`.
-    - 401 and 403 are `AuthFailed`.
-    - 429 is `QuotaExceeded`.
-    - Any other 4xx is `Rejected`, and anything else is `TransientFailure`.
-    - An endpoint Ktor cannot parse is `TokenUnregistered`.
-  - **Key pair for P5:** `VapidKeyPair.generate`, `encodePrivateKey` (PKCS#8 DER, the form
-    `KeySlot.PushGatewayVapidPrivate` stores) and `decodePrivateKey`, which derives the public key.
-  - **No `decryptWebPushAes128Gcm` in main code** (deviation). P0 found that the UnifiedPush connector decrypts on
-    the phone itself, so only tests need decryption. It is a test fixture in `PushTestFixtures.kt`, checked against
-    RFC 8291 Appendix A.
-- **Secrets are never printed** (`data-types.md`).
-  - A result carries no token, endpoint or response body.
-  - An FCM detail is only an upper-case error code. A network failure's detail is the exception's class, since
-    Ktor's messages quote the URL.
-  - The parsers' messages never quote their input. kotlinx.serialization's own message does, so it is replaced.
-  - `FcmServiceAccount` prints only its project and account, and `VapidKeyPair` only a prefix of its public key.
-- **Left for P4.**
-  - Nothing constructs the clients or calls `pushHttpClient()` yet. Wiring builds them and closes the client in P4.
-  - **Every send needs a time bound from P4.** The clients set no HTTP timeout, and the Java engine has none by
-    default. A token mint also runs under the lock, so that concurrent wakes share one. P4 bounds each send with a
-    `RouterConfig` local mechanic rather than P3 inventing a timeout.
-  - No R8 keep rules: nothing is loaded by name. The engines are explicit, the JSON is read as trees, and there are
-    no `@Serializable` classes. The release-build check comes once Android reaches this code (P4 wiring, P6
-    flavors).
-- **Dependencies** (`core/build.gradle.kts`):
-  - commonMain: `ktor-client-core` and `kotlinx-serialization-json`.
-  - One engine per platform: Java on the JVM, OkHttp on Android, Darwin on iOS.
-  - commonTest: `ktor-client-mock`.
-- **Docs.**
-  - `docs/guide.md` §2 (Transports): the push senders are not session transports.
-  - `.maister/docs/standards/architecture/layering.md`: kotlinx.serialization is now also for Google's JSON in
-    `transport/push`, never on YapYap's wire.
-  - `tech-stack.md` and `architecture.md`.
-- **Tests:** 54, offline on Ktor's `MockEngine`.
-  - `WebPushEncryptionTest` (7):
-    - RFC 8291 Appendix A, byte for byte;
-    - random round trips, each with a fresh salt and sender key;
-    - the header fields;
-    - the largest plaintext fills exactly 4096 bytes;
-    - refusals.
-    - Changing the key-info label made three of them fail.
-  - `WebPushClientTest` (11):
-    - the headers and the decrypted body, and the call marker with its TTL;
-    - the VAPID claims and signature, and the port in the audience;
-    - the status map;
-    - a network failure reported without the endpoint.
-  - `FcmClientTest` (22), against a fake Google token endpoint and FCM:
-    - the assertion's claims and its RS256 signature;
-    - token reuse, expiry, and a second account;
-    - the 401 retry once, then `AuthFailed`, with both refused tokens dropped;
-    - the token endpoint's refusal, rate limit, outage and malformed answer (nothing is cached);
-    - the message JSON, and the TTL bounds;
-    - the error map, with only codes as details;
-    - a network failure reported without the token.
-  - `FcmServiceAccountTest` (9) and `VapidKeyPairTest` (5).
-  - The test RSA key is generated at run time, so no key or service-account file is committed.
-- **Verification** (2026-12-19, gate run on the phone, `docs/mobile/plan.md` ground rules):
-  - Passed: `core:jvmTest` 2849/2849, `core:testAndroidHostTest` 2267/2267 and `composeApp:testAndroidHostTest`
-    584/584. `ArchitectureTest`, `PublicApiSurfaceTest`, `GuiApiBoundaryTest`, `checkComposeStringValues` and
-    `androidApp` lint also passed.
-  - `core:compileAndroidMain` built the OkHttp engine file.
-  - Not passing there, as in P1 and P2 and for the same reasons:
-    - `composeApp:jvmTest`: the same 85 of 884 fail, from AWT having no display. P3 changes nothing in `composeApp`.
-    - `:core:verifyCommonMainYapYapDatabaseMigration` cannot load SQLite there. P3 changes no schema.
-  - Still to run on a desktop or CI: those two, and the iOS compile. iOS compilation is skipped on the Linux phone,
-    so the Darwin engine file has not been compiled.
-
-**Goal.** Implement dependency-light, multiplatform Ktor HTTP push senders in `:core` using `cryptography-core` (zero
-Google Admin SDK, zero extra crypto libraries).
-
-**Depends on:** P1.
-
-**Read first:**
-- `.maister/docs/standards/architecture/dependencies.md`
-- `.maister/docs/standards/backend/structure.md`
-- `.maister/docs/standards/global/error-handling.md`
-- `.maister/docs/standards/global/vocabularies.md`
-- `core/build.gradle.kts`
-- `gradle/libs.versions.toml`
-
-**Work:**
-1. **Dependencies (`core/build.gradle.kts`):**
-   - Add `libs.ktor.client.core` to `commonMain`, `libs.ktor.client.java` to `jvmMain`, `libs.ktor.client.okhttp` to
-     `androidMain`, `libs.ktor.client.darwin` to `iosMain`, `libs.ktor.client.mock` to `commonTest`, and
-     `libs.kotlinx.serialization.json` to `commonMain` (for Google OAuth2/FCM JSON payloads only — never on YapYap's
-     wire!).
-   - Provide an HTTP client factory via `Platform` or `expect fun` in `transport/push/` (check `composition-root.md`:
-     since tests replace it with `MockEngine`, pass `HttpClient` or a `PushHttpClient` port from wiring/platform).
-2. **Closed push result vocabulary (`transport/push/PushTransportTypes.kt`):**
-   - `PushSendResult`: `Delivered`, `TokenUnregistered` (FCM 404 `UNREGISTERED`/`NOT_FOUND` or WebPush 404/410),
-     `AuthFailed` (401/403), `QuotaExceeded` (429), `TransientFailure(statusCode, detail)`, `InvalidConfig(reason)`.
-3. **`FcmClient` + `DefaultFcmClient` (`transport/push/`):**
-   - Parses Google service-account JSON (`project_id`, `client_email`, `private_key` PEM, `token_uri`).
-   - Mints RS256 JWT (`aud = token_uri`, `scope = https://www.googleapis.com/auth/firebase.messaging`, `exp = iat + 3600`)
-     using `cryptography-core` (`RSA.PKCS1`).
-   - Exchanges JWT at `token_uri` (`grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer`) and caches the bearer token
-     in memory (guarded by `Mutex`, refreshed ~5 min before expiry; invalidated on 401).
-   - POSTs to `https://fcm.googleapis.com/v1/projects/{projectId}/messages:send` with:
-     - `message.token = targetToken`
-     - `message.android.priority = "HIGH"`
-     - `message.android.ttl = ...` (short TTL for calls, e.g. `60s`; moderate for messages, e.g. `3600s`)
-     - `message.data = {"v": "1", "u": "m" | "c"}` (plus `"p": base64(sealedPayload)` if present in Stage 2).
-   - Maps HTTP/FCM error codes cleanly into `PushSendResult`; never logs tokens or private keys.
-4. **`WebPushClient` + `DefaultWebPushClient` (`transport/push/`):**
-   - Encrypts the wake payload (`{"v":1,"u":"m"|"c"}` or Stage 2 sealed bytes) per **RFC 8291 (`Content-Encoding: aes128gcm`)**:
-     ephemeral P-256 keypair, ECDH with receiver's `p256dh`, HKDF-SHA256 with `auth` secret, AES-128-GCM record framing.
-   - When a VAPID private key is provided, signs an **RFC 8292** ES256 JWT (`aud = origin(endpointUrl)`, `exp <= 12h`,
-     `sub = "mailto:push@yapyap.invalid"`) and attaches `Authorization: vapid t=<jwt>, k=<base64url(pubKey)>`.
-   - Sets `TTL` and `Urgency: high` headers per RFC 8030; POSTs to `endpointUrl` and maps 201/404/410/429/5xx to
-     `PushSendResult`.
-   - Also provides a pure helper `generateVapidKeyPair()` and `decryptWebPushAes128Gcm(...)` (used both in round-trip
-     tests and later by Android UnifiedPush receiver!).
-
-**Tests & verification:**
-- `FcmClientTest` with `ktor-client-mock`: JWT claims & signature check, OAuth2 token caching & refresh, 401 retry,
-  `UNREGISTERED`/`NOT_FOUND` -> `TokenUnregistered`, 429 -> `QuotaExceeded`, malformed service account rejected.
-- `WebPushClientTest` with `ktor-client-mock`: RFC 8291 encrypt-then-decrypt round-trip test (plus RFC 8291 Appendix A
-  known test vector if practical), VAPID ES256 JWT verification, 404/410 -> `TokenUnregistered`, missing VAPID mode.
-- Run `./gradlew -PenableAndroid=true check :core:testAndroidHostTest`.
-
-**Exit criteria:** Both clients work on JVM/Android/iOS common code with 100% offline mock-HTTP tests and clean
-`ArchitectureTest` / `PublicApiSurfaceTest`.
-
----
-
-### Phase P4 — Router push engine (`PushWakeDispatcher` + `PushGatewayService`)
-
-**Status: done 2026-12-19.** What landed, and where it differs from the plan below:
-
-- **Package** `routing/push`.
-  - `PushWakeDispatcher`/`DefaultPushWakeDispatcher` is the sender side.
-  - `PushGatewayService`/`DefaultPushGatewayService` is the gateway side.
-  - `WakeCoalescer` holds the per-`(device, urgency)` windows, and `StalePushTargets` the targets a push service
-    refused.
-  - `PushGatewayStats` is in `PushRoutingTypes.kt`.
-  - The port `routing/push/port/PushGatewayCredentialsProvider` reads the gateway's keys.
-  - Both components are router services: `DefaultRouter` builds them, and each runs a mailbox loop (`runIn`) that
-    launches one guarded child per send. `wake` and `onPushWake` only decide and enqueue, so they never hold up an
-    outbox send, call presence or the inbound pipeline.
-- **The wake hint** is `wakeOnOffline: Boolean = false` on `MessageCarrier.sendMessage` and `CallCarrier.sendPresence`.
-  The orchestrator decides:
-  - **Messages:** a text message wakes, with or without attachments (`DefaultMessagingService.sendText`). It wakes
-    the devices of every member but our own account: a message we wrote needs no notification on our own phone.
-    Reactions, pins, edits, deletes, history pushes, global events and space offers never wake.
-  - **Calls:** only starting a call wakes, which is the first join in a room type that rings (`RINGING_ROOM_TYPES`:
-    text channels and DMs). A voice channel never rings, so it never wakes. Joining a call already in progress, the
-    presence refresh and `LEFT` never wake. When a call starts ringing, presence goes out twice: to the others with
-    the wake, then to our own account without it.
-  - The router asks the dispatcher for every device of each target account after the fan-out is queued
-    (`OutboundMessenger`), or before the call presence fan-out (`CallPresenceService`). The dispatcher skips a device
-    that has an open link.
-- **`RouterConfig`** (local mechanics, outside the `FIELDS` of `wiring/Settings.kt`, each one `require`d > 0):
-  - `pushWakeMessageCoalesce = 30 s` and `pushWakeCallCoalesce = 5 s` are the sender's windows.
-  - `pushGatewayMessageCoalesce = 15 s` and `pushGatewayCallCoalesce = 3 s` are the gateway's windows. The plan's one
-    `pushGatewayPerTargetCoalesce` with two values became two fields.
-  - `pushGatewayMaxInFlight = 8` caps the gateway's concurrent sends, with a semaphore.
-  - These are the plan's values. In P0, a woken emulator had the message 4.9–6.4 s after the wake, and was online
-    in at most 15.8 s, so a 30 s message window covers a wake and its sync. P9 tunes them on a real phone.
-- **TTLs** (`RouterConfig.pushWakeTtl(urgency)`), capped at `FCM_MAX_TTL`:
-  - **A message wake lives as long as the message,** `binaryEnvelopeLifetime` (2 days). This replaces the example
-    values from P3. A wake that outlives what it announces would wake the phone for nothing, and one that dies
-    sooner would miss a phone that comes back online within the message's lifetime.
-  - **A call wake lives `pushWakeCallTtl` = 45 s,** the call's ring window (`OrchestratorConfig.callRingWindow`).
-    `ConfigInvariants` reports a call TTL longer than the ring window, since a later wake would ring for a call
-    that has stopped ringing.
-- **Every send is bounded by its coalescing window** (`withTimeoutOrNull`). This is the time bound P3 left for P4, and
-  it is derived rather than invented: once the window is over, the next wake goes out anyway. A send cut off at the
-  end of its window is logged as `PUSH_WAKE_FAILED` ("abandoned").
-- **Sender** (`DefaultPushWakeDispatcher.dispatch`):
-  - It does nothing for this device, for a device with an open link, or for a device without a push target.
-    `PushTarget.Unknown` is skipped too.
-  - FCM, and UnifiedPush with a gateway, send a `SystemPayload.PushWake` to the gateway. The gateway must be this
-    device or an active device. When it is this device, the wake goes straight to the local `PushGatewayService`.
-  - UnifiedPush without a gateway is posted straight to the endpoint, without VAPID. A `TokenUnregistered` endpoint
-    is not posted again until the device publishes another target.
-  - `SystemSender.sendPushWake` takes an open link, or Tor dials a stream, like a ping or a log-off. The delivery
-    rule "sends never open connections" covers outbox entries, and a push wake is fire-and-forget SYSTEM traffic;
-    `docs/guide.md` §6 and `.maister/docs/standards/protocol/delivery.md` now say so (owner decision). A gateway is
-    an always-on node, so its link is usually open.
-- **Gateway** (`DefaultPushGatewayService.onPushWake`). It drops the wake (`PUSH_WAKE_DROPPED`, with a reason) when:
-  - the source is not an active device, or the target is not;
-  - the target has no push target, or its target names another gateway or none (no open relay);
-  - the target was refused before (`TokenUnregistered`) and has not published another since;
-  - the target's `(device, urgency)` window is still open.
-  - Otherwise the send is queued. An FCM target needs the service account. A UnifiedPush target needs the gateway's
-    VAPID key, because the gateway signs every post it makes. Without the key the wake is dropped ("no FCM key" /
-    "no VAPID key"), which is how "no credentials configured" turned out: the keys are read only when there is
-    something to send.
-  - `Delivered` counts in `stats.forwarded` (logged at debug as `PUSH_WAKE_SENT`). `TokenUnregistered` marks the
-    target stale and is logged at info. Every other result is logged at warn. Each result other than `Delivered`
-    becomes `stats.lastFailure` with its time.
-  - `SystemInboundHandler` hands a `PushWake` to `pushGateway.onPushWake(source, wake)` and answers `Success`. SYSTEM
-    traffic is never NACKed for a decision of the gateway's.
-- **Stale targets live in memory** as `device → PushTarget`, compared as a whole target (deviation from a
-  `(device, token)` key; it is the same rule). A restart forgets them, so after a restart one more wake goes to the
-  dead token, and its answer marks the target stale again.
-- **Credentials.**
-  - The port returns the slots' raw bytes: the service account's JSON and the VAPID key's PKCS#8 DER. Routing may not
-    import `crypto.store.KeyStore`, so wiring implements the port (`DefaultPushGatewayCredentialsProvider`).
-  - Routing parses them (`FcmServiceAccount.parse`, `VapidKeyPair.decodePrivateKey`) and keeps a parse only once it
-    succeeds. The FCM sender's access-token cache is keyed by the parsed account, so every wake reuses one token.
-  - An empty or unusable slot is read again on the next wake. An unusable one is logged at error with the parser's
-    message, which names a field and never the key.
-- **Wiring** (`NodeGraph`) builds one `pushHttpClient()`, the two senders and the credentials provider for the router,
-  and closes the HTTP client in `stop()`.
-- **Tests** (hand-written doubles in `testfixtures/PushTestDoubles.kt`: `RecordingPushWakeDispatcher`,
-  `RecordingPushGatewayService`, `RecordingFcmClient`, `RecordingWebPushClient`, `FakePushGatewayCredentials`):
-  - `DefaultPushWakeDispatcherTest` (12, one through this device's own real gateway) and
-    `DefaultPushGatewayServiceTest` (18) cover every bullet under "Tests & verification" below. They also cover the
-    TTLs, credentials caching, the in-flight cap, abandonment at the window's end and the stats.
-  - `SystemInboundPushWakeTest`, `RouterConfigPushTest`, `OutboundMessengerWakeTest` and two new
-    `CallPresenceServiceTest` cases cover the router's side. `ConfigInvariantsTest` covers the call TTL rule.
-  - `DefaultCallServiceTest` and `DefaultMessagingServiceTest` cover which sends wake.
-  - `FakeIdentityResolverForRouter` gained `pushTargets`. There is no `RecordingSystemSender`: the dispatcher tests use
-    a real `SystemSender` over `RecordingTorTransport` and decode the `PushWake` that went out.
-- **Left for P5 and later.**
-  - **P5:** the credentials are cached once parsed, so P5's gateway setup needs a reload (or a fresh router) when it
-    replaces a key. P5 may also move the port's implementation next to the keyring code it adds. `stats` is a
-    `StateFlow` on `PushGatewayService`, but nothing reaches it from the runtime yet; P5 exposes it.
-  - **P6 or P9:** FCM keeps at most 100 pending non-collapsible messages per device. Past that it drops them all and
-    calls `onDeletedMessages`. With 2-day message TTLs and a 30 s window, a phone offline for a long time could reach
-    that. A `collapse_key` per urgency in `DefaultFcmClient` would keep only the latest one; decide with the
-    real-phone measurements.
-  - **Release build:** `:androidApp:assembleRelease` minifies with R8 and reports no missing classes now that the node
-    builds the OkHttp push client at start. Whether a wake goes out from the minified app needs a run on a phone,
-    which the owner does (P6 or P9).
-
-**Goal.** Wire push wake triggers (sender side) and stateless blind wake forwarding (gateway side) inside `DefaultRouter`
-without violating layer separation.
-
-**Depends on:** P2, P3.
-
-**Read first:**
-- `.maister/docs/standards/architecture/layering.md`
-- `.maister/docs/standards/architecture/config-and-limits.md`
-- `.maister/docs/standards/protocol/delivery.md`
-- `.maister/docs/standards/backend/concurrency.md`
-- `core/src/commonMain/kotlin/org/yapyap/routing/router/DefaultRouter.kt`
-- `core/src/commonMain/kotlin/org/yapyap/routing/router/RouterConfig.kt`
-- `core/src/commonMain/kotlin/org/yapyap/routing/message/OutboundMessenger.kt`
-- `core/src/commonMain/kotlin/org/yapyap/routing/call/CallPresenceService.kt`
-- `core/src/commonMain/kotlin/org/yapyap/routing/outbound/SystemSender.kt`
-- `core/src/commonMain/kotlin/org/yapyap/routing/inbound/SystemInboundHandler.kt`
-
-**Work:**
-1. **Layering-clean wake hint on router carriers:**
-   - Add `wakeOnOffline: Boolean = false` parameter to `MessageCarrier.sendMessage(target, payload, wakeOnOffline)` (and
-     `sendSpaceOffer` stays `false` unless user-visible). In the orchestrator (`DefaultMessagingService`), pass
-     `wakeOnOffline = true` **only** for user-visible room messages (chat text/attachments) — never for global events,
-     room history sync pushes, reactions, edits, or control traffic.
-   - On `CallCarrier.sendPresence(targets, presence, wakeOnOffline: Boolean = false)`: pass `wakeOnOffline = true` when
-     local user initiates/rings a call (`DefaultCallService`), never on periodic keepalive presence ticks.
-2. **Router config (`RouterConfig.kt` — local mechanics, NOT in `Settings.kt` `FIELDS`):**
-   - `pushWakeMessageCoalesce: Duration = 30.seconds` (tune after P0/P9 measurements)
-   - `pushWakeCallCoalesce: Duration = 5.seconds`
-   - `pushGatewayMaxInFlight: Int = 8`
-   - `pushGatewayPerTargetCoalesce: Duration = 15.seconds` (message) / `3.seconds` (call)
-   - Add `require()` checks in `RouterConfig.init`.
-3. **Sender side (`routing/push/PushWakeDispatcher.kt` + `DefaultPushWakeDispatcher.kt`):**
-   - Called from `OutboundMessenger` (when `wakeOnOffline == true`) and `CallPresenceService` (when `wakeOnOffline == true`).
-   - For each target device of the recipient account (excluding local device):
-     - Skip if `ctx.peerLinks.linksOf(target).isNotEmpty()` (already has an open Tor or WebRTC link).
-     - Look up `ctx.devices.getPushTarget(target)`; skip if null or `PushTarget.Unknown`.
-     - Check per-`(target, urgency)` coalescing timestamp under lock; skip if within window.
-     - Dispatch asynchronously in router scope (guarded coroutine — never blocks outbox or call presence!):
-       - `PushTarget.Fcm(gateway, _)`: if `gateway == ctx.localDeviceId`, hand directly to local `PushGatewayService`;
-         else verify `ctx.devices.isActive(gateway)` and send `SystemPayload.PushWake(target, urgency)` via
-         `SystemSender.sendPushWake(gateway, ...)`.
-       - `PushTarget.UnifiedPush(endpoint, p256dh, auth, gateway)`:
-         - If `gateway != null`: route `SystemPayload.PushWake` to `gateway` over Tor (same as FCM).
-         - If `gateway == null`: suppress if `(target, endpoint)` is locally marked stale; else POST directly via
-           `WebPushClient` (no VAPID) and mark stale on `TokenUnregistered`.
-4. **Gateway side (`routing/push/PushGatewayService.kt` + `DefaultPushGatewayService.kt`):**
-   - Declare `PushGatewayCredentialsProvider` port in `routing/push/` (implemented in wiring/orchestrator reading
-     `KeySlot.PushGatewayFcmServiceAccount` and `KeySlot.PushGatewayVapidPrivate` on demand / cached in memory).
-   - Wire `SystemPayload.PushWake` into `SystemInboundHandler` → `PushGatewayService.onPushWake(source, wake)`.
-   - Validation & forwarding:
-     - Return silently if local node has no active gateway credentials configured.
-     - Verify `ctx.devices.isActive(source)` and `ctx.devices.isActive(wake.targetDeviceId)`.
-     - Look up `target = ctx.devices.getPushTarget(wake.targetDeviceId)`.
-     - Verify `target` names `ctx.localDeviceId` as its `gatewayDeviceId` (reject/ignore anything else — never acts as an
-       open relay!).
-     - Enforce per-`(targetDeviceId, urgency)` gateway coalescing window + bounded concurrency (`Semaphore(pushGatewayMaxInFlight)`).
-     - Check stale-token map keyed by `(targetDeviceId, tokenOrEndpoint)` — skip if previously `TokenUnregistered` (cleared
-       automatically when the device publishes a different token/endpoint).
-     - Dispatch via `FcmClient` or `WebPushClient` (with gateway's VAPID key); record `TokenUnregistered` in stale map,
-       expose live `StateFlow<PushGatewayStats>` (sent count, last error kind, timestamp) for UI diagnostics.
-5. **Wiring (`DefaultRouter.kt`, `NodeGraph.kt`):**
-   - Construct and start/stop both components cleanly in dependency order (no `launch`/`collect` in wiring).
-
-**Tests & verification:**
-- Unit tests with hand-written `FakeFcmClient`, `FakeWebPushClient`, `RecordingSystemSender`:
-  - Never pushes when peer has an open link; pushes when no link is open.
-  - Coalesces burst messages into 1 wake; allows urgent `CALL` wake through message cooldown.
-  - Never pushes when `wakeOnOffline == false` (receipts/pings/sync/global events).
-  - Gateway drops wakes from banned/unknown sources, for banned targets, or for targets registered to a different gateway.
-  - Gateway suppresses subsequent sends after `TokenUnregistered` until target token changes on chain.
-  - Direct UnifiedPush sends without gateway; gateway-bound UnifiedPush routes over `PushWake`.
-- Run `./gradlew -PenableAndroid=true check :core:testAndroidHostTest`.
-
-**Exit criteria:** Router push dispatch + gateway forwarding fully tested in isolation and wired in `NodeGraph`;
-governance tests green.
-
----
-
-### Phase P5 — Runtime API (`PushService`) & Headless gateway bootstrap
-
-**Status: done 2026-12-19.** What landed, and where it differs from the plan below:
-
-- **Runtime API** (`orchestrator/runtime/push/`, public): `PushService` and `DefaultPushService`, and the vocabulary
-  in `PushTypes.kt`. `OrchestratorRuntime.push` is wired in `DefaultOrchestratorRuntime`, which starts and stops it.
-  - `gateways` lists the push-gateway entries of `IdentityReader.getActiveDeviceServices()` (this device's own
-    included), sorted by owner name, then account, then device. It is recomputed on every
-    `GlobalEventProjector.stateChanges`.
-  - **`PushGatewayView` has no `online`**: presence is account-level by design, so there is no device-level online
-    state to show. P8's picker shows the owner instead. It has no `hasVapid` either: `vapidPublicKey` (unpadded
-    base64url of the uncompressed point) is null when the gateway has no VAPID key. `fcm` is
-    `FcmClientConfig`, the one public type for the four identifiers.
-  - **`LocalPushTargetView.Fcm` has no `tokenPrefix`**: a token is a capability and is never printed (the secrets
-    standard), and nothing needs part of it. `UnifiedPush` shows only the endpoint's host (and port, without any
-    userinfo). A target this version can't read shows as `None`.
-  - **`LocalPushGatewayStatus.Active`** has `lastFailure: PushGatewayFailure?` and `lastFailureAt: Instant?`
-    in place of `lastError`. It comes from this device's committed entry plus the router's gateway stats.
-  - `registerFcmTarget` and `registerUnifiedPushTarget` validate the target first (`IllegalArgumentException`, like
-    the wire types). They refuse `OnboardingActive`, or `NotReady` while this device is provisional. The gateway
-    is then checked: a device that isn't active is `TargetNotFound`, and one that offers no gateway of that kind
-    (no FCM project, or no VAPID key for a UnifiedPush target that names a gateway) is `TargetNotEligible`. The
-    `GlobalEventRefusal` KDoc says so. A target equal to the committed one publishes nothing; `clearPushTarget`
-    with no target publishes nothing either.
-  - The three gateway methods refuse `NotOnboarded` (`OnboardingActive` for `disableGateway`) while onboarding,
-    then hand over to the setup below.
-- **Gateway setup** (`orchestrator/push/`, internal): `PushGatewaySetup` and `DefaultPushGatewaySetup` do the
-  keyring and chain work, so the headless node uses it without a runtime. It reaches the keyring through
-  `crypto.store.KeyStore` and the key formats through the `PushGatewayKeys` port (`wiring/DefaultPushGatewayKeys`
-  over `FcmServiceAccount` and `VapidKeyPair`). Each operation runs under one lock.
-    - `configureFcm` takes a validated `FcmClientConfig` and refuses, before touching anything: `NotOnboarded`, then
-    `InvalidServiceAccountJson`, then `ProjectIdMismatch`, then `KeyringUnavailable`. It keeps a stored VAPID key
-    that still decodes and makes a new one otherwise. It writes the changed slots, has the router reload its
-    credentials, and then publishes the entry if it differs.
-  - **The same identifiers with a new key file of the same project** replace the key without a chain event.
-    Configuring the same thing again writes and publishes nothing.
-  - **A refused publish rolls back**: the slots go back to what they held, the router reloads, and the refusal is
-    `PublishFailed(NotReady)`.
-  - `enableVapidOnly` publishes `PushGateway(fcm = null, …)` and then deletes the FCM key.
-  - `disable` publishes the list without the entry (only if there was one), then deletes both slots and reloads. A
-    delete that fails is logged.
-  - **Every publish keeps the device's other committed services** and changes only the push-gateway entry.
-    `PUSH_GATEWAY` is the only kind known today, so the test stands an `Unknown(2, …)` entry in for a future one.
-  - `reconcile` (at start, below) makes the committed entry match the keyring. The FCM project stays only if the
-    stored key file is of that project. The VAPID key published is the stored key's. With neither left, the entry is
-    withdrawn. It looks up with `lookupKey` and changes nothing while the keyring doesn't answer, so a locked keyring
-    never withdraws a working gateway.
-- **Router side.**
-  - `Router.pushGateway: LocalPushGateway` (`routing/router`) gives the setup `stats` and `reloadCredentials()`.
-    `reloadCredentials()` drops the credentials P4 cached, so the next wake reads the keyring again.
-  - `PushGatewayStats` moved from `routing/push/PushRoutingTypes.kt` (deleted) to `routing/router/PushGatewayTypes.kt`.
-    It records a `PushGatewayFailure` (`TOKEN_UNREGISTERED`, `AUTH_FAILED`, `QUOTA_EXCEEDED`, `REJECTED`,
-    `TRANSIENT_FAILURE`) and when it happened. `PushGatewayFailure` is public and reused by the GUI, like
-    `TransportProblemKind`.
-  - `DefaultPushGatewayCredentialsProvider` stays in wiring for the router.
-  - New log events: `PUSH_GATEWAY_CHANGED` and `PUSH_GATEWAY_SETUP_FAILED`.
-- **Headless bootstrap.**
-  - `PushGatewayBootstrap` (`orchestrator/push`) is built and started by `NodeGraph` in every node mode, after the
-    recovery responder and before the runtime. It waits until the global chain confirms this device: at once on an
-    established node, or when the fold commits the device's own `DeviceAdded` on a new one (subscribed before the
-    provisional check, so the commit can't slip between them). It then applies an import, if one is there, and
-    reconciles. Each step is `guarded`: a keyring or file error is logged as `PUSH_GATEWAY_SETUP_FAILED`, the next
-    step still runs, and nothing reaches the node scope (on Android an uncaught exception there ends the process).
-  - The import file is `push-gateway-import.toml` in the data directory, read by
-    `wiring/DefaultPushGatewayImportSource` (tomlkt; format below). An applied import is deleted with the key file
-    it names. **Deleting does not scrub the disk blocks**: kotlinx-io has no portable in-place overwrite, and on
-    flash or a journaling file system an overwrite wouldn't reach the old blocks anyway. An invalid or refused import
-    is logged as `PUSH_GATEWAY_SETUP_FAILED` and kept, so the operator can fix it and restart.
-  - `PushGatewayImport.Fcm.toString()` names only the project, never the key file's contents.
-  - **There is no headless launcher yet.** `NodeMode.HEADLESS_RELAY` (the plan's `RELAY`) is accepted by the JVM
-    `OrchestratorFactory`, but nothing in the repo starts a node in it; the desktop app starts `FULL_CLIENT`. The
-    bootstrap runs on the desktop app too, so the import file works there today.
-- **Tests.**
-  - `DefaultPushGatewaySetupTest` (25) covers each refusal (a mismatched `project_id` touches no slot) and the key
-    written before the publish. It also covers: the same config twice publishing once; a new key file replacing the
-    key without an event; rollback on a refused publish; keeping or replacing a stored VAPID key; keeping another
-    service on configure and disable; VAPID-only dropping the FCM key; disable withdrawing the entry and deleting
-    both slots; and each reconcile case.
-  - `DefaultPushServiceTest` (21) covers: idempotent FCM and UnifiedPush registration (one event); a new token
-    publishing; `TargetNotFound`/`TargetNotEligible`; onboarding and provisional refusals; clear as a no-op; the
-    target view hiding the token and showing the host; `gateways` at start and after a fold change; and
-    `localGatewayStatus` following the entry and the stats.
-  - `PushGatewayBootstrapTest` (9) covers each import kind applied and deleted, invalid and refused imports kept,
-    the wait for this device's own `DeviceAdded`, reconcile running, and an unreadable import logged with reconcile
-    still running.
-  - `DefaultPushGatewayImportSourceTest` (9, real files) and `DefaultPushGatewayKeysTest` (4) cover the wiring.
-  - Two `DefaultPushGatewayServiceTest` cases were added for the reload and the failure kinds.
-  - The shared doubles are `FakeGlobalEventProjector`, `FakePushGatewayKeys` and `PushSetupWorld`
-    (`orchestrator/push/PushSetupTestFixtures.kt`), and `RecordingLocalPushGateway` (testfixtures).
-- **Whitelists.** `PublicApiSurfaceTest` lists the `runtime.push` types and `routing.router.PushGatewayFailure`.
-  `GuiApiBoundaryTest` allows `PushGatewayFailure`, `FcmClientConfig`, `PushWakeUrgency`, `PushWakeMarker` and
-  `Base64Url`.
-
-#### Headless gateway setup (Raspberry Pi or any always-on node)
-
-Run by the operator of the node that becomes the network's gateway. The Firebase steps are needed only for FCM. A
-VAPID-only gateway (UnifiedPush through ntfy, Sunup and the like, no Google account) skips them.
-
-1. **Firebase project** (once per network): in the Firebase console create a project and add an Android app with
-   package `org.yapyap` (add `org.yapyap.debug` too if debug builds should get pushes). No `google-services.json`
-   is shipped: the app is initialized at run time from the four identifiers (P0).
-2. **The four public identifiers**, from the app's settings or its `google-services.json`: project ID
-   (`project_info.project_id`), application ID (`client[].client_info.mobilesdk_app_id`), API key
-   (`client[].api_key[].current_key`) and sender ID (`project_info.project_number`). These are public: they go on
-   the global chain.
-3. **Service-account key:** Project settings → Service accounts → Generate new private key. The JSON file is the
-   gateway's secret. It never leaves this node's keyring once imported, so copy it over a channel you trust (`scp`),
-   not through chat or e-mail.
-4. **Import file:** with the node stopped, write `push-gateway-import.toml` into the node's data directory, next to
-   the key file:
-
-   ```toml
-   gateway = "fcm"                  # or "vapid-only" (needs no other key), or "off"
-   projectId = "my-network-push"
-   applicationId = "1:1234567890:android:0123456789abcdef"
-   apiKey = "AIza..."
-   gcmSenderId = "1234567890"
-   serviceAccountFile = "my-network-push-firebase-adminsdk.json"   # absolute, or relative to the data directory
-   ```
-
-5. **Start the node.** Once the device is confirmed on the global chain, the log shows `PUSH_GATEWAY_CHANGED`
-   ("import applied and deleted"), and both files are gone. On a refusal it shows `PUSH_GATEWAY_SETUP_FAILED` with
-   the reason (`ProjectIdMismatch`, `InvalidServiceAccountJson`, `KeyringUnavailable`, …) and keeps the files: fix
-   them and restart. The deleted file's blocks are not scrubbed, so on a shared or untrusted disk use an encrypted
-   or tmpfs data directory.
-6. **Replacing the key** (rotation): write the same identifiers with the new key file and restart. The key is
-   replaced in the keyring without a chain event. Revoke the old key in the Firebase console afterwards.
-7. **Turning it off:** a file with only `gateway = "off"` withdraws the entry and deletes both keyring slots at the
-   next start. Phones that named this gateway fall back as P6 describes.
-
-Caveats:
-- On Linux the keyring is the Secret Service (java-keyring over D-Bus). A headless Pi has one only with a keyring
-  daemon running and unlocked in the node's session; the setup has not been tried on a Pi yet.
-- While the keyring doesn't answer, an `fcm` or `vapid-only` import is refused as `KeyringUnavailable` and kept, and
-  reconcile leaves the committed entry as it is. `off` still withdraws the entry. A slot it can't delete is logged
-  (`PUSH_GATEWAY_SETUP_FAILED`) and stays in the keyring, unused, until the next `off`.
-- Until a headless launcher exists, the node is the desktop app (`FULL_CLIENT`). The import file goes in its data
-  directory, or, since P8, the desktop's Settings → Push gateway does the same.
-
-**Goal.** Expose push gateway management and mobile push target registration through `OrchestratorRuntime.push`, plus
-enable headless (`NodeMode.RELAY`) nodes to configure and advertise a push gateway without a GUI.
-
-**Depends on:** P4.
-
-**Read first:**
-- `.maister/docs/standards/frontend/gui-boundary.md`
-- `.maister/docs/standards/architecture/api-surface.md`
-- `.maister/docs/standards/architecture/composition-root.md`
-- `core/src/commonMain/kotlin/org/yapyap/orchestrator/runtime/OrchestratorRuntime.kt`
-- `core/src/jvmTest/kotlin/org/yapyap/PublicApiSurfaceTest.kt`
-- `composeApp/src/jvmTest/kotlin/org/yapyap/GuiApiBoundaryTest.kt`
-- `core/src/jvmMain/kotlin/org/yapyap/wiring/OrchestratorFactory.jvm.kt`
-
-**Work:**
-1. **Public runtime API (`core/src/commonMain/kotlin/org/yapyap/orchestrator/runtime/push/`):**
-   - `PushTypes.kt`:
-       -
-       `PushGatewayView(deviceId: PeerId, ownerAccountId: AccountId, ownerDisplayName: String, fcm: FcmClientConfig?, hasVapid: Boolean, vapidPublicKeyBase64Url: String?, online: Boolean)`
-     - `LocalPushTargetView` (sealed: `None`, `Fcm(gatewayDeviceId, tokenPrefix)`, `UnifiedPush(endpointHost, gatewayDeviceId)`)
-     - `LocalPushGatewayStatus` (sealed: `Disabled`, `Active(fcmProjectId: String?, hasVapid: Boolean, wakesForwarded: Long, lastError: PushGatewayErrorKind?)`)
-       - `PushGatewayConfigRefusal` (sealed: `NotOnboarded`, `InvalidServiceAccountJson`, `ProjectIdMismatch`,
-         `KeyringUnavailable`, `PublishFailed(GlobalEventRefusal)`)
-   - `PushService.kt` + `DefaultPushService.kt`:
-     - `val gateways: StateFlow<List<PushGatewayView>>` (the push-gateway entries of `IdentityReader.getActiveDeviceServices()`, recomputed with `Presence` on `GlobalEventProjector.stateChanges`)
-     - `val localTarget: StateFlow<LocalPushTargetView>`
-     - `val localGatewayStatus: StateFlow<LocalPushGatewayStatus>`
-     - `suspend fun registerFcmTarget(gatewayDeviceId: PeerId, token: String): Outcome<GlobalEventRefusal>` (idempotent no-op if committed target already matches!)
-     - `suspend fun registerUnifiedPushTarget(endpointUrl: String, p256dhPublicKey: ByteArray, authSecret: ByteArray, gatewayDeviceId: PeerId?): Outcome<GlobalEventRefusal>` (idempotent!)
-     - `suspend fun clearPushTarget(): Outcome<GlobalEventRefusal>`
-     -
-     `suspend fun configureFcmGateway(config: FcmClientConfig, serviceAccountJson: String): Outcome<PushGatewayConfigRefusal>` —
-     validates the key JSON & `project_id` match, writes `KeySlot.PushGatewayFcmServiceAccount`, ensures
-     `KeySlot.PushGatewayVapidPrivate` exists, publishes the device's services with its `PushGateway` entry set,
-     refreshes gateway credentials.
-     - `suspend fun enableVapidOnlyGateway(): Outcome<PushGatewayConfigRefusal>` — generates/loads `KeySlot.PushGatewayVapidPrivate`, publishes the device's services with `PushGateway(fcm = null, vapidPublicKey = ...)`.
-     - `suspend fun disableGateway(): Outcome<GlobalEventRefusal>` — publishes the device's services without its `PushGateway` entry (an empty list when it offered nothing else), removes both gateway keyring slots.
-     - Each of the three publishes the device's whole list, because the latest `SetDeviceServices` replaces it. The
-       list is built from the device's own committed services with only the push-gateway entry changed, so a gateway
-       change never drops another service the device offers.
-   - Add `public val push: PushService` to `OrchestratorRuntime` and wire `DefaultPushService` in `DefaultOrchestratorRuntime`.
-   - Update `PublicApiSurfaceTest` whitelist (and `GuiApiBoundaryTest` only if any shared vocabulary outside `orchestrator.runtime.*` is needed).
-2. **Headless relay support (`NodeMode.RELAY`):**
-   - `NodeMode.RELAY` has `runtime == null`. Add a small `PushGatewayBootstrap` component in `NodeGraph` (runs in all
-     modes) that checks on boot: if a one-time import config (e.g., `push-gateway-import.toml` / CLI flag passed to
-     headless launcher) is present, imports the service-account JSON into the keyring, securely deletes the plaintext
-     import file, and ensures the device's committed push-gateway entry matches local keyring credentials on startup. Document the
-     exact headless Raspberry Pi setup flow.
-
-**Tests & verification:**
-- `DefaultPushServiceTest`: idempotent re-registration does not append duplicate global events; mismatched `project_id`
-  refused cleanly without touching keyring; disable clears keyring + publishes the list without the gateway entry; a
-  gateway publish keeps the device's other committed services; `gateways` flow updates on fold changes.
-- Run `./gradlew -PenableAndroid=true check :core:testAndroidHostTest :composeApp:testAndroidHostTest`.
-
-**Exit criteria:** Full runtime API + headless bootstrap green; `PublicApiSurfaceTest` and `GuiApiBoundaryTest` green.
-
----
-
-### Phase P6 — Android `play`/`foss` flavors, cold-start FCM init & UnifiedPush receiver
-
-**Status: done 2026-12-20**, except wake delivery on a device, which is the owner's (last item). What landed, and
-where it differs from the plan below:
-
-- **Flavors** (`androidApp/build.gradle.kts`). Dimension `distribution`, flavors `play` and `foss`, same package
-  (the debug build stays `org.yapyap.debug`). `dependenciesInfo` is still off.
-  - **play only:** `firebase-messaging` 26.0.3, with `play-services-tasks` 18.4.1 and `play-services-basement` 18.9.0
-    declared beside it. Firebase's POM declares those two runtime-only, and `PlayFcmBridge` compiles against `Task`
-    and `GoogleApiAvailabilityLight`. There is no Google Services plugin.
-  - **Both flavors:** `org.unifiedpush.android:connector` 3.3.6 goes in `composeApp`'s androidMain, not in
-    `androidApp`: the service and the manager that use it are flavor-free and live there.
-  - **`:androidApp:checkFossDependencies`** walks the resolved graph of `fossReleaseRuntimeClasspath`. It fails on a
-    `com.google.firebase`, `com.google.android.gms` or `com.google.android.datatransport` module. It is wired into
-    `check` and run by both workflows. Pointed at the play classpath it fails, listing them. It walks the graph, not
-    the artifacts: `composeApp`'s AGP artifact variants are ambiguous without an artifact type.
-  - **Workflows.** `android-release.yml` runs the check, builds both flavors and names each APK
-    `YapYap-<version>-<flavor>-<abi>.apk` (AGP's output is now `apk/<flavor>/release/androidApp-<flavor>-<abi>-release.apk`),
-    with checksums beside them. `android.yml` builds both debug APKs and runs the check.
-- **The flavor bridge is two narrow interfaces, not one** (`composeApp/src/androidMain`):
-  - `FcmBridge` (`isAvailable`, `initialize`, `token`, `deleteToken`) is the only per-flavor part. `YapYapApplication`
-    is now abstract with `createFcmBridge(): FcmBridge?`. Each flavor's `FlavorApplication` (the manifest's
-    `android:name`) returns `PlayFcmBridge` or null. **`initialize` takes the four identifiers as strings**:
-    `:androidApp` sees no core type (it depends on `:composeApp` only, and `:composeApp` uses the core as
-    `implementation`).
-  - `UnifiedPushBridge` (`distributors`, `defaultDistributor`, `register(distributor, vapidPublicKey)`, `unregister`)
-    is `ConnectorUnifiedPushBridge` in both flavors. It uses `saveDistributor` and then `register`, and the
-    connector's `resolveDefaultDistributor` only when it is `Found`.
-  - Saving the four identifiers, the token and the distributor list are done by the manager, not the bridge (below).
-- **`play`** (`androidApp/src/play`): the manifest removes `FirebaseInitProvider` and declares
-  `YapFirebaseMessagingService`. In the release manifest it comes before Firebase's own service, which has priority
-  -500. `onMessageReceived` logs the delivered and original priority and hands the urgency to the hook.
-  `onNewToken` tells the manager to read the token again; the token is never logged.
-  - **Not stored while the node is stopped:** the next Running pass asks Firebase for the token, so a refresh that
-    came while stopped is published then.
-  - **Registration tokens are deprecated.** firebase-messaging 25.1.0 (June 2026) deprecated `getToken`,
-    `deleteToken` and `onNewToken` for Firebase installation IDs. The new flow is `register()`, `onRegistered(fid)`
-    and `unregister()`, and it needs `<meta-data android:name="firebase_messaging_installation_id_enabled"
-    android:value="true"/>`. The flag makes the token calls throw. The HTTP v1 send then goes to `message.fid`, and
-    `message.fid` refuses tokens. P3's `FcmClient` sends `message.token`, which Google calls deprecated and "will be
-    removed in the future", with no date. So the shell keeps the token flow that P0 tested, with
-    `@Suppress("DEPRECATION")` and the reason in `PlayFcmBridge`'s KDoc.
-  - **Moving to IDs is one change across the gateway's sender and this bridge**, and it needs a check on a phone
-    that a runtime-initialized default app registers an ID. That is an open item for P9 or after (see the end of
-    this list).
-- **UnifiedPush:** `YapUnifiedPushService` (a connector `PushService`, declared in the main manifest).
-  - `onNewEndpoint` decodes the keys and hands the endpoint to the manager; keys that don't decode count as
-    `INTERNAL_ERROR`.
-  - `onMessage` takes only a message the connector decrypted. A plain POST to the endpoint is logged and dropped,
-    since anyone who has seen the endpoint can send one.
-  - `onRegistrationFailed` hands the connector's `FailedReason` straight to the manager.
-  - **`onUnregistered` does not clear the target itself.** The manager drops the registration and reconciles, which
-    clears the target when no other distributor is left. A distributor still installed is remembered as declined
-    (`declinedDistributor`), because the user unregistered on its screens. One that was uninstalled can be chosen
-    again.
-- **`AndroidPushManager`** (`composeApp/src/androidMain`), built and started by `YapYapApplication`.
-  - It reconciles while a node is `Running`, on each change of `push.gateways`, of the prefs, or of what FCM or the
-    distributor reported, one pass at a time on the latest. Its `status` is a closed `AndroidPushStatus` for P8,
-    including `RestartRequired`, `WaitingForDistributor`, `DistributorRefused` and `PublishRefused`. Nothing shows it
-    yet.
-  - **FCM gateway order:** the preferred one, then the one the committed target names, then one of the Firebase
-    project this process already runs, then the first. A withdrawn gateway falls to the next.
-  - **A project other than the process's** is saved and reported as `RestartRequired(gateway)`, and the target stays
-    as it was. The manager doesn't end the process itself: restarting it is P7's process management, and telling the
-    user is P8.
-  - **UnifiedPush distributor order:** the picked one, then the registered one, then the system default. None
-    installed, or several with none picked, is `Unavailable(NO_DISTRIBUTOR)`. Its wakes go through the preferred
-    gateway when that one has a VAPID key.
-  - **`VAPID_REQUIRED`** retries once through the first gateway with a key, or waits for one.
-  - **A registration is sent again** only when what is asked changes, or once per run while unanswered. Some
-    distributors may give a new endpoint, and so a new chain event, for each registration.
-  - **Auto** takes FCM when the bridge is there, Play services are available and a gateway offers FCM. Otherwise it
-    takes UnifiedPush. A switch to FCM unregisters the distributor only once a token was issued.
-  - **What is not used is withdrawn:** the token deleted, the distributor unregistered, the target cleared.
-  - **foss never reaches Firebase.** Its bridge is null, so a saved FCM project is dropped and an FCM choice is
-    `Unavailable(NO_PLAY_SERVICES)`.
-  - **Cold start:** `initOnColdStart()` in `onCreate` initializes `[DEFAULT]` from the saved project, before an FCM
-    delivery can arrive.
-  - **Storage:** the saved project and the UnifiedPush registration are one file,
-    `noBackupFilesDir/push-registration.json`, written to a temporary file and moved into place. It is not the plan's
-    `push-fcm-config.json`. A missing or unreadable file reads as no registration. It holds no token, and the
-    endpoint's keys and URL never reach `toString` or the log.
-- **Prefs come in P6, not P7:** the manager reads them. `UiPreferences.push` is `PushPrefs(provider =
-  PushProviderChoice.AUTO, preferredGatewayId, unifiedPushDistributor)`. Old files decode with the defaults
-  (`ignoreUnknownKeys` and defaults, as `init_oldFileWithStringThemeAndRemovedFields_decodes` covers). No screen sets
-  them yet (P8).
-- **The hook** is `BackgroundRunner.onPushWake(source, urgency)`, not `app.onPushWake`. It only logs
-  (`YapYapPush`: "Push wake through FCM for a CALL"); P7 starts the node from it. The urgency comes from the wake
-  marker parsed once in core (`PushWakeMarker.urgencyOf`, FCM data or WebPush JSON body); an unknown or missing code
-  is explicitly treated as a message wake by the shell. `NodeService`'s
-  special-use description still says no push server wakes it; P7 changes that along with the service.
-- **R8 and the APKs.** `assemblePlayRelease` and `assembleFossRelease` build; on this phone host that took 46 minutes.
-  - **The foss dex has no `com.google.firebase`, `com.google.android.gms` or `com.google.android.datatransport`
-    class**, and its manifest has no Google component or permission. The play dex keeps by name every registrar and
-    backend Firebase finds through meta-data, plus `YapFirebaseMessagingService`, `YapUnifiedPushService` and
-    `FlavorApplication`. Neither manifest has `FirebaseInitProvider`.
-  - **No new keep rule:** Firebase's consumer rules, AAPT's manifest rules and the default Parcelable rule cover the
-    rest, and the connector calls Tink's WebPush primitives directly, without keysets or protobuf.
-    `proguard-rules.pro`'s header says so.
-- **Tests** (`composeApp/src/androidHostTest`, hand-written doubles in `AndroidPushTestFixtures.kt`).
-  - `AndroidPushManagerTest` (23) covers:
-    - FCM: publish and save the project; a new token published while the same one publishes nothing; the gateway
-      order and the fallbacks when one is withdrawn; another project asking for a restart; cold start; the token
-      failure that keeps UnifiedPush.
-    - UnifiedPush: no Play services; foss refusing FCM; `VAPID_REQUIRED` once and waiting for a gateway; a VAPID
-      gateway withdrawn; the two unregister cases; several distributors; the once-per-run resend; and the endpoint
-      published.
-    - Choices: Off and UnifiedPush withdrawing FCM, and a refused publish.
-  - `PushWakeUrgencyTest` (4) and `PushRegistrationFileTest` (3, real files) cover the marker and the file.
-- **Not done here; the owner's** (ground rule: real-phone runs and Firebase credentials):
-  - **Wake delivery on a device.** Both services are in both release manifests and their parsing is tested, but no
-    FCM or UnifiedPush wake was delivered on a phone in P6. Neither was a release APK's cold-start registration.
-    No emulator runs on this host, and the phone here is the owner's.
-  - **A UnifiedPush check on the debug build:**
-    1. Install `ntfy` and `installPlayDebug` or `installFossDebug`. Auto picks ntfy as the only distributor.
-    2. Wait for the endpoint's host under Settings → Notifications (shown since P8), or for the `SetPushTarget`
-       event.
-    3. Close the link (the push mode, which since P7 is the only one that registers; node stopped).
-    4. Send a message to that account from the desktop.
-    5. `adb logcat -s YapYapPush` should show "Push wake through UnifiedPush for a MESSAGE" (since P7 followed by
-       how it was held, and the node boots; P7's Status has the whole walkthrough).
-  - **The FCM check** needs a gateway with the owner's Firebase project (P5's import file), then the same steps on
-    the play build.
-  - **Open item: installation IDs** instead of registration tokens (above). This is a protocol-side change
-    (`FcmClient` to `message.fid`) plus the bridge and the manifest flag. Decide before P9's real-phone run;
-    recommended there, once a runtime-initialized app is seen registering an ID.
-- **Standards** (owner decision, 2026-12-20): `global/release-build.md` gains "The foss flavor carries no Google
-  services" (the `checkFossDependencies` gate), and `frontend/gui-boundary.md` gains "An interface `:androidApp`
-  implements takes plain values".
-
-**Goal.** Wire Android push reception for both flavors: `play` (runtime-initialized FCM + UnifiedPush) and `foss`
-(UnifiedPush only, zero Play Services), without violating `GuiApiBoundaryTest` or R8 release builds.
-
-**Depends on:** P0, P5.
-
-**Read first:**
-- `.maister/docs/standards/frontend/gui-boundary.md`
-- `.maister/docs/standards/global/release-build.md`
-- `androidApp/build.gradle.kts`
-- `androidApp/src/main/AndroidManifest.xml`
-- `androidApp/proguard-rules.pro`
-- `.github/workflows/android-release.yml`
-- `composeApp/src/androidMain/kotlin/org/yapyap/YapYapApplication.kt`
-
-**Work:**
-1. **Product flavors (`androidApp/build.gradle.kts`):**
-   - Add `flavorDimensions += "distribution"` with `create("play")` and `create("foss")`.
-   - Add `firebase-messaging` (pinned in `gradle/libs.versions.toml`, no Google Services Gradle plugin!) to
-     `playImplementation` ONLY.
-   - Add `org.unifiedpush.android:connector:3.3.6` (pinned in `gradle/libs.versions.toml`) to `implementation` (shared
-     by both `play` and `foss` — 100% FOSS!).
-   - Keep `dependenciesInfo { includeInApk = false; includeInBundle = false }`.
-   - Update `.github/workflows/android-release.yml` (and `.github/workflows/android.yml`) to build and verify both
-     `play` and `foss` release APKs (`YapYap-<ver>-play-<abi>.apk` and `YapYap-<ver>-foss-<abi>.apk` + checksums).
-2. **Flavor bridge interface (`composeApp/src/androidMain/kotlin/org/yapyap/PushTransportBridge.kt`):**
-   - Since `:composeApp` is a KMP library with no flavors, define a narrow interface `AndroidPushBridge` implemented by
-     `androidApp/src/play/` (`PlayPushBridge`) and `androidApp/src/foss/` (`FossPushBridge`), supplied by `MainActivity`/
-     manifest or `Application` subclass in `:androidApp` (`PlayYapYapApplication` / `FossYapYapApplication`, or
-     service-free flavor provider class in the same package `org.yapyap.createAndroidPushBridge(context)` compiled per
-     flavor!).
-   - Interface capabilities:
-     - `val supportsFcm: Boolean`
-     - `fun initCachedFcmOnColdStart(context: Context)` (called synchronously in `YapYapApplication.onCreate()`)
-     - `suspend fun registerFcm(config: FcmClientConfig): Result<String>` (caches 4 public fields in
-       `push-fcm-config.json`, initializes `[DEFAULT]` `FirebaseApp` if this process has none, fetches token; a
-       different project than the one initialized needs a process restart, since re-initializing a project already
-       used in the process fails on Firebase's heartbeat DataStore — P0)
-     - `suspend fun unregisterFcm()` (deletes token & cached config)
-     - UnifiedPush distributor listing (`availableDistributors(): List<PushDistributorInfo>`), `registerUnifiedPush(distributor, vapidPublicKey)`, `unregisterUnifiedPush()`.
-3. **`play` flavor (`androidApp/src/play/`):**
-   - `AndroidManifest.xml`: remove `com.google.firebase.provider.FirebaseInitProvider` (`tools:node="remove"`); declare
-     `YapFirebaseMessagingService` with `com.google.firebase.MESSAGING_EVENT` intent filter (`android:exported="false"`).
-   - `YapFirebaseMessagingService`:
-     - `onMessageReceived(message)`: parse urgency (`"m"` / `"c"`), log `priority` vs `originalPriority` (to spot FCM
-       deprioritization), call `app.onPushWake(PushWakeSource.FCM, urgency)`.
-     - `onNewToken(token)`: forward new token to `AndroidPushManager` to republish `registerFcmTarget(...)` when node is
-       running (or persist pending token to publish on next boot).
-4. **UnifiedPush (`composeApp/src/androidMain/` or `androidApp/src/main/`):**
-   - `YapUnifiedPushService : PushService()` declared in main manifest (`exported="false"`, action
-     `org.unifiedpush.android.connector.PUSH_EVENT`; connector 3.3.6 deprecates `MessagingReceiver`, and its own
-     exported receiver forwards to this service — P0):
-     - `onNewEndpoint(endpoint, instance)`: extract `endpoint.url`, `pubKeySet.pubKey`, `pubKeySet.auth` and
-       store/publish `registerUnifiedPushTarget(...)`.
-     - `onRegistrationFailed(reason, instance)`: if `reason == FailedReason.VAPID_REQUIRED` (not seen from ntfy or
-       Sunup in P0; kept for other distributors), check for an advertised network gateway whose `vapidPublicKey` is
-       set (P5 dropped `hasVapid`) and retry registration once with that gateway's `vapidPublicKey`; otherwise surface error state to settings UI.
-     - `onUnregistered(instance)`: clear local UnifiedPush registration and call `clearPushTarget()`.
-     - `onMessage(message, instance)`: the connector has already decrypted RFC 8291 (`message.decrypted`); parse the
-       wake marker and call `app.onPushWake(PushWakeSource.UNIFIED_PUSH, urgency)`.
-5. **`AndroidPushManager` (controller in `composeApp/src/androidMain/`):**
-   - Collects `OrchestratorRuntime.push.gateways` + saved Android push prefs (`PushProviderChoice`: `AUTO`, `FCM`,
-     `UNIFIED_PUSH`, `OFF`, preferred `gatewayDeviceId`, preferred UnifiedPush distributor).
-   - Automatically reconciles registration when the node reaches `Running`, when the chosen gateway drops its
-     push-gateway entry (switches to next available gateway or surfaces warning), or when a pending `onNewToken` arrived
-     while stopped.
-6. **R8 release build check (`androidApp/proguard-rules.pro`):**
-   - Build both `:androidApp:assemblePlayRelease` and `:androidApp:assembleFossRelease`.
-   - Test cold-start FCM + UnifiedPush registration on release APKs; add commented keep rules ONLY for anything
-     actually loaded by name and uncovered by library consumer rules.
-
-**Tests & verification:**
-- Unit tests for `AndroidPushManager` reconciliation logic (gateway switch, withdrawal, `VAPID_REQUIRED` retry,
-  idempotent token publish, `foss` build never calls FCM).
-- Build and verify both `:androidApp:assemblePlayDebug`, `:androidApp:assembleFossDebug`,
-  `:androidApp:assemblePlayRelease`, `:androidApp:assembleFossRelease`.
-- Run `./gradlew -PenableAndroid=true check :core:testAndroidHostTest :composeApp:testAndroidHostTest`.
-
-**Exit criteria:** Both `play` and `foss` release APKs build cleanly with zero Play Services classes in `foss`
-(verified via `apkanalyzer` / dex inspect), and both FCM and UnifiedPush receivers deliver wakes to a stubbed hook.
-
----
-
-### Phase P7 — Android process management (`BackgroundMode.PUSH` & wake hold)
-
-**Status: done 2026-12-20**, except the device walkthrough, which is the owner's (last item). What landed, and where
-it differs from the plan below:
-
-- **`BackgroundMode.PUSH`** (`"push"`) is the default of `NotificationPrefs.background`, so a new install (no
-  `ui-prefs.json`) takes it.
-  - **A saved file keeps its mode** (Settled Decision 8). The preferences encode their defaults, so every file
-    written since the mode came (mobile Phase 4) holds one. An install that never changed it stays always on;
-    moving those installs to push too would be the owner's call (`plan.md`, still open).
-  - **"Periodic until configured" needs no switch.** The push mode is the periodic mode plus wakes, so until a
-    gateway or a distributor is there to register with, it simply syncs periodically, and it registers as soon as
-    one is.
-  - The Notifications pane offers Push, Periodic and Always on, with a description of each. The push method,
-    gateway and distributor controls are P8's.
-  - `PushPrefs` came in P6, since the manager reads it.
-- **Only the push mode registers for push.** `UiPreferences.activePush()` is the user's `push` in the push mode
-  and the same with `provider = OFF` in the others, and `AndroidPushManager` reads that. Leaving the push mode
-  withdraws the target the next time the node runs. A wake from a registration not yet withdrawn opens a window in
-  the periodic mode as in the push mode; in the always-on mode it only starts `NodeService`.
-- **`BackgroundRunner` is host-tested now**, through two ports: `BackgroundNode` (`SessionBackgroundNode` over
-  `YapSession`) and `BackgroundPlatform` (`AndroidBackgroundPlatform`: `NodeService`, WorkManager, the process).
-  The periodic logic is the same, and the push mode runs it: no resident service, the activity's resume boots the
-  node, it lingers 1 minute after the app leaves the screen, and a call runs `NodeService` until it ends.
-  - **The fallback sync keeps the periodic mode's cadence**, a 15-minute request. The plan's "slow fallback (e.g.
-    30–60 min)" was not adopted, since nothing measured says what a longer one saves or costs. P9's battery
-    numbers decide it (owner).
-- **The wake window** (`BackgroundRunner.onPushWake()`):
-  - **Ignored** while the app is on screen with its node running.
-  - **It lasts `SYNC_WINDOW` (3 minutes), the periodic run's window**, not a window of seconds. P0's 4.9–6.4 s to
-    the waiting message and 16 s self-dial were emulator numbers with Tor's state cached; P9 decides whether real
-    phones let it be shorter. A wake while a window is open moves its end to a full window from that wake: one boot
-    and one service start for a burst.
-  - **Both sources try `NodeService` first:** the high-priority FCM exemption, or a distributor's raise to the
-    foreground. When Android refuses it (`NodeService.start` now returns false), an expedited `PushWakeWorker`
-    holds the window: unique work `wake`, `APPEND_OR_REPLACE`, `NetworkType.CONNECTED`, and
-    `RUN_AS_NON_EXPEDITED_WORK_REQUEST` out of quota. This differs from the plan, where FCM had no fallback: an FCM
-    message that FCM delivers at normal priority brings no exemption.
-  - **The worker is idempotent:** a run holds at least a full window from its own start, so a run that waited for a
-    network, was stopped, or comes again after the process died still syncs.
-  - **The window's end is decided under a lock together with the wakes**, so a wake either moves the end or opens
-    the next window; it is never lost between the two.
-  - **A ringing call holds the node:** every hold (sync, linger, wake) waits for a call ringing here to stop
-    (`AndroidCallSink.ringing`, bounded by the core's 45 s `callRingWindow`). The periodic mode gains this too. An
-    active call keeps the node and the service as before, and the node lingers when it ends off screen.
-  - **Not done: extending the window while messages arrive.** The dispatcher sends no wake to a device with an open
-    link, so messages over the window's link don't extend it. A conversation that goes on past the window costs
-    another wake and boot. P9 shows whether that matters.
-  - **The urgency changes nothing.** A call's wake is held by its ringing. P6's `PushWakeSource` went, since
-    nothing branched on it. Each service logs the wake and its `PushWakeHandling` (`IGNORED`, `EXTENDED`,
-    `SERVICE`, `WORKER`, `ALWAYS_ON`): `Push wake through FCM for a MESSAGE: SERVICE; delivered at high priority,
-    sent at high` (tag `YapYapPush`).
-- **`NodeService`**:
-  - A start runs only while `BackgroundRunner.serviceWanted()` says so: always on, a call, or a wake window.
-  - It returns `START_STICKY` only in the always-on mode, and `START_NOT_STICKY` otherwise.
-  - A wake window's notification reads "Getting new messages" and "Woken by a push, for a few minutes".
-  - The special-use subtype in the manifest now describes push wakes.
-- **`BootReceiver`** starts the service in the always-on mode only, as before; the push mode joins the periodic one.
-- **A restart for another Firebase project** (left to P7 by P6). `AndroidPushManager.restartPending` is true while
-  the saved project is another than the one this process initialized. Unlike `RestartRequired`, it outlives the
-  node.
-  - When a hold ends with the node stopped, nothing wanting the service and a restart pending, the runner ends the
-    process. `AndroidBackgroundPlatform.endProcess` doesn't while an activity is visible (importance foreground or
-    visible). It flushes the preferences first.
-  - The next start initializes the saved project and publishes the new target. That start may be WorkManager
-    running the interrupted job again, a periodic run, a wake through the old target (still published until then),
-    or the user.
-- **The battery exemption** is still asked only in the always-on mode (`MainActivity`). P8 may offer it in the
-  UnifiedPush settings.
-- **No new keep rule.** WorkManager's consumer rules keep a worker it reaches by name (`-keepnames` on every
-  `ListenableWorker`, its constructors kept), and `PushWakeWorker` is referenced from its request.
-- **Tests** (`composeApp/src/androidHostTest`, virtual time through `testScheduler.timeSource`, hand-written doubles
-  in `BackgroundTestFixtures.kt`: `FakeOrchestrator`, `FakeBackgroundNode`, `RecordingBackgroundPlatform`):
-  - `BackgroundRunnerTest` (15) covers:
-    - The window: it opens and ends, boots the node and starts the service, and stops both. A coalesced wake moves
-      the end with one boot. A wake after the end opens a new window. A wake on screen is ignored.
-    - Holds: a call at the window's end keeps the node and the service, then lingers; a ringing call holds until it
-      stops.
-    - Fallback: a refused service gets the worker, and a second wake only extends.
-    - The worker rerun in a new process holds a whole window.
-    - Always on: a wake only starts the service.
-    - Restart: the process ends at the window's end when a restart is pending, not otherwise, and not with the app
-      back on screen.
-    - Periodic linger, and the switch to always on.
-  - `AndroidPushManagerTest` +2 (`restartPending`).
-  - `UiPreferencesControllerTest` +2 (a new install takes push; a saved mode is kept) and `UiPreferencesTest` (2,
-    `activePush`).
-- **The gate** (`check :core:testAndroidHostTest :composeApp:testAndroidHostTest`, with both debug APKs and
-  `lintPlayDebug`):
-  - `composeApp` Android host tests pass, 635 of 635. The core is unchanged: 2384 Android host and 2966 JVM tests,
-    all passing. `GuiApiBoundaryTest` passes.
-  - `checkFossDependencies`, `checkComposeStringValues` and lint of both flavors pass. Lint shows the same warnings
-    as before the flavors, none in a file P7 changed beyond a comment.
-  - Only the two known host-only failures remain, as in P6: `:core:verifyCommonMainYapYapDatabaseMigration` (the
-    SQLite native) and 85 `composeApp` jvmTest failures in the same 14 GUI classes, all `HeadlessException`.
-  - `assemblePlayRelease` and `assembleFossRelease` build (40 minutes on this phone host). R8 keeps
-    `org.yapyap.PushWakeWorker` by name with its `(Context, WorkerParameters)` constructor in both, as it keeps
-    `SyncWorker`. The foss dex still has no `com.google.firebase`, `com.google.android.gms` or
-    `com.google.android.datatransport` class.
-- **Not done here; the owner's** (no emulator runs on this host, and the phone is the owner's):
-  - **The walkthrough on a device**, debug build, push mode, a desktop peer in the same network:
-    1. `am kill org.yapyap.debug` with the app off screen. That ends the process without the stopped state, unlike
-       a force stop, which drops wakes (P0).
-    2. Send a message from the desktop.
-    3. `adb logcat -s YapYapPush` shows the wake and `SERVICE`, or `WORKER` (UnifiedPush on API 31 in P0).
-    4. The message notifies.
-    5. About 3 minutes later `adb shell dumpsys activity services org.yapyap.debug` lists no `NodeService`.
-    6. Run it with FCM on the play build (a gateway with the owner's Firebase project) and with ntfy on the foss
-       build.
-    7. Optionally ring a call from the desktop: it rings, and the node stays up until it stops ringing.
-  - **Owner choices:** the fallback cadence in the push mode (kept at 15 minutes), the wake window (kept at 3
-    minutes), and whether existing always-on installs move to push.
-
-**Goal.** Replace continuous background execution with push-driven wake holds, keeping periodic sync as fallback and
-`ALWAYS_ON` as opt-in.
-
-**Depends on:** P6.
-
-**Read first:**
-- `.maister/docs/standards/frontend/state.md`
-- `composeApp/src/commonMain/kotlin/org/yapyap/gui/prefs/UiPreferences.kt`
-- `composeApp/src/androidMain/kotlin/org/yapyap/BackgroundRunner.kt`
-- `composeApp/src/androidMain/kotlin/org/yapyap/NodeService.kt`
-- `composeApp/src/androidMain/kotlin/org/yapyap/SyncWorker.kt`
-- `composeApp/src/androidMain/kotlin/org/yapyap/BootReceiver.kt`
-- `composeApp/src/androidMain/kotlin/org/yapyap/YapYapApplication.kt`
-
-**Work:**
-1. **`BackgroundMode` (`UiPreferences.kt`):**
-   - Add `BackgroundMode.PUSH` (`@SerialName("push")`).
-   - Add local Android push prefs slice (`PushPrefs`: `provider: PushProviderChoice`, `preferredGatewayId: String?`,
-     `unifiedPushDistributor: String?`).
-   - Migration: preserve any user's previously stored `BackgroundMode`; for fresh installs (no stored prefs file), default
-     to `PUSH` when a push transport is usable (or `PERIODIC` until configured — document exact UX transition cleanly).
-2. **`BackgroundRunner` push wake lifecycle:**
-   - Implement `BackgroundMode.PUSH` branch:
-     - Stops any resident `NodeService` (no continuous foreground service).
-     - Keeps slow fallback periodic `SyncWorker` scheduled (e.g., 30–60 min, network constraint) so a missed wake or
-       offline gateway still catches up.
-     - Activity resume boots node; leaving screen lingers for `LINGER` (1 min) then stops node cleanly.
-     - Active call runs `NodeService` (with `microphone` type) until call ends, then lingers.
-   - Implement `onPushWake(source: PushWakeSource, urgency: PushWakeUrgency)`:
-     - Ignore if app is already on screen (`session.windowFocused.value`) and node is `Running`.
-     - If a wake window is already active, **extend** its deadline instead of spawning duplicate work.
-     - Acquire wake hold:
-       - **`PushWakeSource.FCM`:** start `NodeService` (`specialUse`, the P0 verdict; `shortService` is API 34+ only
-         and gains nothing) directly inside the FCM high-priority exemption; boot node; hold for the measured sync
-         window (P0: a waiting message ingested 4.9–6.4 s after the wake; extend while inbound messages/syncs arrive or
-         a call is ringing!); stop service & node deterministically when window ends and no call/activity holds it.
-       - **`PushWakeSource.UNIFIED_PUSH`:** **try** the same foreground wake hold (allowed on API 34+ when the
-         distributor binds the connector's `RaiseToForegroundService`, or when the app is battery-exempt); on
-         `ForegroundServiceStartNotAllowedException` enqueue an **expedited `OneTimeWorkRequest`** (`PushWakeWorker`,
-         `OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST`, **`NetworkType.CONNECTED` constraint** — without it the
-         work has no network in Doze; P0). The worker is idempotent, since WorkManager reruns an interrupted request.
-     - No placeholder "New message" notification in Stage 1; `MessageNotifier` per-room replace prevents duplicates;
-       `CallNotifier`/Telecom rings automatically once call presence arrives after sync.
-3. **`NodeService` & `BootReceiver`:**
-   - In `NodeService.onStartCommand`: return `START_NOT_STICKY` when running a `PUSH` wake hold or `PERIODIC` call; only
-     `ALWAYS_ON` uses `START_STICKY`.
-   - In `BootReceiver`: do **not** start `NodeService` in `PUSH` or `PERIODIC` mode (only `ALWAYS_ON`).
-
-**Tests & verification:**
-- Unit tests for `BackgroundRunner` wake hold state transitions (coalesced wakes extend window, wake ignored while
-  focused, active call prevents stop, node stops cleanly at window end, UnifiedPush falls back to the expedited worker
-  when the foreground-service start is refused).
-- Emulator walkthrough: kill process (`am kill org.yapyap.debug`), send FCM wake (on Google APIs image) and UnifiedPush wake
-  (on `foss` build with `ntfy`), verify node boots, syncs real message from loopback/Tor peer, posts notification, and
-  stops cleanly after the window with no lingering service.
-- Run `./gradlew -PenableAndroid=true check :core:testAndroidHostTest :composeApp:testAndroidHostTest`.
-
-**Exit criteria:** Process stays completely stopped when idle in `PUSH` mode; wakes reliably on both FCM and UnifiedPush,
-delivers message & call alerts, and shuts down cleanly afterwards.
-
----
-
-### Phase P8 — GUI settings (Gateway management + Mobile push controls)
-
-**Status: done 2026-12-20**, except seeing the screens, which is the owner's (last item). What landed, and where it
-differs from the plan below:
-
-- **Desktop: Settings → Network → Push gateway** (`PushGatewayPane` and `PushGatewayController`,
-  `gui/screens/settings`). It shows where `Capabilities.pushGateway` is set, the desktop. A phone's node runs only
-  now and then, so Android and iOS don't show it.
-  - **The status** is `runtime.push.localGatewayStatus`. A running gateway shows its Firebase project, whether VAPID
-    is on, the wakes forwarded since start, and the last failure with its time.
-  - **Off:** "Set up" under Firebase opens the setup form. "Turn on" under UnifiedPush only calls
-    `enableVapidOnlyGateway` at once.
-  - **Running:** "Change" opens the form with the identifiers this device publishes, read from its own `gateways`
-    entry. A VAPID-only gateway shows "Set up" instead. The key file is never read back, so a change asks for it
-    again; a new key of the same project replaces the key without a chain event (P5).
-  - **Confirmations:** "Remove Firebase" and "Turn off" each ask first (`ConfirmDialog`), since the phones using the
-    gateway lose a way to be woken.
-  - **The setup form** (`YapFormDialog`, so a `YapModal`) has:
-    - the four identifiers, and "Fill in from google-services.json", which takes its app for `org.yapyap`, else its
-      first;
-    - the service-account key, pasted into a masked one-line field or picked with "Choose file".
-  - **Checks before sending:** under the key, the form names the key's project, says it isn't a key file, or says it
-    belongs to another project. Save is enabled only with all four identifiers and a key of their project. A note says
-    the key stays in this device's keyring.
-  - **The core still checks everything (P5).** A refusal shows in the form, which stays open
-    (`RefusalText.pushGateway`); an edit clears it. The identifiers are trimmed; the key is sent as given.
-  - **The key is never printed:** `GatewayForm.toString` names only the project (the secrets standard).
-  - **Read-only:** while the chain hasn't confirmed this device, the pane's actions are hidden (`LocalReadOnly`), as
-    in the other panes.
-  - **`pickTextFile`** (a new `expect` in `gui/platform/LocalFiles`) is the desktop's one-file picker: the portal or
-    the AWT dialog, with a `.json` filter. It reads the whole file, up to `FirebaseFiles.MAX_FILE_BYTES` (64 KB, only
-    against a large file picked by mistake). Android and iOS throw, as they do for other file actions they lack;
-    neither shows the pane.
-- **Android: the push rows** (`PushWakeRows`) under Settings → Notifications → In the background, while that is
-  Push. It is an `expect` composable whose desktop and iOS actuals draw nothing, gated on
-  `Capabilities.pushNotifications`, now true on Android. The "Push notifications — Soon" row is gone.
-  - **Push wakes:** `AndroidPushManager.status` in words, with the gateway owner's name and the distributor's name
-    from the launcher. It says one of:
-    - woken through FCM by X's gateway, or through ntfy at the endpoint's host, such as `ntfy.sh` (and by X's
-      gateway), or waiting for ntfy;
-    - a restart needed to switch to another Firebase project;
-    - no FCM gateway, no Play services, or no UnifiedPush app (none installed, or none picked);
-    - a distributor's refusal (VAPID required, action required, network, internal);
-    - a refused publish (`RefusalText.globalText`), or a failure.
-  - **Push method** (Automatic, FCM, UnifiedPush) shows in the play build only. The foss build has only UnifiedPush,
-    so it shows no such row, unless an FCM choice saved by the play build (same package, same key) must be undone.
-  - **Push gateway:** "Automatic" and one radio row per gateway: the owner's avatar and name, the device's name, what
-    it offers, and "In use".
-    - With FCM in use the FCM gateways are listed. With UnifiedPush the VAPID ones are, and only when there is one,
-      since UnifiedPush needs no gateway.
-    - With FCM and no gateway, the empty state points to a desktop's Settings → Push gateway.
-    - A picked gateway that was withdrawn shows as Automatic: the manager falls back, and the pick is kept.
-  - **UnifiedPush app:** "Automatic" (the system's default, or the only one installed) and one row per installed
-    distributor. With none installed, it says to install one, such as ntfy.
-  - **Picking a distributor forgets its decline** (`AndroidPushManager.onDistributorPicked`). P6 never chose again a
-    distributor that had unregistered from its own screens, "until the user picks it", but a pick in the prefs
-    couldn't undo that.
-  - **The battery exemption** ("Start at once in the background", Allow) is offered while UnifiedPush may be in use
-    and the app has none. It opens Android's request, or Android's list where a phone has no request. `MainActivity`
-    still asks for it only in the always-on mode.
-  - **Coming back to the screen rereads** the installed distributors and the exemption, and the manager reconciles
-    again (`recheck`). Without that, a distributor installed after the guidance was registered with only at the next
-    node start or prefs change.
-  - **One pure function**, `PushWakeSettings.of` (androidMain), decides which method, gateways and distributors
-    show, so it is host-tested.
-- **Shared:** `YapRadioRow` (`gui/components`) is a choice row with a radio mark and a 48 dp touch target;
-  `AccountPickRow` is built on it now. The strings are in `strings_push.xml`, the refusals in `strings_copy.xml`.
-- **Where it differs from the plan:**
-  - The gateway picker has no online status (P5 dropped it). It shows the owner and "In use" instead.
-  - There is no Off choice under Push: the Periodic mode is that.
-  - The plan's "Enable Push Gateway (FCM + UnifiedPush VAPID)" is "Set up" under Firebase: setting up FCM makes the
-    VAPID key too (P5).
-- **Tests:**
-  - `PushGatewayControllerTest` (18, commonTest) covers:
-    - Nothing is sent for a malformed key, a key of another project, or a blank identifier.
-    - A complete form sends trimmed identifiers and closes.
-    - The core's `ProjectIdMismatch` stays in the open form, and an edit clears it.
-    - A throw keeps the form and reports the failure; a second call while one runs is ignored.
-    - Opening with the published identifiers leaves the key empty.
-    - Filling from a google-services.json, and an unreadable one.
-    - VAPID-only, and its refusal; Remove Firebase and Turn off after confirming, refused, and cancelled.
-    - `toString` leaves the key out.
-  - `FirebaseFilesTest` (6) covers the key check (a key, blank, seven malformed cases) and google-services.json (the
-    release app among several, only another app, four files that aren't one).
-  - `PushWakeSettingsTest` (13, androidHostTest) covers the methods per build, the lists per method and status, the
-    in-use and picked marks, a withdrawn gateway and an uninstalled distributor as Automatic, the battery advice, and
-    Off.
-  - `AndroidPushManagerTest` +2 (27): a declined distributor that is picked is registered with again, and a
-    distributor installed meanwhile is registered with on `recheck`.
-  - `RefusalTextTest` +1 (`pushGateway`). On this host it fails with the rest of its class, `HeadlessException` (no
-    display), as before P8.
-  - `FakePushService` moved to commonTest (`gui/screens/settings`) and gained the gateway calls, for the controller
-    and the manager alike.
-- **The gate:** `./gradlew -PenableAndroid=true check :core:testAndroidHostTest :composeApp:testAndroidHostTest`.
-  - Everything passes except this host's two known gaps:
-    - `:core:verifyCommonMainYapYapDatabaseMigration` (the SQLite native);
-    - `composeApp:jvmTest`, where 86 of 913 fail in the same 14 GUI classes as before, from AWT having no display:
-      the 85 of earlier phases and the new `RefusalTextTest` case.
-  - The governance gates pass: `GuiApiBoundaryTest`, `checkComposeStringValues`, `checkFossDependencies` and the
-    lint of both flavors. `PublicApiSurfaceTest` and `ArchitectureTest` pass, up to date, since P8 changes nothing
-    in `core`.
-  - `composeApp:testAndroidHostTest`: 674, none failing. `:androidApp:assembleDebug` builds.
-  - No release build: P8 adds no class loaded by name and no dependency.
-- **Not done here; the owner's** (no emulator or display runs on this host):
-  - **The desktop pane:** set a gateway up with a Firebase project, change its key, remove Firebase, turn it off,
-    and turn on VAPID-only.
-  - **The Android rows:** the play build with a gateway in the network, and the foss build with ntfy, including no
-    distributor and a refused one.
-
-**Goal.** Give desktop users a clean UI to run/advertise a Push Gateway, and mobile users clear controls for background
-mode, gateway selection, and UnifiedPush distributor selection.
-
-**Depends on:** P5, P7.
-
-**Read first:**
-- `.maister/docs/standards/frontend/components.md`
-- `.maister/docs/standards/frontend/responsive.md`
-- `.maister/docs/standards/frontend/resources.md`
-- `.maister/docs/standards/frontend/state.md`
-- `composeApp/src/commonMain/kotlin/org/yapyap/gui/screens/settings/SettingsModal.kt`
-
-**Work:**
-1. **Push Gateway settings (Desktop — and any `FULL_CLIENT` non-mobile node):**
-   - Under Settings → Network / Push Gateway (or Relay section):
-     - Status card (`Disabled` / `Active`, Firebase project ID if configured, VAPID enabled badge, wakes forwarded count,
-       last error).
-     - "Enable Push Gateway (FCM + UnifiedPush VAPID)" modal (`YapModal`): inputs for the 4 public Firebase client
-       fields (or parse directly from pasted `google-services.json`!) + file picker / paste field for the Firebase
-       service-account JSON (explicit UI note: *"Stored only in this device's OS keyring — never shared with the
-       network"*).
-     - "Enable VAPID-only Gateway (UnifiedPush / Sunup — no Google account)" one-click option.
-     - "Disable & remove keys" action with confirmation.
-2. **Mobile Push & Background settings (Android — `backgroundModeChoice()`):**
-   - Background mode selector: **Push (recommended)**, **Periodic sync**, **Always on** — with honest battery/latency
-     descriptions.
-   - When `PUSH` is selected:
-     - **Push method:** Auto / FCM (via network gateway; hidden in `foss` flavor) / UnifiedPush.
-     - **FCM Gateway picker:** lists `OrchestratorRuntime.push.gateways` (showing owner display name, auto-selected
-       badge; P5 dropped the online status, see its Status; clear empty state if no peer in the network is advertising a gateway yet).
-     - **UnifiedPush section (both `play` and `foss`):** lists detected distributors (`ntfy`, `Sunup`, `NextPush`,
-       `gCompat-UP`), registration status, clear guidance if no distributor is installed or if `Sunup` needs a
-       VAPID-enabled gateway, and battery-optimization shortcut for reliable cold-wake syncing.
-   - All interactive controls use `Modifier.yapTouchTarget()`, `YapModal`, and single-line Compose strings without `\'`,
-     `\"`, or `%%`.
-
-**Tests & verification:**
-- Controller unit tests for gateway setup validation (`ProjectIdMismatch`, malformed JSON) and mobile push settings state.
-- Run `./gradlew -PenableAndroid=true check :core:testAndroidHostTest :composeApp:testAndroidHostTest` (includes
-  `checkComposeStringValues` and `GuiApiBoundaryTest`).
-
-**Exit criteria:** Desktop can configure/advertise/disable a push gateway via GUI; Android `play` and `foss` builds show
-clean, accurate push controls; all checks green.
-
----
-
-### Phase P9 — Real-phone verification, Stage 2 decision & docs
-
-**Status: the docs are done (2026-12-21). The real-phone matrix and the Stage 2 decision are the owner's**, per the
-ground rule on real-phone runs and Firebase credentials (no emulator runs on this host, and the phone here is the
-owner's). What landed, and what is left:
-
-- **The docs match the code** (Work item 3):
-  - `docs/guide.md`: §6 says a push wake is a latency optimization on top of both paths and never a delivery path,
-    and that only user-visible content asks for one. §7 names the gateway's two keyring slots and what of them
-    reaches the chain, and says tokens and endpoints are never printed. §8 says no wake has reached a real phone yet.
-    §4's ownership table has listed `device_services` and `device_push_targets` since P1.
-  - `docs/global events.md`: the wire shape of `SetDeviceServices` (kind 9: entry kind 1 `PushGateway`, kind 2
-    reserved for `IceServer`, unknown kinds kept, the bounds), of `SetPushTarget` (kind 10: `Fcm` and `UnifiedPush`)
-    and of `PushWake`'s authorization.
-  - `.maister/docs/standards/global/design-constraints.md`: a new section, "Push gateways are optional and run by
-    members", with the FCM and UnifiedPush trade-off. `global/documentation.md`'s not-done list says push is built
-    and not yet measured on a phone.
-  - `.maister/docs/project/architecture.md` lists the push services under External Integrations and push wakes in
-    the delivery model. `vision.md` and `roadmap.md` give P9's state. `tech-stack.md` had nothing stale.
-  - `docs/mobile/plan.md`: item 1's state, and Phase J now shares its nights with P9's battery comparison. Its build
-    note "No Google Play Services" had been stale since P6, and its future list still had UnifiedPush; both are
-    fixed. The `.maister/docs/INDEX.md` entry is updated too.
-  - **No code changed.** On this tree `ArchitectureTest`, `PublicApiSurfaceTest`, `GuiApiBoundaryTest`,
-    `checkComposeStringValues` and `checkFossDependencies` pass.
-- **The matrix needs no new code.** Every build already logs each point a run is timed from, the release build
-  included (its logcat keeps the core's debug lines). The desktop writes `logs/yapyap.log` in its data directory, in
-  UTC with milliseconds. On the phone, read logcat with `-v UTC`.
-
-  | Point | Where | Line |
-  |---|---|---|
-  | Sent | sender's `yapyap.log` | `[MESSAGE_APPENDED] Message appended to room DAG \| messageId=…`; a call: `[CALL_JOINED] Joined call` |
-  | Wake out | sender's `yapyap.log` | `[PUSH_WAKE_SENT] Push wake sent to the gateway`, or `Push wake posted` (UnifiedPush without a gateway) |
-  | Forwarded | gateway's `yapyap.log` | `[PUSH_WAKE_SENT] Push gateway forwarded a wake`; `PUSH_WAKE_DROPPED` or `PUSH_WAKE_FAILED` says why not |
-  | Woken | phone, tag `YapYapPush` | `Push wake through FCM for a MESSAGE: SERVICE; delivered at high priority, sent at high` (UnifiedPush: `… through UnifiedPush for a MESSAGE: SERVICE` or `WORKER`) |
-  | Cold start | phone, events buffer | `am_proc_start` for `org.yapyap`, just before the wake line when the process was gone |
-  | Ingested | phone, tag `YapYap` | `[MESSAGE_INGESTED] Message ingested successfully \| messageId=…`; a call: `[CALL_PRESENCE_RECEIVED]` |
-  | Notified | phone, events buffer | `notification_enqueue` for `org.yapyap`: the message's, or the ringing call's |
-  | Doze | phone, events buffer | `device_idle`; deep idle is state 5 (`STATE_IDLE`) |
-
-  `messageId` follows one message from the sender to the phone. "Wake to notification" is Notified minus Woken, on
-  the phone's clock alone. "End to end" is Notified minus Sent, across two clocks set from the network.
-- **Owner decisions before the run:**
-  1. **FCM installation IDs or registration tokens** (P6's open item). The token flow is what is built and what P0
-     tested. Moving to installation IDs changes `FcmClient` (to `message.fid`), `PlayFcmBridge` and the manifest
-     flag, and needs a phone that shows a runtime-initialized default app registering an ID. P6 recommended moving
-     once that is seen. Either way the matrix measures what is installed.
-  2. **The Firebase project** needs an Android app for `org.yapyap`, the release package. The debug build
-     (`org.yapyap.debug`) would need a second app in the project, and a gateway publishes one `applicationId` (the
-     open item in the Research notes), so the FCM runs use the play release APK, as the matrix below does.
-- **Runbook:**
-  1. **Gateway.** Use a desktop running the app: no headless launcher exists (P5). Under Settings → Network → Push
-     gateway, set it up with the project (P8). Its status shows Active, the project and VAPID on. Keep it online for
-     the whole matrix.
-  2. **Sender.** Use a second desktop, as in real use: its wake goes over Tor to the gateway. When the gateway itself
-     sends, the wake goes straight to its own gateway service, so note which one sent.
-  3. **Phones.** Install the release APK (`YapYap-<ver>-play-arm64-v8a.apk` on the Xiaomi, `-foss-` on GrapheneOS),
-     onboard, and keep the background mode at Push (a new install's default). Notifications → Push reads "woken
-     through FCM by …'s gateway", or "through ntfy at ntfy.sh". For Sunup through the network's VAPID gateway, pick
-     that gateway under Push gateway: Automatic posts directly, and goes through a gateway only after a
-     `VAPID_REQUIRED`. Note the model, the OS and its version.
-  4. **Each run.** Run `adb logcat -G 16M` (the largest buffer the phone allows), then unplug: a phone on USB power
-     never dozes. Turn the screen off. For deep idle, leave the phone still for 15 minutes or more. Send from the
-     desktop and wait for the notification. Then plug in and run
-     `adb logcat -d -v time -v year -v UTC -b main -b events -s YapYapPush YapYap notification_enqueue device_idle am_proc_start > <case>.log`,
-     and copy the sender's and the gateway's `yapyap.log`. About 3 minutes after the wake,
-     `adb shell dumpsys activity services org.yapyap` should list no `NodeService`.
-  5. **Battery.** These are Phase J's nights ([`plan.md`](plan.md) item 4): one night always on (Phase J's own), one
-     night in the push mode, with the desktop sending about hourly. Both nights use the same build. On the Xiaomi
-     that is the play release APK, since FCM can't wake the debug build Phase J names (another package, above), so
-     Phase J's `WOKE` lines come from logcat (`adb logcat -G 16M` before the night, as Phase J says for a release
-     build). Each night starts with `dumpsys batterystats --reset` and ends with Phase J's dumps, for `org.yapyap`.
-     Compare the drop per hour, the app's mAh and wakeups, the radio time and the number of wake lines.
-- **The matrix** (to fill in; one row per run, repeated runs as more rows):
-
-  | Case | Phone, OS | Build, path | Conditions | Handling | Wake → ingested | Wake → notified | End to end | Priority (delivered / sent) |
-  |---|---|---|---|---|---|---|---|---|
-  | Message, Wi-Fi | Xiaomi | play, FCM | cold, deep idle, screen off 15+ min | — | — | — | — | — |
-  | Message, cellular | Xiaomi | play, FCM | cold, deep idle | — | — | — | — | — |
-  | Call | Xiaomi | play, FCM | cold, deep idle | — | — | wake → ring: — | — | — |
-  | Message | GrapheneOS | foss, ntfy direct | deep idle, no battery exemption | — | — | — | — | n/a |
-  | Message | GrapheneOS | foss, ntfy direct | deep idle, battery exemption | — | — | — | — | n/a |
-  | Message | GrapheneOS | foss, Sunup through the VAPID gateway | deep idle, no exemption | — | — | — | — | n/a |
-  | Call | GrapheneOS | foss, ntfy direct | deep idle | — | — | wake → ring: — | — | n/a |
-
-  Also to record:
-  - **Xiaomi survival with nothing resident:** MIUI/HyperOS's Autostart off (its default for a sideloaded app) and
-    on, and its battery saver at the default and at "No restrictions". Then swipe the app from recents and send. P0
-    showed that a force stop drops wakes, so a swipe that force-stops shows as a wake line that never comes.
-  - **FCM priority over a day** (Xiaomi): count `delivered at normal` against `high` in the `YapYapPush` lines,
-    dumping the buffer a few times or keeping `adb logcat -s YapYapPush` running over wireless debugging. Every
-    wake should read `delivered at high priority, sent at high`. A `normal` one means FCM lowered it, and it brings
-    no foreground start (`WORKER`).
-  - **GrapheneOS:** the number of `WORKER` lines with and without the battery exemption, where `WORKER` means Android
-    refused the foreground start (the exception it throws is caught, and the wake held by the expedited worker).
-  - **The minified release build sends a wake** (left by P4): the play and foss release APKs as senders, phone to
-    phone, show `PUSH_WAKE_SENT` in logcat.
-- **What the numbers decide** (each kept at its value until then, owner):
-  - The wake window, `SYNC_WINDOW` = 3 minutes (P7), and whether to extend it while messages keep arriving; today a
-    conversation that goes past the window costs another wake and boot.
-  - The fallback cadence in the push mode, the periodic mode's 15 minutes (P7), from the battery nights.
-  - The coalescing windows: the sender's `pushWakeMessageCoalesce` (30 s) and `pushWakeCallCoalesce` (5 s), and the
-    gateway's `pushGatewayMessageCoalesce` (15 s) and `pushGatewayCallCoalesce` (3 s) (P4).
-  - A `collapse_key` per urgency in `DefaultFcmClient`. FCM keeps at most 100 pending non-collapsible messages per
-    device and drops them all past that (P4).
-  - Whether existing always-on installs move to push (P7, [`plan.md`](plan.md)), and whether the push mode should
-    ask for the battery exemption as always on does (P7, P8).
-- **Stage 2 (a sealed envelope in the push): not decided; the owner decides after the matrix.** What it involves,
-  from the code as built:
-  - **The wire is ready.** `PushWake.sealedPayload` (at most 4096 bytes, `MAX_PUSH_SEALED_PAYLOAD_BYTES`) is decoded
-    today and never set, so waiting costs no wire break (Settled Decision 7).
-  - **Less fits than the field allows.** An FCM message is limited to 4 KB, and its data values are strings, so the
-    sealed bytes go as base64. WebPush's one record holds 3993 bytes of plaintext (P3), and its JSON marker needs
-    base64 too. Either way about 3 KB of sealed bytes fit. That bound is derived from the push services' limits,
-    not configured (`architecture/config-and-limits.md`).
-  - **It needs its own design on the phone.** The phone would open the envelope without the node's Tor: the
-    database, the keyring and one ratchet step. The same message later arrives over Tor too. The envelope standard
-    already ACKs a ratchet replay as a duplicate, but which path ingests the message, and how the phone avoids
-    notifying twice, are open.
-  - **What it gains:** a notification without waiting for Tor. On an emulator with Tor's state cached, P0 had the
-    message 4.9–6.4 s after the wake; on cellular it is still unmeasured. iOS needs it later anyway (Settled
-    Decision 7).
-  - **What it costs:** the sealed content goes through Google or the distributor. It is end-to-end encrypted, but
-    its size shows, where today's marker is fixed. It also adds a second ingest path on the phone. The sender
-    already seals a message per device for the outbox, so the push could carry that envelope when it fits.
-  - **Inputs from the matrix:** wake to notification on cellular in deep idle (Tor's boot), how often a wake is
-    held by `WORKER` (expedited work can wait for quota or a network), and UnifiedPush without the battery
-    exemption.
-
-**Goal.** Measure real-world latency, reliability, and overnight battery on real hardware (including Xiaomi and
-GrapheneOS), decide Stage 2, and update project documentation.
-
-**Depends on:** P8 (owner-led hardware session, aligns with `plan.md` Phases I & J).
-
-**Read first:**
-- `.maister/docs/standards/global/documentation.md`
-- `docs/mobile/plan.md` (Phases I & J instructions)
-
-**Work:**
-1. **Real-phone matrix (owner + logs):**
-   - **Stock Android / Xiaomi (`play` release APK, FCM via user-run desktop/Pi gateway):**
-     - Measure wake-to-notification (cold process, deep Doze, screen off 15+ min) and wake-to-ring (incoming voice call).
-     - Inspect `RemoteMessage.priority` vs `originalPriority` over a full day to confirm zero FCM deprioritization.
-     - Verify Xiaomi MIUI/HyperOS survival with no resident service.
-     - Measure overnight battery (`dumpsys batterystats`) in `PUSH` mode vs `ALWAYS_ON`.
-   - **GrapheneOS (`foss` release APK, UnifiedPush via `ntfy` direct and via `Sunup` + network VAPID gateway):**
-     - Measure wake-to-notification and wake-to-ring latency in deep idle.
-     - Confirm zero `ForegroundServiceStartNotAllowedException` with and without battery exemption.
-2. **Stage 2 decision (sealed 4 KB envelope in push payload):**
-   - Based on measured wake-to-notification / wake-to-ring times (especially Tor boot latency on cellular and UnifiedPush
-     without battery exemption), decide whether to schedule Stage 2 (encrypting small envelopes into `PushWake.sealedPayload`
-     so the phone notifies in milliseconds without booting Tor — also laying the foundation for iOS Notification Service
-     Extensions in Phases 10–13).
-3. **Documentation updates (same-change rule):**
-   - Update `docs/guide.md` (§4 ownership table, §6 delivery/push, §8 status), `docs/global events.md`
-     (`SetDeviceServices` with its kinds and the reserved ICE-server kind, `SetPushTarget`), `docs/mobile/plan.md`,
-     `.maister/docs/standards/global/design-constraints.md` (document optional push gateways & Google/UnifiedPush
-     trade-off), `.maister/docs/project/{architecture,tech-stack,vision,roadmap}.md`, and `.maister/docs/INDEX.md`.
-
-**Exit criteria:** Measured numbers recorded; Stage 2 decision logged; all docs in sync with implemented code.
-
----
+Also from the spike: the UnifiedPush receiver is a `PushService`, since `MessagingReceiver` is deprecated; a change of
+Firebase project needs a process restart; and WorkManager may rerun an interrupted job, so the worker is idempotent.
+
+The spike chose the foreground service for wakes. This design uses the expedited job instead, because it needs no
+notification. The spike measured that job only on UnifiedPush wakes, which is why it is in
+[What needs real devices](#what-needs-real-devices).
 
 ## Sources
 
-- [FCM v1 migration](https://firebase.google.com/docs/cloud-messaging/migrate-v1)
+- [FCM HTTP v1, including sending to another project](https://firebase.google.com/docs/cloud-messaging/send/v1-api)
 - [FCM Android priority](https://firebase.google.com/docs/cloud-messaging/android/message-priority)
-- [Android FGS background start restrictions](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start)
+- [Registration tokens and installation IDs](https://firebase.google.com/docs/cloud-messaging/migrate/tokens-to-fids)
+- [Android foreground service start restrictions](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start)
 - [APNs token auth](https://developer.apple.com/documentation/usernotifications/establishing-a-token-based-connection-to-apns)
-- [Firebase pricing](https://firebase.google.com/pricing)
-- [UnifiedPush specification & WebPush/VAPID](https://unifiedpush.org/developers/spec/server/)
-- [RFC 8291 — Message Encryption for Web Push](https://datatracker.ietf.org/doc/html/rfc8291)
-- [RFC 8292 — VAPID for Web Push](https://datatracker.ietf.org/doc/html/rfc8292)
+- [UnifiedPush server specification](https://unifiedpush.org/developers/spec/server/)
+- [RFC 8291, Web Push encryption](https://datatracker.ietf.org/doc/html/rfc8291)

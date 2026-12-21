@@ -55,7 +55,7 @@ present block holds at least one entry); each kind keeps unknown tags (`unknownE
 unknown kind decodes to `GlobalEventPayload.Unknown`.
 
 **Device services and push targets on the wire** ([`mobile/push-notifications.md`](mobile/push-notifications.md),
-Settled Decision 3):
+§2):
 
 - `SetDeviceServices` (kind 9) is a list of at most 32 entries (`MAX_DEVICE_SERVICES`), one per kind. An entry is
   its kind byte and a length-prefixed body of at most 4096 bytes, so a decoder keeps an entry of a kind it does not

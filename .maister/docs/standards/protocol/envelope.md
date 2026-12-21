@@ -118,6 +118,20 @@ Evidence:
 - guide.md §2 (protocol service): "the observability profiles (`EnvelopeObservability`) that say which routing metadata
   is visible on the wire."
 
+### A value on the wire has a reader that acts on it
+
+A field, flag or reason code sent to another device must change what that device does or shows. If the receiver ignores
+it, or treats it exactly like a value that already exists and means the same, don't send it. Detail that only explains
+a failure stays on the device where it happened, in its log or status screen. Test the difference a new value makes.
+A field reserved for later needs the owner's decision and a KDoc that marks it as future-proofing.
+
+Sources: owner decision, 2026-12-21 (`docs/mobile/push-notifications.md` D34).
+Evidence:
+
+- `UNAVAILABLE` (planned) makes the sender try another push provider and allows asking this one again; `DECLINED` rules
+  it out. Whether the cause was a bad key or a used-up quota changes nothing for the sender, so it isn't sent.
+- `PushWake.sealedPayload` is the one reserved field, kept by owner decision for a possible message inside the push.
+
 ### Pre-fleet schema/wire changes are made plainly (no version negotiation)
 
 While no fleet exists, wire and schema changes are made plainly: no version negotiation, no

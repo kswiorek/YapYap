@@ -91,6 +91,19 @@ Evidence:
 - gui-api.md: "The GUI reuses these core types; it does not mirror them in a GUI package … a new enum value should break
   the GUI's `when`. Add a separate API type only when the two sides really differ."
 
+### The core exposes the state it has; the GUI decides how to show it
+
+When a screen needs to know something, the core exposes state it already holds, read-only, and the GUI derives the rest:
+wording, how long a hint stays, when to give up on it. New core state that only supports a view is kept to a minimum. A
+setting follows the same line: it belongs in the core's config only if it changes what the core sends, stores or does,
+and otherwise in `UiPreferences`.
+
+Sources: owner decision, 2026-12-21 (`docs/mobile/push-notifications.md` D29, D33).
+Evidence:
+
+- "Loading new messages": the core lists the rooms with pending syncs; the GUI owns the line and its 2-minute limit.
+- "Notify my phone" decides whether a wake is sent, so it is core config; "Show message text" is a GUI preference.
+
 ### Display strings are a GUI concern; the backend returns typed values
 
 `RoomType`/`DeviceType` wireValues, `InviteDefect` and refusal reasons: display strings are a GUI concern; the backend

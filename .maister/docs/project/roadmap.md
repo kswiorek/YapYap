@@ -35,10 +35,9 @@
 - [ ] **Mobile version** (owner-selected 2026-12-13) — phased in `docs/mobile/plan.md`: Android first (core
   platform, background modes, compact shell, files, voice calls, signed sideload/F-Droid APKs with R8), iOS outlined
   for later on a Mac; mobile video stays future work, and push wake-ups + proper process management are in progress
-  (`docs/mobile/plan.md` item 1: the core side, P1–P5, done 2026-12-19; the Android flavors and push reception, P6,
-  done 2026-12-20; the push background mode and wake windows, P7, done 2026-12-20; the settings, P8, done
-  2026-12-20; P9's docs done 2026-12-21, its real-phone matrix and the Stage 2 decision the owner's, from its
-  runbook), then the owner-led real-phone session, battery and first tagged release. Phase 1 done
+  (`docs/mobile/plan.md` item 1: built as P0–P9, reviewed, and redesigned 2026-12-21; the redesign's phases 0–6 in
+  `docs/mobile/push-notifications.md` are not implemented yet), then the owner-led real-phone session, battery and first
+  tagged release. Phase 1 done
   2026-12-13: the Android app builds and launches, CI (`android.yml`) keeps it building. Phase 2 done 2026-12-13:
   the core runs on Android (Keystore keyring, SQLCipher for Android, network monitor); a desktop and the tablet
   emulator onboard, message both ways over Tor and send a file. Phase 3 done 2026-12-13: the node outlives the

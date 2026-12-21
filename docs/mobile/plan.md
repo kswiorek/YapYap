@@ -7,9 +7,8 @@ Status updated 2026-12-21. This is the **single mobile document** (apart from pu
 - **Done:** implementation Phases 1–9 and finish Phases A–H; all review cleanups (M1–M3, L1–L8 and the
   follow-up pragmatic reviews), spaces-on-a-phone gaps. Phase H was completed by the owner 2026-12-18: GitHub
   secrets set, CI built the signed release APKs and the app installs fine; master's tag-driven versioning is merged.
-- **Next:** push notifications + proper process management so the app does not have to run in the background all the
-  time (user-run Stateless Blind Push Gateways + UnifiedPush fallback): built (P0–P8) and documented (P9's docs,
-  2026-12-21); what is left is P9's real-phone matrix and its Stage 2 decision, owner-led, from its runbook (see
+- **Next:** push notifications + proper process management, so the app does not have to run in the background all the
+  time. Built once (P0–P9), then reviewed and **redesigned 2026-12-21**; the new design is not implemented yet (see
   [What is left](#what-is-left), item 1).
 - **Then (owner-led):** real-phone session (I), battery measurement (J), tagged release/F-Droid (K). iOS Phases
   10–13 are outlined for later on a Mac.
@@ -26,21 +25,9 @@ remaining owner-led
 release sequence. Items already verified in the 2026-12-18 emulator pass are noted under
 [Verification log](#verification-log-2026-12-18).
 
-- [ ] **1. Push notifications and proper process management** — design revised 2026-12-18: user-run Stateless Blind
-  Push Gateways (FCM, keys strictly local on gateway node) + UnifiedPush fallback (GrapheneOS/F-Droid), `PUSH`
-  background mode; Phases P0–P9 in [`push-notifications.md`](push-notifications.md). P0 (Android spike) done
-  2026-12-18, results in its Spike Findings; P1 (wire types, keyring slots, schema) done 2026-12-19; P2 (fold,
-  commit, read views) done 2026-12-19; P3 (FCM and WebPush senders) done 2026-12-19; P4 (router wake dispatcher
-  and push gateway) done 2026-12-19; P5 (runtime `push`, gateway setup, headless import bootstrap) done
-  2026-12-19; P6 (`play`/`foss` flavors, cold-start Firebase, the FCM and UnifiedPush services and
-  `AndroidPushManager`) done 2026-12-20, its wake delivery on a phone left to the owner; P7 (the push background
-  mode, wake windows held by `NodeService` or an expedited `PushWakeWorker`, non-sticky service outside always-on)
-  done 2026-12-20, its device walkthrough left to the owner; P8 (the desktop's Settings → Push gateway, and the
-  Android push rows under Notifications: method, gateway, UnifiedPush app, battery exemption) done 2026-12-20,
-  seeing the screens left to the owner; P9's docs done 2026-12-21, its real-phone matrix (latency, FCM priority,
-  vendor kills, battery; the battery nights are shared with item 4) and the Stage 2 decision left to the owner,
-  from its runbook. No headless launcher exists yet
-  (`NodeMode.HEADLESS_RELAY` is never started).
+- [ ] **1. Push notifications and proper process management** — redesigned 2026-12-21 after a review of the first
+  build (P0–P9). The design, its phases 0–6 and the real-phone matrix are in
+  [`push-notifications.md`](push-notifications.md). Next: the owner merges `headless`, then phase 1.
 - [x] **2. Phase H** — done 2026-12-18: owner set the four GitHub secrets; CI built signed release APKs and the
   app installs fine. Release version is tag-driven after the master merge (`v<major>.<minor>.<patch>[-suffix]`).
 - [ ] **3. Phase I** — real-phone calls/QR/active + passive soak; judge audio/proximity/Telecom hardware/camera.
@@ -49,14 +36,14 @@ release sequence. Items already verified in the 2026-12-18 emulator pass are not
 - [ ] **6. iOS Phases 10–13** — outline only, later on a Mac.
 - [ ] **7. Future** — mobile video/screen share, optional emulator CI for device tests, push follow-on details.
 
-### 1. Push notifications and proper process management — NEXT (P0–P8 done; P9's real-phone matrix owner-led)
+### 1. Push notifications and proper process management — NEXT (redesigned, not implemented)
 
-Stop relying on an always-running Android foreground service keeping Tor (and WebRTC) alive: user-run Stateless Blind
-Push Gateways (FCM with keys kept strictly local on the gateway node) plus UnifiedPush fallback for GrapheneOS /
-F-Droid, with periodic sync as fallback and always-on as opt-in.
+A phone sleeps until a push wakes it. Volunteers run push providers with their own Firebase project, and UnifiedPush
+serves phones without Google services. Wakes are retried across providers on the core's existing asking loop, a desktop
+wakes its owner's phone when they are away, and read state is shared between a person's devices. Periodic sync stays as
+the fallback and always-on as a choice.
 
-Full architecture, decisions, ground rules, fresh-context phase plan (P0–P9), exit criteria and sources are in
-[`push-notifications.md`](push-notifications.md).
+Everything about it is in [`push-notifications.md`](push-notifications.md).
 
 ### 2. Phase H — release key and CI release build (done 2026-12-18; owner-led)
 
@@ -120,9 +107,10 @@ see Verification log), real microphone/echo/proximity, notification delivery fro
 ### 4. Phase J — battery measurement (owner + Claude)
 
 **Goal.** Measure always-on cost over an overnight unplugged phone, and check whether every resume from suspend
-logs `WOKE` and refreshes Tor (`NetworkStateTracker` 30 s wake gap); optional second night periodic mode. Push P9
+logs `WOKE` and refreshes Tor (`NetworkStateTracker` 30 s wake gap); optional second night periodic mode. The push
+matrix
 compares the push mode with always on over the same kind of night, so the two share their nights: the always-on
-night here, a push night after it ([`push-notifications.md`](push-notifications.md), P9 Status, runbook step 5).
+night here, a push night after it ([`push-notifications.md`](push-notifications.md), Real-phone matrix).
 
 Steps:
 1. Evening: debug build installed and onboarded, room open, always-on, battery exemption granted;
@@ -149,8 +137,8 @@ Steps:
    `NonFreeNet`): keep and explain, replace with other public servers, or ship none/user-configured (direct links
    only on open networks). If changed, update config/docs and verify before tag.
    - A further option: a network's own STUN/TURN servers. Any device can offer them as `IceServer` entries of
-     `SetDeviceServices`, the event that already carries push gateways ([`push-notifications.md`](push-notifications.md)
-     Settled Decision 3). WebRTC then uses them plus the built-in STUN as the fallback.
+     `SetDeviceServices`, the event that already carries push gateways ([
+     `push-notifications.md`](push-notifications.md)). WebRTC then uses them plus the built-in STUN as the fallback.
    - That option is separate work: `IceServer` is not built by the push phases.
 2. Choose the version and tag it on `master` as `v<major>.<minor>.<patch>` (optional suffix such as `-beta`) and
    push the tag; both release workflows resolve the version from the tag and pass `-PappVersion` (no need to bump
@@ -180,7 +168,7 @@ Outline only; detail when work starts. Compact shell already serves iOS.
 - Mobile video and screen share (camera video, remote video/screen reception, MediaProjection/ReplayKit; see
   `docs/av/design.md` §13.5).
 - Running `:core` device tests (18) in CI on an emulator via action (optional; local command works).
-- Push Stage 2 (a sealed envelope in the push; P9 decides from the real-phone timings) and APNs/iOS push.
+- Push Stage 2 (a sealed envelope in the push; decided from the real-phone timings) and APNs/iOS push.
 
 ## Current state / architecture
 
@@ -244,7 +232,8 @@ Outline only; detail when work starts. Compact shell already serves iOS.
   - **Push** (default for a new install since push P7; a saved file keeps its mode): periodic, plus push wakes. A
     wake opens a 3 min window (the sync window; another wake moves its end) held by `NodeService`, or by an expedited
     `PushWakeWorker` (network constraint) when Android refuses the service a background start. Only this mode
-    registers for push (`UiPreferences.activePush()`). See push-notifications.md, P7 Status.
+    registers for push (`UiPreferences.activePush()`). The push redesign replaces how a wake runs (push-notifications.md
+    §3).
   - **Periodic:** no resident node service; unique `PeriodicWorkRequest` (15 min, network constraint) + `SyncWorker`
     (3 min sync window) and `LingerWorker` (holds 1 min after app pauses); node boots on activity resume and stops
     when last hold ends and no call rings; JobScheduler/Doze can stretch runs (observed 15–46 min).
@@ -355,16 +344,16 @@ Outline only; detail when work starts. Compact shell already serves iOS.
   centralized via `yapTouchTarget()`); **layout follows width class**. Responsive standard updated.
 - **Design choices from finish C–G:** apostrophe/quote checks and plain `'`/`"`; notification burst window 2 s;
   `qrcode-kotlin` 4.5.0; CameraX 1.5.3 + ZXing 3.5.3; self-managed Telecom; QR slot 280 dp (docs updated).
-- **Push (2026-12-18, item 1):** user-run Stateless Blind Push Gateways (any always-on node can advertise a gateway
-  using its own Firebase project, keeping the service-account key strictly local in its OS keyring) + UnifiedPush
-  fallback for GrapheneOS / F-Droid; iOS push deferred. Phased plan (P0–P9) in
-  [`push-notifications.md`](push-notifications.md).
+- **Push (redesigned 2026-12-21, item 1):** members run push providers with their own Firebase projects, their keys
+  kept in their keyring; UnifiedPush for GrapheneOS / F-Droid; iOS push deferred. Decisions and phases are in
+  [`push-notifications.md`](push-notifications.md). The oldest Android version expected is 13; `minSdk` goes to 31
+  with the push work.
   - A gateway is announced as a device service. `SetDeviceServices` is one global event that lists everything a
     device offers the network: push gateways now, STUN/TURN servers later.
   - The latest event from a device replaces its list, and the entries are readable by every member.
   - `SetPushTarget` stays a separate event, since it is something a device uses.
 - **Still open for owner later:** STUN defaults (Phase K), F-Droid submission (Phase K), push background-mode
-  migration (P7 keeps a saved mode, as push-notifications.md Settled Decision 8 says, so an existing install stays
+  migration (a saved mode is kept, so an existing install stays
   always on; moving those to push too would be the owner's call) and stage 2 (item 1), real-phone judgments (Phase I/J); Phase H is done (secrets/CI signed APKs/install
   confirmed
   2026-12-18).

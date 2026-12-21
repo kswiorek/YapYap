@@ -28,13 +28,8 @@ The GUI file-transfer surface and link embeds are built on the desktop (`docs/gu
 WebRTC health (session repair, reachability probe, flap backoff) is described in `docs/webrtc-health.md`.
 The mobile version (Android first, iOS outlined) is maintained in the single document `docs/mobile/plan.md`: current
 state, decisions, ground rules, completed outcomes, the emulator verification log and what is left. Priority 1 is push
-notifications and proper process management (design settled 2026-12-18: user-run push gateways offered as device
-services on the global chain, with their keys kept on the gateway, plus a UnifiedPush fallback; P0 Android spike and P1
-wire types/keyring slots/schema, P2 fold/commit/read views, P3 FCM/WebPush senders, P4 router wake dispatcher/push
-gateway, P5 runtime `push`/gateway setup/headless import bootstrap, P6 Android `play`/`foss` flavors/push
-reception, P7 push background mode/wake windows and P8 settings (desktop push gateway pane, Android push rows) done,
-P9's docs done 2026-12-21, its real-phone matrix and Stage 2 decision the owner's, from its runbook — see
-`docs/mobile/push-notifications.md`); then owner-led real-phone
+notifications and proper process management: built as P0–P9, then reviewed and redesigned 2026-12-21; the design and
+its phases 0–6 are in `docs/mobile/push-notifications.md`, not implemented yet; then owner-led real-phone
 session, battery measurement and the first tagged release/F-Droid. Phase H (release key, GitHub secrets, signed CI
 build/install) is done (2026-12-18) and master's tag-driven release versioning is merged. The former
 `android-finish.md`, `follow-ups.md` and `pragmatic-review.md` were merged into it and removed on 2026-12-18.
@@ -163,8 +158,8 @@ hop-level dedup keyed by (source, packetId).
 
 One BinaryEnvelope v2 for every packet family, every hop signs (content copied verbatim, never re-signed), contentId =
 SHA-256 (content) derived off-wire, expiry is the content's and never extended, relay admission only from the origin
-(one hop, ever), ratchet Replay ACKed as a duplicate, honest observability profiles, plain pre-fleet schema/wire
-changes.
+(one hop, ever), ratchet Replay ACKed as a duplicate, honest observability profiles, a value on the wire has a
+reader that acts on it (detail nothing reacts to stays local), plain pre-fleet schema/wire changes.
 
 #### Files (`standards/protocol/files.md`)
 
@@ -275,7 +270,9 @@ The GUI reaches the core through exactly three types (OrchestratorFactory, Orche
 don't bypass; GuiApiBoundaryTest enforces the allow-list), an interface `:androidApp` implements takes plain values
 (it sees no core type), suspend service calls with sealed-value refusals, hot flows
 collected in the GUI's own scope, reuse core types (a new enum value should break the GUI's when), display strings are a
-GUI concern, GLOBAL never listed / UNKNOWN filtered / invites opaque, visible LOCAL marker for loopback, resetApp state
+GUI concern, the core exposes the state it has and the GUI decides how to show it (a setting is core config only if it
+changes what the core does), GLOBAL never listed / UNKNOWN filtered / invites opaque, visible LOCAL marker for loopback,
+resetApp state
 gates, GUI module uses default visibility.
 
 #### Components (`standards/frontend/components.md`)
@@ -454,7 +451,15 @@ overrides them.**
 **Last Generated**: 2026-11-25 — standards-discover Phase 8 (153 standards applied from discovery findings in
 config/code/docs/external analysis; three new categories added — architecture/, protocol/, build/; web-only baseline
 files backend/api.md and frontend/css.md pruned; INDEX regenerated)
-**Last Updated**: 2026-12-21 — push P9's docs done (`docs/mobile/push-notifications.md`, Phase P9 Status): the
+**Last Updated**: 2026-12-21 — push redesigned (`docs/mobile/push-notifications.md` rewritten; design only, no code):
+wakes retried across providers on the shared candidate loop, providers interchangeable per Firebase project, VAPID and
+the import file removed, expedited jobs without a notification, read state shared between own devices, away detection
+and handover, and the rule that an invented value is not a constant. The standards change with the code. `plan.md` and
+the roadmap point to it. It holds a decision log with the owner's own words (Owner or Agreed), walkthroughs
+as acceptance cases, and phases 0–6 with their files, traps and tests. Two standards from it (owner decision): the core
+exposes the state it has and the GUI decides how to show it (`gui-boundary.md`), and a value on the wire has a reader
+that acts on it (`envelope.md`).
+2026-12-21 — push P9's docs done (`docs/mobile/push-notifications.md`, Phase P9 Status): the
 docs now match the push code. `docs/guide.md` §6 (a push wake is latency only and never a delivery path), §7 (the
 gateway's keyring slots; tokens and endpoints never printed) and §8; `docs/global events.md` (the wire shape of
 `SetDeviceServices` kind 9 with entry kind 2 reserved for `IceServer`, `SetPushTarget` kind 10, `PushWake`);

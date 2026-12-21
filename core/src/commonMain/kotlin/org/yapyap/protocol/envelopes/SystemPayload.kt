@@ -281,8 +281,10 @@ internal sealed interface SystemPayload {
     /**
      * Asks a push gateway to wake [targetDeviceId] (docs/mobile/push-notifications.md). It names the device, never
      * a token: the gateway forwards only when the target's push target on the chain names this gateway. Sent
-     * only for a user-visible message or a ringing call. [sealedPayload] is opaque to the gateway, for an
-     * end-to-end encrypted envelope carried inside the push; absent, the push is a bare wake.
+     * only for a user-visible message or a ringing call.
+     *
+     * [sealedPayload] is future-proofing, kept on purpose: always null and read by nobody today. It is reserved for
+     * an end-to-end encrypted envelope carried inside the push, opaque to the gateway (Stage 2, undecided).
      */
     data class PushWake(
         val targetDeviceId: PeerId,
