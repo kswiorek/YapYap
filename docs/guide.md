@@ -314,6 +314,13 @@ local DAG first; pings advertise DAG tips (frontiers); peers pull what they miss
 push (dispatch + ACK/NACK retry) is a latency optimization — a deferred or expired push is a latency problem,
 never a loss.
 
+A **push wake** (FCM or UnifiedPush, [`mobile/push-notifications.md`](mobile/push-notifications.md)) sits on top of
+both paths and is a latency optimization too. It carries no content and confirms nothing: it only boots a sleeping
+device, which then pulls what it missed. A wake lost, throttled by the push service, or dropped by a gateway that is
+offline or has no keys is a latency problem, never a loss: the device syncs at its next periodic run or start. Only
+content the user would be told about asks for a wake (a text message to another account, a call starting to ring);
+the orchestrator decides that, and the router never looks at the content to guess it.
+
 - Sync is split along the same line as everything else. The orchestrator owns **what** is missing, which
   accounts may hold it, and what may be served to whom (`pending_syncs`, the serve gate). The router owns **asking**:
   which candidate device, when, and carrying the request and reply. It reads the content through
@@ -438,6 +445,11 @@ never a loss.
   directory therefore leaves keys behind; a freshly created database can't own any of them, so boot deletes
   them and goes to setup. A reset deletes everything in the data directory except the held `app.lock`.
 - The database is encrypted with the keyring-held master key.
+- A push gateway's two secrets, the Firebase service-account key and the VAPID private key, are keyring slots
+  (`KeySlot.PushGatewayFcmServiceAccount`, `KeySlot.PushGatewayVapidPrivate`), never in the database, the settings
+  or the chain. The chain carries only their public halves, in the gateway device's `SetDeviceServices` entry: the
+  four public Firebase identifiers and the VAPID public key. A push target's FCM token, or its WebPush endpoint with
+  the `auth` secret, lets anyone push to the device, so it is never printed.
 - E2EE design, conscious trade-offs and the open backlog: [`e2ee.md`](e2ee.md).
 
 ## 8. Feature status
@@ -526,7 +538,9 @@ Not done yet:
   wakes and gateway, `runtime.push` and the headless gateway import: push-notifications.md P1–P5). The Android app
   receives them and keeps its push target published (P6), and a wake boots the node for a sync window (P7). The
   desktop sets up its push gateway in Settings → Push gateway, and a phone picks its push method, gateway and
-  UnifiedPush app under Notifications (P8). The real-phone check is next (P9). Mobile state, history, ground rules and what is left are in the single [`mobile/plan.md`](mobile/plan.md)
+  UnifiedPush app under Notifications (P8). No wake has been delivered on a real phone yet: the real-phone matrix
+  (latency, FCM priority, vendor kills, battery) and the decision on putting a sealed envelope in the push (Stage 2)
+  are the owner's, run from P9's runbook. Mobile state, history, ground rules and what is left are in the single [`mobile/plan.md`](mobile/plan.md)
   (Android first; iOS outlined).
 - `file/design.md` rewritten on seals and hops ([`envelope-redesign.md`](envelope-redesign.md) is the
   newer decision where they differ).

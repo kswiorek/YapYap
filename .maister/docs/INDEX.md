@@ -33,7 +33,7 @@ services on the global chain, with their keys kept on the gateway, plus a Unifie
 wire types/keyring slots/schema, P2 fold/commit/read views, P3 FCM/WebPush senders, P4 router wake dispatcher/push
 gateway, P5 runtime `push`/gateway setup/headless import bootstrap, P6 Android `play`/`foss` flavors/push
 reception, P7 push background mode/wake windows and P8 settings (desktop push gateway pane, Android push rows) done,
-P9 next — see
+P9's docs done 2026-12-21, its real-phone matrix and Stage 2 decision the owner's, from its runbook — see
 `docs/mobile/push-notifications.md`); then owner-led real-phone
 session, battery measurement and the first tagged release/F-Droid. Phase H (release key, GitHub secrets, signed CI
 build/install) is done (2026-12-18) and master's tag-driven release versioning is merged. The former
@@ -237,8 +237,9 @@ before assuming a surface exists, AI assistants ground in .maister docs and run 
 #### Design Constraints (`standards/global/design-constraints.md`)
 
 Correctness, resilience and maintainability win over scale (small trusted network), no dependent servers (the same core
-runs on every device, headless relays included), relay retention and selection premises, two-tiered account/device
-identity.
+runs on every device, headless relays included), push gateways optional and run by members (a wake carries no
+content and nothing depends on it; FCM through a member's gateway vs UnifiedPush, the trade-off), relay retention and
+selection premises, two-tiered account/device identity.
 
 #### Reactive State (`standards/global/reactive-state.md`)
 
@@ -454,7 +455,17 @@ overrides them.**
 **Last Generated**: 2026-11-25 — standards-discover Phase 8 (153 standards applied from discovery findings in
 config/code/docs/external analysis; three new categories added — architecture/, protocol/, build/; web-only baseline
 files backend/api.md and frontend/css.md pruned; INDEX regenerated)
-**Last Updated**: 2026-12-20 — push P8 done (`docs/mobile/push-notifications.md`, Phase P8 Status): the
+**Last Updated**: 2026-12-21 — push P9's docs done (`docs/mobile/push-notifications.md`, Phase P9 Status): the
+docs now match the push code. `docs/guide.md` §6 (a push wake is latency only and never a delivery path), §7 (the
+gateway's keyring slots; tokens and endpoints never printed) and §8; `docs/global events.md` (the wire shape of
+`SetDeviceServices` kind 9 with entry kind 2 reserved for `IceServer`, `SetPushTarget` kind 10, `PushWake`);
+architecture (push services as external integrations), vision, roadmap and `docs/mobile/plan.md` (Phase J shares
+its nights with P9's battery comparison; the stale "No Google Play Services" note fixed). New section in the
+`design-constraints.md` standard, as P9's plan asked: push gateways are optional and run by members, with the
+FCM/UnifiedPush trade-off; `documentation.md`'s not-done list updated. The P9 Status holds the owner's runbook (log
+lines to time each hop, no new code), the result tables, the values the numbers decide and the Stage 2 inputs. The
+real-phone matrix and the Stage 2 decision are the owner's.
+2026-12-20 — push P8 done (`docs/mobile/push-notifications.md`, Phase P8 Status): the
 desktop's Settings → Network → Push gateway (`PushGatewayPane`/`PushGatewayController`: status, Firebase setup form
 with the four identifiers from `google-services.json` and the service-account key pasted or picked, checked before
 it is sent and kept in the keyring, VAPID-only, Remove Firebase and Turn off after a confirmation), and the Android

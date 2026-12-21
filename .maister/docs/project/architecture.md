@@ -136,7 +136,9 @@ append.
 
 **Delivery model**: effectively-once rests on the **pull path** — pings advertise DAG frontiers, peers issue sync
 requests and pull missing messages; the push path is a latency optimization. ACK happens only after successful
-decrypt-and-handle; DEFER is silent (never NACKed).
+decrypt-and-handle; DEFER is silent (never NACKed). A push wake is one more latency optimization on top: it carries
+no content and only boots a sleeping phone to pull, so a lost wake is made up by the periodic sync
+(`docs/guide.md` §6).
 
 ## External Integrations
 
@@ -146,6 +148,10 @@ decrypt-and-handle; DEFER is silent (never NACKed).
   DB master key and key store
 - **SQLCipher** (SQLDelight JDBC driver build on the desktop; SQLCipher for Android under `AndroidSqliteDriver`) —
   encrypted at-rest storage
+- **Push services** (optional, `docs/mobile/push-notifications.md`) — FCM HTTP v1, reached only by a member's push
+  gateway with its own Firebase project, and WebPush endpoints of UnifiedPush distributors (ntfy, Sunup and others),
+  posted by a gateway with its VAPID key or by the sender directly. Both carry only a wake marker; nothing depends on
+  them (`.maister/docs/standards/global/design-constraints.md`)
 
 ## Database Schema
 

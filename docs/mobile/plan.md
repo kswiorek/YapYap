@@ -1,6 +1,6 @@
 # Mobile — consolidated plan, state and remaining work
 
-Status updated 2026-12-18. This is the **single mobile document** (apart from push notification details in
+Status updated 2026-12-21. This is the **single mobile document** (apart from push notification details in
 [`push-notifications.md`](push-notifications.md)): it replaces the former `plan.md`,
 `android-finish.md`, `follow-ups.md` and `pragmatic-review.md` (merged here and removed 2026-12-18).
 
@@ -8,8 +8,9 @@ Status updated 2026-12-18. This is the **single mobile document** (apart from pu
   follow-up pragmatic reviews), spaces-on-a-phone gaps. Phase H was completed by the owner 2026-12-18: GitHub
   secrets set, CI built the signed release APKs and the app installs fine; master's tag-driven versioning is merged.
 - **Next:** push notifications + proper process management so the app does not have to run in the background all the
-  time; design revised 2026-12-18 (user-run Stateless Blind Push Gateways + UnifiedPush fallback), phased plan ready
-  (see [What is left](#what-is-left), item 1).
+  time (user-run Stateless Blind Push Gateways + UnifiedPush fallback): built (P0–P8) and documented (P9's docs,
+  2026-12-21); what is left is P9's real-phone matrix and its Stage 2 decision, owner-led, from its runbook (see
+  [What is left](#what-is-left), item 1).
 - **Then (owner-led):** real-phone session (I), battery measurement (J), tagged release/F-Droid (K). iOS Phases
   10–13 are outlined for later on a Mac.
 
@@ -36,7 +37,9 @@ release sequence. Items already verified in the 2026-12-18 emulator pass are not
   mode, wake windows held by `NodeService` or an expedited `PushWakeWorker`, non-sticky service outside always-on)
   done 2026-12-20, its device walkthrough left to the owner; P8 (the desktop's Settings → Push gateway, and the
   Android push rows under Notifications: method, gateway, UnifiedPush app, battery exemption) done 2026-12-20,
-  seeing the screens left to the owner; P9 next. No headless launcher exists yet
+  seeing the screens left to the owner; P9's docs done 2026-12-21, its real-phone matrix (latency, FCM priority,
+  vendor kills, battery; the battery nights are shared with item 4) and the Stage 2 decision left to the owner,
+  from its runbook. No headless launcher exists yet
   (`NodeMode.HEADLESS_RELAY` is never started).
 - [x] **2. Phase H** — done 2026-12-18: owner set the four GitHub secrets; CI built signed release APKs and the
   app installs fine. Release version is tag-driven after the master merge (`v<major>.<minor>.<patch>[-suffix]`).
@@ -46,7 +49,7 @@ release sequence. Items already verified in the 2026-12-18 emulator pass are not
 - [ ] **6. iOS Phases 10–13** — outline only, later on a Mac.
 - [ ] **7. Future** — mobile video/screen share, optional emulator CI for device tests, push follow-on details.
 
-### 1. Push notifications and proper process management — NEXT (plan ready 2026-12-18, Phases P0–P9)
+### 1. Push notifications and proper process management — NEXT (P0–P8 done; P9's real-phone matrix owner-led)
 
 Stop relying on an always-running Android foreground service keeping Tor (and WebRTC) alive: user-run Stateless Blind
 Push Gateways (FCM with keys kept strictly local on the gateway node) plus UnifiedPush fallback for GrapheneOS /
@@ -117,7 +120,9 @@ see Verification log), real microphone/echo/proximity, notification delivery fro
 ### 4. Phase J — battery measurement (owner + Claude)
 
 **Goal.** Measure always-on cost over an overnight unplugged phone, and check whether every resume from suspend
-logs `WOKE` and refreshes Tor (`NetworkStateTracker` 30 s wake gap); optional second night periodic mode.
+logs `WOKE` and refreshes Tor (`NetworkStateTracker` 30 s wake gap); optional second night periodic mode. Push P9
+compares the push mode with always on over the same kind of night, so the two share their nights: the always-on
+night here, a push night after it ([`push-notifications.md`](push-notifications.md), P9 Status, runbook step 5).
 
 Steps:
 1. Evening: debug build installed and onboarded, room open, always-on, battery exemption granted;
@@ -175,7 +180,7 @@ Outline only; detail when work starts. Compact shell already serves iOS.
 - Mobile video and screen share (camera video, remote video/screen reception, MediaProjection/ReplayKit; see
   `docs/av/design.md` §13.5).
 - Running `:core` device tests (18) in CI on an emulator via action (optional; local command works).
-- Push stage 2 (sealed envelope in the push), APNs/iOS push, UnifiedPush: after item 1's real-phone timings.
+- Push Stage 2 (a sealed envelope in the push; P9 decides from the real-phone timings) and APNs/iOS push.
 
 ## Current state / architecture
 
@@ -190,7 +195,9 @@ Outline only; detail when work starts. Compact shell already serves iOS.
   `androidApp`'s. `enableAndroid` decided once in `settings.gradle.kts`; without an SDK `:androidApp` is omitted.
 - Version metadata: release workflows take the version from the pushed tag (`v<major>.<minor>.<patch>`, optional
   suffix; `-PappVersion`), Android `versionCode` follows from it; `appVersion` in `gradle.properties` (currently
-  0.2.2) is the local/untagged fallback. No Google Play Services; F-Droid-friendly. Dependencies added this cycle:
+  0.2.2) is the local/untagged fallback. Only the `play` flavor carries Google services (firebase-messaging, push
+  P6); `foss` carries none (`:androidApp:checkFossDependencies`) and is the one meant for F-Droid (Phase K decides
+  the submission). Dependencies added this cycle:
   `io.github.g0dkar:qrcode-kotlin:4.5.0` (MIT), CameraX 1.5.3, ZXing core 3.5.3 (Apache-2.0).
 - Release build (Phase 9 + finish + Phase H): R8 with `androidApp/proguard-rules.pro` (BouncyCastle provider rule),
   resource shrinking, signing from `yapyap*` Gradle properties locally or GitHub secrets in CI, per-ABI APKs

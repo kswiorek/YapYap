@@ -15,8 +15,8 @@ large file transfers, and all communication — including group chats — is end
 - **Tech Stack**: Kotlin 2.3.20 (KMP) core + Compose Multiplatform 1.10.3 GUI; SQLDelight/SQLCipher persistence;
   embedded Tor + WebRTC transports; X3DH + Double Ratchet E2EE
 - **Platform reality**: desktop JVM works end-to-end; the core runs on Android (onboarding, messages and files
-  with a desktop over Tor), in the background woken by push (FCM through a network's own gateway, or UnifiedPush),
-  syncing periodically, or always on (a foreground service), as the user picks, with message notifications, the shell fits a phone and works by touch, and files go through the
+  with a desktop over Tor), in the background woken by push (FCM through a network's own gateway, or UnifiedPush;
+  built, not yet measured on a real phone), syncing periodically, or always on (a foreground service), as the user picks, with message notifications, the shell fits a phone and works by touch, and files go through the
   system's picker, viewers, save dialog and share sheet, and voice calls work with the desktop (no video on mobile
   yet); a version tag builds signed, R8-minified APKs for sideloading (GitHub releases); iOS only compiles
   (`docs/guide.md` §8); friends, DMs and silent blocks with room placement (`docs/friends/friends.md`)

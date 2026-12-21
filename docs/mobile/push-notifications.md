@@ -1,6 +1,6 @@
 # Push notifications and proper process management
 
-Status updated 2026-12-20 (architecture revised 2026-12-18: user-run Stateless Blind Push Gateways + UnifiedPush
+Status updated 2026-12-21 (architecture revised 2026-12-18: user-run Stateless Blind Push Gateways + UnifiedPush
 fallback; step-by-step plan ready for fresh contexts). **P0 spike done 2026-12-18** (see
 [Spike Findings](#spike-findings-p0-2026-12-18)); **P1 done 2026-12-19** (wire types, keyring slots, schema; see its
 [Status](#phase-p1--protocol-wire-types-keyslot-and-sqldelight-schema)); **P2 done 2026-12-19** (fold, commit, read
@@ -16,7 +16,9 @@ left to the owner; see its [Status](#phase-p6--android-playfoss-flavors-cold-sta
 non-sticky service outside always-on; the device walkthrough is left to the owner; see its
 [Status](#phase-p7--android-process-management-backgroundmodepush--wake-hold)); **P8 done 2026-12-20** (the desktop's
 push gateway pane and the Android push rows; seeing them is left to the owner; see its
-[Status](#phase-p8--gui-settings-gateway-management--mobile-push-controls)); **P9 is next.** The gateway announcement
+[Status](#phase-p8--gui-settings-gateway-management--mobile-push-controls)); **P9's docs done 2026-12-21**, and its
+real-phone matrix and Stage 2 decision are the owner's, run from the runbook in its
+[Status](#phase-p9--real-phone-verification-stage-2-decision--docs). The gateway announcement
 was generalized on 2026-12-18 into `SetDeviceServices`, one global event that lists everything a device offers the
 network (Settled Decision 3). Item 1 of [`plan.md`](plan.md).
 
@@ -197,6 +199,7 @@ Session-start prompt (paste with `N` filled in, e.g. `P0`..`P9`):
 - [x] **P8** — GUI settings (Gateway setup/status on desktop; Push mode, gateway picker & UnifiedPush on Android)
   — done 2026-12-20, see its Status (seeing the screens is the owner's)
 - [ ] **P9** — Real-phone verification (Xiaomi + GrapheneOS), battery & Stage 2 decision, documentation updates
+  — docs done 2026-12-21, see its Status (the real-phone matrix and the Stage 2 decision are the owner's)
 
 ---
 
@@ -1661,6 +1664,132 @@ clean, accurate push controls; all checks green.
 ---
 
 ### Phase P9 — Real-phone verification, Stage 2 decision & docs
+
+**Status: the docs are done (2026-12-21). The real-phone matrix and the Stage 2 decision are the owner's**, per the
+ground rule on real-phone runs and Firebase credentials (no emulator runs on this host, and the phone here is the
+owner's). What landed, and what is left:
+
+- **The docs match the code** (Work item 3):
+  - `docs/guide.md`: §6 says a push wake is a latency optimization on top of both paths and never a delivery path,
+    and that only user-visible content asks for one. §7 names the gateway's two keyring slots and what of them
+    reaches the chain, and says tokens and endpoints are never printed. §8 says no wake has reached a real phone yet.
+    §4's ownership table has listed `device_services` and `device_push_targets` since P1.
+  - `docs/global events.md`: the wire shape of `SetDeviceServices` (kind 9: entry kind 1 `PushGateway`, kind 2
+    reserved for `IceServer`, unknown kinds kept, the bounds), of `SetPushTarget` (kind 10: `Fcm` and `UnifiedPush`)
+    and of `PushWake`'s authorization.
+  - `.maister/docs/standards/global/design-constraints.md`: a new section, "Push gateways are optional and run by
+    members", with the FCM and UnifiedPush trade-off. `global/documentation.md`'s not-done list says push is built
+    and not yet measured on a phone.
+  - `.maister/docs/project/architecture.md` lists the push services under External Integrations and push wakes in
+    the delivery model. `vision.md` and `roadmap.md` give P9's state. `tech-stack.md` had nothing stale.
+  - `docs/mobile/plan.md`: item 1's state, and Phase J now shares its nights with P9's battery comparison. Its build
+    note "No Google Play Services" had been stale since P6, and its future list still had UnifiedPush; both are
+    fixed. The `.maister/docs/INDEX.md` entry is updated too.
+  - **No code changed.** On this tree `ArchitectureTest`, `PublicApiSurfaceTest`, `GuiApiBoundaryTest`,
+    `checkComposeStringValues` and `checkFossDependencies` pass.
+- **The matrix needs no new code.** Every build already logs each point a run is timed from, the release build
+  included (its logcat keeps the core's debug lines). The desktop writes `logs/yapyap.log` in its data directory, in
+  UTC with milliseconds. On the phone, read logcat with `-v UTC`.
+
+  | Point | Where | Line |
+  |---|---|---|
+  | Sent | sender's `yapyap.log` | `[MESSAGE_APPENDED] Message appended to room DAG \| messageId=…`; a call: `[CALL_JOINED] Joined call` |
+  | Wake out | sender's `yapyap.log` | `[PUSH_WAKE_SENT] Push wake sent to the gateway`, or `Push wake posted` (UnifiedPush without a gateway) |
+  | Forwarded | gateway's `yapyap.log` | `[PUSH_WAKE_SENT] Push gateway forwarded a wake`; `PUSH_WAKE_DROPPED` or `PUSH_WAKE_FAILED` says why not |
+  | Woken | phone, tag `YapYapPush` | `Push wake through FCM for a MESSAGE: SERVICE; delivered at high priority, sent at high` (UnifiedPush: `… through UnifiedPush for a MESSAGE: SERVICE` or `WORKER`) |
+  | Cold start | phone, events buffer | `am_proc_start` for `org.yapyap`, just before the wake line when the process was gone |
+  | Ingested | phone, tag `YapYap` | `[MESSAGE_INGESTED] Message ingested successfully \| messageId=…`; a call: `[CALL_PRESENCE_RECEIVED]` |
+  | Notified | phone, events buffer | `notification_enqueue` for `org.yapyap`: the message's, or the ringing call's |
+  | Doze | phone, events buffer | `device_idle`; deep idle is state 5 (`STATE_IDLE`) |
+
+  `messageId` follows one message from the sender to the phone. "Wake to notification" is Notified minus Woken, on
+  the phone's clock alone. "End to end" is Notified minus Sent, across two clocks set from the network.
+- **Owner decisions before the run:**
+  1. **FCM installation IDs or registration tokens** (P6's open item). The token flow is what is built and what P0
+     tested. Moving to installation IDs changes `FcmClient` (to `message.fid`), `PlayFcmBridge` and the manifest
+     flag, and needs a phone that shows a runtime-initialized default app registering an ID. P6 recommended moving
+     once that is seen. Either way the matrix measures what is installed.
+  2. **The Firebase project** needs an Android app for `org.yapyap`, the release package. The debug build
+     (`org.yapyap.debug`) would need a second app in the project, and a gateway publishes one `applicationId` (the
+     open item in the Research notes), so the FCM runs use the play release APK, as the matrix below does.
+- **Runbook:**
+  1. **Gateway.** Use a desktop running the app: no headless launcher exists (P5). Under Settings → Network → Push
+     gateway, set it up with the project (P8). Its status shows Active, the project and VAPID on. Keep it online for
+     the whole matrix.
+  2. **Sender.** Use a second desktop, as in real use: its wake goes over Tor to the gateway. When the gateway itself
+     sends, the wake goes straight to its own gateway service, so note which one sent.
+  3. **Phones.** Install the release APK (`YapYap-<ver>-play-arm64-v8a.apk` on the Xiaomi, `-foss-` on GrapheneOS),
+     onboard, and keep the background mode at Push (a new install's default). Notifications → Push reads "woken
+     through FCM by …'s gateway", or "through ntfy at ntfy.sh". For Sunup through the network's VAPID gateway, pick
+     that gateway under Push gateway: Automatic posts directly, and goes through a gateway only after a
+     `VAPID_REQUIRED`. Note the model, the OS and its version.
+  4. **Each run.** Run `adb logcat -G 16M` (the largest buffer the phone allows), then unplug: a phone on USB power
+     never dozes. Turn the screen off. For deep idle, leave the phone still for 15 minutes or more. Send from the
+     desktop and wait for the notification. Then plug in and run
+     `adb logcat -d -v time -v year -v UTC -b main -b events -s YapYapPush YapYap notification_enqueue device_idle am_proc_start > <case>.log`,
+     and copy the sender's and the gateway's `yapyap.log`. About 3 minutes after the wake,
+     `adb shell dumpsys activity services org.yapyap` should list no `NodeService`.
+  5. **Battery.** These are Phase J's nights ([`plan.md`](plan.md) item 4): one night always on (Phase J's own), one
+     night in the push mode, with the desktop sending about hourly. Both nights use the same build. On the Xiaomi
+     that is the play release APK, since FCM can't wake the debug build Phase J names (another package, above), so
+     Phase J's `WOKE` lines come from logcat (`adb logcat -G 16M` before the night, as Phase J says for a release
+     build). Each night starts with `dumpsys batterystats --reset` and ends with Phase J's dumps, for `org.yapyap`.
+     Compare the drop per hour, the app's mAh and wakeups, the radio time and the number of wake lines.
+- **The matrix** (to fill in; one row per run, repeated runs as more rows):
+
+  | Case | Phone, OS | Build, path | Conditions | Handling | Wake → ingested | Wake → notified | End to end | Priority (delivered / sent) |
+  |---|---|---|---|---|---|---|---|---|
+  | Message, Wi-Fi | Xiaomi | play, FCM | cold, deep idle, screen off 15+ min | — | — | — | — | — |
+  | Message, cellular | Xiaomi | play, FCM | cold, deep idle | — | — | — | — | — |
+  | Call | Xiaomi | play, FCM | cold, deep idle | — | — | wake → ring: — | — | — |
+  | Message | GrapheneOS | foss, ntfy direct | deep idle, no battery exemption | — | — | — | — | n/a |
+  | Message | GrapheneOS | foss, ntfy direct | deep idle, battery exemption | — | — | — | — | n/a |
+  | Message | GrapheneOS | foss, Sunup through the VAPID gateway | deep idle, no exemption | — | — | — | — | n/a |
+  | Call | GrapheneOS | foss, ntfy direct | deep idle | — | — | wake → ring: — | — | n/a |
+
+  Also to record:
+  - **Xiaomi survival with nothing resident:** MIUI/HyperOS's Autostart off (its default for a sideloaded app) and
+    on, and its battery saver at the default and at "No restrictions". Then swipe the app from recents and send. P0
+    showed that a force stop drops wakes, so a swipe that force-stops shows as a wake line that never comes.
+  - **FCM priority over a day** (Xiaomi): count `delivered at normal` against `high` in the `YapYapPush` lines,
+    dumping the buffer a few times or keeping `adb logcat -s YapYapPush` running over wireless debugging. Every
+    wake should read `delivered at high priority, sent at high`. A `normal` one means FCM lowered it, and it brings
+    no foreground start (`WORKER`).
+  - **GrapheneOS:** the number of `WORKER` lines with and without the battery exemption, where `WORKER` means Android
+    refused the foreground start (the exception it throws is caught, and the wake held by the expedited worker).
+  - **The minified release build sends a wake** (left by P4): the play and foss release APKs as senders, phone to
+    phone, show `PUSH_WAKE_SENT` in logcat.
+- **What the numbers decide** (each kept at its value until then, owner):
+  - The wake window, `SYNC_WINDOW` = 3 minutes (P7), and whether to extend it while messages keep arriving; today a
+    conversation that goes past the window costs another wake and boot.
+  - The fallback cadence in the push mode, the periodic mode's 15 minutes (P7), from the battery nights.
+  - The coalescing windows: the sender's `pushWakeMessageCoalesce` (30 s) and `pushWakeCallCoalesce` (5 s), and the
+    gateway's `pushGatewayMessageCoalesce` (15 s) and `pushGatewayCallCoalesce` (3 s) (P4).
+  - A `collapse_key` per urgency in `DefaultFcmClient`. FCM keeps at most 100 pending non-collapsible messages per
+    device and drops them all past that (P4).
+  - Whether existing always-on installs move to push (P7, [`plan.md`](plan.md)), and whether the push mode should
+    ask for the battery exemption as always on does (P7, P8).
+- **Stage 2 (a sealed envelope in the push): not decided; the owner decides after the matrix.** What it involves,
+  from the code as built:
+  - **The wire is ready.** `PushWake.sealedPayload` (at most 4096 bytes, `MAX_PUSH_SEALED_PAYLOAD_BYTES`) is decoded
+    today and never set, so waiting costs no wire break (Settled Decision 7).
+  - **Less fits than the field allows.** An FCM message is limited to 4 KB, and its data values are strings, so the
+    sealed bytes go as base64. WebPush's one record holds 3993 bytes of plaintext (P3), and its JSON marker needs
+    base64 too. Either way about 3 KB of sealed bytes fit. That bound is derived from the push services' limits,
+    not configured (`architecture/config-and-limits.md`).
+  - **It needs its own design on the phone.** The phone would open the envelope without the node's Tor: the
+    database, the keyring and one ratchet step. The same message later arrives over Tor too. The envelope standard
+    already ACKs a ratchet replay as a duplicate, but which path ingests the message, and how the phone avoids
+    notifying twice, are open.
+  - **What it gains:** a notification without waiting for Tor. On an emulator with Tor's state cached, P0 had the
+    message 4.9–6.4 s after the wake; on cellular it is still unmeasured. iOS needs it later anyway (Settled
+    Decision 7).
+  - **What it costs:** the sealed content goes through Google or the distributor. It is end-to-end encrypted, but
+    its size shows, where today's marker is fixed. It also adds a second ingest path on the phone. The sender
+    already seals a message per device for the outbox, so the push could carry that envelope when it fits.
+  - **Inputs from the matrix:** wake to notification on cellular in deep idle (Tor's boot), how often a wake is
+    held by `WORKER` (expedited work can wait for quota or a network), and UnifiedPush without the battery
+    exemption.
 
 **Goal.** Measure real-world latency, reliability, and overnight battery on real hardware (including Xiaomi and
 GrapheneOS), decide Stage 2, and update project documentation.

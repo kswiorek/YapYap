@@ -54,6 +54,28 @@ optional `WireExtensions` block (an empty block is not written; a body ending wh
 present block holds at least one entry); each kind keeps unknown tags (`unknownExtensions`) and re-encodes them. An
 unknown kind decodes to `GlobalEventPayload.Unknown`.
 
+**Device services and push targets on the wire** ([`mobile/push-notifications.md`](mobile/push-notifications.md),
+Settled Decision 3):
+
+- `SetDeviceServices` (kind 9) is a list of at most 32 entries (`MAX_DEVICE_SERVICES`), one per kind. An entry is
+  its kind byte and a length-prefixed body of at most 4096 bytes, so a decoder keeps an entry of a kind it does not
+  know (`DeviceService.Unknown`) and writes it back unchanged. The entry kinds:
+    - **1, `PushGateway`:** the gateway's four public Firebase identifiers (`FcmClientConfig`: project id,
+      application id, API key, sender id) and/or its VAPID public key (a 65-byte uncompressed P-256 point), at least
+      one of the two.
+    - **2, reserved for STUN/TURN servers** (`IceServer`: urls, username, credential). The variant comes with the
+      WebRTC work that reads it; until then a kind-2 entry decodes as `Unknown`.
+    - Every member reads every entry, so an entry never holds a secret: the gateway's service-account key and VAPID
+      private key stay in its keyring, and a TURN credential would be shared with the whole network by design.
+- `SetPushTarget` (kind 10) holds an optional target: its kind byte and a length-prefixed body. The target kinds:
+    - **1, `Fcm`:** the gateway device that forwards to FCM, and the FCM token.
+    - **2, `UnifiedPush`:** the WebPush endpoint, `p256dh`, `auth`, and an optional gateway device (needed when the
+      distributor wants VAPID, or to keep the sender's address from the push service).
+    - A kind this version does not know decodes as `PushTarget.Unknown`. A token, or an endpoint with its `auth`
+      secret, lets anyone push to the device, so neither is ever printed.
+- A `PushWake` (SYSTEM kind 9) names only the target device and the urgency, never a token: the gateway reads the
+  target's committed `SetPushTarget` and forwards only when it names this gateway.
+
 ## 2. Canonical order and the fold
 
 - **Fold order**: topological order over the `prevIds` edges present in the stored set

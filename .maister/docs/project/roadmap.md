@@ -37,8 +37,8 @@
   for later on a Mac; mobile video stays future work, and push wake-ups + proper process management are in progress
   (`docs/mobile/plan.md` item 1: the core side, P1–P5, done 2026-12-19; the Android flavors and push reception, P6,
   done 2026-12-20; the push background mode and wake windows, P7, done 2026-12-20; the settings, P8, done
-  2026-12-20; the real-phone check, P9, next), then the owner-led real-phone session, battery and first tagged
-  release. Phase 1 done
+  2026-12-20; P9's docs done 2026-12-21, its real-phone matrix and the Stage 2 decision the owner's, from its
+  runbook), then the owner-led real-phone session, battery and first tagged release. Phase 1 done
   2026-12-13: the Android app builds and launches, CI (`android.yml`) keeps it building. Phase 2 done 2026-12-13:
   the core runs on Android (Keystore keyring, SQLCipher for Android, network monitor); a desktop and the tablet
   emulator onboard, message both ways over Tor and send a file. Phase 3 done 2026-12-13: the node outlives the
@@ -66,9 +66,10 @@
   phone work; `core:connectedAndroidDeviceTest` passed 18/18 and the Compact emulator walkthrough was recorded
   (2026-12-18). Phase H done 2026-12-18: owner set the four release secrets, CI built the signed APKs and the app
   installs fine. What is left is in `docs/mobile/plan.md`: **push notifications + proper process management (in
-  progress: core side P1–P5, Android reception P6, the push background mode P7 and the settings P8 done, P9
-  next)**, then the owner-led real-phone session, battery measurement and first tagged release/F-Droid
-  (old android-finish/follow-ups docs were consolidated into it).
+  progress: core side P1–P5, Android reception P6, the push background mode P7, the settings P8 and P9's docs
+  done; P9's real-phone matrix and Stage 2 decision are the owner's)**, then the owner-led real-phone session,
+  battery measurement and first tagged release/F-Droid (old android-finish/follow-ups docs were consolidated into
+  it).
 
 ### Medium Priority (from project analysis; not yet owner-prioritized)
 
