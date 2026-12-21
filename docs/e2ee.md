@@ -191,9 +191,14 @@ Tampering with any header field causes AEAD verification failure rather than sil
 
 - X3DH DH term ordering (DH1–DH4) per standard construction
 - Signed prekey signature verification in `PeerKeys.resolvePeerPreKeyBundle`
-- Double Ratchet with out-of-order support (`skipMessageKeys`, `MAX_SKIP = 256`); skipped keys keyed by
-  `(remoteDh, messageNumber)`; superseded DH chains tombstoned via `RatchetSkippedKeyId.SUPERSEDED_DH_CHAIN` in the same
-  `skipped_message_keys` blob (no extra DB columns)
+- Double Ratchet with out-of-order support: `skipMessageKeys` refuses a gap above
+  `CryptoWireLimits.MAX_SKIP_PER_CHAIN_STEP` (256); skipped keys keyed by `(remoteDh, messageNumber)`; a superseded DH
+  chain that still has skipped keys is tombstoned via `RatchetSkippedKeyId.SUPERSEDED_DH_CHAIN` in the same
+  `crypto_session_skipped_keys` table (no extra DB columns)
+- Skipped keys bounded per session: keys and tombstones together stay within `CryptoWireLimits.MAX_SKIPPED_KEYS_COUNT`
+  (513: two full skips and a tombstone, the most one message adds). Beyond it the oldest are dropped, in the order they
+  were added, which the store keeps. A late message whose key was dropped cannot be opened; on the chain still being
+  received it is reported as a `Replay`, since nothing records that its key was dropped rather than used
 - Session state persistence (`crypto_sessions` table)
 - Per-peer mutex in `DefaultCryptoSessionManager`
 - Envelope-level Ed25519 signing over the encrypted payload
@@ -296,22 +301,22 @@ Review findings that motivated the redesign (2026-12-01):
 - `initiator_ephemeral_private_key` — **not written** in session meta after X3DH bootstrap; external ephemeral buffers
   are zeroed once copied into ratchet `local_dh_private_key` (which holds `EK_A` until the first peer reply advances the
   ratchet). Public ephemeral is retained in meta for handshake re-attach and `OpkOffer` binding.
-- `skipped_message_keys` — bounded in practice: per-step skip capped by `MAX_SKIP = 256`; superseded DH chains
-  tombstoned and drained; idle session supersede + retention prune drops whole rows when unused.
+- `crypto_session_skipped_keys` — bounded: at most 256 keys per skip and 513 entries per session, oldest dropped first;
+  idle session supersede + retention prune drops whole rows when unused.
 - Full ratchet chain state (still at rest under SQLCipher; RAM wipe tracked separately below).
 
 SQLCipher protects at rest. Persistence hardening:
 
 - ~~Zeroing ephemeral private keys after epoch-2 bootstrap completes.~~ ✅ Initiator ephemeral private keys zeroed in RAM
   and omitted from persistence after 3-DH / 4-DH bootstrap.
-- ~~Bounding persisted `skipped_message_keys` size.~~ ✅ Superseded receive DH chains tombstoned in the existing
-  skipped-keys map; late decrypt on old chains; orphan superseded headers fail closed; markers pruned when chain
-  drained; session rows pruned by housekeeping when idle/superseded.
+- ~~Bounding persisted `skipped_message_keys` size.~~ ✅ Total bounded by dropping the oldest entries; superseded receive
+  DH chains tombstoned in the existing skipped-keys map while they have skipped keys; late decrypt on old chains; orphan
+  superseded headers fail closed; session rows pruned by housekeeping when idle/superseded.
 - RAM wipe behavior (Sprint 7 goal) — ⬜ deferred.
 
 **Tests:** `initiatorEphemeralPrivateKey_notPersistedAfterBootstrap`; `DoubleRatchetSessionTest` —
 `decrypt_lateMessageOnSupersededDhChain_usesSkippedKey`, `decrypt_orphanOnSupersededDhChain_failsWithoutSkippedKey`,
-`snapshot_restore_preservesSupersededDhSkippedKeys`.
+`snapshot_restore_preservesSupersededDhSkippedKeys`; `SkippedMessageKeysPersistenceJvmTest`.
 
 ---
 
@@ -614,6 +619,7 @@ and `fileTransferTtl < supersededSessionRetention`.
 | `DefaultCryptoSessionManagerTest` | Bootstrap, `FOUR_DH` rejection, bidirectional, out-of-order, simultaneous init, handshake re-attach, generation reset, idle supersede, retention prune, `sessionGeneration`    |
 | `CryptoMaintenanceTest`           | Banned peers' sessions deleted, active peers' kept                                                                                                                             |
 | `DefaultCryptoSessionStoreJvmTest`| SQL store round trip, canonical invariant, `latestGeneration`, `deletePeer`                                                                                                     |
+| `SkippedMessageKeysPersistenceJvmTest` | Skipped keys over the SQL store: losses across chains, a largest skip, a long loss-free conversation, oldest dropped beyond the total                                      |
 | `KmpCryptoProviderTest`           | AEAD round-trip, AAD round-trip, tamper rejection                                                                                                                              |
 
 ### Integration tests (recommended backlog)
@@ -670,3 +676,4 @@ and `fileTransferTtl < supersededSessionRetention`.
 | 2026-12-01 | Key lifecycle design: SPK rotation via device-authored `SetSignedPreKey` global events with a retired-key grace period; OPKs reserved per peer device for the next session's 4-DH first flight, replacing the epoch-2 upgrade (one session lane per peer); bans forget peer crypto state instead of rotating keys. OPK review findings recorded under backlog item 5; package table updated; session-retention window marked implemented. Plan: `e2ee-key-lifecycle-plan.md`. |
 | 2026-12-01 | Key lifecycle phases 1–2 built: banned peers' sessions deleted by crypto maintenance; one session lane per peer (epoch-2 upgrade, `sessionEpoch`, the OPK pool and `OpkOfferBinding` removed; wire version 2). Session model, lifecycle, backlog 3–5, wire format and test tables rewritten. |
 | 2026-12-02 | Key lifecycle phases 3–4 built: SPK rotation (`SetSignedPreKey`, `SignedPreKeyStatus`, rotation + publisher, stale-SPK reset, `UnknownSignedPreKey`); OPKs reserved per peer for the next session's 4-DH handshake (`WithOpkOffer`, two crypto stores, atomic consumption, stale-offer reset, `UnknownOneTimePreKey`). |
+| 2026-12-21 | Skipped keys bounded per session by dropping the oldest, instead of failing the save (which broke a session after 256 turns or losses spread over chains); a chain without skipped keys leaves no tombstone. |
