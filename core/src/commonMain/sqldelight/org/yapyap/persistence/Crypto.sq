@@ -86,12 +86,14 @@ insertCryptoSessionSkippedKey:
 INSERT INTO crypto_session_skipped_keys (session_id, dh_public_key, message_number, message_key)
 VALUES (?, ?, ?, ?);
 
+-- The skipped keys come back in the order they were saved (a save rewrites them all, and rowids
+-- grow): the ratchet drops the oldest first.
 selectCryptoSessionsByPeerWithKeys:
 SELECT cs.*, sk.dh_public_key AS skipped_dh_public_key, sk.message_number AS skipped_message_number, sk.message_key AS skipped_message_key
 FROM crypto_sessions cs
 LEFT JOIN crypto_session_skipped_keys sk ON sk.session_id = cs.session_id
 WHERE cs.peer_device_id = ?
-ORDER BY cs.session_generation, cs.role;
+ORDER BY cs.session_generation, cs.role, sk.rowid;
 
 setCanonicalByPeerRoleAndGeneration:
 UPDATE crypto_sessions

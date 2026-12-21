@@ -19,7 +19,16 @@ internal object CryptoWireLimits {
     const val MAX_STRING_ID_BYTES: Int = 256
     const val MAX_OPK_ID_BYTES: Int = 64
     const val MAX_OPK_PUBLIC_KEY_BYTES: Int = 64
-    const val MAX_SKIPPED_KEYS_COUNT: Int = 256
+
+    /** Most message keys one receive chain may skip ahead at once; a larger gap is refused. */
+    const val MAX_SKIP_PER_CHAIN_STEP: Int = 256
+
+    /**
+     * Most skipped-key entries (message keys and superseded-chain markers) a session holds; beyond
+     * it the oldest are dropped. One message can skip twice (the end of the previous chain and the
+     * start of its own) and add one marker, so it never pushes out a key it has just derived.
+     */
+    const val MAX_SKIPPED_KEYS_COUNT: Int = 2 * MAX_SKIP_PER_CHAIN_STEP + 1
 
     fun requireDhPublicKeySize(size: Int) {
         require(size in 1..MAX_DH_PUBLIC_KEY_BYTES) {
