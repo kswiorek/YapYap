@@ -80,7 +80,7 @@ object PermissionRequests {
     }
 
     private fun CancellableContinuation<Unit>.resumeIfActive() {
-        if (isActive) resume(Unit) {}
+        if (isActive) resume(Unit) { _, _, _ -> }
     }
 
     /**

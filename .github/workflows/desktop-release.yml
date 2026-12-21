@@ -30,6 +30,10 @@ jobs:
       # gradle/gradle-daemon-jvm.properties names; Gradle downloads it. The runner's own JDK only starts the wrapper.
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          # Keep cached dependencies across workflows: the default on-success cleanup prunes artifacts a job
+          # did not use (e.g. Compose's release-only JDK probe in a test job), forcing later re-downloads.
+          cache-cleanup: never
 
       # The tag names the version: v1.2.3 or v1.2.3-beta releases 1.2.3 (Android's versionCode needs all three
       # numbers). A tag without one fails rather than releasing another version; a run without a tag takes

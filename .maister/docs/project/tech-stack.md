@@ -171,7 +171,10 @@ a `v*` tag (the tag supplies the version or the run fails without three numbers;
 `gradle.properties` `appVersion`), builds the signed release APKs (the keystore and its passwords from repository
 secrets), checks each signature and attaches them with their checksums to the tag's release; `desktop-release.yml`
 resolves the version the same way. The four release secrets are set on the repository and the signed CI APKs
-install (Phase H done 2026-12-18).
+install (Phase H done 2026-12-18). Because shared GitHub runner IPs get HTTP 429 from Maven Central, Gradle resolves
+it through Google's hosted Maven Central mirror first (`settings.gradle.kts`) with retries/backoff for fallback
+(`gradle.properties`), and `setup-gradle` uses `cache-cleanup: never` so artifacts used only by one workflow (such as
+Compose's release-only JDK probe) are not pruned from the shared cache by the test jobs.
 The desktop app itself runs and ships on the **JetBrains Runtime 25** (`compose.desktop.application.javaHome` from a
 `JvmVendorSpec.JETBRAINS` toolchain, provisioned by foojay), with **jbr-api 1.12.0** so the custom title bar can merge
 into

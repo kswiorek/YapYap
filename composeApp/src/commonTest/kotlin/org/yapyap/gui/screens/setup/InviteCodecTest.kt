@@ -41,7 +41,7 @@ class InviteCodecTest {
         addAll(Random(6).nextBytes(32).toList())
         add(1); add(0); add(0); add(0); add(64)
         addAll(Random(7).nextBytes(64).toList())
-    }.map { it.toByte() }.toByteArray()
+    }.toByteArray()
 
     @Test
     fun encodeDecode_roundTripsInviteBytes() {
