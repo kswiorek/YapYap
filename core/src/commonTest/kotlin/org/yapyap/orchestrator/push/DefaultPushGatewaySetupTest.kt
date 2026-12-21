@@ -21,11 +21,12 @@ class DefaultPushGatewaySetupTest {
 
     private suspend fun world(confirmed: Boolean = true) = PushSetupWorld().also { it.seed(confirmed) }
 
-    private suspend fun PushSetupWorld.configure(
+    private suspend fun configure(
+        w: PushSetupWorld,
         json: String = serviceAccount(),
         projectId: String = FCM_CONFIG.projectId,
     ): Outcome<PushGatewayConfigRefusal> =
-        setup.configureFcm(projectId, FCM_CONFIG.applicationId, FCM_CONFIG.apiKey, FCM_CONFIG.gcmSenderId, json)
+        w.setup.configureFcm(projectId, FCM_CONFIG.applicationId, FCM_CONFIG.apiKey, FCM_CONFIG.gcmSenderId, json)
 
     private fun gateway(vapid: Int?, fcm: Boolean = true) = DeviceService.PushGateway(
         fcm = FCM_CONFIG.takeIf { fcm },
@@ -36,7 +37,7 @@ class DefaultPushGatewaySetupTest {
     fun configureFcm_validKeyFile_storesTheKeysBeforePublishingTheGateway() = runTest {
         val w = world()
 
-        val outcome = w.configure()
+        val outcome = configure(w)
 
         assertEquals(Outcome.Published, outcome)
         assertEquals(gateway(vapid = 1), w.committedGateway())
@@ -49,8 +50,8 @@ class DefaultPushGatewaySetupTest {
     fun configureFcm_sameConfigTwice_publishesOnce() = runTest {
         val w = world()
 
-        w.configure()
-        val again = w.configure()
+        configure(w)
+        val again = configure(w)
 
         assertEquals(Outcome.Published, again)
         assertEquals(1, w.projector.publishedServices.size)
@@ -59,9 +60,9 @@ class DefaultPushGatewaySetupTest {
     @Test
     fun configureFcm_newKeyFileOfTheSameProject_replacesTheKeyWithoutAChainEvent() = runTest {
         val w = world()
-        w.configure()
+        configure(w)
 
-        val outcome = w.configure(json = serviceAccount(key = "key-2"))
+        val outcome = configure(w, json = serviceAccount(key = "key-2"))
 
         assertEquals(Outcome.Published, outcome)
         assertEquals(1, w.projector.publishedServices.size)
@@ -72,7 +73,7 @@ class DefaultPushGatewaySetupTest {
     fun configureFcm_keyFileOfAnotherProject_isRefusedWithoutTouchingTheKeyring() = runTest {
         val w = world()
 
-        val outcome = w.configure(json = serviceAccount(project = "someone-elses"))
+        val outcome = configure(w, json = serviceAccount(project = "someone-elses"))
 
         assertEquals(Outcome.Refused(PushGatewayConfigRefusal.ProjectIdMismatch), outcome)
         assertNull(w.key(fcmSlot))
@@ -84,7 +85,7 @@ class DefaultPushGatewaySetupTest {
     fun configureFcm_unusableKeyFile_isRefused() = runTest {
         val w = world()
 
-        val outcome = w.configure(json = """{"type":"authorized_user"}""")
+        val outcome = configure(w, json = """{"type":"authorized_user"}""")
 
         assertEquals(Outcome.Refused(PushGatewayConfigRefusal.InvalidServiceAccountJson), outcome)
         assertNull(w.key(fcmSlot))
@@ -105,7 +106,7 @@ class DefaultPushGatewaySetupTest {
         val w = world()
         w.keyStore.unavailable = true
 
-        val outcome = w.configure()
+        val outcome = configure(w)
 
         assertEquals(Outcome.Refused(PushGatewayConfigRefusal.KeyringUnavailable), outcome)
         assertTrue(w.projector.publishedServices.isEmpty())
@@ -115,7 +116,7 @@ class DefaultPushGatewaySetupTest {
     fun configureFcm_deviceNotConfirmed_isRefusedAsNotOnboarded() = runTest {
         val w = world(confirmed = false)
 
-        val outcome = w.configure()
+        val outcome = configure(w)
 
         assertEquals(Outcome.Refused(PushGatewayConfigRefusal.NotOnboarded), outcome)
         assertNull(w.key(fcmSlot))
@@ -128,7 +129,7 @@ class DefaultPushGatewaySetupTest {
         w.keyStore.putKey(fcmSlot, old)
         w.projector.refusal = PushSetupWorld.frontierUnavailable()
 
-        val outcome = w.configure()
+        val outcome = configure(w)
 
         assertEquals(
             Outcome.Refused(PushGatewayConfigRefusal.PublishFailed(GlobalEventRefusal.NotReady)),
@@ -144,7 +145,7 @@ class DefaultPushGatewaySetupTest {
         val w = world()
         w.keyStore.putKey(vapidSlot, FakePushGatewayKeys.vapidPrivateKey(7))
 
-        w.configure()
+        configure(w)
 
         assertEquals(gateway(vapid = 7), w.committedGateway())
         assertContentEquals(FakePushGatewayKeys.vapidPrivateKey(7), w.key(vapidSlot))
@@ -155,7 +156,7 @@ class DefaultPushGatewaySetupTest {
         val w = world()
         w.keyStore.putKey(vapidSlot, byteArrayOf(1, 2, 3))
 
-        w.configure()
+        configure(w)
 
         assertEquals(gateway(vapid = 1), w.committedGateway())
         assertContentEquals(FakePushGatewayKeys.vapidPrivateKey(1), w.key(vapidSlot))
@@ -193,7 +194,7 @@ class DefaultPushGatewaySetupTest {
     @Test
     fun enableVapidOnly_afterAnFcmGateway_withdrawsTheProjectAndDeletesItsKey() = runTest {
         val w = world()
-        w.configure()
+        configure(w)
 
         w.setup.enableVapidOnly()
 
@@ -219,7 +220,7 @@ class DefaultPushGatewaySetupTest {
     @Test
     fun disable_runningGateway_withdrawsTheEntryAndRemovesBothKeys() = runTest {
         val w = world()
-        w.configure()
+        configure(w)
         val reloadsBefore = w.gateway.reloads
 
         val outcome = w.setup.disable()
@@ -247,7 +248,7 @@ class DefaultPushGatewaySetupTest {
     @Test
     fun disable_publishRefused_keepsTheGatewayAndItsKeys() = runTest {
         val w = world()
-        w.configure()
+        configure(w)
         w.projector.refusal = PushSetupWorld.frontierUnavailable()
 
         val outcome = w.setup.disable()
@@ -260,7 +261,7 @@ class DefaultPushGatewaySetupTest {
     @Test
     fun reconcile_keysMatchTheEntry_publishesNothing() = runTest {
         val w = world()
-        w.configure()
+        configure(w)
 
         w.setup.reconcile()
 
@@ -270,7 +271,7 @@ class DefaultPushGatewaySetupTest {
     @Test
     fun reconcile_serviceAccountMissing_withdrawsTheFcmProject() = runTest {
         val w = world()
-        w.configure()
+        configure(w)
         w.keyStore.deleteKey(fcmSlot)
 
         w.setup.reconcile()
@@ -281,7 +282,7 @@ class DefaultPushGatewaySetupTest {
     @Test
     fun reconcile_serviceAccountOfAnotherProject_withdrawsTheFcmProject() = runTest {
         val w = world()
-        w.configure()
+        configure(w)
         w.keyStore.putKey(fcmSlot, serviceAccount(project = "someone-elses").encodeToByteArray())
 
         w.setup.reconcile()
@@ -292,7 +293,7 @@ class DefaultPushGatewaySetupTest {
     @Test
     fun reconcile_anotherVapidKeyStored_publishesTheStoredOne() = runTest {
         val w = world()
-        w.configure()
+        configure(w)
         w.keyStore.putKey(vapidSlot, FakePushGatewayKeys.vapidPrivateKey(5))
 
         w.setup.reconcile()
@@ -303,7 +304,7 @@ class DefaultPushGatewaySetupTest {
     @Test
     fun reconcile_noKeysLeft_withdrawsTheGateway() = runTest {
         val w = world()
-        w.configure()
+        configure(w)
         w.keyStore.deleteKey(fcmSlot)
         w.keyStore.deleteKey(vapidSlot)
 
@@ -316,7 +317,7 @@ class DefaultPushGatewaySetupTest {
     @Test
     fun reconcile_keyringNotAnswering_changesNothing() = runTest {
         val w = world()
-        w.configure()
+        configure(w)
         w.keyStore.unavailable = true
 
         w.setup.reconcile()

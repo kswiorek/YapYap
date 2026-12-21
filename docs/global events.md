@@ -535,8 +535,8 @@ RbacProjector(
     - **Commit:** `device_services` (one row per entry, its wire body) and `device_push_targets`, rewritten when the
       defining node moves, through `IdentityWriter.setDeviceServices` / `setDevicePushTarget`. A ban's tombstone
       deletes both, so a banned device offers nothing and is never woken. The commit emits `DeviceServicesChanged` /
-      `PushTargetChanged(deviceId)`, a ban included. Routing reads them through `DeviceDirectory` (`getPushTarget`,
-      `getPushGateway`), the orchestrator through `IdentityReader` (`getActiveDeviceServices`, `getPushTarget`).
+      `PushTargetChanged(deviceId)`, a ban included. Routing reads the push target through `DeviceDirectory`
+      (`getPushTarget`), the orchestrator both through `IdentityReader` (`getActiveDeviceServices`, `getPushTarget`).
 - **Commit is a merge, never a blind swap.** Preserve local-only fields:
   `is_local_account` / `is_local_device`, `reliability_score`, `last_seen_timestamp`,
   and the `signed_prekeys` table (a device's push target is chain-derived: `SetPushTarget`, above). Chain-derived fields: account pub key,

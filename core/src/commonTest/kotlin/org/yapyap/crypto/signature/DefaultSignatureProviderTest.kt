@@ -14,7 +14,6 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
-import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.protocol.identity.AccountIdentity
 import org.yapyap.protocol.identity.DeviceIdentity
@@ -190,6 +189,5 @@ class DefaultSignatureProviderTest {
         override suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint? =
             resolveTorEndpointForDevice(deviceId)
         override suspend fun getPushTarget(deviceId: PeerId): PushTarget? = null
-        override suspend fun getPushGateway(deviceId: PeerId): DeviceService.PushGateway? = null
     }
 }

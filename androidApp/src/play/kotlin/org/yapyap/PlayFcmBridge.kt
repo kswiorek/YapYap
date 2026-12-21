@@ -7,8 +7,8 @@ import com.google.android.gms.tasks.Task
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.messaging.FirebaseMessaging
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
+import org.yapyap.gui.session.runGuarded
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -36,13 +36,8 @@ class PlayFcmBridge(private val context: Context) : FcmBridge {
         FirebaseApp.initializeApp(context, options)
     }
 
-    override suspend fun token(): FcmToken = try {
-        FcmToken.Issued(FirebaseMessaging.getInstance().token.await())
-    } catch (e: CancellationException) {
-        throw e
-    } catch (_: Exception) {
-        FcmToken.Failed
-    }
+    override suspend fun token(): FcmToken =
+        runGuarded { FcmToken.Issued(FirebaseMessaging.getInstance().token.await()) }.getOrDefault(FcmToken.Failed)
 
     override suspend fun deleteToken() {
         FirebaseMessaging.getInstance().deleteToken().await()

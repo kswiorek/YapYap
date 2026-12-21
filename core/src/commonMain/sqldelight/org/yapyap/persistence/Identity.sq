@@ -274,11 +274,6 @@ deleteDeviceServicesForDevice:
 DELETE FROM device_services
 WHERE device_id = ?;
 
-selectDeviceServicesForDevice:
-SELECT kind, body
-FROM device_services
-WHERE device_id = ?;
-
 -- Every device's services, banned devices left out.
 selectActiveDeviceServices:
 SELECT device_services.device_id, device_services.kind, device_services.body

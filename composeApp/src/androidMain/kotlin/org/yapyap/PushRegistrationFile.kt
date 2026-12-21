@@ -92,8 +92,9 @@ class PushRegistrationFile(private val dir: Path) : PushRegistrationStore {
         val failure: UnifiedPushFailure? = null,
     )
 
+    /** Not a data class: the URL and the `auth` secret let anyone push to the device, so no `toString` prints them. */
     @Serializable
-    private data class StoredEndpoint(val url: String, val p256dh: String, val auth: String)
+    private class StoredEndpoint(val url: String, val p256dh: String, val auth: String)
 
     private companion object {
         val json = Json { ignoreUnknownKeys = true }

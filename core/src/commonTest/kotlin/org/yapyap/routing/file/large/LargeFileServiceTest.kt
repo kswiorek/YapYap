@@ -18,7 +18,6 @@ import org.yapyap.protocol.LargeFileAbortReason
 import org.yapyap.protocol.LargeFileFrame
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
-import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.protocol.envelopes.FileManifest
 import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.routing.file.LargeFileResult
@@ -77,7 +76,6 @@ class LargeFileServiceTest {
         override suspend fun getAccountStatus(accountId: AccountId): IdentityStatus? = null
         override suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint? = null
         override suspend fun getPushTarget(deviceId: PeerId): PushTarget? = null
-        override suspend fun getPushGateway(deviceId: PeerId): DeviceService.PushGateway? = null
     }
 
     private class BytePlaintext(

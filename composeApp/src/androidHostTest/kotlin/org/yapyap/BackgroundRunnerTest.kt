@@ -210,7 +210,7 @@ class BackgroundRunnerTest {
     }
 
     @Test
-    fun windowEnd_restartPending_endsTheProcessOnceTheNodeStopped() = runTest {
+    fun onPushWake_restartPending_endsTheProcessOnceTheWindowStopsTheNode() = runTest {
         restartPending = true
         val runner = runner()
         runner.onPushWake()
@@ -224,7 +224,7 @@ class BackgroundRunnerTest {
     }
 
     @Test
-    fun windowEnd_noRestartPending_keepsTheProcess() = runTest {
+    fun onPushWake_noRestartPending_keepsTheProcessAfterTheWindow() = runTest {
         val runner = runner()
         runner.onPushWake()
         advanceTimeBy(SYNC_WINDOW + 1.milliseconds)
@@ -249,7 +249,7 @@ class BackgroundRunnerTest {
     }
 
     @Test
-    fun periodicMode_leavingTheScreen_lingersThenStopsTheNode() = runTest {
+    fun linger_periodicModeLeavingTheScreen_stopsTheNodeAfterTheLinger() = runTest {
         mode(BackgroundMode.PERIODIC)
         focused.value = true
         val runner = runner()
@@ -268,7 +268,7 @@ class BackgroundRunnerTest {
     }
 
     @Test
-    fun modeSwitch_toAlwaysOn_cancelsPeriodicSync_andTheServiceFollowsTheNode() = runTest {
+    fun start_switchToAlwaysOn_cancelsPeriodicSync_andTheServiceFollowsTheNode() = runTest {
         focused.value = true
         val runner = runner()
         assertTrue(node.running)

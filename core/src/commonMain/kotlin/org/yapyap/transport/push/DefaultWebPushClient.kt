@@ -7,6 +7,11 @@ import io.ktor.client.request.setBody
 import io.ktor.http.ContentType
 import io.ktor.http.DEFAULT_PORT
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode.Companion.Forbidden
+import io.ktor.http.HttpStatusCode.Companion.Gone
+import io.ktor.http.HttpStatusCode.Companion.NotFound
+import io.ktor.http.HttpStatusCode.Companion.TooManyRequests
+import io.ktor.http.HttpStatusCode.Companion.Unauthorized
 import io.ktor.http.Url
 import io.ktor.http.content.ByteArrayContent
 import kotlinx.coroutines.CancellationException
@@ -76,12 +81,12 @@ internal class DefaultWebPushClient(
         return "vapid t=$token, k=${PushJwt.base64Url.encode(vapid.publicKey)}"
     }
 
-    private fun result(status: Int): PushSendResult = when {
-        status in 200..299 -> PushSendResult.Delivered
-        status == NOT_FOUND || status == GONE -> PushSendResult.TokenUnregistered
-        status == UNAUTHORIZED || status == FORBIDDEN -> PushSendResult.AuthFailed
-        status == TOO_MANY_REQUESTS -> PushSendResult.QuotaExceeded
-        status in 400..499 -> PushSendResult.Rejected(status, null)
+    private fun result(status: Int): PushSendResult = when (status) {
+        in 200..299 -> PushSendResult.Delivered
+        NotFound.value, Gone.value -> PushSendResult.TokenUnregistered
+        Unauthorized.value, Forbidden.value -> PushSendResult.AuthFailed
+        TooManyRequests.value -> PushSendResult.QuotaExceeded
+        in 400..499 -> PushSendResult.Rejected(status, null)
         else -> PushSendResult.TransientFailure(status, null)
     }
 
@@ -90,11 +95,6 @@ internal class DefaultWebPushClient(
         private const val TTL_HEADER = "TTL"
         private const val URGENCY_HEADER = "Urgency"
         private const val URGENCY_HIGH = "high"
-        private const val UNAUTHORIZED = 401
-        private const val FORBIDDEN = 403
-        private const val NOT_FOUND = 404
-        private const val GONE = 410
-        private const val TOO_MANY_REQUESTS = 429
 
         /**
          * How long a VAPID token is valid. RFC 8292 §2 caps `exp` at 24 hours after the request; half of that

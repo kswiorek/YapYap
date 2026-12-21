@@ -119,26 +119,31 @@ internal class DefaultPushWakeDispatcher(
                     systemSender.sendPushWake(route.gateway, wake)
                 }
                 AppLog.debug(
-                    LogComponent.ROUTER,
-                    LogEvent.PUSH_WAKE_SENT,
-                    "Push wake sent to the gateway",
-                    fields + ("gateway" to route.gateway),
+                    component = LogComponent.ROUTER,
+                    event = LogEvent.PUSH_WAKE_SENT,
+                    message = "Push wake sent to the gateway",
+                    fields = fields + ("gateway" to route.gateway),
                 )
             }
 
             is Route.Direct -> {
                 val ttl = ctx.routerConfig.value.pushWakeTtl(urgency)
                 when (val result = webPush.sendWake(route.target, urgency, ttl, vapid = null)) {
-                    PushSendResult.Delivered ->
-                        AppLog.debug(LogComponent.ROUTER, LogEvent.PUSH_WAKE_SENT, "Push wake posted", fields)
+                    PushSendResult.Delivered -> AppLog.debug(
+                        component = LogComponent.ROUTER,
+                        event = LogEvent.PUSH_WAKE_SENT,
+                        message = "Push wake posted",
+                        fields = fields,
+                    )
 
                     PushSendResult.TokenUnregistered -> {
                         stale.markStale(device, route.target)
                         AppLog.info(
-                            LogComponent.ROUTER,
-                            LogEvent.PUSH_WAKE_FAILED,
-                            "WebPush endpoint is unregistered; not posted to again until its device publishes another",
-                            fields,
+                            component = LogComponent.ROUTER,
+                            event = LogEvent.PUSH_WAKE_FAILED,
+                            message = "WebPush endpoint is unregistered; not posted to again until its device " +
+                                "publishes another",
+                            fields = fields,
                         )
                     }
 
@@ -146,10 +151,10 @@ internal class DefaultPushWakeDispatcher(
                     PushSendResult.QuotaExceeded,
                     is PushSendResult.Rejected,
                     is PushSendResult.TransientFailure -> AppLog.warn(
-                        LogComponent.ROUTER,
-                        LogEvent.PUSH_WAKE_FAILED,
-                        "Push wake not accepted",
-                        fields + ("result" to result),
+                        component = LogComponent.ROUTER,
+                        event = LogEvent.PUSH_WAKE_FAILED,
+                        message = "Push wake not accepted",
+                        fields = fields + ("result" to result),
                     )
                 }
             }

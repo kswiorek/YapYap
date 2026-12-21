@@ -140,17 +140,22 @@ internal class DefaultPushGatewayService(
         val failure = when (result) {
             PushSendResult.Delivered -> {
                 statsFlow.update { it.copy(forwarded = it.forwarded + 1) }
-                AppLog.debug(LogComponent.ROUTER, LogEvent.PUSH_WAKE_SENT, "Push gateway forwarded a wake", fields)
+                AppLog.debug(
+                    component = LogComponent.ROUTER,
+                    event = LogEvent.PUSH_WAKE_SENT,
+                    message = "Push gateway forwarded a wake",
+                    fields = fields,
+                )
                 return
             }
 
             PushSendResult.TokenUnregistered -> {
                 stale.markStale(send.device, send.target)
                 AppLog.info(
-                    LogComponent.ROUTER,
-                    LogEvent.PUSH_WAKE_FAILED,
-                    "Push target is unregistered; not pushed again until its device publishes another",
-                    fields,
+                    component = LogComponent.ROUTER,
+                    event = LogEvent.PUSH_WAKE_FAILED,
+                    message = "Push target is unregistered; not pushed again until its device publishes another",
+                    fields = fields,
                 )
                 PushGatewayFailure.TOKEN_UNREGISTERED
             }
@@ -165,7 +170,12 @@ internal class DefaultPushGatewayService(
     }
 
     private fun notAccepted(fields: Map<String, Any?>, failure: PushGatewayFailure): PushGatewayFailure {
-        AppLog.warn(LogComponent.ROUTER, LogEvent.PUSH_WAKE_FAILED, "Push gateway wake not accepted", fields)
+        AppLog.warn(
+            component = LogComponent.ROUTER,
+            event = LogEvent.PUSH_WAKE_FAILED,
+            message = "Push gateway wake not accepted",
+            fields = fields,
+        )
         return failure
     }
 
@@ -189,17 +199,12 @@ internal class DefaultPushGatewayService(
     }
 
     /** [parse]'s result, or null when the stored secret is unusable. The parsers' messages name a field, never the secret. */
-    private inline fun <T> parsed(what: String, parse: () -> T): T? = try {
-        parse()
-    } catch (e: IllegalArgumentException) {
-        AppLog.error(
-            component = LogComponent.ROUTER,
-            event = LogEvent.PUSH_WAKE_FAILED,
-            message = "The push gateway's stored $what is unusable",
-            fields = mapOf("error" to e.message),
-        )
-        null
-    }
+    private inline fun <T> parsed(what: String, parse: () -> T): T? = guarded(
+        component = LogComponent.ROUTER,
+        event = LogEvent.PUSH_WAKE_FAILED,
+        message = "The push gateway's stored $what is unusable",
+        block = parse,
+    )
 
     private fun drop(source: PeerId, device: PeerId, urgency: PushWakeUrgency, reason: String) {
         AppLog.debug(

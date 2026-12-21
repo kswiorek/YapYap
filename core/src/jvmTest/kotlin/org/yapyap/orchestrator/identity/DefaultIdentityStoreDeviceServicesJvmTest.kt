@@ -61,12 +61,11 @@ class DefaultIdentityStoreDeviceServicesJvmTest {
     )
 
     @Test
-    fun setDeviceServices_gateway_isReadBackByBothViews() = runTest {
+    fun setDeviceServices_gateway_isReadBack() = runTest {
         val store = seededStore()
 
         store.setDeviceServices(peer, listOf(fcmGateway()))
 
-        assertEquals(fcmGateway(), store.getPushGateway(peer))
         assertEquals(mapOf(peer to listOf<DeviceService>(fcmGateway())), store.getActiveDeviceServices())
     }
 
@@ -77,7 +76,7 @@ class DefaultIdentityStoreDeviceServicesJvmTest {
 
         store.setDeviceServices(peer, listOf(vapidGateway()))
 
-        assertEquals(vapidGateway(), store.getPushGateway(peer))
+        assertEquals(mapOf(peer to listOf<DeviceService>(vapidGateway())), store.getActiveDeviceServices())
     }
 
     @Test
@@ -87,7 +86,6 @@ class DefaultIdentityStoreDeviceServicesJvmTest {
 
         store.setDeviceServices(peer, emptyList())
 
-        assertNull(store.getPushGateway(peer))
         assertTrue(store.getActiveDeviceServices().isEmpty())
     }
 
@@ -113,7 +111,7 @@ class DefaultIdentityStoreDeviceServicesJvmTest {
             store.setDeviceServices(peer, listOf(DeviceService.Unknown(2, byteArrayOf(1))))
         }
 
-        assertEquals(fcmGateway(), store.getPushGateway(peer))
+        assertEquals(mapOf(peer to listOf<DeviceService>(fcmGateway())), store.getActiveDeviceServices())
     }
 
     @Test
@@ -123,7 +121,6 @@ class DefaultIdentityStoreDeviceServicesJvmTest {
 
         store.setDeviceServices(stranger, listOf(fcmGateway()))
 
-        assertNull(store.getPushGateway(stranger))
         assertTrue(store.getActiveDeviceServices().isEmpty())
     }
 
@@ -209,7 +206,6 @@ class DefaultIdentityStoreDeviceServicesJvmTest {
         store.tombstoneDevice(peer)
 
         assertEquals(IdentityStatus.BANNED, store.getDeviceStatus(peer))
-        assertNull(store.getPushGateway(peer))
         assertNull(store.getPushTarget(peer))
         assertEquals(mapOf(local to listOf<DeviceService>(vapidGateway())), store.getActiveDeviceServices())
     }

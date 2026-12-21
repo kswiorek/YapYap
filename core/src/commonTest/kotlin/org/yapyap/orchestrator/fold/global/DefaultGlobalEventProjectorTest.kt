@@ -286,7 +286,6 @@ private class TestIdentities : LocalIdentity, LocalKeys, PeerKeys, DeviceDirecto
 
     override suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint? = resolveTorEndpointForDevice(deviceId)
     override suspend fun getPushTarget(deviceId: PeerId): PushTarget? = null
-    override suspend fun getPushGateway(deviceId: PeerId): DeviceService.PushGateway? = null
 }
 
 private class RecordingProjectorRouter : NoopMessageCarrier() {
@@ -2955,7 +2954,6 @@ class DefaultGlobalEventProjectorTest {
         runCurrent()
 
         val device = h.oldPhone.deviceId
-        assertEquals(pushGateway(), h.identityRepo.getPushGateway(device))
         assertEquals(mapOf(device to listOf<DeviceService>(pushGateway())), h.identityRepo.getActiveDeviceServices())
         assertEquals(
             listOf(IdentityStateChange.DeviceServicesChanged(device)),
@@ -2977,7 +2975,6 @@ class DefaultGlobalEventProjectorTest {
         h.projector.publishSetDeviceServices(emptyList())
         runCurrent()
 
-        assertNull(h.identityRepo.getPushGateway(h.oldPhone.deviceId))
         assertTrue(h.identityRepo.getActiveDeviceServices().isEmpty())
         assertEquals(2, h.seen.count { it is IdentityStateChange.DeviceServicesChanged })
     }
@@ -3016,7 +3013,6 @@ class DefaultGlobalEventProjectorTest {
         storeFromGenesisDevice(h, GlobalEventPayload.SetDeviceServices(listOf(iceServerEntry())), at = 12_000L)
         runCurrent()
 
-        assertNull(h.identityRepo.getPushGateway(h.oldPhone.deviceId))
         assertTrue(h.identityRepo.getActiveDeviceServices().isEmpty())
     }
 
@@ -3122,7 +3118,7 @@ class DefaultGlobalEventProjectorTest {
         h.projector.publishSetDeviceServices(listOf(pushGateway()))
         h.projector.publishSetPushTarget(PushTarget.Fcm(h.oldPhone.deviceId, "fcm-token"))
         runCurrent()
-        assertNotNull(h.identityRepo.getPushGateway(member.deviceId))
+        assertTrue(member.deviceId in h.identityRepo.getActiveDeviceServices())
         assertNotNull(h.identityRepo.getPushTarget(member.deviceId))
         h.seen.clear()
 
@@ -3132,7 +3128,6 @@ class DefaultGlobalEventProjectorTest {
         runCurrent()
 
         assertEquals(IdentityStatus.BANNED, h.identityRepo.getDeviceStatus(member.deviceId))
-        assertNull(h.identityRepo.getPushGateway(member.deviceId))
         assertNull(h.identityRepo.getPushTarget(member.deviceId))
         assertTrue(member.deviceId !in h.identityRepo.getActiveDeviceServices())
         assertContains(h.seen, IdentityStateChange.DeviceRemoved(member.deviceId))
@@ -3159,7 +3154,10 @@ class DefaultGlobalEventProjectorTest {
         rebooted.startIn(backgroundScope)
         runCurrent()
 
-        assertEquals(pushGateway(), rebooted.identityRepo.getPushGateway(h.oldPhone.deviceId))
+        assertEquals(
+            listOf<DeviceService>(pushGateway()),
+            rebooted.identityRepo.getActiveDeviceServices()[h.oldPhone.deviceId],
+        )
         assertEquals(target, rebooted.identityRepo.getPushTarget(h.oldPhone.deviceId))
         assertTrue(
             rebooted.seen.none {

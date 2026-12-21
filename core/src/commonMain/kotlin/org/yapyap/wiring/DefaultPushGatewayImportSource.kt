@@ -43,8 +43,9 @@ internal class DefaultPushGatewayImportSource(
         if (!SystemFileSystem.exists(importFile)) return@withContext PushGatewayImportRead.None
         val table = try {
             Toml.parseToTomlTable(readText(importFile))
-        } catch (e: Exception) {
-            return@withContext PushGatewayImportRead.Invalid("not readable as TOML: ${e.message}")
+        } catch (_: Exception) {
+            // The parser's message may quote the offending line, and Invalid never carries a value from the file.
+            return@withContext PushGatewayImportRead.Invalid("not readable as TOML")
         }
         when (text(table, GATEWAY)) {
             "fcm" -> fcmImport(table)

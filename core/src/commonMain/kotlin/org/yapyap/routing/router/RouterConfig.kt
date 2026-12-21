@@ -252,8 +252,9 @@ internal data class RouterConfig(
      * Push wakes, sender side (docs/mobile/push-notifications.md): an offline device is woken for messages at most
      * once per this window, however many messages it is sent. A woken device opens its own link to us, and from then
      * on it isn't woken at all. So the window covers the time from a wake to that link: in the P0 spike the woken
-     * phone's link came up about 4.6 s after the wake, and its own onion was online after at most 16 s. P9 tunes it on
-     * real phones. Each send is also abandoned when its window ends, since the next wake would carry the same news.
+     * phone's link came up about 4.6 s after the wake, and its own onion was online after at most 16 s (real-phone
+     * timings: P9 Status). Each send is also abandoned when its window ends, since the next wake would carry the same
+     * news.
      */
     val pushWakeMessageCoalesce: Duration = 30.seconds,
     /**

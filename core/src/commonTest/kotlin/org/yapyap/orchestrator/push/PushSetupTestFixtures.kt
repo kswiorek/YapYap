@@ -79,7 +79,7 @@ internal class FakePushGatewayKeys : PushGatewayKeys {
  * The global projector as far as the push setup uses it: a publish commits straight into [store] for [local], as the
  * fold would, and emits its change. With [refusal] set, a publish throws it and appends nothing.
  */
-internal class CommittingProjector(
+internal class FakeGlobalEventProjector(
     private val store: InMemoryIdentityStore,
     private val local: PeerId = LOCAL_DEVICE,
 ) : GlobalEventProjector {
@@ -142,7 +142,7 @@ internal class PushSetupWorld {
     val store = InMemoryIdentityStore()
     val keyStore = InMemoryKeyStore()
     val keys = FakePushGatewayKeys()
-    val projector = CommittingProjector(store)
+    val projector = FakeGlobalEventProjector(store)
     val gateway = RecordingLocalPushGateway()
     val localIdentity = FakeIdentityResolver(localAccountId = LOCAL_ACCOUNT, localDeviceId = LOCAL_DEVICE)
     val setup = DefaultPushGatewaySetup(keyStore, keys, projector, store, localIdentity, gateway)

@@ -44,7 +44,6 @@ import org.yapyap.protocol.RoomType
 import org.yapyap.protocol.SpaceId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.DagPayload
-import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.protocol.envelopes.MarkOp
 import org.yapyap.protocol.envelopes.MessageAttachment
 import org.yapyap.protocol.envelopes.PushTarget
@@ -742,7 +741,6 @@ internal class FakeIdentityResolver(
 
     override suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint? = resolveTorEndpointForDevice(deviceId)
     override suspend fun getPushTarget(deviceId: PeerId): PushTarget? = null
-    override suspend fun getPushGateway(deviceId: PeerId): DeviceService.PushGateway? = null
 }
 
 internal class FakeSignatureProvider : SignatureProvider {

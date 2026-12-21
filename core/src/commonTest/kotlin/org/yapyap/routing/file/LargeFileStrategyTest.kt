@@ -18,7 +18,6 @@ import org.yapyap.protocol.PacketType
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.BinaryEnvelope
-import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.protocol.envelopes.FileManifest
 import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.protocol.identity.DeviceIdentity
@@ -160,7 +159,6 @@ class LargeFileStrategyTest {
         override suspend fun getAccountStatus(accountId: AccountId) = null
         override suspend fun getDeclaredTorEndpoint(deviceId: PeerId) = null
         override suspend fun getPushTarget(deviceId: PeerId): PushTarget? = null
-        override suspend fun getPushGateway(deviceId: PeerId): DeviceService.PushGateway? = null
     }
 
     private class Fixture(

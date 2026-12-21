@@ -19,7 +19,6 @@ import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.DeviceService
-import org.yapyap.protocol.envelopes.DeviceServiceKind
 import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.protocol.envelopes.PushTargetKind
 import org.yapyap.protocol.identity.AccountIdentity
@@ -666,13 +665,6 @@ internal class DefaultIdentityStore(
                 }
                 .executeAsList()
                 .groupBy({ it.first }, { it.second })
-        }
-
-    override suspend fun getPushGateway(deviceId: PeerId): DeviceService.PushGateway? =
-        withContext(dbDispatcher) {
-            database.identityQueries.selectDeviceServicesForDevice(deviceId).executeAsList()
-                .firstOrNull { it.kind == DeviceServiceKind.PUSH_GATEWAY.wireValue.toLong() }
-                ?.let { DeviceService.PushGateway.decodeBody(it.body) }
         }
 
     override suspend fun getPushTarget(deviceId: PeerId): PushTarget? =

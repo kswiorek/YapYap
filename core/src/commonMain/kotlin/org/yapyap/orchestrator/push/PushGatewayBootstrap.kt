@@ -27,7 +27,7 @@ import org.yapyap.orchestrator.runtime.Outcome
  * the node down.
  */
 internal class PushGatewayBootstrap(
-    private val setup: PushGatewaySetup,
+    private val pushGatewaySetup: PushGatewaySetup,
     private val imports: PushGatewayImportSource,
     private val projector: GlobalEventProjector,
     private val identityReader: IdentityReader,
@@ -40,7 +40,7 @@ internal class PushGatewayBootstrap(
         job = scope.launch {
             guardedStep("Push gateway setup couldn't wait for this device") { awaitConfirmation() } ?: return@launch
             guardedStep("Push gateway import failed") { applyImport() }
-            guardedStep("Push gateway check against the keyring failed") { setup.reconcile() }
+            guardedStep("Push gateway check against the keyring failed") { pushGatewaySetup.reconcile() }
         }
     }
 
@@ -67,7 +67,7 @@ internal class PushGatewayBootstrap(
             is PushGatewayImportRead.Ready -> read.import
         }
         val outcome: Outcome<Any> = when (import) {
-            is PushGatewayImport.Fcm -> setup.configureFcm(
+            is PushGatewayImport.Fcm -> pushGatewaySetup.configureFcm(
                 projectId = import.projectId,
                 applicationId = import.applicationId,
                 apiKey = import.apiKey,
@@ -75,8 +75,8 @@ internal class PushGatewayBootstrap(
                 serviceAccountJson = import.serviceAccountJson,
             )
 
-            PushGatewayImport.VapidOnly -> setup.enableVapidOnly()
-            PushGatewayImport.Off -> setup.disable()
+            PushGatewayImport.VapidOnly -> pushGatewaySetup.enableVapidOnly()
+            PushGatewayImport.Off -> pushGatewaySetup.disable()
         }
         when (outcome) {
             Outcome.Published -> {

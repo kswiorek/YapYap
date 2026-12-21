@@ -29,16 +29,16 @@ import kotlin.io.encoding.Base64
 
 /**
  * The push runtime over the committed device services and push targets. The views are re-read at start and on every
- * committed global fold; the local gateway's status also follows the router's [localGateway] stats. Gateway changes
- * go through [gatewaySetup]; this device's push target is published here, through the projector.
+ * committed global fold; the local gateway's status also follows the router's [pushGateway] stats. Gateway changes
+ * go through [pushGatewaySetup]; this device's push target is published here, through the projector.
  */
 internal class DefaultPushService(
     private val identityReader: IdentityReader,
     private val projector: GlobalEventProjector,
     private val localIdentity: LocalIdentity,
     private val onboardingState: StateFlow<OnboardingState>,
-    private val gatewaySetup: PushGatewaySetup,
-    private val localGateway: LocalPushGateway,
+    private val pushGatewaySetup: PushGatewaySetup,
+    private val pushGateway: LocalPushGateway,
 ) : PushService {
 
     private val _gateways = MutableStateFlow<List<PushGatewayView>>(emptyList())
@@ -61,7 +61,7 @@ internal class DefaultPushService(
             refresh()
             launch { projector.stateChanges.collect { refresh() } }
             launch {
-                combine(localEntry, localGateway.stats, ::statusOf).collect { _localGatewayStatus.value = it }
+                combine(localEntry, pushGateway.stats, ::statusOf).collect { _localGatewayStatus.value = it }
             }
         }
     }
@@ -103,17 +103,17 @@ internal class DefaultPushService(
         serviceAccountJson: String,
     ): Outcome<PushGatewayConfigRefusal> {
         if (onboardingState.value.inProgress) return Outcome.Refused(PushGatewayConfigRefusal.NotOnboarded)
-        return gatewaySetup.configureFcm(projectId, applicationId, apiKey, gcmSenderId, serviceAccountJson)
+        return pushGatewaySetup.configureFcm(projectId, applicationId, apiKey, gcmSenderId, serviceAccountJson)
     }
 
     override suspend fun enableVapidOnlyGateway(): Outcome<PushGatewayConfigRefusal> {
         if (onboardingState.value.inProgress) return Outcome.Refused(PushGatewayConfigRefusal.NotOnboarded)
-        return gatewaySetup.enableVapidOnly()
+        return pushGatewaySetup.enableVapidOnly()
     }
 
     override suspend fun disableGateway(): Outcome<GlobalEventRefusal> {
         if (onboardingState.value.inProgress) return Outcome.Refused(GlobalEventRefusal.OnboardingActive)
-        return gatewaySetup.disable()
+        return pushGatewaySetup.disable()
     }
 
     /** The refusal for publishing as this device now: still onboarding, or not confirmed by the chain yet. */

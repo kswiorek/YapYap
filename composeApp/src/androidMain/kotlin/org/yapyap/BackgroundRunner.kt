@@ -276,8 +276,8 @@ class BackgroundRunner(
          * How long a periodic run or a push wake keeps the node up: boot, Tor, then pulling what arrived while it was
          * stopped (5 s on the emulator with Tor's state cached; after a push wake the waiting message was in 4.9 to
          * 6.4 s and the node could be dialled within 16 s, docs/mobile/push-notifications.md, Spike Findings), well
-         * inside the 5-minute timeout JobScheduler gave each periodic run. Real-phone timings (P9) decide whether a
-         * wake's window can be shorter.
+         * inside the 5-minute timeout JobScheduler gave each periodic run. Whether a wake's window can be shorter is
+         * measured on real phones (docs/mobile/push-notifications.md, P9 Status).
          */
         val SYNC_WINDOW = 3.minutes
     }

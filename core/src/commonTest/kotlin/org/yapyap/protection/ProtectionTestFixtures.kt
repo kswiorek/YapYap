@@ -32,7 +32,6 @@ import org.yapyap.protocol.RoomId
 import org.yapyap.protocol.SealKey
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.DagPayload
-import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.protocol.envelopes.FileManifest
 import org.yapyap.protocol.envelopes.FileRequest
 import org.yapyap.protocol.envelopes.FileSeal
@@ -266,7 +265,6 @@ internal class FakeIdentityResolverForProtection(
 
     override suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint? = null
     override suspend fun getPushTarget(deviceId: PeerId): PushTarget? = null
-    override suspend fun getPushGateway(deviceId: PeerId): DeviceService.PushGateway? = null
 }
 
 /**

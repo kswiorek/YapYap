@@ -474,8 +474,9 @@ and `PublicApiSurfaceTest` green.
 - **Publish helpers.** `publishSetDeviceServices(services)` and `publishSetPushTarget(target)`, the latter with null
   to clear. Both refuse an `Unknown` entry or target before appending anything. Nothing calls them yet (P5).
 - **Read views.**
-  - `DeviceDirectory.getPushTarget` and `getPushGateway`; `IdentityReader.getActiveDeviceServices` and
-    `getPushTarget`.
+  - `DeviceDirectory.getPushTarget`; `IdentityReader.getActiveDeviceServices` and `getPushTarget`. The planned
+    `DeviceDirectory.getPushGateway` was removed in the standards review (2026-12-21): nothing outside tests read it,
+    since routing needs only the target and the orchestrator reads every device's services.
   - The orchestrator's read is `getPushTarget`, not the plan's `getPushTargetForDevice`. One store implements both
     views, and reads they share keep one name (`getDeviceStatus`, `getAccountIdForDevice`).
   - `selectActiveDeviceServices` gained an `ORDER BY`, so each device's list comes in kind order. No schema change,
@@ -1017,7 +1018,7 @@ governance tests green.
     still running.
   - `DefaultPushGatewayImportSourceTest` (9, real files) and `DefaultPushGatewayKeysTest` (4) cover the wiring.
   - Two `DefaultPushGatewayServiceTest` cases were added for the reload and the failure kinds.
-  - The shared doubles are `CommittingProjector`, `FakePushGatewayKeys` and `PushSetupWorld`
+  - The shared doubles are `FakeGlobalEventProjector`, `FakePushGatewayKeys` and `PushSetupWorld`
     (`orchestrator/push/PushSetupTestFixtures.kt`), and `RecordingLocalPushGateway` (testfixtures).
 - **Whitelists.** `PublicApiSurfaceTest` lists the six `runtime.push` types and `routing.router.PushGatewayFailure`.
   `GuiApiBoundaryTest` allows `PushGatewayFailure`.

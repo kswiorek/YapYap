@@ -31,7 +31,6 @@ import org.yapyap.protocol.SyncId
 import org.yapyap.protocol.TorEndpoint
 import org.yapyap.protocol.envelopes.BinaryEnvelope
 import org.yapyap.protocol.envelopes.DagPayload
-import org.yapyap.protocol.envelopes.DeviceService
 import org.yapyap.protocol.envelopes.FileManifest
 import org.yapyap.protocol.envelopes.FileRequest
 import org.yapyap.protocol.envelopes.FileSeal
@@ -148,7 +147,6 @@ internal open class JvmRouterIdentity(
 
     override suspend fun getDeclaredTorEndpoint(deviceId: PeerId): TorEndpoint? = torByPeer[deviceId]
     override suspend fun getPushTarget(deviceId: PeerId): PushTarget? = null
-    override suspend fun getPushGateway(deviceId: PeerId): DeviceService.PushGateway? = null
 
     override suspend fun resolveTorEndpointForDevice(deviceId: PeerId): TorEndpoint? = torByPeer[deviceId]
 

@@ -39,8 +39,8 @@ class DefaultPushServiceTest {
             projector = world.projector,
             localIdentity = world.localIdentity,
             onboardingState = onboarding,
-            gatewaySetup = world.setup,
-            localGateway = world.gateway,
+            pushGatewaySetup = world.setup,
+            pushGateway = world.gateway,
         )
     }
 

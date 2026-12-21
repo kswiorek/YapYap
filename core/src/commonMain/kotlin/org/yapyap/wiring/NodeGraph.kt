@@ -481,10 +481,10 @@ internal class NodeGraph(
         projector = globalEventProjector,
         identityReader = identityStore,
         localIdentity = localIdentity,
-        gateway = router.pushGateway,
+        pushGateway = router.pushGateway,
     )
     private val pushGatewayBootstrap = PushGatewayBootstrap(
-        setup = pushGatewaySetup,
+        pushGatewaySetup = pushGatewaySetup,
         imports = DefaultPushGatewayImportSource(layout.pushGatewayImportFile, layout.dataDirectory),
         projector = globalEventProjector,
         identityReader = identityStore,
@@ -550,7 +550,7 @@ internal class NodeGraph(
             metadata = metadataRepository,
             smallFileMaxBytes = config.smallFileMaxBytes,
             pushGatewaySetup = pushGatewaySetup,
-            localPushGateway = router.pushGateway,
+            pushGateway = router.pushGateway,
         )
 
     override val onboardingState: StateFlow<OnboardingState> get() = onboardingProvider.state

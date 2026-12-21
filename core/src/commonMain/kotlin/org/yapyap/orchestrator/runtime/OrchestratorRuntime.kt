@@ -149,7 +149,7 @@ internal class DefaultOrchestratorRuntime(
     metadata: MetadataReader,
     smallFileMaxBytes: StateFlow<Long>,
     pushGatewaySetup: PushGatewaySetup,
-    localPushGateway: LocalPushGateway,
+    pushGateway: LocalPushGateway,
 ) : OrchestratorRuntime {
 
     private val spaceViews = SpaceViewReader(roomRepository, spaceRepository, cryptoProvider)
@@ -309,8 +309,8 @@ internal class DefaultOrchestratorRuntime(
         projector = globalEventProjector,
         localIdentity = localIdentity,
         onboardingState = onboardingProvider.state,
-        gatewaySetup = pushGatewaySetup,
-        localGateway = localPushGateway,
+        pushGatewaySetup = pushGatewaySetup,
+        pushGateway = pushGateway,
     )
 
     // Read-only roster: rows + router presence + fold events.

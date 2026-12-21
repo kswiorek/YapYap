@@ -7,6 +7,10 @@ import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode.Companion.Forbidden
+import io.ktor.http.HttpStatusCode.Companion.NotFound
+import io.ktor.http.HttpStatusCode.Companion.TooManyRequests
+import io.ktor.http.HttpStatusCode.Companion.Unauthorized
 import io.ktor.http.Parameters
 import io.ktor.http.content.TextContent
 import io.ktor.http.encodeURLPathPart
@@ -94,8 +98,10 @@ internal class DefaultFcmClient(
         }
         return when (exchange) {
             is PushHttpExchange.Failed -> Attempt.Done(exchange.result)
-            is PushHttpExchange.Answered ->
-                if (exchange.status == UNAUTHORIZED) Attempt.Unauthorized(token) else Attempt.Done(sendResult(exchange))
+            is PushHttpExchange.Answered -> when (exchange.status) {
+                Unauthorized.value -> Attempt.Unauthorized(token)
+                else -> Attempt.Done(sendResult(exchange))
+            }
         }
     }
 
@@ -136,7 +142,7 @@ internal class DefaultFcmClient(
         return when (answer.status) {
             in 200..299 -> parseAccessToken(account, answer.body, issuedAt)?.let { TokenOutcome.Ready(it) }
                 ?: TokenOutcome.Failed(PushSendResult.TransientFailure(answer.status, MALFORMED_TOKEN_RESPONSE))
-            TOO_MANY_REQUESTS -> TokenOutcome.Failed(PushSendResult.QuotaExceeded)
+            TooManyRequests.value -> TokenOutcome.Failed(PushSendResult.QuotaExceeded)
             in 400..499 -> TokenOutcome.Failed(PushSendResult.AuthFailed)
             else -> TokenOutcome.Failed(PushSendResult.TransientFailure(answer.status, null))
         }
@@ -167,10 +173,10 @@ internal class DefaultFcmClient(
         val code = errorCode(answer.body)
         return when {
             answer.status in 200..299 -> PushSendResult.Delivered
-            answer.status == NOT_FOUND -> PushSendResult.TokenUnregistered
-            answer.status == FORBIDDEN && code == SENDER_ID_MISMATCH -> PushSendResult.TokenUnregistered
-            answer.status == FORBIDDEN -> PushSendResult.AuthFailed
-            answer.status == TOO_MANY_REQUESTS -> PushSendResult.QuotaExceeded
+            answer.status == NotFound.value -> PushSendResult.TokenUnregistered
+            answer.status == Forbidden.value && code == SENDER_ID_MISMATCH -> PushSendResult.TokenUnregistered
+            answer.status == Forbidden.value -> PushSendResult.AuthFailed
+            answer.status == TooManyRequests.value -> PushSendResult.QuotaExceeded
             answer.status in 400..499 -> PushSendResult.Rejected(answer.status, code)
             else -> PushSendResult.TransientFailure(answer.status, code)
         }
@@ -196,10 +202,6 @@ internal class DefaultFcmClient(
         private const val FCM_ERROR_TYPE = "google.firebase.fcm.v1.FcmError"
         private const val SENDER_ID_MISMATCH = "SENDER_ID_MISMATCH"
         private const val MALFORMED_TOKEN_RESPONSE = "MALFORMED_TOKEN_RESPONSE"
-        private const val UNAUTHORIZED = 401
-        private const val FORBIDDEN = 403
-        private const val NOT_FOUND = 404
-        private const val TOO_MANY_REQUESTS = 429
         private val ERROR_CODE = Regex("[A-Z_]+")
 
         /** Google's longest assertion lifetime: `exp` at most an hour after `iat`. */

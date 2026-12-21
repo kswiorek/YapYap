@@ -21,8 +21,8 @@ import org.yapyap.routing.router.LocalPushGateway
 
 /**
  * The push gateway's setup over the OS keyring ([keyStore]) and the global chain ([projector]). Keys are written
- * before the entry that names them is published, and the router's [gateway] is told to read them again, so no member
- * sees a gateway entry its keys can't serve yet.
+ * before the entry that names them is published, and the router's [pushGateway] is told to read them again, so no
+ * member sees a gateway entry its keys can't serve yet.
  */
 internal class DefaultPushGatewaySetup(
     private val keyStore: KeyStore,
@@ -30,7 +30,7 @@ internal class DefaultPushGatewaySetup(
     private val projector: GlobalEventProjector,
     private val identityReader: IdentityReader,
     private val localIdentity: LocalIdentity,
-    private val gateway: LocalPushGateway,
+    private val pushGateway: LocalPushGateway,
 ) : PushGatewaySetup {
 
     /** One change at a time: each reads the keyring and the chain before it writes either. */
@@ -94,7 +94,7 @@ internal class DefaultPushGatewaySetup(
         // The project is withdrawn now, so its key has no use left.
         if (outcome == Outcome.Published && stored.serviceAccount != null) {
             remove(KeySlot.PushGatewayFcmServiceAccount)
-            gateway.reloadCredentials()
+            pushGateway.reloadCredentials()
         }
         return outcome
     }
@@ -112,8 +112,12 @@ internal class DefaultPushGatewaySetup(
         }
         remove(KeySlot.PushGatewayFcmServiceAccount)
         remove(KeySlot.PushGatewayVapidPrivate)
-        gateway.reloadCredentials()
-        AppLog.info(LogComponent.ORCHESTRATOR, LogEvent.PUSH_GATEWAY_CHANGED, "Push gateway disabled")
+        pushGateway.reloadCredentials()
+        AppLog.info(
+            component = LogComponent.ORCHESTRATOR,
+            event = LogEvent.PUSH_GATEWAY_CHANGED,
+            message = "Push gateway disabled",
+        )
         return Outcome.Published
     }
 
@@ -177,14 +181,14 @@ internal class DefaultPushGatewaySetup(
         if (!publish && newAccount == null && !vapid.created) return Outcome.Published
         newAccount?.let { keyStore.putKey(KeySlot.PushGatewayFcmServiceAccount, it) }
         if (vapid.created) keyStore.putKey(KeySlot.PushGatewayVapidPrivate, vapid.privateKey)
-        gateway.reloadCredentials()
+        pushGateway.reloadCredentials()
         if (publish) {
             try {
                 publishServices(services, entry)
             } catch (e: DagException) {
                 if (newAccount != null) restore(KeySlot.PushGatewayFcmServiceAccount, stored.serviceAccount)
                 if (vapid.created) restore(KeySlot.PushGatewayVapidPrivate, stored.vapidPrivateKey)
-                gateway.reloadCredentials()
+                pushGateway.reloadCredentials()
                 refused(e)
                 return Outcome.Refused(PushGatewayConfigRefusal.PublishFailed(GlobalEventRefusal.NotReady))
             }
