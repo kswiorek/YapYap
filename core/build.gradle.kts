@@ -1,7 +1,4 @@
-@file:OptIn(ExperimentalKotlinGradlePluginApi::class)
-
 import com.android.build.api.dsl.KotlinMultiplatformAndroidLibraryTarget
-import org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -87,7 +84,7 @@ kotlin {
 
     sourceSets {
         // What runs on both JVMs, the desktop's and Android's (java.nio, java.net, java.time).
-        val jvmCommonMain by creating {
+        val jvmCommonMain = create("jvmCommonMain") {
             dependsOn(commonMain.get())
         }
         jvmMain.get().dependsOn(jvmCommonMain)

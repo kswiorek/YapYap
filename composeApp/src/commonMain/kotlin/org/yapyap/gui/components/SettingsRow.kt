@@ -1,5 +1,6 @@
 package org.yapyap.gui.components
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,13 +15,26 @@ import androidx.compose.ui.unit.dp
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 
+/**
+ * A settings row: [title] and [description] on the left, [control] on the right. On a Compact window
+ * [stackOnCompact] puts the control beneath the text across the full width, for wide controls (a chip
+ * group or a long button) that would otherwise squeeze the label into a one-letter column.
+ */
 @Composable
 fun SettingsRow(
     title: String,
     description: String,
     modifier: Modifier = Modifier,
+    stackOnCompact: Boolean = false,
     control: @Composable () -> Unit,
 ) {
+    if (stackOnCompact && LocalWidthClass.current == WidthClass.Compact) {
+        Column(modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+            SettingsRowLabel(title, description)
+            Box(Modifier.fillMaxWidth().padding(top = 8.dp)) { control() }
+        }
+        return
+    }
     // Flex row (`label flex:1 + control auto`), like Discord's 48 dp rows.
     // fillMaxWidth is load-bearing: without it the Row wraps content and the
     // control overlaps the label — one source of the "text overlaps itself" bug.
@@ -29,19 +43,24 @@ fun SettingsRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            BasicText(
-                title,
-                style = yapType.bodySmMedium.copy(color = yapColors.textDefault),
-            )
-            if (description.isNotBlank()) {
-                BasicText(
-                    description,
-                    style = yapType.bodyXs.copy(color = yapColors.textMuted),
-                    modifier = Modifier.padding(top = 2.dp),
-                )
-            }
+            SettingsRowLabel(title, description)
         }
         Spacer(Modifier.width(12.dp))
         control()
+    }
+}
+
+@Composable
+private fun SettingsRowLabel(title: String, description: String) {
+    BasicText(
+        title,
+        style = yapType.bodySmMedium.copy(color = yapColors.textDefault),
+    )
+    if (description.isNotBlank()) {
+        BasicText(
+            description,
+            style = yapType.bodyXs.copy(color = yapColors.textMuted),
+            modifier = Modifier.padding(top = 2.dp),
+        )
     }
 }

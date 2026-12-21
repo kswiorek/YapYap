@@ -23,7 +23,7 @@ sealed interface SponsorInvite {
 
 /** Why the last inspect or sponsor attempt did not go through. */
 sealed interface SponsorError {
-    /** The pasted text is not base64 at all; distinct from a core refusal so a report says which layer fired. */
+    /** The pasted text is not an invite code at all; distinct from a core refusal so a report says which layer fired. */
     data object BadShape : SponsorError
 
     /** The core refused the invite; [text] is user copy. */
@@ -74,7 +74,7 @@ class SponsorController(
         }
         _state.value = SponsorUiState.Inspecting
         inspecting = scope.launch {
-            val bytes = Base64Encoder.decode(code)
+            val bytes = InviteCodec.decode(code)
             val next = if (bytes == null) SponsorUiState.Idle(SponsorError.BadShape) else inspect(bytes)
             // A check the core cannot interrupt may finish after a newer edit: only the latest one lands.
             ensureActive()

@@ -3,6 +3,8 @@ package org.yapyap.gui.screens.shell
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,13 +14,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
-import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,9 +50,8 @@ import org.yapyap.gui.components.EmptyState
 import org.yapyap.gui.components.LocalWidthClass
 import org.yapyap.gui.components.SoonChip
 import org.yapyap.gui.components.WidthClass
-import org.yapyap.gui.components.YapCountBadge
-import org.yapyap.gui.components.YapCountBadgeSize
 import org.yapyap.gui.components.YapIconButton
+import org.yapyap.gui.components.YapTab
 import org.yapyap.gui.components.swallowTaps
 import org.yapyap.gui.state.RoomListItem
 import org.yapyap.gui.state.audibleRooms
@@ -206,7 +205,11 @@ fun InboxPage(
                 style = yapType.headingMd.copy(color = colors.textStrong),
             )
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
             InboxTab.entries.forEach {
                 val badge = when (it) {
                     InboxTab.Invitations -> pendingInvitationCount(offers)
@@ -214,7 +217,13 @@ fun InboxPage(
                     InboxTab.Mentions -> mentions.size
                     InboxTab.Scheduled -> 0
                 }
-                InboxTabButton(it, it == tab, badge) { tab = it }
+                YapTab(
+                    label = stringResource(it.label),
+                    selected = it == tab,
+                    onClick = { tab = it },
+                    icon = it.icon,
+                    badge = badge,
+                )
             }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(colors.borderNormal))
@@ -259,40 +268,6 @@ private fun InboxRoomList(items: List<RoomListItem>, rooms: InboxRoomsState) {
                 compact = compact,
             )
         }
-    }
-}
-
-@Composable
-private fun InboxTabButton(tab: InboxTab, selected: Boolean, badge: Int, onClick: () -> Unit) {
-    val colors = yapColors
-    Column(
-        Modifier.clip(RoundedCornerShape(YapRadius.sm))
-            .clickable(role = Role.Tab, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                tab.icon,
-                null,
-                Modifier.size(12.dp),
-                if (selected) colors.textStrong else colors.textMuted,
-            )
-            Spacer(Modifier.width(6.dp))
-            BasicText(
-                stringResource(tab.label),
-                style = yapType.bodySmMedium.copy(color = if (selected) colors.textStrong else colors.textMuted),
-                modifier = Modifier.padding(vertical = 6.dp),
-            )
-            if (badge > 0) {
-                Spacer(Modifier.width(6.dp))
-                YapCountBadge(badge, size = YapCountBadgeSize.Small)
-            }
-        }
-        Box(
-            Modifier.height(2.dp).width(24.dp)
-                .background(if (selected) colors.brand else Color.Transparent),
-        )
     }
 }
 

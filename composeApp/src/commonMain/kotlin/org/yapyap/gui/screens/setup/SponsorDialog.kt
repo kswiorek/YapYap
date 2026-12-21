@@ -21,16 +21,16 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import compose.icons.FontAwesomeIcons
 import compose.icons.fontawesomeicons.Solid
+import compose.icons.fontawesomeicons.solid.Qrcode
 import compose.icons.fontawesomeicons.solid.UserPlus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.InlineError
-import org.yapyap.gui.components.YapButton
-import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.WIDE_DIALOG_WIDTH
 import org.yapyap.gui.components.YapFormDialog
+import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.components.YapSwitch
 import org.yapyap.gui.components.YapTextField
 import org.yapyap.gui.platform.QrScanResult
@@ -95,6 +95,36 @@ fun SponsorDialog(
         onDismiss()
     }
 
+    val scan: (() -> Unit)? = scanner?.let { qrScanner ->
+        {
+            if (!scanning) {
+                scanning = true
+                scope.launch {
+                    try {
+                        when (val result = qrScanner.scan()) {
+                            is QrScanResult.Scanned -> {
+                                code = result.text
+                                controller.codeChanged(result.text)
+                            }
+
+                            QrScanResult.PermissionDenied -> session.showToast(
+                                getString(Res.string.sponsor_scan_denied),
+                                ToastKind.Error,
+                            )
+
+                            QrScanResult.Cancelled -> Unit
+                        }
+                    } catch (e: Exception) {
+                        if (e is CancellationException) throw e
+                        session.showToast(getString(Res.string.sponsor_scan_failed), ToastKind.Error)
+                    } finally {
+                        scanning = false
+                    }
+                }
+            }
+        }
+    }
+
     YapFormDialog(
         title = stringResource(Res.string.sponsor_title),
         maxContentWidth = WIDE_DIALOG_WIDTH,
@@ -117,42 +147,19 @@ fun SponsorDialog(
             // The code is pasted, never read or typed: one masked line, and a wrong one is pasted again.
             visualTransformation = PasswordVisualTransformation(),
             modifier = Modifier.padding(top = 12.dp),
+            trailing = scan?.let { onScan ->
+                {
+                    YapIconButton(
+                        icon = FontAwesomeIcons.Solid.Qrcode,
+                        contentDescription = stringResource(Res.string.sponsor_scan_qr),
+                        onClick = onScan,
+                        enabled = !scanning,
+                        size = 18.dp,
+                        padding = 15.dp,
+                    )
+                }
+            },
         )
-        if (scanner != null) {
-            YapButton(
-                stringResource(Res.string.sponsor_scan_qr),
-                onClick = {
-                    if (scanning) return@YapButton
-                    scanning = true
-                    scope.launch {
-                        try {
-                            when (val result = scanner.scan()) {
-                                is QrScanResult.Scanned -> {
-                                    code = result.text
-                                    controller.codeChanged(result.text)
-                                }
-
-                                QrScanResult.PermissionDenied -> session.showToast(
-                                    getString(Res.string.sponsor_scan_denied),
-                                    ToastKind.Error,
-                                )
-
-                                QrScanResult.Cancelled -> Unit
-                            }
-                        } catch (e: Exception) {
-                            if (e is CancellationException) throw e
-                            session.showToast(getString(Res.string.sponsor_scan_failed), ToastKind.Error)
-                        } finally {
-                            scanning = false
-                        }
-                    }
-                },
-                enabled = !scanning,
-                loading = scanning,
-                variant = YapButtonVariant.Secondary,
-                modifier = Modifier.padding(top = 8.dp),
-            )
-        }
         when (val s = state) {
             is SponsorUiState.Idle -> SponsorErrorLine(s.error)
             SponsorUiState.Inspecting -> Unit

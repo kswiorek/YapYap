@@ -1,3 +1,5 @@
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+
 package org.yapyap.gui.state
 
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -214,6 +216,7 @@ class CallControllerTest {
         prefs: UiPreferencesController,
         microphoneAllowed: Boolean = true,
         voiceDetector: Boolean = true,
+        desktopAudio: Boolean = true,
     ): CallController = CallController(
         scope = backgroundScope,
         calls = service,
@@ -222,6 +225,7 @@ class CallControllerTest {
         clock = { testScheduler.currentTime.milliseconds },
         askPermissions = { microphoneAllowed },
         voiceDetector = voiceDetector,
+        desktopAudio = desktopAudio,
         onError = { errors += it },
     )
 
@@ -433,7 +437,7 @@ class CallControllerTest {
         controller.toggleUserMuted(alice)
         runCurrent()
 
-        assertEquals(emptyList<String>(), prefs.prefs.value.voice.mutedUsers)
+        assertEquals(emptyList(), prefs.prefs.value.voice.mutedUsers)
         assertEquals(listOf(alice to true, alice to false), service.userMuted)
     }
 
@@ -473,7 +477,7 @@ class CallControllerTest {
         controller.setUserVolume(alice, 1.0)
         runCurrent()
 
-        assertEquals(emptyMap<String, Double>(), prefs.prefs.value.voice.userVolumes)
+        assertEquals(emptyMap(), prefs.prefs.value.voice.userVolumes)
         assertEquals(
             listOf<Triple<AccountId, PeerId?, Double>>(Triple(alice, null, 1.5), Triple(alice, null, 1.0)),
             service.userVolume,
@@ -506,7 +510,7 @@ class CallControllerTest {
         controller.setStreamVolume(alice, 1.0)
         runCurrent()
 
-        assertEquals(emptyMap<String, Double>(), prefs.prefs.value.voice.streamVolumes)
+        assertEquals(emptyMap(), prefs.prefs.value.voice.streamVolumes)
         assertEquals(listOf(alice to 0.5, alice to 1.0), service.streamVolume)
     }
 
@@ -684,6 +688,23 @@ class CallControllerTest {
     }
 
     @Test
+    fun shareScreen_desktopAudioUnavailable_sharesScreenWithoutSoundOrError() = runTest {
+        val service = RecordingCallService()
+        service.current.value = call()
+        val media = RecordingMedia()
+        val screen = LocalSourceId(Uuid.random())
+        media.screenResult = OpenResult.Opened(screen)
+        val prefs = newPrefs()
+        prefs.updateVoice { copy(streamAudio = StreamAudio.ALL_EXCEPT_YAPYAP) }
+        newController(service, media, prefs, desktopAudio = false).shareScreen(MediaDeviceId("screen-1"))
+        runCurrent()
+
+        assertTrue(media.desktopTargets.isEmpty())
+        assertEquals(listOf<Pair<SourceKind, LocalSourceId?>>(SourceKind.SCREEN to screen), service.publishes)
+        assertTrue(errors.isEmpty())
+    }
+
+    @Test
     fun start_savedVideoPrefs_handsVideoSettingsToMedia() = runTest {
         val media = RecordingMedia()
         val prefs = newPrefs()
@@ -739,7 +760,7 @@ class CallControllerTest {
         runCurrent()
 
         assertTrue(service.publishes.isEmpty())
-        assertEquals(emptyList<DesktopAudio>(), media.desktopTargets)
+        assertEquals(emptyList(), media.desktopTargets)
         assertTrue(errors.isEmpty())
     }
 
@@ -755,7 +776,7 @@ class CallControllerTest {
         newController(service, media, prefs).shareScreen(MediaDeviceId("screen-1"), AudioAppId("app-1"))
         runCurrent()
 
-        assertEquals(emptyList<DesktopAudio>(), media.desktopTargets)
+        assertEquals(emptyList(), media.desktopTargets)
         assertEquals(listOf<Pair<SourceKind, LocalSourceId?>>(SourceKind.SCREEN to screen), service.publishes)
     }
 
@@ -791,7 +812,7 @@ class CallControllerTest {
         newController(service, media, prefs).shareScreen(MediaDeviceId("screen-1"), null)
         runCurrent()
 
-        assertEquals(emptyList<DesktopAudio>(), media.desktopTargets)
+        assertEquals(emptyList(), media.desktopTargets)
         assertEquals(1, service.publishes.size)
     }
 
@@ -809,7 +830,7 @@ class CallControllerTest {
         runCurrent()
 
         assertEquals(listOf<Pair<SourceKind, LocalSourceId?>>(SourceKind.SCREEN to screen), service.publishes)
-        assertEquals(emptyList<LocalSourceId>(), media.closed)
+        assertEquals(emptyList(), media.closed)
         assertEquals(1, errors.size)
     }
 
@@ -885,7 +906,7 @@ class CallControllerTest {
         controller.popOut(aliceScreen)
         controller.bringBack(aliceScreen)
 
-        assertEquals(emptySet<CallVideoKey>(), controller.poppedOut.value)
+        assertEquals(emptySet(), controller.poppedOut.value)
         assertEquals(aliceScreen, controller.focused.value)
     }
 
@@ -904,7 +925,7 @@ class CallControllerTest {
 
         assertNull(controller.focused.value)
         assertNull(controller.fullView.value)
-        assertEquals(emptySet<CallVideoKey>(), controller.poppedOut.value)
+        assertEquals(emptySet(), controller.poppedOut.value)
     }
 
     @Test
@@ -922,7 +943,7 @@ class CallControllerTest {
         service.calls.value = roomWith(streaming = false)
         runCurrent()
 
-        assertEquals(emptySet<CallVideoKey>(), controller.poppedOut.value)
+        assertEquals(emptySet(), controller.poppedOut.value)
     }
 
     @Test
@@ -942,7 +963,7 @@ class CallControllerTest {
 
         assertNull(controller.focused.value)
         assertNull(controller.fullView.value)
-        assertEquals(emptySet<CallVideoKey>(), controller.poppedOut.value)
+        assertEquals(emptySet(), controller.poppedOut.value)
     }
 
     @Test

@@ -501,12 +501,10 @@ internal class DefaultMessageRepository(
             queries.selectParentsByMessage(messageId).executeAsList()
         }
 
-    override suspend fun isAncestorOrSelf(messageId: MessageId, of: MessageId): Boolean {
-        if (messageId == of) return true
-        return withContext(dbDispatcher) {
+    override suspend fun isAncestorOrSelf(messageId: MessageId, of: MessageId): Boolean =
+        messageId == of || withContext(dbDispatcher) {
             queries.isAncestorOrSelf(of, messageId).executeAsOne()
         }
-    }
 
     override suspend fun findAncestorClosure(messageId: MessageId, excluding: MessageId?): List<StoredMessage> =
         withContext(dbDispatcher) {
@@ -618,7 +616,7 @@ internal class DefaultMessageRepository(
     override suspend fun threadSummaries(roomId: RoomId, threadRoot: MessageId?): List<ThreadSummary> =
         withContext(dbDispatcher) {
             queries.selectThreadSummaries(roomId = roomId, threadRoot = threadRoot).executeAsList().mapNotNull { row ->
-                val root = row.thread_root ?: return@mapNotNull null
+                val root = row.thread_root
                 val last = row.last_activity ?: return@mapNotNull null
                 ThreadSummary(
                     rootId = root,
@@ -730,10 +728,10 @@ internal class DefaultMessageRepository(
         withContext(dbDispatcher) {
             queries.selectRoomContentFlags(local, RoomId.GLOBAL, roomId).executeAsList().associate { row ->
                 row.room_id to RoomContentFlags(
-                    ownContent = row.own_content == true,
-                    othersContent = row.others_content == true,
-                    ownStart = row.own_start == true,
-                    hasUnsupported = row.has_unsupported == true,
+                    ownContent = row.own_content,
+                    othersContent = row.others_content,
+                    ownStart = row.own_start,
+                    hasUnsupported = row.has_unsupported,
                 )
             }
         }

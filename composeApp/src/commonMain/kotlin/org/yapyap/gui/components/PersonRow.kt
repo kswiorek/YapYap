@@ -1,10 +1,12 @@
 package org.yapyap.gui.components
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -19,7 +21,8 @@ import org.yapyap.protocol.AccountId
 
 /**
  * One person in a plain list: avatar of [avatarSize], [name] in [nameStyle] with an optional [subtitle] line under it,
- * and a [trailing] slot for its actions.
+ * and a [trailing] slot for its actions. With [avatarStatus] (true online, false offline) the presence dot sits on
+ * the avatar, so a list of people reads at a glance without a dot floating among the row's actions.
  */
 @Composable
 fun PersonRow(
@@ -29,10 +32,21 @@ fun PersonRow(
     avatarSize: Dp = 28.dp,
     nameStyle: TextStyle = yapType.bodyMd,
     subtitle: String? = null,
+    avatarStatus: Boolean? = null,
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        YapAvatar(accountId, name, size = avatarSize)
+        Box {
+            YapAvatar(accountId, name, size = avatarSize)
+            if (avatarStatus != null) {
+                val dotSize = (avatarSize.value * 0.34f).coerceAtLeast(9f).dp
+                StatusDot(
+                    avatarStatus,
+                    Modifier.align(Alignment.BottomEnd).size(dotSize),
+                    size = dotSize,
+                )
+            }
+        }
         Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
             BasicText(
                 name,

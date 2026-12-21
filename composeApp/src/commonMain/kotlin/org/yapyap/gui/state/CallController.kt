@@ -92,6 +92,8 @@ class CallController(
     private val askPermissions: suspend () -> Boolean = { true },
     /** The platform has a native voice detector; without one our own ring follows the microphone's level. */
     private val voiceDetector: Boolean = true,
+    /** The platform can capture desktop sound; where it cannot, a screen share simply goes out silent. */
+    private val desktopAudio: Boolean = true,
     private val onError: (String) -> Unit,
 ) {
     val live: StateFlow<Map<RoomId, RoomCall>> = calls.calls
@@ -335,8 +337,9 @@ class CallController(
     /** The apps playing sound now, for the share dialog's choice of one app (see [StreamAudio.ONE_APP]). */
     suspend fun listAudioApps(): List<AudioApp> = media.listAudioApps()
 
-    /** True when the saved stream sound is one app, so the share dialog asks which app to send. */
-    fun shareOneApp(): Boolean = prefs.prefs.value.voice.streamAudio == StreamAudio.ONE_APP
+    /** True when the saved stream sound is one app and this platform can capture desktop sound, so the share
+     * dialog asks which app to send. */
+    fun shareOneApp(): Boolean = desktopAudio && prefs.prefs.value.voice.streamAudio == StreamAudio.ONE_APP
 
     /** The screen share quality saved as the default, for the share dialog's first choice. */
     fun savedStreamQuality(): StreamQuality = prefs.prefs.value.voice.streamQuality()
@@ -348,8 +351,8 @@ class CallController(
      * Shares [device] (from [listScreens]) in the current call, replacing a share already running, at [quality] (the
      * saved default when null). A quality given is saved as the new default. Then the saved
      * [VoicePrefs.streamAudio][org.yapyap.gui.prefs.VoicePrefs.streamAudio] decides the desktop sound sent with it:
-     * everything but YapYap, [audioApp] alone, or none. When that sound cannot be captured the screen stays shared
-     * and a toast says so.
+     * everything but YapYap, [audioApp] alone, or none. Where the platform cannot capture desktop sound (macOS) the
+     * share goes out silent; other capture failures keep the screen shared and toast.
      */
     fun shareScreen(device: MediaDeviceId, audioApp: AudioAppId? = null, quality: StreamQuality? = null) = act {
         if (current.value == null) return@act
@@ -377,6 +380,7 @@ class CallController(
 
     /** Publishes the desktop sound for the screen just shared, as the saved choice says; nothing for [StreamAudio.OFF]. */
     private suspend fun shareDesktopSound(audioApp: AudioAppId?) {
+        if (!desktopAudio) return
         val target = when (prefs.prefs.value.voice.streamAudio) {
             StreamAudio.OFF -> return
             StreamAudio.ALL_EXCEPT_YAPYAP -> DesktopAudio.AllButOurs

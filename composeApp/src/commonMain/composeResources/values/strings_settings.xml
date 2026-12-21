@@ -54,6 +54,7 @@
     <string name="settings_voice_ptt_key_desc">The key to hold while transmitting</string>
     <string name="settings_voice_ptt_press">Press a key…</string>
     <string name="settings_voice_ptt_none">No key</string>
+    <string name="settings_voice_ptt_accessibility">On macOS, push to talk also needs YapYap allowed in System Settings → Privacy and Security → Accessibility; restart YapYap if the key still does nothing.</string>
     <string name="settings_voice_mic_test">Mic test</string>
     <string name="settings_voice_mic_test_desc">Hear how you sound to others, with your processing settings.</string>
     <string name="settings_voice_mic_test_start">Let's check</string>

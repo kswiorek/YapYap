@@ -5,7 +5,6 @@ import org.yapyap.crypto.primitives.CryptoProvider
 import org.yapyap.crypto.primitives.DefaultCryptoProvider
 
 private const val KEY_SIZE = DefaultCryptoProvider.AEAD_KEY_SIZE_BYTES
-private const val MAX_SKIP = 256
 private val ZERO_SALT = ByteArray(KEY_SIZE)
 
 internal class DoubleRatchetSession private constructor(
@@ -64,17 +63,13 @@ internal class DoubleRatchetSession private constructor(
                 throw CryptoSessionException.SupersededDhChain(frame.messageNumber)
             }
 
-            else -> {
-                if (remoteDh != null) {
-                    markDhChainSuperseded(remoteDh)
-                }
-                performDhRatchetStep(frame)
-            }
+            else -> performDhRatchetStep(frame)
         }
 
         rejectReplayIfStale(frame)
 
         skipMessageKeys(frame.messageNumber)
+        dropOldestSkippedKeys()
         val recvChainKey = state.recvChainKey ?: error("receive chain is not initialized")
         val (nextChainKey, messageKey) = kdfChainKey(recvChainKey)
         state.recvChainKey = nextChainKey
@@ -200,6 +195,7 @@ internal class DoubleRatchetSession private constructor(
 
     private suspend fun performDhRatchetStep(frame: RatchetCiphertext) {
         skipMessageKeys(frame.previousChainLength)
+        state.remoteDhPublicKey?.let { markDhChainSuperseded(it) }
         val remoteDhPublicKey = frame.dhPublicKey.copyOf()
         state.remoteDhPublicKey = remoteDhPublicKey
         val recvDh = crypto.deriveSharedSecret(state.localDhPrivateKey, remoteDhPublicKey)
@@ -218,7 +214,7 @@ internal class DoubleRatchetSession private constructor(
 
     private suspend fun skipMessageKeys(until: Int) {
         if (until <= state.recvMessageNumber) return
-        if (state.recvMessageNumber + MAX_SKIP < until) {
+        if (state.recvMessageNumber + CryptoWireLimits.MAX_SKIP_PER_CHAIN_STEP < until) {
             throw CryptoSessionException.MessageSkipExceeded(state.recvMessageNumber, until)
         }
         var recvChainKey = state.recvChainKey ?: error("receive chain is not initialized")
@@ -235,19 +231,36 @@ internal class DoubleRatchetSession private constructor(
     private fun isSupersededDhChain(dhPublicKey: ByteArray): Boolean =
         state.skippedMessageKeys.containsKey(RatchetSkippedKeyId.supersededChain(dhPublicKey))
 
+    /**
+     * Only a chain that still has skipped keys gets a marker. A late frame of a drained chain
+     * fails without one too: the step it causes derives keys that cannot open it, and is rolled back.
+     */
     private fun markDhChainSuperseded(dhPublicKey: ByteArray) {
-        val marker = RatchetSkippedKeyId.supersededChain(dhPublicKey)
-        if (!state.skippedMessageKeys.containsKey(marker)) {
-            state.skippedMessageKeys[marker] = ByteArray(0)
+        if (hasSkippedKeys(dhPublicKey)) {
+            state.skippedMessageKeys[RatchetSkippedKeyId.supersededChain(dhPublicKey)] = ByteArray(0)
         }
     }
 
     private fun maybeRemoveSupersededDhMarker(dhPublicKey: ByteArray) {
-        val hasMessageKeys = state.skippedMessageKeys.keys.any { key ->
+        if (!hasSkippedKeys(dhPublicKey)) {
+            state.skippedMessageKeys.remove(RatchetSkippedKeyId.supersededChain(dhPublicKey))
+        }
+    }
+
+    private fun hasSkippedKeys(dhPublicKey: ByteArray): Boolean =
+        state.skippedMessageKeys.keys.any { key ->
             key.dhPublicKey.contentEquals(dhPublicKey) && !key.isSupersededDhMarker
         }
-        if (!hasMessageKeys) {
-            state.skippedMessageKeys.remove(RatchetSkippedKeyId.supersededChain(dhPublicKey))
+
+    /**
+     * Keeps the session within [CryptoWireLimits.MAX_SKIPPED_KEYS_COUNT]. The map iterates in the
+     * order the entries were added. A message whose key is dropped can no longer be opened.
+     */
+    private fun dropOldestSkippedKeys() {
+        while (state.skippedMessageKeys.size > CryptoWireLimits.MAX_SKIPPED_KEYS_COUNT) {
+            val oldest = state.skippedMessageKeys.keys.first()
+            state.skippedMessageKeys.remove(oldest)
+            maybeRemoveSupersededDhMarker(oldest.dhPublicKey)
         }
     }
 }
@@ -289,6 +302,7 @@ internal data class RatchetSessionState(
     val localDhPrivateKey: ByteArray,
     val localDhPublicKey: ByteArray,
     val remoteDhPublicKey: ByteArray?,
+    /** In the order they were added, oldest first: the order they are dropped in. */
     val skippedMessageKeys: Map<RatchetSkippedKeyId, ByteArray>,
 )
 

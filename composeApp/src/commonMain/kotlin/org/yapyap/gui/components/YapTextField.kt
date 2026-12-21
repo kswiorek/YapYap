@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,6 +38,8 @@ fun YapTextField(
     isError: Boolean = false,
     /** Off while the value is being saved: the text stays visible but cannot be edited. */
     enabled: Boolean = true,
+    /** An optional inline action at the right edge of the field (for example, scanning a QR code). */
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val colors = yapColors
     val interaction = remember { MutableInteractionSource() }
@@ -46,17 +49,17 @@ fun YapTextField(
         isError -> colors.danger
         else -> colors.borderNormal
     }
+    val frame = modifier
+        .yapTouchTarget()
+        .clip(RoundedCornerShape(YapRadius.sm))
+        .background(colors.bgApp.copy(alpha = 0.6f))
+        .border(1.dp, border, RoundedCornerShape(YapRadius.sm))
+        .fillMaxWidth()
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
         enabled = enabled,
-        modifier = modifier
-            .yapTouchTarget()
-            .clip(RoundedCornerShape(YapRadius.sm))
-            .background(colors.bgApp.copy(alpha = 0.6f))
-            .border(1.dp, border, RoundedCornerShape(YapRadius.sm))
-            .padding(horizontal = 12.dp, vertical = 10.dp)
-            .fillMaxWidth(),
+        modifier = if (trailing == null) frame.padding(horizontal = 12.dp, vertical = 10.dp) else frame,
         textStyle = yapType.bodyMd.copy(color = colors.textDefault),
         cursorBrush = SolidColor(colors.textDefault),
         singleLine = singleLine,
@@ -64,18 +67,31 @@ fun YapTextField(
         keyboardOptions = keyboardOptions,
         interactionSource = interaction,
         decorationBox = { inner ->
-            // Placeholder must overlay the input (like CSS position:absolute),
-            // not sit above it: wrap both in one Box so they share the same frame.
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
-                if (value.isEmpty()) {
-                    BasicText(
-                        placeholder,
-                        style = yapType.bodyMd.copy(color = colors.textPlaceholder),
-                        maxLines = if (singleLine) 1 else Int.MAX_VALUE,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+            val textField: @Composable () -> Unit = {
+                // Placeholder must overlay the input (like CSS position:absolute),
+                // not sit above it: wrap both in one Box so they share the same frame.
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                    if (value.isEmpty()) {
+                        BasicText(
+                            placeholder,
+                            style = yapType.bodyMd.copy(color = colors.textPlaceholder),
+                            maxLines = if (singleLine) 1 else Int.MAX_VALUE,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    inner()
                 }
-                inner()
+            }
+            if (trailing == null) {
+                textField()
+            } else {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.weight(1f).padding(start = 12.dp, top = 10.dp, bottom = 10.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) { textField() }
+                    trailing()
+                }
             }
         },
     )

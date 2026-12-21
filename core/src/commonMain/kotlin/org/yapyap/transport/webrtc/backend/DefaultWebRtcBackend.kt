@@ -803,6 +803,18 @@ internal class DefaultWebRtcBackend(
             }
             val answer =
                 WebRtc.SessionDescription(WebRtc.SessionDescriptionType.ANSWER, signal.payload.decodeToString())
+            // A late answer to a local offer rolled back in glare names the same session: its m-lines are the
+            // rolled-back offer's and applying it to the replacement offer fails the session.
+            val localOffer = session.peerConnection.localDescription?.sdp
+            if (!answerMatchesOffer(localOffer, answer.sdp)) {
+                AppLog.info(
+                    component = LogComponent.WEBRTC_BACKEND,
+                    event = LogEvent.SESSION_STATE_CHANGED,
+                    message = "Ignoring a stale answer",
+                    fields = mapOf("peer" to remote),
+                )
+                return@withLock
+            }
             try {
                 session.remoteSdp = answer.sdp
                 session.peerConnection.setRemoteDescription(answer)
@@ -1665,6 +1677,39 @@ private fun String.iceUfrag(): String? =
     lineSequence().firstOrNull { it.startsWith(ICE_UFRAG_PREFIX) }?.removePrefix(ICE_UFRAG_PREFIX)?.trim()
 
 private const val ICE_UFRAG_PREFIX = "a=ice-ufrag:"
+
+/**
+ * Whether [answerSdp] answers [offerSdp]'s media sections: the same kinds and mids in the same order. A full `m=`
+ * line may differ (an answer rejects a section with port 0), so only the section's kind and `a=mid` are compared.
+ * Null [offerSdp] skips the check.
+ */
+internal fun answerMatchesOffer(offerSdp: String?, answerSdp: String): Boolean {
+    if (offerSdp == null) return true
+    val offer = mediaSections(offerSdp)
+    val answer = mediaSections(answerSdp)
+    return offer.size == answer.size && offer.zip(answer).all { (offered, answered) ->
+        offered.kind == answered.kind && (answered.mid == null || offered.mid == answered.mid)
+    }
+}
+
+private data class MediaSection(val kind: String, val mid: String?)
+
+private fun mediaSections(sdp: String): List<MediaSection> {
+    val sections = mutableListOf<MediaSection>()
+    var kind: String? = null
+    var mid: String? = null
+    for (line in sdp.lineSequence()) {
+        if (line.startsWith("m=")) {
+            kind?.let { sections += MediaSection(it, mid) }
+            kind = line.removePrefix("m=").substringBefore(' ').trim()
+            mid = null
+        } else if (kind != null && line.startsWith("a=mid:")) {
+            mid = line.removePrefix("a=mid:").trim()
+        }
+    }
+    kind?.let { sections += MediaSection(it, mid) }
+    return sections
+}
 
 /**
  * An offer older than the remote description already applied: the same SDP session (`o=` session id) with a

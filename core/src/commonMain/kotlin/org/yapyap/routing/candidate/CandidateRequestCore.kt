@@ -349,8 +349,25 @@ internal class CandidateRequestCore<K>(
         // The due loop never blocks on a call: each attempt runs as a child job, bounded by
         // the call slots, and the row is postponed until that job ends.
         loopScope.launch {
+            val outcome = try {
+                withCallSlot(exec.maxConcurrent) { runCall(exec, row, nextDevice) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.warn(
+                    component = LogComponent.ROUTER,
+                    event = LogEvent.SYNC_PROCESS_FAILED,
+                    message = "Call attempt failed",
+                    fields = mapOf("id" to row.id, "deviceId" to nextDevice, "error" to e.toString()),
+                )
+                null
+            } finally {
+                // Release the row before handling the outcome: an Unanswered/Declined outcome
+                // advances it to now and wakes the due loop, which must not see the finished
+                // call as still running and postpone its retry by the full backoff.
+                runningLock.withLock { running.remove(row.id) }
+            } ?: return@launch
             try {
-                val outcome = withCallSlot(exec.maxConcurrent) { runCall(exec, row, nextDevice) }
                 // A drop meanwhile wins: never act on a stale outcome.
                 if (!strategy.isWanted(row.id)) {
                     forget(row.id)
@@ -366,8 +383,6 @@ internal class CandidateRequestCore<K>(
                     message = "Call attempt failed",
                     fields = mapOf("id" to row.id, "deviceId" to nextDevice, "error" to e.toString()),
                 )
-            } finally {
-                runningLock.withLock { running.remove(row.id) }
             }
         }
     }

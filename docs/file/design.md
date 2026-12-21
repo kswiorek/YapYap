@@ -335,7 +335,7 @@ Everything in this section is the **small path**. A large fetch has no app-layer
 bullet).
 
 - **One seal key per seal** (`SealKey`, ChaCha20-Poly1305), fresh for every push seal and every serve.
-- **Chunk content never goes through the Double Ratchet.** A long file would explode ratchet state, `MAX_SKIP`
+- **Chunk content never goes through the Double Ratchet.** A long file would explode ratchet state, the skip limit
   bounds out-of-order tolerance, and one lost chunk would break the chain for interleaved messages.
 - **The seal rides the standard ratchet** (§3.3): one small frame per seal, however many hops carry it. It is
   safe to decrypt late by the retention invariant.
@@ -1532,7 +1532,7 @@ Recorded so they are not relitigated.
 
 - **Whole file as one packet.** The transport frame caps (250 KiB WebRTC, 4 MB Tor) make it impossible, so files are
   chunked everywhere.
-- **Chunk content through the Double Ratchet.** Ratchet state explodes, `MAX_SKIP` bounds out-of-order tolerance, and
+- **Chunk content through the Double Ratchet.** Ratchet state explodes, the skip limit bounds out-of-order tolerance, and
   one
   lost chunk breaks the chain for interleaved messages. A symmetric seal key instead.
 - **A key in the message plaintext.** Transfers must be self-contained; the seal is the single key carrier (§3.3).

@@ -9,3 +9,10 @@ plugins {
     alias(libs.plugins.kotlinMultiplatform) apply false
     alias(libs.plugins.kotlinJvm) apply false
 }
+
+// JNI/JNA natives loaded by Skiko and SQLite JDBC use System.load; JDK 25 warns unless native access is enabled.
+subprojects {
+    tasks.withType<Test>().configureEach {
+        jvmArgs("--enable-native-access=ALL-UNNAMED")
+    }
+}

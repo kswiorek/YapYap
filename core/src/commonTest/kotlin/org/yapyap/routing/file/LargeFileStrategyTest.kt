@@ -90,7 +90,7 @@ class LargeFileStrategyTest {
             mimeType = "application/octet-stream",
         )
 
-        override suspend fun describe(fileId: FileId): FileManifest? = info()
+        override suspend fun describe(fileId: FileId): FileManifest = info()
 
         override suspend fun open(fileId: FileId, fromOffset: Long): PlaintextStream? {
             if (fromOffset > bytes.size) return null
@@ -450,9 +450,16 @@ class LargeFileStrategyTest {
             val collect = launch { f.events.collect { seen += it } }
             f.processor.start(fileId, immediate = true)
             withTimeout(10.seconds) {
-                while (f.attempts.findById(fileId) != null) delay(50.milliseconds)
+                // The strategy drops the row before emitting RequestUnavailable: wait for both
+                // so cancelling the collector cannot race with delivery of the buffered event.
+                while (f.attempts.findById(fileId) != null ||
+                    seen.none { it is FileEvent.RequestUnavailable && it.fileId == fileId }
+                ) {
+                    delay(50.milliseconds)
+                }
             }
             collect.cancel()
+            assertNull(f.attempts.findById(fileId), "all candidates declined drops the row")
             assertTrue(seen.any { it is FileEvent.RequestUnavailable && it.fileId == fileId })
         } finally {
             f.stop()

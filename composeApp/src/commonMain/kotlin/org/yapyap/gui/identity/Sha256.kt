@@ -4,7 +4,8 @@ package org.yapyap.gui.identity
  * Lowercase-hex SHA-256 of the UTF-8 [input], dependency-free (commonMain has no crypto provider).
  * Used for display sugar and cache keys, never for security.
  */
-@Suppress("RedundantCallOfConversionMethod")
+// Kotlin 2.3's REDUNDANT_CALL_OF_CONVERSION_METHOD false-positive flags the required Long->Int hex conversions.
+@Suppress("REDUNDANT_CALL_OF_CONVERSION_METHOD")
 fun sha256Hex(input: String): String {
     val bytes = input.encodeToByteArray()
     val h = intArrayOf(

@@ -253,9 +253,19 @@ tasks.withType<AbstractProguardTask>().configureEach {
 
         fun dropNativeResource(name: String): Boolean {
             if (name.endsWith("/")) return false
-            if (name.startsWith("io/matthewnelson/kmp/tor/resource/lib/tor/native/")) {
-                val parts = name.removePrefix("io/matthewnelson/kmp/tor/resource/lib/tor/native/").split('/')
-                return torHost != null && parts.size >= 3 && !(parts[0] == torHost && parts[1] == torArch)
+            val torNativePrefix = listOf(
+                "io/matthewnelson/kmp/tor/resource/lib/tor/native/",
+                "io/matthewnelson/kmp/tor/resource/exec/tor/native/",
+                "io/matthewnelson/kmp/tor/resource/noexec/tor/native/",
+            ).firstOrNull { name.startsWith(it) }
+            if (torNativePrefix != null) {
+                val parts = name.removePrefix(torNativePrefix).split('/')
+                return when {
+                    torHost == null -> false
+                    parts.size >= 3 -> !(parts[0] == torHost && parts[1] == torArch)
+                    parts.size == 2 -> parts[0] != torHost
+                    else -> false
+                }
             }
             if (name.startsWith("org/sqlite/native/")) {
                 val parts = name.removePrefix("org/sqlite/native/").split('/')
@@ -314,6 +324,17 @@ tasks.withType<JavaExec>().configureEach {
     }
 }
 
+val appVersion = providers.gradleProperty("appVersion").get()
+
+val isMacOsHost = System.getProperty("os.name").orEmpty().lowercase().let { "mac" in it || "darwin" in it }
+val isArm64Host = System.getProperty("os.arch").orEmpty().lowercase().let { "aarch64" in it || "arm64" in it }
+
+// jpackage on macOS requires a CFBundleVersion whose MAJOR is greater than zero; pre-1.0 versions map 0.x.y to 1.x.y.
+fun macosPackageVersion(version: String): String {
+    val parts = version.split(".")
+    return if (parts.firstOrNull() == "0") (listOf("1") + parts.drop(1)).joinToString(".") else version
+}
+
 compose.desktop {
     application {
         mainClass = "org.yapyap.MainKt"
@@ -336,10 +357,16 @@ compose.desktop {
         }
 
         nativeDistributions {
-            // No Rpm here: packageReleaseLinuxRpm below builds it with our own spec.
-            targetFormats(TargetFormat.Msi, TargetFormat.Deb, TargetFormat.AppImage, TargetFormat.Exe)
+            // No Rpm here: packageReleaseLinuxRpm below builds it with our own spec. On macOS AppImage must stay
+            // out of targetFormats: packageReleaseAppImage would then be part of packageReleaseDistributionForCurrentOS
+            // and rebuild the app image over createReleaseDistributable's output without its release runtime.
+            if (isMacOsHost) {
+                targetFormats(TargetFormat.Dmg)
+            } else {
+                targetFormats(TargetFormat.Msi, TargetFormat.Deb, TargetFormat.AppImage, TargetFormat.Exe)
+            }
             packageName = "YapYap"
-            packageVersion = providers.gradleProperty("appVersion").get()
+            packageVersion = appVersion
             // Curated jlink runtime instead of every JBR module: includeAllModules pulled in JCEF's Chromium
             // (~250 MB libcef plus ~50 MB locales) and the full JDK toolchain. The list keeps what jdeps found
             // plus the JDK modules loaded reflectively (jdeps misses those): java.sql for SQLite JDBC,
@@ -361,6 +388,28 @@ compose.desktop {
             // drawable res). Formats are per-OS: .icns macOS, .ico Windows, .png Linux.
             macOS {
                 iconFile.set(project.file("icons/icon-macos.icns"))
+                packageVersion = macosPackageVersion(appVersion)
+                bundleID = "org.yapyap.YapYap"
+                appCategory = "public.app-category.social-networking"
+                // JVM and device entitlements for the app signature (Compose's ad-hoc signer on Apple Silicon, the
+                // Intel ad-hoc task below, and a later Developer ID signature/notarization). The bundled runtime's
+                // files get only the JVM entitlements, as in Compose's own default.
+                entitlementsFile.set(project.file("packaging/macos/entitlements.plist"))
+                runtimeEntitlementsFile.set(project.file("packaging/macos/runtime-entitlements.plist"))
+                // TCC usage strings for devices WebRTC opens; macOS terminates the process on camera/microphone
+                // access without them. The local network prompt covers WebRTC peers on the same network.
+                infoPlist {
+                    extraKeysRawXml = """
+                        <key>NSMicrophoneUsageDescription</key>
+                        <string>YapYap uses the microphone for voice calls and voice messages.</string>
+                        <key>NSCameraUsageDescription</key>
+                        <string>YapYap uses the camera for video calls.</string>
+                        <key>NSScreenCaptureUsageDescription</key>
+                        <string>YapYap uses screen recording to share your screen or a window in calls.</string>
+                        <key>NSLocalNetworkUsageDescription</key>
+                        <string>YapYap connects to peers on your local network for WebRTC calls and file transfers.</string>
+                    """.trimIndent()
+                }
             }
             windows {
                 iconFile.set(project.file("icons/icon-windows.ico"))
@@ -374,6 +423,30 @@ compose.desktop {
         }
     }
 }
+
+// Compose's NoCertificateSigner only ad-hoc signs Apple Silicon (arm64) builds; on Intel it removes signatures.
+// An unsigned bundle downloaded from a release can be rejected as damaged, so sign the release app image
+// ad-hoc on Intel too, after `createReleaseDistributable` and before the dmg is built from it. The script mirrors
+// Compose's Apple Silicon order: every runtime executable/dylib, then the runtime bundle, then the app bundle.
+val macDeveloperIdSigning = compose.desktop.application.nativeDistributions.macOS.signing.sign.orNull == true
+val adhocSignMacApp = tasks.register<Exec>("adhocSignMacApp") {
+    group = "compose desktop"
+    description = "Ad-hoc signs the Intel macOS release app image when no Developer ID signing is configured."
+    val appImage = layout.buildDirectory.dir("compose/binaries/main-release/app/YapYap.app")
+    val script = layout.projectDirectory.file("packaging/macos/adhoc-sign.sh")
+    val entitlements = layout.projectDirectory.file("packaging/macos/entitlements.plist")
+    val runtimeEntitlements = layout.projectDirectory.file("packaging/macos/runtime-entitlements.plist")
+    dependsOn("createReleaseDistributable")
+    enabled = isMacOsHost && !isArm64Host && !macDeveloperIdSigning
+    commandLine(
+        "bash",
+        script.asFile.absolutePath,
+        appImage.get().asFile.absolutePath,
+        entitlements.asFile.absolutePath,
+        runtimeEntitlements.asFile.absolutePath,
+    )
+}
+tasks.matching { it.name == "packageReleaseDmg" }.configureEach { dependsOn(adhocSignMacApp) }
 
 // The RPM ships its menu entry in /usr/share/applications from a spec of our own
 // (packaging/linux/yapyap.spec says why). The plugin clears its jpackage resource

@@ -32,7 +32,11 @@ private val ZOOM_PRESETS = listOf(75, 100, 125, 150, 175, 200)
 fun AppearancePane(session: YapSession) {
     val prefs by session.prefsController.prefs.collectAsState()
     PaneTitle(stringResource(Res.string.settings_nav_appearance))
-    SettingsRow(stringResource(Res.string.settings_theme), stringResource(Res.string.settings_theme_desc)) {
+    SettingsRow(
+        stringResource(Res.string.settings_theme),
+        stringResource(Res.string.settings_theme_desc),
+        stackOnCompact = true,
+    ) {
         YapChipChoice(
             options = listOf(
                 stringResource(Res.string.settings_theme_dark) to ThemeMode.DARK,
@@ -49,7 +53,11 @@ fun AppearancePane(session: YapSession) {
     SettingsRow(stringResource(Res.string.settings_sidebar), stringResource(Res.string.settings_sidebar_range)) {
         SoonChip()
     }
-    SettingsRow(stringResource(Res.string.settings_zoom), stringResource(Res.string.settings_zoom_desc)) {
+    SettingsRow(
+        stringResource(Res.string.settings_zoom),
+        stringResource(Res.string.settings_zoom_desc),
+        stackOnCompact = true,
+    ) {
         YapChipChoice(
             options = ZOOM_PRESETS.map { "$it%" to it },
             selected = prefs.appearance.uiZoom,
