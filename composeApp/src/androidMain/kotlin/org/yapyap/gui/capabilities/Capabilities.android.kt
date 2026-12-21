@@ -7,6 +7,7 @@ package org.yapyap.gui.capabilities
 actual fun platformCapabilities(): Capabilities = Capabilities(
     video = false,
     screenShare = false,
+    desktopAudio = false,
     voiceDetection = false,
     callOutputRoutes = true,
     pushGateway = false,

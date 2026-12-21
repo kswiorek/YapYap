@@ -179,14 +179,32 @@ supplies the version or the run fails without three numbers; untagged dispatch u
 `appVersion`), checks the foss classpath, builds the signed release APKs of both flavors (the keystore and its
 passwords from repository secrets), checks each signature and attaches them, named
 `YapYap-<version>-<flavor>-<abi>.apk`, with their checksums to the tag's release; `desktop-release.yml`
-resolves the version the same way. The four release secrets are set on the repository and the signed CI APKs
-install (Phase H done 2026-12-18).
+resolves the version the same way. On macOS, `desktop-release.yml` builds the `.dmg` on `macos-15` (arm64, Apple
+Silicon) and `macos-15-intel` (x86_64) because `jpackage` packages for the host architecture only. Compose's
+`NoCertificateSigner` ad-hoc signs the Apple Silicon app image with `composeApp/packaging/macos/entitlements.plist`,
+but only removes signatures on Intel; the build's `:composeApp:adhocSignMacApp` task (via
+`composeApp/packaging/macos/adhoc-sign.sh`) ad-hoc signs the Intel release app image with the app and runtime
+entitlements under `composeApp/packaging/macos/` before the dmg is packaged. Info.plist carries
+microphone/camera/local-network usage strings, and the release names the two dmgs per architecture. No Developer ID
+certificate or notarization is configured yet, so macOS downloads need System Settings → Privacy & Security → Open
+Anyway on first launch. `desktop.yml` runs the desktop JVM tests (`:core:jvmTest`, `:composeApp:jvmTest`,
+`-PenableAndroid=false`) on Ubuntu and `macos-15-intel`.
+The four release secrets are set on the repository and the signed CI APKs
+install (Phase H done 2026-12-18). Because shared GitHub runner IPs get HTTP 429 from Maven Central, Gradle resolves
+it through Google's hosted Maven Central mirror first (`settings.gradle.kts`) with retries/backoff for fallback
+(`gradle.properties`), and `setup-gradle` uses `cache-cleanup: never` so artifacts used only by one workflow (such as
+Compose's release-only JDK probe) are not pruned from the shared cache by the test jobs.
 The desktop app itself runs and ships on the **JetBrains Runtime 25** (`compose.desktop.application.javaHome` from a
 `JvmVendorSpec.JETBRAINS` toolchain, provisioned by foojay), with **jbr-api 1.12.0** so the custom title bar can merge
 into
 the Windows frame and hand window moves to the Linux window manager. In a Wayland session it runs on JBR's
 native Wayland toolkit (`WLToolkit`) in a Swing frame with a CPU-rendered `ComposePanel`: Skiko 0.9.37 cannot
-attach its GPU surface to a Wayland window, so Compose's own `Window` is used only elsewhere.
+attach its GPU surface to a Wayland window, so Compose's own `Window` is used only elsewhere. Desktop release builds
+run ProGuard 7.8 (`composeApp/proguard-rules.pro` keeps reflectively loaded classes and Okio's optimizer workaround);
+the post-ProGuard step strips signed dependency jars' META-INF signatures and non-target OS/arch native resources.
+The packaged runtime is a curated jlink module list instead of every JBR module (no JCEF/Chromium, JDK tools or locale
+data; includes the reflectively used `java.sql`, `java.net.http`, `jdk.net`, `jdk.security.auth`, ...). With these,
+the Linux RPM is ~86 MB (was ~320 MB).
 
 ### Hosting
 
@@ -221,8 +239,8 @@ sync (back up to the newest once IntelliJ's Android plugin knows it). Kotlin 2.3
 were kept through
 that upgrade because they work; newer releases exist (Compose Multiplatform 1.13.0, SQLDelight 2.4.1, and a Kotlin
 Gradle Plugin 2.5 that clears a Gradle 10 deprecation) and are each their own change.
-Deliberately pending: ProGuard is disabled for the desktop release build (reflectively loaded classes, see
-`composeApp/build.gradle.kts`); the Android release build runs R8 since the mobile plan's Phase 9.
+Both release builds shrink: ProGuard on desktop (re-enabled 2026-12-18) and R8 on Android (since the mobile plan's
+Phase 9).
 
 ---
 *Last Updated*: 2026-12-18 (tag-driven release version and configured release secrets/CI from mobile Phase H;

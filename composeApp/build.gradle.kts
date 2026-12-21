@@ -2,8 +2,14 @@
 
 import com.android.build.api.dsl.KotlinMultiplatformAndroidLibraryTarget
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+import org.jetbrains.compose.desktop.application.tasks.AbstractProguardTask
 import org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
@@ -157,6 +163,162 @@ kotlin {
     }
 }
 
+// Post-process ProGuard's output jars:
+// 1. ProGuard rewrites classes inside signed dependency jars (BouncyCastle, hkdf) while copying their META-INF/*.SF
+//    and *.RSA/*.DSA back out, so the JVM rejects the rewritten classes with a SHA digest error. Drop the signature
+//    files; nothing here checks those dependency jars' original signatures.
+// 2. The jar-distributed native loaders (kmp-tor, sqlite-jdbc, JNA, JNativeHook, composemediaplayer, jkeychain) ship
+//    every OS/arch or OS variant in one jar. Keep only the ones the current target can load; the others are tens of
+//    megabytes in the desktop app image and RPM.
+tasks.withType<AbstractProguardTask>().configureEach {
+    doLast {
+        val signatureFile = Regex("""META-INF/[^/]+\.(SF|RSA|DSA|EC)""")
+        val os = System.getProperty("os.name").lowercase()
+        val arch = System.getProperty("os.arch").lowercase()
+        val normalizedArch = when {
+            "aarch64" in arch || "arm64" in arch -> "aarch64"
+            "x86_64" in arch || "amd64" in arch -> "x86_64"
+            arch.startsWith("arm") -> "arm"
+            arch == "x86" || arch == "i386" || arch == "i686" -> "x86"
+            else -> arch
+        }
+        val linuxMusl = os.contains("linux") && (
+                File("/etc/alpine-release").isFile ||
+                        File("/etc/os-release").takeIf { it.isFile }?.readText().orEmpty().contains("ID=alpine")
+                )
+        val isLinux = os.contains("linux")
+        val isMac = os.contains("mac") || os.contains("darwin")
+        val isWindows = os.contains("win")
+        val isFreeBsd = os.contains("freebsd")
+
+        val torHost = when {
+            isLinux && linuxMusl -> "linux-musl"
+            isLinux -> "linux-libc"
+            isMac -> "macos"
+            isWindows -> "mingw"
+            isFreeBsd -> "freebsd"
+            else -> null
+        }
+        val torArch = when (normalizedArch) {
+            "aarch64" -> "aarch64"
+            "x86_64" -> "x86_64"
+            "x86" -> "x86"
+            "arm" -> "armv7"
+            else -> normalizedArch
+        }
+        val sqliteOs = when {
+            isLinux && linuxMusl -> "Linux-Musl"
+            isLinux -> "Linux"
+            isMac -> "Mac"
+            isWindows -> "Windows"
+            isFreeBsd -> "FreeBSD"
+            else -> null
+        }
+        val sqliteArch = when (normalizedArch) {
+            "x86_64" -> "x86_64"
+            "aarch64" -> "aarch64"
+            "x86" -> "x86"
+            else -> null // arm variants differ in SQLite's names; leave them all
+        }
+        val jnaPlatform = when {
+            isLinux && normalizedArch == "x86_64" -> "linux-x86-64"
+            isLinux && normalizedArch == "aarch64" -> "linux-aarch64"
+            isLinux && normalizedArch == "x86" -> "linux-x86"
+            isLinux && normalizedArch == "arm" -> "linux-arm"
+            isMac && normalizedArch == "aarch64" -> "darwin-aarch64"
+            isMac && normalizedArch == "x86_64" -> "darwin-x86-64"
+            isWindows && normalizedArch == "x86_64" -> "win32-x86-64"
+            isWindows && normalizedArch == "aarch64" -> "win32-aarch64"
+            isWindows && normalizedArch == "x86" -> "win32-x86"
+            else -> null
+        }
+        val jnativeOs = when {
+            isLinux -> "linux"
+            isMac -> "darwin"
+            isWindows -> "windows"
+            else -> null
+        }
+        val jnativeArch = when (normalizedArch) {
+            "aarch64" -> "arm64"
+            "x86_64" -> "x86_64"
+            "x86" -> "x86"
+            "arm" -> "arm"
+            else -> null
+        }
+        val mediaPlatform = when {
+            isLinux && normalizedArch == "x86_64" -> "linux-x86-64"
+            isLinux && normalizedArch == "aarch64" -> "linux-aarch64"
+            isMac && normalizedArch == "x86_64" -> "darwin-x86-64"
+            isMac && normalizedArch == "aarch64" -> "darwin-aarch64"
+            isWindows && normalizedArch == "x86_64" -> "win32-x86-64"
+            isWindows && normalizedArch == "aarch64" -> "win32-arm64"
+            else -> null
+        }
+
+        fun dropNativeResource(name: String): Boolean {
+            if (name.endsWith("/")) return false
+            val torNativePrefix = listOf(
+                "io/matthewnelson/kmp/tor/resource/lib/tor/native/",
+                "io/matthewnelson/kmp/tor/resource/exec/tor/native/",
+                "io/matthewnelson/kmp/tor/resource/noexec/tor/native/",
+            ).firstOrNull { name.startsWith(it) }
+            if (torNativePrefix != null) {
+                val parts = name.removePrefix(torNativePrefix).split('/')
+                return when {
+                    torHost == null -> false
+                    parts.size >= 3 -> !(parts[0] == torHost && parts[1] == torArch)
+                    parts.size == 2 -> parts[0] != torHost
+                    else -> false
+                }
+            }
+            if (name.startsWith("org/sqlite/native/")) {
+                val parts = name.removePrefix("org/sqlite/native/").split('/')
+                return sqliteOs != null && parts.size >= 3 &&
+                        !(parts[0] == sqliteOs && (sqliteArch == null || parts[1] == sqliteArch))
+            }
+            if (name.startsWith("com/sun/jna/")) {
+                val parts = name.removePrefix("com/sun/jna/").split('/')
+                return jnaPlatform != null && parts.size >= 2 &&
+                        "jnidispatch." in parts[1] && parts[0] != jnaPlatform
+            }
+            if (name.startsWith("com/github/kwhat/jnativehook/lib/")) {
+                val parts = name.removePrefix("com/github/kwhat/jnativehook/lib/").split('/')
+                return jnativeOs != null && jnativeArch != null && parts.size >= 3 &&
+                        !(parts[0] == jnativeOs && parts[1] == jnativeArch)
+            }
+            if (name.startsWith("composemediaplayer/native/")) {
+                val parts = name.removePrefix("composemediaplayer/native/").split('/')
+                return mediaPlatform != null && parts.size >= 2 && parts[0] != mediaPlatform
+            }
+            if (name == "osxkeychain.so") return !isMac
+            return false
+        }
+
+        destinationDir.get().asFile.listFiles().orEmpty()
+            .filter { it.isFile && it.extension == "jar" }
+            .forEach { jar ->
+                val dropped = ZipFile(jar).use { zip ->
+                    zip.entries().asSequence().map { it.name }
+                        .filter { signatureFile.matches(it) || dropNativeResource(it) }
+                        .toList()
+                }
+                if (dropped.isEmpty()) return@forEach
+                val tmp = jar.resolveSibling("${jar.name}.tmp")
+                ZipFile(jar).use { zip ->
+                    ZipOutputStream(tmp.outputStream().buffered()).use { out ->
+                        val droppedSet = dropped.toHashSet()
+                        zip.entries().asSequence().filter { it.name !in droppedSet }.forEach { entry ->
+                            out.putNextEntry(ZipEntry(entry.name))
+                            zip.getInputStream(entry).use { it.copyTo(out) }
+                            out.closeEntry()
+                        }
+                    }
+                }
+                Files.move(tmp.toPath(), jar.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+    }
+}
+
 // The IntelliJ hot-run configurations use Compose Hot Reload tasks such as `hotRunJvm` instead of `run`,
 // so they do not inherit compose.desktop.application.jvmArgs. These flags are part of the Wayland scale
 // workaround described above (TODO [Finishing Touches]).
@@ -164,6 +326,17 @@ tasks.withType<JavaExec>().configureEach {
     if (name.startsWith("hotRun") || name.startsWith("hotDev")) {
         jvmArgs(*waylandScaleSyncJvmArgs.toTypedArray())
     }
+}
+
+val appVersion = providers.gradleProperty("appVersion").get()
+
+val isMacOsHost = System.getProperty("os.name").orEmpty().lowercase().let { "mac" in it || "darwin" in it }
+val isArm64Host = System.getProperty("os.arch").orEmpty().lowercase().let { "aarch64" in it || "arm64" in it }
+
+// jpackage on macOS requires a CFBundleVersion whose MAJOR is greater than zero; pre-1.0 versions map 0.x.y to 1.x.y.
+fun macosPackageVersion(version: String): String {
+    val parts = version.split(".")
+    return if (parts.firstOrNull() == "0") (listOf("1") + parts.drop(1)).joinToString(".") else version
 }
 
 compose.desktop {
@@ -178,37 +351,69 @@ compose.desktop {
         }.get().metadata.installationPath.asFile.absolutePath
 
         buildTypes {
-            // TODO: re-enable ProGuard for release builds with proper -keep rules
-            // (whyoleg crypto providers, java-keyring, dbus, sqlite, webrtc,
-            // SQLDelight drivers, app entry points). Shrinking currently strips
-            // reflectively loaded classes while keeping META-INF/services files,
-            // so release builds fail in ways debug builds don't.
             release {
                 proguard {
-                    isEnabled.set(false)
+                    // ProGuard 7.8 supports the JetBrains Runtime 25 jmods (the default 7.7 does not).
+                    version.set(libs.versions.proguard.get())
+                    configurationFiles.from(file("proguard-rules.pro"))
                 }
             }
         }
 
         nativeDistributions {
-            // No Rpm here: packageReleaseLinuxRpm below builds it with our own spec.
-            targetFormats(TargetFormat.Msi, TargetFormat.Deb, TargetFormat.AppImage, TargetFormat.Exe)
+            // No Rpm here: packageReleaseLinuxRpm below builds it with our own spec. On macOS AppImage must stay
+            // out of targetFormats: packageReleaseAppImage would then be part of packageReleaseDistributionForCurrentOS
+            // and rebuild the app image over createReleaseDistributable's output without its release runtime.
+            if (isMacOsHost) {
+                targetFormats(TargetFormat.Dmg)
+            } else {
+                targetFormats(TargetFormat.Msi, TargetFormat.Deb, TargetFormat.AppImage, TargetFormat.Exe)
+            }
             packageName = "YapYap"
-            packageVersion = providers.gradleProperty("appVersion").get()
-            // Ship the full JDK runtime instead of a jdeps-stripped image.
-            // Stripped images break libraries that load JDK classes reflectively
-            // (dbus-java SASL needs jdk.security.auth, sqlite needs java.sql, ...):
-            // works in dev (full JDK) but fails only in the packaged app.
-            // Costs some download size; revisit with a curated module list later.
-            includeAllModules = true
-            // dbus-java SASL auth needs UnixSystem, which lives in jdk.security.auth.
-            // jdeps doesn't detect it (loaded reflectively), so without this the
-            // packaged runtime throws BackendNotSupportedException for every keyring.
-            modules("jdk.security.auth")
+            packageVersion = appVersion
+            // Curated jlink runtime instead of every JBR module: includeAllModules pulled in JCEF's Chromium
+            // (~250 MB libcef plus ~50 MB locales) and the full JDK toolchain. The list keeps what jdeps found
+            // plus the JDK modules loaded reflectively (jdeps misses those): java.sql for SQLite JDBC,
+            // java.net.http for ktor-client-java, jdk.net for dbus-java's unix-socket transport, and
+            // jdk.security.auth for dbus-java SASL's UnixSystem (without it every keyring throws
+            // BackendNotSupportedException). java.desktop brings java.xml/java.prefs/java.datatransfer.
+            includeAllModules = false
+            modules(
+                "java.instrument",
+                "java.management",
+                "java.net.http",
+                "java.security.sasl",
+                "java.sql",
+                "jdk.net",
+                "jdk.security.auth",
+                "jdk.unsupported",
+            )
             // Brand mark (sources + rasters in composeApp/icons, vectors in CMP
             // drawable res). Formats are per-OS: .icns macOS, .ico Windows, .png Linux.
             macOS {
                 iconFile.set(project.file("icons/icon-macos.icns"))
+                packageVersion = macosPackageVersion(appVersion)
+                bundleID = "org.yapyap.YapYap"
+                appCategory = "public.app-category.social-networking"
+                // JVM and device entitlements for the app signature (Compose's ad-hoc signer on Apple Silicon, the
+                // Intel ad-hoc task below, and a later Developer ID signature/notarization). The bundled runtime's
+                // files get only the JVM entitlements, as in Compose's own default.
+                entitlementsFile.set(project.file("packaging/macos/entitlements.plist"))
+                runtimeEntitlementsFile.set(project.file("packaging/macos/runtime-entitlements.plist"))
+                // TCC usage strings for devices WebRTC opens; macOS terminates the process on camera/microphone
+                // access without them. The local network prompt covers WebRTC peers on the same network.
+                infoPlist {
+                    extraKeysRawXml = """
+                        <key>NSMicrophoneUsageDescription</key>
+                        <string>YapYap uses the microphone for voice calls and voice messages.</string>
+                        <key>NSCameraUsageDescription</key>
+                        <string>YapYap uses the camera for video calls.</string>
+                        <key>NSScreenCaptureUsageDescription</key>
+                        <string>YapYap uses screen recording to share your screen or a window in calls.</string>
+                        <key>NSLocalNetworkUsageDescription</key>
+                        <string>YapYap connects to peers on your local network for WebRTC calls and file transfers.</string>
+                    """.trimIndent()
+                }
             }
             windows {
                 iconFile.set(project.file("icons/icon-windows.ico"))
@@ -222,6 +427,30 @@ compose.desktop {
         }
     }
 }
+
+// Compose's NoCertificateSigner only ad-hoc signs Apple Silicon (arm64) builds; on Intel it removes signatures.
+// An unsigned bundle downloaded from a release can be rejected as damaged, so sign the release app image
+// ad-hoc on Intel too, after `createReleaseDistributable` and before the dmg is built from it. The script mirrors
+// Compose's Apple Silicon order: every runtime executable/dylib, then the runtime bundle, then the app bundle.
+val macDeveloperIdSigning = compose.desktop.application.nativeDistributions.macOS.signing.sign.orNull == true
+val adhocSignMacApp = tasks.register<Exec>("adhocSignMacApp") {
+    group = "compose desktop"
+    description = "Ad-hoc signs the Intel macOS release app image when no Developer ID signing is configured."
+    val appImage = layout.buildDirectory.dir("compose/binaries/main-release/app/YapYap.app")
+    val script = layout.projectDirectory.file("packaging/macos/adhoc-sign.sh")
+    val entitlements = layout.projectDirectory.file("packaging/macos/entitlements.plist")
+    val runtimeEntitlements = layout.projectDirectory.file("packaging/macos/runtime-entitlements.plist")
+    dependsOn("createReleaseDistributable")
+    enabled = isMacOsHost && !isArm64Host && !macDeveloperIdSigning
+    commandLine(
+        "bash",
+        script.asFile.absolutePath,
+        appImage.get().asFile.absolutePath,
+        entitlements.asFile.absolutePath,
+        runtimeEntitlements.asFile.absolutePath,
+    )
+}
+tasks.matching { it.name == "packageReleaseDmg" }.configureEach { dependsOn(adhocSignMacApp) }
 
 // The RPM ships its menu entry in /usr/share/applications from a spec of our own
 // (packaging/linux/yapyap.spec says why). The plugin clears its jpackage resource

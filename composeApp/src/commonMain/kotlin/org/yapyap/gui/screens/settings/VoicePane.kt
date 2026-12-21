@@ -144,6 +144,7 @@ import yapyap.composeapp.generated.resources.settings_voice_output_desc
 import yapyap.composeapp.generated.resources.settings_voice_processing
 import yapyap.composeapp.generated.resources.settings_voice_processing_note
 import yapyap.composeapp.generated.resources.settings_voice_ptt
+import yapyap.composeapp.generated.resources.settings_voice_ptt_accessibility
 import yapyap.composeapp.generated.resources.settings_voice_ptt_key
 import yapyap.composeapp.generated.resources.settings_voice_ptt_key_desc
 import yapyap.composeapp.generated.resources.settings_voice_ptt_none
@@ -213,7 +214,8 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
         }
         SettingsRow(
             stringResource(Res.string.settings_voice_camera_quality),
-            stringResource(Res.string.settings_voice_camera_quality_desc)
+            stringResource(Res.string.settings_voice_camera_quality_desc),
+            stackOnCompact = true,
         ) {
             YapChipChoice(
                 options = listOf("360p" to CameraQuality.SD, "720p" to CameraQuality.HD),
@@ -221,10 +223,11 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
                 onSelect = { quality -> updateVoice(session) { it.copy(cameraQuality = quality) } },
             )
         }
-        if (capabilities.screenShare) {
+        if (capabilities.screenShare && capabilities.desktopAudio) {
             SettingsRow(
                 stringResource(Res.string.settings_voice_stream_audio),
-                stringResource(Res.string.settings_voice_stream_audio_desc)
+                stringResource(Res.string.settings_voice_stream_audio_desc),
+                stackOnCompact = true,
             ) {
                 YapChipChoice(
                     options = listOf(
@@ -274,6 +277,7 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
         SettingsRow(
             stringResource(Res.string.settings_voice_input_mode),
             stringResource(Res.string.settings_voice_input_mode_desc),
+            stackOnCompact = true,
         ) {
             YapChipChoice(
                 options = listOf(
@@ -293,11 +297,19 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
             PushToTalkKeyButton(voice.pushToTalkKey) { code -> updateVoice(session) { it.copy(pushToTalkKey = code) } }
         }
         SystemPushToTalkRow(voice.pushToTalkKey)
+        if (capabilities.pushToTalkNeedsAccessibility) {
+            BasicText(
+                stringResource(Res.string.settings_voice_ptt_accessibility),
+                style = yapType.bodySm.copy(color = yapColors.textMuted),
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
     } else if (capabilities.voiceDetection) {
         // Without the native detector (Android) the microphone sends whenever it is unmuted, so nothing to choose.
         SettingsRow(
             stringResource(Res.string.settings_voice_detection),
             stringResource(Res.string.settings_voice_detection_desc),
+            stackOnCompact = true,
         ) {
             YapChipChoice(
                 options = listOf(
@@ -327,6 +339,7 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
             SettingsRow(
                 stringResource(Res.string.settings_voice_camera_codec),
                 stringResource(Res.string.settings_voice_codec_desc),
+                stackOnCompact = true,
             ) {
                 CodecChoices(voice.cameraCodec) { codec -> updateVoice(session) { it.copy(cameraCodec = codec) } }
             }
@@ -335,6 +348,7 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
             SettingsRow(
                 stringResource(Res.string.settings_voice_screen_codec),
                 stringResource(Res.string.settings_voice_codec_desc),
+                stackOnCompact = true,
             ) {
                 CodecChoices(voice.screenCodec) { codec -> updateVoice(session) { it.copy(screenCodec = codec) } }
             }
@@ -342,6 +356,7 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
         SettingsRow(
             stringResource(Res.string.settings_voice_upload_limit),
             stringResource(Res.string.settings_voice_upload_desc),
+            stackOnCompact = true,
         ) {
             val limits = buildList {
                 add(stringResource(Res.string.settings_voice_upload_none) to null)
@@ -357,6 +372,7 @@ fun VoicePane(session: YapSession, runtime: OrchestratorRuntime) {
             SettingsRow(
                 stringResource(Res.string.settings_voice_stream_quality),
                 stringResource(Res.string.settings_voice_stream_quality_desc),
+                stackOnCompact = true,
             ) {
                 Column {
                     StreamResolutionChips(

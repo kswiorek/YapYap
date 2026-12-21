@@ -132,6 +132,16 @@ class DefaultCallServiceTest {
         return rooms
     }
 
+    /** A DM of [local] and [peer], with both seated `ACTIVE` as its genesis does. */
+    private suspend fun directRooms(): Pair<FakeRoomRepository, RoomId> {
+        val room = RoomId(Uuid.random())
+        val rooms = FakeRoomRepository()
+        rooms.ensureRoomExists(room, RoomType.DIRECT, "")
+        rooms.upsertMember(room, local, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE, null)
+        rooms.upsertMember(room, peer, RoomMemberRole.MEMBER, RoomMemberStatus.ACTIVE, null)
+        return rooms to room
+    }
+
     private fun TestScope.harness(
         rooms: FakeRoomRepository,
         config: OrchestratorConfig = OrchestratorConfig(),
@@ -261,6 +271,26 @@ class DefaultCallServiceTest {
         val later = h.carrier.sends.drop(afterJoin)
         assertTrue(later.any { it.presence.state == CallPresenceState.LEFT })
         assertTrue(later.none { it.wakeOnOffline })
+    }
+
+    @Test
+    fun join_directRoom_publishesJoinedToMembersAndSetsCurrent() = runTest {
+        val (rooms, directRoom) = directRooms()
+        val h = harness(rooms)
+
+        val result = h.service.join(directRoom)
+        h.settle()
+
+        assertEquals(JoinResult.Joined, result)
+        assertEquals(
+            listOf(setOf(peer) to true, setOf(local) to false),
+            h.carrier.sends.map { it.targets to it.wakeOnOffline },
+        )
+        h.carrier.sends.forEach { sent ->
+            assertEquals(directRoom, sent.presence.roomId)
+            assertEquals(CallPresenceState.JOINED, sent.presence.state)
+        }
+        assertEquals(directRoom, h.service.current.value?.roomId)
     }
 
     @Test
@@ -403,6 +433,17 @@ class DefaultCallServiceTest {
         h.inbound(presence(peer, handleA, textRoom, h.clock.now(), joinedAgoMillis = 46_000))
         assertTrue(h.service.ringing.value.isEmpty())
         assertTrue(h.service.calls.value.containsKey(textRoom))
+    }
+
+    @Test
+    fun ringing_directRoomWithFreshCall_rings() = runTest {
+        val (rooms, directRoom) = directRooms()
+        val h = harness(rooms)
+
+        h.inbound(presence(peer, handleA, directRoom, h.clock.now(), joinedAgoMillis = 0))
+        h.settle()
+
+        assertEquals(setOf(directRoom), h.service.ringing.value)
     }
 
     @Test

@@ -72,7 +72,7 @@ import org.yapyap.gui.platform.pickImage
 import org.yapyap.gui.platform.touchInput
 import org.yapyap.gui.prefs.LocalUiPreferences
 import org.yapyap.gui.screens.friends.FriendsHome
-import org.yapyap.gui.screens.setup.Base64Encoder
+import org.yapyap.gui.screens.setup.InviteCodec
 import org.yapyap.gui.screens.setup.NewcomerStatusBanner
 import org.yapyap.gui.screens.setup.copyToClipboard
 import org.yapyap.gui.session.IncomingShare
@@ -100,6 +100,7 @@ import org.yapyap.gui.state.SpaceRoles
 import org.yapyap.gui.state.SpacesController
 import org.yapyap.gui.state.TaskbarBadgeController
 import org.yapyap.gui.state.ThreadsController
+import org.yapyap.gui.state.isCallChatRoom
 import org.yapyap.gui.state.listedIn
 import org.yapyap.gui.state.offersFromUnblocked
 import org.yapyap.gui.state.ringableRooms
@@ -238,11 +239,13 @@ private fun ShellContent(
     val screenShare = LocalCapabilities.current.screenShare
     val callOutputRoutes = LocalCapabilities.current.callOutputRoutes
     val voiceDetector = LocalCapabilities.current.voiceDetection
+    val desktopAudio = LocalCapabilities.current.desktopAudio
     val calls = remember(runtime) {
         CallController(
             scope, runtime.calls, runtime.media, session.prefsController,
             askPermissions = ::askCallPermissions,
             voiceDetector = voiceDetector,
+            desktopAudio = desktopAudio,
         ) { session.showToast(it, ToastKind.Error) }
     }
     LaunchedEffect(calls) { calls.start() }
@@ -843,6 +846,9 @@ private fun ShellContent(
                 val roomId = item.details.roomId
                 val roomType = item.details.type
                 val roomCall = liveCalls[roomId]
+                val callChat = !inSpace && isCallChatRoom(roomType)
+                val blockedAccount = item.details.directAccount
+                    ?.takeIf { item.placement == RoomPlacement.BLOCKED && roomType == RoomType.DIRECT }
                 CompositionLocalProvider(LocalLoadMediaOnClick provides loadsMediaOnClick(item.placement)) {
                 ChatView(
                     runtime = runtime,
@@ -898,8 +904,7 @@ private fun ShellContent(
                     marks = roomMarks,
                     access = access,
                     placement = item.placement,
-                    blockedAccount = item.details.directAccount
-                        ?.takeIf { item.placement == RoomPlacement.BLOCKED && roomType == RoomType.DIRECT },
+                    blockedAccount = blockedAccount,
                     onUnblock = friendsController::unblock,
                     onMarkRead = {
                         store.markRead(
@@ -946,12 +951,12 @@ private fun ShellContent(
                     } else {
                         null
                     },
-                    onStartCall = if (voice && !inSpace && !readOnly && roomType == RoomType.TEXT_CHANNEL && currentCall?.roomId != roomId) {
+                    onStartCall = if (voice && callChat && !readOnly && blockedAccount == null && currentCall?.roomId != roomId) {
                         { calls.join(roomId) }
                     } else {
                         null
                     },
-                    callLines = voice && !inSpace && roomType == RoomType.TEXT_CHANNEL,
+                    callLines = voice && callChat,
                     callLive = roomId in liveCalls,
                     initialDraft = prefs.drafts[roomKey(roomId)] ?: "",
                     modifier = Modifier.fillMaxSize(),
@@ -1140,7 +1145,7 @@ private fun ShellContent(
         val inviteBytes = pendingInvite
         if (showInvite && inviteBytes != null) {
             PendingInviteOverlay(
-                inviteCode = remember(inviteBytes) { Base64Encoder.encode(inviteBytes) },
+                inviteCode = remember(inviteBytes) { InviteCodec.encode(inviteBytes) },
                 newcomerState = newcomerState,
                 addressPublished = transportStatus == LocalTransportStatus.Online,
                 onCancelOnboarding = { dialog = ShellDialog.ConfirmCancelOnboarding },

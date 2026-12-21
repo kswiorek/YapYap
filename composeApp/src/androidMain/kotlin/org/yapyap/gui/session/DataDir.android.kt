@@ -12,6 +12,6 @@ actual fun isWritableDirectory(path: Path): Boolean = true
 
 actual fun dataDirOverride(): String? = null
 
-actual fun packagedAppDir(): String? = null
+actual fun packagedDataDirectory(): String? = null
 
 actual fun userHome(): String? = null

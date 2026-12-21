@@ -147,6 +147,7 @@ class CandidateCoreTest {
 
     private fun coreHarness(
         maxConcurrent: Int = 2,
+        holderDevices: List<PeerId> = listOf(holderDevice),
         run: suspend (id: Uuid, device: PeerId) -> CallOutcome,
     ): CoreHarness {
         val clock = FakeClock(now)
@@ -156,7 +157,7 @@ class CandidateCoreTest {
                 signingKey = SigningPublicKey(byteArrayOf(1)),
                 encryptionKey = EncryptionPublicKey(byteArrayOf(2)),
             ),
-            peersByAccount = mapOf(holderAccount to listOf(holderDevice)),
+            peersByAccount = mapOf(holderAccount to holderDevices),
         )
         val routerConfig = RouterConfig()
         val configFlow = MutableStateFlow(routerConfig)
@@ -255,6 +256,28 @@ class CandidateCoreTest {
             withTimeout(10.seconds) {
                 while (h.attempts.contains(id)) delay(20.milliseconds)
             }
+        } finally {
+            h.stop()
+        }
+    }
+
+    @Test
+    fun unanswered_withUntriedCandidate_retriesImmediatelyNotAfterBackoff() = runBlocking {
+        val secondDevice = PeerId("candidate-holder-device2-cccccccccccccccccccccccccccc")
+        var runs = 0
+        val h = coreHarness(holderDevices = listOf(holderDevice, secondDevice)) { _, _ ->
+            runs += 1
+            if (runs == 1) CallOutcome.Unanswered else CallOutcome.Satisfied
+        }
+        try {
+            val id = Uuid.random()
+            h.strategy.wanted = setOf(id)
+            h.core.start(id, now)
+            h.start()
+            withTimeout(3.seconds) {
+                while (runs < 2 || h.attempts.contains(id)) delay(10.milliseconds)
+            }
+            assertEquals(2, runs, "the untried candidate is asked without waiting out the backoff")
         } finally {
             h.stop()
         }

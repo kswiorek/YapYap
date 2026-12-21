@@ -130,6 +130,7 @@ private fun TextAndImagesRows(session: YapSession) {
     SettingsRow(
         stringResource(Res.string.settings_embed_cache_size),
         stringResource(Res.string.settings_embed_cache_size_desc),
+        stackOnCompact = true,
     ) {
         YapChipChoice(
             options = CACHE_SIZES_MB.map { formatBytes(it * MEGABYTE) to it * MEGABYTE },
@@ -140,6 +141,7 @@ private fun TextAndImagesRows(session: YapSession) {
     SettingsRow(
         stringResource(Res.string.settings_embed_retention),
         stringResource(Res.string.settings_embed_retention_desc),
+        stackOnCompact = true,
     ) {
         YapChipChoice(
             options = RETENTION_DAYS.map { stringResource(Res.string.settings_chip_days, it) to it },
@@ -150,6 +152,7 @@ private fun TextAndImagesRows(session: YapSession) {
     SettingsRow(
         stringResource(Res.string.settings_embed_per_message),
         stringResource(Res.string.settings_embed_per_message_desc),
+        stackOnCompact = true,
     ) {
         YapChipChoice(
             options = EMBEDS_PER_MESSAGE.map { it.toString() to it },
@@ -160,6 +163,7 @@ private fun TextAndImagesRows(session: YapSession) {
     SettingsRow(
         stringResource(Res.string.settings_keep_copy_up_to),
         stringResource(Res.string.settings_keep_copy_up_to_desc),
+        stackOnCompact = true,
     ) {
         YapChipChoice(
             options = KEEP_COPY_LIMITS_MB.map { formatBytes(it * MEGABYTE) to it * MEGABYTE },
@@ -167,7 +171,11 @@ private fun TextAndImagesRows(session: YapSession) {
             onSelect = { v -> session.prefsController.update { it.copy(files = it.files.copy(keepCopyMaxBytes = v)) } },
         )
     }
-    SettingsRow(stringResource(Res.string.settings_embed_clear), stringResource(Res.string.settings_embed_clear_desc)) {
+    SettingsRow(
+        stringResource(Res.string.settings_embed_clear),
+        stringResource(Res.string.settings_embed_clear_desc),
+        stackOnCompact = true,
+    ) {
         YapButton(
             stringResource(Res.string.settings_embed_clear),
             onClick = {

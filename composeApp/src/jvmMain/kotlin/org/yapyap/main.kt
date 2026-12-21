@@ -79,6 +79,7 @@ import yapyap.composeapp.generated.resources.window_title
 import yapyap.composeapp.generated.resources.window_title_local
 import yapyap.composeapp.generated.resources.window_title_local_namespace
 import java.awt.Component
+import java.awt.Desktop
 import java.awt.Dimension
 import java.awt.Frame
 import java.awt.GraphicsConfiguration
@@ -147,6 +148,7 @@ fun main(args: Array<String>) {
         readPrefs = prefs::read,
         writePrefs = prefs::write,
     )
+    installMacQuitHandler(session)
     if (wayland) {
         SwingUtilities.invokeLater { openWaylandWindow(session, cli) }
         return
@@ -440,6 +442,27 @@ private const val WAYLAND_TOOLKIT_CLASS = "sun.awt.wl.WLToolkit"
 private const val APP_ID = "yapyap-YapYap"
 
 /**
+ * On macOS the application menu's Quit (Cmd+Q, Dock → Quit, logout) bypasses Compose's `Window.onCloseRequest`,
+ * which would exit without stopping the session. The Desktop quit handler cancels the quit and runs the same
+ * graceful stop as closing the window, then exits.
+ */
+private fun installMacQuitHandler(session: YapSession) {
+    if (captionPlatform != CaptionPlatform.Mac) return
+    runGuarded {
+        if (!Desktop.isDesktopSupported()) return@runGuarded
+        val desktop = Desktop.getDesktop()
+        if (desktop.isSupported(Desktop.Action.APP_QUIT_HANDLER)) {
+            desktop.setQuitHandler { _, response ->
+                response.cancelQuit()
+                // Like the close button, hide the window while the session stops instead of freezing on screen.
+                SwingUtilities.invokeLater { java.awt.Window.getWindows().forEach { it.isVisible = false } }
+                beginShutdown(session) { exitProcess(0) }
+            }
+        }
+    }
+}
+
+/**
  * True on JBR's Wayland toolkit. It gives an undecorated, resizable frame its own 5 px interactive resize
  * border on every side (hard-coded, off while maximized or not resizable), which resizes natively.
  */
@@ -469,10 +492,13 @@ private val shutdownStarted = AtomicBoolean(false)
 private fun beginShutdown(session: YapSession, exit: () -> Unit) {
     if (!shutdownStarted.compareAndSet(false, true)) return
     thread(isDaemon = true, name = "yapyap-shutdown") {
-        runBlocking {
-            withTimeoutOrNull(SHUTDOWN_TIMEOUT) { session.awaitStop() }
+        try {
+            runBlocking {
+                withTimeoutOrNull(SHUTDOWN_TIMEOUT) { session.awaitStop() }
+            }
+        } finally {
+            exit()
         }
-        exit()
     }
 }
 

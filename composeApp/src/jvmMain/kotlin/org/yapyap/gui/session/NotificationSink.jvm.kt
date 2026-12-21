@@ -12,6 +12,7 @@ import org.yapyap.protocol.RoomId
 import java.awt.GraphicsEnvironment
 import java.awt.SystemTray
 import java.awt.TrayIcon
+import javax.swing.SwingUtilities
 
 private const val NOTIFICATIONS_BUS = "org.freedesktop.Notifications"
 private const val NOTIFICATIONS_OBJECT = "/org/freedesktop/Notifications"
@@ -52,16 +53,33 @@ private fun desktopNotifications(): NotificationSink? {
     }
 }
 
-/** One tray icon, added on first use, showing each notification as its balloon; the AWT tray has no replace or silent hint. */
+/**
+ * One tray icon, added on first use, showing each notification as its balloon; the AWT tray has no replace or
+ * silent hint. AWT tray components are created, added and shown on the event dispatch thread; a failed creation
+ * is retried on the next notification rather than disabling notifications for the process.
+ */
 private fun trayNotifications(): NotificationSink? {
     if (GraphicsEnvironment.isHeadless() || !SystemTray.isSupported()) return null
-    val trayIcon by lazy {
-        runGuarded {
-            loadAppIcon()?.let { TrayIcon(it).apply { isImageAutoSize = true }.also(SystemTray.getSystemTray()::add) }
-        }.getOrNull()
+    val lock = Any()
+    var trayIcon: TrayIcon? = null
+    fun currentTrayIcon(): TrayIcon? = synchronized(lock) {
+        trayIcon ?: createTrayIcon().also { if (it != null) trayIcon = it }
     }
-    return NotificationSink { _, title, body, _ -> trayIcon?.displayMessage(title, body, TrayIcon.MessageType.INFO) }
+    return NotificationSink { _, title, body, _ ->
+        currentTrayIcon()?.let { icon ->
+            SwingUtilities.invokeLater { icon.displayMessage(title, body, TrayIcon.MessageType.INFO) }
+        }
+    }
 }
+
+private fun createTrayIcon(): TrayIcon? = runGuarded {
+    var icon: TrayIcon? = null
+    val add = Runnable {
+        icon = loadAppIcon()?.let { TrayIcon(it).apply { isImageAutoSize = true }.also(SystemTray.getSystemTray()::add) }
+    }
+    if (SwingUtilities.isEventDispatchThread()) add.run() else SwingUtilities.invokeAndWait(add)
+    icon
+}.getOrNull()
 
 private fun escapeMarkup(text: String): String =
     text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")

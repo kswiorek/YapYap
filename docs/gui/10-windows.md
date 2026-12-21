@@ -55,7 +55,8 @@ Reference: the live Discord client (screenshots in `assets/screens/`, geometry f
   actions, leaving a room, an incoming call and the screen picker stay cards. Back
   (Android's, and Esc on the desktop) closes what Esc closes; an overlay that Esc leaves open swallows it.
 - As built (mobile plan Phases 5–6): `AppRoot` is padded by `WindowInsets.safeDrawing` (the system bars, the display
-  cutout and the soft keyboard), and the activity resizes for the keyboard (`adjustResize`).
+  cutout and the soft keyboard), and the activity resizes for the keyboard (`adjustResize`). On Android the system
+  bars stay visible and transparent over the app's own background, with icon appearance following the app theme.
 
 ---
 

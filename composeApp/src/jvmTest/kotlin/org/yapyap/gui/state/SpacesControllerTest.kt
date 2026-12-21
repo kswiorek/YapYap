@@ -1,3 +1,5 @@
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+
 package org.yapyap.gui.state
 
 import kotlinx.coroutines.CompletableDeferred
@@ -806,9 +808,9 @@ class SpacesControllerTest {
     private fun picture(name: String = "new.jpg") =
         PickedFile(name, "image/jpeg", FileSource.LocalPath(Path("/tmp/$name")), keepCopy = true)
 
-    private fun withBanner(): SpaceDetails = rolesDetails().let {
-        it.copy(media = mapOf(SpaceMediaKeys.BANNER to ProfileImage(FileId("b".repeat(64)), "image/png", 10L, null)))
-    }
+    private fun withBanner(): SpaceDetails = rolesDetails().copy(
+        media = mapOf(SpaceMediaKeys.BANNER to ProfileImage(FileId("b".repeat(64)), "image/png", 10L, null)),
+    )
 
     @Test
     fun saveSpace_pictures_areWrittenAfterTheSpaceMetadataAndBeforeTheRoles() = runTest {
@@ -868,7 +870,7 @@ class SpacesControllerTest {
         val stopped = saveOrStop(h, draft)
 
         assertEquals(emptyMap(), stopped?.media)
-        assertTrue(stopped?.diff()?.media?.isEmpty() == true)
+        assertEquals(true, stopped?.diff()?.media?.isEmpty())
     }
 
     @Test
@@ -1427,7 +1429,10 @@ class SpacesControllerTest {
     fun roomAccess_withAllBits_allowsEverythingUntilArchived() {
         val bits = AccessBit.entries.toSet()
         assertTrue(roomAccess(bits, archived = false).let { it.canWrite && it.canReact && it.canPin })
-        assertEquals(RoomAccess(false, false, false, archived = true), roomAccess(bits, archived = true))
+        assertEquals(
+            RoomAccess(canWrite = false, canReact = false, canPin = false, archived = true),
+            roomAccess(bits, archived = true),
+        )
     }
 
     @Test

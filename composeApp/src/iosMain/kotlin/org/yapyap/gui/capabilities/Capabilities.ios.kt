@@ -5,4 +5,4 @@ package org.yapyap.gui.capabilities
  * registers for no push yet.
  */
 actual fun platformCapabilities(): Capabilities =
-    Capabilities(video = false, screenShare = false, voiceDetection = false, pushGateway = false)
+    Capabilities(video = false, screenShare = false, desktopAudio = false, voiceDetection = false, pushGateway = false)

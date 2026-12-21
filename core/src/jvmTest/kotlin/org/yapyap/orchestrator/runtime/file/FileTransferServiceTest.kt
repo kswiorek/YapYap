@@ -1,3 +1,5 @@
+@file:OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+
 package org.yapyap.orchestrator.runtime.file
 
 import kotlinx.coroutines.CoroutineScope
@@ -475,7 +477,7 @@ class FileTransferServiceTest {
     }
 
     private fun readableSources(): FileAccess = object : FileAccess by NioFileAccess() {
-        override suspend fun size(source: FileSource): Long? = 1_000L
+        override suspend fun size(source: FileSource): Long = 1_000L
     }
 
     private fun missingSources(): FileAccess = object : FileAccess by NioFileAccess() {

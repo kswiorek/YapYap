@@ -20,6 +20,10 @@ jobs:
       # downloads it. The runner's own JDK only starts the wrapper.
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          # Keep cached dependencies across workflows: the default on-success cleanup prunes artifacts a job
+          # did not use (e.g. Compose's release-only JDK probe in a test job), forcing later re-downloads.
+          cache-cleanup: never
 
       # Both flavors' debug APKs; the foss flavor's release classpath is checked for Google services.
       - name: Build debug APKs and run the Android host tests

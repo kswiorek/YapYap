@@ -57,10 +57,9 @@ Where the project stands and what's next: working features (Tor/WebRTC transport
 priorities (file-transfer review done on both sides — see the roadmap; wire the GUI file-transfer surface; the mobile
 version, maintained in `docs/mobile/plan.md`: Phases 1–9 and finish A–G done; Phase H release secrets/CI signed
 build/install done; push/process redesign is the next planning round, then owner real-phone/battery/tagged-release
-checks); medium priorities (desktop ProGuard,
-E2EE backlog, docs drift fixes); technical debt (the WebRTC lost-offer and restart gaps fixed in finish Phases A
-and B; three Tor gaps after a peer restarts or re-publishes, found in their soaks); future considerations
-(AV/media, hardening).
+checks); medium priorities (E2EE backlog, docs drift fixes; desktop release ProGuard done 2026-12-18);
+technical debt (the WebRTC lost-offer and restart gaps fixed in finish Phases A and B; three Tor gaps after a peer
+restarts or re-publishes, found in their soaks); future considerations (AV/media, hardening).
 
 ### Tech Stack (`project/tech-stack.md`)
 
@@ -532,6 +531,8 @@ override, Wireless debugging to `127.0.0.1`) recorded in `docs/mobile/plan.md` g
 new frontend standard `background-work.md` (background-started WorkManager work that needs the network declares
 `NetworkType.CONNECTED`); the push plan's gateway event generalized to `SetDeviceServices` (push gateways now, ICE
 servers later).
+2026-12-18 — desktop release build: ProGuard re-enabled (`composeApp/proguard-rules.pro`), curated
+jlink runtime and native-resource trimming (Linux RPM ~320 MB → ~86 MB); docs and release-build standard updated.
 2026-12-18 — friends and DMs implemented (`docs/friends/friends.md`, plan phases F1–F7): vision
 and roadmap summaries; `docs/room events.md` §13 holds the `DIRECT` exceptions.
 2026-12-18 — mobile Phase H done: owner set the four GitHub release secrets, CI built the signed APKs and the app

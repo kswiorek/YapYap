@@ -12,6 +12,9 @@ pluginManagement {
                 includeGroupAndSubgroups("com.google")
             }
         }
+        // Google's hosted Maven Central mirror: shared GitHub Actions egress IPs get HTTP 429 from
+        // repo.maven.apache.org. Maven Central stays as the fallback for anything the mirror lacks.
+        maven("https://maven-central.storage-download.googleapis.com/maven2/")
         mavenCentral()
         gradlePluginPortal()
     }
@@ -26,6 +29,7 @@ dependencyResolutionManagement {
                 includeGroupAndSubgroups("com.google")
             }
         }
+        maven("https://maven-central.storage-download.googleapis.com/maven2/")
         mavenCentral()
     }
 }

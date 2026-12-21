@@ -117,13 +117,17 @@ fun App(session: YapSession?) {
  * drag/resize math) intentionally do not scale. The window itself keeps its
  * size — zoomed content scrolls. Shared by App content (all platforms) and the
  * desktop title bar / resize overlay in main.kt (siblings, so no double zoom).
+ *
+ * Only the density is multiplied: sp already go through density × fontScale, so
+ * keeping fontScale unchanged makes text scale by the same factor as dp rather
+ * than by its square (150 % text was 225 %, overflowing phone rows).
  */
 @Composable
 fun WithUiZoom(prefs: UiPreferences, content: @Composable () -> Unit) {
     val base = LocalDensity.current
     val zoom = (prefs.appearance.uiZoom / 100f).coerceIn(MIN_UI_ZOOM, MAX_UI_ZOOM)
     CompositionLocalProvider(
-        LocalDensity provides Density(base.density * zoom, base.fontScale * zoom),
+        LocalDensity provides Density(base.density * zoom, base.fontScale),
     ) {
         content()
     }

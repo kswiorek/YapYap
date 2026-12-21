@@ -73,9 +73,13 @@
 
 ### Medium Priority (from project analysis; not yet owner-prioritized)
 
-- [ ] **Re-enable desktop ProGuard** — disabled for the desktop release build (documented reflection issues in
-  `composeApp/build.gradle.kts`); Android's release build runs R8 since the mobile plan's Phase 9, with the
-  BouncyCastle provider rule in `androidApp/proguard-rules.pro` (the desktop will need it too)
+- [x] **Re-enable desktop ProGuard** — done 2026-12-18: the desktop release build runs ProGuard 7.8 with
+  `composeApp/proguard-rules.pro` (whyoleg/BouncyCastle, SQLite, java-keyring/dbus, JNA, webrtc-java, JNativeHook,
+  composemediaplayer, kmp-tor, Coil/Ktor, jsvg, and the Okio optimizer workaround; signed dependency jars have their
+  signatures stripped after shrinking). The jlink runtime is a curated module list instead of every JBR module (no
+  JCEF/Chromium, JDK tools or locale data), and foreign OS/arch native resources are trimmed from the app jars; the
+  Linux RPM went from ~320 MB to ~86 MB. Android's release build runs R8 since the mobile plan's Phase 9, with the
+  BouncyCastle provider rule in `androidApp/proguard-rules.pro`.
 - [x] **E2EE key lifecycle** (`docs/e2ee.md`) — signed-prekey rotation and one-time prekeys reserved per peer, merged
   2026-12-02 (replaces the epoch-2 upgrade)
 - [ ] **Docs drift fixes** — `docs/e2ee.md` still references old `org.yapyap.backend.*` package paths; README transport

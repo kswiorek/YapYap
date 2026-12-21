@@ -673,6 +673,43 @@ density afterwards):
   Telecom call/cellular hold/headset controls, real camera QR decode, real-phone audio/proximity/echo, notification
   delivery/space-room naming with second node, plain-room call (voice-room join tested).
 
+**Mobile UX pass (2026-12-18, after the log above):** same emulator resized to phone (`wm size 1080x2340`,
+`wm density 420`, debug APK). Screenshots are in `/tmp/yapyap-mobile-screenshots` (before/after; not committed).
+- **System bars (updated 2026-12-20):** the activity stays edge-to-edge with both system bars visible and
+  transparent over the app's own background (`bgApp`: #2C2D32 dark, #DBDEE4 light), so the navigation buttons sit on
+  the app background instead of a black or white strip. A non-auto `SystemBarStyle` with transparent scrims turns off
+  Android's contrast scrim behind the 3-button navigation bar (the default `auto` style keeps it); the earlier
+  immersive hide of the navigation bar was reverted. The status and navigation bar icon appearance follows the app's
+  theme (light icons on the dark palette, dark icons on the light palette), verified by switching Dark/Light in
+  Appearance on the phone-sized emulator (`tablet_test`, API 31, 3-button navigation, 1080×2340 at 420 dpi;
+  screenshots in `/tmp/yapyap-system-bars-screenshots`: onboarding dark, shell dark, settings light, shell light,
+  keyboard light; the navigation bar band pixels match `bgApp` in both themes). The soft keyboard still shows the
+  system navigation row while it is open, as Android requires (screenshot 51 of the earlier pass).
+- **Settings wrapping:** `SettingsRow` takes `stackOnCompact` for wide controls (chip groups, clear-cache button), and
+  `YapChipChoice` is a wrapping `FlowRow` instead of a horizontally clipped row; `YapChip` centres its 14 sp label
+  and uses 8 dp gaps (screenshots 37, 38, 40). Checked Appearance, Chat, Notifications, Voice, Files, Advanced,
+  Account, Devices and Members at 100 % and 150 % interface zoom. While testing 150 % zoom, fixed `WithUiZoom`
+  multiplying both density and fontScale (text scaled by the square of the zoom, clipping rows and the bottom
+  navigation); sp now follow the multiplied density linearly.
+- **Friends and tabs:** the friends tabs are now the Inbox-style underline tabs (`YapTab`, shared with
+  `InboxPopout`) with Online/All/Pending/Blocked icons and the Pending count; Add friend/Close is a round icon
+  button beside the title on Compact; the presence dot sits on the avatar instead of floating before row actions
+  (screenshots 33, 34, 63, 70). Row actions remain 48 dp targets.
+- **Onboarding / secret fields:** the recovery-key modal stacks its three actions as full-width buttons on Compact
+  (no wrapped Continue button across from the secondary actions). The pending invite code is a one-line masked copy
+  field on every width (`YapCopyField`): tapping it or Copy invite puts the full code on the clipboard without
+  drawing it or growing the dialog; the QR slot shrinks to fit narrow/zoomed windows and the dialog scrolls.
+  Sponsor's Scan QR code action is the QR icon inside the right edge of the masked invite field (tooltip and
+  accessibility label, no separate button; screenshots 00-onboarding-*, 21, 21b). Advanced backend editable
+  settings put Reset as an inline icon inside the field's right edge with a hover/focus tooltip instead of a text
+  link beside Save (screenshot 16). Fresh-data walkthrough: Create a new network + recovery key, Join with a new
+  account (QR invite overlay and bottom actions), Add this device to my account, Restore from a recovery key
+  (screenshots 31, 32, 58, 59, 60, 62), then owner flow: create space, create text room in space, send message
+  with keyboard, space members/invite sheets, quick switcher, Inbox tabs (45–56, 69, 70). The emulator's app data
+  was reset for fresh onboarding; the previous test account was replaced (its keyring entries lived in `no_backup`).
+
+**Invite QR compression (later 2026-12-18):** `InviteCodec` keeps the serialized invite bytes untouched (`Invite.encode`/`decode` and core unchanged) and only changes the text carried by the QR/copy field: raw DEFLATE (fixed Huffman, pure Kotlin in `InviteCodec.kt`) then RFC 4648 base32 with a `Y1` prefix. Base32's upper-case + digits alphabet is QR alphanumeric mode (5.5 bits/char), so the compressed text makes a smaller QR than raw base64; legacy base64 codes still decode (fallback in `InviteCodec.decode`, old invites start `AgE`). Measured on a real 633-byte invite: compressed 565 bytes; old base64 844 chars → QR 109×109 modules at 6 px/module; new `Y1…` 906 chars → QR 93×93 modules at 7 px/module in the same 280 dp slot (−15% modules per side, −27% module area). Tested: `InviteCodecTest` (roundtrip, base32 vectors, legacy fallback, malformed), new QR decode/roundtrip test in `InviteQrTest`, and emulator comparison saved at `/tmp/yapyap-mobile-screenshots/qr-compare/before-after-qr.png`.
+
 **Debug package beside release (2026-12-19):** on the owner's phone (SM-S936B, Android 17), built in Termux +
 proot. `:androidApp:installDebug` installed `org.yapyap.debug` beside the release-signed `org.yapyap` 0.3.4,
 which stays installed and untouched. The debug app launched with an empty crash buffer, `jdb` attached through

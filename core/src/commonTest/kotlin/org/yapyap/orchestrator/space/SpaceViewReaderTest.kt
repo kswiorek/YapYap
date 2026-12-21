@@ -62,6 +62,17 @@ class SpaceViewReaderTest {
     }
 
     @Test
+    fun policyOf_standaloneDirectRoom_isStandaloneAndHoldsCalls() = runTest {
+        val room = RoomId(Uuid.random())
+        commit(room, RoomType.DIRECT, null)
+
+        assertEquals(
+            RoomPolicy(isControlRoom = false, isLinked = false, isStandalone = true, holdsCalls = true),
+            policyOf(room),
+        )
+    }
+
+    @Test
     fun policyOf_controlRoom_isControlAndNeitherStandaloneNorCallRoom() = runTest {
         commitControl(emptyMap())
 

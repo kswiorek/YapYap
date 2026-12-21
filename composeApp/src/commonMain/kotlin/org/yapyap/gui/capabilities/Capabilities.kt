@@ -34,6 +34,12 @@ data class Capabilities(
     val voice: Boolean = true,
     val video: Boolean = true,
     val screenShare: Boolean = true,
+    /** Desktop sound capture for a screen share (Linux/Windows); macOS, Android and iOS shares go out silent. */
+    val desktopAudio: Boolean = true,
+    /** Global push-to-talk needs a permission granted by hand (macOS Accessibility). */
+    val pushToTalkNeedsAccessibility: Boolean = false,
+    /** Screen sharing needs a system Screen Recording grant (macOS); the picker shows a pointer to it. */
+    val screenCaptureNeedsPermission: Boolean = false,
     /** The native voice detector, which voice activity can listen for; Android's library has none. */
     val voiceDetection: Boolean = true,
     /**
