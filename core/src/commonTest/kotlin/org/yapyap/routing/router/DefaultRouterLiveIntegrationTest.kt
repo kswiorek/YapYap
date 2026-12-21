@@ -21,8 +21,8 @@ import org.yapyap.logging.AppLog
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.call.RecordingCallMedia
 import org.yapyap.orchestrator.fold.room.RoomStateChange
+import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.call.DefaultCallService
-import org.yapyap.orchestrator.runtime.call.JoinResult
 import org.yapyap.orchestrator.runtime.call.LocalCallState
 import org.yapyap.orchestrator.space.SpaceViewReader
 import org.yapyap.protocol.AccountId
@@ -334,7 +334,7 @@ class DefaultRouterLiveIntegrationTest {
             bobRouter.presence.announceOnline()
 
             // Joined before the links are necessarily up: the link-up snapshot carries the presence if the send misses.
-            assertEquals(JoinResult.Joined, aliceService.join(room))
+            assertEquals(Outcome.Published, aliceService.join(room))
 
             withTimeout(420_000L.milliseconds) {
                 bobService.calls.first { calls ->

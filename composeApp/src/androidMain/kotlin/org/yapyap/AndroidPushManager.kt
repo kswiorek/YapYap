@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.unifiedpush.android.connector.FailedReason
 import org.yapyap.gui.prefs.PushPrefs
 import org.yapyap.gui.prefs.PushProviderChoice
 import org.yapyap.gui.session.runGuarded
@@ -18,10 +19,10 @@ import org.yapyap.orchestrator.Orchestrator
 import org.yapyap.orchestrator.OrchestratorState
 import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
-import org.yapyap.orchestrator.runtime.push.FcmGatewayPublicConfig
 import org.yapyap.orchestrator.runtime.push.LocalPushTargetView
 import org.yapyap.orchestrator.runtime.push.PushGatewayView
 import org.yapyap.orchestrator.runtime.push.PushService
+import org.yapyap.protocol.envelopes.FcmClientConfig
 
 /**
  * Keeps this device's push target (docs/mobile/push-notifications.md) in step with the user's [PushPrefs], the push
@@ -60,7 +61,7 @@ class AndroidPushManager(
 
     /** The Firebase project this process initialized, or null while it has none. */
     @Volatile
-    private var fcmProject: FcmGatewayPublicConfig? = null
+    private var fcmProject: FcmClientConfig? = null
 
     /** Set when a node reaches Running; the first UnifiedPush pass then sends an unanswered registration again. */
     private var resendUnanswered = false
@@ -152,7 +153,7 @@ class AndroidPushManager(
     }
 
     /** The distributor refused the registration. */
-    fun onUnifiedPushFailed(failure: UnifiedPushFailure) {
+    fun onUnifiedPushFailed(failure: FailedReason) {
         update { it.copy(unifiedPush = it.unifiedPush?.copy(failure = failure)) }
         news.update { it + 1 }
     }
@@ -239,7 +240,7 @@ class AndroidPushManager(
         if (asked == null || asked.distributor != distributor || asked.vapidPublicKey != gateway?.vapidPublicKey) {
             return register(UnifiedPushRegistration(distributor, gateway?.vapidPublicKey))
         }
-        if (resend && asked.endpoint == null && asked.failure != UnifiedPushFailure.VAPID_REQUIRED) {
+        if (resend && asked.endpoint == null && asked.failure != FailedReason.VAPID_REQUIRED) {
             return register(asked.copy(failure = null))
         }
         asked.failure?.let { return AndroidPushStatus.DistributorRefused(distributor, it) }
@@ -278,12 +279,14 @@ class AndroidPushManager(
 
     private fun availableFcm(): FcmBridge? = fcm?.takeIf { it.isAvailable() }
 
-    private fun initialize(fcm: FcmBridge, config: FcmGatewayPublicConfig) {
+    private fun initialize(fcm: FcmBridge, config: FcmClientConfig) {
         fcm.initialize(
-            projectId = config.projectId,
-            applicationId = config.applicationId,
-            apiKey = config.apiKey,
-            gcmSenderId = config.gcmSenderId,
+            FcmBridgeConfig(
+                projectId = config.projectId,
+                applicationId = config.applicationId,
+                apiKey = config.apiKey,
+                gcmSenderId = config.gcmSenderId,
+            ),
         )
     }
 
@@ -315,7 +318,7 @@ class AndroidPushManager(
         offering.firstOrNull { it.deviceId.id == prefs.preferredGatewayId }?.let { return it }
         val same = asked?.takeIf { it.distributor == distributor } ?: return null
         return when (val key = same.vapidPublicKey) {
-            null -> if (same.failure == UnifiedPushFailure.VAPID_REQUIRED) offering.firstOrNull() else null
+            null -> if (same.failure == FailedReason.VAPID_REQUIRED) offering.firstOrNull() else null
             else -> offering.firstOrNull { it.vapidPublicKey == key }
         }
     }

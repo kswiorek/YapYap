@@ -26,7 +26,7 @@ class DefaultPushGatewaySetupTest {
         json: String = serviceAccount(),
         projectId: String = FCM_CONFIG.projectId,
     ): Outcome<PushGatewayConfigRefusal> =
-        w.setup.configureFcm(projectId, FCM_CONFIG.applicationId, FCM_CONFIG.apiKey, FCM_CONFIG.gcmSenderId, json)
+        w.setup.configureFcm(FCM_CONFIG.copy(projectId = projectId), json)
 
     private fun gateway(vapid: Int?, fcm: Boolean = true) = DeviceService.PushGateway(
         fcm = FCM_CONFIG.takeIf { fcm },
@@ -89,16 +89,6 @@ class DefaultPushGatewaySetupTest {
 
         assertEquals(Outcome.Refused(PushGatewayConfigRefusal.InvalidServiceAccountJson), outcome)
         assertNull(w.key(fcmSlot))
-    }
-
-    @Test
-    fun configureFcm_blankIdentifier_isRefusedAsAnInvalidConfig() = runTest {
-        val w = world()
-
-        val outcome = w.setup.configureFcm(PROJECT_ID, " ", FCM_CONFIG.apiKey, FCM_CONFIG.gcmSenderId, serviceAccount())
-
-        assertEquals(Outcome.Refused(PushGatewayConfigRefusal.InvalidFcmConfig), outcome)
-        assertTrue(w.projector.publishedServices.isEmpty())
     }
 
     @Test
@@ -173,7 +163,7 @@ class DefaultPushGatewaySetupTest {
         }
         val setup = DefaultPushGatewaySetup(w.keyStore, w.keys, w.projector, reader, w.localIdentity, w.gateway)
 
-        setup.configureFcm(PROJECT_ID, FCM_CONFIG.applicationId, FCM_CONFIG.apiKey, FCM_CONFIG.gcmSenderId, serviceAccount())
+        setup.configureFcm(FCM_CONFIG, serviceAccount())
         setup.disable()
 
         assertEquals(listOf(gateway(vapid = 1), iceServers), w.projector.publishedServices[0])

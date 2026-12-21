@@ -28,6 +28,8 @@ import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.dag.DagException
 import org.yapyap.orchestrator.fold.room.RoomEventProjector
 import org.yapyap.orchestrator.fold.room.RoomStateChange
+import org.yapyap.orchestrator.runtime.Outcome
+import org.yapyap.orchestrator.runtime.room.RINGING_ROOM_TYPES
 import org.yapyap.orchestrator.space.SpaceViewReader
 import org.yapyap.orchestrator.store.Room
 import org.yapyap.orchestrator.store.RoomRepository
@@ -291,21 +293,21 @@ internal class DefaultCallService(
         ringingFlow.value = emptySet()
     }
 
-    override suspend fun join(roomId: RoomId): JoinResult {
+    override suspend fun join(roomId: RoomId): Outcome<JoinRefusal> {
         // A call is the first write to a DM as much as a message is (docs/friends/friends.md §3.3).
         try {
             roomEvents.ensureDirectRoom(roomId)
         } catch (_: DagException) {
-            return JoinResult.Refused(JoinRefusal.NOT_READY)
+            return Outcome.Refused(JoinRefusal.NOT_READY)
         }
         val room = roomRepository.roomOf(roomId)
-        if (room == null || !holdsCalls(room)) return JoinResult.Refused(JoinRefusal.ROOM_GONE)
+        if (room == null || !holdsCalls(room)) return Outcome.Refused(JoinRefusal.ROOM_GONE)
         val local = localIdentity.getLocalAccountId()
         val row = roomRepository.memberRowOf(roomId, local)
-        if (row?.status != RoomMemberStatus.ACTIVE) return JoinResult.Refused(JoinRefusal.NOT_MEMBER)
+        if (row?.status != RoomMemberStatus.ACTIVE) return Outcome.Refused(JoinRefusal.NOT_MEMBER)
         ownMutex.withLock {
             val existing = localCallState.own.value
-            if (existing?.roomId == roomId) return JoinResult.Joined
+            if (existing?.roomId == roomId) return Outcome.Published
             if (existing != null) leaveLocked()
 
             refreshSpeakers(roomId)
@@ -327,7 +329,7 @@ internal class DefaultCallService(
             }
         }
         recompute()
-        return JoinResult.Joined
+        return Outcome.Published
     }
 
     override suspend fun leave() {
@@ -416,13 +418,13 @@ internal class DefaultCallService(
         recompute()
     }
 
-    override suspend fun publish(kind: SourceKind, source: LocalSourceId): PublishResult {
+    override suspend fun publish(kind: SourceKind, source: LocalSourceId): Outcome<PublishRefusal> {
         require(kind != SourceKind.MIC) { "The microphone opens with join; it is not published" }
         val result = ownMutex.withLock {
-            val own = localCallState.own.value ?: return@withLock PublishResult.Refused(PublishRefusal.NOT_IN_CALL)
-            if (!media.isOpen(source)) return@withLock PublishResult.Refused(PublishRefusal.SOURCE_CLOSED)
+            val own = localCallState.own.value ?: return@withLock Outcome.Refused(PublishRefusal.NOT_IN_CALL)
+            if (!media.isOpen(source)) return@withLock Outcome.Refused(PublishRefusal.SOURCE_CLOSED)
             if (kind == SourceKind.SCREEN_AUDIO && SourceKind.SCREEN !in published) {
-                return@withLock PublishResult.Refused(PublishRefusal.NO_SCREEN)
+                return@withLock Outcome.Refused(PublishRefusal.NO_SCREEN)
             }
             require(source != mic && published.none { (other, it) -> it == source && other != kind }) {
                 "A source is published once: not the call's microphone, not under two kinds"
@@ -439,7 +441,7 @@ internal class DefaultCallService(
                 mapOf("kind" to kind)
             )
             updateOwnLocked(own)
-            PublishResult.Published
+            Outcome.Published
         }
         recompute()
         return result
@@ -873,8 +875,5 @@ internal class DefaultCallService(
 
     private companion object {
         const val EXPIRY_FACTOR = 2.5
-
-        /** The rooms whose calls ring: conversations, not voice channels one drops into. */
-        val RINGING_ROOM_TYPES = setOf(RoomType.TEXT_CHANNEL, RoomType.DIRECT)
     }
 }

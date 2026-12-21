@@ -943,7 +943,7 @@ governance tests green.
   - **`PushGatewayView` has no `online`**: presence is account-level by design, so there is no device-level online
     state to show. P8's picker shows the owner instead. It has no `hasVapid` either: `vapidPublicKey` (unpadded
     base64url of the uncompressed point) is null when the gateway has no VAPID key. `fcm` is
-    `FcmGatewayPublicConfig`, the four public identifiers.
+    `FcmClientConfig`, the one public type for the four identifiers.
   - **`LocalPushTargetView.Fcm` has no `tokenPrefix`**: a token is a capability and is never printed (the secrets
     standard), and nothing needs part of it. `UnifiedPush` shows only the endpoint's host (and port, without any
     userinfo). A target this version can't read shows as `None`.
@@ -961,7 +961,7 @@ governance tests green.
   keyring and chain work, so the headless node uses it without a runtime. It reaches the keyring through
   `crypto.store.KeyStore` and the key formats through the `PushGatewayKeys` port (`wiring/DefaultPushGatewayKeys`
   over `FcmServiceAccount` and `VapidKeyPair`). Each operation runs under one lock.
-  - `configureFcm` refuses, before touching anything: `NotOnboarded`, then `InvalidFcmConfig`, then
+    - `configureFcm` takes a validated `FcmClientConfig` and refuses, before touching anything: `NotOnboarded`, then
     `InvalidServiceAccountJson`, then `ProjectIdMismatch`, then `KeyringUnavailable`. It keeps a stored VAPID key
     that still decodes and makes a new one otherwise. It writes the changed slots, has the router reload its
     credentials, and then publishes the entry if it differs.
@@ -1020,8 +1020,9 @@ governance tests green.
   - Two `DefaultPushGatewayServiceTest` cases were added for the reload and the failure kinds.
   - The shared doubles are `FakeGlobalEventProjector`, `FakePushGatewayKeys` and `PushSetupWorld`
     (`orchestrator/push/PushSetupTestFixtures.kt`), and `RecordingLocalPushGateway` (testfixtures).
-- **Whitelists.** `PublicApiSurfaceTest` lists the six `runtime.push` types and `routing.router.PushGatewayFailure`.
-  `GuiApiBoundaryTest` allows `PushGatewayFailure`.
+- **Whitelists.** `PublicApiSurfaceTest` lists the `runtime.push` types and `routing.router.PushGatewayFailure`.
+  `GuiApiBoundaryTest` allows `PushGatewayFailure`, `FcmClientConfig`, `PushWakeUrgency`, `PushWakeMarker` and
+  `Base64Url`.
 
 #### Headless gateway setup (Raspberry Pi or any always-on node)
 
@@ -1086,10 +1087,12 @@ enable headless (`NodeMode.RELAY`) nodes to configure and advertise a push gatew
 **Work:**
 1. **Public runtime API (`core/src/commonMain/kotlin/org/yapyap/orchestrator/runtime/push/`):**
    - `PushTypes.kt`:
-     - `PushGatewayView(deviceId: PeerId, ownerAccountId: AccountId, ownerDisplayName: String, fcm: FcmGatewayPublicConfig?, hasVapid: Boolean, vapidPublicKeyBase64Url: String?, online: Boolean)`
+       -
+       `PushGatewayView(deviceId: PeerId, ownerAccountId: AccountId, ownerDisplayName: String, fcm: FcmClientConfig?, hasVapid: Boolean, vapidPublicKeyBase64Url: String?, online: Boolean)`
      - `LocalPushTargetView` (sealed: `None`, `Fcm(gatewayDeviceId, tokenPrefix)`, `UnifiedPush(endpointHost, gatewayDeviceId)`)
      - `LocalPushGatewayStatus` (sealed: `Disabled`, `Active(fcmProjectId: String?, hasVapid: Boolean, wakesForwarded: Long, lastError: PushGatewayErrorKind?)`)
-     - `PushGatewayConfigRefusal` (sealed: `NotOnboarded`, `InvalidFcmConfig`, `InvalidServiceAccountJson`, `ProjectIdMismatch`, `KeyringUnavailable`, `PublishFailed(GlobalEventRefusal)`)
+       - `PushGatewayConfigRefusal` (sealed: `NotOnboarded`, `InvalidServiceAccountJson`, `ProjectIdMismatch`,
+         `KeyringUnavailable`, `PublishFailed(GlobalEventRefusal)`)
    - `PushService.kt` + `DefaultPushService.kt`:
      - `val gateways: StateFlow<List<PushGatewayView>>` (the push-gateway entries of `IdentityReader.getActiveDeviceServices()`, recomputed with `Presence` on `GlobalEventProjector.stateChanges`)
      - `val localTarget: StateFlow<LocalPushTargetView>`
@@ -1097,7 +1100,11 @@ enable headless (`NodeMode.RELAY`) nodes to configure and advertise a push gatew
      - `suspend fun registerFcmTarget(gatewayDeviceId: PeerId, token: String): Outcome<GlobalEventRefusal>` (idempotent no-op if committed target already matches!)
      - `suspend fun registerUnifiedPushTarget(endpointUrl: String, p256dhPublicKey: ByteArray, authSecret: ByteArray, gatewayDeviceId: PeerId?): Outcome<GlobalEventRefusal>` (idempotent!)
      - `suspend fun clearPushTarget(): Outcome<GlobalEventRefusal>`
-     - `suspend fun configureFcmGateway(projectId: String, applicationId: String, apiKey: String, gcmSenderId: String, serviceAccountJson: String): Outcome<PushGatewayConfigRefusal>` — parses/validates JSON & `project_id` match, writes `KeySlot.PushGatewayFcmServiceAccount`, ensures `KeySlot.PushGatewayVapidPrivate` exists, publishes the device's services with its `PushGateway` entry set, refreshes gateway credentials.
+     -
+     `suspend fun configureFcmGateway(config: FcmClientConfig, serviceAccountJson: String): Outcome<PushGatewayConfigRefusal>` —
+     validates the key JSON & `project_id` match, writes `KeySlot.PushGatewayFcmServiceAccount`, ensures
+     `KeySlot.PushGatewayVapidPrivate` exists, publishes the device's services with its `PushGateway` entry set,
+     refreshes gateway credentials.
      - `suspend fun enableVapidOnlyGateway(): Outcome<PushGatewayConfigRefusal>` — generates/loads `KeySlot.PushGatewayVapidPrivate`, publishes the device's services with `PushGateway(fcm = null, vapidPublicKey = ...)`.
      - `suspend fun disableGateway(): Outcome<GlobalEventRefusal>` — publishes the device's services without its `PushGateway` entry (an empty list when it offered nothing else), removes both gateway keyring slots.
      - Each of the three publishes the device's whole list, because the latest `SetDeviceServices` replaces it. The
@@ -1172,7 +1179,7 @@ where it differs from the plan below:
     `INTERNAL_ERROR`.
   - `onMessage` takes only a message the connector decrypted. A plain POST to the endpoint is logged and dropped,
     since anyone who has seen the endpoint can send one.
-  - `onRegistrationFailed` maps `FailedReason` to `UnifiedPushFailure`.
+  - `onRegistrationFailed` hands the connector's `FailedReason` straight to the manager.
   - **`onUnregistered` does not clear the target itself.** The manager drops the registration and reconciles, which
     clears the target when no other distributor is left. A distributor still installed is remembered as declined
     (`declinedDistributor`), because the user unregistered on its screens. One that was uninstalled can be chosen
@@ -1210,8 +1217,8 @@ where it differs from the plan below:
   them yet (P8).
 - **The hook** is `BackgroundRunner.onPushWake(source, urgency)`, not `app.onPushWake`. It only logs
   (`YapYapPush`: "Push wake through FCM for a CALL"); P7 starts the node from it. The urgency comes from the wake
-  marker, parsed in the shell (`PushWakeUrgency.fromMarker`, FCM data or WebPush JSON body). The core's
-  `PushWakeMarker` is internal to `transport/push`, and an unknown or missing code is a message. `NodeService`'s
+  marker parsed once in core (`PushWakeMarker.urgencyOf`, FCM data or WebPush JSON body); an unknown or missing code
+  is explicitly treated as a message wake by the shell. `NodeService`'s
   special-use description still says no push server wakes it; P7 changes that along with the service.
 - **R8 and the APKs.** `assemblePlayRelease` and `assembleFossRelease` build; on this phone host that took 46 minutes.
   - **The foss dex has no `com.google.firebase`, `com.google.android.gms` or `com.google.android.datatransport`
@@ -1285,7 +1292,7 @@ where it differs from the plan below:
    - Interface capabilities:
      - `val supportsFcm: Boolean`
      - `fun initCachedFcmOnColdStart(context: Context)` (called synchronously in `YapYapApplication.onCreate()`)
-     - `suspend fun registerFcm(config: FcmGatewayPublicConfig): Result<String>` (caches 4 public fields in
+     - `suspend fun registerFcm(config: FcmClientConfig): Result<String>` (caches 4 public fields in
        `push-fcm-config.json`, initializes `[DEFAULT]` `FirebaseApp` if this process has none, fetches token; a
        different project than the one initialized needs a process restart, since re-initializing a project already
        used in the process fails on Firebase's heartbeat DataStore — P0)

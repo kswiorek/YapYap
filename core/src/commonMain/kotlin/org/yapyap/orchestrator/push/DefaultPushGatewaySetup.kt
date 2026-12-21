@@ -36,6 +36,8 @@ internal class DefaultPushGatewaySetup(
     /** One change at a time: each reads the keyring and the chain before it writes either. */
     private val lock = Mutex()
 
+    private val gate = PushGatewayGate(null, identityReader, localIdentity)
+
     /** The two slots as the keyring answered; null where a slot is empty. */
     private class Stored(val serviceAccount: ByteArray?, val vapidPrivateKey: ByteArray?)
 
@@ -43,13 +45,10 @@ internal class DefaultPushGatewaySetup(
     private class VapidKey(val privateKey: ByteArray, val publicKey: ByteArray, val created: Boolean)
 
     override suspend fun configureFcm(
-        projectId: String,
-        applicationId: String,
-        apiKey: String,
-        gcmSenderId: String,
+        config: FcmClientConfig,
         serviceAccountJson: String,
     ): Outcome<PushGatewayConfigRefusal> = lock.withLock {
-        configureFcmLocked(projectId, applicationId, apiKey, gcmSenderId, serviceAccountJson)
+        configureFcmLocked(config, serviceAccountJson)
     }
 
     override suspend fun enableVapidOnly(): Outcome<PushGatewayConfigRefusal> = lock.withLock { enableVapidOnlyLocked() }
@@ -61,18 +60,10 @@ internal class DefaultPushGatewaySetup(
     }
 
     private suspend fun configureFcmLocked(
-        projectId: String,
-        applicationId: String,
-        apiKey: String,
-        gcmSenderId: String,
+        config: FcmClientConfig,
         serviceAccountJson: String,
     ): Outcome<PushGatewayConfigRefusal> {
-        if (!isConfirmed()) return Outcome.Refused(PushGatewayConfigRefusal.NotOnboarded)
-        val config = try {
-            FcmClientConfig(projectId, applicationId, apiKey, gcmSenderId)
-        } catch (_: IllegalArgumentException) {
-            return Outcome.Refused(PushGatewayConfigRefusal.InvalidFcmConfig)
-        }
+        if (!gate.isConfirmed()) return Outcome.Refused(PushGatewayConfigRefusal.NotOnboarded)
         val accountProject = keys.serviceAccountProjectId(serviceAccountJson)
             ?: return Outcome.Refused(PushGatewayConfigRefusal.InvalidServiceAccountJson)
         if (accountProject != config.projectId) return Outcome.Refused(PushGatewayConfigRefusal.ProjectIdMismatch)
@@ -87,7 +78,7 @@ internal class DefaultPushGatewaySetup(
     }
 
     private suspend fun enableVapidOnlyLocked(): Outcome<PushGatewayConfigRefusal> {
-        if (!isConfirmed()) return Outcome.Refused(PushGatewayConfigRefusal.NotOnboarded)
+        if (!gate.isConfirmed()) return Outcome.Refused(PushGatewayConfigRefusal.NotOnboarded)
         val stored = readStored() ?: return Outcome.Refused(PushGatewayConfigRefusal.KeyringUnavailable)
         val vapid = vapidKeyFor(stored)
         val outcome = apply(stored, serviceAccount = null, vapid, DeviceService.PushGateway(null, vapid.publicKey))
@@ -100,15 +91,10 @@ internal class DefaultPushGatewaySetup(
     }
 
     private suspend fun disableLocked(): Outcome<GlobalEventRefusal> {
-        if (!isConfirmed()) return Outcome.Refused(GlobalEventRefusal.NotReady)
+        if (!gate.isConfirmed()) return Outcome.Refused(GlobalEventRefusal.NotReady)
         val services = committedServices()
-        if (gatewayOf(services) != null) {
-            try {
-                publishServices(services, entry = null)
-            } catch (e: DagException) {
-                refused(e)
-                return Outcome.Refused(GlobalEventRefusal.NotReady)
-            }
+        if (DeviceService.pushGatewayIn(services) != null && !publishServices(services, entry = null)) {
+            return Outcome.Refused(GlobalEventRefusal.NotReady)
         }
         remove(KeySlot.PushGatewayFcmServiceAccount)
         remove(KeySlot.PushGatewayVapidPrivate)
@@ -122,9 +108,9 @@ internal class DefaultPushGatewaySetup(
     }
 
     private suspend fun reconcileLocked() {
-        if (!isConfirmed()) return
+        if (!gate.isConfirmed()) return
         val services = committedServices()
-        val entry = gatewayOf(services) ?: return
+        val entry = DeviceService.pushGatewayIn(services) ?: return
         val account = keyStore.lookupKey(KeySlot.PushGatewayFcmServiceAccount)
         val vapid = keyStore.lookupKey(KeySlot.PushGatewayVapidPrivate)
         if (account == KeyLookup.Unavailable || vapid == KeyLookup.Unavailable) {
@@ -146,12 +132,7 @@ internal class DefaultPushGatewaySetup(
         } else {
             DeviceService.PushGateway(fcm, vapidPublicKey, entry.unknownExtensions)
         }
-        try {
-            publishServices(services, kept)
-        } catch (e: DagException) {
-            refused(e)
-            return
-        }
+        if (!publishServices(services, kept)) return
         AppLog.warn(
             component = LogComponent.ORCHESTRATOR,
             event = LogEvent.PUSH_GATEWAY_CHANGED,
@@ -176,22 +157,17 @@ internal class DefaultPushGatewaySetup(
         entry: DeviceService.PushGateway,
     ): Outcome<PushGatewayConfigRefusal> {
         val services = committedServices()
-        val publish = gatewayOf(services) != entry
+        val publish = DeviceService.pushGatewayIn(services) != entry
         val newAccount = serviceAccount?.takeUnless { it.contentEquals(stored.serviceAccount) }
         if (!publish && newAccount == null && !vapid.created) return Outcome.Published
         newAccount?.let { keyStore.putKey(KeySlot.PushGatewayFcmServiceAccount, it) }
         if (vapid.created) keyStore.putKey(KeySlot.PushGatewayVapidPrivate, vapid.privateKey)
         pushGateway.reloadCredentials()
-        if (publish) {
-            try {
-                publishServices(services, entry)
-            } catch (e: DagException) {
-                if (newAccount != null) restore(KeySlot.PushGatewayFcmServiceAccount, stored.serviceAccount)
-                if (vapid.created) restore(KeySlot.PushGatewayVapidPrivate, stored.vapidPrivateKey)
-                pushGateway.reloadCredentials()
-                refused(e)
-                return Outcome.Refused(PushGatewayConfigRefusal.PublishFailed(GlobalEventRefusal.NotReady))
-            }
+        if (publish && !publishServices(services, entry)) {
+            if (newAccount != null) restore(KeySlot.PushGatewayFcmServiceAccount, stored.serviceAccount)
+            if (vapid.created) restore(KeySlot.PushGatewayVapidPrivate, stored.vapidPrivateKey)
+            pushGateway.reloadCredentials()
+            return Outcome.Refused(PushGatewayConfigRefusal.PublishFailed(GlobalEventRefusal.NotReady))
         }
         AppLog.info(
             component = LogComponent.ORCHESTRATOR,
@@ -206,18 +182,22 @@ internal class DefaultPushGatewaySetup(
         return Outcome.Published
     }
 
-    private suspend fun isConfirmed(): Boolean = !identityReader.isDeviceProvisional(localIdentity.getLocalDeviceId())
-
     private suspend fun committedServices(): List<DeviceService> =
         identityReader.getActiveDeviceServices()[localIdentity.getLocalDeviceId()].orEmpty()
 
-    private fun gatewayOf(services: List<DeviceService>): DeviceService.PushGateway? =
-        services.filterIsInstance<DeviceService.PushGateway>().firstOrNull()
-
-    /** Publishes this device's whole list: [committed] with its push-gateway entry replaced by [entry], or left out. */
-    private suspend fun publishServices(committed: List<DeviceService>, entry: DeviceService.PushGateway?) {
+    /**
+     * Publishes this device's whole list: [committed] with its push-gateway entry replaced by [entry], or left out.
+     * A refused publish is logged once here; false tells the caller the change did not land.
+     */
+    private suspend fun publishServices(committed: List<DeviceService>, entry: DeviceService.PushGateway?): Boolean {
         val others = committed.filterNot { it is DeviceService.PushGateway }
-        projector.publishSetDeviceServices((others + listOfNotNull(entry)).sortedBy { it.kindWire })
+        return try {
+            projector.publishSetDeviceServices((others + listOfNotNull(entry)).sortedBy { it.kindWire })
+            true
+        } catch (e: DagException) {
+            refused(e)
+            false
+        }
     }
 
     /** Both slots, or null when the keyring didn't answer for either. */

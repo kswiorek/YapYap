@@ -6,7 +6,9 @@ import org.unifiedpush.android.connector.PushService
 import org.unifiedpush.android.connector.data.PushEndpoint
 import org.unifiedpush.android.connector.data.PushMessage
 import org.yapyap.gui.session.runGuarded
-import kotlin.io.encoding.Base64
+import org.yapyap.protocol.Base64Url
+import org.yapyap.protocol.envelopes.PushWakeUrgency
+import org.yapyap.transport.push.PushWakeMarker
 
 private const val TAG = "YapYapPush"
 
@@ -21,13 +23,18 @@ class YapUnifiedPushService : PushService() {
     override fun onNewEndpoint(endpoint: PushEndpoint, instance: String) {
         val keys = endpoint.pubKeySet
         val decoded = keys?.let {
-            runGuarded { UnifiedPushEndpoint(endpoint.url, base64Url.decode(it.pubKey), base64Url.decode(it.auth)) }
-                .getOrNull()
+            runGuarded {
+                UnifiedPushEndpoint(
+                    endpoint.url,
+                    Base64Url.optionalPadding.decode(it.pubKey),
+                    Base64Url.optionalPadding.decode(it.auth),
+                )
+            }.getOrNull()
         }
         if (decoded == null) {
             // Without its keys the endpoint can't be encrypted to, so it is no use to the senders.
             Log.w(TAG, "The UnifiedPush distributor gave an endpoint without usable WebPush keys")
-            app.push.onUnifiedPushFailed(UnifiedPushFailure.INTERNAL_ERROR)
+            app.push.onUnifiedPushFailed(FailedReason.INTERNAL_ERROR)
         } else {
             app.push.onUnifiedPushEndpoint(decoded)
         }
@@ -43,29 +50,18 @@ class YapUnifiedPushService : PushService() {
             Log.w(TAG, "Dropped a UnifiedPush message that was not encrypted to this device")
             return
         }
-        val urgency = PushWakeUrgency.fromMarker(message.content)
+        // A wake of unknown shape still means there is something to sync, so it counts as a message.
+        val urgency = PushWakeMarker.urgencyOf(message.content) ?: PushWakeUrgency.MESSAGE
         val handling = app.background.onPushWake()
         Log.i(TAG, "Push wake through UnifiedPush for a $urgency: $handling")
     }
 
     override fun onRegistrationFailed(reason: FailedReason, instance: String) {
         Log.w(TAG, "The UnifiedPush distributor refused the registration: $reason")
-        app.push.onUnifiedPushFailed(
-            when (reason) {
-                FailedReason.INTERNAL_ERROR -> UnifiedPushFailure.INTERNAL_ERROR
-                FailedReason.NETWORK -> UnifiedPushFailure.NETWORK
-                FailedReason.ACTION_REQUIRED -> UnifiedPushFailure.ACTION_REQUIRED
-                FailedReason.VAPID_REQUIRED -> UnifiedPushFailure.VAPID_REQUIRED
-            },
-        )
+        app.push.onUnifiedPushFailed(reason)
     }
 
     override fun onUnregistered(instance: String) {
         app.push.onUnifiedPushUnregistered()
-    }
-
-    private companion object {
-        /** The connector's keys are unpadded base64url (87 and 22 characters). */
-        val base64Url = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT_OPTIONAL)
     }
 }

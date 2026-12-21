@@ -37,6 +37,7 @@ import org.yapyap.orchestrator.file.PrepareResult
 import org.yapyap.orchestrator.fold.room.RoomEventProjector
 import org.yapyap.orchestrator.fold.room.RoomStateChange
 import org.yapyap.orchestrator.pipeline.InboundMessagePipeline
+import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.store.CausalHoldRepository
 import org.yapyap.orchestrator.store.MessageCursor
 import org.yapyap.orchestrator.store.MessageDeliveryRepository
@@ -603,30 +604,30 @@ internal class DefaultMessagingService(
         return reports
     }
 
-    override suspend fun react(roomId: RoomId, target: MessageId, key: String, add: Boolean): MarkResult {
+    override suspend fun react(roomId: RoomId, target: MessageId, key: String, add: Boolean): Outcome<SendRefusal> {
         require(key.isNotBlank()) { "reaction key must not be blank" }
-        refuseContent(roomId, AccessBit.REACT, "Reaction not sent")?.let { return MarkResult.Refused(it) }
+        refuseContent(roomId, AccessBit.REACT, "Reaction not sent")?.let { return Outcome.Refused(it) }
         if (key.encodeToByteArray().size > MAX_REACTION_KEY_BYTES) {
-            return MarkResult.Refused(SendRefusal.TooLarge)
+            return Outcome.Refused(SendRefusal.TooLarge)
         }
         val payload = try {
             dagEngine.append(roomId, MessageDraft.Reaction(target, key, markOp(add)))
         } catch (e: DagException) {
-            return MarkResult.Refused(historyIncomplete(roomId, "Reaction", e))
+            return Outcome.Refused(historyIncomplete(roomId, "Reaction", e))
         }
         refreshMarks(roomId, listOf(target))
         pushToMembers(roomId, payload)
-        return MarkResult.Done
+        return Outcome.Published
     }
 
-    override suspend fun pin(roomId: RoomId, target: MessageId, add: Boolean): MarkResult {
-        refuseContent(roomId, AccessBit.PIN, "Pin not sent")?.let { return MarkResult.Refused(it) }
+    override suspend fun pin(roomId: RoomId, target: MessageId, add: Boolean): Outcome<SendRefusal> {
+        refuseContent(roomId, AccessBit.PIN, "Pin not sent")?.let { return Outcome.Refused(it) }
         try {
             roomEvents.publishPin(roomId, target, markOp(add))
         } catch (e: DagException) {
-            return MarkResult.Refused(historyIncomplete(roomId, "Pin", e))
+            return Outcome.Refused(historyIncomplete(roomId, "Pin", e))
         }
-        return MarkResult.Done
+        return Outcome.Published
     }
 
     private fun markOp(add: Boolean): MarkOp = if (add) MarkOp.ADD else MarkOp.REMOVE

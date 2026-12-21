@@ -121,6 +121,10 @@ internal sealed interface DeviceService {
     }
 
     companion object {
+        /** The push-gateway entry of [services], or null when the device offers none. */
+        internal fun pushGatewayIn(services: List<DeviceService>): PushGateway? =
+            services.filterIsInstance<PushGateway>().firstOrNull()
+
         /** Writes [services] as an `Int` count followed by the entries, in list order. */
         fun writeList(writer: ByteWriter, services: List<DeviceService>) {
             require(services.size <= MAX_DEVICE_SERVICES) { "more than $MAX_DEVICE_SERVICES device services" }

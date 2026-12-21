@@ -60,10 +60,10 @@ class DefaultPushGatewayImportSourceTest {
 
         val import = assertIs<PushGatewayImport.Fcm>(assertIs<PushGatewayImportRead.Ready>(source.read()).import)
 
-        assertEquals("network-push", import.projectId)
-        assertEquals("1:42:android:abc", import.applicationId)
-        assertEquals("AIza-public", import.apiKey)
-        assertEquals("42", import.gcmSenderId)
+        assertEquals("network-push", import.config.projectId)
+        assertEquals("1:42:android:abc", import.config.applicationId)
+        assertEquals("AIza-public", import.config.apiKey)
+        assertEquals("42", import.config.gcmSenderId)
         assertEquals(keyJson, import.serviceAccountJson)
         assertFalse(keyJson in import.toString())
     }

@@ -32,7 +32,7 @@ internal const val WEB_PUSH_AUTH_SECRET_BYTES: Int = 16
  * that project. Google treats them as public client configuration: the gateway's service-account key, the
  * secret, never leaves the gateway's keyring.
  */
-internal data class FcmClientConfig(
+public data class FcmClientConfig(
     val projectId: String,
     val applicationId: String,
     val apiKey: String,
@@ -45,14 +45,14 @@ internal data class FcmClientConfig(
         requirePushText("gcmSenderId", gcmSenderId, MAX_PUSH_CONFIG_FIELD_BYTES)
     }
 
-    fun encode(writer: ByteWriter) {
+    internal fun encode(writer: ByteWriter) {
         writer.writeString(projectId)
         writer.writeString(applicationId)
         writer.writeString(apiKey)
         writer.writeString(gcmSenderId)
     }
 
-    companion object {
+    internal companion object {
         fun decode(reader: ByteReader): FcmClientConfig {
             val projectId = reader.readBoundedString(MAX_PUSH_CONFIG_FIELD_BYTES)
             val applicationId = reader.readBoundedString(MAX_PUSH_CONFIG_FIELD_BYTES)
@@ -85,11 +85,14 @@ internal enum class PushTargetKind(val wireValue: Byte) {
 internal sealed interface PushTarget {
     val kindWire: Byte
 
+    /** The gateway this target routes through, or null when its senders post to the endpoint directly. */
+    val gatewayDeviceId: PeerId?
+
     /** The body: what follows the kind byte and the length. */
     fun encodeBody(): ByteArray
 
     /** Woken through FCM by the push gateway [gatewayDeviceId], which holds the Firebase project's key. */
-    data class Fcm(val gatewayDeviceId: PeerId, val token: String) : PushTarget {
+    data class Fcm(override val gatewayDeviceId: PeerId, val token: String) : PushTarget {
         override val kindWire: Byte = PushTargetKind.FCM.wireValue
 
         init {
@@ -125,7 +128,7 @@ internal sealed interface PushTarget {
         val endpointUrl: String,
         p256dhPublicKey: ByteArray,
         authSecret: ByteArray,
-        val gatewayDeviceId: PeerId? = null,
+        override val gatewayDeviceId: PeerId? = null,
     ) : PushTarget {
         override val kindWire: Byte = PushTargetKind.UNIFIED_PUSH.wireValue
 
@@ -187,6 +190,8 @@ internal sealed interface PushTarget {
      * build one. Its body is kept so the event encodes back unchanged.
      */
     class Unknown(override val kindWire: Byte, body: ByteArray) : PushTarget {
+        override val gatewayDeviceId: PeerId? get() = null
+
         private val body: ByteArray = body.copyOf()
 
         init {
@@ -226,14 +231,22 @@ internal sealed interface PushTarget {
 }
 
 /** What a [SystemPayload.PushWake] wakes the device for: a user-visible message or a ringing call. */
-internal enum class PushWakeUrgency(val wireValue: Byte) {
-    MESSAGE(1),
-    CALL(2);
+public enum class PushWakeUrgency {
+    MESSAGE,
+    CALL;
 
-    companion object {
-        fun fromWireValue(value: Byte): PushWakeUrgency =
-            entries.firstOrNull { it.wireValue == value }
-                ?: error("Unsupported push wake urgency wire value: $value")
+    internal val wireValue: Byte
+        get() = when (this) {
+            MESSAGE -> 1
+            CALL -> 2
+        }
+
+    internal companion object {
+        fun fromWireValue(value: Byte): PushWakeUrgency = when (value) {
+            1.toByte() -> MESSAGE
+            2.toByte() -> CALL
+            else -> error("Unsupported push wake urgency wire value: $value")
+        }
     }
 }
 

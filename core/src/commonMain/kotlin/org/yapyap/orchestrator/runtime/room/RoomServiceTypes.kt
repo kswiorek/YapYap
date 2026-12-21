@@ -41,7 +41,14 @@ public data class RoomDetails(
     val ownContent: Boolean,
     val othersContent: Boolean,
     val ownStart: Boolean,
-)
+) {
+    /** Whether calls here ring: conversations (text rooms and DMs), not voice channels one drops into. */
+    public val rings: Boolean
+        get() = type in RINGING_ROOM_TYPES
+}
+
+/** The rooms whose calls ring: conversations, not voice channels one drops into. */
+internal val RINGING_ROOM_TYPES: Set<RoomType> = setOf(RoomType.TEXT_CHANNEL, RoomType.DIRECT)
 
 public data class RoomMemberView(
     val accountId: AccountId,

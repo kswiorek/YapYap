@@ -1,19 +1,11 @@
 package org.yapyap.transport.push
 
-import io.ktor.client.HttpClient
-import io.ktor.client.request.header
-import io.ktor.client.request.post
-import io.ktor.client.request.setBody
-import io.ktor.http.ContentType
-import io.ktor.http.DEFAULT_PORT
-import io.ktor.http.HttpHeaders
-import io.ktor.http.HttpStatusCode.Companion.Forbidden
+import io.ktor.client.*
+import io.ktor.client.request.*
+import io.ktor.http.*
 import io.ktor.http.HttpStatusCode.Companion.Gone
 import io.ktor.http.HttpStatusCode.Companion.NotFound
-import io.ktor.http.HttpStatusCode.Companion.TooManyRequests
-import io.ktor.http.HttpStatusCode.Companion.Unauthorized
-import io.ktor.http.Url
-import io.ktor.http.content.ByteArrayContent
+import io.ktor.http.content.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -81,14 +73,8 @@ internal class DefaultWebPushClient(
         return "vapid t=$token, k=${PushJwt.base64Url.encode(vapid.publicKey)}"
     }
 
-    private fun result(status: Int): PushSendResult = when (status) {
-        in 200..299 -> PushSendResult.Delivered
-        NotFound.value, Gone.value -> PushSendResult.TokenUnregistered
-        Unauthorized.value, Forbidden.value -> PushSendResult.AuthFailed
-        TooManyRequests.value -> PushSendResult.QuotaExceeded
-        in 400..499 -> PushSendResult.Rejected(status, null)
-        else -> PushSendResult.TransientFailure(status, null)
-    }
+    private fun result(status: Int): PushSendResult =
+        pushSendResultFor(status, tokenUnregisteredStatuses = setOf(NotFound.value, Gone.value))
 
     companion object {
         private const val CONTENT_ENCODING = "aes128gcm"

@@ -5,8 +5,8 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
+import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.message.IncomingMessageEvent
-import org.yapyap.orchestrator.runtime.message.MarkResult
 import org.yapyap.orchestrator.runtime.message.Message
 import org.yapyap.orchestrator.runtime.message.MessageDelivery
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
@@ -18,6 +18,7 @@ import org.yapyap.orchestrator.runtime.message.RoomPreview
 import org.yapyap.orchestrator.runtime.message.SearchCursor
 import org.yapyap.orchestrator.runtime.message.SearchTerms
 import org.yapyap.orchestrator.runtime.message.SendMessageResult
+import org.yapyap.orchestrator.runtime.message.SendRefusal
 import org.yapyap.orchestrator.runtime.message.ThreadSummary
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
@@ -72,18 +73,18 @@ class FakeMessagingService : MessagingService {
     val markCalls = mutableListOf<MarkCall>()
 
     /** What [react] and [pin] answer. */
-    var markResult: MarkResult = MarkResult.Done
+    var markResult: Outcome<SendRefusal> = Outcome.Published
 
     /** What [pinned] lists; [pinnedReads] counts its calls. */
     var pinnedItems: List<MessageDisplayItem> = emptyList()
     var pinnedReads = 0
 
-    override suspend fun react(roomId: RoomId, target: MessageId, key: String, add: Boolean): MarkResult {
+    override suspend fun react(roomId: RoomId, target: MessageId, key: String, add: Boolean): Outcome<SendRefusal> {
         markCalls += MarkCall(target, key, add)
         return markResult
     }
 
-    override suspend fun pin(roomId: RoomId, target: MessageId, add: Boolean): MarkResult {
+    override suspend fun pin(roomId: RoomId, target: MessageId, add: Boolean): Outcome<SendRefusal> {
         markCalls += MarkCall(target, null, add)
         return markResult
     }

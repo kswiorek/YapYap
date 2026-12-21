@@ -17,7 +17,6 @@ import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.routing.outbound.SystemSender
 import org.yapyap.routing.router.RouterService
 import org.yapyap.routing.router.RoutingContext
-import org.yapyap.transport.push.PushSendResult
 import org.yapyap.transport.push.WebPushClient
 
 /**
@@ -92,10 +91,13 @@ internal class DefaultPushWakeDispatcher(
     /** Where a wake for [target] goes, or null when it can't go anywhere now. */
     private suspend fun routeOf(device: PeerId, target: PushTarget): Route? = when (target) {
         is PushTarget.Fcm -> gatewayRoute(device, target.gatewayDeviceId)
-        is PushTarget.UnifiedPush -> when {
-            target.gatewayDeviceId != null -> gatewayRoute(device, target.gatewayDeviceId)
-            stale.isStale(device, target) -> drop(device, "its endpoint is unregistered")
-            else -> Route.Direct(target)
+        is PushTarget.UnifiedPush -> {
+            val gateway = target.gatewayDeviceId
+            when {
+                gateway != null -> gatewayRoute(device, gateway)
+                stale.isStale(device, target) -> drop(device, "its endpoint is unregistered")
+                else -> Route.Direct(target)
+            }
         }
         // The directory never hands one out: a target this version can't use is no target.
         is PushTarget.Unknown -> null
@@ -128,15 +130,17 @@ internal class DefaultPushWakeDispatcher(
 
             is Route.Direct -> {
                 val ttl = ctx.routerConfig.value.pushWakeTtl(urgency)
-                when (val result = webPush.sendWake(route.target, urgency, ttl, vapid = null)) {
-                    PushSendResult.Delivered -> AppLog.debug(
+                val result = webPush.sendWake(route.target, urgency, ttl, vapid = null)
+                val outcome = pushSendOutcomeOf(result)
+                when {
+                    outcome.delivered -> AppLog.debug(
                         component = LogComponent.ROUTER,
                         event = LogEvent.PUSH_WAKE_SENT,
                         message = "Push wake posted",
                         fields = fields,
                     )
 
-                    PushSendResult.TokenUnregistered -> {
+                    outcome.stale -> {
                         stale.markStale(device, route.target)
                         AppLog.info(
                             component = LogComponent.ROUTER,
@@ -147,10 +151,7 @@ internal class DefaultPushWakeDispatcher(
                         )
                     }
 
-                    PushSendResult.AuthFailed,
-                    PushSendResult.QuotaExceeded,
-                    is PushSendResult.Rejected,
-                    is PushSendResult.TransientFailure -> AppLog.warn(
+                    else -> AppLog.warn(
                         component = LogComponent.ROUTER,
                         event = LogEvent.PUSH_WAKE_FAILED,
                         message = "Push wake not accepted",

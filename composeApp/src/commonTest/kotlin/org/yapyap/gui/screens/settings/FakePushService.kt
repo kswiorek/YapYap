@@ -12,6 +12,7 @@ import org.yapyap.orchestrator.runtime.push.PushGatewayConfigRefusal
 import org.yapyap.orchestrator.runtime.push.PushGatewayView
 import org.yapyap.orchestrator.runtime.push.PushService
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.envelopes.FcmClientConfig
 
 /** A push target as the chain holds it. */
 sealed interface PublishedTarget {
@@ -24,13 +25,7 @@ sealed interface PublishedTarget {
 
 /** A gateway call [FakePushService] took, in order. */
 sealed interface GatewayCall {
-    data class ConfigureFcm(
-        val projectId: String,
-        val applicationId: String,
-        val apiKey: String,
-        val gcmSenderId: String,
-        val serviceAccountJson: String,
-    ) : GatewayCall
+    data class ConfigureFcm(val config: FcmClientConfig, val serviceAccountJson: String) : GatewayCall
 
     data object EnableVapidOnly : GatewayCall
 
@@ -80,15 +75,12 @@ class FakePushService(gateways: List<PushGatewayView> = emptyList()) : PushServi
         publish(PublishedTarget.None, LocalPushTargetView.None)
 
     override suspend fun configureFcmGateway(
-        projectId: String,
-        applicationId: String,
-        apiKey: String,
-        gcmSenderId: String,
+        config: FcmClientConfig,
         serviceAccountJson: String,
     ): Outcome<PushGatewayConfigRefusal> {
-        gatewayCall(GatewayCall.ConfigureFcm(projectId, applicationId, apiKey, gcmSenderId, serviceAccountJson))
+        gatewayCall(GatewayCall.ConfigureFcm(config, serviceAccountJson))
         configRefusal?.let { return Outcome.Refused(it) }
-        localGatewayStatus.value = active(projectId)
+        localGatewayStatus.value = active(config.projectId)
         return Outcome.Published
     }
 

@@ -5,7 +5,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.yapyap.gui.session.runGuarded
-import org.yapyap.orchestrator.runtime.push.FcmGatewayPublicConfig
+import org.yapyap.protocol.envelopes.FcmClientConfig
 
 /**
  * What the push gateway's setup reads from the two files the Firebase console hands out
@@ -14,7 +14,10 @@ import org.yapyap.orchestrator.runtime.push.FcmGatewayPublicConfig
  * it is sent; the core checks the key file itself again, and decodes its private key.
  */
 object FirebaseFiles {
-    /** The Android app phones register under: the release build's package (docs/mobile/plan.md, Build and versions). */
+    /**
+     * The Android app phones register under: the release build's package in `androidApp/build.gradle.kts`
+     * (`FirebaseFilesBuildTest` keeps the two equal).
+     */
     const val ANDROID_PACKAGE = "org.yapyap"
 
     /**
@@ -27,19 +30,21 @@ object FirebaseFiles {
      * The four identifiers of [json], a `google-services.json`: those of its app for [ANDROID_PACKAGE], or of its
      * first app when it has none for it. Null when it isn't one.
      */
-    fun googleServicesConfig(json: String): FcmGatewayPublicConfig? {
+    fun googleServicesConfig(json: String): FcmClientConfig? {
         val root = parseObject(json) ?: return null
         val project = root["project_info"] as? JsonObject ?: return null
         val clients = (root["client"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
         val client = clients.firstOrNull { it.packageName() == ANDROID_PACKAGE } ?: clients.firstOrNull() ?: return null
         val apiKey = (client["api_key"] as? JsonArray).orEmpty()
             .firstNotNullOfOrNull { (it as? JsonObject)?.text("current_key") }
-        return FcmGatewayPublicConfig(
-            projectId = project.text("project_id") ?: return null,
-            applicationId = (client["client_info"] as? JsonObject)?.text("mobilesdk_app_id") ?: return null,
-            apiKey = apiKey ?: return null,
-            gcmSenderId = project.text("project_number") ?: return null,
-        )
+        return runCatching {
+            FcmClientConfig(
+                projectId = project.text("project_id") ?: return null,
+                applicationId = (client["client_info"] as? JsonObject)?.text("mobilesdk_app_id") ?: return null,
+                apiKey = apiKey ?: return null,
+                gcmSenderId = project.text("project_number") ?: return null,
+            )
+        }.getOrNull()
     }
 
     /** What [json] is as a service account's key file. It never quotes the file, which holds the private key. */

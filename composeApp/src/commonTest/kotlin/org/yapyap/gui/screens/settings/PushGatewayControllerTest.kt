@@ -6,9 +6,9 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
-import org.yapyap.orchestrator.runtime.push.FcmGatewayPublicConfig
 import org.yapyap.orchestrator.runtime.push.LocalPushGatewayStatus
 import org.yapyap.orchestrator.runtime.push.PushGatewayConfigRefusal
+import org.yapyap.protocol.envelopes.FcmClientConfig
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -21,7 +21,7 @@ class PushGatewayControllerTest {
     private val push = FakePushService()
     private val notices = mutableListOf<GatewayNotice>()
 
-    private val config = FcmGatewayPublicConfig("my-network-push", "1:1234567890:android:abc", "AIza-key", "1234567890")
+    private val config = FcmClientConfig("my-network-push", "1:1234567890:android:abc", "AIza-key", "1234567890")
 
     private fun TestScope.controller() = PushGatewayController(backgroundScope, push) { notices += it }
 
@@ -86,15 +86,7 @@ class PushGatewayControllerTest {
         runCurrent()
 
         assertEquals(
-            listOf<GatewayCall>(
-                GatewayCall.ConfigureFcm(
-                    config.projectId,
-                    config.applicationId,
-                    config.apiKey,
-                    config.gcmSenderId,
-                    serviceAccountJson(),
-                ),
-            ),
+            listOf<GatewayCall>(GatewayCall.ConfigureFcm(config, serviceAccountJson())),
             push.gatewayCalls,
         )
         assertNull(controller.state.value.form)
@@ -188,7 +180,7 @@ class PushGatewayControllerTest {
         )
 
         val form = assertNotNull(controller.state.value.form)
-        assertEquals(config, FcmGatewayPublicConfig(form.projectId, form.applicationId, form.apiKey, form.gcmSenderId))
+        assertEquals(config, form.toConfig())
         assertFalse(form.googleServicesUnreadable)
     }
 

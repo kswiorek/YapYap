@@ -1,17 +1,17 @@
 package org.yapyap
 
-import org.yapyap.orchestrator.runtime.push.FcmGatewayPublicConfig
 import org.yapyap.orchestrator.runtime.push.PushGatewayView
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.envelopes.FcmClientConfig
 
-val PROJECT_A = FcmGatewayPublicConfig("project-a", "1:111:android:aaa", "AIza-a", "111")
-val PROJECT_B = FcmGatewayPublicConfig("project-b", "1:222:android:bbb", "AIza-b", "222")
+val PROJECT_A = FcmClientConfig("project-a", "1:111:android:aaa", "AIza-a", "111")
+val PROJECT_B = FcmClientConfig("project-b", "1:222:android:bbb", "AIza-b", "222")
 const val VAPID_KEY = "BVapidKeyOfTheGatewayAsUnpaddedBase64UrlOfTheUncompressedPointEightySevenCharsLong12345"
 const val NTFY = "io.heckel.ntfy"
 const val SUNUP = "org.unifiedpush.distributor.sunup"
 
-fun gateway(id: String, fcm: FcmGatewayPublicConfig? = null, vapid: String? = null): PushGatewayView =
+fun gateway(id: String, fcm: FcmClientConfig? = null, vapid: String? = null): PushGatewayView =
     PushGatewayView(PeerId(id), AccountId("owner-$id"), "Owner $id", fcm, vapid)
 
 fun endpoint(url: String): UnifiedPushEndpoint = UnifiedPushEndpoint(url, ByteArray(65) { 4 }, ByteArray(16) { 1 })
@@ -21,7 +21,7 @@ fun endpoint(url: String): UnifiedPushEndpoint = UnifiedPushEndpoint(url, ByteAr
  * counts deleted tokens.
  */
 class FakeFcmBridge(var available: Boolean = true, var token: FcmToken = FcmToken.Issued("token-1")) : FcmBridge {
-    val initialized = mutableListOf<FcmGatewayPublicConfig>()
+    val initialized = mutableListOf<FcmClientConfig>()
     var tokenRequests = 0
         private set
     var deletes = 0
@@ -29,9 +29,9 @@ class FakeFcmBridge(var available: Boolean = true, var token: FcmToken = FcmToke
 
     override fun isAvailable(): Boolean = available
 
-    override fun initialize(projectId: String, applicationId: String, apiKey: String, gcmSenderId: String) {
+    override fun initialize(config: FcmBridgeConfig) {
         check(initialized.isEmpty()) { "Firebase takes one project per process" }
-        initialized += FcmGatewayPublicConfig(projectId, applicationId, apiKey, gcmSenderId)
+        initialized += FcmClientConfig(config.projectId, config.applicationId, config.apiKey, config.gcmSenderId)
     }
 
     override suspend fun token(): FcmToken {

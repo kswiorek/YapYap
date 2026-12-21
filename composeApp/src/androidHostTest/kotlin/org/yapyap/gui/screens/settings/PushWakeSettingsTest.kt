@@ -1,11 +1,11 @@
 package org.yapyap.gui.screens.settings
 
+import org.unifiedpush.android.connector.FailedReason
 import org.yapyap.AndroidPushStatus
 import org.yapyap.NTFY
 import org.yapyap.PROJECT_A
 import org.yapyap.PushUnavailable
 import org.yapyap.SUNUP
-import org.yapyap.UnifiedPushFailure
 import org.yapyap.VAPID_KEY
 import org.yapyap.gateway
 import org.yapyap.gui.prefs.PushPrefs
@@ -124,7 +124,7 @@ class PushWakeSettingsTest {
         val unifiedPush = PushProviderChoice.UNIFIED_PUSH
         val picked = settings(
             PushPrefs(provider = unifiedPush, unifiedPushDistributor = SUNUP),
-            status = AndroidPushStatus.DistributorRefused(SUNUP, UnifiedPushFailure.VAPID_REQUIRED),
+            status = AndroidPushStatus.DistributorRefused(SUNUP, FailedReason.VAPID_REQUIRED),
             installed = listOf(ntfy, sunup),
         )
         assertEquals(

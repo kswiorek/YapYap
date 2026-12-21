@@ -437,10 +437,7 @@ private suspend fun toast(session: YapSession, notice: GatewayNotice) {
             session.showToast(getString(Res.string.push_gateway_toast_disabled), ToastKind.Success)
         is GatewayNotice.ConfigRefused -> session.showToast(RefusalText.pushGateway(notice.reason), ToastKind.Error)
         is GatewayNotice.PublishRefused -> session.showToast(RefusalText.global(notice.reason), ToastKind.Error)
-        is GatewayNotice.Failed -> session.showToast(
-            notice.message ?: getString(Res.string.toast_op_failed),
-            ToastKind.Error,
-        )
+        is GatewayNotice.Failed -> session.showToast(notice.message, ToastKind.Error)
     }
 }
 

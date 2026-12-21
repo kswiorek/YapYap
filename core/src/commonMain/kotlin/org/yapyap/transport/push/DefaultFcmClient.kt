@@ -1,19 +1,13 @@
 package org.yapyap.transport.push
 
-import io.ktor.client.HttpClient
-import io.ktor.client.request.forms.FormDataContent
-import io.ktor.client.request.header
-import io.ktor.client.request.post
-import io.ktor.client.request.setBody
-import io.ktor.http.ContentType
-import io.ktor.http.HttpHeaders
+import io.ktor.client.*
+import io.ktor.client.request.*
+import io.ktor.client.request.forms.*
+import io.ktor.http.*
 import io.ktor.http.HttpStatusCode.Companion.Forbidden
-import io.ktor.http.HttpStatusCode.Companion.NotFound
 import io.ktor.http.HttpStatusCode.Companion.TooManyRequests
 import io.ktor.http.HttpStatusCode.Companion.Unauthorized
-import io.ktor.http.Parameters
-import io.ktor.http.content.TextContent
-import io.ktor.http.encodeURLPathPart
+import io.ktor.http.content.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonArray
@@ -171,15 +165,11 @@ internal class DefaultFcmClient(
 
     private fun sendResult(answer: PushHttpExchange.Answered): PushSendResult {
         val code = errorCode(answer.body)
-        return when {
-            answer.status in 200..299 -> PushSendResult.Delivered
-            answer.status == NotFound.value -> PushSendResult.TokenUnregistered
-            answer.status == Forbidden.value && code == SENDER_ID_MISMATCH -> PushSendResult.TokenUnregistered
-            answer.status == Forbidden.value -> PushSendResult.AuthFailed
-            answer.status == TooManyRequests.value -> PushSendResult.QuotaExceeded
-            answer.status in 400..499 -> PushSendResult.Rejected(answer.status, code)
-            else -> PushSendResult.TransientFailure(answer.status, code)
-        }
+        return pushSendResultFor(
+            status = answer.status,
+            detail = code,
+            senderMismatch = answer.status == Forbidden.value && code == SENDER_ID_MISMATCH,
+        )
     }
 
     /**

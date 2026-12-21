@@ -176,11 +176,24 @@ class RoomPlacementTest {
     }
 
     @Test
-    fun isCallChatRoom_textAndDirectOnly() {
-        assertEquals(
-            listOf(RoomType.TEXT_CHANNEL, RoomType.DIRECT),
-            RoomType.entries.filter(::isCallChatRoom),
-        )
+    fun details_rings_textAndDirectOnly() {
+        val ringing = RoomType.entries.filter { type ->
+            RoomDetails(
+                RoomId(Uuid.random()),
+                name = "",
+                type = type,
+                spaceId = null,
+                archived = false,
+                members = emptyList(),
+                accessBits = emptySet(),
+                hasNewerContent = false,
+                directAccount = null,
+                ownContent = false,
+                othersContent = false,
+                ownStart = false,
+            ).rings
+        }
+        assertEquals(listOf(RoomType.TEXT_CHANNEL, RoomType.DIRECT), ringing)
     }
 
     @Test

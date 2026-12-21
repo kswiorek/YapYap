@@ -15,6 +15,8 @@ import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.fold.global.IdentityStateChange
 import org.yapyap.orchestrator.identity.IdentityReader
 import org.yapyap.orchestrator.runtime.Outcome
+import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
+import org.yapyap.orchestrator.runtime.push.PushGatewayConfigRefusal
 
 /**
  * Sets up the push gateway at start, in every node mode: a headless node has no runtime, so this is how it gets one.
@@ -60,26 +62,39 @@ internal class PushGatewayBootstrap(
         if (identityReader.isDeviceProvisional(local)) confirmation.join() else confirmation.cancel()
     }
 
+    private sealed interface ImportOutcome {
+        data object Applied : ImportOutcome
+
+        data class Refused(val problem: ImportProblem) : ImportOutcome
+    }
+
+    private sealed interface ImportProblem {
+        data class Invalid(val problem: String) : ImportProblem {
+            override fun toString(): String = problem
+        }
+
+        data class Config(val reason: PushGatewayConfigRefusal) : ImportProblem
+
+        data class Publish(val reason: GlobalEventRefusal) : ImportProblem
+    }
+
     private suspend fun applyImport() {
         val import = when (val read = imports.read()) {
             PushGatewayImportRead.None -> return
-            is PushGatewayImportRead.Invalid -> return failed("Push gateway import file is invalid", read.problem)
+            is PushGatewayImportRead.Invalid ->
+                return failed("Push gateway import file is invalid", ImportProblem.Invalid(read.problem))
+
             is PushGatewayImportRead.Ready -> read.import
         }
-        val outcome: Outcome<Any> = when (import) {
-            is PushGatewayImport.Fcm -> pushGatewaySetup.configureFcm(
-                projectId = import.projectId,
-                applicationId = import.applicationId,
-                apiKey = import.apiKey,
-                gcmSenderId = import.gcmSenderId,
-                serviceAccountJson = import.serviceAccountJson,
-            )
+        val outcome = when (import) {
+            is PushGatewayImport.Fcm ->
+                importOutcome(pushGatewaySetup.configureFcm(import.config, import.serviceAccountJson))
 
-            PushGatewayImport.VapidOnly -> pushGatewaySetup.enableVapidOnly()
-            PushGatewayImport.Off -> pushGatewaySetup.disable()
+            PushGatewayImport.VapidOnly -> importOutcome(pushGatewaySetup.enableVapidOnly())
+            PushGatewayImport.Off -> publishImportOutcome(pushGatewaySetup.disable())
         }
         when (outcome) {
-            Outcome.Published -> {
+            ImportOutcome.Applied -> {
                 imports.remove()
                 AppLog.info(
                     component = LogComponent.ORCHESTRATOR,
@@ -89,11 +104,21 @@ internal class PushGatewayBootstrap(
                 )
             }
 
-            is Outcome.Refused -> failed("Push gateway import refused", outcome.reason)
+            is ImportOutcome.Refused -> failed("Push gateway import refused", outcome.problem)
         }
     }
 
-    private fun failed(message: String, problem: Any) {
+    private fun importOutcome(outcome: Outcome<PushGatewayConfigRefusal>): ImportOutcome = when (outcome) {
+        Outcome.Published -> ImportOutcome.Applied
+        is Outcome.Refused -> ImportOutcome.Refused(ImportProblem.Config(outcome.reason))
+    }
+
+    private fun publishImportOutcome(outcome: Outcome<GlobalEventRefusal>): ImportOutcome = when (outcome) {
+        Outcome.Published -> ImportOutcome.Applied
+        is Outcome.Refused -> ImportOutcome.Refused(ImportProblem.Publish(outcome.reason))
+    }
+
+    private fun failed(message: String, problem: ImportProblem) {
         AppLog.error(
             component = LogComponent.ORCHESTRATOR,
             event = LogEvent.PUSH_GATEWAY_SETUP_FAILED,

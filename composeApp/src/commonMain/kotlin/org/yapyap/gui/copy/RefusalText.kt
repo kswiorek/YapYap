@@ -17,6 +17,7 @@ import org.yapyap.orchestrator.runtime.space.SpaceEventRefusal
 import yapyap.composeapp.generated.resources.Res
 import yapyap.composeapp.generated.resources.refusal_create_room_empty_members
 import yapyap.composeapp.generated.resources.refusal_create_room_unknown_member
+import yapyap.composeapp.generated.resources.refusal_direct_room
 import yapyap.composeapp.generated.resources.refusal_friend_local
 import yapyap.composeapp.generated.resources.refusal_friend_not_applicable
 import yapyap.composeapp.generated.resources.refusal_friend_removed
@@ -37,7 +38,6 @@ import yapyap.composeapp.generated.resources.refusal_profile_image_unreadable
 import yapyap.composeapp.generated.resources.refusal_profile_invalid_field_key
 import yapyap.composeapp.generated.resources.refusal_profile_invalid_name
 import yapyap.composeapp.generated.resources.refusal_profile_no_space
-import yapyap.composeapp.generated.resources.refusal_push_gateway_invalid_fcm_config
 import yapyap.composeapp.generated.resources.refusal_push_gateway_invalid_key
 import yapyap.composeapp.generated.resources.refusal_push_gateway_keyring_unavailable
 import yapyap.composeapp.generated.resources.refusal_push_gateway_not_onboarded
@@ -63,7 +63,6 @@ import yapyap.composeapp.generated.resources.refusal_space_not_found
 import yapyap.composeapp.generated.resources.refusal_space_not_member
 import yapyap.composeapp.generated.resources.refusal_space_not_owner
 import yapyap.composeapp.generated.resources.refusal_space_offer_not_found
-import yapyap.composeapp.generated.resources.refusal_direct_room
 import yapyap.composeapp.generated.resources.refusal_space_room
 import yapyap.composeapp.generated.resources.refusal_sponsor_malformed_invite
 import yapyap.composeapp.generated.resources.refusal_sponsor_not_admin
@@ -176,7 +175,6 @@ object RefusalText {
 
     private fun pushGatewayResource(r: PushGatewayConfigRefusal): StringResource = when (r) {
         PushGatewayConfigRefusal.NotOnboarded -> Res.string.refusal_push_gateway_not_onboarded
-        PushGatewayConfigRefusal.InvalidFcmConfig -> Res.string.refusal_push_gateway_invalid_fcm_config
         PushGatewayConfigRefusal.InvalidServiceAccountJson -> Res.string.refusal_push_gateway_invalid_key
         PushGatewayConfigRefusal.ProjectIdMismatch -> Res.string.refusal_push_gateway_project_mismatch
         PushGatewayConfigRefusal.KeyringUnavailable -> Res.string.refusal_push_gateway_keyring_unavailable

@@ -2,6 +2,7 @@ package org.yapyap.gui.screens.settings
 
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
 import org.yapyap.orchestrator.runtime.push.PushGatewayConfigRefusal
+import org.yapyap.protocol.envelopes.FcmClientConfig
 
 // The push gateway pane's vocabulary (docs/mobile/push-notifications.md, P8).
 
@@ -39,10 +40,19 @@ data class GatewayForm(
             projectId.isNotBlank() && it != projectId.trim()
         }
 
-    /** All four identifiers are given, with a key file of their project. */
+    /** The trimmed identifiers as the core config type, or null when one is blank or too long. */
+    fun toConfig(): FcmClientConfig? = runCatching {
+        FcmClientConfig(
+            projectId = projectId.trim(),
+            applicationId = applicationId.trim(),
+            apiKey = apiKey.trim(),
+            gcmSenderId = gcmSenderId.trim(),
+        )
+    }.getOrNull()
+
+    /** All four identifiers are valid, with a key file of their project. */
     val complete: Boolean
-        get() = listOf(projectId, applicationId, apiKey, gcmSenderId).none { it.isBlank() } &&
-            keyCheck is ServiceAccountCheck.Key && mismatchedKeyProject == null
+        get() = toConfig() != null && keyCheck is ServiceAccountCheck.Key && mismatchedKeyProject == null
 
     /** The key file holds the service account's private key, so it is never printed. */
     override fun toString(): String = "GatewayForm(projectId=$projectId)"
@@ -71,8 +81,8 @@ sealed interface GatewayNotice {
 
     data class PublishRefused(val reason: GlobalEventRefusal) : GatewayNotice
 
-    /** The call threw: an infrastructure failure, with its message when it has one. */
-    data class Failed(val message: String?) : GatewayNotice
+    /** The call threw: an infrastructure failure, with its message or the fallback text. */
+    data class Failed(val message: String) : GatewayNotice
 }
 
 /**

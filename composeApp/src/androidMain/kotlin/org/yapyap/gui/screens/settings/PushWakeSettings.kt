@@ -5,7 +5,6 @@ import org.yapyap.PushUnavailable
 import org.yapyap.gui.prefs.PushPrefs
 import org.yapyap.gui.prefs.PushProviderChoice
 import org.yapyap.orchestrator.runtime.push.PushGatewayView
-import org.yapyap.protocol.PeerId
 
 /**
  * What the push rows of the Notifications pane show (docs/mobile/push-notifications.md, P8), from the user's
@@ -45,10 +44,10 @@ data class PushWakeSettings(
             val method = prefs.provider
             val unifiedPush = usesUnifiedPush(method, status, hasFcm)
             val fcm = !unifiedPush && method != PushProviderChoice.OFF
-            val inUseGateway = gatewayInUse(status)
+            val inUseGateway = status.inUseGatewayDeviceId
             val offered = gateways.filter { if (unifiedPush) it.vapidPublicKey != null else it.fcm != null }
                 .map { GatewayChoice(it, it.deviceId.id == prefs.preferredGatewayId, it.deviceId == inUseGateway) }
-            val inUseDistributor = distributorInUse(status)
+            val inUseDistributor = status.inUseDistributor
             val distributors = installed.map {
                 DistributorChoice(
                     app = it,
@@ -82,27 +81,8 @@ data class PushWakeSettings(
             when (method) {
                 PushProviderChoice.UNIFIED_PUSH -> true
                 PushProviderChoice.FCM, PushProviderChoice.OFF -> false
-                PushProviderChoice.AUTO -> !hasFcm || distributorInUse(status) != null ||
+                PushProviderChoice.AUTO -> !hasFcm || status.inUseDistributor != null ||
                     status == AndroidPushStatus.Unavailable(PushUnavailable.NO_DISTRIBUTOR)
             }
-
-        private fun gatewayInUse(status: AndroidPushStatus): PeerId? = when (status) {
-            is AndroidPushStatus.Fcm -> status.gatewayDeviceId
-            is AndroidPushStatus.UnifiedPush -> status.gatewayDeviceId
-            AndroidPushStatus.NotRunning, AndroidPushStatus.Off, is AndroidPushStatus.WaitingForDistributor,
-            is AndroidPushStatus.RestartRequired, is AndroidPushStatus.Unavailable,
-            is AndroidPushStatus.DistributorRefused, is AndroidPushStatus.PublishRefused, AndroidPushStatus.Failed,
-            -> null
-        }
-
-        private fun distributorInUse(status: AndroidPushStatus): String? = when (status) {
-            is AndroidPushStatus.UnifiedPush -> status.distributor
-            is AndroidPushStatus.WaitingForDistributor -> status.distributor
-            is AndroidPushStatus.DistributorRefused -> status.distributor
-            AndroidPushStatus.NotRunning, AndroidPushStatus.Off, is AndroidPushStatus.Fcm,
-            is AndroidPushStatus.RestartRequired, is AndroidPushStatus.Unavailable, is AndroidPushStatus.PublishRefused,
-            AndroidPushStatus.Failed,
-            -> null
-        }
     }
 }

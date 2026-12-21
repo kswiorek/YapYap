@@ -16,15 +16,14 @@ import org.yapyap.media.MediaDeviceId
 import org.yapyap.media.VoiceGate
 import org.yapyap.orchestrator.OrchestratorConfig
 import org.yapyap.orchestrator.fold.room.RoomStateChange
+import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.call.AudioLevels
 import org.yapyap.orchestrator.runtime.call.CallPeer
 import org.yapyap.orchestrator.runtime.call.CurrentCall
 import org.yapyap.orchestrator.runtime.call.DefaultCallService
 import org.yapyap.orchestrator.runtime.call.JoinRefusal
-import org.yapyap.orchestrator.runtime.call.JoinResult
 import org.yapyap.orchestrator.runtime.call.LocalCallState
 import org.yapyap.orchestrator.runtime.call.PublishRefusal
-import org.yapyap.orchestrator.runtime.call.PublishResult
 import org.yapyap.orchestrator.runtime.call.SelfCallState
 import org.yapyap.orchestrator.space.SpaceViewReader
 import org.yapyap.protocol.AccountId
@@ -209,7 +208,7 @@ class DefaultCallServiceTest {
         val result = h.service.join(textRoom)
         h.settle()
 
-        assertEquals(JoinResult.Joined, result)
+        assertEquals(Outcome.Published, result)
         assertEquals(setOf(local, peer), h.carrier.sends.flatMap { it.targets }.toSet())
         h.carrier.sends.forEach { sent ->
             assertEquals(textRoom, sent.presence.roomId)
@@ -281,7 +280,7 @@ class DefaultCallServiceTest {
         val result = h.service.join(directRoom)
         h.settle()
 
-        assertEquals(JoinResult.Joined, result)
+        assertEquals(Outcome.Published, result)
         assertEquals(
             listOf(setOf(peer) to true, setOf(local) to false),
             h.carrier.sends.map { it.targets to it.wakeOnOffline },
@@ -300,7 +299,7 @@ class DefaultCallServiceTest {
         val result = h.service.join(peerOnlyRoom)
         h.settle()
 
-        assertEquals(JoinResult.Refused(JoinRefusal.NOT_MEMBER), result)
+        assertEquals(Outcome.Refused(JoinRefusal.NOT_MEMBER), result)
         assertTrue(h.carrier.sends.isEmpty())
         assertNull(h.service.current.value)
     }
@@ -312,7 +311,7 @@ class DefaultCallServiceTest {
         val result = h.service.join(unknownRoom)
         h.settle()
 
-        assertEquals(JoinResult.Refused(JoinRefusal.ROOM_GONE), result)
+        assertEquals(Outcome.Refused(JoinRefusal.ROOM_GONE), result)
         assertTrue(h.carrier.sends.isEmpty())
         assertNull(h.service.current.value)
     }
@@ -720,7 +719,7 @@ class DefaultCallServiceTest {
         val result = h.service.join(textRoom)
         h.inbound(presence(peer, handleA, textRoom, h.clock.now()))
 
-        assertEquals(JoinResult.Joined, result)
+        assertEquals(Outcome.Published, result)
         assertEquals(textRoom, h.service.current.value?.roomId)
         assertEquals(emptyMap(), h.carrier.lastRoutes)
     }
@@ -1416,7 +1415,7 @@ class DefaultCallServiceTest {
         val result = h.service.publish(SourceKind.CAMERA, camera)
         h.settle()
 
-        assertEquals(PublishResult.Refused(PublishRefusal.NOT_IN_CALL), result)
+        assertEquals(Outcome.Refused(PublishRefusal.NOT_IN_CALL), result)
         assertTrue(h.carrier.sends.isEmpty())
         assertNull(h.service.current.value)
     }
@@ -1430,7 +1429,7 @@ class DefaultCallServiceTest {
         val result = h.service.publish(SourceKind.CAMERA, camera)
         h.settle()
 
-        assertEquals(PublishResult.Refused(PublishRefusal.SOURCE_CLOSED), result)
+        assertEquals(Outcome.Refused(PublishRefusal.SOURCE_CLOSED), result)
         assertEquals(emptyMap(), h.service.current.value?.self?.published)
     }
 
@@ -1443,7 +1442,7 @@ class DefaultCallServiceTest {
         val result = h.service.publish(SourceKind.CAMERA, camera)
         h.settle()
 
-        assertEquals(PublishResult.Published, result)
+        assertEquals(Outcome.Published, result)
         val sent = h.carrier.sends.last().presence
         assertEquals(CallPresenceState.JOINED, sent.state)
         assertEquals(CallFlags(camera = true), sent.flags)
@@ -1528,7 +1527,7 @@ class DefaultCallServiceTest {
         val result = h.service.publish(SourceKind.SCREEN_AUDIO, audio)
         h.settle()
 
-        assertEquals(PublishResult.Refused(PublishRefusal.NO_SCREEN), result)
+        assertEquals(Outcome.Refused(PublishRefusal.NO_SCREEN), result)
         assertEquals(emptyMap(), h.service.current.value?.self?.published)
     }
 
@@ -1563,7 +1562,7 @@ class DefaultCallServiceTest {
         val result = h.service.publish(SourceKind.SCREEN_AUDIO, audio)
         h.settle()
 
-        assertEquals(PublishResult.Published, result)
+        assertEquals(Outcome.Published, result)
         assertEquals(setOf(handleA), h.carrier.lastRoutes[audio])
         assertEquals(CallFlags(streaming = true), h.carrier.sends.last().presence.flags)
     }

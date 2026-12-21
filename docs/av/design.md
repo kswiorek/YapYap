@@ -558,7 +558,7 @@ public interface CallService {
     /** Rooms ringing on this device now (§5); a declined room drops out. */
     public val ringing: StateFlow<Set<RoomId>>
 
-    public suspend fun join(roomId: RoomId): JoinResult            // Joined | Refused(NotMember, RoomGone)
+    public suspend fun join(roomId: RoomId): Outcome<JoinRefusal>  // Published | Refused(NotMember, RoomGone)
     public suspend fun leave()
     public suspend fun decline(roomId: RoomId)                     // local: stops ringing here
 
@@ -566,7 +566,7 @@ public interface CallService {
     public suspend fun setDeafened(deafened: Boolean)              // deafen implies mute
     public suspend fun setTransmitting(on: Boolean)                // push-to-talk; not a presence flag
 
-    public suspend fun publish(kind: SourceKind, source: LocalSourceId): PublishResult  // MIC | CAMERA | SCREEN
+    public suspend fun publish(kind: SourceKind, source: LocalSourceId): Outcome<PublishRefusal>  // MIC | CAMERA | SCREEN
     public suspend fun unpublish(kind: SourceKind)
 
     public suspend fun watch(account: AccountId, kind: SourceKind)
@@ -626,8 +626,8 @@ public sealed interface VoiceGate {
 - `joinedAt` and `since` are converted once from `joinedAgo` on arrival.
 - `SelfCallState` holds muted, deafened, transmitting and the published source per kind.
 - Volumes are 0 to 2, 1 as received; mute stays apart from them, so unmuting restores the volume.
-- `JoinResult` and `PublishResult` are sealed; `PublishResult` refuses when not in a call or the source is
-  closed.
+- `join` and `publish` share the runtime `Outcome` vocabulary; `publish` refuses when not in a call or the
+  source is closed.
 
 ### 12.3 `Media`
 

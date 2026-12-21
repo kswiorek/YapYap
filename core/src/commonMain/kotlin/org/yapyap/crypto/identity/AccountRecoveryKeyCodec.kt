@@ -2,7 +2,7 @@ package org.yapyap.crypto.identity
 
 import org.yapyap.crypto.CryptoException
 import org.yapyap.crypto.keys.SigningPrivateKey
-import kotlin.io.encoding.Base64
+import org.yapyap.protocol.Base64Url
 
 /**
  * Versioned recovery-code codec for the account signing private key.
@@ -18,7 +18,7 @@ import kotlin.io.encoding.Base64
 internal object AccountRecoveryKeyCodec {
     private const val CURRENT_PREFIX = "YYR2"
     private const val LEGACY_PREFIX = "YYR1"
-    private val b64 = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT)
+    private val b64 = Base64Url.unpadded
 
     fun encode(privateSigningKey: SigningPrivateKey): String {
         require(privateSigningKey.bytes.isNotEmpty()) { "privateSigningKey must not be empty" }

@@ -29,7 +29,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,11 +41,12 @@ import compose.icons.fontawesomeicons.Solid
 import compose.icons.fontawesomeicons.solid.ArrowDown
 import compose.icons.fontawesomeicons.solid.Times
 import compose.icons.fontawesomeicons.solid.Undo
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import org.yapyap.gui.components.LocalWidthClass
 import org.yapyap.gui.components.WidthClass
+import org.yapyap.gui.components.YapButton
+import org.yapyap.gui.components.YapButtonVariant
 import org.yapyap.gui.components.YapIconButton
 import org.yapyap.gui.composer.MentionCandidate
 import org.yapyap.gui.composer.RoomCandidate
@@ -57,16 +57,13 @@ import org.yapyap.gui.files.OutgoingSendRow
 import org.yapyap.gui.platform.fileDropTarget
 import org.yapyap.gui.prefs.ChatPrefs
 import org.yapyap.gui.session.IncomingShare
-import org.yapyap.gui.session.runGuarded
 import org.yapyap.gui.state.ChatController
 import org.yapyap.gui.state.MarkController
 import org.yapyap.gui.state.PendingState
 import org.yapyap.gui.state.QuoteCache
-import org.yapyap.gui.components.YapButton
-import org.yapyap.gui.components.YapButtonVariant
-import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.state.RoomAccess
 import org.yapyap.gui.state.RoomPlacement
+import org.yapyap.gui.theme.YapRadius
 import org.yapyap.gui.theme.yapColors
 import org.yapyap.gui.theme.yapType
 import org.yapyap.orchestrator.runtime.OrchestratorRuntime
@@ -75,9 +72,8 @@ import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import yapyap.composeapp.generated.resources.Res
-import yapyap.composeapp.generated.resources.chat_dismiss
 import yapyap.composeapp.generated.resources.account_unblock
-import yapyap.composeapp.generated.resources.chat_unblock_to_message
+import yapyap.composeapp.generated.resources.chat_dismiss
 import yapyap.composeapp.generated.resources.chat_empty_body
 import yapyap.composeapp.generated.resources.chat_jump_to_present
 import yapyap.composeapp.generated.resources.chat_newer_content
@@ -87,6 +83,7 @@ import yapyap.composeapp.generated.resources.chat_sending
 import yapyap.composeapp.generated.resources.chat_typing_many
 import yapyap.composeapp.generated.resources.chat_typing_one
 import yapyap.composeapp.generated.resources.chat_typing_two
+import yapyap.composeapp.generated.resources.chat_unblock_to_message
 import yapyap.composeapp.generated.resources.drop_to_attach
 
 /** Asks the chat view to bring a message of the room into view; a new instance is a new request, even for the same id. */
@@ -186,25 +183,10 @@ fun ChatView(
     var composer by remember(roomId) { mutableStateOf(initialDraft) }
     val listState = rememberLazyListState()
     val rowHeights = remember(roomId) { RowHeights() }
-    var pinnedToBottom by remember(roomId) { mutableStateOf(true) }
+    val pinned = rememberPinnedToEndState(roomId)
     // While newer messages are not loaded the list ends before the present, so it never follows the end.
     val atPresent = !ui.hasMoreNewer
 
-    // Keyed on the end of the list: a page of older messages prepended by loadOlder must not pull the view down.
-    LaunchedEffect(ui.items.lastOrNull()?.messageId, ui.pending.size, ui.sends.size, atPresent) {
-        val anything = ui.items.isNotEmpty() || ui.pending.isNotEmpty() || ui.sends.isNotEmpty()
-        if (pinnedToBottom && atPresent && ui.scrollTarget == null && anything) listState.scrollToEnd()
-        onMarkRead()
-    }
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.firstVisibleItemIndex to listState.layoutInfo.totalItemsCount }
-            .collectLatest { (first, total) ->
-                pinnedToBottom = first + listState.layoutInfo.visibleItemsInfo.size >= total - 1
-                if (first < 3) controller.loadOlder()
-                if (pinnedToBottom) controller.loadNewer()
-            }
-    }
-    KeepEndOnResize(listState) { pinnedToBottom && !controller.state.value.hasMoreNewer }
     // The prefs controller debounces the writes.
     LaunchedEffect(composer) {
         persistDraft(composer)
@@ -232,15 +214,20 @@ fun ChatView(
     }
     val rows = remember(ui.items, firstUnread, calls) { groupItems(ui.items, firstUnread, calls) }
     LaunchedEffect(jumpTo) { jumpTo?.let { controller.jumpTo(it.messageId) } }
-    // A jump to a message that is not loaded reloads the window first: wait until its row is in the list.
-    LaunchedEffect(ui.scrollTarget, rows) {
-        val target = ui.scrollTarget ?: return@LaunchedEffect
-        val index = rows.indexOfFirst { group -> group.items.any { it.messageId == target } }
-        if (index >= 0) {
-            runGuarded { listState.scrollToItem(index) }
-            controller.scrolled()
-        }
-    }
+    MessageWindowScrollEffects(
+        listState = listState,
+        rows = rows,
+        atPresent = atPresent,
+        scrollTarget = ui.scrollTarget,
+        pinned = pinned,
+        key = roomId,
+        followKey = Triple(ui.items.lastOrNull()?.messageId, ui.pending.size, ui.sends.size),
+        followable = ui.items.isNotEmpty() || ui.pending.isNotEmpty() || ui.sends.isNotEmpty(),
+        onLoadOlder = controller::loadOlder,
+        onLoadNewer = controller::loadNewer,
+        onScrolled = controller::scrolled,
+        onFollowed = onMarkRead,
+    )
 
     var replyTarget by remember(roomId) { mutableStateOf<ReplyTarget?>(null) }
     val quoteOf = rememberQuoteOf(quotes, ui.items)
@@ -289,9 +276,9 @@ fun ChatView(
             callbacks = messageCallbacks,
             listState = listState,
             rowHeights = rowHeights,
-            showJumpToPresent = !pinnedToBottom || !atPresent,
+            showJumpToPresent = !pinned.pinnedToEnd || !atPresent,
             onJumpToPresent = {
-                pinnedToBottom = true
+                pinned.pinnedToEnd = true
                 if (atPresent) scope.launch { listState.scrollToEnd() } else controller.jumpToPresent()
             },
             header = {

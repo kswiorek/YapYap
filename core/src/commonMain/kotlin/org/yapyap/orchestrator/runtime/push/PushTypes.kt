@@ -3,21 +3,11 @@ package org.yapyap.orchestrator.runtime.push
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.envelopes.FcmClientConfig
 import org.yapyap.routing.router.PushGatewayFailure
 import kotlin.time.Instant
 
 // The push runtime's vocabulary (docs/mobile/push-notifications.md, P5).
-
-/**
- * The public identifiers of a push gateway's Firebase project, which a phone needs to register for FCM under it.
- * Google treats them as public client configuration; the gateway's service-account key never leaves its keyring.
- */
-public data class FcmGatewayPublicConfig(
-    val projectId: String,
-    val applicationId: String,
-    val apiKey: String,
-    val gcmSenderId: String,
-)
 
 /**
  * A push gateway the network offers: a device whose committed services include one.
@@ -30,7 +20,7 @@ public data class PushGatewayView(
     val deviceId: PeerId,
     val ownerAccountId: AccountId,
     val ownerDisplayName: String,
-    val fcm: FcmGatewayPublicConfig?,
+    val fcm: FcmClientConfig?,
     val vapidPublicKey: String?,
 )
 
@@ -65,9 +55,6 @@ public sealed interface LocalPushGatewayStatus {
 public sealed interface PushGatewayConfigRefusal {
     /** This device is not confirmed by the global chain yet, so it can't publish what it offers. */
     public data object NotOnboarded : PushGatewayConfigRefusal
-
-    /** One of the four Firebase identifiers is blank or too long. */
-    public data object InvalidFcmConfig : PushGatewayConfigRefusal
 
     /** The service-account key file is not one Google issues: not JSON, a field missing, or an unusable key. */
     public data object InvalidServiceAccountJson : PushGatewayConfigRefusal

@@ -2,6 +2,7 @@ package org.yapyap.orchestrator.runtime.message
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.protocol.AccountId
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
@@ -62,10 +63,10 @@ public interface MessagingService {
      * Adds ([add]) or removes the local account's [key] reaction on [target]. Appends on every call (the GUI
      * debounces). [key] must not be blank (a caller bug, thrown); one over 64 UTF-8 bytes is refused as TooLarge.
      */
-    public suspend fun react(roomId: RoomId, target: MessageId, key: String, add: Boolean): MarkResult
+    public suspend fun react(roomId: RoomId, target: MessageId, key: String, add: Boolean): Outcome<SendRefusal>
 
     /** Pins or unpins [target]; only an admin's pin counts (the room fold judges it). */
-    public suspend fun pin(roomId: RoomId, target: MessageId, add: Boolean): MarkResult
+    public suspend fun pin(roomId: RoomId, target: MessageId, add: Boolean): Outcome<SendRefusal>
 
     /** The room's pinned messages, oldest pin first; only messages visible here. */
     public suspend fun pinned(roomId: RoomId): List<MessageDisplayItem>

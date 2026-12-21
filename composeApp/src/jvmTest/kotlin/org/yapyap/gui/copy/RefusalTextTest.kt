@@ -100,7 +100,6 @@ class RefusalTextTest {
     fun pushGateway_everyRefusal_hasText_aPublishRefusalTheGlobalOne() = runTest {
         listOf(
             PushGatewayConfigRefusal.NotOnboarded,
-            PushGatewayConfigRefusal.InvalidFcmConfig,
             PushGatewayConfigRefusal.InvalidServiceAccountJson,
             PushGatewayConfigRefusal.ProjectIdMismatch,
             PushGatewayConfigRefusal.KeyringUnavailable,

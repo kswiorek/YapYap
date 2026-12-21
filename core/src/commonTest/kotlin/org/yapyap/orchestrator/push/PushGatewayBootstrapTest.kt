@@ -40,10 +40,7 @@ private class FakeImportSource(var next: PushGatewayImportRead = PushGatewayImpo
 class PushGatewayBootstrapTest {
 
     private val fcmImport = PushGatewayImport.Fcm(
-        projectId = FCM_CONFIG.projectId,
-        applicationId = FCM_CONFIG.applicationId,
-        apiKey = FCM_CONFIG.apiKey,
-        gcmSenderId = FCM_CONFIG.gcmSenderId,
+        config = FCM_CONFIG,
         serviceAccountJson = serviceAccount(),
     )
 
@@ -105,10 +102,7 @@ class PushGatewayBootstrapTest {
     @Test
     fun start_refusedImport_isKept() = runTest {
         val mismatched = PushGatewayImport.Fcm(
-            projectId = "someone-elses",
-            applicationId = FCM_CONFIG.applicationId,
-            apiKey = FCM_CONFIG.apiKey,
-            gcmSenderId = FCM_CONFIG.gcmSenderId,
+            config = FCM_CONFIG.copy(projectId = "someone-elses"),
             serviceAccountJson = serviceAccount(),
         )
         val s = started(PushGatewayImportRead.Ready(mismatched))
@@ -152,13 +146,7 @@ class PushGatewayBootstrapTest {
     @Test
     fun start_noImport_reconcilesTheEntryWithTheKeyring() = runTest {
         val s = started { world ->
-            world.setup.configureFcm(
-                FCM_CONFIG.projectId,
-                FCM_CONFIG.applicationId,
-                FCM_CONFIG.apiKey,
-                FCM_CONFIG.gcmSenderId,
-                serviceAccount(),
-            )
+            world.setup.configureFcm(FCM_CONFIG, serviceAccount())
             world.keyStore.deleteKey(KeySlot.PushGatewayFcmServiceAccount)
         }
 

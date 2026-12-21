@@ -464,6 +464,14 @@ its nights with P9's battery comparison; the stale "No Google Play Services" not
 FCM/UnifiedPush trade-off; `documentation.md`'s not-done list updated. The P9 Status holds the owner's runbook (log
 lines to time each hop, no new code), the result tables, the values the numbers decide and the Stage 2 inputs. The
 real-phone matrix and the Stage 2 decision are the owner's.
+2026-12-21 — pragmatic review cleanup (whole worktree): `ChatController`/`ThreadsController` share
+`MessageWindowSession` and `MessageWindowScrollEffects`; `FcmClientConfig` is the one public Firebase config
+(`FcmGatewayPublicConfig` deleted, `FcmBridgeConfig` only at the `:androidApp` seam); `PublishResult`/`JoinResult`/
+`MarkResult` folded into `Outcome`; `PushWakeUrgency`/`PushWakeMarker` one core definition; push gateway lookup,
+gate and publish guard unified (`PushGatewayGate`); one push send-result/HTTP-status mapper; GUI controllers share
+`BusyGuard` and outcome actions; Android status derived properties, typed bootstrap import outcome, connector
+`FailedReason`, one `Base64Url` helper, shared invite actions, core `RoomDetails.rings`, `PushTarget.gatewayDeviceId`
+and a single persisted registration DTO conversion. Docs updated to match.
 2026-12-20 — push P8 done (`docs/mobile/push-notifications.md`, Phase P8 Status): the
 desktop's Settings → Network → Push gateway (`PushGatewayPane`/`PushGatewayController`: status, Firebase setup form
 with the four identifiers from `google-services.json` and the service-account key pasted or picked, checked before

@@ -7,9 +7,10 @@ import kotlinx.io.readString
 import kotlinx.io.writeString
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import org.unifiedpush.android.connector.FailedReason
 import org.yapyap.gui.session.runGuarded
-import org.yapyap.orchestrator.runtime.push.FcmGatewayPublicConfig
-import kotlin.io.encoding.Base64
+import org.yapyap.protocol.Base64Url
+import org.yapyap.protocol.envelopes.FcmClientConfig
 
 /**
  * [PushRegistration] as `push-registration.json` in [dir], the app's no-backup files directory: outside the data
@@ -35,6 +36,10 @@ class PushRegistrationFile(private val dir: Path) : PushRegistrationStore {
         SystemFileSystem.atomicMove(partial, path)
     }
 
+    /**
+     * The on-disk schema, deliberately separate from the runtime models: this file is app-private persistence, so
+     * a model change does not change its shape. Conversion happens only in [toRegistration] and [of].
+     */
     @Serializable
     private data class StoredRegistration(
         val fcm: StoredFcmConfig? = null,
@@ -42,35 +47,15 @@ class PushRegistrationFile(private val dir: Path) : PushRegistrationStore {
         val declinedDistributor: String? = null,
     ) {
         fun toRegistration(): PushRegistration = PushRegistration(
-            fcmConfig = fcm?.let { FcmGatewayPublicConfig(it.projectId, it.applicationId, it.apiKey, it.gcmSenderId) },
-            unifiedPush = unifiedPush?.let { stored ->
-                UnifiedPushRegistration(
-                    distributor = stored.distributor,
-                    vapidPublicKey = stored.vapidPublicKey,
-                    endpoint = stored.endpoint?.let {
-                        UnifiedPushEndpoint(it.url, Base64.UrlSafe.decode(it.p256dh), Base64.UrlSafe.decode(it.auth))
-                    },
-                    failure = stored.failure,
-                )
-            },
+            fcmConfig = fcm?.toConfig(),
+            unifiedPush = unifiedPush?.toRegistration(),
             declinedDistributor = declinedDistributor,
         )
 
         companion object {
             fun of(registration: PushRegistration): StoredRegistration = StoredRegistration(
-                fcm = registration.fcmConfig?.let {
-                    StoredFcmConfig(it.projectId, it.applicationId, it.apiKey, it.gcmSenderId)
-                },
-                unifiedPush = registration.unifiedPush?.let { asked ->
-                    StoredUnifiedPush(
-                        distributor = asked.distributor,
-                        vapidPublicKey = asked.vapidPublicKey,
-                        endpoint = asked.endpoint?.let {
-                            StoredEndpoint(it.url, Base64.UrlSafe.encode(it.p256dh), Base64.UrlSafe.encode(it.auth))
-                        },
-                        failure = asked.failure,
-                    )
-                },
+                fcm = registration.fcmConfig?.let(StoredFcmConfig::of),
+                unifiedPush = registration.unifiedPush?.let(StoredUnifiedPush::of),
                 declinedDistributor = registration.declinedDistributor,
             )
         }
@@ -82,19 +67,58 @@ class PushRegistrationFile(private val dir: Path) : PushRegistrationStore {
         val applicationId: String,
         val apiKey: String,
         val gcmSenderId: String,
-    )
+    ) {
+        fun toConfig(): FcmClientConfig? = runCatching {
+            FcmClientConfig(projectId, applicationId, apiKey, gcmSenderId)
+        }.getOrNull()
+
+        companion object {
+            fun of(config: FcmClientConfig): StoredFcmConfig =
+                StoredFcmConfig(config.projectId, config.applicationId, config.apiKey, config.gcmSenderId)
+        }
+    }
 
     @Serializable
     private data class StoredUnifiedPush(
         val distributor: String,
         val vapidPublicKey: String? = null,
         val endpoint: StoredEndpoint? = null,
-        val failure: UnifiedPushFailure? = null,
-    )
+        val failure: String? = null,
+    ) {
+        fun toRegistration(): UnifiedPushRegistration =
+            UnifiedPushRegistration(
+                distributor = distributor,
+                vapidPublicKey = vapidPublicKey,
+                endpoint = endpoint?.toEndpoint(),
+                failure = failure?.let { name -> FailedReason.entries.firstOrNull { it.name == name } },
+            )
+
+        companion object {
+            fun of(asked: UnifiedPushRegistration): StoredUnifiedPush =
+                StoredUnifiedPush(
+                    distributor = asked.distributor,
+                    vapidPublicKey = asked.vapidPublicKey,
+                    endpoint = asked.endpoint?.let(StoredEndpoint::of),
+                    failure = asked.failure?.name,
+                )
+        }
+    }
 
     /** Not a data class: the URL and the `auth` secret let anyone push to the device, so no `toString` prints them. */
     @Serializable
-    private class StoredEndpoint(val url: String, val p256dh: String, val auth: String)
+    private class StoredEndpoint(val url: String, val p256dh: String, val auth: String) {
+        fun toEndpoint(): UnifiedPushEndpoint =
+            UnifiedPushEndpoint(url, Base64Url.padded.decode(p256dh), Base64Url.padded.decode(auth))
+
+        companion object {
+            fun of(endpoint: UnifiedPushEndpoint): StoredEndpoint =
+                StoredEndpoint(
+                    endpoint.url,
+                    Base64Url.padded.encode(endpoint.p256dh),
+                    Base64Url.padded.encode(endpoint.auth),
+                )
+        }
+    }
 
     private companion object {
         val json = Json { ignoreUnknownKeys = true }

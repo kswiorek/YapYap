@@ -26,12 +26,12 @@ class PlayFcmBridge(private val context: Context) : FcmBridge {
     override fun isAvailable(): Boolean =
         GoogleApiAvailabilityLight.getInstance().isGooglePlayServicesAvailable(context) == ConnectionResult.SUCCESS
 
-    override fun initialize(projectId: String, applicationId: String, apiKey: String, gcmSenderId: String) {
+    override fun initialize(config: FcmBridgeConfig) {
         val options = FirebaseOptions.Builder()
-            .setProjectId(projectId)
-            .setApplicationId(applicationId)
-            .setApiKey(apiKey)
-            .setGcmSenderId(gcmSenderId)
+            .setProjectId(config.projectId)
+            .setApplicationId(config.applicationId)
+            .setApiKey(config.apiKey)
+            .setGcmSenderId(config.gcmSenderId)
             .build()
         FirebaseApp.initializeApp(context, options)
     }

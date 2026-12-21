@@ -12,8 +12,9 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
 import org.yapyap.gui.copy.RefusalText
 import org.yapyap.gui.session.runGuarded
-import org.yapyap.orchestrator.runtime.message.MarkResult
+import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.message.MessagingService
+import org.yapyap.orchestrator.runtime.message.SendRefusal
 import org.yapyap.protocol.MessageId
 import org.yapyap.protocol.RoomId
 import yapyap.composeapp.generated.resources.Res
@@ -108,8 +109,8 @@ class MarkController(
         settle.start()
         val result = runGuarded { publish(key, mark.desired) }
         val failure = when (val r = result.getOrNull()) {
-            MarkResult.Done -> null
-            is MarkResult.Refused -> RefusalText.send(r.refusal)
+            Outcome.Published -> null
+            is Outcome.Refused -> RefusalText.send(r.reason)
             null -> getString(Res.string.marks_publish_failed)
         }
         if (failure != null) {
@@ -126,7 +127,7 @@ class MarkController(
         }
     }
 
-    private suspend fun publish(key: MarkKey, add: Boolean): MarkResult = when (key) {
+    private suspend fun publish(key: MarkKey, add: Boolean): Outcome<SendRefusal> = when (key) {
         is MarkKey.Reaction -> messaging.react(roomId, key.target, key.key, add)
         is MarkKey.Pin -> messaging.pin(roomId, key.target, add)
     }

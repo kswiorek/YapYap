@@ -1,6 +1,6 @@
 package org.yapyap.gui.screens.settings
 
-import org.yapyap.orchestrator.runtime.push.FcmGatewayPublicConfig
+import org.yapyap.protocol.envelopes.FcmClientConfig
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -37,7 +37,7 @@ class FirebaseFilesTest {
         )
 
         assertEquals(
-            FcmGatewayPublicConfig("my-network-push", "1:1234567890:android:release", "AIza-release", "1234567890"),
+            FcmClientConfig("my-network-push", "1:1234567890:android:release", "AIza-release", "1234567890"),
             FirebaseFiles.googleServicesConfig(json),
         )
     }

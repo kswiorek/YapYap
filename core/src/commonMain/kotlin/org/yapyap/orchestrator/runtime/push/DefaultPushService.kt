@@ -15,9 +15,11 @@ import org.yapyap.orchestrator.OnboardingState
 import org.yapyap.orchestrator.dag.DagException
 import org.yapyap.orchestrator.fold.global.GlobalEventProjector
 import org.yapyap.orchestrator.identity.IdentityReader
+import org.yapyap.orchestrator.push.PushGatewayGate
 import org.yapyap.orchestrator.push.PushGatewaySetup
 import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
+import org.yapyap.protocol.Base64Url
 import org.yapyap.protocol.IdentityStatus
 import org.yapyap.protocol.PeerId
 import org.yapyap.protocol.envelopes.DeviceService
@@ -25,7 +27,6 @@ import org.yapyap.protocol.envelopes.FcmClientConfig
 import org.yapyap.protocol.envelopes.PushTarget
 import org.yapyap.routing.router.LocalPushGateway
 import org.yapyap.routing.router.PushGatewayStats
-import kotlin.io.encoding.Base64
 
 /**
  * The push runtime over the committed device services and push targets. The views are re-read at start and on every
@@ -53,6 +54,8 @@ internal class DefaultPushService(
     /** This device's committed gateway entry, which the status combines with the router's stats. */
     private val localEntry = MutableStateFlow<DeviceService.PushGateway?>(null)
 
+    private val gate = PushGatewayGate(onboardingState, identityReader, localIdentity)
+
     private var collectJob: Job? = null
 
     fun start(scope: CoroutineScope) {
@@ -73,7 +76,7 @@ internal class DefaultPushService(
 
     override suspend fun registerFcmTarget(gatewayDeviceId: PeerId, token: String): Outcome<GlobalEventRefusal> {
         val target = PushTarget.Fcm(gatewayDeviceId, token)
-        notReady()?.let { return it }
+        gate.publishRefusal()?.let { return Outcome.Refused(it) }
         gatewayRefusal(gatewayDeviceId) { it.fcm != null }?.let { return it }
         return publishTarget(target)
     }
@@ -85,44 +88,32 @@ internal class DefaultPushService(
         gatewayDeviceId: PeerId?,
     ): Outcome<GlobalEventRefusal> {
         val target = PushTarget.UnifiedPush(endpointUrl, p256dhPublicKey, authSecret, gatewayDeviceId)
-        notReady()?.let { return it }
+        gate.publishRefusal()?.let { return Outcome.Refused(it) }
         if (gatewayDeviceId != null) gatewayRefusal(gatewayDeviceId) { it.vapidPublicKey != null }?.let { return it }
         return publishTarget(target)
     }
 
     override suspend fun clearPushTarget(): Outcome<GlobalEventRefusal> {
-        notReady()?.let { return it }
+        gate.publishRefusal()?.let { return Outcome.Refused(it) }
         return publishTarget(null)
     }
 
     override suspend fun configureFcmGateway(
-        projectId: String,
-        applicationId: String,
-        apiKey: String,
-        gcmSenderId: String,
+        config: FcmClientConfig,
         serviceAccountJson: String,
     ): Outcome<PushGatewayConfigRefusal> {
-        if (onboardingState.value.inProgress) return Outcome.Refused(PushGatewayConfigRefusal.NotOnboarded)
-        return pushGatewaySetup.configureFcm(projectId, applicationId, apiKey, gcmSenderId, serviceAccountJson)
+        gate.configRefusal()?.let { return Outcome.Refused(it) }
+        return pushGatewaySetup.configureFcm(config, serviceAccountJson)
     }
 
     override suspend fun enableVapidOnlyGateway(): Outcome<PushGatewayConfigRefusal> {
-        if (onboardingState.value.inProgress) return Outcome.Refused(PushGatewayConfigRefusal.NotOnboarded)
+        gate.configRefusal()?.let { return Outcome.Refused(it) }
         return pushGatewaySetup.enableVapidOnly()
     }
 
     override suspend fun disableGateway(): Outcome<GlobalEventRefusal> {
-        if (onboardingState.value.inProgress) return Outcome.Refused(GlobalEventRefusal.OnboardingActive)
+        gate.publishRefusal()?.let { return Outcome.Refused(it) }
         return pushGatewaySetup.disable()
-    }
-
-    /** The refusal for publishing as this device now: still onboarding, or not confirmed by the chain yet. */
-    private suspend fun notReady(): Outcome<GlobalEventRefusal>? = when {
-        onboardingState.value.inProgress -> Outcome.Refused(GlobalEventRefusal.OnboardingActive)
-        identityReader.isDeviceProvisional(localIdentity.getLocalDeviceId()) ->
-            Outcome.Refused(GlobalEventRefusal.NotReady)
-
-        else -> null
     }
 
     /** Null when [device] offers a push gateway that [serves]; the refusal otherwise. */
@@ -130,9 +121,7 @@ internal class DefaultPushService(
         device: PeerId,
         serves: (DeviceService.PushGateway) -> Boolean,
     ): Outcome<GlobalEventRefusal>? {
-        val gateway = identityReader.getActiveDeviceServices()[device].orEmpty()
-            .filterIsInstance<DeviceService.PushGateway>()
-            .firstOrNull()
+        val gateway = DeviceService.pushGatewayIn(identityReader.getActiveDeviceServices()[device].orEmpty())
         return when {
             gateway != null && serves(gateway) -> null
             identityReader.getDeviceStatus(device) != IdentityStatus.ACTIVE ->
@@ -166,7 +155,7 @@ internal class DefaultPushService(
         val ownerOf = accounts.flatMap { account -> account.devices.map { it.deviceId to account } }.toMap()
         _gateways.value = services
             .mapNotNull { (device, offered) ->
-                val gateway = offered.filterIsInstance<DeviceService.PushGateway>().firstOrNull()
+                val gateway = DeviceService.pushGatewayIn(offered)
                 val owner = ownerOf[device]
                 if (gateway == null || owner == null) {
                     null
@@ -175,14 +164,14 @@ internal class DefaultPushService(
                         deviceId = device,
                         ownerAccountId = owner.accountId,
                         ownerDisplayName = owner.displayName,
-                        fcm = gateway.fcm?.let(::publicConfigOf),
-                        vapidPublicKey = gateway.vapidPublicKey?.let(base64Url::encode),
+                        fcm = gateway.fcm,
+                        vapidPublicKey = gateway.vapidPublicKey?.let(Base64Url.unpadded::encode),
                     )
                 }
             }
             .sortedWith(compareBy({ it.ownerDisplayName }, { it.ownerAccountId.id }, { it.deviceId.id }))
         _localTarget.value = targetViewOf(identityReader.getPushTarget(local))
-        localEntry.value = services[local].orEmpty().filterIsInstance<DeviceService.PushGateway>().firstOrNull()
+        localEntry.value = DeviceService.pushGatewayIn(services[local].orEmpty())
     }
 
     private fun statusOf(entry: DeviceService.PushGateway?, stats: PushGatewayStats): LocalPushGatewayStatus =
@@ -206,14 +195,7 @@ internal class DefaultPushService(
         is PushTarget.Unknown -> LocalPushTargetView.None
     }
 
-    private fun publicConfigOf(config: FcmClientConfig) =
-        FcmGatewayPublicConfig(config.projectId, config.applicationId, config.apiKey, config.gcmSenderId)
-
     /** The host (and port) of an https endpoint: what follows the scheme, up to the path, query or fragment. */
     private fun hostOf(endpointUrl: String): String =
         endpointUrl.removePrefix("https://").takeWhile { it != '/' && it != '?' && it != '#' }.substringAfter('@')
-
-    private companion object {
-        val base64Url: Base64 = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT)
-    }
 }

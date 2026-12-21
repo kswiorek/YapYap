@@ -4,6 +4,7 @@ import kotlinx.io.buffered
 import kotlinx.io.files.Path
 import kotlinx.io.files.SystemFileSystem
 import kotlinx.io.writeString
+import org.unifiedpush.android.connector.FailedReason
 import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -27,7 +28,7 @@ class PushRegistrationFileTest {
                 distributor = NTFY,
                 vapidPublicKey = VAPID_KEY,
                 endpoint = endpoint("https://ntfy.sh/upA"),
-                failure = UnifiedPushFailure.NETWORK,
+                failure = FailedReason.NETWORK,
             ),
             declinedDistributor = SUNUP,
         )

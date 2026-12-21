@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.StateFlow
 import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.envelopes.FcmClientConfig
 
 /**
  * Push wakes (docs/mobile/push-notifications.md): the push gateways the network offers, where this device is woken,
@@ -52,16 +53,13 @@ public interface PushService {
     public suspend fun clearPushTarget(): Outcome<GlobalEventRefusal>
 
     /**
-     * Run a push gateway for FCM under the Firebase project the four identifiers name, with its service-account key
-     * file [serviceAccountJson], and for WebPush with this device's VAPID key, made now if there is none. The key
-     * file goes into the keyring and the identifiers, with the VAPID public key, onto the chain. Calling it again
-     * with the same identifiers and a new key file of that project replaces the key without a chain event.
+     * Run a push gateway for FCM under the Firebase project [config] names, with its service-account key file
+     * [serviceAccountJson], and for WebPush with this device's VAPID key, made now if there is none. The key file
+     * goes into the keyring and the identifiers, with the VAPID public key, onto the chain. Calling it again with
+     * the same identifiers and a new key file of that project replaces the key without a chain event.
      */
     public suspend fun configureFcmGateway(
-        projectId: String,
-        applicationId: String,
-        apiKey: String,
-        gcmSenderId: String,
+        config: FcmClientConfig,
         serviceAccountJson: String,
     ): Outcome<PushGatewayConfigRefusal>
 

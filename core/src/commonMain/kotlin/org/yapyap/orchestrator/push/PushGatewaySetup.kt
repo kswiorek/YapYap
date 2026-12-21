@@ -3,6 +3,7 @@ package org.yapyap.orchestrator.push
 import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
 import org.yapyap.orchestrator.runtime.push.PushGatewayConfigRefusal
+import org.yapyap.protocol.envelopes.FcmClientConfig
 
 /**
  * Runs this device's push gateway: keeps its keys in the keyring and its entry in this device's services on the chain
@@ -17,10 +18,7 @@ import org.yapyap.orchestrator.runtime.push.PushGatewayConfigRefusal
 internal interface PushGatewaySetup {
     /** See `PushService.configureFcmGateway`. */
     suspend fun configureFcm(
-        projectId: String,
-        applicationId: String,
-        apiKey: String,
-        gcmSenderId: String,
+        config: FcmClientConfig,
         serviceAccountJson: String,
     ): Outcome<PushGatewayConfigRefusal>
 

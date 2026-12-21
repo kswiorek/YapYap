@@ -13,6 +13,7 @@ import net.peanuuutz.tomlkt.TomlTable
 import org.yapyap.orchestrator.push.PushGatewayImport
 import org.yapyap.orchestrator.push.PushGatewayImportRead
 import org.yapyap.orchestrator.push.PushGatewayImportSource
+import org.yapyap.protocol.envelopes.FcmClientConfig
 
 /**
  * The push gateway import file, [importFile] in the data directory (docs/mobile/push-notifications.md, P5):
@@ -71,13 +72,20 @@ internal class DefaultPushGatewayImportSource(
         if (!SystemFileSystem.exists(file)) {
             return PushGatewayImportRead.Invalid("$SERVICE_ACCOUNT_FILE names no file")
         }
-        serviceAccountFile = file
-        return PushGatewayImportRead.Ready(
-            PushGatewayImport.Fcm(
+        val config = try {
+            FcmClientConfig(
                 projectId = values.getValue(PROJECT_ID),
                 applicationId = values.getValue(APPLICATION_ID),
                 apiKey = values.getValue(API_KEY),
                 gcmSenderId = values.getValue(GCM_SENDER_ID),
+            )
+        } catch (_: IllegalArgumentException) {
+            return PushGatewayImportRead.Invalid("one of the Firebase identifiers is empty or too long")
+        }
+        serviceAccountFile = file
+        return PushGatewayImportRead.Ready(
+            PushGatewayImport.Fcm(
+                config = config,
                 serviceAccountJson = readText(file),
             ),
         )

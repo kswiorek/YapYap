@@ -51,9 +51,9 @@ Exposing the core to `:androidApp` (`api(project(":core"))`) to get around this 
 Sources: docs (mobile/push-notifications.md, Phase P6 Status) · code · owner decision 2026-12-20.
 Evidence:
 
-- `FcmBridge.initialize(projectId, applicationId, apiKey, gcmSenderId)` takes the four strings, and
-  `AndroidPushManager` passes them from `FcmGatewayPublicConfig`. A first version that took `FcmGatewayPublicConfig`
-  failed `:androidApp:compilePlayDebugKotlin` with "Unresolved reference 'orchestrator'" in `PlayFcmBridge.kt`.
+- `FcmBridge.initialize(config: FcmBridgeConfig)` takes the Android-side value, and `AndroidPushManager` converts
+  the core `FcmClientConfig` into it at the call. A first version that took the core type in the interface failed
+  `:androidApp:compilePlayDebugKotlin` with "Unresolved reference 'orchestrator'" in `PlayFcmBridge.kt`.
 
 ### Service calls are suspend; refusals are values, never exceptions
 

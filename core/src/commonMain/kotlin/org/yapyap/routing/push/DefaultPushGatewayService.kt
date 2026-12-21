@@ -24,7 +24,6 @@ import org.yapyap.protocol.envelopes.PushWakeUrgency
 import org.yapyap.protocol.envelopes.SystemPayload
 import org.yapyap.routing.push.port.PushGatewayCredentialsProvider
 import org.yapyap.routing.router.LocalPushGateway
-import org.yapyap.routing.router.PushGatewayFailure
 import org.yapyap.routing.router.PushGatewayStats
 import org.yapyap.routing.router.RouterService
 import org.yapyap.routing.router.RoutingContext
@@ -77,7 +76,7 @@ internal class DefaultPushGatewayService(
         if (!ctx.devices.isActive(source)) return drop(source, device, urgency, "source is not an active device")
         if (!ctx.devices.isActive(device)) return drop(source, device, urgency, "target is not an active device")
         val target = ctx.devices.getPushTarget(device)
-        if (target == null || gatewayOf(target) != ctx.localDeviceId) {
+        if (target == null || target.gatewayDeviceId != ctx.localDeviceId) {
             return drop(source, device, urgency, "target does not name this gateway")
         }
         if (stale.isStale(device, target)) return drop(source, device, urgency, "target is unregistered")
@@ -137,46 +136,36 @@ internal class DefaultPushGatewayService(
 
     private suspend fun record(send: Send, result: PushSendResult) {
         val fields = mapOf("targetDeviceId" to send.device, "urgency" to send.urgency, "result" to result)
-        val failure = when (result) {
-            PushSendResult.Delivered -> {
-                statsFlow.update { it.copy(forwarded = it.forwarded + 1) }
-                AppLog.debug(
-                    component = LogComponent.ROUTER,
-                    event = LogEvent.PUSH_WAKE_SENT,
-                    message = "Push gateway forwarded a wake",
-                    fields = fields,
-                )
-                return
-            }
-
-            PushSendResult.TokenUnregistered -> {
-                stale.markStale(send.device, send.target)
-                AppLog.info(
-                    component = LogComponent.ROUTER,
-                    event = LogEvent.PUSH_WAKE_FAILED,
-                    message = "Push target is unregistered; not pushed again until its device publishes another",
-                    fields = fields,
-                )
-                PushGatewayFailure.TOKEN_UNREGISTERED
-            }
-
-            PushSendResult.AuthFailed -> notAccepted(fields, PushGatewayFailure.AUTH_FAILED)
-            PushSendResult.QuotaExceeded -> notAccepted(fields, PushGatewayFailure.QUOTA_EXCEEDED)
-            is PushSendResult.Rejected -> notAccepted(fields, PushGatewayFailure.REJECTED)
-            is PushSendResult.TransientFailure -> notAccepted(fields, PushGatewayFailure.TRANSIENT_FAILURE)
+        val outcome = pushSendOutcomeOf(result)
+        if (outcome.delivered) {
+            statsFlow.update { it.copy(forwarded = it.forwarded + 1) }
+            AppLog.debug(
+                component = LogComponent.ROUTER,
+                event = LogEvent.PUSH_WAKE_SENT,
+                message = "Push gateway forwarded a wake",
+                fields = fields,
+            )
+            return
+        }
+        val failure = checkNotNull(outcome.failure)
+        if (outcome.stale) {
+            stale.markStale(send.device, send.target)
+            AppLog.info(
+                component = LogComponent.ROUTER,
+                event = LogEvent.PUSH_WAKE_FAILED,
+                message = "Push target is unregistered; not pushed again until its device publishes another",
+                fields = fields,
+            )
+        } else {
+            AppLog.warn(
+                component = LogComponent.ROUTER,
+                event = LogEvent.PUSH_WAKE_FAILED,
+                message = "Push gateway wake not accepted",
+                fields = fields,
+            )
         }
         val at = ctx.clock.now()
         statsFlow.update { it.copy(lastFailure = failure, lastFailureAt = at) }
-    }
-
-    private fun notAccepted(fields: Map<String, Any?>, failure: PushGatewayFailure): PushGatewayFailure {
-        AppLog.warn(
-            component = LogComponent.ROUTER,
-            event = LogEvent.PUSH_WAKE_FAILED,
-            message = "Push gateway wake not accepted",
-            fields = fields,
-        )
-        return failure
     }
 
     override suspend fun reloadCredentials() {
@@ -213,11 +202,5 @@ internal class DefaultPushGatewayService(
             message = "Push gateway dropped a wake: $reason",
             fields = mapOf("source" to source, "targetDeviceId" to device, "urgency" to urgency),
         )
-    }
-
-    private fun gatewayOf(target: PushTarget): PeerId? = when (target) {
-        is PushTarget.Fcm -> target.gatewayDeviceId
-        is PushTarget.UnifiedPush -> target.gatewayDeviceId
-        is PushTarget.Unknown -> null
     }
 }

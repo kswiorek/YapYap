@@ -26,9 +26,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
+import org.unifiedpush.android.connector.FailedReason
 import org.yapyap.AndroidPushStatus
 import org.yapyap.PushUnavailable
-import org.yapyap.UnifiedPushFailure
 import org.yapyap.YapYapApplication
 import org.yapyap.gui.components.PersonRow
 import org.yapyap.gui.components.SettingsRow
@@ -322,10 +322,10 @@ private fun statusText(
 
         is AndroidPushStatus.DistributorRefused -> stringResource(
             when (status.failure) {
-                UnifiedPushFailure.VAPID_REQUIRED -> Res.string.push_wake_refused_vapid
-                UnifiedPushFailure.ACTION_REQUIRED -> Res.string.push_wake_refused_action
-                UnifiedPushFailure.NETWORK -> Res.string.push_wake_refused_network
-                UnifiedPushFailure.INTERNAL_ERROR -> Res.string.push_wake_refused_internal
+                FailedReason.VAPID_REQUIRED -> Res.string.push_wake_refused_vapid
+                FailedReason.ACTION_REQUIRED -> Res.string.push_wake_refused_action
+                FailedReason.NETWORK -> Res.string.push_wake_refused_network
+                FailedReason.INTERNAL_ERROR -> Res.string.push_wake_refused_internal
             },
             app(status.distributor),
         )

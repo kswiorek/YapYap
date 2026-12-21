@@ -1,37 +1,20 @@
 package org.yapyap
 
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import org.yapyap.gui.session.runGuarded
+import org.unifiedpush.android.connector.FailedReason
 import org.yapyap.orchestrator.runtime.globalevent.GlobalEventRefusal
-import org.yapyap.orchestrator.runtime.push.FcmGatewayPublicConfig
 import org.yapyap.protocol.PeerId
+import org.yapyap.protocol.envelopes.FcmClientConfig
+import org.yapyap.protocol.envelopes.PushWakeUrgency
+import org.yapyap.transport.push.PushWakeMarker
 
 // The Android push vocabulary (docs/mobile/push-notifications.md, P6).
 
-/** What a push wake is for, from the Stage 1 marker the gateway or sender put in it. */
-enum class PushWakeUrgency {
-    MESSAGE,
-    CALL;
-
-    companion object {
-        /**
-         * The urgency the marker names: `{"v":"1","u":"c"}` is a call's. Every other wake is a message's, a newer
-         * marker version's too, since a wake of any kind means there is something to sync.
-         */
-        fun fromMarker(data: Map<String, String>): PushWakeUrgency = if (data["u"] == "c") CALL else MESSAGE
-
-        /** [fromMarker] for a WebPush body, the marker as JSON; a body that isn't one is a message's wake. */
-        fun fromMarker(body: ByteArray): PushWakeUrgency {
-            val root = runGuarded { Json.parseToJsonElement(body.decodeToString()) }.getOrNull() as? JsonObject
-            val data = root.orEmpty().mapNotNull { (key, value) ->
-                (value as? JsonPrimitive)?.takeIf { it.isString }?.let { key to it.content }
-            }.toMap()
-            return fromMarker(data)
-        }
-    }
-}
+/**
+ * The urgency name for a wake's FCM data, for `:androidApp`'s service: it can't see core types, so it calls the
+ * core marker parser through this bridge. A wake of unknown shape counts as a message, since there is something to sync.
+ */
+fun pushWakeUrgencyName(data: Map<String, String>): String =
+    (PushWakeMarker.urgencyOf(data) ?: PushWakeUrgency.MESSAGE).name
 
 /** What [BackgroundRunner.onPushWake] did with a wake, for the delivering service's log. */
 enum class PushWakeHandling {
@@ -76,18 +59,6 @@ class UnifiedPushEndpoint(val url: String, val p256dh: ByteArray, val auth: Byte
     override fun toString(): String = "UnifiedPushEndpoint"
 }
 
-/** Why a UnifiedPush distributor refused a registration; the connector's `FailedReason`. */
-enum class UnifiedPushFailure {
-    INTERNAL_ERROR,
-    NETWORK,
-
-    /** The distributor needs the user (logged out of its server, say); registering again fails until then. */
-    ACTION_REQUIRED,
-
-    /** The distributor takes only VAPID registrations; one through a gateway's VAPID key is tried next. */
-    VAPID_REQUIRED,
-}
-
 /**
  * The registration asked of a UnifiedPush [distributor] (a package name), with the VAPID key of the gateway it goes
  * through, if any, and the distributor's answer: an [endpoint], a [failure], or neither while it is pending.
@@ -96,7 +67,7 @@ data class UnifiedPushRegistration(
     val distributor: String,
     val vapidPublicKey: String?,
     val endpoint: UnifiedPushEndpoint? = null,
-    val failure: UnifiedPushFailure? = null,
+    val failure: FailedReason? = null,
 )
 
 /**
@@ -108,13 +79,30 @@ data class UnifiedPushRegistration(
  *   again until the user picks it.
  */
 data class PushRegistration(
-    val fcmConfig: FcmGatewayPublicConfig? = null,
+    val fcmConfig: FcmClientConfig? = null,
     val unifiedPush: UnifiedPushRegistration? = null,
     val declinedDistributor: String? = null,
 )
 
 /** Where this device's push wakes stand, for the settings screen. */
 sealed interface AndroidPushStatus {
+    /** The gateway currently waking this device, when the status names one in use. */
+    val inUseGatewayDeviceId: PeerId?
+        get() = when (this) {
+            is Fcm -> gatewayDeviceId
+            is UnifiedPush -> gatewayDeviceId
+            else -> null
+        }
+
+    /** The UnifiedPush distributor currently used, when the status names one. */
+    val inUseDistributor: String?
+        get() = when (this) {
+            is UnifiedPush -> distributor
+            is WaitingForDistributor -> distributor
+            is DistributorRefused -> distributor
+            else -> null
+        }
+
     /** No node is running, so nothing is registered or published now. */
     data object NotRunning : AndroidPushStatus
 
@@ -139,7 +127,7 @@ sealed interface AndroidPushStatus {
 
     data class Unavailable(val reason: PushUnavailable) : AndroidPushStatus
 
-    data class DistributorRefused(val distributor: String, val failure: UnifiedPushFailure) : AndroidPushStatus
+    data class DistributorRefused(val distributor: String, val failure: FailedReason) : AndroidPushStatus
 
     /** The chain refused this device's push target (not confirmed yet, say); the next change tries again. */
     data class PublishRefused(val reason: GlobalEventRefusal) : AndroidPushStatus

@@ -239,12 +239,7 @@ class DefaultPushServiceTest {
                     deviceId = GATEWAY_DEVICE,
                     ownerAccountId = GATEWAY_ACCOUNT,
                     ownerDisplayName = "Gina",
-                    fcm = FcmGatewayPublicConfig(
-                        FCM_CONFIG.projectId,
-                        FCM_CONFIG.applicationId,
-                        FCM_CONFIG.apiKey,
-                        FCM_CONFIG.gcmSenderId,
-                    ),
+                    fcm = FCM_CONFIG,
                     vapidPublicKey = null,
                 ),
                 PushGatewayView(
@@ -285,13 +280,7 @@ class DefaultPushServiceTest {
         val f = fixture()
         assertEquals(LocalPushGatewayStatus.Disabled, f.service.localGatewayStatus.value)
 
-        f.service.configureFcmGateway(
-            FCM_CONFIG.projectId,
-            FCM_CONFIG.applicationId,
-            FCM_CONFIG.apiKey,
-            FCM_CONFIG.gcmSenderId,
-            serviceAccount(),
-        )
+        f.service.configureFcmGateway(FCM_CONFIG, serviceAccount())
         val at = Instant.fromEpochSeconds(1_800_000_000)
         f.world.gateway.statsFlow.value = PushGatewayStats(4, PushGatewayFailure.QUOTA_EXCEEDED, at)
         runCurrent()
@@ -329,13 +318,7 @@ class DefaultPushServiceTest {
 
         assertEquals(
             Outcome.Refused(PushGatewayConfigRefusal.NotOnboarded),
-            f.service.configureFcmGateway(
-                FCM_CONFIG.projectId,
-                FCM_CONFIG.applicationId,
-                FCM_CONFIG.apiKey,
-                FCM_CONFIG.gcmSenderId,
-                serviceAccount(),
-            ),
+            f.service.configureFcmGateway(FCM_CONFIG, serviceAccount()),
         )
         assertEquals(Outcome.Refused(PushGatewayConfigRefusal.NotOnboarded), f.service.enableVapidOnlyGateway())
         assertEquals(Outcome.Refused(GlobalEventRefusal.OnboardingActive), f.service.disableGateway())

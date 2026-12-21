@@ -346,18 +346,6 @@ public sealed interface SendMessageResult {
     public data class Refused(val reason: SendRefusal) : SendMessageResult
 }
 
-/**
- * Outcome of a reaction or pin. Domain refusals are values; infrastructure failures (transport, storage)
- * still throw.
- */
-public sealed interface MarkResult {
-    /** Appended to the room DAG and sent to its members. */
-    public data object Done : MarkResult
-
-    /** Refused before any write — nothing appended, nothing sent. */
-    public data class Refused(val refusal: SendRefusal) : MarkResult
-}
-
 public sealed interface SendRefusal {
     /** Local account holds a committed REMOVED row for the room. */
     public data object NotMember : SendRefusal

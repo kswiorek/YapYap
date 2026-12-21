@@ -43,3 +43,22 @@ internal sealed interface PushHttpExchange {
 
     class Failed(val result: PushSendResult.TransientFailure) : PushHttpExchange
 }
+
+/**
+ * The HTTP status → [PushSendResult] table both push senders share. A sender passes its own status policy:
+ * [tokenUnregisteredStatuses] besides the common 404, and [senderMismatch] when FCM's error code says the token
+ * belongs to another project.
+ */
+internal fun pushSendResultFor(
+    status: Int,
+    detail: String? = null,
+    tokenUnregisteredStatuses: Set<Int> = setOf(404),
+    senderMismatch: Boolean = false,
+): PushSendResult = when {
+    status in 200..299 -> PushSendResult.Delivered
+    status in tokenUnregisteredStatuses || senderMismatch -> PushSendResult.TokenUnregistered
+    status == 401 || status == 403 -> PushSendResult.AuthFailed
+    status == 429 -> PushSendResult.QuotaExceeded
+    status in 400..499 -> PushSendResult.Rejected(status, detail)
+    else -> PushSendResult.TransientFailure(status, detail)
+}

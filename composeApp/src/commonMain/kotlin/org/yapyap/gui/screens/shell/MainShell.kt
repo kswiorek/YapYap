@@ -100,7 +100,6 @@ import org.yapyap.gui.state.SpaceRoles
 import org.yapyap.gui.state.SpacesController
 import org.yapyap.gui.state.TaskbarBadgeController
 import org.yapyap.gui.state.ThreadsController
-import org.yapyap.gui.state.isCallChatRoom
 import org.yapyap.gui.state.listedIn
 import org.yapyap.gui.state.offersFromUnblocked
 import org.yapyap.gui.state.ringableRooms
@@ -846,7 +845,7 @@ private fun ShellContent(
                 val roomId = item.details.roomId
                 val roomType = item.details.type
                 val roomCall = liveCalls[roomId]
-                val callChat = !inSpace && isCallChatRoom(roomType)
+                val callChat = !inSpace && item.details.rings
                 val blockedAccount = item.details.directAccount
                     ?.takeIf { item.placement == RoomPlacement.BLOCKED && roomType == RoomType.DIRECT }
                 CompositionLocalProvider(LocalLoadMediaOnClick provides loadsMediaOnClick(item.placement)) {

@@ -6,6 +6,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.unifiedpush.android.connector.FailedReason
 import org.yapyap.gui.prefs.PushPrefs
 import org.yapyap.gui.prefs.PushProviderChoice
 import org.yapyap.gui.screens.settings.FakePushService
@@ -273,7 +274,7 @@ class AndroidPushManagerTest {
         run(manager, push)
         assertEquals(listOf<Pair<String, String?>>(NTFY to null), unifiedPush.registrations)
 
-        manager.onUnifiedPushFailed(UnifiedPushFailure.VAPID_REQUIRED)
+        manager.onUnifiedPushFailed(FailedReason.VAPID_REQUIRED)
         runCurrent()
         assertEquals(listOf(NTFY to null, NTFY to VAPID_KEY), unifiedPush.registrations)
 
@@ -283,11 +284,11 @@ class AndroidPushManagerTest {
         assertEquals(AndroidPushStatus.UnifiedPush(NTFY, PeerId("g1")), manager.status.value)
 
         // Refused even with the key: no third try.
-        manager.onUnifiedPushFailed(UnifiedPushFailure.VAPID_REQUIRED)
+        manager.onUnifiedPushFailed(FailedReason.VAPID_REQUIRED)
         runCurrent()
         assertEquals(2, unifiedPush.registrations.size)
         assertEquals(
-            AndroidPushStatus.DistributorRefused(NTFY, UnifiedPushFailure.VAPID_REQUIRED),
+            AndroidPushStatus.DistributorRefused(NTFY, FailedReason.VAPID_REQUIRED),
             manager.status.value,
         )
     }
@@ -298,11 +299,11 @@ class AndroidPushManagerTest {
         val manager = manager(fcm = null)
         run(manager, push)
 
-        manager.onUnifiedPushFailed(UnifiedPushFailure.VAPID_REQUIRED)
+        manager.onUnifiedPushFailed(FailedReason.VAPID_REQUIRED)
         runCurrent()
         assertEquals(1, unifiedPush.registrations.size)
         assertEquals(
-            AndroidPushStatus.DistributorRefused(NTFY, UnifiedPushFailure.VAPID_REQUIRED),
+            AndroidPushStatus.DistributorRefused(NTFY, FailedReason.VAPID_REQUIRED),
             manager.status.value,
         )
 

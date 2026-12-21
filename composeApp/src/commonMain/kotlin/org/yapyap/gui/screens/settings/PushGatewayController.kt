@@ -5,11 +5,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
-import org.yapyap.gui.session.runGuarded
-import org.yapyap.orchestrator.runtime.Outcome
-import org.yapyap.orchestrator.runtime.push.FcmGatewayPublicConfig
+import org.yapyap.gui.state.BusyGuard
+import org.yapyap.gui.state.failureMessage
+import org.yapyap.gui.state.outcomeAction
 import org.yapyap.orchestrator.runtime.push.PushService
+import org.yapyap.protocol.envelopes.FcmClientConfig
+import yapyap.composeapp.generated.resources.Res
+import yapyap.composeapp.generated.resources.toast_op_failed
 
 /**
  * The push gateway pane's actions (docs/mobile/push-notifications.md, P8): the Firebase setup form with its checks
@@ -24,9 +26,11 @@ class PushGatewayController(
 ) {
     private val _state = MutableStateFlow(PushGatewayUiState())
     val state: StateFlow<PushGatewayUiState> = _state.asStateFlow()
+    private val busy = MutableStateFlow(false)
+    private val actions = BusyGuard(scope, busy) { running -> _state.update { it.copy(busy = running) } }
 
     /** Opens the setup form, filled with [current], the identifiers this gateway publishes now, if any. */
-    fun openSetup(current: FcmGatewayPublicConfig?) {
+    fun openSetup(current: FcmClientConfig?) {
         _state.update {
             it.copy(
                 form = GatewayForm(
@@ -71,46 +75,30 @@ class PushGatewayController(
     fun submit() {
         val form = _state.value.form ?: return
         if (!form.complete) return
-        run(
-            call = {
-                push.configureFcmGateway(
-                    projectId = form.projectId.trim(),
-                    applicationId = form.applicationId.trim(),
-                    apiKey = form.apiKey.trim(),
-                    gcmSenderId = form.gcmSenderId.trim(),
-                    serviceAccountJson = form.serviceAccountJson,
-                )
-            },
-            handle = { outcome ->
-                when (outcome) {
-                    Outcome.Published -> {
-                        _state.update { it.copy(form = null) }
-                        onNotice(GatewayNotice.Configured)
-                    }
-
-                    is Outcome.Refused -> _state.update { state ->
-                        state.copy(form = state.form?.copy(refusal = outcome.reason))
-                    }
-                }
-            },
-        )
+        val config = form.toConfig() ?: return
+        actions.run {
+            outcomeAction(
+                call = { push.configureFcmGateway(config, form.serviceAccountJson) },
+                onFailure = ::failed,
+                onRefused = { reason -> _state.update { state -> state.copy(form = state.form?.copy(refusal = reason)) } },
+                onPublished = {
+                    _state.update { it.copy(form = null) }
+                    onNotice(GatewayNotice.Configured)
+                },
+            )
+        }
     }
 
     /**
      * Runs the gateway for WebPush only: straight from a stopped gateway, and after [GatewayConfirm.DROP_FCM] from one
      * with a Firebase project.
      */
-    fun enableVapidOnly() {
-        run(
+    fun enableVapidOnly() = actions.run {
+        outcomeAction(
             call = { push.enableVapidOnlyGateway() },
-            handle = { outcome ->
-                onNotice(
-                    when (outcome) {
-                        Outcome.Published -> GatewayNotice.VapidOnly
-                        is Outcome.Refused -> GatewayNotice.ConfigRefused(outcome.reason)
-                    },
-                )
-            },
+            onFailure = ::failed,
+            onRefused = { onNotice(GatewayNotice.ConfigRefused(it)) },
+            onPublished = { onNotice(GatewayNotice.VapidOnly) },
         )
     }
 
@@ -127,31 +115,18 @@ class PushGatewayController(
         _state.update { it.copy(confirming = null) }
         when (confirming) {
             GatewayConfirm.DROP_FCM -> enableVapidOnly()
-            GatewayConfirm.DISABLE -> run(
-                call = { push.disableGateway() },
-                handle = { outcome ->
-                    onNotice(
-                        when (outcome) {
-                            Outcome.Published -> GatewayNotice.Disabled
-                            is Outcome.Refused -> GatewayNotice.PublishRefused(outcome.reason)
-                        },
-                    )
-                },
-            )
+            GatewayConfirm.DISABLE -> actions.run {
+                outcomeAction(
+                    call = { push.disableGateway() },
+                    onFailure = ::failed,
+                    onRefused = { onNotice(GatewayNotice.PublishRefused(it)) },
+                    onPublished = { onNotice(GatewayNotice.Disabled) },
+                )
+            }
         }
     }
 
-    private fun <T> run(call: suspend () -> T, handle: (T) -> Unit) {
-        if (_state.value.busy) return
-        _state.update { it.copy(busy = true) }
-        scope.launch {
-            try {
-                runGuarded { call() }
-                    .onSuccess(handle)
-                    .onFailure { onNotice(GatewayNotice.Failed(it.message)) }
-            } finally {
-                _state.update { it.copy(busy = false) }
-            }
-        }
+    private suspend fun failed(error: Throwable) {
+        onNotice(GatewayNotice.Failed(failureMessage(error, Res.string.toast_op_failed)))
     }
 }

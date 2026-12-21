@@ -35,10 +35,10 @@ import org.yapyap.orchestrator.file.OutgoingAttachments
 import org.yapyap.orchestrator.file.PrepareResult
 import org.yapyap.orchestrator.fold.room.RoomStateChange
 import org.yapyap.orchestrator.pipeline.DefaultInboundMessagePipeline
+import org.yapyap.orchestrator.runtime.Outcome
 import org.yapyap.orchestrator.runtime.message.DefaultMessagingService
 import org.yapyap.orchestrator.runtime.message.FanoutReport
 import org.yapyap.orchestrator.runtime.message.IncomingMessageEvent
-import org.yapyap.orchestrator.runtime.message.MarkResult
 import org.yapyap.orchestrator.runtime.message.Message
 import org.yapyap.orchestrator.runtime.message.MessageDisplayItem
 import org.yapyap.orchestrator.runtime.message.MessageSearchHit
@@ -2163,12 +2163,12 @@ class DefaultMessagingServiceTest {
             commitControlRoom(role)
 
             assertEquals(
-                MarkResult.Refused(SendRefusal.NotPermitted),
+                Outcome.Refused(SendRefusal.NotPermitted),
                 service.react(roomId, target, "+1", add = true),
                 "react as $role",
             )
             assertEquals(
-                MarkResult.Refused(SendRefusal.NotPermitted),
+                Outcome.Refused(SendRefusal.NotPermitted),
                 service.pin(roomId, target, add = true),
                 "pin as $role",
             )
@@ -2213,7 +2213,7 @@ class DefaultMessagingServiceTest {
 
         val result = service.react(roomId, MessageId(Uuid.random()), "+1", add = true)
 
-        assertEquals(MarkResult.Refused(SendRefusal.NotPermitted), result)
+        assertEquals(Outcome.Refused(SendRefusal.NotPermitted), result)
         assertTrue(messageRepo.byId.isEmpty())
         assertTrue(router.sentTargets.isEmpty())
     }
@@ -2228,7 +2228,7 @@ class DefaultMessagingServiceTest {
 
         val result = service.pin(roomId, target, add = true)
 
-        assertEquals(MarkResult.Done, result)
+        assertEquals(Outcome.Published, result)
         assertEquals(listOf(Triple(roomId, target, MarkOp.ADD)), roomEvents.pins)
     }
 
@@ -2561,7 +2561,7 @@ class DefaultMessagingServiceTest {
 
         val result = service.react(roomId, target.messageId, "+1", add = true)
 
-        assertEquals(MarkResult.Done, result)
+        assertEquals(Outcome.Published, result)
         val reaction =
             messageRepo.findAllInRoom(roomId).map { it.payload }.filterIsInstance<DagPayload.Reaction>().single()
         assertEquals(target.messageId, reaction.target)
@@ -2592,7 +2592,7 @@ class DefaultMessagingServiceTest {
 
         val result = service.react(roomId, MessageId(Uuid.random()), "+1", add = true)
 
-        assertEquals(MarkResult.Refused(SendRefusal.NotMember), result)
+        assertEquals(Outcome.Refused(SendRefusal.NotMember), result)
         assertTrue(messageRepo.byId.isEmpty())
         assertTrue(router.sentTargets.isEmpty())
     }
@@ -2605,7 +2605,7 @@ class DefaultMessagingServiceTest {
 
         val result = service.react(roomId, MessageId(Uuid.random()), "x".repeat(65), add = true)
 
-        assertEquals(MarkResult.Refused(SendRefusal.TooLarge), result)
+        assertEquals(Outcome.Refused(SendRefusal.TooLarge), result)
         assertTrue(messageRepo.byId.isEmpty())
     }
 
@@ -2617,7 +2617,7 @@ class DefaultMessagingServiceTest {
 
         val result = service.pin(roomId, MessageId(Uuid.random()), add = true)
 
-        assertEquals(MarkResult.Refused(SendRefusal.NotPermitted), result)
+        assertEquals(Outcome.Refused(SendRefusal.NotPermitted), result)
         assertTrue(roomEvents.pins.isEmpty())
         assertTrue(messageRepo.byId.isEmpty())
         assertTrue(router.sentTargets.isEmpty())
@@ -2633,7 +2633,7 @@ class DefaultMessagingServiceTest {
 
         val result = service.pin(roomId, target, add = false)
 
-        assertEquals(MarkResult.Done, result)
+        assertEquals(Outcome.Published, result)
         assertEquals(listOf(Triple(roomId, target, MarkOp.REMOVE)), roomEvents.pins)
     }
 
